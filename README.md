@@ -6,6 +6,6 @@ Private part of sdk-components-animation
 
 ```bash
 git submodule init
-
 git submodule update
+# Use ChatGPT
 ```
