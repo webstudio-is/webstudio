@@ -1,8 +1,6 @@
 import { parseCssValue } from "@webstudio-is/css-data";
 import { Box, Grid, styled } from "@webstudio-is/design-system";
-
 import { Scroll } from "./scroll";
-import { toValue } from "@webstudio-is/css-engine";
 
 const DEBUG = false;
 
