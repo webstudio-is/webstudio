@@ -15,11 +15,13 @@ import {
 } from "./shared/css-utils";
 import type {
   AnimationAction,
-  ScrollRangeValue,
+  RangeUnitValue,
+  ScrollNamedRange,
+  ViewNamedRange,
 } from "../src/shared/animation-types";
 import { findKeyframeStylesWithZeroOffset } from "./shared/keyframes";
 import { hyphenateProperty, toValue } from "@webstudio-is/css-engine";
-import { getSourceElement } from "./shared/scroll";
+import { getSourceElement, getSubjectElement } from "./shared/scroll";
 
 const componentAttributeId = `data-ws-animate-id`;
 
@@ -36,16 +38,73 @@ const cartesian = <A, B>(a: A[], b: B[]) =>
  * - "end" → `calc(100% - range)`
  */
 const getScrollRangeValue = (
-  [name, value]: ScrollRangeValue,
+  [name, value]: [ScrollNamedRange | ViewNamedRange, RangeUnitValue],
   element: HTMLElement
 ) => {
   const elementFontSize = parseFloat(getComputedStyle(element).fontSize);
+
+  const convertedValue = toValue(
+    convertToSupportedRangeUnit(value, { elementFontSize })
+  );
+
   // See also WAAPI has bug https://issues.chromium.org/issues/40929569#comment9
   // so we are using calc even it it's not needed in some cases
-  if (name === "start") {
-    return `calc(0% + ${toValue(convertToSupportedRangeUnit(value, { elementFontSize }))})`;
+  switch (name) {
+    case "start": {
+      return `calc(0% + ${convertedValue})`;
+    }
+
+    case "end": {
+      return `calc(100% - ${convertedValue})`;
+    }
+
+    case "contain":
+    case "cover":
+    case "entry":
+    case "exit":
+    case "entry-crossing":
+    case "exit-crossing":
+      return `${name} ${convertedValue}`;
+
+    default:
+      name satisfies never;
   }
-  return `calc(100% - ${toValue(convertToSupportedRangeUnit(value, { elementFontSize }))})`;
+};
+
+const getTimeline = (action: AnimationAction, element: HTMLElement) => {
+  const type = action.type;
+  switch (type) {
+    case "scroll": {
+      const source = getSourceElement(action.source ?? "root", element);
+
+      if (source === undefined) {
+        return;
+      }
+
+      return new ScrollTimeline({
+        source,
+        axis: action.axis ?? "block",
+      });
+    }
+
+    case "view": {
+      const subject = action.subject
+        ? getSubjectElement(action.subject, element)
+        : element;
+
+      if (subject === undefined) {
+        return;
+      }
+
+      return new ViewTimeline({
+        subject,
+        axis: action.axis ?? "block",
+      });
+    }
+
+    default:
+      (type) satisfies never;
+  }
 };
 
 const Animate = ({ id, action }: { id: string; action: AnimationAction }) => {
@@ -57,24 +116,19 @@ const Animate = ({ id, action }: { id: string; action: AnimationAction }) => {
       return;
     }
 
-    const elementsAnimations = cartesian(
-      Array.from(elements),
-      action.animations
-    );
+    const elementsAnimations =
+      action.type === "scroll" // check type to avoid ts errors
+        ? cartesian(Array.from(elements), action.animations)
+        : cartesian(Array.from(elements), action.animations);
 
     const disposables = elementsAnimations
       .map(([element, animation]) => {
         if (element instanceof HTMLElement) {
-          const source = getSourceElement(action.source ?? "root", element);
+          const timeline = getTimeline(action, element);
 
-          if (source === undefined) {
+          if (timeline === undefined) {
             return;
           }
-
-          const timeline = new ScrollTimeline({
-            source,
-            axis: action.axis ?? "block",
-          });
 
           const keyframeEffectOptoins: EffectTiming = {
             easing: animation.timing.easing,
@@ -124,7 +178,7 @@ const Animate = ({ id, action }: { id: string; action: AnimationAction }) => {
     return () => {
       disposables.forEach((dispose) => dispose());
     };
-  }, [action.animations, action.axis, action.source, id]);
+  }, [action, id]);
 
   return undefined;
 };

@@ -39,3 +39,33 @@ export const getSourceElement = (
 
   return originalGetAnonymousSourceElement(sourceType, node) ?? undefined;
 };
+
+export const getSubjectElement = (viewTimelineName: string, node: Element) => {
+  return findClosestAncestor(node, (element) => {
+    const style = getComputedStyle(element);
+
+    if (style.getPropertyValue("view-timeline-name") === viewTimelineName) {
+      return true;
+    }
+
+    if (
+      style.getPropertyValue("--view-timeline-name").trim() === viewTimelineName
+    ) {
+      const parentElement = element.parentElement;
+
+      if (parentElement === null) {
+        return true;
+      }
+
+      if (
+        getComputedStyle(parentElement)
+          .getPropertyValue("--view-timeline-name")
+          .trim() !== viewTimelineName
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  });
+};
