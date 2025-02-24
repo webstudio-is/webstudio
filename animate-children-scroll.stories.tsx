@@ -1,6 +1,6 @@
 import { parseCssValue } from "@webstudio-is/css-data";
 import { Box, Grid, styled } from "@webstudio-is/design-system";
-import { Scroll } from "./scroll";
+import { AnimateChildren } from "./animate-children";
 
 const DEBUG = false;
 
@@ -19,7 +19,7 @@ export const InOut = {
   render() {
     return (
       <Box>
-        <Scroll
+        <AnimateChildren
           debug={DEBUG}
           action={{
             type: "scroll",
@@ -81,7 +81,7 @@ export const InOut = {
           >
             HELLO WORLD
           </H1>
-        </Scroll>
+        </AnimateChildren>
         <Box css={{ height: "200px", backgroundColor: "#eee", p: 4 }}>
           Start scrolling, and when the current box scrolls out, the “HELLO
           WORLD” header will finish animation
@@ -118,7 +118,7 @@ export const ClosestProgress = {
             </a>
             .
           </Box>
-          <Scroll
+          <AnimateChildren
             debug={DEBUG}
             action={{
               type: "scroll",
@@ -152,7 +152,7 @@ export const ClosestProgress = {
                 transformOrigin: "top left",
               }}
             ></Box>
-          </Scroll>
+          </AnimateChildren>
         </Box>
       </Box>
     );
@@ -167,7 +167,7 @@ export const Photo = {
   render() {
     return (
       <Grid>
-        <Scroll
+        <AnimateChildren
           debug={DEBUG}
           action={{
             type: "scroll",
@@ -208,9 +208,9 @@ export const Photo = {
             }}
             src="https://plus.unsplash.com/premium_photo-1661952476300-1f32e068126f?fm=jpg&q=60&w=3000&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D"
           />
-        </Scroll>
+        </AnimateChildren>
 
-        <Scroll
+        <AnimateChildren
           debug={DEBUG}
           action={{
             type: "scroll",
@@ -255,9 +255,9 @@ export const Photo = {
           >
             Hello, little elephants!
           </H1>
-        </Scroll>
+        </AnimateChildren>
 
-        <Scroll
+        <AnimateChildren
           debug={DEBUG}
           action={{
             type: "scroll",
@@ -308,7 +308,7 @@ export const Photo = {
           >
             Bye, little elephants!
           </H1>
-        </Scroll>
+        </AnimateChildren>
 
         <Box css={{ height: "500vh" }}></Box>
       </Grid>

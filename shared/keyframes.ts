@@ -1,7 +1,4 @@
-import type {
-  AnimationKeyframe,
-  KeyframeStyles,
-} from "../../src/shared/animation-types";
+import type { AnimationKeyframe, KeyframeStyles } from "@webstudio-is/sdk";
 
 export const findKeyframeStylesWithZeroOffset = (
   keyframes: AnimationKeyframe[]

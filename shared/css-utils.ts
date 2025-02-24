@@ -1,8 +1,50 @@
-import type {
-  RangeUnit,
-  RangeUnitValue,
-} from "../../src/shared/animation-types";
+import { type RangeUnit, type RangeUnitValue } from "@webstudio-is/sdk";
 import { isPolyfillRequired } from "./scroll-polyfill";
+
+const RANGE_UNITS = [
+  "%",
+  "px",
+  "cm",
+  "mm",
+  "q",
+  "in",
+  "pt",
+  "pc",
+  "em",
+  "rem",
+  "ex",
+  "rex",
+  "cap",
+  "rcap",
+  "ch",
+  "rch",
+  "lh",
+  "rlh",
+  "vw",
+  "svw",
+  "lvw",
+  "dvw",
+  "vh",
+  "svh",
+  "lvh",
+  "dvh",
+  "vi",
+  "svi",
+  "lvi",
+  "dvi",
+  "vb",
+  "svb",
+  "lvb",
+  "dvb",
+  "vmin",
+  "svmin",
+  "lvmin",
+  "dvmin",
+  "vmax",
+  "svmax",
+  "lvmax",
+  "dvmax",
+] as const;
 
 export const escapeCssSpecifier = (name: string) => {
   return name.replace(/[^a-zA-Z0-9-_]/g, "_");
@@ -116,6 +158,10 @@ const convertToPx = (
   }
 };
 
+const isRangeUnit = (value: unknown): value is RangeUnit => {
+  return RANGE_UNITS.includes(value as RangeUnit);
+};
+
 export const convertToSupportedRangeUnit = (
   rangeValue: RangeUnitValue,
   context: ConversionContext = {}
@@ -124,13 +170,150 @@ export const convertToSupportedRangeUnit = (
     return rangeValue;
   }
 
-  const { unit, value } = rangeValue;
+  if (rangeValue.type === "unit") {
+    const { unit, value } = rangeValue;
 
-  // Polyfill works well with % and px units do not convert
-  if (unit === "px" || unit === "%") {
-    return rangeValue;
+    // Polyfill works well with % and px units do not convert
+    if (unit === "px" || unit === "%") {
+      return rangeValue;
+    }
+
+    const pxValue = convertToPx({ unit, value }, context);
+    return { type: "unit", value: pxValue, unit: "px" };
   }
 
-  const pxValue = convertToPx({ unit, value }, context);
-  return { type: "unit", value: pxValue, unit: "px" };
+  return {
+    type: "unparsed",
+    value: rangeValue.value.replace(
+      /(\d+(?:\.\d+)?)([a-z%]+)/gi,
+      (_match, num, unit) => {
+        if (!isRangeUnit(unit)) {
+          return `${num}${unit}`;
+        }
+
+        const value = convertToSupportedRangeUnit(
+          {
+            type: "unit",
+            value: parseFloat(num),
+            unit,
+          },
+          context
+        );
+
+        if (value.type !== "unit") {
+          return `${num}${unit}`;
+        }
+
+        return `${value.value}${value.unit}`;
+      }
+    ),
+  };
+};
+
+export const evaluateCssExpression = (
+  expr: string,
+  callback: (varName: string) => string | undefined
+): string => {
+  // Helper to parse a var() expression from a given index
+  const parseVar = (
+    str: string,
+    start: number
+  ): { content: string; end: number } => {
+    let open = 0;
+    let i = start;
+    while (i < str.length) {
+      if (str[i] === "(") {
+        open++;
+      } else if (str[i] === ")") {
+        open--;
+        if (open === 0) {
+          break;
+        }
+      }
+      i++;
+    }
+
+    return { content: str.slice(start + 4, i), end: i };
+  };
+
+  // Process the string recursively
+  const process = (str: string): string => {
+    let result = "";
+    let i = 0;
+    while (i < str.length) {
+      if (str.startsWith("var(", i)) {
+        const { content, end } = parseVar(str, i);
+        const parts: string[] = [];
+        let current = "";
+        let nest = 0;
+        for (let j = 0; j < content.length; j++) {
+          const ch = content[j];
+          if (ch === "(") {
+            nest++;
+          } else if (ch === ")") {
+            nest--;
+          }
+          if (ch === "," && nest === 0) {
+            parts.push(current.trim());
+            current = "";
+          } else {
+            current += ch;
+          }
+        }
+        if (current) {
+          parts.push(current.trim());
+        }
+        const varName = parts[0];
+        const fallback = parts[1];
+        let value = callback(varName);
+        if (value === undefined && fallback) {
+          value = process(fallback);
+        }
+        result +=
+          value !== undefined
+            ? value
+            : `var(--error-not-found${varName ?? "-empty"})`;
+        i = end + 1;
+      } else {
+        result += str[i];
+        i++;
+      }
+    }
+    return result;
+  };
+
+  return process(expr);
+};
+
+export const splitOutsideBrackets = (
+  value: string,
+  splitChar: string = " "
+): string[] => {
+  const parts: string[] = [];
+  let current = "";
+  let openBrackets = 0;
+  const str = value.trim();
+
+  for (let i = 0; i < str.length; i++) {
+    const char = str[i];
+
+    if (char === "(") {
+      openBrackets++;
+    } else if (char === ")") {
+      openBrackets--;
+    }
+
+    if (char === splitChar && openBrackets === 0) {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+
+  if (current) {
+    parts.push(current.trim());
+  }
+
+  return parts.filter(Boolean);
 };

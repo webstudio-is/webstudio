@@ -1,6 +1,6 @@
 import { parseCssValue } from "@webstudio-is/css-data";
 import { Box } from "@webstudio-is/design-system";
-import { Scroll } from "./scroll";
+import { AnimateChildren } from "./animate-children";
 
 const DEBUG = false;
 
@@ -24,7 +24,7 @@ export const InOut = {
             <p>
               {loremIpsum} {loremIpsum}
             </p>
-            <Scroll
+            <AnimateChildren
               debug={DEBUG}
               action={{
                 type: "view",
@@ -101,7 +101,7 @@ export const InOut = {
               >
                 HELLO WORLD
               </Box>
-            </Scroll>
+            </AnimateChildren>
           </div>
         ))}
 
