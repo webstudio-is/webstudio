@@ -523,6 +523,12 @@ export const AnimateChildren = forwardRef<
       });
 
       observer.observe(element, { childList: true, subtree: false });
+      if (element.parentElement !== null) {
+        observer.observe(element.parentElement, {
+          childList: true,
+          subtree: false,
+        });
+      }
 
       return () => {
         observer.disconnect();
