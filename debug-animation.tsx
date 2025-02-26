@@ -38,6 +38,8 @@ export const DebugAnimation = ({
           margin: 0.5em;
           white-space: pre-wrap;
           font-family: monospace;
+          z-index: 9999;
+          pointer-events: none;
         }
 
         /* Performance */
@@ -64,12 +66,12 @@ export const DebugAnimation = ({
       document.body.appendChild(container);
     }
 
-    const observedValues = new Map<Element, { x: number; y: number }>();
+    const observedValues = new Map<Element, { x: number; width: number }>();
 
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         const bounds = entry.boundingClientRect;
-        observedValues.set(entry.target, { x: bounds.x, y: bounds.y });
+        observedValues.set(entry.target, { x: bounds.x, width: bounds.width });
       }
     });
 
@@ -83,7 +85,11 @@ export const DebugAnimation = ({
       const rect = element.getBoundingClientRect();
 
       return {
-        x: rect.x - nonTansformedXY.x,
+        x:
+          rect.x -
+          nonTansformedXY.x +
+          rect.width / 2 -
+          nonTansformedXY.width / 2,
         y: 0, // any scrolls kills the calculation
       };
     };
