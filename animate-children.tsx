@@ -31,6 +31,7 @@ import type {
 } from "@webstudio-is/sdk";
 import { animationCanPlayOnCanvasProperty } from "../src/shared/consts";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
+import { DebugAnimation } from "./debug-animation";
 
 const componentAttributeId = `data-ws-animate-id`;
 
@@ -246,6 +247,14 @@ const getTimeline = (
   }
 };
 
+const getAnimationId = (id: string, animationName: string, index: number) => {
+  return `${animationName}-=#=-${id}-=#=-${index}`;
+};
+
+const getNameFromAninmationId = (id: string) => {
+  return id.split("-=#=-")[0];
+};
+
 const Animate = ({ id, action }: { id: string; action: AnimationAction }) => {
   useLayoutEffect(() => {
     const selector = createChildrenSelector(id);
@@ -318,7 +327,7 @@ const Animate = ({ id, action }: { id: string; action: AnimationAction }) => {
             // @ts-expect-error missing in types
             rangeStart,
             rangeEnd,
-            id: `${animation.name} - ${index}`,
+            id: getAnimationId(id, animation.name ?? "-", index),
           });
 
           return () => {
@@ -402,6 +411,43 @@ type AnimateChildrenProps = {
   children?: React.ReactNode;
   action?: AnimationAction;
   [animationCanPlayOnCanvasProperty]?: boolean;
+};
+
+const handleGetDebugContent = (element: HTMLElement) => {
+  const animationsProgress = element.getAnimations().map((anim) => ({
+    name: getNameFromAninmationId(anim.id),
+    progress: anim.effect?.getComputedTiming().progress,
+  }));
+
+  const textLines = animationsProgress.map(({ name, progress }) =>
+    progress == null
+      ? `${name}: idle`
+      : `${name}: ${(progress * 100).toFixed(1)}%`
+  );
+
+  // If no animations, return empty string
+  if (textLines.length === 0) {
+    return "";
+  }
+
+  // Find longest line
+  const longestLength = Math.max(...textLines.map((line) => line.length));
+
+  // Pad each line to match the longest length
+  const paddedLines = textLines.map((line) => {
+    const lastSpaceIndex = line.lastIndexOf(" ");
+    if (lastSpaceIndex === -1) {
+      return line.padEnd(longestLength);
+    }
+
+    const firstPart = line.substring(0, lastSpaceIndex);
+    const lastPart = line.substring(lastSpaceIndex + 1);
+    const spacesToAdd = longestLength - line.length;
+
+    return `${firstPart}${" ".repeat(spacesToAdd + 1)}${lastPart}`;
+  });
+
+  return paddedLines.join("\n");
 };
 
 // @todo: With high probablity it will be unified animation object
@@ -488,6 +534,8 @@ export const AnimateChildren = forwardRef<
       ? (action?.isPinned ?? false) || (canPlayOnCanvas ?? false)
       : true;
 
+    const canDebug = renderer === undefined ? false : (action?.debug ?? false);
+
     return (
       <>
         {action && canAnimate && (
@@ -507,6 +555,13 @@ export const AnimateChildren = forwardRef<
                 {debug && <DebugDelayLoader />}
               </ErrorBoundary>
               <Animate key={updateKey} id={id} action={action} />
+              {canDebug && (
+                <DebugAnimation
+                  key={`${updateKey}-debug`}
+                  selector={createChildrenSelector(id)}
+                  getContent={handleGetDebugContent}
+                />
+              )}
             </Suspense>
           </ClientOnly>
         )}

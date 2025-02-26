@@ -30,6 +30,7 @@ export const InOut = {
                 type: "view",
                 animations: [
                   {
+                    name: "Fade In",
                     timing: {
                       fill: "backwards",
                       rangeStart: [
@@ -59,6 +60,7 @@ export const InOut = {
                     ],
                   },
                   {
+                    name: "Fade Out",
                     timing: {
                       fill: "forwards",
                       rangeStart: [
