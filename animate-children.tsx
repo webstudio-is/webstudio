@@ -125,7 +125,7 @@ const getScrollRangeValue = (
     case "exit":
     case "entry-crossing":
     case "exit-crossing":
-      return `${name} ${convertedValue}`;
+      return `${name} calc(0% + ${convertedValue})`;
 
     default:
       name satisfies never;
