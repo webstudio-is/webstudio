@@ -32,6 +32,12 @@ import type {
 import { animationCanPlayOnCanvasProperty } from "../src/shared/consts";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { DebugAnimation } from "./debug-animation";
+import {
+  getProxySubjectId,
+  isProxySample,
+  isProxySubjectOnly,
+  noInitialAnimationAttribute,
+} from "./shared/proxy-helpers";
 
 const componentAttributeId = `data-ws-animate-id`;
 
@@ -56,11 +62,19 @@ const createSelector = (id: string) => `[${componentAttributeId}="${id}"]`;
  *
  * The idea is to include children of `AnimateChildren` in the main selector:
  * ```
- * [data-ws-animation={id}] > :not([data-ws-animation]), [data-ws-animation={id}] > [data-ws-animation] > :not([data-ws-animation])
+ * [data-ws-animate-id={id}] > :not([data-ws-animate-id]), [data-ws-animate-id={id}] > [data-ws-animate-id] > :not([data-ws-animate-id])
  * ```
  */
-const createChildrenSelector = (id: string, maxComposableLevel: number = 5) => {
-  const selector = [createSelector(id), `:not([${componentAttributeId}])`];
+const createChildrenSelector = (
+  id: string,
+  excludeNoInitialAnimation: boolean = false,
+  maxComposableLevel: number = 5
+) => {
+  const childSelector = excludeNoInitialAnimation
+    ? `:not(:is([${componentAttributeId}], [${noInitialAnimationAttribute}]))`
+    : `:not(:is([${componentAttributeId}]))`;
+
+  const selector = [createSelector(id), childSelector];
   const result = [];
 
   for (let i = 0; i < maxComposableLevel; ++i) {
@@ -192,7 +206,8 @@ const getTimeline = (
   action: AnimationAction,
   element: HTMLElement,
   index: number,
-  total: number
+  total: number,
+  proxySubjects: Map<string, HTMLElement>
 ) => {
   const type = action.type;
   switch (type) {
@@ -213,7 +228,7 @@ const getTimeline = (
     case "view": {
       const subject = action.subject
         ? getSubjectElement(action.subject, element)
-        : element;
+        : (proxySubjects.get(element.id) ?? element);
 
       if (subject === undefined) {
         console.error("Subject is not found ", action.subject);
@@ -255,6 +270,8 @@ const getNameFromAninmationId = (id: string) => {
   return id.split("-=#=-")[0];
 };
 
+const nonAnimatableTags = new Set(["STYLE", "SCRIPT", "LINK", "META", "TITLE"]);
+
 const Animate = ({ id, action }: { id: string; action: AnimationAction }) => {
   useLayoutEffect(() => {
     const selector = createChildrenSelector(id);
@@ -271,56 +288,147 @@ const Animate = ({ id, action }: { id: string; action: AnimationAction }) => {
 
     const total = elementsAnimations.length;
 
-    const disposables = elementsAnimations
-      .map(([element, animation], index) => {
-        if (element instanceof HTMLElement) {
-          const timeline = getTimeline(action, element, index, total);
+    const disposables: (() => void)[] = [];
 
-          if (timeline === undefined) {
-            return;
-          }
+    let index = 0;
 
-          const keyframeEffectOptoins: KeyframeEffectOptions = {
-            easing: animation.timing.easing,
-            fill: animation.timing.fill,
-            // composite: "replace",
+    const proxySubjects = new Map<string, HTMLElement>();
+
+    const isProxyProgress = (element: Element) => proxySubjects.has(element.id);
+
+    for (const element of elements) {
+      if (!(element instanceof HTMLElement)) {
+        continue;
+      }
+
+      if (nonAnimatableTags.has(element.tagName)) {
+        continue;
+      }
+
+      if (isProxySubjectOnly(element)) {
+        proxySubjects.set(getProxySubjectId(element), element);
+        continue;
+      }
+
+      for (const animation of action.animations) {
+        const timeline = getTimeline(
+          action,
+          element,
+          index,
+          total,
+          proxySubjects
+        );
+
+        if (timeline === undefined) {
+          return;
+        }
+
+        const keyframeEffectOptoins: KeyframeEffectOptions = {
+          easing: animation.timing.easing,
+          fill: animation.timing.fill,
+          // composite: "replace",
+        };
+
+        const rangeStart = animation.timing.rangeStart
+          ? getScrollRangeValue(
+              animation.timing.rangeStart,
+              element,
+              index,
+              total
+            )
+          : undefined;
+
+        const rangeEnd = animation.timing.rangeEnd
+          ? getScrollRangeValue(
+              animation.timing.rangeEnd,
+              element,
+              index,
+              total
+            )
+          : undefined;
+
+        const keyframes = animation.keyframes.map((animationKeyframe) => {
+          const keyframe: Keyframe = {
+            offset: animationKeyframe.offset,
+            // composite: "auto",
+            // Probably having linear() easing we don't need easing per keyframe
+            // easing: animationKeyframe.easing,
           };
 
-          const rangeStart = animation.timing.rangeStart
-            ? getScrollRangeValue(
-                animation.timing.rangeStart,
-                element,
-                index,
-                total
-              )
-            : undefined;
+          for (const [property, value] of Object.entries(
+            animationKeyframe.styles
+          )) {
+            if (property.startsWith("--")) {
+              const initialValue =
+                getComputedStyle(element).getPropertyValue(property) || "0";
+              try {
+                if ("registerProperty" in CSS) {
+                  CSS.registerProperty({
+                    // Seems like this syntax makes most properties animatable
+                    // order matters
+                    // for example moving <number> below the <length> makes opacity: var(--opacity) non animateable
+                    syntax: [
+                      "<number> | <number>+ | <number>#",
+                      "<angle> | <angle>+ | <angle>#",
+                      "<color> | <color>+ | <color>#",
+                      "<length> | <length>+ | <length>#",
+                      "<integer> | <integer>+ | <integer>#",
+                      "<percentage> | <percentage>+ | <percentage>#",
+                      "<length-percentage> | <length-percentage>+ | <length-percentage>#",
+                      "<resolution> | <string> | <time> | <custom-ident> | <image>",
+                      "<transform-function> | <transform-list> | <url>",
+                    ].join(" | "),
+                    inherits: true,
+                    initialValue,
+                    name: property,
+                  });
+                }
+              } catch (error) {
+                if (
+                  error instanceof DOMException &&
+                  error.name === "InvalidModificationError"
+                ) {
+                  // expected error
+                } else {
+                  console.error(
+                    `Property registration error property="${property}" value="${initialValue}"`,
+                    error
+                  );
+                }
+              }
 
-          const rangeEnd = animation.timing.rangeEnd
-            ? getScrollRangeValue(
-                animation.timing.rangeEnd,
-                element,
-                index,
-                total
-              )
-            : undefined;
-
-          const keyframes = animation.keyframes.map((animationKeyframe) => {
-            const keyframe: Keyframe = {
-              offset: animationKeyframe.offset,
-              // composite: "auto",
-              // Probably having linear() easing we don't need easing per keyframe
-              // easing: animationKeyframe.easing,
-            };
-
-            for (const [property, value] of Object.entries(
-              animationKeyframe.styles
-            )) {
-              keyframe[camelCase(property)] = toValue(value);
+              keyframe[property] = toValue(value);
+              continue;
             }
-            return keyframe;
-          });
+            keyframe[camelCase(property)] = toValue(value);
+          }
+          return keyframe;
+        });
 
-          const nativeAnimation = element.animate(keyframes, {
+        let nativeAnimation;
+
+        if (isProxyProgress(element)) {
+          // Progress doesn’t animate anything. It’s used by underlying animations to track their progress,
+          // so pass empty keyframes.
+          nativeAnimation = element.animate([], {
+            ...keyframeEffectOptoins,
+            timeline,
+            // @ts-expect-error missing in types
+            rangeStart,
+            rangeEnd,
+            id: getAnimationId(id, animation.name ?? "-", index),
+          });
+        } else if (isProxySample(element)) {
+          // Sample helps underlying animations compute properties at any progress.
+          nativeAnimation = element.animate(keyframes, {
+            easing: "linear",
+            fill: "both",
+            duration: 1000,
+            id: getAnimationId(id, animation.name ?? "-", index),
+          });
+          nativeAnimation.pause();
+        } else {
+          nativeAnimation = element.animate(keyframes, {
             ...keyframeEffectOptoins,
             // Scroll dependent options
             timeline,
@@ -329,13 +437,14 @@ const Animate = ({ id, action }: { id: string; action: AnimationAction }) => {
             rangeEnd,
             id: getAnimationId(id, animation.name ?? "-", index),
           });
-
-          return () => {
-            nativeAnimation.cancel();
-          };
+          index++;
         }
-      })
-      .filter((disposable) => disposable !== undefined);
+
+        disposables.push(() => {
+          nativeAnimation.cancel();
+        });
+      }
+    }
 
     return () => {
       disposables.forEach((dispose) => dispose());
@@ -361,8 +470,9 @@ const StylesBeforeAnimate = ({
 }: {
   id: string;
   action: AnimationAction;
+  reason: string;
 }) => {
-  const selector = createChildrenSelector(id);
+  const selector = createChildrenSelector(id, true);
 
   const animationsWithInitialStyles = action.animations.filter(
     (animation) =>
@@ -546,10 +656,22 @@ export const AnimateChildren = forwardRef<
       <>
         {action && canAnimate && (
           <ClientOnly
-            fallback={<StylesBeforeAnimate id={id} action={action} />}
+            fallback={
+              <StylesBeforeAnimate
+                id={id}
+                action={action}
+                reason="Client Only"
+              />
+            }
           >
             <Suspense
-              fallback={<StylesBeforeAnimate id={id} action={action} />}
+              fallback={
+                <StylesBeforeAnimate
+                  id={id}
+                  action={action}
+                  reason="Suspense"
+                />
+              }
             >
               <ErrorBoundary
                 fallback={null}

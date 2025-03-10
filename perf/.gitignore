@@ -1,0 +1,7 @@
+perf.**
+!perf.tsx
+debug.**
+!debug.tsx
+package.json
+node_modules
+bun.lock

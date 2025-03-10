@@ -90,8 +90,10 @@ function getScrollParent(node: Element | undefined) {
   }
 
   while ((node = getContainingBlock(node))) {
+    if (document.scrollingElement === node) {
+      return node;
+    }
     const style = getComputedStyle(node);
-
     const scrollStyles = ["auto", "scroll", "hidden"];
 
     if (
@@ -112,7 +114,7 @@ function getScrollParent(node: Element | undefined) {
       return node;
     }
   }
-  return document.scrollingElement;
+  return undefined;
 }
 
 export function getAnonymousSourceElement(
