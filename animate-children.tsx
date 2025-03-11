@@ -284,6 +284,10 @@ const nonAnimatableTags = new Set(["STYLE", "SCRIPT", "LINK", "META", "TITLE"]);
 
 const Animate = ({ id, action }: { id: string; action: AnimationAction }) => {
   useLayoutEffect(() => {
+    if (!window.matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+      return;
+    }
+
     const selector = createChildrenSelector(id);
     const elements = document.querySelectorAll(selector);
 
@@ -491,39 +495,52 @@ const StylesBeforeAnimate = ({
 
   let styleContent = "";
 
-  let animationId = 0;
+  const noscripStyleContent = `${selector} { animation: none; }`;
+
+  const style = new Map<string, string>();
+
   for (const animation of animationsWithInitialStyles) {
     const styles = findKeyframeStylesWithZeroOffset(animation.keyframes);
     if (styles === undefined) {
       continue;
     }
 
-    const style = Object.entries(styles).map(
-      ([property, value]) => `${property}:${toValue(value)};`
-    );
+    for (const [property, value] of Object.entries(styles)) {
+      style.set(property, toValue(value));
+    }
+  }
 
-    // We use animation to set initial styles to ensure the exact same behavior
-    // (including specificity and keyframe composition) as the animation executed afterward.
-    styleContent = `
+  // We use animation to set initial styles to ensure the exact same behavior
+  // (including specificity and keyframe composition) as the animation executed afterward.
+  styleContent = `
     ${styleContent}
 
-    @keyframes ws-scroll-animation-${id}-${animationId} {
+    @keyframes ws-scroll-animation-${id} {
       from {
-        ${style}
+        ${[...style.entries()].map(([property, value]) => `${property}:${value};`).join("\n")}
       }
     }
 
-    ${selector} {
-      animation-name: ws-scroll-animation-${id}-${animationId};
-      animation-fill-mode: backwards;
-      animation-play-state: paused;
-      animation-duration: 1ms;
+    @media (prefers-reduced-motion: no-preference) {
+      ${selector} {
+        animation-name: ws-scroll-animation-${id};
+        animation-fill-mode: backwards;
+        animation-play-state: paused;
+        animation-duration: 1ms;
+      }
     }
     `;
-    animationId++;
-  }
 
-  return <style dangerouslySetInnerHTML={{ __html: styleContent }} />;
+  return (
+    <>
+      <style dangerouslySetInnerHTML={{ __html: styleContent }} />
+      <noscript>
+        <style
+          dangerouslySetInnerHTML={{ __html: noscripStyleContent }}
+        ></style>
+      </noscript>
+    </>
+  );
 };
 
 type AnimateChildrenProps = {

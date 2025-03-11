@@ -146,7 +146,7 @@ export const AnimateTextProgress = forwardRef<
     }
 
     [${componentAttributeId}="${id}"] *:has(> span[${wrapTextIndexAttribute}]) {
-      white-space: pre-wrap;
+      white-space-collapse: preserve;
     }
   `
     );
