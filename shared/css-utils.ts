@@ -1,4 +1,4 @@
-import { type RangeUnit, type RangeUnitValue } from "@webstudio-is/sdk";
+import type { RangeUnit, RangeUnitValue } from "@webstudio-is/sdk";
 import { isPolyfillRequired } from "./scroll-polyfill";
 
 const RANGE_UNITS = [
@@ -240,8 +240,20 @@ export const evaluateCssExpression = (
   const process = (str: string): string => {
     let result = "";
     let i = 0;
+
     while (i < str.length) {
-      if (str.startsWith("var(", i)) {
+      if (
+        str.startsWith("sibling-index(", i) ||
+        str.startsWith("sibling-count(", i)
+      ) {
+        let j = i + 14;
+        while (j < str.length && str[j] !== ")") {
+          j++;
+        }
+        result += callback(`${str.slice(i, i + 14)})`);
+
+        i = j + 1;
+      } else if (str.startsWith("var(", i)) {
         const { content, end } = parseVar(str, i);
         const parts: string[] = [];
         let current = "";

@@ -4,13 +4,13 @@ import { AnimateProxy } from "./shared/animate-proxy";
 import { AnimateTextProgress } from "./shared/animate-text-progress";
 
 type AnimateChildrenProps = {
-  charWindow: number;
-  easing: keyof typeof easings;
+  charWindow?: number;
+  easing?: keyof typeof easings;
   children: React.ReactNode;
 };
 
 export const AnimateText = forwardRef<ElementRef<"div">, AnimateChildrenProps>(
-  ({ charWindow = 0, easing = "linear", children, ...props }, ref) => {
+  ({ charWindow = 5, easing = "linear", children, ...props }, ref) => {
     return (
       <AnimateProxy>
         {($progress, getStylesAt) => (

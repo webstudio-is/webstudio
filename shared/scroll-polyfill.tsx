@@ -14,8 +14,7 @@ const polyfill = () => {
   if (clientPolyfillCache === null) {
     clientPolyfillCache = import(
       // @ts-expect-error no types exists
-      // "scroll-timeline-polyfill/dist/scroll-timeline.js"
-      "scroll-timeline-polyfill/src/index.js"
+      "../polyfill/index.js"
     );
   }
   return clientPolyfillCache;

@@ -270,3 +270,38 @@ describe("splitOutsideBrackets", () => {
     ]);
   });
 });
+
+describe("should handle nested sinbling- functions", () => {
+  test.only("should understands sibling-index() and sibling-count()", () => {
+    const cssFunc = "calc(100px * sibling-index() - sibling-count()*1px)";
+    const result = evaluateCssExpression(cssFunc, (varName) => {
+      if (varName === "sibling-index()") {
+        return "5";
+      }
+
+      if (varName === "sibling-count()") {
+        return "51";
+      }
+
+      return undefined;
+    });
+    expect(result).toBe("calc(100px * 5 - 51*1px)");
+  });
+
+  test.only("should understands sibling-index() and sibling-count()", () => {
+    const cssFunc =
+      "calc(100px * sibling-index(  )*sibling-count(   )*1 + max(sibling-count(), sibling-index()))";
+    const result = evaluateCssExpression(cssFunc, (varName) => {
+      if (varName === "sibling-index()") {
+        return "5";
+      }
+
+      if (varName === "sibling-count()") {
+        return "51";
+      }
+
+      return undefined;
+    });
+    expect(result).toBe("calc(100px * 5*51*1 + max(51, 5))");
+  });
+});

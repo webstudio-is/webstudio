@@ -20,7 +20,7 @@ import {
   splitOutsideBrackets,
 } from "./shared/css-utils";
 import { findKeyframeStylesWithZeroOffset } from "./shared/keyframes";
-import { hyphenateProperty, toValue } from "@webstudio-is/css-engine";
+import { toValue } from "@webstudio-is/css-engine/runtime";
 import { getSourceElement, getSubjectElement } from "./shared/scroll";
 import type {
   AnimationAction,
@@ -105,15 +105,25 @@ const getScrollRangeValue = (
   const elementFontSize = parseFloat(computedStyle.fontSize);
 
   const newValue = { ...value };
-  // const style = getComputedStyle(element);
   if (newValue.type === "unparsed") {
     newValue.value = evaluateCssExpression(newValue.value, (varName) => {
+      // sibling-index() and sibling-count()
       if (varName === "--index") {
         return `${index}`;
       }
+
       if (varName === "--total") {
         return `${total}`;
       }
+
+      if (varName === "sibling-index()") {
+        return `${index}`;
+      }
+
+      if (varName === "sibling-count()") {
+        return `${total}`;
+      }
+
       return computedStyle.getPropertyValue(varName);
     });
   }
@@ -489,7 +499,7 @@ const StylesBeforeAnimate = ({
     }
 
     const style = Object.entries(styles).map(
-      ([property, value]) => `${hyphenateProperty(property)}:${toValue(value)};`
+      ([property, value]) => `${property}:${toValue(value)};`
     );
 
     // We use animation to set initial styles to ensure the exact same behavior
