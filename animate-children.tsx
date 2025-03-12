@@ -6,6 +6,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useRef,
   useState,
   type ElementRef,
 } from "react";
@@ -605,6 +606,8 @@ export const AnimateChildren = forwardRef<
     const nakedId = useId();
     const id = escapeCssSpecifier(nakedId);
     const [updateKey, setUpdateKey] = useState(0);
+    const [hardResetKey, setHardResetKey] = useState(0);
+    const previousPinnedRef = useRef(action?.isPinned);
     const { renderer } = useContext(ReactSdkContext);
 
     useEffect(() => {
@@ -631,6 +634,19 @@ export const AnimateChildren = forwardRef<
     }, [id, renderer]);
 
     useEffect(() => {
+      if (action?.isPinned === previousPinnedRef.current) {
+        return;
+      }
+      previousPinnedRef.current = action?.isPinned;
+
+      // Force refresh by toggling the pin button. This is like last resort to avoid reload.
+      if (action?.isPinned) {
+        setHardResetKey((prev) => prev + 1);
+        setUpdateKey((prev) => prev + 1);
+      }
+    }, [action?.isPinned]);
+
+    useEffect(() => {
       const selector = createSelector(id);
       const element = document.querySelector(selector);
       if (element === null) {
@@ -646,6 +662,13 @@ export const AnimateChildren = forwardRef<
         mutations.forEach((mutation) => {
           if (mutation.type === "childList") {
             mutation.addedNodes.forEach((node) => {
+              if (node instanceof HTMLElement && node.tagName === "STYLE") {
+                return;
+              }
+              if (node instanceof HTMLElement && node.tagName === "NOSCRIPT") {
+                return;
+              }
+
               nodes.add(node);
             });
             mutation.removedNodes.forEach((node) => {
@@ -670,7 +693,7 @@ export const AnimateChildren = forwardRef<
       return () => {
         observer.disconnect();
       };
-    }, [id]);
+    }, [id, hardResetKey]);
 
     const isCanvas = renderer === "canvas";
     const canAnimate = isCanvas
@@ -678,6 +701,10 @@ export const AnimateChildren = forwardRef<
       : true;
 
     const canDebug = renderer === undefined ? false : (action?.debug ?? false);
+
+    // Re-render children when `canAnimate` updates.
+    // This is the final chance to resolve any animation issues by toggling canvas animations.
+    // const refreshKey = `${action?.isPinned ?? false}-${canPlayOnCanvas ?? false}`;
 
     return (
       <>
@@ -709,7 +736,7 @@ export const AnimateChildren = forwardRef<
                 <PolyfillLoader />
                 {debug && <DebugDelayLoader />}
               </ErrorBoundary>
-              <Animate key={updateKey} id={id} action={action} />
+              <Animate key={`${updateKey}`} id={id} action={action} />
               {canDebug && (
                 <DebugAnimation
                   key={`${updateKey}-debug`}
@@ -725,6 +752,7 @@ export const AnimateChildren = forwardRef<
           {...{ [componentAttributeId]: id }}
           {...props}
           style={{ display: "contents" }}
+          key={hardResetKey}
         >
           {children}
         </div>

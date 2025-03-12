@@ -106,6 +106,8 @@ type AnimateTextProps = {
 
 const componentAttributeId = "data-ws-animate-text-id";
 
+const componentSelector = (id: string) => `[${componentAttributeId}="${id}"]`;
+
 const multiplyVector = (
   vector: readonly (number | undefined)[],
   scalar: number
@@ -137,32 +139,80 @@ export const AnimateTextProgress = forwardRef<
     const previousStyles = useRef<(string | undefined)[]>([]);
     const getStylesAtRef = useRef(getStylesAt);
     getStylesAtRef.current = getStylesAt;
+    const [updateKey, setUpdateKey] = useState(0);
 
     const [textStyles] = useState(
       () => `
-    [${componentAttributeId}="${id}"] span[${wrapTextIndexAttribute}] {
+    ${componentSelector(id)} span[${wrapTextIndexAttribute}] {
       display: inline-block;
       will-change: translate, scale, opacity;
     }
 
-    [${componentAttributeId}="${id}"] *:has(> span[${wrapTextIndexAttribute}]) {
+    ${componentSelector(id)} *:has(> span[${wrapTextIndexAttribute}]) {
       white-space-collapse: preserve;
     }
   `
     );
 
     useEffect(() => {
-      const rootNode = document.querySelector(
-        `[${componentAttributeId}="${id}"]`
-      );
+      const rootNode = document.querySelector(componentSelector(id));
 
       if (!rootNode) {
         return;
       }
 
       spanNodes.current = wrapTextNodesWithSpans(rootNode);
+      previousStyles.current = [];
+
       // @todo cleanup
-    }, [id]);
+    }, [id, updateKey]);
+
+    useEffect(() => {
+      const rootNode = document.querySelector(componentSelector(id));
+      if (!rootNode) {
+        return;
+      }
+      const observer = new MutationObserver((mutations) => {
+        const nodes = new Set<Node>();
+        let skipUpdate = false;
+
+        // Temporary elements are created to measure sizes during selections and other canvas interactions.
+        // These should not be tracked.
+        mutations.forEach((mutation) => {
+          if (mutation.type === "childList") {
+            mutation.addedNodes.forEach((node) => {
+              if (node instanceof HTMLElement && node.isContentEditable) {
+                // Ignore content editable nodes
+                skipUpdate = true;
+                return;
+              }
+              nodes.add(node);
+            });
+            mutation.removedNodes.forEach((node) => {
+              if (nodes.has(node)) {
+                nodes.delete(node);
+                return;
+              }
+              nodes.add(node);
+            });
+          }
+        });
+
+        if (skipUpdate) {
+          return;
+        }
+
+        if (nodes.size > 0) {
+          setUpdateKey((prev) => prev + 1);
+        }
+      });
+
+      observer.observe(rootNode, { childList: true, subtree: true });
+
+      return () => {
+        observer.disconnect();
+      };
+    }, [id, updateKey]);
 
     useEffect(() => {
       return $progress.subscribe((progress) => {
@@ -229,7 +279,15 @@ export const AnimateTextProgress = forwardRef<
 
         onRender?.();
       });
-    }, [id, $progress, charWindow, easing, onRender, progressPrecision]);
+    }, [
+      id,
+      $progress,
+      charWindow,
+      easing,
+      onRender,
+      progressPrecision,
+      updateKey,
+    ]);
 
     return (
       <>
@@ -237,6 +295,7 @@ export const AnimateTextProgress = forwardRef<
 
         <div
           ref={ref}
+          key={updateKey}
           {...{ [componentAttributeId]: id }}
           {...props}
           style={{ display: "contents" }}
