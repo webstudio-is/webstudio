@@ -5,6 +5,11 @@ describe("calcOffsets", () => {
     expect(calcOffsets([])).toEqual([]);
   });
 
+  test("returns 1 for a single keyframe with undefined offset", () => {
+    const keyframes = [{ offset: undefined }];
+    expect(calcOffsets(keyframes)).toEqual([1]);
+  });
+
   test("handles array with all offsets defined", () => {
     const keyframes = [{ offset: 0 }, { offset: 0.5 }, { offset: 1 }];
     expect(calcOffsets(keyframes)).toEqual([0, 0.5, 1]);
