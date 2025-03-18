@@ -33,12 +33,18 @@ import type {
 import { animationCanPlayOnCanvasProperty } from "../src/shared/consts";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { DebugAnimation } from "./debug-animation";
+
 import {
   getProxySubjectId,
   isProxySample,
   isProxySubjectOnly,
   noInitialAnimationAttribute,
 } from "./shared/proxy-helpers";
+import {
+  matchMediaBreakpoints,
+  useMatchingBreakpoints,
+} from "./shared/breakpoints";
+import { useMemo } from "react";
 
 const componentAttributeId = `data-ws-animate-id`;
 
@@ -283,7 +289,22 @@ const getNameFromAninmationId = (id: string) => {
 
 const nonAnimatableTags = new Set(["STYLE", "SCRIPT", "LINK", "META", "TITLE"]);
 
-const Animate = ({ id, action }: { id: string; action: AnimationAction }) => {
+const Animate = ({
+  id,
+  action,
+  breakpoints,
+}: {
+  id: string;
+  action: AnimationAction;
+  breakpoints: { id: string; minWidth?: number; maxWidth?: number }[];
+}) => {
+  const matchingBreakpoints = useMatchingBreakpoints(breakpoints);
+
+  const isEnabled = useMemo(
+    () => matchMediaBreakpoints(matchingBreakpoints),
+    [matchingBreakpoints]
+  );
+
   useLayoutEffect(() => {
     if (!window.matchMedia("(prefers-reduced-motion: no-preference)").matches) {
       return;
@@ -326,6 +347,10 @@ const Animate = ({ id, action }: { id: string; action: AnimationAction }) => {
       }
 
       for (const animation of action.animations) {
+        if (isEnabled(animation.enabled) === false) {
+          continue;
+        }
+
         const timeline = getTimeline(
           action,
           element,
@@ -464,7 +489,7 @@ const Animate = ({ id, action }: { id: string; action: AnimationAction }) => {
     return () => {
       disposables.forEach((dispose) => dispose());
     };
-  }, [action, id]);
+  }, [action, id, isEnabled]);
 
   return undefined;
 };
@@ -608,22 +633,25 @@ export const AnimateChildren = forwardRef<
     const [updateKey, setUpdateKey] = useState(0);
     const [hardResetKey, setHardResetKey] = useState(0);
     const previousPinnedRef = useRef(action?.isPinned);
-    const { renderer } = useContext(ReactSdkContext);
+    const { renderer, breakpoints } = useContext(ReactSdkContext);
+    const breakpointsRef = useRef(breakpoints);
 
     useEffect(() => {
+      // In the builder, when switching render modes and/or breakpoints,
+      // animations sometimes fail to recalculate various screen dimensions.
+      // It seems to be a Chrome issue.
+      // I’m not sure if it also occurs on regular websites during resizing
+      // and/or scaling changes. For now, the fix is applied only to the builder.
+      if (renderer === undefined) {
+        return;
+      }
+
       const abortController = new AbortController();
 
       window.addEventListener(
         "resize",
         () => {
-          // In the builder, when switching render modes and/or breakpoints,
-          // animations sometimes fail to recalculate various screen dimensions.
-          // It seems to be a Chrome issue.
-          // I’m not sure if it also occurs on regular websites during resizing
-          // and/or scaling changes. For now, the fix is applied only to the builder.
-          if (renderer !== undefined) {
-            setUpdateKey((prev) => prev + 1);
-          }
+          setUpdateKey((prev) => prev + 1);
         },
         { signal: abortController.signal }
       );
@@ -645,6 +673,20 @@ export const AnimateChildren = forwardRef<
         setUpdateKey((prev) => prev + 1);
       }
     }, [action?.isPinned]);
+
+    useEffect(() => {
+      // Update on breakpoints change, builder only
+      if (renderer === undefined) {
+        return;
+      }
+
+      if (breakpointsRef.current !== breakpoints) {
+        return;
+      }
+      breakpointsRef.current = breakpoints;
+
+      setUpdateKey((prev) => prev + 1);
+    }, [breakpoints]);
 
     useEffect(() => {
       const selector = createSelector(id);
@@ -736,7 +778,12 @@ export const AnimateChildren = forwardRef<
                 <PolyfillLoader />
                 {debug && <DebugDelayLoader />}
               </ErrorBoundary>
-              <Animate key={`${updateKey}`} id={id} action={action} />
+              <Animate
+                key={`${updateKey}`}
+                id={id}
+                action={action}
+                breakpoints={breakpoints}
+              />
               {canDebug && (
                 <DebugAnimation
                   key={`${updateKey}-debug`}
