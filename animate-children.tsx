@@ -686,7 +686,7 @@ export const AnimateChildren = forwardRef<
       breakpointsRef.current = breakpoints;
 
       setUpdateKey((prev) => prev + 1);
-    }, [breakpoints]);
+    }, [breakpoints, renderer]);
 
     useEffect(() => {
       const selector = createSelector(id);
