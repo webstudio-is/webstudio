@@ -30,7 +30,7 @@ import type {
   ScrollNamedRange,
   ViewNamedRange,
 } from "@webstudio-is/sdk";
-import { animationCanPlayOnCanvasProperty } from "../src/shared/consts";
+
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { DebugAnimation } from "./debug-animation";
 
@@ -45,6 +45,7 @@ import {
   useMatchingBreakpoints,
 } from "./shared/breakpoints";
 import { useMemo } from "react";
+import { animationCanPlayOnCanvasAttribute } from "@webstudio-is/react-sdk";
 
 const componentAttributeId = `data-ws-animate-id`;
 
@@ -573,7 +574,7 @@ type AnimateChildrenProps = {
   debug?: boolean;
   children?: React.ReactNode;
   action?: AnimationAction;
-  [animationCanPlayOnCanvasProperty]?: boolean;
+  [animationCanPlayOnCanvasAttribute]?: boolean;
 };
 
 const handleGetDebugContent = (element: HTMLElement) => {
@@ -623,7 +624,7 @@ export const AnimateChildren = forwardRef<
       debug = false,
       children,
       action,
-      [animationCanPlayOnCanvasProperty]: canPlayOnCanvas,
+      [animationCanPlayOnCanvasAttribute]: canPlayOnCanvas,
       ...props
     },
     ref
