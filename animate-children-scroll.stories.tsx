@@ -183,11 +183,11 @@ export const Photo = {
                     offset: 0,
                     styles: {
                       objectPosition: parseCssValue(
-                        "objectPosition",
+                        "object-position",
                         "50% 50%"
                       ),
                       //height: parseCssValue("height", "130vh"),
-                      aspectRatio: parseCssValue("aspectRatio", "0.5"),
+                      aspectRatio: parseCssValue("aspect-ratio", "0.5"),
                     },
                   },
                 ],

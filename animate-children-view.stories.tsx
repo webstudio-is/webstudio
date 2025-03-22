@@ -52,7 +52,7 @@ export const InOut = {
                           ),
                           opacity: parseCssValue("opacity", "0.2"),
                           backgroundColor: parseCssValue(
-                            "backgroundColor",
+                            "background-color",
                             "blue"
                           ),
                         },
@@ -82,7 +82,7 @@ export const InOut = {
                           ),
                           opacity: parseCssValue("opacity", "0.2"),
                           backgroundColor: parseCssValue(
-                            "backgroundColor",
+                            "background-color",
                             "green"
                           ),
                         },
