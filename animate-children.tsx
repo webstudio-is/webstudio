@@ -1,5 +1,6 @@
 import { camelCase } from "change-case";
 import {
+  Children,
   forwardRef,
   Suspense,
   useContext,
@@ -745,9 +746,12 @@ export const AnimateChildren = forwardRef<
 
     const canDebug = renderer === undefined ? false : (action?.debug ?? false);
 
-    // Re-render children when `canAnimate` updates.
-    // This is the final chance to resolve any animation issues by toggling canvas animations.
-    // const refreshKey = `${action?.isPinned ?? false}-${canPlayOnCanvas ?? false}`;
+    const isBannerVisible =
+      renderer === "canvas" && Children.count(children) === 0;
+
+    const childrenToShow = isBannerVisible
+      ? "Add the instances you want to animate."
+      : children;
 
     return (
       <>
@@ -799,10 +803,10 @@ export const AnimateChildren = forwardRef<
           ref={ref}
           {...{ [componentAttributeId]: id }}
           {...props}
-          style={{ display: "contents" }}
+          style={isBannerVisible ? undefined : { display: "contents" }}
           key={hardResetKey}
         >
-          {children}
+          {childrenToShow}
         </div>
       </>
     );
