@@ -22,9 +22,11 @@ import {
 
 export function initPolyfill() {
   // Don't load if browser claims support
-  if (window.ViewTimeline !== undefined) {
-    return true;
-  }
+
+  // Uncomment when Chrome 134.0.0.0 will not be used https://issues.chromium.org/issues/403708813
+  // if (window.ViewTimeline !== undefined) {
+  //   return true;
+  // }
 
   if (
     !Reflect.defineProperty(window, "ScrollTimeline", { value: ScrollTimeline })
