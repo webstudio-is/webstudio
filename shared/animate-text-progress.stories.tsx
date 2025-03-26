@@ -38,7 +38,7 @@ const meta: Meta<typeof TextProgress> = {
     customProgress: {
       control: { type: "range", min: 0, max: 1, step: 0.01 },
     },
-    charWindow: {
+    slidingWindow: {
       control: { type: "range", min: 0, max: 100, step: 1 },
     },
     easing: {
@@ -63,7 +63,7 @@ export const WithMixedContent: Story = {
 
   args: {
     customProgress: 0,
-    charWindow: 5,
+    slidingWindow: 5,
     easing: "linear",
     getStylesAt: defaultGetStylesAt,
     children: (

@@ -11,21 +11,25 @@ import { easings } from "./easings";
 import type { Atom } from "nanostores";
 import type { Progress } from "./proxy-helpers";
 
-const wrapTextIndexAttribute = "data-ws-index";
+const wrapTextAnimateAttribute = "data-ws-text-animate";
+// Used only for cleanup purposes
+const wrapTextNonAnimateAttribute = "data-ws-text-non-animate";
 
-export const wrapTextNodesWithSpans = (rootNode: Element) => {
+export const wrapTextNodesWithSpans = (
+  rootNode: Element,
+  splitBy: string | RegExp
+) => {
   let index = 0;
-  const textMap = new Map();
 
   const iterator = document.createNodeIterator(rootNode, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
-      node.parentElement?.hasAttribute(wrapTextIndexAttribute)
+      node.parentElement?.hasAttribute(wrapTextAnimateAttribute)
         ? NodeFilter.FILTER_REJECT
         : NodeFilter.FILTER_ACCEPT,
   });
 
   const textNodes = [];
-  const spanNodes: HTMLElement[] = [];
+  const disposables: Array<() => void> = [];
 
   for (
     let textNode = iterator.nextNode();
@@ -37,32 +41,65 @@ export const wrapTextNodesWithSpans = (rootNode: Element) => {
 
   for (const textNode of textNodes) {
     const text = textNode.nodeValue;
+
     if (text === null || text.trim().length === 0) {
       continue; // Ignore empty text nodes
     }
 
-    textMap.set(index, text); // Store original text
+    const textParts = text.split(splitBy);
 
     const fragment = document.createDocumentFragment();
-    for (const char of text) {
+
+    for (const part of textParts) {
       const span = document.createElement("span");
-      span.setAttribute(wrapTextIndexAttribute, `${index++}`);
+      if (typeof splitBy === "string" || part.match(splitBy) === null) {
+        span.setAttribute(wrapTextAnimateAttribute, `${index++}`);
+      } else {
+        span.setAttribute(wrapTextNonAnimateAttribute, "");
+      }
       // span.inert = true;
-      span.textContent = char;
+      span.textContent = part;
       fragment.appendChild(span);
-      spanNodes.push(span);
     }
     if (!(textNode instanceof CharacterData)) {
       console.warn("textNode is not an instance of CharacterData");
       continue;
     }
 
+    const parent = textNode.parentElement;
+    const nextSibling = textNode.nextSibling;
+
+    disposables.push(() => {
+      if (parent === null) {
+        return;
+      }
+      if (nextSibling) {
+        parent.insertBefore(textNode, nextSibling);
+      } else {
+        parent.appendChild(textNode);
+      }
+    });
+
     textNode.replaceWith(fragment);
   }
 
-  return rootNode.querySelectorAll<HTMLElement>(
-    `span[${wrapTextIndexAttribute}]`
-  );
+  return [
+    rootNode.querySelectorAll<HTMLElement>(`span[${wrapTextAnimateAttribute}]`),
+
+    () => {
+      // In case of any issues with cleanup, just rerender the whole component
+      // And do not cleanup anything
+      for (const item of rootNode.querySelectorAll<HTMLElement>(
+        `span[${wrapTextAnimateAttribute}], span[${wrapTextNonAnimateAttribute}]`
+      )) {
+        item.remove();
+      }
+
+      for (const dispose of disposables) {
+        dispose();
+      }
+    },
+  ] as const;
 };
 
 /**
@@ -97,11 +134,13 @@ type AnimateTextProps = {
     progress: Progress,
     progressPrecision: number
   ) => Record<string, string>;
-  charWindow: number;
-  easing: keyof typeof easings;
   children: React.ReactNode;
   progressPrecision?: number;
   onRender?: () => void;
+  // Public (user-defined) props
+  slidingWindow: number;
+  easing: keyof typeof easings;
+  splitBy: string | RegExp;
 };
 
 const componentAttributeId = "data-ws-animate-text-id";
@@ -122,8 +161,9 @@ export const AnimateTextProgress = forwardRef<
   (
     {
       $progress,
-      charWindow,
+      slidingWindow,
       easing,
+      splitBy,
       getStylesAt,
       onRender,
       children,
@@ -143,12 +183,12 @@ export const AnimateTextProgress = forwardRef<
 
     const [textStyles] = useState(
       () => `
-    ${componentSelector(id)} span[${wrapTextIndexAttribute}] {
+    ${componentSelector(id)} span[${wrapTextAnimateAttribute}] {
       display: inline-block;
       will-change: translate, scale, opacity;
     }
 
-    ${componentSelector(id)} *:has(> span[${wrapTextIndexAttribute}]) {
+    ${componentSelector(id)} *:has(> span[${wrapTextAnimateAttribute}]) {
       white-space-collapse: preserve;
     }
   `
@@ -161,11 +201,14 @@ export const AnimateTextProgress = forwardRef<
         return;
       }
 
-      spanNodes.current = wrapTextNodesWithSpans(rootNode);
+      const [nodes, dispose] = wrapTextNodesWithSpans(rootNode, splitBy);
+
+      spanNodes.current = nodes;
       previousStyles.current = [];
 
+      return dispose;
       // @todo cleanup
-    }, [id, updateKey]);
+    }, [id, splitBy, updateKey]);
 
     useEffect(() => {
       const rootNode = document.querySelector(componentSelector(id));
@@ -238,7 +281,7 @@ export const AnimateTextProgress = forwardRef<
             continue;
           }
 
-          const max = spans.length + charWindow - 1;
+          const max = spans.length + slidingWindow - 1;
 
           const textProgress = multiplyVector(progress, max);
 
@@ -250,7 +293,7 @@ export const AnimateTextProgress = forwardRef<
             tp === undefined
               ? undefined
               : 0 < tp && tp < max
-                ? 1 - step(ease, tp, charWindow, i)
+                ? 1 - step(ease, tp, slidingWindow, i)
                 : tp
           );
 
@@ -282,7 +325,7 @@ export const AnimateTextProgress = forwardRef<
     }, [
       id,
       $progress,
-      charWindow,
+      slidingWindow,
       easing,
       onRender,
       progressPrecision,

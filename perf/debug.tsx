@@ -4,6 +4,7 @@
 // rm package.json
 // bun --port 4002 '**/*.html'
 
+import * as React from "react";
 import { useEffect, useRef, useState } from "react";
 import { atom } from "nanostores";
 import { AnimateTextProgress } from "../shared/animate-text-progress";
@@ -239,7 +240,8 @@ export const Perf = () => {
                 <AnimateTextProgress
                   $progress={$progress}
                   getStylesAt={getStylesAt}
-                  charWindow={3}
+                  slidingWindow={3}
+                  splitBy={""}
                   easing="linear"
                 >
                   {children}

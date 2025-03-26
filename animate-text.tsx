@@ -4,14 +4,25 @@ import { AnimateProxy } from "./shared/animate-proxy";
 import { AnimateTextProgress } from "./shared/animate-text-progress";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 
+const split = {
+  char: "",
+  space: /( )/,
+  'symbol "#"': /#/,
+  'symbol "~"': /~/,
+};
+
 type AnimateChildrenProps = {
   charWindow?: number;
   easing?: keyof typeof easings;
   children: React.ReactNode;
+  splitBy?: keyof typeof split;
 };
 
 export const AnimateText = forwardRef<ElementRef<"div">, AnimateChildrenProps>(
-  ({ charWindow = 5, easing = "linear", children, ...props }, ref) => {
+  (
+    { charWindow = 5, easing = "linear", splitBy = "char", children, ...props },
+    ref
+  ) => {
     const { renderer } = useContext(ReactSdkContext);
     const isBannerVisible =
       renderer === "canvas" && Children.count(children) === 0;
@@ -27,8 +38,9 @@ export const AnimateText = forwardRef<ElementRef<"div">, AnimateChildrenProps>(
             ref={ref}
             $progress={$progress}
             getStylesAt={getStylesAt}
-            charWindow={charWindow}
+            slidingWindow={charWindow}
             easing={easing}
+            splitBy={split[splitBy]}
             {...props}
           >
             {childrenToShow}
@@ -41,3 +53,7 @@ export const AnimateText = forwardRef<ElementRef<"div">, AnimateChildrenProps>(
 
 const displayName = "AnimateText";
 AnimateText.displayName = displayName;
+
+export const __testing__ = {
+  split,
+};

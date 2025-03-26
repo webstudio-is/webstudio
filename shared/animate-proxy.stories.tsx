@@ -1,8 +1,9 @@
 import { parseCssValue } from "@webstudio-is/css-data";
-import { Box } from "@webstudio-is/design-system";
+import { __testing__ } from "../animate-text";
 import { AnimateChildren } from "../animate-children";
 import { AnimateProxy } from "./animate-proxy";
 import { AnimateTextProgress } from "./animate-text-progress";
+import { Box } from "@webstudio-is/design-system";
 
 const DEBUG = false;
 
@@ -86,8 +87,9 @@ export const InOut = {
               {($progress, getStylesAt) => (
                 <AnimateTextProgress
                   $progress={$progress}
+                  splitBy={__testing__.split.char}
                   getStylesAt={getStylesAt}
-                  charWindow={100}
+                  slidingWindow={100}
                   easing="easeInQuart"
                 >
                   {children}
@@ -137,8 +139,9 @@ export const InOut = {
               {($progress, getStylesAt) => (
                 <AnimateTextProgress
                   $progress={$progress}
+                  splitBy={__testing__.split.char}
                   getStylesAt={getStylesAt}
-                  charWindow={50}
+                  slidingWindow={50}
                   easing="easeInQuart"
                 >
                   {children}
@@ -211,9 +214,10 @@ export const MinDebug = {
           <AnimateProxy>
             {($progress, getStylesAt) => (
               <AnimateTextProgress
+                splitBy={__testing__.split.char}
                 $progress={$progress}
                 getStylesAt={getStylesAt}
-                charWindow={5}
+                slidingWindow={5}
                 easing="linear"
               >
                 {children}

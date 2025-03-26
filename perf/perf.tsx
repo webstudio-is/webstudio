@@ -3,7 +3,7 @@
 // rm bun.lock
 // rm package.json
 // bun --port 4002 '**/*.html'
-
+import * as React from "react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { rafInterval } from "../shared/raf-interval";
 import { atom } from "nanostores";
@@ -122,7 +122,7 @@ const handleRender = () => {
   $count.set($count.get() + 1);
 };
 
-const charWindow = 1500;
+const slidingWindow = 1500;
 
 const DoWorkProgress = ({ children }: { children: ReactNode }) => {
   const [$progress] = useState(() => atom([0]));
@@ -140,7 +140,8 @@ const DoWorkProgress = ({ children }: { children: ReactNode }) => {
   return (
     <AnimateTextProgress
       $progress={$progress}
-      charWindow={charWindow}
+      slidingWindow={slidingWindow}
+      splitBy={""}
       easing={"linear"}
       getStylesAt={defaultGetStylesAt}
       onRender={handleRender}
