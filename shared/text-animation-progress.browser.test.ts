@@ -1,7 +1,7 @@
 /// <reference types="@vitest/browser/matchers" />
 
 import { afterEach, expect, test } from "vitest";
-import { wrapTextNodesWithSpans } from "./animate-text-progress";
+import { wrapTextNodesWithSpans } from "./text-animation-progress";
 import { __testing__ } from "../animate-text";
 
 // Prettier formatting works inside html`` template literals

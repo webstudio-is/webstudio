@@ -12,16 +12,10 @@ export function isCanonical(unit) {
   return canonicalUnits.has(unit.toLowerCase());
 }
 
-export function normalizeAxis(axis, computedStyle) {
+export function normalizeAxis(axis) {
   if (["x", "y"].includes(axis)) return axis;
 
-  if (!computedStyle) {
-    throw new Error(
-      "To determine the normalized axis the computedStyle of the source is required."
-    );
-  }
-
-  const horizontalWritingMode = computedStyle.writingMode == "horizontal-tb";
+  const horizontalWritingMode = true;
   if (axis === "block") {
     axis = horizontalWritingMode ? "y" : "x";
   } else if (axis === "inline") {

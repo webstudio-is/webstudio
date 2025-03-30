@@ -87,6 +87,10 @@ const isPolyfillRequiredPromise = detectIsPolyfillRequired();
 
 isPolyfillRequiredPromise.then((isRequired) => {
   isPolyfillRequired = isRequired;
+  if (typeof window !== "undefined") {
+    // @ts-expect-error temporary solution
+    window.__ws__tmp_isPolyfillRequired = isRequired;
+  }
 });
 
 export const PolyfillLoader = () => {

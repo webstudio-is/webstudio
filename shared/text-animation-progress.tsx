@@ -128,6 +128,9 @@ export const step = (
   return ease(t);
 };
 
+const clamp = (value: number, min: number, max: number) =>
+  Math.min(Math.max(value, min), max);
+
 type AnimateTextProps = {
   $progress: Atom<Progress>;
   getStylesAt: (
@@ -154,7 +157,7 @@ const multiplyVector = (
   return vector.map((num) => (num !== undefined ? num * scalar : undefined));
 };
 
-export const AnimateTextProgress = forwardRef<
+export const TextAnimationProgress = forwardRef<
   ElementRef<"div">,
   AnimateTextProps
 >(
@@ -173,6 +176,7 @@ export const AnimateTextProgress = forwardRef<
     },
     ref
   ) => {
+    slidingWindow = Math.max(0, slidingWindow);
     const nakedId = useId();
     const id = escapeCssSpecifier(nakedId);
     const spanNodes = useRef<NodeListOf<HTMLElement>>();
@@ -207,7 +211,6 @@ export const AnimateTextProgress = forwardRef<
       previousStyles.current = [];
 
       return dispose;
-      // @todo cleanup
     }, [id, splitBy, updateKey]);
 
     useEffect(() => {
@@ -292,9 +295,7 @@ export const AnimateTextProgress = forwardRef<
           const t = textProgress.map((tp) =>
             tp === undefined
               ? undefined
-              : 0 < tp && tp < max
-                ? 1 - step(ease, tp, slidingWindow, i)
-                : tp
+              : 1 - step(ease, clamp(tp, 0, max), slidingWindow, i)
           );
 
           const styles = getStylesAtRef.current(t, progressPrecision);

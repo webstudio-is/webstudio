@@ -7,7 +7,7 @@
 import * as React from "react";
 import { useEffect, useRef, useState } from "react";
 import { atom } from "nanostores";
-import { AnimateTextProgress } from "../shared/animate-text-progress";
+import { TextAnimationProgress } from "../shared/text-animation-progress";
 import { AnimateChildren } from "../animate-children";
 import { AnimateProxy } from "../shared/animate-proxy";
 
@@ -237,7 +237,7 @@ export const Perf = () => {
             <H1 />
             <AnimateProxy>
               {($progress, getStylesAt) => (
-                <AnimateTextProgress
+                <TextAnimationProgress
                   $progress={$progress}
                   getStylesAt={getStylesAt}
                   slidingWindow={3}
@@ -245,7 +245,7 @@ export const Perf = () => {
                   easing="linear"
                 >
                   {children}
-                </AnimateTextProgress>
+                </TextAnimationProgress>
               )}
             </AnimateProxy>
           </AnimateChildren>

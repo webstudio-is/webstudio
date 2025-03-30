@@ -42,7 +42,8 @@ function scrollEventSource(source) {
  * @param scrollTimelineInstance {ScrollTimeline}
  */
 function updateInternal(scrollTimelineInstance) {
-  validateSource(scrollTimelineInstance);
+  // @todo: UNCOMMENT IF ISSUES
+  // validateSource(scrollTimelineInstance);
   const details = scrollTimelineOptions.get(scrollTimelineInstance);
   let animations = details.animations;
   if (animations.length === 0) return;
@@ -62,13 +63,13 @@ function updateInternal(scrollTimelineInstance) {
 function directionAwareScrollOffset(source, axis) {
   if (!source) return null;
   const sourceMeasurements = sourceDetails.get(source).sourceMeasurements;
-  const style = getComputedStyle(source);
+
   // All writing modes are vertical except for horizontal-tb.
   // TODO: sideways-lr should flow bottom to top, but is currently unsupported
   // in Chrome.
   // http://drafts.csswg.org/css-writing-modes-4/#block-flow
   let currentScrollOffset = sourceMeasurements.scrollTop;
-  if (normalizeAxis(axis, style) === "x") {
+  if (normalizeAxis(axis) === "x") {
     // Negative values are reported for scrollLeft when the inline text
     // direction is right to left or for vertical text with a right to left
     // block flow. This is a consequence of shifting the scroll origin due to
@@ -99,8 +100,9 @@ export function calculateMaxScrollOffset(source, axis) {
   const sourceMeasurements = sourceDetails.get(source).sourceMeasurements;
   // Only one horizontal writing mode: horizontal-tb.  All other writing modes
   // flow vertically.
-  const horizontalWritingMode =
-    getComputedStyle(source).writingMode == "horizontal-tb";
+  const horizontalWritingMode = true;
+  // istarkov: We do not support horizontal writing mode
+  // getComputedStyle(source).writingMode == "horizontal-tb";
   if (axis === "block") axis = horizontalWritingMode ? "y" : "x";
   else if (axis === "inline") axis = horizontalWritingMode ? "x" : "y";
   if (axis === "y")
@@ -161,6 +163,21 @@ function isValidAxis(axis) {
   return ["block", "inline", "x", "y"].includes(axis);
 }
 
+function memoizeWithin5ms(calc) {
+  let lastCallTime = 0;
+  let lastResult;
+
+  return () => {
+    const now = Date.now();
+    if (now - lastCallTime < 5) {
+      return lastResult;
+    }
+    lastResult = calc();
+    lastCallTime = now;
+    return lastResult;
+  };
+}
+
 /**
  * Read measurements of source element
  * @param {HTMLElement} source
@@ -170,6 +187,15 @@ export function measureSource(source) {
   const style = getComputedStyle(source);
 
   const clientHeight = source.clientHeight;
+
+  const calcClientHeight = memoizeWithin5ms(() => {
+    if (document.scrollingElement === source) {
+      // Safari IOS fix
+      return window.innerHeight;
+    }
+    return clientHeight;
+  });
+
   return {
     scrollLeft: source.scrollLeft,
     scrollTop: source.scrollTop,
@@ -177,11 +203,7 @@ export function measureSource(source) {
     scrollHeight: source.scrollHeight,
     clientWidth: source.clientWidth,
     get clientHeight() {
-      if (document.scrollingElement === source) {
-        // Safari IOS fix
-        return window.innerHeight;
-      }
-      return clientHeight;
+      return calcClientHeight();
     },
     writingMode: style.writingMode,
     direction: style.direction,
@@ -461,6 +483,12 @@ export class ScrollTimeline {
     //   if source is null
     const container = this.source;
     if (!container) return "inactive";
+
+    if (container === document.scrollingElement) {
+      // perf: if source is the viewport and it is 99% of time then it's active
+      return "active";
+    }
+
     let scrollerStyle = getComputedStyle(container);
 
     //   if source does not currently have a CSS layout box
@@ -657,7 +685,7 @@ export function calculateRange(
   let sizes = {
     fontSize: subjectMeasurements.fontSize,
   };
-  if (normalizeAxis(axis, sourceMeasurements) === "x") {
+  if (normalizeAxis(axis) === "x") {
     viewSize = subjectMeasurements.offsetWidth;
     viewPos = subjectMeasurements.left;
     sizes.scrollPadding = [
@@ -844,7 +872,7 @@ export function fractionalOffset(timeline, value) {
     const { sourceMeasurements } = sourceDetails.get(source);
 
     let sourceScrollDistance = undefined;
-    if (normalizeAxis(axis, sourceMeasurements) === "x") {
+    if (normalizeAxis(axis) === "x") {
       sourceScrollDistance =
         sourceMeasurements.scrollWidth - sourceMeasurements.clientWidth;
     } else {
@@ -923,7 +951,7 @@ export class ViewTimeline extends ScrollTimeline {
   }
 
   get source() {
-    validateSource(this);
+    // validateSource(this);
     return scrollTimelineOptions.get(this).source;
   }
 

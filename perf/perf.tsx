@@ -7,7 +7,7 @@ import * as React from "react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { rafInterval } from "../shared/raf-interval";
 import { atom } from "nanostores";
-import { AnimateTextProgress } from "../shared/animate-text-progress";
+import { TextAnimationProgress } from "../shared/text-animation-progress";
 
 const $count = atom(0);
 
@@ -138,7 +138,7 @@ const DoWorkProgress = ({ children }: { children: ReactNode }) => {
   }, [$progress]);
 
   return (
-    <AnimateTextProgress
+    <TextAnimationProgress
       $progress={$progress}
       slidingWindow={slidingWindow}
       splitBy={""}
@@ -147,6 +147,6 @@ const DoWorkProgress = ({ children }: { children: ReactNode }) => {
       onRender={handleRender}
     >
       {children}
-    </AnimateTextProgress>
+    </TextAnimationProgress>
   );
 };

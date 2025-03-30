@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import { AnimateTextProgress } from "./animate-text-progress";
+import { TextAnimationProgress } from "./text-animation-progress";
 import { easings } from "./easings";
 import { useEffect, useState, type ReactNode } from "react";
 import { atom } from "nanostores";
@@ -16,7 +16,7 @@ const defaultGetStylesAt = (
       };
 
 type TextProgressProps = Omit<
-  React.ComponentProps<typeof AnimateTextProgress>,
+  React.ComponentProps<typeof TextAnimationProgress>,
   "$progress"
 > & {
   customProgress: number;
@@ -28,15 +28,15 @@ const TextProgress = ({ customProgress, ...props }: TextProgressProps) => {
     $progress.set([customProgress]);
   }, [customProgress, $progress]);
 
-  return <AnimateTextProgress $progress={$progress} {...props} />;
+  return <TextAnimationProgress $progress={$progress} {...props} />;
 };
 
 const meta: Meta<typeof TextProgress> = {
-  title: "Components/AnimateText",
+  title: "Components/TextAnimationProgress",
   component: TextProgress,
   argTypes: {
     customProgress: {
-      control: { type: "range", min: 0, max: 1, step: 0.01 },
+      control: { type: "range", min: 0, max: 1, step: 0.001 },
     },
     slidingWindow: {
       control: { type: "range", min: 0, max: 100, step: 1 },
@@ -66,6 +66,7 @@ export const WithMixedContent: Story = {
     slidingWindow: 5,
     easing: "linear",
     getStylesAt: defaultGetStylesAt,
+    splitBy: "",
     children: (
       <div>
         <H>Animated Heading</H>

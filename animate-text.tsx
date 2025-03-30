@@ -1,7 +1,7 @@
 import { Children, forwardRef, useContext, type ElementRef } from "react";
 import type { easings } from "./shared/easings";
 import { AnimateProxy } from "./shared/animate-proxy";
-import { AnimateTextProgress } from "./shared/animate-text-progress";
+import { TextAnimationProgress } from "./shared/text-animation-progress";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 
 const split = {
@@ -34,7 +34,7 @@ export const AnimateText = forwardRef<ElementRef<"div">, AnimateChildrenProps>(
     return (
       <AnimateProxy>
         {($progress, getStylesAt) => (
-          <AnimateTextProgress
+          <TextAnimationProgress
             ref={ref}
             $progress={$progress}
             getStylesAt={getStylesAt}
@@ -44,7 +44,7 @@ export const AnimateText = forwardRef<ElementRef<"div">, AnimateChildrenProps>(
             {...props}
           >
             {childrenToShow}
-          </AnimateTextProgress>
+          </TextAnimationProgress>
         )}
       </AnimateProxy>
     );

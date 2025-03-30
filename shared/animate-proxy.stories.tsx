@@ -2,7 +2,7 @@ import { parseCssValue } from "@webstudio-is/css-data";
 import { __testing__ } from "../animate-text";
 import { AnimateChildren } from "../animate-children";
 import { AnimateProxy } from "./animate-proxy";
-import { AnimateTextProgress } from "./animate-text-progress";
+import { TextAnimationProgress } from "./text-animation-progress";
 import { Box } from "@webstudio-is/design-system";
 
 const DEBUG = false;
@@ -85,7 +85,7 @@ export const InOut = {
           ) : (
             <AnimateProxy>
               {($progress, getStylesAt) => (
-                <AnimateTextProgress
+                <TextAnimationProgress
                   $progress={$progress}
                   splitBy={__testing__.split.char}
                   getStylesAt={getStylesAt}
@@ -93,7 +93,7 @@ export const InOut = {
                   easing="easeInQuart"
                 >
                   {children}
-                </AnimateTextProgress>
+                </TextAnimationProgress>
               )}
             </AnimateProxy>
           )}
@@ -137,7 +137,7 @@ export const InOut = {
           ) : (
             <AnimateProxy>
               {($progress, getStylesAt) => (
-                <AnimateTextProgress
+                <TextAnimationProgress
                   $progress={$progress}
                   splitBy={__testing__.split.char}
                   getStylesAt={getStylesAt}
@@ -145,7 +145,7 @@ export const InOut = {
                   easing="easeInQuart"
                 >
                   {children}
-                </AnimateTextProgress>
+                </TextAnimationProgress>
               )}
             </AnimateProxy>
           )}
@@ -213,7 +213,7 @@ export const MinDebug = {
           <h1>HI</h1>
           <AnimateProxy>
             {($progress, getStylesAt) => (
-              <AnimateTextProgress
+              <TextAnimationProgress
                 splitBy={__testing__.split.char}
                 $progress={$progress}
                 getStylesAt={getStylesAt}
@@ -221,7 +221,7 @@ export const MinDebug = {
                 easing="linear"
               >
                 {children}
-              </AnimateTextProgress>
+              </TextAnimationProgress>
             )}
           </AnimateProxy>
         </AnimateChildren>
