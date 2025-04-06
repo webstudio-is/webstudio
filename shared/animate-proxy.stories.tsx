@@ -84,7 +84,7 @@ export const InOut = {
             children
           ) : (
             <AnimateProxy>
-              {($progress, getStylesAt) => (
+              {($progress, _, getStylesAt) => (
                 <TextAnimationProgress
                   $progress={$progress}
                   splitBy={__testing__.split.char}
@@ -136,7 +136,7 @@ export const InOut = {
             children
           ) : (
             <AnimateProxy>
-              {($progress, getStylesAt) => (
+              {($progress, _, getStylesAt) => (
                 <TextAnimationProgress
                   $progress={$progress}
                   splitBy={__testing__.split.char}
@@ -212,7 +212,7 @@ export const MinDebug = {
         >
           <h1>HI</h1>
           <AnimateProxy>
-            {($progress, getStylesAt) => (
+            {($progress, _, getStylesAt) => (
               <TextAnimationProgress
                 splitBy={__testing__.split.char}
                 $progress={$progress}

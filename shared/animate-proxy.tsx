@@ -15,6 +15,7 @@ import { atom, type Atom } from "nanostores";
 type AnimateProxyProps = {
   children: (
     $progress: Atom<Progress>,
+    $visible: Atom<boolean>,
     getStyle: (
       progress: Progress,
       progressPrecision: number
@@ -73,6 +74,7 @@ export const AnimateProxy = forwardRef<HTMLDivElement, AnimateProxyProps>(
     );
 
     const [$progress] = useState(() => atom<Progress>([]));
+    const [$visible] = useState(() => atom<boolean>(false));
 
     useEffect(() => {
       const wrapper = document.querySelector(proxySubjectForSelector(id));
@@ -186,6 +188,25 @@ export const AnimateProxy = forwardRef<HTMLDivElement, AnimateProxyProps>(
       };
     }, [$progress, id, styleCache]);
 
+    useEffect(() => {
+      const wrapper = document.querySelector(proxySubjectForSelector(id));
+      if (wrapper === null) {
+        return;
+      }
+
+      const unobserve = observe(
+        (visible) => {
+          $visible.set(visible);
+        },
+        wrapper,
+        `0px`
+      );
+
+      return () => {
+        unobserve();
+      };
+    }, [$visible, id]);
+
     /**
      * During the RAF cycle, animation progress is read from `animProgressRef`
      * and passed through the `$progress` atom for efficiency (up to 8x faster on Safari and Firefox).
@@ -200,7 +221,7 @@ export const AnimateProxy = forwardRef<HTMLDivElement, AnimateProxyProps>(
           depends on the element’s size, and this element is used as the subject for the following div.
         */}
         <div ref={ref} {...proxySubjectFor(id)}>
-          {props.children($progress, getStyles)}
+          {props.children($progress, $visible, getStyles)}
         </div>
         <style dangerouslySetInnerHTML={{ __html: style }} />
         {/* The element used to read effect.getComputedTiming().progress */}

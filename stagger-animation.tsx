@@ -22,7 +22,7 @@ export const StaggerAnimation = forwardRef<
 
   return (
     <AnimateProxy>
-      {($progress, getStylesAt) => (
+      {($progress, _, getStylesAt) => (
         <StaggerAnimationProgress
           ref={ref}
           $progress={$progress}

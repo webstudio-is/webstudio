@@ -236,7 +236,7 @@ export const Perf = () => {
           >
             <H1 />
             <AnimateProxy>
-              {($progress, getStylesAt) => (
+              {($progress, _, getStylesAt) => (
                 <TextAnimationProgress
                   $progress={$progress}
                   getStylesAt={getStylesAt}

@@ -33,7 +33,7 @@ export const AnimateText = forwardRef<ElementRef<"div">, AnimateChildrenProps>(
 
     return (
       <AnimateProxy>
-        {($progress, getStylesAt) => (
+        {($progress, _, getStylesAt) => (
           <TextAnimationProgress
             ref={ref}
             $progress={$progress}
