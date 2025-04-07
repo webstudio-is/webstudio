@@ -635,7 +635,8 @@ const Animate = ({
             id: animationId,
           });
           nativeAnimation.pause();
-          index++;
+
+          // index++;
         } else {
           nativeAnimation = element.animate(keyframes, {
             ...keyframeEffectTimelineOptions,
@@ -651,7 +652,6 @@ const Animate = ({
           });
 
           createDurationAnimation(nativeAnimation);
-
           index++;
         }
 
