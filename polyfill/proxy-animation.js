@@ -103,6 +103,7 @@ function fromCssNumberish(details, value) {
     if (value.unit === "percent") {
       const rangeDuration = details.rangeDuration ?? 100;
       const duration = effectEnd(details);
+
       return (value.value * duration) / rangeDuration;
     }
 
@@ -337,6 +338,7 @@ function calculateCurrentTime(details) {
   if (!details.timeline) return null;
 
   const timelineTime = fromCssNumberish(details, details.timeline.currentTime);
+
   if (timelineTime === null) return null;
 
   if (details.startTime === null) return null;
@@ -954,9 +956,10 @@ function autoAlignStartTime(details) {
 
   // Store the range duration, until we can find a spec aligned method to calculate iteration duration
   // TODO: Clarify how range duration should be resolved
-  details.rangeDuration = endOffset.value - startOffset.value;
+  details.rangeDuration = endOffset.value - startOffset.value || 0.0001;
   // 7. Set start time to start offset if effective playback rate ≥ 0, and end offset otherwise.
   const playbackRate = effectivePlaybackRate(details);
+
   details.startTime = fromCssNumberish(
     details,
     playbackRate >= 0 ? startOffset : endOffset

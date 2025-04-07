@@ -105,6 +105,7 @@ export const AnimateProxy = forwardRef<HTMLDivElement, AnimateProxyProps>(
         previousAnimations = animations;
 
         const playStates = animations.map((anim) => anim.playState);
+
         const playStatesHasChanged = !shallowEqual(
           previousPlayStates,
           playStates
@@ -123,7 +124,8 @@ export const AnimateProxy = forwardRef<HTMLDivElement, AnimateProxyProps>(
             // Unlike Chrome and the spec, they remove non-running animations from the element's animations.
             // The polyfill uses regular animations, which are removed when they finish.
             // To prevent this, we use a sample animation list kept from removal by setting the fill mode to "both".
-            const anim = animations.find(({ id }) => id === sampleAnim.id);
+            const anim = animations.findLast(({ id }) => id === sampleAnim.id);
+
             if (anim === undefined) {
               return undefined;
             }

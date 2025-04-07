@@ -31,9 +31,9 @@ export const DebugAnimation = ({
        .${infoboxClassName} {
           color: white;
           background-color: oklch(0.268 0.007 34.298 / 0.9);
-          border: 1px solid #ddd;
+
+          border-radius: 8px;
           padding: 10px;
-          border-radius: 0px;
           font-size: 1em;
           margin: 0.5em;
           white-space: pre-wrap;
@@ -115,7 +115,11 @@ export const DebugAnimation = ({
       const update = () => {
         const { x, y } = getTranslateValues(element);
 
-        infobox.textContent = getContentRef.current(element);
+        const newContent = getContentRef.current(element);
+        if (newContent !== infobox.textContent) {
+          infobox.textContent = newContent;
+        }
+
         infobox.style.setProperty("transform", `translate(${x}px, ${y}px)`);
         frameId = requestAnimationFrame(update);
       };

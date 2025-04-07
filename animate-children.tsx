@@ -113,9 +113,14 @@ const getScrollRangeValue = (
   const computedStyle = getComputedStyle(element);
   const elementFontSize = parseFloat(computedStyle.fontSize);
 
-  const newValue = { ...value };
+  let newValue: RangeUnitValue = { ...value };
+
+  if (newValue.type === "var") {
+    newValue = { type: "unparsed", value: toValue(newValue) };
+  }
+
   if (newValue.type === "unparsed") {
-    newValue.value = evaluateCssExpression(newValue.value, (varName) => {
+    newValue.value = evaluateCssExpression(toValue(newValue), (varName) => {
       // sibling-index() and sibling-count()
       if (varName === "--index") {
         return `${index}`;
@@ -281,6 +286,28 @@ const getTimeline = (
   }
 };
 
+const durationToNumber = (duration: string | undefined): number => {
+  if (duration === undefined) {
+    return 1;
+  }
+
+  const parsed = Number.parseFloat(duration);
+
+  if (Number.isNaN(parsed)) {
+    return 1;
+  }
+
+  if (duration.endsWith("ms")) {
+    return parsed;
+  }
+
+  if (duration.endsWith("s")) {
+    return parsed * 1000;
+  }
+
+  return parsed;
+};
+
 const getAnimationId = (id: string, animationName: string, index: number) => {
   return `${animationName}-=#=-${id}-=#=-${index}`;
 };
@@ -295,10 +322,12 @@ const Animate = ({
   id,
   action,
   breakpoints,
+  isCanvas,
 }: {
   id: string;
   action: AnimationAction;
   breakpoints: { id: string; minWidth?: number; maxWidth?: number }[];
+  isCanvas: boolean;
 }) => {
   const matchingBreakpoints = useMatchingBreakpoints(breakpoints);
 
@@ -326,7 +355,12 @@ const Animate = ({
 
     const total = elementsAnimations.length;
 
+    const abortController = new AbortController();
     const disposables: (() => void)[] = [];
+
+    disposables.push(() => {
+      abortController.abort();
+    });
 
     let index = 0;
 
@@ -365,10 +399,17 @@ const Animate = ({
           return;
         }
 
-        const keyframeEffectOptoins: KeyframeEffectOptions = {
-          easing: animation.timing.easing,
+        const computedStyle = getComputedStyle(element);
+
+        const easing = animation.timing.easing
+          ? evaluateCssExpression(animation.timing.easing, (varName) => {
+              return computedStyle.getPropertyValue(varName);
+            })
+          : undefined;
+
+        const keyframeEffectOptions: KeyframeEffectOptions = {
+          easing,
           fill: animation.timing.fill,
-          // composite: "replace",
         };
 
         const rangeStart = animation.timing.rangeStart
@@ -380,7 +421,7 @@ const Animate = ({
             )
           : undefined;
 
-        const rangeEnd = animation.timing.rangeEnd
+        let rangeEnd = animation.timing.rangeEnd
           ? getScrollRangeValue(
               animation.timing.rangeEnd,
               element,
@@ -449,36 +490,168 @@ const Animate = ({
 
         let nativeAnimation;
 
+        const duration =
+          animation.timing.duration === undefined
+            ? undefined
+            : durationToNumber(
+                evaluateCssExpression(
+                  toValue(animation.timing.duration),
+                  (varName) => {
+                    return computedStyle.getPropertyValue(varName);
+                  }
+                )
+              );
+
+        const keyframeEffectTimelineOptions = { ...keyframeEffectOptions };
+
+        if (duration !== undefined) {
+          // We are able to intercept only finish event, making rangeEnd = rangeStart
+          // we will intercept it on rangeStart.
+          rangeEnd = rangeStart;
+
+          // In case of duration animations we have that timeline animations raises finish event
+          // then execute animation with duration
+          // if fillMode is "both" or forwards they combined with new animation
+          if (keyframeEffectTimelineOptions.fill === "both") {
+            keyframeEffectTimelineOptions.fill = "backwards";
+          }
+
+          if (keyframeEffectTimelineOptions.fill === "forwards") {
+            keyframeEffectTimelineOptions.fill = "none";
+          }
+        }
+
+        const animationId = getAnimationId(
+          id,
+          `${animation.name ?? "-"}`,
+          index
+        );
+
+        const createDurationAnimation =
+          duration !== undefined
+            ? (timelineAnimation: Animation) => {
+                // Create a ref to non undefined value for ts types
+                timelineAnimation.addEventListener(
+                  "finish",
+                  () => {
+                    if (!isCanvas) {
+                      timelineAnimation.cancel();
+                    }
+
+                    const durationAnimation = element.animate(keyframes, {
+                      ...keyframeEffectOptions,
+                      duration,
+                      id: animationId,
+                    });
+
+                    disposables.push(() => {
+                      durationAnimation.cancel();
+                    });
+
+                    if (!isCanvas) {
+                      return;
+                    }
+
+                    // On canvas we remove duration animation on any backward scroll
+                    // As I see no other way to undo fill = forwards and fill = both animations
+                    const subject =
+                      action.type === "scroll"
+                        ? document.scrollingElement
+                        : action.type === "view" && action.subject
+                          ? getSubjectElement(action.subject, element)
+                          : (proxySubjects.get(element.id) ?? element);
+
+                    if (subject == null) {
+                      return;
+                    }
+                    const source = getSourceElement("nearest", subject);
+
+                    if (source == null) {
+                      return;
+                    }
+
+                    const scrollHandleElement =
+                      source === document.scrollingElement ? document : source;
+
+                    const axis = action.axis ?? "block";
+                    const isVertical = axis === "block" || axis === "y";
+                    let previosScrollValue = isVertical
+                      ? source.scrollTop
+                      : source.scrollLeft;
+
+                    const handleScroll = () => {
+                      const currentScrollValue = isVertical
+                        ? source.scrollTop
+                        : source.scrollLeft;
+
+                      if (currentScrollValue < previosScrollValue) {
+                        durationAnimation.cancel();
+                        scrollHandleElement.removeEventListener(
+                          "scroll",
+                          handleScroll
+                        );
+                      }
+                      previosScrollValue = currentScrollValue;
+                    };
+
+                    scrollHandleElement.addEventListener(
+                      "scroll",
+                      handleScroll,
+                      {
+                        signal: abortController.signal,
+                        passive: true,
+                      }
+                    );
+                  },
+                  {
+                    signal: abortController.signal,
+                  }
+                );
+              }
+            : () => {};
+
         if (isProxyProgress(element)) {
           // Progress doesn’t animate anything. It’s used by underlying animations to track their progress,
           // so pass empty keyframes.
           nativeAnimation = element.animate([], {
-            ...keyframeEffectOptoins,
+            ...keyframeEffectTimelineOptions,
             timeline,
             // @ts-expect-error missing in types
             rangeStart,
             rangeEnd,
-            id: getAnimationId(id, animation.name ?? "-", index),
+
+            // Undefined duration, doesn't allow finish event to fire in case of rangeStart === rangeEnd (seems like a bug)
+            duration: 1,
+            id: animationId,
           });
+
+          createDurationAnimation(nativeAnimation);
         } else if (isProxySample(element)) {
           // Sample helps underlying animations compute properties at any progress.
           nativeAnimation = element.animate(keyframes, {
             easing: "linear",
             fill: "both",
             duration: 1000,
-            id: getAnimationId(id, animation.name ?? "-", index),
+            id: animationId,
           });
           nativeAnimation.pause();
+          index++;
         } else {
           nativeAnimation = element.animate(keyframes, {
-            ...keyframeEffectOptoins,
+            ...keyframeEffectTimelineOptions,
             // Scroll dependent options
             timeline,
             // @ts-expect-error missing in types
             rangeStart,
             rangeEnd,
-            id: getAnimationId(id, animation.name ?? "-", index),
+
+            // Undefined duration, doesn't allow finish event to fire in case of rangeStart === rangeEnd (seems like a bug)
+            duration: 1,
+            id: animationId,
           });
+
+          createDurationAnimation(nativeAnimation);
+
           index++;
         }
 
@@ -491,7 +664,7 @@ const Animate = ({
     return () => {
       disposables.forEach((dispose) => dispose());
     };
-  }, [action, id, isEnabled]);
+  }, [action, id, isCanvas, isEnabled]);
 
   return undefined;
 };
@@ -580,15 +753,20 @@ type AnimateChildrenProps = {
 
 const handleGetDebugContent = (element: HTMLElement) => {
   const animationsProgress = element.getAnimations().map((anim) => ({
+    id: anim.id,
     name: getNameFromAninmationId(anim.id),
     progress: anim.effect?.getComputedTiming().progress,
   }));
 
-  const textLines = animationsProgress.map(({ name, progress }) =>
-    progress == null
-      ? `${name}: idle`
-      : `${name}: ${(progress * 100).toFixed(1)}%`
-  );
+  const textLines = [
+    ...new Map(
+      animationsProgress.map(({ id, name, progress }) =>
+        progress == null
+          ? [id, `${name}: idle`]
+          : [id, `${name}: ${(progress * 100).toFixed(1)}%`]
+      )
+    ).values(),
+  ];
 
   // If no animations, return empty string
   if (textLines.length === 0) {
@@ -788,6 +966,7 @@ export const AnimateChildren = forwardRef<
                 id={id}
                 action={action}
                 breakpoints={breakpoints}
+                isCanvas={isCanvas}
               />
               {canDebug && (
                 <DebugAnimation

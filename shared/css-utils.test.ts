@@ -109,6 +109,17 @@ describe("convert unparsed To Supported Range Unit", () => {
 });
 
 describe("evaluateCssExpression", () => {
+  test("should replace a simple var in a var", () => {
+    const cssFunc = "var(--xxx)";
+    const result = evaluateCssExpression(cssFunc, (varName) => {
+      if (varName === "--xxx") {
+        return "2";
+      }
+      return undefined;
+    });
+    expect(result).toBe("2");
+  });
+
   test("should replace a simple var without fallback", () => {
     const cssFunc = "calc(100px * var(--xxx))";
     const result = evaluateCssExpression(cssFunc, (varName) => {
