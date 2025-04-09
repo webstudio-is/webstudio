@@ -48,6 +48,7 @@ import {
 import { useMemo } from "react";
 import { animationCanPlayOnCanvasAttribute } from "@webstudio-is/react-sdk";
 import { extractCssProperties } from "./shared/extract-css-properties";
+import { StyleUpdateFix } from "./shared/style-update-fix";
 
 const componentAttributeId = `data-ws-animate-id`;
 
@@ -1032,6 +1033,7 @@ export const AnimateChildren = forwardRef<
               >
                 <PolyfillLoader />
                 {debug && <DebugDelayLoader />}
+                {renderer === "canvas" && <StyleUpdateFix />}
               </ErrorBoundary>
               <Animate
                 key={`${updateKey}`}
