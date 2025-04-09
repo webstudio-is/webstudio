@@ -818,6 +818,30 @@ export const AnimateChildren = forwardRef<
     const breakpointsRef = useRef(breakpoints);
 
     useEffect(() => {
+      // ViewTimeline-Based Scroll-Driven Animations (WAAPI) Not Working When Page Opens in Background Tab (e.g. Cmd+Click)
+      // https://issuetracker.google.com/issues/409512698
+      const abortController = new AbortController();
+      document.addEventListener(
+        "visibilitychange",
+        () => {
+          if (document.visibilityState === "visible") {
+            setUpdateKey((prev) => prev + 1);
+          }
+        },
+        {
+          signal: abortController.signal,
+          once: true,
+        }
+      );
+
+      return () => {
+        abortController.abort();
+      };
+    }, []);
+
+    useEffect(() => {
+      // Intercept custom properties changes on canvas
+      // and force rerender on any change
       if (renderer !== "canvas") {
         return;
       }
