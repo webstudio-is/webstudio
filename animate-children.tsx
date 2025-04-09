@@ -47,6 +47,7 @@ import {
 } from "./shared/breakpoints";
 import { useMemo } from "react";
 import { animationCanPlayOnCanvasAttribute } from "@webstudio-is/react-sdk";
+import { extractCssProperties } from "./shared/extract-css-properties";
 
 const componentAttributeId = `data-ws-animate-id`;
 
@@ -815,6 +816,53 @@ export const AnimateChildren = forwardRef<
     const previousPinnedRef = useRef(action?.isPinned);
     const { renderer, breakpoints } = useContext(ReactSdkContext);
     const breakpointsRef = useRef(breakpoints);
+
+    useEffect(() => {
+      if (renderer !== "canvas") {
+        return;
+      }
+
+      const styleElement = document.querySelector(
+        'style[data-webstudio="user-styles"]'
+      );
+
+      if (styleElement === null) {
+        console.error(
+          'Style element with attribute `data-webstudio="user-styles"` not found'
+        );
+        return;
+      }
+
+      if (styleElement instanceof HTMLStyleElement === false) {
+        return;
+      }
+
+      let customPropertiesSet = extractCssProperties(styleElement);
+
+      const observer = new MutationObserver(() => {
+        const newPropsSet = extractCssProperties(styleElement);
+        // Used only on canvas
+        const diffSet = newPropsSet.symmetricDifference(customPropertiesSet);
+
+        if (diffSet.size === 0) {
+          return;
+        }
+
+        setUpdateKey((prev) => prev + 1);
+
+        customPropertiesSet = newPropsSet;
+      });
+
+      observer.observe(styleElement, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+
+      return () => {
+        observer.disconnect();
+      };
+    }, [id, renderer]);
 
     useEffect(() => {
       // In the builder, when switching render modes and/or breakpoints,
