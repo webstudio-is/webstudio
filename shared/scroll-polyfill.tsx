@@ -1,4 +1,4 @@
-import { use } from "react";
+import { use, useEffect } from "react";
 
 let clientPolyfillCache: null | Promise<void> = null;
 
@@ -94,7 +94,32 @@ isPolyfillRequiredPromise.then((isRequired) => {
 });
 
 export const PolyfillLoader = () => {
-  const isRequired = use(isPolyfillRequiredPromise);
-  use(polyfill(isRequired));
+  const isPolyfillRequired = use(isPolyfillRequiredPromise);
+  use(polyfill(isPolyfillRequired));
+
+  useEffect(() => {
+    // Polyfill doesn't work well with BFCache in Chrome and FF
+    // We are disabling BFCache for these browsers - Chrome 134.x.x.x and FF
+    if (!isPolyfillRequired) {
+      return;
+    }
+
+    const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+
+    if (isSafari) {
+      return;
+    }
+
+    const abortController = new AbortController();
+    // Disable BFCache for Chrome with Polyfill and FF
+    window.addEventListener("unload", () => {}, {
+      signal: abortController.signal,
+    });
+
+    return () => {
+      abortController.abort();
+    };
+  }, [isPolyfillRequired]);
+
   return undefined;
 };
