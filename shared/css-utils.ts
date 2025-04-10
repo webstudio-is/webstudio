@@ -184,9 +184,9 @@ export const convertToSupportedRangeUnit = (
 
   return {
     type: "unparsed",
-    value: rangeValue.value.replace(
-      /(\d+(?:\.\d+)?)([a-z%]+)/gi,
-      (_match, num, unit) => {
+    value: rangeValue.value
+      .toLowerCase()
+      .replace(/(\d+(?:\.\d+)?)([a-z%]+)/gi, (_match, num, unit) => {
         if (!isRangeUnit(unit)) {
           return `${num}${unit}`;
         }
@@ -205,8 +205,7 @@ export const convertToSupportedRangeUnit = (
         }
 
         return `${value.value}${value.unit}`;
-      }
-    ),
+      }),
   };
 };
 

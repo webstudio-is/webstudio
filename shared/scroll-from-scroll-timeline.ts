@@ -22,6 +22,19 @@ export function findClosestAncestor(
   }
 }
 
+export function findClosestAncestorOrSelf(
+  element: Element,
+  matcher: (element: Element) => boolean
+): Element | undefined {
+  let candidate: Element | null = element;
+  while (candidate != null) {
+    if (matcher(candidate)) {
+      return candidate;
+    }
+    candidate = candidate.parentElement;
+  }
+}
+
 function isBlockContainer(element: Element) {
   const style = getComputedStyle(element);
   switch (style.display) {

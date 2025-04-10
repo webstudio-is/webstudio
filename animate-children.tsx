@@ -23,7 +23,11 @@ import {
 } from "./shared/css-utils";
 import { findKeyframeStylesWithZeroOffset } from "./shared/keyframes";
 import { toValue } from "@webstudio-is/css-engine/runtime";
-import { getSourceElement, getSubjectElement } from "./shared/scroll";
+import {
+  getSelfOrStickyAncestorParent,
+  getSourceElement,
+  getSubjectElement,
+} from "./shared/scroll";
 import type {
   AnimationAction,
   InsetUnitValue,
@@ -254,7 +258,9 @@ const getTimeline = (
     case "view": {
       const subject = action.subject
         ? getSubjectElement(action.subject, element)
-        : (proxySubjects.get(element.id) ?? element);
+        : getSelfOrStickyAncestorParent(
+            proxySubjects.get(element.id) ?? element
+          );
 
       if (subject === undefined) {
         console.error("Subject is not found ", action.subject);
@@ -561,7 +567,9 @@ const Animate = ({
                         ? document.scrollingElement
                         : action.type === "view" && action.subject
                           ? getSubjectElement(action.subject, element)
-                          : (proxySubjects.get(element.id) ?? element);
+                          : getSelfOrStickyAncestorParent(
+                              proxySubjects.get(element.id) ?? element
+                            );
 
                     if (subject == null) {
                       return;

@@ -1,5 +1,6 @@
 import {
   findClosestAncestor,
+  findClosestAncestorOrSelf,
   getAnonymousSourceElement as originalGetAnonymousSourceElement,
 } from "./scroll-from-scroll-timeline";
 
@@ -40,8 +41,22 @@ export const getSourceElement = (
   return originalGetAnonymousSourceElement(sourceType, node) ?? undefined;
 };
 
+/**
+ * Native scroll timeline animations use sticky parent element as subject
+ * if subject is sticky or has sticky ancestor.
+ *
+ * But polyfill doesn't support this. So we need to find the parent of the sticky ancestor.
+ */
+export const getSelfOrStickyAncestorParent = (node: Element): Element => {
+  const stickyAncestor = findClosestAncestorOrSelf(node, (element) => {
+    return getComputedStyle(element).position === "sticky";
+  });
+
+  return stickyAncestor?.parentElement ?? node;
+};
+
 export const getSubjectElement = (viewTimelineName: string, node: Element) => {
-  return findClosestAncestor(node, (element) => {
+  const subject = findClosestAncestor(node, (element) => {
     const style = getComputedStyle(element);
 
     if (style.getPropertyValue("view-timeline-name") === viewTimelineName) {
@@ -68,4 +83,10 @@ export const getSubjectElement = (viewTimelineName: string, node: Element) => {
 
     return false;
   });
+
+  if (subject === undefined) {
+    return undefined;
+  }
+
+  return getSelfOrStickyAncestorParent(subject);
 };
