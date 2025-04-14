@@ -1,39 +1,39 @@
 const multiplier = 10000;
 
 export const calcOffsets = (
-  keyframes: { offset?: number | undefined }[]
+  keyframes: { offset?: number | undefined | null }[]
 ): number[] => {
   if (keyframes.length === 0) {
     return [];
   }
 
   const offsets = keyframes.map((k) =>
-    k.offset !== undefined ? k.offset * multiplier : undefined
+    k.offset != null ? k.offset * multiplier : undefined
   );
 
-  if (offsets.length === 1 && offsets[0] === undefined) {
+  if (offsets.length === 1 && offsets[0] == null) {
     return [1];
   }
 
-  if (offsets[0] === undefined) {
+  if (offsets[0] == null) {
     offsets[0] = 0;
   }
 
-  if (offsets.at(-1) === undefined) {
+  if (offsets.at(-1) == null) {
     offsets[offsets.length - 1] = 1 * multiplier;
   }
 
   let prev = 0;
 
   for (let i = 1; i < offsets.length - 1; ) {
-    if (offsets[i] !== undefined) {
+    if (offsets[i] != null) {
       prev = i;
       i++;
       continue;
     }
 
-    if (offsets[i] === undefined) {
-      const next = offsets.findIndex((v, vi) => vi >= i && v !== undefined);
+    if (offsets[i] == null) {
+      const next = offsets.findIndex((v, vi) => vi >= i && v != null);
 
       const step = (offsets[next]! - offsets[prev]!) / (next - prev);
 

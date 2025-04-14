@@ -11,6 +11,7 @@ import { observe } from "./observe";
 import { rafInterval } from "./raf-interval";
 import { shallowEqual } from "shallow-equal";
 import { atom, type Atom } from "nanostores";
+import { isDurationEventAnimation } from "./is-duration-fix";
 
 type AnimateProxyProps = {
   children: (
@@ -150,6 +151,14 @@ export const AnimateProxy = forwardRef<HTMLDivElement, AnimateProxyProps>(
               (fill === "backwards" || fill === "both") &&
               progress === null
             ) {
+              return 0;
+            }
+
+            if (isDurationEventAnimation(anim)) {
+              // This prevents visual glitches in Safari for Duration Event Animations on reload.
+              // To reproduce, run fixtures/webstudio-features,
+              // open http://localhost:5173/text-duration,
+              // reload in Safari, and observe occasional visual glitches.
               return 0;
             }
 

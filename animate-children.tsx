@@ -21,7 +21,10 @@ import {
   evaluateCssExpression,
   splitOutsideBrackets,
 } from "./shared/css-utils";
-import { findKeyframeStylesWithZeroOffset } from "./shared/keyframes";
+import {
+  calcOffsets,
+  findKeyframeStylesWithZeroOffset,
+} from "./shared/keyframes";
 import { toValue } from "@webstudio-is/css-engine/runtime";
 import {
   getSelfOrStickyAncestorParent,
@@ -53,6 +56,8 @@ import { useMemo } from "react";
 import { animationCanPlayOnCanvasAttribute } from "@webstudio-is/react-sdk";
 import { extractCssProperties } from "./shared/extract-css-properties";
 import { StyleUpdateFix } from "./shared/style-update-fix";
+import { createMemoizedTimeline } from "./shared/memoized-timeline";
+import { markAnimationAsDurationEvent } from "./shared/is-duration-fix";
 
 const componentAttributeId = `data-ws-animate-id`;
 
@@ -152,6 +157,24 @@ const getScrollRangeValue = (
     convertToSupportedRangeUnit(newValue, { elementFontSize })
   );
 
+  // Use margin as it supports negative values
+  if (!CSS.supports("margin-top", convertedValue)) {
+    console.warn(`Invalid range value "${convertedValue}"`);
+
+    switch (name) {
+      case "start": {
+        return `0%`;
+      }
+
+      case "end": {
+        return `100%`;
+      }
+
+      default:
+        return name;
+    }
+  }
+
   // See also WAAPI has bug https://issues.chromium.org/issues/40929569#comment9
   // so we are using calc even it it's not needed in some cases
   switch (name) {
@@ -229,6 +252,12 @@ const getInsetValue = (
     convertToSupportedRangeUnit(newValue, { elementFontSize })
   );
 
+  // Use margin as it supports negative values
+  if (!CSS.supports("margin-top", convertedValue)) {
+    console.warn(`Invalid inset value "${convertedValue}"`);
+    return "0%";
+  }
+
   return convertedValue;
 };
 
@@ -262,7 +291,7 @@ const getTimeline = (
             proxySubjects.get(element.id) ?? element
           );
 
-      if (subject === undefined) {
+      if (subject == null) {
         console.error("Subject is not found ", action.subject);
         return;
       }
@@ -282,7 +311,7 @@ const getTimeline = (
         total
       );
 
-      return new ViewTimeline({
+      return createMemoizedTimeline({
         subject,
         axis: action.axis ?? "block",
         inset: `${insetStart} ${insetEnd}`,
@@ -409,11 +438,16 @@ const Animate = ({
 
         const computedStyle = getComputedStyle(element);
 
-        const easing = animation.timing.easing
+        let easing = animation.timing.easing
           ? evaluateCssExpression(animation.timing.easing, (varName) => {
               return computedStyle.getPropertyValue(varName);
             })
-          : undefined;
+          : "linear";
+
+        // Safari linear() is not supported before 17.2
+        easing = CSS.supports("animation-timing-function", easing)
+          ? easing
+          : "linear";
 
         const keyframeEffectOptions: KeyframeEffectOptions = {
           easing,
@@ -511,29 +545,70 @@ const Animate = ({
               );
 
         const keyframeEffectTimelineOptions = { ...keyframeEffectOptions };
-
-        if (duration !== undefined) {
-          // We are able to intercept only finish event, making rangeEnd = rangeStart
-          // we will intercept it on rangeStart.
-          rangeEnd = rangeStart;
-
-          // In case of duration animations we have that timeline animations raises finish event
-          // then execute animation with duration
-          // if fillMode is "both" or forwards they combined with new animation
-          if (keyframeEffectTimelineOptions.fill === "both") {
-            keyframeEffectTimelineOptions.fill = "backwards";
-          }
-
-          if (keyframeEffectTimelineOptions.fill === "forwards") {
-            keyframeEffectTimelineOptions.fill = "none";
-          }
-        }
+        let keyframeTimeline = keyframes;
 
         const animationId = getAnimationId(
           id,
           `${animation.name ?? "-"}`,
           index
         );
+
+        if (duration !== undefined) {
+          // We are able to intercept only finish event, making rangeEnd = rangeStart
+          // we will intercept it on rangeStart.
+          rangeEnd = rangeStart;
+
+          if (isCanvas) {
+            // For duration animations, the timeline animation raises the finish event first.
+            // Then, the duration-based animation executes.
+            // If the fillMode is set to "both" or "forwards,"
+            // the animations will combine incorrectly.
+            // To reproduce: create an Out Duration Animation and observe that it doesn't work correctly on canvas.
+            // Affects Canvas because we are not removing TimelineAnimation on canvas
+            if (keyframeEffectTimelineOptions.fill === "both") {
+              keyframeEffectTimelineOptions.fill = "backwards";
+            }
+
+            if (keyframeEffectTimelineOptions.fill === "forwards") {
+              keyframeEffectTimelineOptions.fill = "none";
+            }
+          } else {
+            // In the real world (not on canvas),
+            // the issue described above doesn't occur since we remove the original animation.
+            // However, another issue arises:
+            // There's sometimes a slight delay between the animation actually finishing
+            // and the corresponding finish event triggering.
+            //
+            // This can cause minor visual glitches upon reload because:
+            // - TimelineAnimation has already finished and reached its final state.
+            // - DurationAnimation has not yet started.
+            //
+            // To fix this, we prevent TimelineAnimation from resetting styles on finish
+            // and adjust its keyframes to explicitly define initial styles at offset 1.
+            if (keyframeEffectTimelineOptions.fill === "backwards") {
+              keyframeEffectTimelineOptions.fill = "both";
+            }
+            if (keyframeEffectTimelineOptions.fill === "none") {
+              keyframeEffectTimelineOptions.fill = "forwards";
+            }
+
+            const offsets = calcOffsets(keyframes);
+            const zeroOffsetKeyframes = keyframes.filter(
+              (_, index) => offsets[index] === 0
+            );
+
+            keyframeTimeline = [
+              ...zeroOffsetKeyframes.map((keyframe) => ({
+                ...keyframe,
+                offset: 0,
+              })),
+              ...zeroOffsetKeyframes.map((keyframe) => ({
+                ...keyframe,
+                offset: 1,
+              })),
+            ];
+          }
+        }
 
         const createDurationAnimation =
           duration !== undefined
@@ -635,6 +710,12 @@ const Animate = ({
             id: animationId,
           });
 
+          if (duration !== undefined) {
+            // In Safari for Stggering and Text duration animations to work without glitches
+            // we need to know is animation is used for firing duration animation
+            disposables.push(markAnimationAsDurationEvent(nativeAnimation));
+          }
+
           createDurationAnimation(nativeAnimation);
         } else if (isProxySample(element)) {
           // Sample helps underlying animations compute properties at any progress.
@@ -648,7 +729,7 @@ const Animate = ({
 
           // index++;
         } else {
-          nativeAnimation = element.animate(keyframes, {
+          nativeAnimation = element.animate(keyframeTimeline, {
             ...keyframeEffectTimelineOptions,
             // Scroll dependent options
             timeline,

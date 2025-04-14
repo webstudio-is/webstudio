@@ -214,6 +214,8 @@ export function measureSource(source) {
   };
 }
 
+const fontSizesCache = new WeakMap();
+
 /**
  * Measure subject element relative to source
  * @param {HTMLElement} source
@@ -235,13 +237,19 @@ export function measureSubject(source, subject) {
   }
   left -= source.offsetLeft + source.clientLeft;
   top -= source.offsetTop + source.clientTop;
-  const style = getComputedStyle(subject);
+
+  let fontSize = fontSizesCache.get(subject);
+  if (!fontSize) {
+    fontSize = getComputedStyle(subject).fontSize;
+    fontSizesCache.set(subject, fontSize);
+  }
+
   return {
     top,
     left,
     offsetWidth: subject.offsetWidth,
     offsetHeight: subject.offsetHeight,
-    fontSize: style.fontSize,
+    fontSize: fontSize,
   };
 }
 
