@@ -21,15 +21,13 @@ export const StaggerAnimation = forwardRef<
   const childrenToShow = isBannerVisible ? "Add children." : children;
 
   return (
-    <AnimateProxy>
+    <AnimateProxy ref={ref} {...props}>
       {($progress, _, getStylesAt) => (
         <StaggerAnimationProgress
-          ref={ref}
           $progress={$progress}
           getStylesAt={getStylesAt}
           slidingWindow={charWindow}
           easing={easing}
-          {...props}
         >
           {childrenToShow}
         </StaggerAnimationProgress>

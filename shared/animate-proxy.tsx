@@ -27,7 +27,7 @@ type AnimateProxyProps = {
 const css = String.raw;
 
 export const AnimateProxy = forwardRef<HTMLDivElement, AnimateProxyProps>(
-  (props, ref) => {
+  ({ children, ...subjectProps }, ref) => {
     const animProgressRef = useRef<HTMLDivElement>(null);
     const animSampleRef = useRef<HTMLDivElement>(null);
     const nakedId = useId();
@@ -231,8 +231,8 @@ export const AnimateProxy = forwardRef<HTMLDivElement, AnimateProxyProps>(
           We can’t use a Proxy wrapper with display: contents because the view animation
           depends on the element’s size, and this element is used as the subject for the following div.
         */}
-        <div ref={ref} {...proxySubjectFor(id)}>
-          {props.children($progress, $visible, getStyles)}
+        <div ref={ref} {...proxySubjectFor(id)} {...subjectProps}>
+          {children($progress, $visible, getStyles)}
         </div>
         <style dangerouslySetInnerHTML={{ __html: style }} />
         {/* The element used to read effect.getComputedTiming().progress */}
