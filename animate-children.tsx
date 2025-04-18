@@ -355,16 +355,40 @@ const getNameFromAninmationId = (id: string) => {
 
 const nonAnimatableTags = new Set(["STYLE", "SCRIPT", "LINK", "META", "TITLE"]);
 
+/**
+ * Returns a function you can call exactly like `element.animate(...)`
+ * but with a try/catch around it.  If animate throws it will call onError.
+ */
+const safeAnimate = (
+  element: HTMLElement,
+  onError: (err: unknown) => void
+): ((
+  ...args: Parameters<HTMLElement["animate"]>
+) => ReturnType<HTMLElement["animate"]> | undefined) => {
+  return (...args: Parameters<HTMLElement["animate"]>) => {
+    try {
+      // TS knows that T["animate"] has signature
+      // (keyframes: Keyframe[]|PropertyIndexedKeyframes, options?: number|KeyframeAnimationOptions) => Animation
+      return element.animate(...args);
+    } catch (err) {
+      onError(err);
+      return;
+    }
+  };
+};
+
 const Animate = ({
   id,
   action,
   breakpoints,
   isCanvas,
+  onError,
 }: {
   id: string;
   action: AnimationAction;
   breakpoints: { id: string; minWidth?: number; maxWidth?: number }[];
   isCanvas: boolean;
+  onError: (err: unknown) => void;
 }) => {
   const matchingBreakpoints = useMatchingBreakpoints(breakpoints);
 
@@ -621,14 +645,17 @@ const Animate = ({
                       timelineAnimation.cancel();
                     }
 
-                    const durationAnimation = element.animate(keyframes, {
-                      ...keyframeEffectOptions,
-                      duration,
-                      id: animationId,
-                    });
+                    const durationAnimation = safeAnimate(element, onError)(
+                      keyframes,
+                      {
+                        ...keyframeEffectOptions,
+                        duration,
+                        id: animationId,
+                      }
+                    );
 
                     disposables.push(() => {
-                      durationAnimation.cancel();
+                      durationAnimation?.cancel();
                     });
 
                     if (!isCanvas) {
@@ -670,7 +697,7 @@ const Animate = ({
                         : source.scrollLeft;
 
                       if (currentScrollValue < previosScrollValue) {
-                        durationAnimation.cancel();
+                        durationAnimation?.cancel();
                         scrollHandleElement.removeEventListener(
                           "scroll",
                           handleScroll
@@ -698,7 +725,7 @@ const Animate = ({
         if (isProxyProgress(element)) {
           // Progress doesn’t animate anything. It’s used by underlying animations to track their progress,
           // so pass empty keyframes.
-          nativeAnimation = element.animate([], {
+          nativeAnimation = safeAnimate(element, onError)([], {
             ...keyframeEffectTimelineOptions,
             timeline,
             // @ts-expect-error missing in types
@@ -710,26 +737,28 @@ const Animate = ({
             id: animationId,
           });
 
-          if (duration !== undefined) {
+          if (duration !== undefined && nativeAnimation !== undefined) {
             // In Safari for Stggering and Text duration animations to work without glitches
             // we need to know is animation is used for firing duration animation
             disposables.push(markAnimationAsDurationEvent(nativeAnimation));
           }
 
-          createDurationAnimation(nativeAnimation);
+          if (nativeAnimation !== undefined) {
+            createDurationAnimation(nativeAnimation);
+          }
         } else if (isProxySample(element)) {
           // Sample helps underlying animations compute properties at any progress.
-          nativeAnimation = element.animate(keyframes, {
+          nativeAnimation = safeAnimate(element, onError)(keyframes, {
             easing: "linear",
             fill: "both",
             duration: 1000,
             id: animationId,
           });
-          nativeAnimation.pause();
+          nativeAnimation?.pause();
 
           // index++;
         } else {
-          nativeAnimation = element.animate(keyframeTimeline, {
+          nativeAnimation = safeAnimate(element, onError)(keyframeTimeline, {
             ...keyframeEffectTimelineOptions,
             // Scroll dependent options
             timeline,
@@ -742,12 +771,14 @@ const Animate = ({
             id: animationId,
           });
 
-          createDurationAnimation(nativeAnimation);
+          if (nativeAnimation) {
+            createDurationAnimation(nativeAnimation);
+          }
           index++;
         }
 
         disposables.push(() => {
-          nativeAnimation.cancel();
+          nativeAnimation?.cancel();
         });
       }
     }
@@ -755,7 +786,7 @@ const Animate = ({
     return () => {
       disposables.forEach((dispose) => dispose());
     };
-  }, [action, id, isCanvas, isEnabled]);
+  }, [action, id, isCanvas, isEnabled, onError]);
 
   return undefined;
 };
@@ -904,7 +935,7 @@ export const AnimateChildren = forwardRef<
     const [updateKey, setUpdateKey] = useState(0);
     const [hardResetKey, setHardResetKey] = useState(0);
     const previousPinnedRef = useRef(action?.isPinned);
-    const { renderer, breakpoints } = useContext(ReactSdkContext);
+    const { renderer, breakpoints, onError } = useContext(ReactSdkContext);
     const breakpointsRef = useRef(breakpoints);
 
     useEffect(() => {
@@ -1130,6 +1161,7 @@ export const AnimateChildren = forwardRef<
                 action={action}
                 breakpoints={breakpoints}
                 isCanvas={isCanvas}
+                onError={onError}
               />
               {canDebug && (
                 <DebugAnimation
