@@ -12,6 +12,16 @@ import {
   type ElementRef,
 } from "react";
 import { ErrorBoundary } from "react-error-boundary";
+import { toValue } from "@webstudio-is/css-engine/runtime";
+import type {
+  AnimationAction,
+  InsetUnitValue,
+  RangeUnitValue,
+  ScrollNamedRange,
+  ViewNamedRange,
+} from "@webstudio-is/sdk";
+import { animationCanPlayOnCanvasProperty } from "@webstudio-is/sdk/runtime";
+import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { ClientOnly } from "./shared/client-only";
 import { PolyfillLoader } from "./shared/scroll-polyfill";
 import { DebugDelayLoader } from "./shared/debug-delay-loader";
@@ -25,21 +35,11 @@ import {
   calcOffsets,
   findKeyframeStylesWithZeroOffset,
 } from "./shared/keyframes";
-import { toValue } from "@webstudio-is/css-engine/runtime";
 import {
   getSelfOrStickyAncestorParent,
   getSourceElement,
   getSubjectElement,
 } from "./shared/scroll";
-import type {
-  AnimationAction,
-  InsetUnitValue,
-  RangeUnitValue,
-  ScrollNamedRange,
-  ViewNamedRange,
-} from "@webstudio-is/sdk";
-
-import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { DebugAnimation } from "./debug-animation";
 
 import {
@@ -53,7 +53,6 @@ import {
   useMatchingBreakpoints,
 } from "./shared/breakpoints";
 import { useMemo } from "react";
-import { animationCanPlayOnCanvasAttribute } from "@webstudio-is/react-sdk";
 import { extractCssProperties } from "./shared/extract-css-properties";
 import { StyleUpdateFix } from "./shared/style-update-fix";
 import { createMemoizedTimeline } from "./shared/memoized-timeline";
@@ -870,7 +869,7 @@ type AnimateChildrenProps = {
   debug?: boolean;
   children?: React.ReactNode;
   action?: AnimationAction;
-  [animationCanPlayOnCanvasAttribute]?: boolean;
+  [animationCanPlayOnCanvasProperty]?: boolean;
 };
 
 const handleGetDebugContent = (element: HTMLElement) => {
@@ -925,7 +924,7 @@ export const AnimateChildren = forwardRef<
       debug = false,
       children,
       action,
-      [animationCanPlayOnCanvasAttribute]: canPlayOnCanvas,
+      [animationCanPlayOnCanvasProperty]: canPlayOnCanvas,
       ...props
     },
     ref
