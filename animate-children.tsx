@@ -567,7 +567,30 @@ const Animate = ({
                 )
               );
 
-        const keyframeEffectTimelineOptions = { ...keyframeEffectOptions };
+        const delay =
+          animation.timing.delay === undefined
+            ? undefined
+            : durationToNumber(
+                evaluateCssExpression(
+                  toValue(animation.timing.delay),
+                  (varName) => {
+                    return computedStyle.getPropertyValue(varName);
+                  }
+                )
+              );
+
+        const iterations =
+          animation.timing.iterations === undefined
+            ? undefined
+            : animation.timing.iterations === "infinite"
+              ? Infinity
+              : animation.timing.iterations;
+
+        // Scroll timelines don't support iterations (especially Infinity), so we only apply delay here
+        const keyframeEffectTimelineOptions = {
+          ...keyframeEffectOptions,
+          delay,
+        };
         let keyframeTimeline = keyframes;
 
         const animationId = getAnimationId(
@@ -649,6 +672,8 @@ const Animate = ({
                       {
                         ...keyframeEffectOptions,
                         duration,
+                        delay,
+                        iterations,
                         id: animationId,
                       }
                     );
