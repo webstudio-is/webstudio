@@ -92,6 +92,7 @@ export const StaggerAnimationProgress = forwardRef<
     const getStylesAtRef = useRef(getStylesAt);
     getStylesAtRef.current = getStylesAt;
     const [updateKey, setUpdateKey] = useState(0);
+    const updatesTimestamps = useRef<number[]>([]);
 
     useEffect(() => {
       const rootNode = document.querySelector(componentSelector(id));
@@ -113,6 +114,40 @@ export const StaggerAnimationProgress = forwardRef<
       if (!rootNode) {
         return;
       }
+
+      // Update Frequency Tracking - Loop Detection
+      const MAX_UPDATES_PER_WINDOW = 100;
+      const TIME_WINDOW_MS = 1000;
+
+      const detectLoop = (): boolean => {
+        const now = Date.now();
+        updatesTimestamps.current.push(now);
+
+        // Remove timestamps older than the time window
+        while (
+          updatesTimestamps.current.length > 0 &&
+          updatesTimestamps.current[0] < now - TIME_WINDOW_MS
+        ) {
+          updatesTimestamps.current.shift();
+        }
+
+        // Check if we've exceeded the threshold
+        if (updatesTimestamps.current.length > MAX_UPDATES_PER_WINDOW) {
+          console.error(
+            `[StaggerAnimation] Update loop detected: ${updatesTimestamps.current.length} Updates in ${TIME_WINDOW_MS}ms. ` +
+              `This usually indicates a component (like Radix UI) is continuously modifying the DOM.`
+          );
+          return true;
+        }
+
+        return false;
+      };
+
+      // Check for updates loop
+      if (detectLoop()) {
+        return;
+      }
+
       const observer = new MutationObserver((mutations) => {
         const nodes = new Set<Node>();
         let skipUpdate = false;
