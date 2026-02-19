@@ -580,7 +580,7 @@ function consumeSimpleBlock(tokens, currentInputToken) {
   } else if (currentInputToken instanceof LeftSquareBracketToken) {
     endingTokenConstructor = RightSquareBracketToken;
   } else {
-    return undefined;
+    return;
   }
 
   // Create a simple block with its associated token set to the current input token and with its value initially set to an empty list.

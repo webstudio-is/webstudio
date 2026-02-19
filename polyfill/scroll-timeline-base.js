@@ -618,7 +618,7 @@ function getContainingBlock(element) {
 }
 
 export function getScrollParent(node) {
-  if (!node || !node.isConnected) return undefined;
+  if (!node || !node.isConnected) return;
 
   while ((node = getContainingBlock(node))) {
     const style = getComputedStyle(node);

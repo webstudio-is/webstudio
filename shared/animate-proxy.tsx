@@ -128,7 +128,7 @@ export const AnimateProxy = forwardRef<HTMLDivElement, AnimateProxyProps>(
             const anim = animations.findLast(({ id }) => id === sampleAnim.id);
 
             if (anim === undefined) {
-              return undefined;
+              return;
             }
 
             // The issue happens when animated text starts on the screen with some progress.

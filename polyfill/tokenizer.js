@@ -812,7 +812,7 @@ function consumeToken(input) {
   } else if (typeof codePoint === "undefined") {
     // EOF
     // Return an <EOF-token>.
-    return undefined;
+    return;
   } else {
     // anything else
     // Return a <delim-token> with its value set to the current input code point.

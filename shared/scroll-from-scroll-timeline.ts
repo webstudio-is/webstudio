@@ -99,7 +99,7 @@ function getContainingBlock(element: Element) {
 
 function getScrollParent(node: Element | undefined) {
   if (!node || !node.isConnected) {
-    return undefined;
+    return;
   }
 
   while ((node = getContainingBlock(node))) {
@@ -127,7 +127,7 @@ function getScrollParent(node: Element | undefined) {
       return node;
     }
   }
-  return undefined;
+  return;
 }
 
 export function getAnonymousSourceElement(

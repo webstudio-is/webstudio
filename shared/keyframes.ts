@@ -57,7 +57,7 @@ export const findKeyframeStylesWithZeroOffset = <T>(
   const offsets = calcOffsets(keyframes);
 
   if (offsets.length === 0) {
-    return undefined;
+    return;
   }
 
   let zeroOffsetStyles: Record<string, T | undefined> = {};
@@ -70,7 +70,7 @@ export const findKeyframeStylesWithZeroOffset = <T>(
   }
 
   if (Object.keys(zeroOffsetStyles).length === 0) {
-    return undefined;
+    return;
   }
 
   return zeroOffsetStyles;

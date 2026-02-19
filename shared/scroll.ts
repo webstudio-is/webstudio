@@ -85,7 +85,7 @@ export const getSubjectElement = (viewTimelineName: string, node: Element) => {
   });
 
   if (subject === undefined) {
-    return undefined;
+    return;
   }
 
   return getSelfOrStickyAncestorParent(subject);
