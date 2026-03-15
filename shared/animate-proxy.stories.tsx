@@ -3,12 +3,12 @@ import { __testing__ } from "../animate-text";
 import { AnimateChildren } from "../animate-children";
 import { AnimateProxy } from "./animate-proxy";
 import { TextAnimationProgress } from "./text-animation-progress";
-import { Box } from "@webstudio-is/design-system";
+import { Box, StorySection } from "@webstudio-is/design-system";
 
 const DEBUG = false;
 
 export default {
-  title: "Animate Proxy",
+  title: "Animate proxy",
 };
 
 const loremIpsum =
@@ -41,6 +41,7 @@ export const InOut = {
     );
 
     return (
+      <StorySection title="In Out">
       <Box css={{ width: "400px", marginLeft: "auto", marginRight: "auto" }}>
         <p style={{ opacity: 0.5 }}>
           {loremIpsum} {loremIpsum} {loremIpsum}
@@ -155,6 +156,7 @@ export const InOut = {
           {loremIpsum} {loremIpsum} {loremIpsum} {loremIpsum} {loremIpsum}
         </p>
       </Box>
+      </StorySection>
     );
   },
 };
@@ -172,6 +174,7 @@ export const MinDebug = {
     );
 
     return (
+      <StorySection title="Min Debug">
       <Box css={{ width: "400px", marginLeft: "auto", marginRight: "auto" }}>
         <p style={{ opacity: 0.5 }}>
           {loremIpsum} {loremIpsum} {loremIpsum}
@@ -238,6 +241,7 @@ export const MinDebug = {
           {loremIpsum} {loremIpsum} {loremIpsum}
         </p>
       </Box>
+      </StorySection>
     );
   },
 };

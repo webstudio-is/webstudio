@@ -1,5 +1,5 @@
 import { parseCssValue } from "@webstudio-is/css-data";
-import { Box, Grid, styled } from "@webstudio-is/design-system";
+import { Box, Grid, StorySection, styled } from "@webstudio-is/design-system";
 import { AnimateChildren } from "./animate-children";
 
 const DEBUG = false;
@@ -19,7 +19,7 @@ const heroImage = `data:image/svg+xml,${encodeURIComponent(
 )}`;
 
 export default {
-  title: "Scroll Animations",
+  title: "Scroll animations",
 };
 
 export const InOut = {
@@ -29,6 +29,7 @@ export const InOut = {
 
   render() {
     return (
+      <StorySection title="In Out">
       <Box>
         <AnimateChildren
           debug={DEBUG}
@@ -101,8 +102,7 @@ export const InOut = {
         <Box css={{ height: "200px", backgroundColor: "#eee", p: 4 }}>
           When you see this box, the “HELLO WORLD” header will fly out.
         </Box>
-      </Box>
-    );
+      </Box>      </StorySection>    );
   },
 };
 
@@ -113,6 +113,7 @@ export const ClosestProgress = {
 
   render() {
     return (
+      <StorySection title="Closest Progress">
       <Box css={{ position: "relative" }}>
         <Box css={{ overflowX: "scroll", height: "400px" }}>
           <Box css={{ width: "4000px" }}>
@@ -166,6 +167,7 @@ export const ClosestProgress = {
           </AnimateChildren>
         </Box>
       </Box>
+      </StorySection>
     );
   },
 };
@@ -177,6 +179,7 @@ export const Photo = {
 
   render() {
     return (
+      <StorySection title="Photo">
       <Grid>
         <AnimateChildren
           debug={DEBUG}
@@ -323,6 +326,7 @@ export const Photo = {
 
         <Box css={{ height: "500vh" }}></Box>
       </Grid>
+      </StorySection>
     );
   },
 };

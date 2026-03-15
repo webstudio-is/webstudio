@@ -1,6 +1,6 @@
-import type { Meta, StoryObj } from "@storybook/react";
+import type { Meta } from "@storybook/react";
+import { StorySection } from "@webstudio-is/design-system";
 import { TextAnimationProgress as TextAnimationProgressComponent } from "./text-animation-progress";
-import { easings } from "./easings";
 import { useEffect, useState, type ReactNode } from "react";
 import { atom } from "nanostores";
 
@@ -32,47 +32,30 @@ const TextProgress = ({ customProgress, ...props }: TextProgressProps) => {
 };
 
 const meta: Meta<typeof TextProgress> = {
-  title: "Components/TextAnimationProgress",
+  title: "Components/Text animation progress",
   component: TextProgress,
-  argTypes: {
-    customProgress: {
-      control: { type: "range", min: 0, max: 1, step: 0.001 },
-    },
-    slidingWindow: {
-      control: { type: "range", min: 0, max: 100, step: 1 },
-    },
-    easing: {
-      control: "select",
-      options: Object.keys(easings),
-    },
-  },
 };
 
 export default meta;
-
-type Story = StoryObj<typeof TextProgress>;
 
 const H = ({ children }: { children: ReactNode }) => {
   return <h1>{children}</h1>;
 };
 
-export const TextAnimationProgress: Story = {
-  render: (props) => {
-    return <TextProgress {...props} />;
-  },
-
-  args: {
-    customProgress: 0,
-    slidingWindow: 5,
-    easing: "linear",
-    getStylesAt: defaultGetStylesAt,
-    splitBy: "",
-    children: (
-      <div>
-        <H>Animated Heading</H>
-        This is text with <strong>bold</strong> and <em>emphasized</em> content,
-        even a <a href="#">link</a> inside.
-      </div>
-    ),
-  },
-};
+export const TextAnimationProgress = () => (
+  <StorySection title="Text Animation Progress">
+  <TextProgress
+    customProgress={0}
+    slidingWindow={5}
+    easing="linear"
+    getStylesAt={defaultGetStylesAt}
+    splitBy=""
+  >
+    <div>
+      <H>Animated Heading</H>
+      This is text with <strong>bold</strong> and <em>emphasized</em> content,
+      even a <a href="#">link</a> inside.
+    </div>
+  </TextProgress>
+  </StorySection>
+);

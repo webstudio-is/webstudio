@@ -1,11 +1,11 @@
 import { parseCssValue } from "@webstudio-is/css-data";
-import { Box } from "@webstudio-is/design-system";
+import { Box, StorySection } from "@webstudio-is/design-system";
 import { AnimateChildren } from "./animate-children";
 
 const DEBUG = false;
 
 export default {
-  title: "View Animations",
+  title: "View animations",
 };
 
 const loremIpsum =
@@ -18,6 +18,7 @@ export const ViewAnimations = {
 
   render() {
     return (
+      <StorySection title="View Animations">
       <Box css={{ width: "400px", marginLeft: "auto", marginRight: "auto" }}>
         {[1, 2, 3, 4, 5].map((i) => (
           <div style={{ display: "contents" }} key={i}>
@@ -111,6 +112,7 @@ export const ViewAnimations = {
           {loremIpsum} {loremIpsum} {loremIpsum} {loremIpsum} {loremIpsum}
         </p>
       </Box>
+      </StorySection>
     );
   },
 };

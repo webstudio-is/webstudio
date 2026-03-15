@@ -1,5 +1,6 @@
 import * as React from "react";
 import { useEffect, useRef, useState } from "react";
+import { StorySection } from "@webstudio-is/design-system";
 import { observe } from "./observe";
 
 const getDistanceToViewportEdge = (element: HTMLDivElement) => {
@@ -39,7 +40,7 @@ export const Observe: React.FC = () => {
   }, []);
 
   return (
-    <>
+    <StorySection title="Observe">
       <div
         style={{
           position: "fixed",
@@ -84,7 +85,7 @@ export const Observe: React.FC = () => {
         </div>
         <div style={{ height: "500px" }}></div>
       </div>
-    </>
+    </StorySection>
   );
 };
 
