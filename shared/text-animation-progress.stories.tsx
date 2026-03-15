@@ -44,18 +44,18 @@ const H = ({ children }: { children: ReactNode }) => {
 
 export const TextAnimationProgress = () => (
   <StorySection title="Text Animation Progress">
-  <TextProgress
-    customProgress={0}
-    slidingWindow={5}
-    easing="linear"
-    getStylesAt={defaultGetStylesAt}
-    splitBy=""
-  >
-    <div>
-      <H>Animated Heading</H>
-      This is text with <strong>bold</strong> and <em>emphasized</em> content,
-      even a <a href="#">link</a> inside.
-    </div>
-  </TextProgress>
+    <TextProgress
+      customProgress={0}
+      slidingWindow={5}
+      easing="linear"
+      getStylesAt={defaultGetStylesAt}
+      splitBy=""
+    >
+      <div>
+        <H>Animated Heading</H>
+        This is text with <strong>bold</strong> and <em>emphasized</em> content,
+        even a <a href="#">link</a> inside.
+      </div>
+    </TextProgress>
   </StorySection>
 );

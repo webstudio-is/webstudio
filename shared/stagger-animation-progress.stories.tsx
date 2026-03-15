@@ -47,16 +47,16 @@ const H = ({ children }: { children: ReactNode }) => {
 
 export const StaggerAnimationProgress = () => (
   <StorySection title="Stagger Animation Progress">
-  <StaggerProgress
-    customProgress={0}
-    slidingWindow={1}
-    easing="linear"
-    getStylesAt={defaultGetStylesAt}
-  >
-    <H key="1">Animated Heading</H>
-    <H key="2">Animated Heading</H>
-    <H key="3">Animated Heading</H>
-    <H key="4">Animated Heading</H>
-  </StaggerProgress>
+    <StaggerProgress
+      customProgress={0}
+      slidingWindow={1}
+      easing="linear"
+      getStylesAt={defaultGetStylesAt}
+    >
+      <H key="1">Animated Heading</H>
+      <H key="2">Animated Heading</H>
+      <H key="3">Animated Heading</H>
+      <H key="4">Animated Heading</H>
+    </StaggerProgress>
   </StorySection>
 );

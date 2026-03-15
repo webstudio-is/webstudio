@@ -42,120 +42,120 @@ export const InOut = {
 
     return (
       <StorySection title="In Out">
-      <Box css={{ width: "400px", marginLeft: "auto", marginRight: "auto" }}>
-        <p style={{ opacity: 0.5 }}>
-          {loremIpsum} {loremIpsum} {loremIpsum}
-        </p>
-        <p style={{ opacity: 0.5 }}>
-          {loremIpsum} {loremIpsum} {loremIpsum}
-        </p>
+        <Box css={{ width: "400px", marginLeft: "auto", marginRight: "auto" }}>
+          <p style={{ opacity: 0.5 }}>
+            {loremIpsum} {loremIpsum} {loremIpsum}
+          </p>
+          <p style={{ opacity: 0.5 }}>
+            {loremIpsum} {loremIpsum} {loremIpsum}
+          </p>
 
-        <AnimateChildren
-          debug={DEBUG}
-          action={{
-            type: "view",
-            animations: [
-              {
-                name: "Fade In",
-                timing: {
-                  fill: "both",
-                  rangeStart: [
-                    "contain",
-                    { type: "unit", value: 0, unit: "%" },
-                  ],
-                  rangeEnd: [
-                    "contain",
-                    { type: "unit", value: 100, unit: "%" },
+          <AnimateChildren
+            debug={DEBUG}
+            action={{
+              type: "view",
+              animations: [
+                {
+                  name: "Fade In",
+                  timing: {
+                    fill: "both",
+                    rangeStart: [
+                      "contain",
+                      { type: "unit", value: 0, unit: "%" },
+                    ],
+                    rangeEnd: [
+                      "contain",
+                      { type: "unit", value: 100, unit: "%" },
+                    ],
+                  },
+                  keyframes: [
+                    {
+                      offset: 0,
+                      styles: {
+                        opacity: parseCssValue("opacity", "0"),
+                        scale: parseCssValue("scale", "5 5"),
+                      },
+                    },
                   ],
                 },
-                keyframes: [
-                  {
-                    offset: 0,
-                    styles: {
-                      opacity: parseCssValue("opacity", "0"),
-                      scale: parseCssValue("scale", "5 5"),
-                    },
+              ],
+            }}
+          >
+            {DEBUG ? (
+              children
+            ) : (
+              <AnimateProxy>
+                {($progress, _, getStylesAt) => (
+                  <TextAnimationProgress
+                    $progress={$progress}
+                    splitBy={__testing__.split.char}
+                    getStylesAt={getStylesAt}
+                    slidingWindow={100}
+                    easing="easeInQuart"
+                  >
+                    {children}
+                  </TextAnimationProgress>
+                )}
+              </AnimateProxy>
+            )}
+          </AnimateChildren>
+
+          <p style={{ opacity: 0.5 }}>{loremIpsum}</p>
+
+          <AnimateChildren
+            debug={DEBUG}
+            action={{
+              type: "view",
+              animations: [
+                {
+                  name: "Fade In",
+                  timing: {
+                    fill: "both",
+                    rangeStart: [
+                      "contain",
+                      { type: "unit", value: 0, unit: "%" },
+                    ],
+                    rangeEnd: [
+                      "contain",
+                      { type: "unit", value: 100, unit: "%" },
+                    ],
                   },
-                ],
-              },
-            ],
-          }}
-        >
-          {DEBUG ? (
-            children
-          ) : (
-            <AnimateProxy>
-              {($progress, _, getStylesAt) => (
-                <TextAnimationProgress
-                  $progress={$progress}
-                  splitBy={__testing__.split.char}
-                  getStylesAt={getStylesAt}
-                  slidingWindow={100}
-                  easing="easeInQuart"
-                >
-                  {children}
-                </TextAnimationProgress>
-              )}
-            </AnimateProxy>
-          )}
-        </AnimateChildren>
-
-        <p style={{ opacity: 0.5 }}>{loremIpsum}</p>
-
-        <AnimateChildren
-          debug={DEBUG}
-          action={{
-            type: "view",
-            animations: [
-              {
-                name: "Fade In",
-                timing: {
-                  fill: "both",
-                  rangeStart: [
-                    "contain",
-                    { type: "unit", value: 0, unit: "%" },
-                  ],
-                  rangeEnd: [
-                    "contain",
-                    { type: "unit", value: 100, unit: "%" },
+                  keyframes: [
+                    {
+                      offset: 1,
+                      styles: {
+                        opacity: parseCssValue("opacity", "0"),
+                        scale: parseCssValue("scale", "5 5"),
+                      },
+                    },
                   ],
                 },
-                keyframes: [
-                  {
-                    offset: 1,
-                    styles: {
-                      opacity: parseCssValue("opacity", "0"),
-                      scale: parseCssValue("scale", "5 5"),
-                    },
-                  },
-                ],
-              },
-            ],
-          }}
-        >
-          {DEBUG ? (
-            children
-          ) : (
-            <AnimateProxy>
-              {($progress, _, getStylesAt) => (
-                <TextAnimationProgress
-                  $progress={$progress}
-                  splitBy={__testing__.split.char}
-                  getStylesAt={getStylesAt}
-                  slidingWindow={50}
-                  easing="easeInQuart"
-                >
-                  {children}
-                </TextAnimationProgress>
-              )}
-            </AnimateProxy>
-          )}
-        </AnimateChildren>
+              ],
+            }}
+          >
+            {DEBUG ? (
+              children
+            ) : (
+              <AnimateProxy>
+                {($progress, _, getStylesAt) => (
+                  <TextAnimationProgress
+                    $progress={$progress}
+                    splitBy={__testing__.split.char}
+                    getStylesAt={getStylesAt}
+                    slidingWindow={50}
+                    easing="easeInQuart"
+                  >
+                    {children}
+                  </TextAnimationProgress>
+                )}
+              </AnimateProxy>
+            )}
+          </AnimateChildren>
 
-        <p style={{ opacity: 0.5 }}>
-          {loremIpsum} {loremIpsum} {loremIpsum} {loremIpsum} {loremIpsum}
-        </p>
-      </Box>
+          <p style={{ opacity: 0.5 }}>
+            {loremIpsum} {loremIpsum} {loremIpsum} {loremIpsum} {loremIpsum}
+          </p>
+        </Box>
       </StorySection>
     );
   },
@@ -175,72 +175,75 @@ export const MinDebug = {
 
     return (
       <StorySection title="Min Debug">
-      <Box css={{ width: "400px", marginLeft: "auto", marginRight: "auto" }}>
-        <p style={{ opacity: 0.5 }}>
-          {loremIpsum} {loremIpsum} {loremIpsum}
-        </p>
-        <p style={{ opacity: 0.5 }}>{loremIpsum}</p>
+        <Box css={{ width: "400px", marginLeft: "auto", marginRight: "auto" }}>
+          <p style={{ opacity: 0.5 }}>
+            {loremIpsum} {loremIpsum} {loremIpsum}
+          </p>
+          <p style={{ opacity: 0.5 }}>{loremIpsum}</p>
 
-        <AnimateChildren
-          debug={false}
-          action={{
-            type: "view",
-            animations: [
-              {
-                name: "Fade In",
-                timing: {
-                  easing: "linear",
-                  fill: "backwards",
-                  rangeStart: [
-                    "contain",
-                    { type: "unit", value: 0, unit: "%" },
-                  ],
-                  rangeEnd: ["contain", { type: "unit", value: 50, unit: "%" }],
-                },
-                keyframes: [
-                  {
-                    offset: 0,
-                    styles: {
-                      opacity: parseCssValue("opacity", "0"),
-                      translate: {
-                        type: "unparsed",
-                        value: "-100px 0px",
+          <AnimateChildren
+            debug={false}
+            action={{
+              type: "view",
+              animations: [
+                {
+                  name: "Fade In",
+                  timing: {
+                    easing: "linear",
+                    fill: "backwards",
+                    rangeStart: [
+                      "contain",
+                      { type: "unit", value: 0, unit: "%" },
+                    ],
+                    rangeEnd: [
+                      "contain",
+                      { type: "unit", value: 50, unit: "%" },
+                    ],
+                  },
+                  keyframes: [
+                    {
+                      offset: 0,
+                      styles: {
+                        opacity: parseCssValue("opacity", "0"),
+                        translate: {
+                          type: "unparsed",
+                          value: "-100px 0px",
+                        },
                       },
                     },
-                  },
-                ],
-              },
-            ],
-          }}
-        >
-          <h1>HI</h1>
-          <AnimateProxy>
-            {($progress, _, getStylesAt) => (
-              <TextAnimationProgress
-                splitBy={__testing__.split.char}
-                $progress={$progress}
-                getStylesAt={getStylesAt}
-                slidingWindow={5}
-                easing="linear"
-              >
-                {children}
-              </TextAnimationProgress>
-            )}
-          </AnimateProxy>
-        </AnimateChildren>
-        <p style={{ opacity: 0.5 }}>
-          {loremIpsum} {loremIpsum} {loremIpsum}
-        </p>
-        <p style={{ opacity: 0.5 }}>
-          {loremIpsum} {loremIpsum} {loremIpsum}
-        </p>
-        <p style={{ opacity: 0.5 }}>
-          {loremIpsum} {loremIpsum} {loremIpsum}
-        </p>
-        <p style={{ opacity: 0.5 }}>
-          {loremIpsum} {loremIpsum} {loremIpsum}
-        </p>
-      </Box>
+                  ],
+                },
+              ],
+            }}
+          >
+            <h1>HI</h1>
+            <AnimateProxy>
+              {($progress, _, getStylesAt) => (
+                <TextAnimationProgress
+                  splitBy={__testing__.split.char}
+                  $progress={$progress}
+                  getStylesAt={getStylesAt}
+                  slidingWindow={5}
+                  easing="linear"
+                >
+                  {children}
+                </TextAnimationProgress>
+              )}
+            </AnimateProxy>
+          </AnimateChildren>
+          <p style={{ opacity: 0.5 }}>
+            {loremIpsum} {loremIpsum} {loremIpsum}
+          </p>
+          <p style={{ opacity: 0.5 }}>
+            {loremIpsum} {loremIpsum} {loremIpsum}
+          </p>
+          <p style={{ opacity: 0.5 }}>
+            {loremIpsum} {loremIpsum} {loremIpsum}
+          </p>
+          <p style={{ opacity: 0.5 }}>
+            {loremIpsum} {loremIpsum} {loremIpsum}
+          </p>
+        </Box>
       </StorySection>
     );
   },
