@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import { TextAnimationProgress } from "./text-animation-progress";
+import { TextAnimationProgress as TextAnimationProgressComponent } from "./text-animation-progress";
 import { easings } from "./easings";
 import { useEffect, useState, type ReactNode } from "react";
 import { atom } from "nanostores";
@@ -16,7 +16,7 @@ const defaultGetStylesAt = (
       };
 
 type TextProgressProps = Omit<
-  React.ComponentProps<typeof TextAnimationProgress>,
+  React.ComponentProps<typeof TextAnimationProgressComponent>,
   "$progress"
 > & {
   customProgress: number;
@@ -28,7 +28,7 @@ const TextProgress = ({ customProgress, ...props }: TextProgressProps) => {
     $progress.set([customProgress]);
   }, [customProgress, $progress]);
 
-  return <TextAnimationProgress $progress={$progress} {...props} />;
+  return <TextAnimationProgressComponent $progress={$progress} {...props} />;
 };
 
 const meta: Meta<typeof TextProgress> = {
@@ -56,7 +56,7 @@ const H = ({ children }: { children: ReactNode }) => {
   return <h1>{children}</h1>;
 };
 
-export const WithMixedContent: Story = {
+export const TextAnimationProgress: Story = {
   render: (props) => {
     return <TextProgress {...props} />;
   },

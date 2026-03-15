@@ -15,7 +15,7 @@ const getDistanceToViewportEdge = (element: HTMLDivElement) => {
   }
 };
 
-export const ScrollableObserver: React.FC = () => {
+export const Observe: React.FC = () => {
   // Ref for the target element to observe
   const targetRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);

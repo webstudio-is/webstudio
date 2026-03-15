@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import { StaggerAnimationProgress } from "./stagger-animation-progress";
+import { StaggerAnimationProgress as StaggerAnimationProgressComponent } from "./stagger-animation-progress";
 import { easings } from "./easings";
 import { useEffect, useState, type ReactNode } from "react";
 import { atom } from "nanostores";
@@ -16,7 +16,7 @@ const defaultGetStylesAt = (
       };
 
 type StaggerProgressProps = Omit<
-  React.ComponentProps<typeof StaggerAnimationProgress>,
+  React.ComponentProps<typeof StaggerAnimationProgressComponent>,
   "$progress"
 > & {
   customProgress: number;
@@ -31,7 +31,7 @@ const StaggerProgress = ({
     $progress.set([customProgress]);
   }, [customProgress, $progress]);
 
-  return <StaggerAnimationProgress $progress={$progress} {...props} />;
+  return <StaggerAnimationProgressComponent $progress={$progress} {...props} />;
 };
 
 const meta: Meta<typeof StaggerProgress> = {
@@ -59,7 +59,7 @@ const H = ({ children }: { children: ReactNode }) => {
   return <h1>{children}</h1>;
 };
 
-export const WithMixedContent: Story = {
+export const StaggerAnimationProgress: Story = {
   render: (props) => {
     return <StaggerProgress {...props} />;
   },

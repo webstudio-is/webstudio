@@ -7,6 +7,17 @@ const DEBUG = false;
 const H1 = styled("h1");
 const Img = styled("img");
 
+const heroImage = `data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="3000" height="107">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2a4a6a"/>
+      <stop offset="50%" stop-color="#4a7a9a"/>
+      <stop offset="100%" stop-color="#6aaaca"/>
+    </linearGradient></defs>
+    <rect width="3000" height="107" fill="url(#g)"/>
+  </svg>`
+)}`;
+
 export default {
   title: "Scroll Animations",
 };
@@ -206,7 +217,7 @@ export const Photo = {
               aspectRatio: "28",
               objectFit: "cover",
             }}
-            src="https://plus.unsplash.com/premium_photo-1661952476300-1f32e068126f?fm=jpg&q=60&w=3000&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D"
+            src={heroImage}
           />
         </AnimateChildren>
 
