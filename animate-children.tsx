@@ -1122,7 +1122,11 @@ export const AnimateChildren = forwardRef<
       });
 
       observer.observe(element, { childList: true, subtree: false });
-      if (element.parentElement !== null) {
+      // Parent-level mutations are useful in the builder where drag/drop and
+      // selection overlays can affect animation measurement. On published sites
+      // they also catch unrelated siblings, for example Radix portals appended
+      // to body on first interaction, which restarts entry animations.
+      if (renderer !== undefined && element.parentElement !== null) {
         observer.observe(element.parentElement, {
           childList: true,
           subtree: false,
@@ -1132,7 +1136,7 @@ export const AnimateChildren = forwardRef<
       return () => {
         observer.disconnect();
       };
-    }, [id, hardResetKey]);
+    }, [id, hardResetKey, renderer]);
 
     const isCanvas = renderer === "canvas";
     const canAnimate = isCanvas
