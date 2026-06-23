@@ -4,6 +4,8 @@ import { afterEach, expect, test } from "vitest";
 import { wrapTextNodesWithSpans } from "./text-animation-progress";
 import { __testing__ } from "../animate-text";
 
+const { split } = __testing__;
+
 // Prettier formatting works inside html`` template literals
 const html = String.raw;
 
@@ -25,7 +27,7 @@ test("should wrap text nodes with spans", () => {
   // Wrap text nodes.
   const [spanNodes, dispose] = wrapTextNodesWithSpans(
     container,
-    __testing__.split.char
+    split.char
   );
 
   // Verify each character is wrapped in a span with the 'data-ws-text-animate' attribute.
@@ -60,7 +62,7 @@ test("should ignore empty text nodes", () => {
   // Call the function; expect no spans to be created.
   const [spanNodes, dispose] = wrapTextNodesWithSpans(
     container,
-    __testing__.split.char
+    split.char
   );
   expect(spanNodes.length).toBe(3);
   expect(container.innerHTML).toEqual(
@@ -88,7 +90,7 @@ test("should wrap multiple text nodes with spans", () => {
   // Wrap text nodes.
   const [spanNodes, dispose] = wrapTextNodesWithSpans(
     container,
-    __testing__.split.char
+    split.char
   );
 
   expect(spanNodes.length).toBe(
@@ -131,7 +133,7 @@ test("should split with spaces, preserving spaces, do not wrap spaces with data-
   // Call the function; expect no spans to be created.
   const [spanNodes, dispose] = wrapTextNodesWithSpans(
     container,
-    __testing__.split.space
+    split.space
   );
 
   expect(container.innerHTML).toContain(
@@ -161,7 +163,7 @@ test("should split with #, do not preserving #", () => {
   // Call the function; expect no spans to be created.
   const [spanNodes, dispose] = wrapTextNodesWithSpans(
     container,
-    __testing__.split['symbol "#"']
+    split['symbol "#"']
   );
 
   expect(container.innerHTML).toContain(

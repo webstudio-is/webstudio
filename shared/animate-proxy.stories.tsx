@@ -5,6 +5,8 @@ import { AnimateProxy } from "./animate-proxy";
 import { TextAnimationProgress } from "./text-animation-progress";
 import { Box, StorySection } from "@webstudio-is/design-system";
 
+const { split } = __testing__;
+
 const DEBUG = false;
 
 export default {
@@ -88,7 +90,7 @@ export const InOut = {
                 {($progress, _, getStylesAt) => (
                   <TextAnimationProgress
                     $progress={$progress}
-                    splitBy={__testing__.split.char}
+                    splitBy={split.char}
                     getStylesAt={getStylesAt}
                     slidingWindow={100}
                     easing="easeInQuart"
@@ -140,7 +142,7 @@ export const InOut = {
                 {($progress, _, getStylesAt) => (
                   <TextAnimationProgress
                     $progress={$progress}
-                    splitBy={__testing__.split.char}
+                    splitBy={split.char}
                     getStylesAt={getStylesAt}
                     slidingWindow={50}
                     easing="easeInQuart"
@@ -220,7 +222,7 @@ export const MinDebug = {
             <AnimateProxy>
               {($progress, _, getStylesAt) => (
                 <TextAnimationProgress
-                  splitBy={__testing__.split.char}
+                  splitBy={split.char}
                   $progress={$progress}
                   getStylesAt={getStylesAt}
                   slidingWindow={5}
