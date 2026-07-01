@@ -25,10 +25,7 @@ test("should wrap text nodes with spans", () => {
   }
 
   // Wrap text nodes.
-  const [spanNodes, dispose] = wrapTextNodesWithSpans(
-    container,
-    split.char
-  );
+  const [spanNodes, dispose] = wrapTextNodesWithSpans(container, split.char);
 
   // Verify each character is wrapped in a span with the 'data-ws-text-animate' attribute.
   expect(spanNodes.length).toBe("Hello".length);
@@ -60,10 +57,7 @@ test("should ignore empty text nodes", () => {
   }
 
   // Call the function; expect no spans to be created.
-  const [spanNodes, dispose] = wrapTextNodesWithSpans(
-    container,
-    split.char
-  );
+  const [spanNodes, dispose] = wrapTextNodesWithSpans(container, split.char);
   expect(spanNodes.length).toBe(3);
   expect(container.innerHTML).toEqual(
     '<span><span data-ws-text-animate="0"> </span><span data-ws-text-animate="1">d</span><span data-ws-text-animate="2"> </span></span>'
@@ -88,10 +82,7 @@ test("should wrap multiple text nodes with spans", () => {
   }
 
   // Wrap text nodes.
-  const [spanNodes, dispose] = wrapTextNodesWithSpans(
-    container,
-    split.char
-  );
+  const [spanNodes, dispose] = wrapTextNodesWithSpans(container, split.char);
 
   expect(spanNodes.length).toBe(
     "Hello".length + "World".length + "Testing".length
@@ -131,10 +122,7 @@ test("should split with spaces, preserving spaces, do not wrap spaces with data-
   }
 
   // Call the function; expect no spans to be created.
-  const [spanNodes, dispose] = wrapTextNodesWithSpans(
-    container,
-    split.space
-  );
+  const [spanNodes, dispose] = wrapTextNodesWithSpans(container, split.space);
 
   expect(container.innerHTML).toContain(
     '<span><span data-ws-text-animate="0">hello</span><span data-ws-text-non-animate=""> </span><span data-ws-text-animate="1">best</span><span data-ws-text-non-animate=""> </span><span data-ws-text-animate="2">world</span></span>'
