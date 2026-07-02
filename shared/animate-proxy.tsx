@@ -125,7 +125,13 @@ export const AnimateProxy = forwardRef<HTMLDivElement, AnimateProxyProps>(
             // Unlike Chrome and the spec, they remove non-running animations from the element's animations.
             // The polyfill uses regular animations, which are removed when they finish.
             // To prevent this, we use a sample animation list kept from removal by setting the fill mode to "both".
-            const anim = animations.findLast(({ id }) => id === sampleAnim.id);
+            const sameIdAnimations = animations.filter(
+              ({ id }) => id === sampleAnim.id
+            );
+            const anim =
+              sameIdAnimations.findLast(
+                (animation) => isDurationEventAnimation(animation) === false
+              ) ?? sameIdAnimations.at(-1);
 
             if (anim === undefined) {
               return;
@@ -159,7 +165,7 @@ export const AnimateProxy = forwardRef<HTMLDivElement, AnimateProxyProps>(
               // To reproduce, run fixtures/webstudio-features,
               // open http://localhost:5173/text-duration,
               // reload in Safari, and observe occasional visual glitches.
-              return 0;
+              return playState === "running" ? 0 : undefined;
             }
 
             return progress ?? undefined;
