@@ -752,7 +752,6 @@ const Animate = ({
           nativeAnimation = safeAnimate(element, onError)([], {
             ...keyframeEffectTimelineOptions,
             timeline,
-            // @ts-expect-error missing in types
             rangeStart,
             rangeEnd,
 
@@ -786,7 +785,6 @@ const Animate = ({
             ...keyframeEffectTimelineOptions,
             // Scroll dependent options
             timeline,
-            // @ts-expect-error missing in types
             rangeStart,
             rangeEnd,
 
