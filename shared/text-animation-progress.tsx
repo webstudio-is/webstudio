@@ -95,8 +95,8 @@ export const wrapTextNodesWithSpans = (
         item.remove();
       }
 
-      for (const dispose of disposables) {
-        dispose();
+      for (let index = disposables.length - 1; index >= 0; index--) {
+        disposables[index]();
       }
     },
   ] as const;

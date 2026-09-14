@@ -108,6 +108,22 @@ test("should wrap multiple text nodes with spans", () => {
   expect(container.textContent?.trim()).toBe("HelloWorldTesting");
 });
 
+test("should restore adjacent text nodes in their original order", () => {
+  const container = document.createElement("div");
+  const firstTextNode = document.createTextNode("Hello");
+  const secondTextNode = document.createTextNode(" world");
+  container.append(firstTextNode, secondTextNode);
+  document.body.append(container);
+
+  const [, dispose] = wrapTextNodesWithSpans(container, split.char);
+
+  expect(() => dispose()).not.toThrow();
+  expect(container.childNodes).toHaveLength(2);
+  expect(container.childNodes[0]).toBe(firstTextNode);
+  expect(container.childNodes[1]).toBe(secondTextNode);
+  expect(container.textContent).toBe("Hello world");
+});
+
 test("should split with spaces, preserving spaces, do not wrap spaces with data-ws-text-animate", () => {
   // Create a container with an empty text node using html template
   const htmlString = html`<div data-testid="container">
