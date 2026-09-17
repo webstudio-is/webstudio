@@ -124,6 +124,18 @@ test("should restore adjacent text nodes in their original order", () => {
   expect(container.textContent).toBe("Hello world");
 });
 
+test("should preserve content that replaced animated text before cleanup", () => {
+  const container = document.createElement("div");
+  container.append("Hello", document.createElement("span"));
+  document.body.append(container);
+
+  const [, dispose] = wrapTextNodesWithSpans(container, split.char);
+  container.innerHTML = "Updated";
+
+  expect(() => dispose()).not.toThrow();
+  expect(container.textContent).toBe("Updated");
+});
+
 test("should split with spaces, preserving spaces, do not wrap spaces with data-ws-text-animate", () => {
   // Create a container with an empty text node using html template
   const htmlString = html`<div data-testid="container">

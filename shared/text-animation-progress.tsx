@@ -49,6 +49,7 @@ export const wrapTextNodesWithSpans = (
     const textParts = text.split(splitBy);
 
     const fragment = document.createDocumentFragment();
+    const wrappers: HTMLSpanElement[] = [];
 
     for (const part of textParts) {
       const span = document.createElement("span");
@@ -60,6 +61,7 @@ export const wrapTextNodesWithSpans = (
       // span.inert = true;
       span.textContent = part;
       fragment.appendChild(span);
+      wrappers.push(span);
     }
     if (!(textNode instanceof CharacterData)) {
       console.warn("textNode is not an instance of CharacterData");
@@ -67,16 +69,21 @@ export const wrapTextNodesWithSpans = (
     }
 
     const parent = textNode.parentElement;
-    const nextSibling = textNode.nextSibling;
 
     disposables.push(() => {
       if (parent === null) {
         return;
       }
-      if (nextSibling) {
-        parent.insertBefore(textNode, nextSibling);
-      } else {
-        parent.appendChild(textNode);
+
+      const referenceNode = wrappers.find(
+        (wrapper) => wrapper.parentNode === parent
+      );
+      if (referenceNode !== undefined) {
+        parent.insertBefore(textNode, referenceNode);
+      }
+
+      for (const wrapper of wrappers) {
+        wrapper.remove();
       }
     });
 
@@ -87,14 +94,6 @@ export const wrapTextNodesWithSpans = (
     rootNode.querySelectorAll<HTMLElement>(`span[${wrapTextAnimateAttribute}]`),
 
     () => {
-      // In case of any issues with cleanup, just rerender the whole component
-      // And do not cleanup anything
-      for (const item of rootNode.querySelectorAll<HTMLElement>(
-        `span[${wrapTextAnimateAttribute}], span[${wrapTextNonAnimateAttribute}]`
-      )) {
-        item.remove();
-      }
-
       for (let index = disposables.length - 1; index >= 0; index--) {
         disposables[index]();
       }
