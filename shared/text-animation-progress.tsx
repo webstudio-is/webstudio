@@ -71,15 +71,8 @@ export const wrapTextNodesWithSpans = (
     const parent = textNode.parentElement;
 
     disposables.push(() => {
-      if (parent === null) {
-        return;
-      }
-
-      const referenceNode = wrappers.find(
-        (wrapper) => wrapper.parentNode === parent
-      );
-      if (referenceNode !== undefined) {
-        parent.insertBefore(textNode, referenceNode);
+      if (textNode.parentElement === parent && textNode.nodeValue === "") {
+        textNode.nodeValue = text;
       }
 
       for (const wrapper of wrappers) {
@@ -87,7 +80,10 @@ export const wrapTextNodesWithSpans = (
       }
     });
 
-    textNode.replaceWith(fragment);
+    // Keep React's text node in its original parent. React may remove or update
+    // that node before this effect cleans up the animation spans.
+    textNode.nodeValue = "";
+    textNode.after(fragment);
   }
 
   return [
@@ -224,6 +220,9 @@ export const TextAnimationProgress = forwardRef<
         // Temporary elements are created to measure sizes during selections and other canvas interactions.
         // These should not be tracked.
         mutations.forEach((mutation) => {
+          if (mutation.type === "characterData") {
+            nodes.add(mutation.target);
+          }
           if (mutation.type === "childList") {
             mutation.addedNodes.forEach((node) => {
               if (node instanceof HTMLElement && node.isContentEditable) {
@@ -252,7 +251,11 @@ export const TextAnimationProgress = forwardRef<
         }
       });
 
-      observer.observe(rootNode, { childList: true, subtree: true });
+      observer.observe(rootNode, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
 
       return () => {
         observer.disconnect();

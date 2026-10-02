@@ -45,6 +45,21 @@ test("should wrap text nodes with spans", () => {
   expect(container.textContent).toBe("Hello");
 });
 
+test("keeps the original text node for React updates and removal", () => {
+  const container = document.createElement("div");
+  const textNode = document.createTextNode("Hello");
+  container.append(textNode);
+  document.body.append(container);
+
+  const [, dispose] = wrapTextNodesWithSpans(container, split.char);
+
+  expect(textNode.parentNode).toBe(container);
+  expect(textNode.nodeValue).toBe("");
+  expect(() => container.removeChild(textNode)).not.toThrow();
+  expect(() => dispose()).not.toThrow();
+  expect(container.textContent).toBe("");
+});
+
 test("should ignore empty text nodes", () => {
   // Create a container with an empty text node using html template
   const htmlString = html`<div data-testid="container"><span> d </span></div>`;
