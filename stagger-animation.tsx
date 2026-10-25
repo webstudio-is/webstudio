@@ -5,6 +5,8 @@ import { StaggerAnimationProgress } from "./shared/stagger-animation-progress";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 
 type StaggerAnimationProps = {
+  slidingWindow?: number;
+  /** @deprecated Read by older runtime configurations; use slidingWindow. */
   charWindow?: number;
   easing?: keyof typeof easings;
   children: React.ReactNode;
@@ -13,7 +15,7 @@ type StaggerAnimationProps = {
 export const StaggerAnimation = forwardRef<
   ElementRef<"div">,
   StaggerAnimationProps
->(({ charWindow = 1, easing = "linear", children, ...props }, ref) => {
+>(({ charWindow, slidingWindow, easing, children, ...props }, ref) => {
   const { renderer } = useContext(ReactSdkContext);
   const isBannerVisible =
     renderer === "canvas" && Children.count(children) === 0;
@@ -26,8 +28,8 @@ export const StaggerAnimation = forwardRef<
         <StaggerAnimationProgress
           $progress={$progress}
           getStylesAt={getStylesAt}
-          slidingWindow={charWindow}
-          easing={easing}
+          slidingWindow={slidingWindow ?? charWindow ?? 1}
+          easing={easing ?? "linear"}
         >
           {childrenToShow}
         </StaggerAnimationProgress>

@@ -12,6 +12,8 @@ const split = {
 };
 
 type AnimateChildrenProps = {
+  slidingWindow?: number;
+  /** @deprecated Saved by older projects; new projects use slidingWindow. */
   charWindow?: number;
   easing?: keyof typeof easings;
   children: React.ReactNode;
@@ -20,7 +22,14 @@ type AnimateChildrenProps = {
 
 export const AnimateText = forwardRef<ElementRef<"div">, AnimateChildrenProps>(
   (
-    { charWindow = 5, easing = "linear", splitBy = "char", children, ...props },
+    {
+      charWindow: legacyCharWindow,
+      slidingWindow,
+      easing = "linear",
+      splitBy = "char",
+      children,
+      ...props
+    },
     ref
   ) => {
     const { renderer } = useContext(ReactSdkContext);
@@ -37,7 +46,7 @@ export const AnimateText = forwardRef<ElementRef<"div">, AnimateChildrenProps>(
           <TextAnimationProgress
             $progress={$progress}
             getStylesAt={getStylesAt}
-            slidingWindow={charWindow}
+            slidingWindow={slidingWindow ?? legacyCharWindow ?? 5}
             easing={easing}
             splitBy={split[splitBy]}
           >

@@ -98,8 +98,8 @@ export const wrapTextNodesWithSpans = (
 };
 
 /**
- * step() transitions from 0 to 1 over [k - window, k],
- * using the given `ease(t)` function.
+ * step() transitions from 0 to 1 over [k - window, k]. The caller
+ * complements this value, so ease follows entry progress.
  */
 export const step = (
   ease: (t: number) => number,
@@ -120,7 +120,7 @@ export const step = (
   if (t >= 1) {
     return 1;
   }
-  return ease(t);
+  return 1 - ease(1 - t);
 };
 
 const clamp = (value: number, min: number, max: number) =>
