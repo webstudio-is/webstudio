@@ -142,14 +142,26 @@ export const flattenBindingTree = ({
   value,
   expandedIds,
   visibleLimits,
+  isLoading = false,
 }: {
   variableName: string;
   value: unknown;
   expandedIds: ReadonlySet<string>;
   visibleLimits?: ReadonlyMap<string, number>;
+  isLoading?: boolean;
 }): BindingTreeRow[] => {
   if (value === undefined) {
-    return [];
+    return [
+      {
+        type: "node",
+        id: ROOT_NODE_ID,
+        level: 0,
+        label: variableName,
+        valueSummary: isLoading ? "Loading..." : "No value available",
+        expressionPath: formatExpressionPath(variableName, []),
+        isExpanded: undefined,
+      },
+    ];
   }
 
   const rows: BindingTreeRow[] = [];
@@ -203,11 +215,11 @@ export const flattenBindingTree = ({
         : false;
     const isExpanded = hasChildren ? expandedIds.has(id) : undefined;
 
-    if (current.level > 0) {
+    if (current.level > 0 || hasChildren === false) {
       rows.push({
         type: "node",
         id,
-        level: current.level - 1,
+        level: current.level === 0 ? 0 : current.level - 1,
         label: current.label,
         valueSummary: formatTreeValueSummary(current.value),
         expressionPath: formatExpressionPath(variableName, current.segments),
@@ -291,7 +303,7 @@ export const BindingDataTree = ({
   }, [variableId]);
 
   const rows = useMemo(() => {
-    if (variableName === undefined || value === undefined) {
+    if (variableName === undefined) {
       return [];
     }
     return flattenBindingTree({
@@ -299,8 +311,9 @@ export const BindingDataTree = ({
       value,
       expandedIds,
       visibleLimits,
+      isLoading,
     });
-  }, [variableName, value, expandedIds, visibleLimits]);
+  }, [variableName, value, expandedIds, visibleLimits, isLoading]);
 
   if (hasVariables === false) {
     return <EmptyState message="No variables available" />;
@@ -308,12 +321,6 @@ export const BindingDataTree = ({
 
   if (variableName === undefined) {
     return <EmptyState message="No variables available" />;
-  }
-
-  if (value === undefined) {
-    return (
-      <EmptyState message={isLoading ? "Loading..." : "No value available"} />
-    );
   }
 
   return (

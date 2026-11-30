@@ -413,3 +413,122 @@ test("Bound story expands nested system.search object and tag array", async () =
     vi.unstubAllGlobals();
   }
 });
+
+test("selects and inserts root paths for undefined, scalar, empty object, and empty array variables", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  const onChange = vi.fn();
+  $builderMode.set("design");
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{
+              unsetVar: undefined,
+              title: "Example",
+              count: 42,
+              isActive: true,
+              nullable: null,
+              emptyObj: {},
+              emptyArr: [],
+            }}
+            aliases={
+              new Map([
+                ["unsetVar", "unsetVar"],
+                ["title", "title"],
+                ["count", "count"],
+                ["isActive", "isActive"],
+                ["nullable", "nullable"],
+                ["emptyObj", "emptyObj"],
+                ["emptyArr", "emptyArr"],
+              ])
+            }
+            variant="default"
+            value=""
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      );
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="default"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    const editor = dialog!.querySelector<HTMLElement>('[role="textbox"]')!;
+    const view = EditorView.findFromDOM(editor)!;
+
+    const variableNames = [
+      "unsetVar",
+      "title",
+      "count",
+      "isActive",
+      "nullable",
+      "emptyObj",
+      "emptyArr",
+    ];
+
+    for (const variableName of variableNames) {
+      const variableButton = Array.from(
+        dialog!.querySelectorAll<HTMLElement>('[role="option"], button')
+      ).find((element) => element.textContent === variableName);
+      expect(variableButton, `missing variable ${variableName}`).toBeDefined();
+
+      await act(async () => {
+        variableButton!.click();
+      });
+
+      const rootTreeButton = Array.from(
+        dialog!.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+      ).find((button) => button.textContent?.startsWith(variableName));
+      expect(
+        rootTreeButton,
+        `missing root tree row for ${variableName}`
+      ).toBeDefined();
+
+      act(() => {
+        view.dispatch({
+          changes: {
+            from: 0,
+            to: view.state.doc.length,
+            insert: "",
+          },
+        });
+      });
+
+      await act(async () => {
+        await userEvent.click(rootTreeButton!);
+      });
+
+      expect(view.state.doc.toString()).toBe(variableName);
+    }
+
+    act(() => {
+      view.contentDOM.blur();
+    });
+
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("emptyArr");
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});

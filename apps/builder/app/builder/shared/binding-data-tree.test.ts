@@ -26,35 +26,144 @@ describe("formatExpressionPath", () => {
 });
 
 describe("flattenBindingTree", () => {
-  test("returns empty list when value is undefined or has no children", () => {
+  test("returns one selectable root row for undefined, scalar, and empty container roots", () => {
     expect(
       flattenBindingTree({
         variableName: "collection",
         value: undefined,
         expandedIds: new Set(["[]"]),
       })
-    ).toEqual([]);
+    ).toEqual([
+      {
+        type: "node",
+        id: "[]",
+        level: 0,
+        label: "collection",
+        valueSummary: "No value available",
+        expressionPath: "collection",
+        isExpanded: undefined,
+      },
+    ]);
+    expect(
+      flattenBindingTree({
+        variableName: "collection",
+        value: undefined,
+        expandedIds: new Set(["[]"]),
+        isLoading: true,
+      })
+    ).toEqual([
+      {
+        type: "node",
+        id: "[]",
+        level: 0,
+        label: "collection",
+        valueSummary: "Loading...",
+        expressionPath: "collection",
+        isExpanded: undefined,
+      },
+    ]);
     expect(
       flattenBindingTree({
         variableName: "title",
         value: "Example",
         expandedIds: new Set(["[]"]),
       })
-    ).toEqual([]);
+    ).toEqual([
+      {
+        type: "node",
+        id: "[]",
+        level: 0,
+        label: "title",
+        valueSummary: '"Example"',
+        expressionPath: "title",
+        isExpanded: undefined,
+      },
+    ]);
+    expect(
+      flattenBindingTree({
+        variableName: "count",
+        value: 42,
+        expandedIds: new Set(["[]"]),
+      })
+    ).toEqual([
+      {
+        type: "node",
+        id: "[]",
+        level: 0,
+        label: "count",
+        valueSummary: "42",
+        expressionPath: "count",
+        isExpanded: undefined,
+      },
+    ]);
+    expect(
+      flattenBindingTree({
+        variableName: "isActive",
+        value: true,
+        expandedIds: new Set(["[]"]),
+      })
+    ).toEqual([
+      {
+        type: "node",
+        id: "[]",
+        level: 0,
+        label: "isActive",
+        valueSummary: "true",
+        expressionPath: "isActive",
+        isExpanded: undefined,
+      },
+    ]);
+    expect(
+      flattenBindingTree({
+        variableName: "nullable",
+        value: null,
+        expandedIds: new Set(["[]"]),
+      })
+    ).toEqual([
+      {
+        type: "node",
+        id: "[]",
+        level: 0,
+        label: "nullable",
+        valueSummary: "null",
+        expressionPath: "nullable",
+        isExpanded: undefined,
+      },
+    ]);
     expect(
       flattenBindingTree({
         variableName: "emptyObj",
         value: {},
         expandedIds: new Set(["[]"]),
       })
-    ).toEqual([]);
+    ).toEqual([
+      {
+        type: "node",
+        id: "[]",
+        level: 0,
+        label: "emptyObj",
+        valueSummary: "Object",
+        expressionPath: "emptyObj",
+        isExpanded: undefined,
+      },
+    ]);
     expect(
       flattenBindingTree({
         variableName: "emptyArr",
         value: [],
         expandedIds: new Set(["[]"]),
       })
-    ).toEqual([]);
+    ).toEqual([
+      {
+        type: "node",
+        id: "[]",
+        level: 0,
+        label: "emptyArr",
+        valueSummary: "Array (0)",
+        expressionPath: "emptyArr",
+        isExpanded: undefined,
+      },
+    ]);
   });
 
   test("omits root row and flattens object and array children starting at level 0", () => {
