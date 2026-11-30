@@ -396,6 +396,30 @@ export const createPageCopyDestinationAction =
         if (result.error) {
           throw result.error;
         }
+        // The source may have been deleted after the grant was checked. Its
+        // deletion can mark the shared File row as deleted, so restore files
+        // after the destination Asset references have been inserted.
+        const restoredFiles = await context.postgrest.client
+          .from("File")
+          .update({ isDeleted: false })
+          .in(
+            "name",
+            created.map(({ name }) => name)
+          )
+          .eq("status", "UPLOADED")
+          .select("name");
+        if (restoredFiles.error) {
+          throw restoredFiles.error;
+        }
+        const restoredNames = new Set(
+          (restoredFiles.data ?? []).map(({ name }) => name)
+        );
+        if (created.some(({ name }) => !restoredNames.has(name))) {
+          return json(
+            { code: "PAGE_COPY_SOURCE_ASSET_MISSING" },
+            { status: 409 }
+          );
+        }
       }
       return json(
         { created, reused },

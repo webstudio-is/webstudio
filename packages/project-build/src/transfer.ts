@@ -10,6 +10,7 @@ import {
   rewriteMarkdownAssetReferences,
 } from "@webstudio-is/content-engine/markdown-assets";
 import {
+  collectionConfigFilename,
   compareAssetQueryDocuments,
   discoverNamedJsonAssetReferences,
   extractAssetQueryProperties,
@@ -1913,7 +1914,14 @@ export const projectPageCopyAssets = async ({
   }
   if (!sameStorage) {
     // Ordered uploads keep rate-limited deployments from receiving a burst.
-    for (const plan of remaining) {
+    // A collection manifest validates all files in its folder when uploaded.
+    // Upload it after the entries so the validation sees the complete folder.
+    const ordered = [...remaining].sort(
+      ({ target: left }, { target: right }) =>
+        Number(formatAssetName(left) === collectionConfigFilename) -
+        Number(formatAssetName(right) === collectionConfigFilename)
+    );
+    for (const plan of ordered) {
       assets.set(plan.source.id, await upload(plan));
     }
   }

@@ -60,9 +60,34 @@ const fixture = ({
   sourceAsset?: Asset;
   blockCapacity?: boolean;
 } = {}) => {
-  const insert = vi.fn(async () => ({ error: null }));
+  const events: string[] = [];
+  let fileIsDeleted = true;
+  const insert = vi.fn(async () => {
+    events.push("asset-insert");
+    return { error: null };
+  });
+  const restoreFiles = vi.fn(async () => {
+    events.push("file-restore");
+    return { data: [{ name: asset.name }], error: null };
+  });
   const context = {
-    postgrest: { client: { from: () => ({ insert }) } },
+    postgrest: {
+      client: {
+        from: (table: string) =>
+          table === "File"
+            ? {
+                update: (values: { isDeleted: boolean }) => {
+                  fileIsDeleted = values.isDeleted;
+                  return {
+                    in: () => ({
+                      eq: () => ({ select: restoreFiles }),
+                    }),
+                  };
+                },
+              }
+            : { insert },
+      },
+    },
   } as unknown as AppContext;
   const pages = createDefaultPages({
     homePageId: "home",
@@ -180,15 +205,26 @@ const fixture = ({
         }
       ),
     });
-  return { insert, transfer, action, compactBuild, patchBuild };
+  return {
+    insert,
+    restoreFiles,
+    events,
+    isFileDeleted: () => fileIsDeleted,
+    transfer,
+    action,
+    compactBuild,
+    patchBuild,
+  };
 };
 
 test("links the existing File only into a destination-owned folder", async () => {
-  const { insert, transfer } = fixture();
+  const { insert, restoreFiles, events, isFileDeleted, transfer } = fixture();
   expect((await transfer(sourceFolder.id)).status).toBe(409);
   expect(insert).not.toHaveBeenCalled();
+  expect(restoreFiles).not.toHaveBeenCalled();
   expect((await transfer(undefined, 7)).status).toBe(409);
   expect(insert).not.toHaveBeenCalled();
+  expect(restoreFiles).not.toHaveBeenCalled();
   const result = await transfer();
   expect(result.status).toBe(200);
   expect(insert).toHaveBeenCalledWith([
@@ -198,6 +234,9 @@ test("links the existing File only into a destination-owned folder", async () =>
       folderId: destinationFolder.id,
     }),
   ]);
+  expect(restoreFiles).toHaveBeenCalledOnce();
+  expect(events).toEqual(["asset-insert", "file-restore"]);
+  expect(isFileDeleted()).toBe(false);
 });
 
 test("reports relink grant expiry before inserting aliases and keeps unrelated failures generic", async () => {

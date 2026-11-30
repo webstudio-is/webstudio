@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import { collectionConfigFilename } from "@webstudio-is/content-engine";
 import { createDefaultPages } from "./index";
 import {
   executePageTransfer,
@@ -12,6 +13,7 @@ import {
   contentBlockSourceProp,
   createDefaultStructuredAssetQueryResourceConfiguration,
   createStructuredAssetQueryResourceBody,
+  formatAssetName,
   parseStructuredAssetQueryResourceBody,
   type Asset,
   type AssetFolder,
@@ -167,6 +169,48 @@ test("a cross-storage copy points a literal Content Block source at the uploaded
     { ...source, value: '"planned-document"' },
     unrelated,
   ]);
+});
+
+test("cross-storage page copies upload collection.json after its folder files", async () => {
+  const config: Asset = {
+    ...image,
+    id: "source-config",
+    folderId: "source-collection",
+    type: "file",
+    format: "json",
+    name: "posts_storage.json",
+    filename: "collection",
+    meta: {},
+  };
+  const entry: Asset = {
+    ...image,
+    id: "source-entry",
+    folderId: "source-collection",
+    type: "file",
+    format: "mdx",
+    name: "first-post_storage.mdx",
+    filename: "first-post",
+    meta: {},
+  };
+  const plans = [config, entry].map((source) => ({
+    source,
+    target: { ...source, id: `target-${source.id}`, projectId: "destination" },
+    reuse: false,
+  }));
+  const uploaded: string[] = [];
+
+  await projectPageCopyAssets({
+    plans,
+    sameStorage: false,
+    relink: async () => [],
+    upload: async ({ source, target }) => {
+      uploaded.push(source.id);
+      return target;
+    },
+  });
+
+  expect(formatAssetName(config)).toBe(collectionConfigFilename);
+  expect(uploaded).toEqual([entry.id, config.id]);
 });
 
 test("a change to the destination asset catalog prevents page insertion", async () => {
