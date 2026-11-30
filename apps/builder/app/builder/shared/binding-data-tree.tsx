@@ -5,6 +5,7 @@ import {
   Flex,
   ScrollAreaNative,
   Text,
+  Tooltip,
   TreeNode,
   TreeNodeLabel,
   TreeRoot,
@@ -27,6 +28,7 @@ export type BindingTreeRow =
       level: number;
       label: string;
       valueSummary: string;
+      fullStringValue?: string;
       expressionPath: string;
       isExpanded: boolean | undefined;
     }
@@ -352,12 +354,18 @@ export const flattenBindingTree = ({
     const isExpanded = hasChildren ? expandedIds.has(id) : undefined;
 
     if (current.level > 0 || hasChildren === false) {
+      const fullStringValue =
+        typeof current.value === "string" &&
+        current.value.length > MAX_STRING_PREVIEW_LENGTH
+          ? current.value
+          : undefined;
       rows.push({
         type: "node",
         id,
         level: current.level === 0 ? 0 : current.level - 1,
         label: current.label,
         valueSummary: formatTreeValueSummary(current.value),
+        ...(fullStringValue !== undefined ? { fullStringValue } : {}),
         expressionPath: formatExpressionPath(variableName, current.segments),
         isExpanded,
       });
@@ -582,18 +590,24 @@ export const BindingDataTree = ({
                 }}
               >
                 <TreeNodeLabel>{row.label}</TreeNodeLabel>
-                <Text
-                  variant="mono"
-                  color="subtle"
-                  truncate
-                  css={{
-                    marginLeft: theme.spacing[3],
-                    maxWidth: "45%",
-                    flexShrink: 0,
-                  }}
+                <Tooltip
+                  variant="wrapped"
+                  content={row.fullStringValue}
+                  css={{ overflowWrap: "anywhere" }}
                 >
-                  {row.valueSummary}
-                </Text>
+                  <Text
+                    variant="mono"
+                    color="subtle"
+                    truncate
+                    css={{
+                      marginLeft: theme.spacing[3],
+                      maxWidth: "45%",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {row.valueSummary}
+                  </Text>
+                </Tooltip>
               </TreeNode>
             );
           })}

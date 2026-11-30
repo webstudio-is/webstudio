@@ -355,6 +355,48 @@ describe("flattenBindingTree", () => {
       },
     ]);
   });
+
+  test("populates fullStringValue only for strings truncated past 60 characters", () => {
+    const exact60 = "a".repeat(60);
+    const over60 = `${"b".repeat(60)}c`;
+
+    expect(
+      flattenBindingTree({
+        variableName: "data",
+        value: { exact60, over60, count: 123 },
+        expandedIds: new Set(["[]"]),
+      })
+    ).toEqual([
+      {
+        type: "node",
+        id: '["exact60"]',
+        level: 0,
+        label: "exact60",
+        valueSummary: JSON.stringify(exact60),
+        expressionPath: "data.exact60",
+        isExpanded: undefined,
+      },
+      {
+        type: "node",
+        id: '["over60"]',
+        level: 0,
+        label: "over60",
+        valueSummary: JSON.stringify(`${"b".repeat(60)}…`),
+        fullStringValue: over60,
+        expressionPath: "data.over60",
+        isExpanded: undefined,
+      },
+      {
+        type: "node",
+        id: '["count"]',
+        level: 0,
+        label: "count",
+        valueSummary: "123",
+        expressionPath: "data.count",
+        isExpanded: undefined,
+      },
+    ]);
+  });
 });
 
 describe("resolveSelectedBindingPath", () => {
