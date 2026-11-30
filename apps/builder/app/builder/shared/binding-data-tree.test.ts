@@ -378,4 +378,45 @@ describe("resolveSelectedBindingPath", () => {
       })
     ).toBeUndefined();
   });
+
+  test("matches display alias and shadowed variable IDs when aliases are provided", () => {
+    const aliases = new Map([
+      ["$ws$system", "system"],
+      ["$ws$dataSource$pageSystem", "system"],
+      ["$ws$dataSource$title", "title"],
+    ]);
+
+    expect(
+      resolveSelectedBindingPath({
+        expression: "system.search.query",
+        variableId: "$ws$dataSource$pageSystem",
+        aliases,
+        value: sampleValue,
+      })
+    ).toEqual({
+      nodeId: '["search","query"]',
+      ancestorIds: ["[]", '["search"]'],
+    });
+
+    expect(
+      resolveSelectedBindingPath({
+        expression: "$ws$system.search.query",
+        variableId: "$ws$dataSource$pageSystem",
+        aliases,
+        value: sampleValue,
+      })
+    ).toEqual({
+      nodeId: '["search","query"]',
+      ancestorIds: ["[]", '["search"]'],
+    });
+
+    expect(
+      resolveSelectedBindingPath({
+        expression: "$ws$dataSource$title.search.query",
+        variableId: "$ws$dataSource$pageSystem",
+        aliases,
+        value: sampleValue,
+      })
+    ).toBeUndefined();
+  });
 });

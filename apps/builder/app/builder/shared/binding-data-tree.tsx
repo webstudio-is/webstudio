@@ -142,10 +142,12 @@ const getNodeId = (segments: ReadonlyArray<string | number>): string =>
 export const resolveSelectedBindingPath = ({
   expression,
   variableId,
+  aliases,
   value,
 }: {
   expression?: string;
   variableId?: string;
+  aliases?: ReadonlyMap<string, string>;
   value: unknown;
 }): { nodeId: string; ancestorIds: string[] } | undefined => {
   if (expression === undefined || variableId === undefined) {
@@ -156,7 +158,13 @@ export const resolveSelectedBindingPath = ({
     return undefined;
   }
   const [rootId, ...rawSegments] = parsedPath;
-  if (rootId !== variableId) {
+  const displayAlias = aliases?.get(variableId) ?? variableId;
+  const isMatchingRoot =
+    rootId === variableId ||
+    (aliases !== undefined &&
+      (rootId === displayAlias ||
+        (aliases.has(rootId) && aliases.get(rootId) === displayAlias)));
+  if (isMatchingRoot === false) {
     return undefined;
   }
 
@@ -343,6 +351,7 @@ const EmptyState = ({ message }: { message: string }) => (
 export const BindingDataTree = ({
   variableId,
   variableName,
+  aliases,
   value,
   expression,
   hasVariables,
@@ -351,6 +360,7 @@ export const BindingDataTree = ({
 }: {
   variableId?: string;
   variableName?: string;
+  aliases?: ReadonlyMap<string, string>;
   value: unknown;
   expression?: string;
   hasVariables: boolean;
@@ -362,9 +372,10 @@ export const BindingDataTree = ({
       resolveSelectedBindingPath({
         expression,
         variableId,
+        aliases,
         value,
       }),
-    [expression, variableId, value]
+    [expression, variableId, aliases, value]
   );
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
     () => new Set([ROOT_NODE_ID, ...(selectedBinding?.ancestorIds ?? [])])

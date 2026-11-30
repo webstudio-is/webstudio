@@ -5,6 +5,10 @@ import { userEvent } from "@vitest/browser/context";
 import { EditorView } from "@codemirror/view";
 import { expect, test, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
+import {
+  encodeDataSourceVariable,
+  SYSTEM_VARIABLE_ID,
+} from "@webstudio-is/sdk";
 import { $builderMode } from "~/shared/nano-states";
 import { BindingPopover } from "./binding-popover";
 import * as stories from "./binding-popover.stories";
@@ -643,6 +647,235 @@ test("aligns tree row highlight with divider, keeps title inside header, and sel
     );
     expect(updatedSelectedButton).not.toBeNull();
     expect(updatedSelectedButton!.textContent).toContain("slug");
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("omits root row and handles duplicate system aliases in runtime scope", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  const onChange = vi.fn();
+  $builderMode.set("design");
+  const globalSystemId = encodeDataSourceVariable(SYSTEM_VARIABLE_ID);
+  const pageSystemId = encodeDataSourceVariable("page-system");
+  const titleId = encodeDataSourceVariable("title-id");
+  const systemValue = {
+    search: {
+      query: "shoes",
+      page: "2",
+      tag: ["running", "trail"],
+    },
+    params: { slug: "summer-sale" },
+    pathname: "/products/summer-sale",
+    origin: "https://example.com",
+  };
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{
+              [globalSystemId]: systemValue,
+              [pageSystemId]: systemValue,
+              [titleId]: "Example",
+            }}
+            aliases={
+              new Map([
+                [globalSystemId, "system"],
+                [pageSystemId, "system"],
+                [titleId, "title"],
+              ])
+            }
+            variant="default"
+            value=""
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="default"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+
+    // Left pane lists "system" once even when global system and a data source share the alias.
+    const systemOptions = Array.from(
+      dialog.querySelectorAll<HTMLElement>('[role="option"], button')
+    ).filter((element) => element.textContent === "system");
+    expect(systemOptions).toHaveLength(1);
+
+    const findTreeButton = (label: string) =>
+      Array.from(
+        dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+      ).find((button) => button.textContent?.startsWith(label));
+
+    // Right pane omits the selected "system" root and starts with its children.
+    expect(findTreeButton("system")).toBeUndefined();
+    expect(findTreeButton("search")).toBeDefined();
+    expect(findTreeButton("params")).toBeDefined();
+    expect(findTreeButton("pathname")).toBeDefined();
+    expect(findTreeButton("origin")).toBeDefined();
+
+    // Expand nested search object and select a child value.
+    const searchTreeButton = findTreeButton("search")!;
+    const expandSearchButton =
+      searchTreeButton.parentElement?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Expand"]'
+      );
+    expect(expandSearchButton).toBeDefined();
+
+    await act(async () => {
+      await userEvent.click(expandSearchButton!);
+    });
+
+    const queryTreeButton = findTreeButton("query");
+    expect(queryTreeButton).toBeDefined();
+
+    await act(async () => {
+      await userEvent.click(queryTreeButton!);
+    });
+
+    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const view = EditorView.findFromDOM(editor)!;
+    expect(view.state.doc.toString()).toBe("system.search.query");
+    expect(queryTreeButton!.getAttribute("aria-selected")).toBe("true");
+
+    act(() => {
+      view.contentDOM.blur();
+    });
+
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      `${pageSystemId}.search.query`
+    );
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("auto-expands pre-bound system path and saves inserted path to effective internal ID with duplicate system aliases", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  const onChange = vi.fn();
+  $builderMode.set("design");
+  const globalSystemId = encodeDataSourceVariable(SYSTEM_VARIABLE_ID);
+  const pageSystemId = encodeDataSourceVariable("page-system");
+  const titleId = encodeDataSourceVariable("title-id");
+  const systemValue = {
+    search: {
+      query: "shoes",
+      page: "2",
+    },
+    params: { slug: "summer-sale" },
+    pathname: "/products/summer-sale",
+    origin: "https://example.com",
+  };
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{
+              [globalSystemId]: systemValue,
+              [pageSystemId]: systemValue,
+              [titleId]: "Example",
+            }}
+            aliases={
+              new Map([
+                [globalSystemId, "system"],
+                [pageSystemId, "system"],
+                [titleId, "title"],
+              ])
+            }
+            variant="bound"
+            value={`${globalSystemId}.search.query`}
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+
+    // Pre-bound expression auto-expands "search" and selects the bound "query" leaf.
+    const selectedButton = dialog.querySelector<HTMLButtonElement>(
+      '[data-tree-button][aria-selected="true"]'
+    );
+    expect(selectedButton).not.toBeNull();
+    expect(selectedButton!.textContent).toContain("query");
+
+    // Selecting another child replaces the expression and saves using the effective internal ID.
+    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const view = EditorView.findFromDOM(editor)!;
+    act(() => {
+      view.dispatch({
+        selection: { anchor: 0, head: view.state.doc.length },
+      });
+    });
+
+    const pageTreeButton = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+    ).find((button) => button.textContent?.startsWith("page"));
+    expect(pageTreeButton).toBeDefined();
+
+    await act(async () => {
+      await userEvent.click(pageTreeButton!);
+    });
+
+    expect(view.state.doc.toString()).toBe("system.search.page");
+    expect(pageTreeButton!.getAttribute("aria-selected")).toBe("true");
+
+    act(() => {
+      view.contentDOM.blur();
+    });
+
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      `${pageSystemId}.search.page`
+    );
   } finally {
     await act(async () => root.unmount());
     $builderMode.set(previousMode);

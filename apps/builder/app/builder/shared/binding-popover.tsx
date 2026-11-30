@@ -68,7 +68,16 @@ const BindingPanel = ({
   const [errorsCount, setErrorsCount] = useState<number>(0);
   const [touched, setTouched] = useState(false);
   const hasPendingResources = useStore($hasPendingResources);
-  const scopeEntries = Object.entries(scope);
+  // Match ExpressionEditor's shadowing behavior when multiple scope entries
+  // share the same display alias (e.g. global system and a page/user system).
+  const scopeEntries = useMemo(() => {
+    const entriesByName = new Map<string, [string, unknown]>();
+    for (const entry of Object.entries(scope)) {
+      const name = aliases.get(entry[0]) ?? entry[0];
+      entriesByName.set(name, entry);
+    }
+    return Array.from(entriesByName.values());
+  }, [scope, aliases]);
   const [selectedVariableId, setSelectedVariableId] = useState<
     string | undefined
   >(() => {
@@ -77,12 +86,24 @@ const BindingPanel = ({
         return identifier;
       }
     }
+    for (const usedIdentifier of usedIdentifiers) {
+      const usedName = aliases.get(usedIdentifier);
+      if (usedName === undefined) {
+        continue;
+      }
+      const matchingEntry = scopeEntries.find(
+        ([identifier]) => (aliases.get(identifier) ?? identifier) === usedName
+      );
+      if (matchingEntry !== undefined) {
+        return matchingEntry[0];
+      }
+    }
     return scopeEntries[0]?.[0];
   });
 
   const activeVariableId =
     selectedVariableId !== undefined &&
-    Object.prototype.hasOwnProperty.call(scope, selectedVariableId)
+    scopeEntries.some(([identifier]) => identifier === selectedVariableId)
       ? selectedVariableId
       : scopeEntries[0]?.[0];
   const activeVariableName =
@@ -174,6 +195,7 @@ const BindingPanel = ({
             <BindingDataTree
               variableId={activeVariableId}
               variableName={activeVariableName}
+              aliases={aliases}
               value={activeVariableValue}
               expression={expression}
               hasVariables={scopeEntries.length > 0}
