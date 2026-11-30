@@ -203,15 +203,17 @@ export const flattenBindingTree = ({
         : false;
     const isExpanded = hasChildren ? expandedIds.has(id) : undefined;
 
-    rows.push({
-      type: "node",
-      id,
-      level: current.level,
-      label: current.label,
-      valueSummary: formatTreeValueSummary(current.value),
-      expressionPath: formatExpressionPath(variableName, current.segments),
-      isExpanded,
-    });
+    if (current.level > 0) {
+      rows.push({
+        type: "node",
+        id,
+        level: current.level - 1,
+        label: current.label,
+        valueSummary: formatTreeValueSummary(current.value),
+        expressionPath: formatExpressionPath(variableName, current.segments),
+        isExpanded,
+      });
+    }
 
     if (isExpanded === true && isExpandableObject(current.value)) {
       const limit = visibleLimits?.get(id) ?? CHILDREN_PAGE_SIZE;
@@ -227,7 +229,7 @@ export const flattenBindingTree = ({
         stack.push({
           kind: "show-more",
           parentId: id,
-          level: current.level + 1,
+          level: current.level,
         });
       }
 

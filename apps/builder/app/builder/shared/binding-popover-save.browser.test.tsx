@@ -294,9 +294,13 @@ test("expands nested system.search object and selects its child values", async (
         dialog!.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
       ).find((button) => button.textContent?.startsWith(label));
 
+    // Selected variable's root row is omitted; its children start at the first visible level.
+    expect(findTreeButton("system")).toBeUndefined();
+
     // Expand nested system.search object.
     const searchTreeButton = findTreeButton("search");
     expect(searchTreeButton).toBeDefined();
+    expect(searchTreeButton!.getAttribute("tabindex")).toBeNull();
 
     const expandSearchButton =
       searchTreeButton!.parentElement?.querySelector<HTMLButtonElement>(

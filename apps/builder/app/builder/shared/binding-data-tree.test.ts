@@ -26,7 +26,7 @@ describe("formatExpressionPath", () => {
 });
 
 describe("flattenBindingTree", () => {
-  test("returns empty list when value is undefined", () => {
+  test("returns empty list when value is undefined or has no children", () => {
     expect(
       flattenBindingTree({
         variableName: "collection",
@@ -34,9 +34,30 @@ describe("flattenBindingTree", () => {
         expandedIds: new Set(["[]"]),
       })
     ).toEqual([]);
+    expect(
+      flattenBindingTree({
+        variableName: "title",
+        value: "Example",
+        expandedIds: new Set(["[]"]),
+      })
+    ).toEqual([]);
+    expect(
+      flattenBindingTree({
+        variableName: "emptyObj",
+        value: {},
+        expandedIds: new Set(["[]"]),
+      })
+    ).toEqual([]);
+    expect(
+      flattenBindingTree({
+        variableName: "emptyArr",
+        value: [],
+        expandedIds: new Set(["[]"]),
+      })
+    ).toEqual([]);
   });
 
-  test("flattens root, object, and array paths for expanded nodes", () => {
+  test("omits root row and flattens object and array children starting at level 0", () => {
     const value = {
       items: [{ name: "First" }, { name: "Second" }],
       meta: { total: 2 },
@@ -51,17 +72,8 @@ describe("flattenBindingTree", () => {
     expect(rows).toEqual([
       {
         type: "node",
-        id: "[]",
-        level: 0,
-        label: "collection",
-        valueSummary: "Object",
-        expressionPath: "collection",
-        isExpanded: true,
-      },
-      {
-        type: "node",
         id: '["items"]',
-        level: 1,
+        level: 0,
         label: "items",
         valueSummary: "Array (2)",
         expressionPath: "collection.items",
@@ -70,7 +82,7 @@ describe("flattenBindingTree", () => {
       {
         type: "node",
         id: '["items",0]',
-        level: 2,
+        level: 1,
         label: "[0]",
         valueSummary: "Object",
         expressionPath: "collection.items[0]",
@@ -79,7 +91,7 @@ describe("flattenBindingTree", () => {
       {
         type: "node",
         id: '["items",0,"name"]',
-        level: 3,
+        level: 2,
         label: "name",
         valueSummary: '"First"',
         expressionPath: "collection.items[0].name",
@@ -88,7 +100,7 @@ describe("flattenBindingTree", () => {
       {
         type: "node",
         id: '["items",1]',
-        level: 2,
+        level: 1,
         label: "[1]",
         valueSummary: "Object",
         expressionPath: "collection.items[1]",
@@ -97,7 +109,7 @@ describe("flattenBindingTree", () => {
       {
         type: "node",
         id: '["meta"]',
-        level: 1,
+        level: 0,
         label: "meta",
         valueSummary: "Object",
         expressionPath: "collection.meta",
@@ -117,13 +129,13 @@ describe("flattenBindingTree", () => {
     const nodeRows = initialRows.filter((row) => row.type === "node");
     const showMoreRow = initialRows.find((row) => row.type === "show-more");
 
-    // 1 root + 100 visible items
-    expect(nodeRows).toHaveLength(101);
+    // 100 visible items without root row
+    expect(nodeRows).toHaveLength(100);
     expect(showMoreRow).toEqual({
       type: "show-more",
       id: "[]:show-more",
       parentId: "[]",
-      level: 1,
+      level: 0,
     });
 
     const expandedRows = flattenBindingTree({
@@ -132,7 +144,7 @@ describe("flattenBindingTree", () => {
       expandedIds: new Set(["[]"]),
       visibleLimits: new Map([["[]", 200]]),
     });
-    expect(expandedRows).toHaveLength(151);
+    expect(expandedRows).toHaveLength(150);
     expect(expandedRows.some((row) => row.type === "show-more")).toBe(false);
 
     const largeObject = Object.fromEntries(
@@ -143,8 +155,11 @@ describe("flattenBindingTree", () => {
       value: largeObject,
       expandedIds: new Set(["[]"]),
     });
-    expect(objectRows.filter((row) => row.type === "node")).toHaveLength(101);
-    expect(objectRows.at(-1)).toMatchObject({ type: "show-more" });
+    expect(objectRows.filter((row) => row.type === "node")).toHaveLength(100);
+    expect(objectRows.at(-1)).toMatchObject({
+      type: "show-more",
+      level: 0,
+    });
   });
 
   test("caps deep nesting and prevents infinite loops on circular references", () => {
@@ -161,6 +176,7 @@ describe("flattenBindingTree", () => {
     );
     expect(selfRow).toMatchObject({
       type: "node",
+      level: 0,
       expressionPath: "circ.self",
       isExpanded: undefined,
     });
@@ -182,6 +198,6 @@ describe("flattenBindingTree", () => {
     const maxLevel = Math.max(
       ...deepRows.filter((row) => row.type === "node").map((row) => row.level)
     );
-    expect(maxLevel).toBe(50);
+    expect(maxLevel).toBe(49);
   });
 });
