@@ -41,13 +41,6 @@ import {
   type Instances,
 } from "@webstudio-is/sdk";
 
-const platform = typeof navigator === "object" ? navigator.platform : "";
-const copyLinkShortcut = /mac/i.test(platform)
-  ? (["meta", "l"] as const)
-  : /win/i.test(platform)
-    ? (["ctrl", "l"] as const)
-    : undefined;
-
 const canDeleteInContentMode = ({
   instancePath,
   instances,
@@ -213,16 +206,14 @@ export const MenuItems = () => {
         }}
       >
         Copy link to instance
-        {copyLinkShortcut !== undefined && (
-          <ContextMenuItemRightSlot>
-            <Kbd
-              value={copyLinkShortcut}
-              color={shortcutColor(
-                instanceSelection !== undefined && project !== undefined
-              )}
-            />
-          </ContextMenuItemRightSlot>
-        )}
+        <ContextMenuItemRightSlot>
+          <Kbd
+            value={["meta", "l"]}
+            color={shortcutColor(
+              instanceSelection !== undefined && project !== undefined
+            )}
+          />
+        </ContextMenuItemRightSlot>
       </ContextMenuItem>
       <ContextMenuItem
         disabled={!permissions.canPaste}
