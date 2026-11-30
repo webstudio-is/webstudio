@@ -582,6 +582,7 @@ export const ExpressionEditor = ({
   size,
   chromeless = false,
   showLineNumbers = size === "full",
+  maximizable = true,
   autoFocus = false,
   readOnly = false,
   value,
@@ -602,6 +603,7 @@ export const ExpressionEditor = ({
   size?: "default" | "full";
   chromeless?: boolean;
   showLineNumbers?: boolean;
+  maximizable?: boolean;
   autoFocus?: boolean;
   readOnly?: boolean;
   value?: string;
@@ -750,7 +752,7 @@ export const ExpressionEditor = ({
     />
   );
 
-  if (chromeless) {
+  if (chromeless || maximizable === false) {
     return <div className={wrapperStyle({ size })}>{content}</div>;
   }
 

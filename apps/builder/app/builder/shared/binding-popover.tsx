@@ -191,6 +191,7 @@ const BindingPanel = ({
               boxSizing: "border-box",
               display: "grid",
               gridTemplateRows: "auto minmax(0, 1fr)",
+              rowGap: theme.spacing[3],
               "& > div": { height: "100%", minHeight: 0 },
             }}
           >
@@ -217,6 +218,7 @@ const BindingPanel = ({
                 scope={scope}
                 aliases={aliases}
                 size="full"
+                maximizable={false}
                 color={
                   (touched && errorsCount > 0) || valueError !== undefined
                     ? "error"
@@ -250,6 +252,7 @@ export const BindingControl = ({ children }: { children: ReactNode }) => {
     <Box
       css={{
         position: "relative",
+        isolation: "isolate",
         "&:hover": { [bindingOpacityProperty]: 1 },
       }}
     >
