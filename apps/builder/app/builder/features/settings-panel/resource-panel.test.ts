@@ -860,14 +860,9 @@ test.each(["sender", "recipients"] as const)(
     const expression = `${encodeDataVariableName("formData")}.contact`;
     const savedExpression = `${encodeDataVariableId("form-data")}.contact`;
     const modKey = getCodeMirrorModKey();
-    // Replace the default quoted empty string with the Form-scoped variable.
+    // The variable list selects a preview; enter the expression in the editor.
     await act(async () => userEvent.keyboard(`{${modKey}>}a{/${modKey}}`));
-    await act(async () => userEvent.click(formDataVariable));
-    const contactPath = Array.from(
-      dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
-    ).find((button) => button.textContent?.startsWith("contact"))!;
-    expect(contactPath).not.toBeNull();
-    await act(async () => userEvent.click(contactPath));
+    await act(async () => userEvent.keyboard(expression));
     expect(expressionEditor.textContent).toContain(expression);
     const emailSettings = () =>
       JSON.parse(
