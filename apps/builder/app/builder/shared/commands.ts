@@ -105,6 +105,7 @@ import {
   emitPaste,
   cutInstance,
 } from "~/shared/copy-paste/copy-paste";
+import { getInstanceLink } from "~/shared/instance-utils/link";
 import {
   getDeletablePageActionTarget,
   getPageActionTarget,
@@ -933,6 +934,26 @@ export const { emitCommand, subscribeCommands } = createCommandsEmitter({
           return;
         }
         void copyInstance();
+      },
+    },
+    {
+      name: "copyInstanceLink",
+      hidden: true,
+      category: "Navigator",
+      defaultHotkeys: ["meta+l", "ctrl+l"],
+      disableOnInputLikeControls: true,
+      handler: async () => {
+        const link = getInstanceLink(
+          $selectedInstancePath.get()?.[0]?.instanceSelector
+        );
+        if (link === undefined) {
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(link);
+        } catch {
+          toast.error("Could not copy link");
+        }
       },
     },
     {
