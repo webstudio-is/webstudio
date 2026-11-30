@@ -38,7 +38,7 @@ keeps the remaining selection intact.
 ### Link to a selected instance
 
 Right-click an instance and choose **Copy link to instance**
-(`⌘ + L` on macOS, `Win + L` on Windows when not intercepted by the browser or OS)
+(`⌘ + L` on macOS, `Ctrl + L` on Windows when not intercepted by the browser)
 to copy its full Builder URL to the clipboard. Share the link to open the same
 page and select the same instance, including its location inside a shared Slot.
 Select one instance at a time; this action is unavailable for Global Root.

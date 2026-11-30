@@ -30,7 +30,7 @@ icon: command
 ## **Sidebar Left**
 
 - Copy: `⌘ + c`
-- Copy link to instance: `⌘ + l` (macOS) / `Win + l` (Windows, when not intercepted by the browser or OS)
+- Copy link to instance: `⌘ + l` (macOS) / `Ctrl + l` (Windows, when not intercepted by the browser)
 - Cut: `⌘ + x`
 - Paste: `⌘ + v`
 - Duplicate: `⌘ + d`

@@ -41,8 +41,12 @@ import {
   type Instances,
 } from "@webstudio-is/sdk";
 
-const isMac =
-  typeof navigator === "object" ? /mac/i.test(navigator.platform) : false;
+const platform = typeof navigator === "object" ? navigator.platform : "";
+const copyLinkShortcut = /mac/i.test(platform)
+  ? (["meta", "l"] as const)
+  : /win/i.test(platform)
+    ? (["ctrl", "l"] as const)
+    : undefined;
 
 const canDeleteInContentMode = ({
   instancePath,
@@ -209,10 +213,10 @@ export const MenuItems = () => {
         }}
       >
         Copy link to instance
-        {isMac && (
+        {copyLinkShortcut !== undefined && (
           <ContextMenuItemRightSlot>
             <Kbd
-              value={["meta", "l"]}
+              value={copyLinkShortcut}
               color={shortcutColor(
                 instanceSelection !== undefined && project !== undefined
               )}

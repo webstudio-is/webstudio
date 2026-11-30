@@ -940,7 +940,7 @@ export const { emitCommand, subscribeCommands } = createCommandsEmitter({
       name: "copyInstanceLink",
       hidden: true,
       category: "Navigator",
-      defaultHotkeys: ["meta+l"],
+      defaultHotkeys: ["meta+l", "ctrl+l"],
       disableOnInputLikeControls: true,
       handler: async () => {
         const link = getInstanceLink(
