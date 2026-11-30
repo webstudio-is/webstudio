@@ -105,6 +105,7 @@ import {
   emitPaste,
   cutInstance,
 } from "~/shared/copy-paste/copy-paste";
+import { copyInstanceLink } from "~/shared/instance-utils/link";
 import {
   getDeletablePageActionTarget,
   getPageActionTarget,
@@ -933,6 +934,22 @@ export const { emitCommand, subscribeCommands } = createCommandsEmitter({
           return;
         }
         void copyInstance();
+      },
+    },
+    {
+      name: "copyInstanceLink",
+      label: "Copy link to instance",
+      description: "Copy link to selected instance",
+      category: "Navigator",
+      defaultHotkeys: ["meta+l"],
+      disableOnInputLikeControls: true,
+      handler: () => {
+        if (hasMultiInstanceSelection()) {
+          return;
+        }
+        const instanceSelector =
+          $selectedInstancePath.get()?.[0]?.instanceSelector;
+        void copyInstanceLink(instanceSelector);
       },
     },
     {

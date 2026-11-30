@@ -14,7 +14,6 @@ import {
   theme,
   Kbd,
   Box,
-  toast,
 } from "@webstudio-is/design-system";
 import { showAttribute } from "@webstudio-is/react-sdk";
 import { emitCommand, instanceMoveCommandMetas } from "./commands";
@@ -35,7 +34,7 @@ import {
 } from "@webstudio-is/project-build/runtime";
 import { canDeleteInstanceInContentMode } from "@webstudio-is/project-build/runtime";
 import {
-  getInstanceLink,
+  copyInstanceLink,
   getDeepLinkedInstanceSelection,
 } from "~/shared/instance-utils/link";
 import { $instances, $pages, $project } from "~/shared/sync/data-stores";
@@ -205,17 +204,8 @@ export const MenuItems = () => {
       </ContextMenuItem>
       <ContextMenuItem
         disabled={instanceSelection === undefined || project === undefined}
-        onSelect={async () => {
-          const link = getInstanceLink(instanceSelector);
-          if (link === undefined) {
-            return;
-          }
-          try {
-            await navigator.clipboard.writeText(link);
-            toast.success("Link copied");
-          } catch {
-            toast.error("Could not copy link");
-          }
+        onSelect={() => {
+          void copyInstanceLink(instanceSelector);
         }}
       >
         Copy link to instance

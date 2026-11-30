@@ -23,12 +23,17 @@ import {
 } from "~/builder/shared/nano-states";
 import { cloneProjectUrl, dashboardUrl } from "~/shared/router-utils";
 import {
+  $allSelectedInstanceSelectors,
   $authPermit,
   $authToken,
   $authTokenPermissions,
+  $canOpenPageTemplates,
   $isDesignMode,
   $purchases,
+  $selectedInstancePath,
 } from "~/shared/nano-states";
+import { getDeepLinkedInstanceSelection } from "~/shared/instance-utils/link";
+import { $instances, $pages, $project } from "~/shared/sync/data-stores";
 import { emitCommand } from "~/builder/shared/commands";
 import { MenuButton } from "./menu-button";
 import { $openProjectSettings } from "~/shared/nano-states/project-settings";
@@ -77,6 +82,23 @@ export const Menu = ({ defaultOpen }: { defaultOpen?: boolean } = {}) => {
   const authTokenPermission = useStore($authTokenPermissions);
   const authToken = useStore($authToken);
   const isDesignMode = useStore($isDesignMode);
+  const instancePath = useStore($selectedInstancePath);
+  const selectedInstanceSelectors = useStore($allSelectedInstanceSelectors);
+  const pages = useStore($pages);
+  const project = useStore($project);
+  const instances = useStore($instances);
+  const canOpenPageTemplates = useStore($canOpenPageTemplates);
+
+  const isCopyInstanceLinkDisabled =
+    project === undefined ||
+    selectedInstanceSelectors.length > 1 ||
+    pages === undefined ||
+    getDeepLinkedInstanceSelection({
+      instanceSelector: instancePath?.[0]?.instanceSelector,
+      canOpenPageTemplates,
+      pages,
+      instances,
+    }) === undefined;
 
   const isPublishEnabled = authPermit === "own" || authPermit === "admin";
 
@@ -128,6 +150,15 @@ export const Menu = ({ defaultOpen }: { defaultOpen?: boolean } = {}) => {
           Redo
           <DropdownMenuItemRightSlot>
             <Kbd value={["meta", "shift", "z"]} />
+          </DropdownMenuItemRightSlot>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={isCopyInstanceLinkDisabled}
+          onSelect={() => emitCommand("copyInstanceLink")}
+        >
+          Copy link to instance
+          <DropdownMenuItemRightSlot>
+            <Kbd value={["meta", "l"]} />
           </DropdownMenuItemRightSlot>
         </DropdownMenuItem>
         {/* https://github.com/webstudio-is/webstudio/issues/499
