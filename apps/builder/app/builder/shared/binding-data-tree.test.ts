@@ -334,6 +334,7 @@ describe("resolveSelectedBindingPath", () => {
     ).toEqual({
       nodeId: '["search","tag",1]',
       ancestorIds: ["[]", '["search"]', '["search","tag"]'],
+      visibleLimits: new Map(),
     });
 
     expect(
@@ -345,6 +346,7 @@ describe("resolveSelectedBindingPath", () => {
     ).toEqual({
       nodeId: '["search","with-dash","nested"]',
       ancestorIds: ["[]", '["search"]', '["search","with-dash"]'],
+      visibleLimits: new Map(),
     });
   });
 
@@ -396,6 +398,7 @@ describe("resolveSelectedBindingPath", () => {
     ).toEqual({
       nodeId: '["search","query"]',
       ancestorIds: ["[]", '["search"]'],
+      visibleLimits: new Map(),
     });
 
     expect(
@@ -408,6 +411,7 @@ describe("resolveSelectedBindingPath", () => {
     ).toEqual({
       nodeId: '["search","query"]',
       ancestorIds: ["[]", '["search"]'],
+      visibleLimits: new Map(),
     });
 
     expect(
@@ -418,5 +422,71 @@ describe("resolveSelectedBindingPath", () => {
         value: sampleValue,
       })
     ).toBeUndefined();
+  });
+
+  test("raises visibleLimits for array and object paths beyond the first page and reveals them in flattenBindingTree", () => {
+    const listValue = Array.from({ length: 150 }, (_, index) => ({
+      title: `Item ${index}`,
+    }));
+    const listSelection = resolveSelectedBindingPath({
+      expression: "list[120].title",
+      variableId: "list",
+      value: listValue,
+    });
+    expect(listSelection).toEqual({
+      nodeId: '[120,"title"]',
+      ancestorIds: ["[]", "[120]"],
+      visibleLimits: new Map([["[]", 200]]),
+    });
+
+    const listRows = flattenBindingTree({
+      variableName: "list",
+      value: listValue,
+      expandedIds: new Set(listSelection!.ancestorIds),
+      visibleLimits: listSelection!.visibleLimits,
+    });
+    expect(
+      listRows.find(
+        (row) => row.type === "node" && row.id === listSelection!.nodeId
+      )
+    ).toMatchObject({
+      type: "node",
+      id: '[120,"title"]',
+      expressionPath: "list[120].title",
+      valueSummary: '"Item 120"',
+    });
+
+    const objectValue = {
+      items: Object.fromEntries(
+        Array.from({ length: 150 }, (_, index) => [`key${index}`, index])
+      ),
+    };
+    const objectSelection = resolveSelectedBindingPath({
+      expression: "record.items.key125",
+      variableId: "record",
+      value: objectValue,
+    });
+    expect(objectSelection).toEqual({
+      nodeId: '["items","key125"]',
+      ancestorIds: ["[]", '["items"]'],
+      visibleLimits: new Map([['["items"]', 200]]),
+    });
+
+    const objectRows = flattenBindingTree({
+      variableName: "record",
+      value: objectValue,
+      expandedIds: new Set(objectSelection!.ancestorIds),
+      visibleLimits: objectSelection!.visibleLimits,
+    });
+    expect(
+      objectRows.find(
+        (row) => row.type === "node" && row.id === objectSelection!.nodeId
+      )
+    ).toMatchObject({
+      type: "node",
+      id: '["items","key125"]',
+      expressionPath: "record.items.key125",
+      valueSummary: "125",
+    });
   });
 });

@@ -135,9 +135,45 @@ const getVisibleChildSlice = (
 const getNodeId = (segments: ReadonlyArray<string | number>): string =>
   JSON.stringify(segments);
 
+const getObjectChildIndex = (
+  value: Record<string, unknown>,
+  targetKey: string
+): number => {
+  let index = 0;
+  for (const key in value) {
+    if (Object.prototype.hasOwnProperty.call(value, key) === false) {
+      continue;
+    }
+    if (key === targetKey) {
+      return index;
+    }
+    index += 1;
+  }
+  return -1;
+};
+
+const getRequiredVisibleLimit = (childIndex: number): number =>
+  Math.ceil((childIndex + 1) / CHILDREN_PAGE_SIZE) * CHILDREN_PAGE_SIZE;
+
+const mergeVisibleLimits = (
+  previous: Map<string, number>,
+  required: ReadonlyMap<string, number>
+): Map<string, number> => {
+  let next: Map<string, number> | undefined;
+  for (const [id, requiredLimit] of required) {
+    const currentLimit = previous.get(id) ?? CHILDREN_PAGE_SIZE;
+    if (currentLimit < requiredLimit) {
+      next ??= new Map(previous);
+      next.set(id, requiredLimit);
+    }
+  }
+  return next ?? previous;
+};
+
 /**
  * Resolves a direct static member expression (e.g. `system.search.tag[0]`)
- * against the active variable's value into its tree node ID and ancestor IDs.
+ * against the active variable's value into its tree node ID, ancestor IDs,
+ * and minimum pagination limits needed to reveal each segment.
  */
 export const resolveSelectedBindingPath = ({
   expression,
@@ -149,7 +185,13 @@ export const resolveSelectedBindingPath = ({
   variableId?: string;
   aliases?: ReadonlyMap<string, string>;
   value: unknown;
-}): { nodeId: string; ancestorIds: string[] } | undefined => {
+}):
+  | {
+      nodeId: string;
+      ancestorIds: string[];
+      visibleLimits: Map<string, number>;
+    }
+  | undefined => {
   if (expression === undefined || variableId === undefined) {
     return undefined;
   }
@@ -171,6 +213,7 @@ export const resolveSelectedBindingPath = ({
   let current = value;
   const segments: Array<string | number> = [];
   const ancestorIds: string[] = [ROOT_NODE_ID];
+  const visibleLimits = new Map<string, number>();
 
   for (const rawSegment of rawSegments) {
     if (
@@ -180,6 +223,8 @@ export const resolveSelectedBindingPath = ({
     ) {
       return undefined;
     }
+    const parentId = getNodeId(segments);
+    let childIndex: number;
     if (Array.isArray(current)) {
       const index = Number(rawSegment);
       if (
@@ -190,14 +235,22 @@ export const resolveSelectedBindingPath = ({
       ) {
         return undefined;
       }
+      childIndex = index;
       segments.push(index);
       current = current[index];
     } else {
       if (Object.prototype.hasOwnProperty.call(current, rawSegment) === false) {
         return undefined;
       }
+      childIndex = getObjectChildIndex(
+        current as Record<string, unknown>,
+        rawSegment
+      );
       segments.push(rawSegment);
       current = (current as Record<string, unknown>)[rawSegment];
+    }
+    if (childIndex >= CHILDREN_PAGE_SIZE) {
+      visibleLimits.set(parentId, getRequiredVisibleLimit(childIndex));
     }
     ancestorIds.push(getNodeId(segments));
   }
@@ -205,6 +258,7 @@ export const resolveSelectedBindingPath = ({
   return {
     nodeId: getNodeId(segments),
     ancestorIds: ancestorIds.slice(0, -1),
+    visibleLimits,
   };
 };
 
@@ -381,7 +435,7 @@ export const BindingDataTree = ({
     () => new Set([ROOT_NODE_ID, ...(selectedBinding?.ancestorIds ?? [])])
   );
   const [visibleLimits, setVisibleLimits] = useState<Map<string, number>>(
-    () => new Map()
+    () => new Map(selectedBinding?.visibleLimits)
   );
 
   // Reset tree expansion and pagination when switching to a different variable.
@@ -389,26 +443,30 @@ export const BindingDataTree = ({
     setExpandedIds(
       new Set([ROOT_NODE_ID, ...(selectedBinding?.ancestorIds ?? [])])
     );
-    setVisibleLimits(new Map());
+    setVisibleLimits(new Map(selectedBinding?.visibleLimits));
     // Intentionally reset only on variable switch, not on every expression edit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [variableId]);
 
-  // Expand ancestors whenever the bound path changes (e.g. async value load or
-  // editing the expression to another branch under the same variable).
+  // Expand ancestors and raise pagination limits whenever the bound path changes
+  // (e.g. async value load or editing the expression to another branch under the same variable).
   useEffect(() => {
-    if (
-      selectedBinding === undefined ||
-      selectedBinding.ancestorIds.length === 0
-    ) {
+    if (selectedBinding === undefined) {
       return;
     }
-    setExpandedIds((previous) => {
-      if (selectedBinding.ancestorIds.every((id) => previous.has(id))) {
-        return previous;
-      }
-      return new Set([...previous, ...selectedBinding.ancestorIds]);
-    });
+    if (selectedBinding.ancestorIds.length > 0) {
+      setExpandedIds((previous) => {
+        if (selectedBinding.ancestorIds.every((id) => previous.has(id))) {
+          return previous;
+        }
+        return new Set([...previous, ...selectedBinding.ancestorIds]);
+      });
+    }
+    if (selectedBinding.visibleLimits.size > 0) {
+      setVisibleLimits((previous) =>
+        mergeVisibleLimits(previous, selectedBinding.visibleLimits)
+      );
+    }
   }, [selectedBinding]);
 
   const rows = useMemo(() => {

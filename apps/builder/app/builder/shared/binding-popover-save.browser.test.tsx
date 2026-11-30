@@ -883,3 +883,66 @@ test("auto-expands pre-bound system path and saves inserted path to effective in
     vi.unstubAllGlobals();
   }
 });
+
+test("automatically reveals and selects a pre-bound array path beyond the first 100 items without clicking Show more", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  $builderMode.set("design");
+  const listValue = Array.from({ length: 150 }, (_, index) => ({
+    title: `Item ${index}`,
+  }));
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{ list: listValue }}
+            aliases={new Map([["list", "list"]])}
+            variant="bound"
+            value="list[120].title"
+            onChange={vi.fn()}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+
+    const item120Button = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+    ).find((button) => button.textContent?.startsWith("[120]"));
+    expect(item120Button).toBeDefined();
+
+    const selectedButton = dialog.querySelector<HTMLButtonElement>(
+      '[data-tree-button][aria-selected="true"]'
+    );
+    expect(selectedButton).not.toBeNull();
+    expect(selectedButton!.textContent).toContain("title");
+    expect(selectedButton!.textContent).toContain('"Item 120"');
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
