@@ -23,11 +23,13 @@ const BindingStory = ({
   value,
   error = false,
   removable = true,
+  expandLabels,
 }: {
   variant: BindingVariant;
   value?: string;
   error?: boolean;
   removable?: boolean;
+  expandLabels?: string[];
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
@@ -40,12 +42,47 @@ const BindingStory = ({
   }, []);
 
   useEffect(() => {
-    if (ready) {
-      containerRef.current
-        ?.querySelector<HTMLButtonElement>("button[data-variant]")
-        ?.click();
+    if (ready === false) {
+      return;
     }
-  }, [ready]);
+    containerRef.current
+      ?.querySelector<HTMLButtonElement>("button[data-variant]")
+      ?.click();
+    if (expandLabels === undefined || expandLabels.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    let frameId = 0;
+    let index = 0;
+    const expandNext = () => {
+      if (cancelled || index >= expandLabels.length) {
+        return;
+      }
+      const label = expandLabels[index];
+      const dialog = document.querySelector('[role="dialog"]');
+      const treeButton = dialog
+        ? Array.from(
+            dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+          ).find((button) => button.textContent?.startsWith(label))
+        : undefined;
+      const expandButton =
+        treeButton?.parentElement?.querySelector<HTMLButtonElement>(
+          'button[aria-label="Expand"]'
+        );
+      if (expandButton) {
+        expandButton.click();
+        index += 1;
+        frameId = requestAnimationFrame(expandNext);
+      } else if (treeButton === undefined) {
+        frameId = requestAnimationFrame(expandNext);
+      }
+    };
+    frameId = requestAnimationFrame(expandNext);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frameId);
+    };
+  }, [ready, expandLabels]);
 
   return (
     <StorySection title="Binding">
@@ -104,7 +141,11 @@ const BindingStory = ({
 
 export const Default = () => <BindingStory variant="default" />;
 export const Bound = () => (
-  <BindingStory variant="bound" value="system.search.query" />
+  <BindingStory
+    variant="bound"
+    value="system.search.query"
+    expandLabels={["search", "tag"]}
+  />
 );
 export const Error = () => <BindingStory variant="bound" value="({})" error />;
 export const ResetDisabled = () => (

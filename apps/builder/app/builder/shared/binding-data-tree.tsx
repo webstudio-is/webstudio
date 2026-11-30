@@ -384,6 +384,10 @@ export const BindingDataTree = ({
                   },
                 }}
                 buttonProps={{
+                  style: {
+                    // Shift past the 24px expander (which extends to level * 16px + 12px).
+                    paddingLeft: `calc(12px + ${row.level} * 16px)`,
+                  },
                   onClick: () => {
                     onSelectPath(row.expressionPath);
                   },

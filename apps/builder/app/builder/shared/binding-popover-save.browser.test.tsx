@@ -1,10 +1,15 @@
+import { composeStories } from "@storybook/react";
 import { act } from "react-dom/test-utils";
 import { createRoot } from "react-dom/client";
+import { userEvent } from "@vitest/browser/context";
 import { EditorView } from "@codemirror/view";
 import { expect, test, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import { $builderMode } from "~/shared/nano-states";
 import { BindingPopover } from "./binding-popover";
+import * as stories from "./binding-popover.stories";
+
+const { Bound: BoundStory } = composeStories(stories);
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -245,6 +250,7 @@ test("expands nested system.search object and selects its child values", async (
                 search: {
                   query: "shoes",
                   page: "2",
+                  tag: ["running", "trail"],
                 },
                 params: { slug: "summer-sale" },
                 pathname: "/products/summer-sale",
@@ -283,10 +289,13 @@ test("expands nested system.search object and selects its child values", async (
     expect(dialog!.textContent).not.toContain("Variables");
     expect(dialog!.textContent).not.toContain("Preview");
 
+    const findTreeButton = (label: string) =>
+      Array.from(
+        dialog!.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+      ).find((button) => button.textContent?.startsWith(label));
+
     // Expand nested system.search object.
-    const searchTreeButton = Array.from(
-      dialog!.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
-    ).find((button) => button.textContent?.startsWith("search"));
+    const searchTreeButton = findTreeButton("search");
     expect(searchTreeButton).toBeDefined();
 
     const expandSearchButton =
@@ -295,27 +304,104 @@ test("expands nested system.search object and selects its child values", async (
       );
     expect(expandSearchButton).toBeDefined();
 
+    // Ensure the 24px expander does not overlap the row label.
+    const searchLabel = searchTreeButton!.firstElementChild;
+    expect(searchLabel).not.toBeNull();
+    expect(searchLabel!.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      expandSearchButton!.getBoundingClientRect().right
+    );
+
     await act(async () => {
-      expandSearchButton!.click();
+      await userEvent.click(expandSearchButton!);
     });
 
     // Select child value under system.search.
-    const queryTreeButton = Array.from(
-      dialog!.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
-    ).find((button) => button.textContent?.startsWith("query"));
+    const queryTreeButton = findTreeButton("query");
     expect(queryTreeButton).toBeDefined();
 
     await act(async () => {
-      queryTreeButton!.click();
+      await userEvent.click(queryTreeButton!);
     });
 
     expect(view.state.doc.toString()).toBe("system.search.query");
+
+    // Expand nested array system.search.tag and select an element.
+    const tagTreeButton = findTreeButton("tag");
+    expect(tagTreeButton).toBeDefined();
+
+    const expandTagButton =
+      tagTreeButton!.parentElement?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Expand"]'
+      );
+    expect(expandTagButton).toBeDefined();
+
+    await act(async () => {
+      await userEvent.click(expandTagButton!);
+    });
+
+    const tagItemButton = findTreeButton("[1]");
+    expect(tagItemButton).toBeDefined();
+
+    act(() => {
+      view.dispatch({
+        changes: {
+          from: 0,
+          to: view.state.doc.length,
+          insert: "",
+        },
+      });
+    });
+
+    await act(async () => {
+      await userEvent.click(tagItemButton!);
+    });
+
+    expect(view.state.doc.toString()).toBe("system.search.tag[1]");
 
     act(() => {
       view.contentDOM.blur();
     });
 
-    expect(onChange).toHaveBeenCalledExactlyOnceWith("system.search.query");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("system.search.tag[1]");
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("Bound story expands nested system.search object and tag array", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BoundStory />
+        </TooltipProvider>
+      );
+    });
+
+    await vi.waitFor(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      expect(dialog).not.toBeNull();
+      const labels = Array.from(
+        dialog!.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+      ).map((button) => button.textContent);
+      expect(labels.some((label) => label?.startsWith("query"))).toBe(true);
+      expect(labels.some((label) => label?.startsWith("[1]"))).toBe(true);
+    });
   } finally {
     await act(async () => root.unmount());
     $builderMode.set(previousMode);
