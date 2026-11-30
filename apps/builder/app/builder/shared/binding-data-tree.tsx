@@ -10,6 +10,7 @@ import {
   TreeRoot,
   theme,
 } from "@webstudio-is/design-system";
+import { parseStaticMemberPath } from "@webstudio-is/expression";
 import { encodeDataVariableName } from "@webstudio-is/project-build/runtime";
 import { formatValuePreview } from "./expression-editor";
 
@@ -133,6 +134,71 @@ const getVisibleChildSlice = (
 
 const getNodeId = (segments: ReadonlyArray<string | number>): string =>
   JSON.stringify(segments);
+
+/**
+ * Resolves a direct static member expression (e.g. `system.search.tag[0]`)
+ * against the active variable's value into its tree node ID and ancestor IDs.
+ */
+export const resolveSelectedBindingPath = ({
+  expression,
+  variableId,
+  value,
+}: {
+  expression?: string;
+  variableId?: string;
+  value: unknown;
+}): { nodeId: string; ancestorIds: string[] } | undefined => {
+  if (expression === undefined || variableId === undefined) {
+    return undefined;
+  }
+  const parsedPath = parseStaticMemberPath(expression);
+  if (parsedPath === undefined) {
+    return undefined;
+  }
+  const [rootId, ...rawSegments] = parsedPath;
+  if (rootId !== variableId) {
+    return undefined;
+  }
+
+  let current = value;
+  const segments: Array<string | number> = [];
+  const ancestorIds: string[] = [ROOT_NODE_ID];
+
+  for (const rawSegment of rawSegments) {
+    if (
+      current === null ||
+      typeof current !== "object" ||
+      segments.length >= MAX_TREE_DEPTH
+    ) {
+      return undefined;
+    }
+    if (Array.isArray(current)) {
+      const index = Number(rawSegment);
+      if (
+        Number.isInteger(index) === false ||
+        index < 0 ||
+        String(index) !== rawSegment ||
+        index >= current.length
+      ) {
+        return undefined;
+      }
+      segments.push(index);
+      current = current[index];
+    } else {
+      if (Object.prototype.hasOwnProperty.call(current, rawSegment) === false) {
+        return undefined;
+      }
+      segments.push(rawSegment);
+      current = (current as Record<string, unknown>)[rawSegment];
+    }
+    ancestorIds.push(getNodeId(segments));
+  }
+
+  return {
+    nodeId: getNodeId(segments),
+    ancestorIds: ancestorIds.slice(0, -1),
+  };
+};
 
 /**
  * Flattens only expanded branches of a variable's value so large or deep data stays responsive.
@@ -278,6 +344,7 @@ export const BindingDataTree = ({
   variableId,
   variableName,
   value,
+  expression,
   hasVariables,
   isLoading = false,
   onSelectPath,
@@ -285,12 +352,22 @@ export const BindingDataTree = ({
   variableId?: string;
   variableName?: string;
   value: unknown;
+  expression?: string;
   hasVariables: boolean;
   isLoading?: boolean;
   onSelectPath: (expressionPath: string) => void;
 }) => {
+  const selectedBinding = useMemo(
+    () =>
+      resolveSelectedBindingPath({
+        expression,
+        variableId,
+        value,
+      }),
+    [expression, variableId, value]
+  );
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
-    () => new Set([ROOT_NODE_ID])
+    () => new Set([ROOT_NODE_ID, ...(selectedBinding?.ancestorIds ?? [])])
   );
   const [visibleLimits, setVisibleLimits] = useState<Map<string, number>>(
     () => new Map()
@@ -298,9 +375,30 @@ export const BindingDataTree = ({
 
   // Reset tree expansion and pagination when switching to a different variable.
   useEffect(() => {
-    setExpandedIds(new Set([ROOT_NODE_ID]));
+    setExpandedIds(
+      new Set([ROOT_NODE_ID, ...(selectedBinding?.ancestorIds ?? [])])
+    );
     setVisibleLimits(new Map());
+    // Intentionally reset only on variable switch, not on every expression edit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [variableId]);
+
+  // Expand ancestors whenever the bound path changes (e.g. async value load or
+  // editing the expression to another branch under the same variable).
+  useEffect(() => {
+    if (
+      selectedBinding === undefined ||
+      selectedBinding.ancestorIds.length === 0
+    ) {
+      return;
+    }
+    setExpandedIds((previous) => {
+      if (selectedBinding.ancestorIds.every((id) => previous.has(id))) {
+        return previous;
+      }
+      return new Set([...previous, ...selectedBinding.ancestorIds]);
+    });
+  }, [selectedBinding]);
 
   const rows = useMemo(() => {
     if (variableName === undefined) {
@@ -329,18 +427,16 @@ export const BindingDataTree = ({
         css={{
           paddingTop: theme.spacing[3],
           paddingBottom: theme.spacing[5],
-          paddingLeft: theme.spacing[7],
-          paddingRight: theme.spacing[3],
         }}
       >
         <TreeRoot>
-          {rows.map((row) => {
+          {rows.map((row, index) => {
             if (row.type === "show-more") {
               return (
                 <Box
                   key={row.id}
                   css={{
-                    paddingLeft: `calc(8px + ${row.level} * 16px)`,
+                    paddingLeft: `calc(28px + ${row.level} * 16px)`,
                     paddingBlock: theme.spacing[2],
                   }}
                 >
@@ -371,8 +467,9 @@ export const BindingDataTree = ({
             return (
               <TreeNode
                 key={row.id}
-                level={row.level}
-                isSelected={false}
+                level={row.level + 1}
+                tabbable={index === 0}
+                isSelected={row.id === selectedBinding?.nodeId}
                 isExpanded={row.isExpanded}
                 action={null}
                 onExpand={(expanded) => {
@@ -394,8 +491,9 @@ export const BindingDataTree = ({
                 }}
                 buttonProps={{
                   style: {
-                    // Shift past the 24px expander (which extends to level * 16px + 12px).
-                    paddingLeft: `calc(12px + ${row.level} * 16px)`,
+                    // TreeNode renders at level + 1 so the 24px expander (left: 4px + level * 16px)
+                    // stays inside the row while the row highlight aligns flush with the divider.
+                    paddingLeft: `calc(28px + ${row.level} * 16px)`,
                   },
                   onClick: () => {
                     onSelectPath(row.expressionPath);

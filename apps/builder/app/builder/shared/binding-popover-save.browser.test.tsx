@@ -532,3 +532,121 @@ test("selects and inserts root paths for undefined, scalar, empty object, and em
     vi.unstubAllGlobals();
   }
 });
+
+test("aligns tree row highlight with divider, keeps title inside header, and selects bound leaf", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  $builderMode.set("design");
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{
+              system: {
+                search: {
+                  tag: ["alpha", "beta"],
+                },
+                params: {
+                  slug: "summer-sale",
+                },
+              },
+            }}
+            aliases={new Map([["system", "system"]])}
+            variant="bound"
+            value="system.search.tag[1]"
+            onChange={() => {}}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+
+    // 1. Existing bound expression leaf is expanded and selected in the tree.
+    const selectedButton = dialog.querySelector<HTMLButtonElement>(
+      '[data-tree-button][aria-selected="true"]'
+    );
+    expect(selectedButton).not.toBeNull();
+    expect(selectedButton!.textContent).toContain("[1]");
+
+    // 2. Right tree row highlight aligns flush with the SplitView end pane (divider)
+    // and the expander does not overlap the row label text.
+    const treeButton =
+      dialog.querySelector<HTMLButtonElement>("[data-tree-button]")!;
+    const rowContainer = treeButton.parentElement!;
+    const splitPane =
+      dialog
+        .querySelector<HTMLElement>("[data-tree-button]")!
+        .closest('[style*="flex"]') ??
+      rowContainer.parentElement!.parentElement!.parentElement!;
+    const expandButton = rowContainer.querySelector<HTMLButtonElement>(
+      'button[aria-label="Collapse"], button[aria-label="Expand"]'
+    )!;
+    const labelElement = treeButton.firstElementChild as HTMLElement;
+
+    const rowRect = rowContainer.getBoundingClientRect();
+    const paneRect = splitPane.getBoundingClientRect();
+    const expandRect = expandButton.getBoundingClientRect();
+    const labelRect = labelElement.getBoundingClientRect();
+
+    expect(Math.abs(rowRect.left - paneRect.left)).toBeLessThanOrEqual(1);
+    expect(expandRect.right).toBeLessThanOrEqual(labelRect.left + 0.5);
+
+    // 3. Binding title wrapper stays inside the dialog header.
+    const titleElement = Array.from(
+      dialog.querySelectorAll<HTMLElement>("[draggable]")
+    ).find((element) => element.textContent === "Binding")!;
+    const headerElement = titleElement.parentElement!;
+    const titleRect = titleElement.getBoundingClientRect();
+    const headerRect = headerElement.getBoundingClientRect();
+
+    expect(titleRect.top).toBeGreaterThanOrEqual(headerRect.top - 0.5);
+    expect(titleRect.bottom).toBeLessThanOrEqual(headerRect.bottom + 0.5);
+
+    // 4. Changing the expression to another branch under the same variable
+    // auto-expands the new branch and selects its leaf.
+    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const view = EditorView.findFromDOM(editor)!;
+    act(() => {
+      view.dispatch({
+        changes: {
+          from: 0,
+          to: view.state.doc.length,
+          insert: "system.params.slug",
+        },
+      });
+    });
+
+    const updatedSelectedButton = dialog.querySelector<HTMLButtonElement>(
+      '[data-tree-button][aria-selected="true"]'
+    );
+    expect(updatedSelectedButton).not.toBeNull();
+    expect(updatedSelectedButton!.textContent).toContain("slug");
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});

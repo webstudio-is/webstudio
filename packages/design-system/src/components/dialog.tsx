@@ -738,6 +738,14 @@ export const DialogTitle = ({
             className={titleStyle()}
             variant="titles"
             truncate
+            css={{
+              // Keep the 100%-height title wrapper inside the header instead of
+              // expanding by Text's truncate vertical padding/margin bleed.
+              paddingTop: 0,
+              paddingBottom: 0,
+              marginTop: 0,
+              marginBottom: 0,
+            }}
           >
             {children}
           </Text>

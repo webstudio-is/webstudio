@@ -73,7 +73,10 @@ const BindingStory = ({
         expandButton.click();
         index += 1;
         frameId = requestAnimationFrame(expandNext);
-      } else if (treeButton === undefined) {
+      } else {
+        if (treeButton !== undefined) {
+          index += 1;
+        }
         frameId = requestAnimationFrame(expandNext);
       }
     };

@@ -175,6 +175,7 @@ const BindingPanel = ({
               variableId={activeVariableId}
               variableName={activeVariableName}
               value={activeVariableValue}
+              expression={expression}
               hasVariables={scopeEntries.length > 0}
               isLoading={hasPendingResources}
               onSelectPath={(path) => {

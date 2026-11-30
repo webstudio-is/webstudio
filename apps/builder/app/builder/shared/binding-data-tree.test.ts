@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { encodeDataVariableName } from "@webstudio-is/project-build/runtime";
-import { flattenBindingTree, formatExpressionPath } from "./binding-data-tree";
+import {
+  flattenBindingTree,
+  formatExpressionPath,
+  resolveSelectedBindingPath,
+} from "./binding-data-tree";
 
 describe("formatExpressionPath", () => {
   test("formats root, dot-accessible keys, quoted keys, and numeric array indices", () => {
@@ -308,5 +312,70 @@ describe("flattenBindingTree", () => {
       ...deepRows.filter((row) => row.type === "node").map((row) => row.level)
     );
     expect(maxLevel).toBe(49);
+  });
+});
+
+describe("resolveSelectedBindingPath", () => {
+  const sampleValue = {
+    search: {
+      query: "hello",
+      tag: ["first", "second"],
+      "with-dash": { nested: 42 },
+    },
+  };
+
+  test("resolves static dot and bracket paths against the active variable value", () => {
+    expect(
+      resolveSelectedBindingPath({
+        expression: "system.search.tag[1]",
+        variableId: "system",
+        value: sampleValue,
+      })
+    ).toEqual({
+      nodeId: '["search","tag",1]',
+      ancestorIds: ["[]", '["search"]', '["search","tag"]'],
+    });
+
+    expect(
+      resolveSelectedBindingPath({
+        expression: 'system.search["with-dash"].nested',
+        variableId: "system",
+        value: sampleValue,
+      })
+    ).toEqual({
+      nodeId: '["search","with-dash","nested"]',
+      ancestorIds: ["[]", '["search"]', '["search","with-dash"]'],
+    });
+  });
+
+  test("returns undefined for non-static, mismatched, or missing paths", () => {
+    expect(
+      resolveSelectedBindingPath({
+        expression: 'system.search.query + "!"',
+        variableId: "system",
+        value: sampleValue,
+      })
+    ).toBeUndefined();
+    expect(
+      resolveSelectedBindingPath({
+        expression: "system.search.tag[index]",
+        variableId: "system",
+        value: sampleValue,
+      })
+    ).toBeUndefined();
+    expect(
+      resolveSelectedBindingPath({
+        expression: "other.search.query",
+        variableId: "system",
+        value: sampleValue,
+      })
+    ).toBeUndefined();
+    expect(
+      resolveSelectedBindingPath({
+        expression: "system.search.tag[99]",
+        variableId: "system",
+        value: sampleValue,
+      })
+    ).toBeUndefined();
   });
 });
