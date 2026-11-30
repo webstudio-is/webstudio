@@ -62,8 +62,19 @@ const BindingStory = ({
         <BindingControl>
           <InputField aria-label="Value" value="Example" readOnly />
           <BindingPopover
-            scope={{ title: "Example" }}
-            aliases={new Map([["title", "title"]])}
+            scope={{
+              title: "Example",
+              collection: {
+                data: { result: { name: "Example" } },
+                items: [{ slug: "first" }, { slug: "second" }],
+              },
+            }}
+            aliases={
+              new Map([
+                ["title", "title"],
+                ["collection", "collection"],
+              ])
+            }
             variant={variant}
             value={value}
             validate={
@@ -81,7 +92,9 @@ const BindingStory = ({
 };
 
 export const Default = () => <BindingStory variant="default" />;
-export const Bound = () => <BindingStory variant="bound" value="title" />;
+export const Bound = () => (
+  <BindingStory variant="bound" value="collection.data.result.name" />
+);
 export const Error = () => <BindingStory variant="bound" value="({})" error />;
 export const ResetDisabled = () => (
   <BindingStory variant="bound" value="title" removable={false} />

@@ -103,3 +103,119 @@ test("saves the latest binding edit when the editor loses focus immediately", as
     vi.unstubAllGlobals();
   }
 });
+
+test("previews variables without inserting, then inserts tree paths at the cursor or over selected text", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  const onChange = vi.fn();
+  $builderMode.set("design");
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{
+              first: { title: "First" },
+              collection: { data: { result: { name: "Hello" } } },
+            }}
+            aliases={
+              new Map([
+                ["first", "first"],
+                ["collection", "collection"],
+              ])
+            }
+            variant="bound"
+            value="first.title + suffix"
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      );
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    const editor = dialog!.querySelector<HTMLElement>('[role="textbox"]')!;
+    const view = EditorView.findFromDOM(editor)!;
+
+    // Dialog opens with no text selected.
+    expect(view.state.selection.main.empty).toBe(true);
+
+    // Clicking a variable on the left updates preview only, without inserting.
+    const collectionVariableButton = Array.from(
+      dialog!.querySelectorAll<HTMLElement>('[role="option"], button')
+    ).find((element) => element.textContent?.includes("collection: JSON"));
+    expect(collectionVariableButton).toBeDefined();
+
+    await act(async () => {
+      collectionVariableButton!.click();
+    });
+
+    expect(view.state.doc.toString()).toBe("first.title + suffix");
+    expect(dialog!.textContent).toContain("data");
+
+    // Select "first.title" in the editor and insert an object path from the tree.
+    act(() => {
+      view.focus();
+      view.dispatch({
+        selection: { anchor: 0, head: "first.title".length },
+      });
+    });
+
+    const dataTreeButton = Array.from(
+      dialog!.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+    ).find((button) => button.textContent?.startsWith("data"));
+    expect(dataTreeButton).toBeDefined();
+
+    await act(async () => {
+      dataTreeButton!.click();
+    });
+
+    expect(view.state.doc.toString()).toBe("collection.data + suffix");
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    act(() => {
+      view.dispatch({
+        selection: { anchor: view.state.doc.length },
+      });
+    });
+    await act(async () => {
+      dataTreeButton!.click();
+    });
+
+    expect(view.state.doc.toString()).toBe(
+      "collection.data + suffixcollection.data"
+    );
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    act(() => {
+      view.contentDOM.blur();
+    });
+
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      "collection.data + suffixcollection.data"
+    );
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
