@@ -66,7 +66,7 @@ jobs:
           vercel-token: ${{ secrets.VERCEL_TOKEN }}
           vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
           vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
-          ref-name: ${{ github.event.pull_request && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}
+          ref-name: ${{ github.event.pull_request.head.ref || github.ref_name }}
           sha: ${{ github.event.pull_request.head.sha || github.sha }}
           environment: ${{ matrix.environment }}
           production-staged: ${{ github.event_name == 'push' && matrix.environment == 'staging' && startsWith(github.ref_name, 'release-') && endsWith(github.ref_name, '.staging') }}
@@ -120,7 +120,7 @@ jobs:
       - id: host
         shell: bash
         env:
-          REF_NAME: ${{ github.event.pull_request && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}
+          REF_NAME: ${{ github.event.pull_request.head.ref || github.ref_name }}
         run: |
           clean_name=$(.github/actions/vercel/deployment-alias.sh "${REF_NAME}")
           echo "value=${clean_name}.development.webstudio.is" >> "$GITHUB_OUTPUT"
@@ -142,4 +142,4 @@ jobs:
     needs: fixtures-test
     uses: ./.github/workflows/delete-github-deployments.yml
     with:
-      ref: ${{ github.event.pull_request && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}
+      ref: ${{ github.event.pull_request.head.ref || github.ref_name }}
