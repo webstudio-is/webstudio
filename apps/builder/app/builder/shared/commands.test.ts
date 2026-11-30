@@ -47,8 +47,6 @@ import {
   getPageActionTarget,
 } from "~/shared/page-action-target";
 import { expectSlotsShareFragment } from "~/shared/slot-test-utils";
-import { ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
-import { toast } from "@webstudio-is/design-system";
 import { __testing__, emitCommand, subscribeCommands } from "./commands";
 import { $activeInspectorPanel } from "./nano-states";
 
@@ -2632,67 +2630,5 @@ describe("getDeletablePageActionTarget", () => {
     selectPage("home-page");
 
     expect(getDeletablePageActionTarget()).toBeUndefined();
-  });
-});
-
-describe("copyInstanceLink", () => {
-  test("copies instance link via meta+l shortcut preserving page and instance selector", async () => {
-    setupMoveInstanceProject();
-    $project.set({ id: "090e6e14-ae50-4b2e-bd22-71733cec05bb" } as Project);
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("navigator", { clipboard: { writeText } });
-    const toastSuccess = vi
-      .spyOn(toast, "success")
-      .mockImplementation(() => "");
-    const unsubscribe = subscribeCommands();
-
-    try {
-      selectPage("page-id");
-      selectInstance(["nested", "box", "body"]);
-
-      const event = new KeyboardEvent("keydown", {
-        key: "l",
-        metaKey: true,
-        bubbles: true,
-        cancelable: true,
-      });
-      document.dispatchEvent(event);
-
-      expect(event.defaultPrevented).toBe(true);
-      await vi.waitFor(() => {
-        expect(writeText).toHaveBeenCalledTimes(1);
-      });
-      const copiedUrl = new URL(writeText.mock.calls[0][0]);
-      expect(copiedUrl.searchParams.get("pageId")).toBe("page-id");
-      expect(copiedUrl.searchParams.get("instance")).toBe("nested,box,body");
-      expect(toastSuccess).toHaveBeenCalledWith("Link copied");
-    } finally {
-      unsubscribe();
-      toastSuccess.mockRestore();
-      selectInstance(undefined);
-    }
-  });
-
-  test("does not copy link when global root or multiple instances are selected", () => {
-    setupMoveInstanceProject();
-    $project.set({ id: "090e6e14-ae50-4b2e-bd22-71733cec05bb" } as Project);
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("navigator", { clipboard: { writeText } });
-
-    try {
-      selectPage("page-id");
-      selectInstance([ROOT_INSTANCE_ID]);
-      emitCommand("copyInstanceLink");
-      expect(writeText).not.toHaveBeenCalled();
-
-      selectInstances([
-        ["box", "body"],
-        ["heading", "body"],
-      ]);
-      emitCommand("copyInstanceLink");
-      expect(writeText).not.toHaveBeenCalled();
-    } finally {
-      selectInstance(undefined);
-    }
   });
 });

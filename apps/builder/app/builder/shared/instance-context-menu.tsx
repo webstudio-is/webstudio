@@ -33,10 +33,7 @@ import {
   type InstancePath,
 } from "@webstudio-is/project-build/runtime";
 import { canDeleteInstanceInContentMode } from "@webstudio-is/project-build/runtime";
-import {
-  copyInstanceLink,
-  getDeepLinkedInstanceSelection,
-} from "~/shared/instance-utils/link";
+import { getDeepLinkedInstanceSelection } from "~/shared/instance-utils/link";
 import { $instances, $pages, $project } from "~/shared/sync/data-stores";
 import {
   isComponentDetachable,
@@ -205,7 +202,7 @@ export const MenuItems = () => {
       <ContextMenuItem
         disabled={instanceSelection === undefined || project === undefined}
         onSelect={() => {
-          void copyInstanceLink(instanceSelector);
+          emitCommand("copyInstanceLink");
         }}
       >
         Copy link to instance

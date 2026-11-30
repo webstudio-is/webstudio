@@ -1,4 +1,3 @@
-import { toast } from "@webstudio-is/design-system";
 import {
   getAllPages,
   isPageTemplate,
@@ -48,21 +47,6 @@ export const getInstanceLink = (
     safemode:
       new URLSearchParams(window.location.search).get("safemode") === "true",
   });
-};
-
-export const copyInstanceLink = async (
-  instanceSelector: InstanceSelector | undefined
-) => {
-  const link = getInstanceLink(instanceSelector);
-  if (link === undefined) {
-    return;
-  }
-  try {
-    await navigator.clipboard.writeText(link);
-    toast.success("Link copied");
-  } catch {
-    toast.error("Could not copy link");
-  }
 };
 
 export const getInstanceSelectorFromUrl = (searchParams: URLSearchParams) =>

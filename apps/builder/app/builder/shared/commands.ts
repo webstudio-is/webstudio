@@ -105,7 +105,7 @@ import {
   emitPaste,
   cutInstance,
 } from "~/shared/copy-paste/copy-paste";
-import { copyInstanceLink } from "~/shared/instance-utils/link";
+import { getInstanceLink } from "~/shared/instance-utils/link";
 import {
   getDeletablePageActionTarget,
   getPageActionTarget,
@@ -938,18 +938,23 @@ export const { emitCommand, subscribeCommands } = createCommandsEmitter({
     },
     {
       name: "copyInstanceLink",
-      label: "Copy link to instance",
-      description: "Copy link to selected instance",
+      hidden: true,
       category: "Navigator",
       defaultHotkeys: ["meta+l"],
       disableOnInputLikeControls: true,
-      handler: () => {
-        if (hasMultiInstanceSelection()) {
+      handler: async () => {
+        const link = getInstanceLink(
+          $selectedInstancePath.get()?.[0]?.instanceSelector
+        );
+        if (link === undefined) {
           return;
         }
-        const instanceSelector =
-          $selectedInstancePath.get()?.[0]?.instanceSelector;
-        void copyInstanceLink(instanceSelector);
+        try {
+          await navigator.clipboard.writeText(link);
+          toast.success("Link copied");
+        } catch {
+          toast.error("Could not copy link");
+        }
       },
     },
     {

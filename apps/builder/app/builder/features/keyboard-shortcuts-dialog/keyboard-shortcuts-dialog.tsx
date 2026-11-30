@@ -180,7 +180,6 @@ export const KeyboardShortcutsDialog = () => {
       "extendNavigatorSelectionUp",
       "extendNavigatorSelectionDown",
       "copy",
-      "copyInstanceLink",
       "cut",
       "paste",
       "duplicateInstance",
