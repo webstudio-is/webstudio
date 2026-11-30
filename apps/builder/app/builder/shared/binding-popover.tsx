@@ -13,6 +13,7 @@ import {
   Button,
   cssVar,
   declareCssVar,
+  InfoTooltip,
   InteractiveListArrowFocus,
   InteractiveListItem,
   DialogClose,
@@ -189,10 +190,25 @@ const BindingPanel = ({
               padding: theme.panel.padding,
               boxSizing: "border-box",
               display: "grid",
-              gridTemplateRows: "minmax(0, 1fr)",
+              gridTemplateRows: "auto minmax(0, 1fr)",
               "& > div": { height: "100%", minHeight: 0 },
             }}
           >
+            <Flex align="center" gap="1">
+              <Text variant="labels">Expression editor</Text>
+              <InfoTooltip
+                label="About the expression editor"
+                content={
+                  <Text>
+                    Use JavaScript syntax to access variables along with
+                    comparison and arithmetic operators.
+                    <br />
+                    Use the dot notation to access nested object values:
+                    <Text variant="mono">Variable.nested.value</Text>
+                  </Text>
+                }
+              />
+            </Flex>
             <InputErrorsTooltip
               errors={valueError === undefined ? undefined : [valueError]}
             >
