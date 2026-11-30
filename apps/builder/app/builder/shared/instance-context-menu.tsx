@@ -206,6 +206,14 @@ export const MenuItems = () => {
         }}
       >
         Copy link to instance
+        <ContextMenuItemRightSlot>
+          <Kbd
+            value={["meta", "l"]}
+            color={shortcutColor(
+              instanceSelection !== undefined && project !== undefined
+            )}
+          />
+        </ContextMenuItemRightSlot>
       </ContextMenuItem>
       <ContextMenuItem
         disabled={!permissions.canPaste}
