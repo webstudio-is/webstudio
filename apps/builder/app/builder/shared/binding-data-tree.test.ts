@@ -14,6 +14,7 @@ describe("formatExpressionPath", () => {
     expect(
       formatExpressionPath("collection", ["first-name", "with space", "_id"])
     ).toBe('collection["first-name"]["with space"]._id');
+    expect(formatExpressionPath("collection", ["m²"])).toBe('collection["m²"]');
   });
 
   test("encodes variable names with spaces", () => {

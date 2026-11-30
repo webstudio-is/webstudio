@@ -571,6 +571,8 @@ export const TreeNode = ({
       </NodeButton>
       {isExpanded !== undefined && (
         <ExpandButton
+          type="button"
+          aria-label={isExpanded ? "Collapse" : "Expand"}
           tabIndex={-1}
           onClick={(event) => onExpand?.(isExpanded === false, event.altKey)}
         >

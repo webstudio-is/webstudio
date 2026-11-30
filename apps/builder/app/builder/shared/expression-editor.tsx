@@ -548,7 +548,9 @@ const wrapperStyle = css({
         height: "100%",
         minHeight: 0,
         overflow: "hidden",
-        "& > div, & .cm-editor, & .cm-scroller": { height: "100%" },
+        "& > div, & > div > div, & .cm-editor, & .cm-scroller": {
+          height: "100%",
+        },
       },
     },
   },

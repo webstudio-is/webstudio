@@ -63,6 +63,16 @@ const BindingStory = ({
           <InputField aria-label="Value" value="Example" readOnly />
           <BindingPopover
             scope={{
+              system: {
+                search: {
+                  query: "shoes",
+                  page: "2",
+                  tag: ["running", "trail"],
+                },
+                params: { slug: "summer-sale" },
+                pathname: "/products/summer-sale",
+                origin: "https://example.com",
+              },
               title: "Example",
               collection: {
                 data: { result: { name: "Example" } },
@@ -71,6 +81,7 @@ const BindingStory = ({
             }}
             aliases={
               new Map([
+                ["system", "system"],
                 ["title", "title"],
                 ["collection", "collection"],
               ])
@@ -93,7 +104,7 @@ const BindingStory = ({
 
 export const Default = () => <BindingStory variant="default" />;
 export const Bound = () => (
-  <BindingStory variant="bound" value="collection.data.result.name" />
+  <BindingStory variant="bound" value="system.search.query" />
 );
 export const Error = () => <BindingStory variant="bound" value="({})" error />;
 export const ResetDisabled = () => (

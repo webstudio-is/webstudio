@@ -13,7 +13,7 @@ import {
 import { encodeDataVariableName } from "@webstudio-is/project-build/runtime";
 import { formatValuePreview } from "./expression-editor";
 
-const IDENTIFIER_PATTERN = /^[\p{L}$_][\p{L}\p{N}$_]*$/u;
+const IDENTIFIER_PATTERN = /^[\p{ID_Start}$_][\p{ID_Continue}$_]*$/u;
 const MAX_STRING_PREVIEW_LENGTH = 60;
 const MAX_TREE_DEPTH = 50;
 const CHILDREN_PAGE_SIZE = 100;
@@ -317,7 +317,12 @@ export const BindingDataTree = ({
   return (
     <ScrollAreaNative css={{ flexGrow: 1, minHeight: 0 }}>
       <Box
-        css={{ paddingLeft: theme.spacing[3], paddingBottom: theme.spacing[5] }}
+        css={{
+          paddingTop: theme.spacing[3],
+          paddingBottom: theme.spacing[5],
+          paddingLeft: theme.spacing[7],
+          paddingRight: theme.spacing[3],
+        }}
       >
         <TreeRoot>
           {rows.map((row) => {
@@ -371,6 +376,12 @@ export const BindingDataTree = ({
                     }
                     return next;
                   });
+                }}
+                nodeProps={{
+                  onPointerDown: (event) => {
+                    // Keep focus and text selection in the expression editor.
+                    event.preventDefault();
+                  },
                 }}
                 buttonProps={{
                   onClick: () => {

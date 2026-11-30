@@ -9,7 +9,6 @@ import {
 import { useStore } from "@nanostores/react";
 import { DotIcon, PlusIcon, TrashIcon } from "@webstudio-is/icons";
 import {
-  PanelContent,
   Box,
   Button,
   cssVar,
@@ -26,7 +25,6 @@ import {
   Text,
   Tooltip,
   InputErrorsTooltip,
-  InfoTooltip,
   theme,
 } from "@webstudio-is/design-system";
 import { getExpressionIdentifiers } from "@webstudio-is/expression";
@@ -34,11 +32,7 @@ import { getExpressionErrorMessages } from "@webstudio-is/project-build/runtime"
 import { $isDesignMode } from "~/shared/nano-states";
 import { $hasPendingResources } from "~/shared/resources";
 import { computeExpressionWithinScope } from "@webstudio-is/project-build/runtime";
-import {
-  ExpressionEditor,
-  formatValuePreview,
-  type EditorApi,
-} from "./expression-editor";
+import { ExpressionEditor, type EditorApi } from "./expression-editor";
 import { BindingDataTree } from "./binding-data-tree";
 import { normalizeEditorValue } from "~/shared/code-editor-base";
 import { useAsyncValue } from "~/shared/use-async-value";
@@ -114,9 +108,9 @@ const BindingPanel = ({
 
   return (
     <SplitView
-      defaultSize={{ value: 320, unit: "px" }}
-      minimumStartSize={240}
-      minimumEndSize={240}
+      defaultSize={{ value: 240, unit: "px" }}
+      minimumStartSize={180}
+      minimumEndSize={280}
       separatorLabel="Resize panels"
       start={
         <ScrollAreaNative
@@ -124,43 +118,37 @@ const BindingPanel = ({
             display: "flex",
             flexDirection: "column",
             width: "100%",
+            height: "100%",
             minWidth: 0,
             overflowX: "hidden",
           }}
         >
-          <Box css={{ paddingBottom: theme.spacing[5] }}>
-            <PanelContent as={Flex} gap="1">
-              <Text variant="labels">Variables</Text>
-              <InfoTooltip
-                label="About available variables"
-                content={"Select a variable to preview its data."}
-              />
-            </PanelContent>
-            {scopeEntries.length === 0 && (
-              <Flex
-                justify="center"
-                align="center"
-                css={{ py: theme.spacing[5] }}
-              >
-                <Text variant="labels" align="center">
-                  No variables available
-                </Text>
-              </Flex>
-            )}
-            <ScrollAreaNative css={{ maxHeight: theme.spacing[25] }}>
+          {scopeEntries.length === 0 ? (
+            <Flex
+              justify="center"
+              align="center"
+              css={{ height: "100%", padding: theme.spacing[5] }}
+            >
+              <Text variant="labels" color="subtle" align="center">
+                No variables available
+              </Text>
+            </Flex>
+          ) : (
+            <Box
+              css={{
+                paddingTop: theme.spacing[3],
+                paddingBottom: theme.spacing[5],
+              }}
+            >
               <InteractiveListArrowFocus>
-                {scopeEntries.map(([identifier, value], index) => {
-                  const name = aliases.get(identifier);
-                  const label =
-                    value === undefined
-                      ? name
-                      : `${name}: ${formatValuePreview(value)}`;
+                {scopeEntries.map(([identifier], index) => {
+                  const name = aliases.get(identifier) ?? identifier;
                   return (
                     <InteractiveListItem
                       key={identifier}
                       id={identifier}
                       index={index}
-                      label={<Label truncate>{label}</Label>}
+                      label={<Label truncate>{name}</Label>}
                       active={activeVariableId === identifier}
                       onClick={() => {
                         setSelectedVariableId(identifier);
@@ -175,24 +163,36 @@ const BindingPanel = ({
                   );
                 })}
               </InteractiveListArrowFocus>
-            </ScrollAreaNative>
-          </Box>
-          <PanelContent as={Flex} gap="1">
-            <Text variant="labels">Expression editor</Text>
-            <InfoTooltip
-              label="About the expression editor"
-              content={
-                <Text>
-                  Use JavaScript syntax to access variables along with
-                  comparison and arithmetic operators.
-                  <br />
-                  Use the dot notation to access nested object values:
-                  <Text variant="mono">Variable.nested.value</Text>
-                </Text>
-              }
+            </Box>
+          )}
+        </ScrollAreaNative>
+      }
+      end={
+        <Flex direction="column" css={{ height: "100%", minHeight: 0 }}>
+          <Flex direction="column" css={{ flex: "1 1 0%", minHeight: 0 }}>
+            <BindingDataTree
+              variableId={activeVariableId}
+              variableName={activeVariableName}
+              value={activeVariableValue}
+              hasVariables={scopeEntries.length > 0}
+              isLoading={hasPendingResources}
+              onSelectPath={(path) => {
+                editorApiRef.current?.replaceSelection(path);
+              }}
             />
-          </PanelContent>
-          <PanelContent as={Box} css={{ pt: 0 }}>
+          </Flex>
+          <Box
+            css={{
+              flex: "0 0 30%",
+              minHeight: theme.spacing[20],
+              borderTop: `1px solid ${cssVar("--border-default")}`,
+              padding: theme.panel.padding,
+              boxSizing: "border-box",
+              display: "grid",
+              gridTemplateRows: "minmax(0, 1fr)",
+              "& > div": { height: "100%", minHeight: 0 },
+            }}
+          >
             <InputErrorsTooltip
               errors={valueError === undefined ? undefined : [valueError]}
             >
@@ -200,6 +200,7 @@ const BindingPanel = ({
                 editorApiRef={editorApiRef}
                 scope={scope}
                 aliases={aliases}
+                size="full"
                 color={
                   (touched && errorsCount > 0) || valueError !== undefined
                     ? "error"
@@ -217,29 +218,7 @@ const BindingPanel = ({
                 }}
               />
             </InputErrorsTooltip>
-          </PanelContent>
-        </ScrollAreaNative>
-      }
-      end={
-        <Flex direction="column" css={{ height: "100%", minHeight: 0 }}>
-          <PanelContent as={Flex} align="center" justify="between" gap="1">
-            <Text variant="labels">Preview</Text>
-            {activeVariableName !== undefined && (
-              <Text variant="labels" color="subtle" truncate>
-                {activeVariableName}
-              </Text>
-            )}
-          </PanelContent>
-          <BindingDataTree
-            variableId={activeVariableId}
-            variableName={activeVariableName}
-            value={activeVariableValue}
-            hasVariables={scopeEntries.length > 0}
-            isLoading={hasPendingResources}
-            onSelectPath={(path) => {
-              editorApiRef.current?.replaceSelection(path);
-            }}
-          />
+          </Box>
         </Flex>
       }
     />
@@ -393,7 +372,7 @@ export const BindingPopover = ({
       resize="both"
       placement="center"
       width={740}
-      height={480}
+      height={560}
       open={isOpen}
       onOpenChange={(newOpen) => {
         // handle special case for popover close
