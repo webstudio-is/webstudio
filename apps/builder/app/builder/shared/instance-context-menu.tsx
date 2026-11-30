@@ -41,6 +41,9 @@ import {
   type Instances,
 } from "@webstudio-is/sdk";
 
+const isMac =
+  typeof navigator === "object" ? /mac/i.test(navigator.platform) : false;
+
 const canDeleteInContentMode = ({
   instancePath,
   instances,
@@ -206,14 +209,16 @@ export const MenuItems = () => {
         }}
       >
         Copy link to instance
-        <ContextMenuItemRightSlot>
-          <Kbd
-            value={["meta", "l"]}
-            color={shortcutColor(
-              instanceSelection !== undefined && project !== undefined
-            )}
-          />
-        </ContextMenuItemRightSlot>
+        {isMac && (
+          <ContextMenuItemRightSlot>
+            <Kbd
+              value={["meta", "l"]}
+              color={shortcutColor(
+                instanceSelection !== undefined && project !== undefined
+              )}
+            />
+          </ContextMenuItemRightSlot>
+        )}
       </ContextMenuItem>
       <ContextMenuItem
         disabled={!permissions.canPaste}
