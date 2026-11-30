@@ -1768,7 +1768,10 @@ test("renews an expired same-origin grant before pasting an unchanged assetless 
         const { grant } = JSON.parse(String(init?.body));
         if (grant === "expired-grant") {
           order.push("expired");
-          return new Response(null, { status: 403 });
+          return Response.json(
+            { code: "PAGE_COPY_GRANT_EXPIRED" },
+            { status: 403 }
+          );
         }
         expect(grant).toBe("fresh-grant");
         return Response.json({
@@ -1812,6 +1815,140 @@ test("renews an expired same-origin grant before pasting an unchanged assetless 
     ).resolves.toEqual(pasteHandled);
     expect(order).toEqual(["expired", "renew", "commit"]);
     expect($pages.get()?.pages.size).toBe(2);
+  } finally {
+    unsubscribe();
+    draftPersistence.reset();
+  }
+});
+
+test("renews an expired same-origin grant while reading a page asset", async () => {
+  resetBuildStores();
+  $project.set({ id: "destination" } as Project);
+  $pages.set(
+    createDefaultPages({ homePageId: "target-home", rootInstanceId: "body" })
+  );
+  $instances.set(
+    new Map([
+      [
+        "body",
+        { id: "body", type: "instance", component: "Body", children: [] },
+      ],
+    ])
+  );
+  const copied = JSON.parse((await copyPageData("target-home")) ?? "");
+  const item = copied["@webstudio/page/v0.1"];
+  const sourceAsset: Asset = {
+    id: "source-image",
+    projectId: "source",
+    name: "hero.png",
+    type: "image",
+    size: 4,
+    format: "png",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    meta: { width: 1, height: 1 },
+  };
+  item.page.id = "source-home";
+  item.page.meta.socialImageAssetId = sourceAsset.id;
+  item.bodyFragment.assets = [sourceAsset];
+  item.assetPaths = { [sourceAsset.id]: sourceAsset.name };
+  item.sourceProjectId = "source";
+  item.sourceGrant = "old-grant";
+  item.sourceRevision = { buildId: "source-build", version: 4 };
+  const calls: string[] = [];
+  let uploaded: Asset | undefined;
+  let reservedId = "";
+  const request: typeof fetch = async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    const body =
+      init?.body === undefined || path.startsWith("/rest/assets/uploads/")
+        ? undefined
+        : JSON.parse(String(init.body));
+    switch (path) {
+      case "/rest/page-copy/grant":
+        expect(body).toMatchObject({
+          projectId: "source",
+          pageId: "source-home",
+          renewGrant: "old-grant",
+        });
+        calls.push("renew");
+        return Response.json({ grant: "new-grant", ...item.sourceRevision });
+      case "/rest/page-copy/content":
+        if (body.kind === "manifest") {
+          return Response.json({
+            source: {
+              projectId: "source",
+              pageId: "source-home",
+              ...item.sourceRevision,
+            },
+            storageScope: "source-storage",
+            assets: [sourceAsset],
+            folders: [],
+          });
+        }
+        expect(body).toMatchObject({
+          kind: "asset",
+          assetId: sourceAsset.id,
+          expectedName: sourceAsset.name,
+        });
+        calls.push(`read:${body.grant}`);
+        if (body.grant === "old-grant") {
+          return Response.json(
+            { code: "PAGE_COPY_GRANT_EXPIRED" },
+            { status: 403 }
+          );
+        }
+        expect(body.grant).toBe("new-grant");
+        return new Response(new Uint8Array(sourceAsset.size));
+      case "/rest/page-copy/destination":
+        if (init?.method !== "POST") {
+          return Response.json({
+            buildId: "target-build",
+            version: 7,
+            storageScope: "destination-storage",
+            contractVersion: "copy",
+          });
+        }
+        expect(body.kind).toBe("reserve");
+        reservedId = body.assetId;
+        calls.push("reserve");
+        return Response.json({
+          name: "reserved-hero.png",
+          assetId: reservedId,
+          deduplicated: false,
+        });
+      case "/rest/assets/uploads/reserved-hero.png":
+        uploaded = { ...sourceAsset, id: reservedId, projectId: "destination" };
+        calls.push("upload");
+        return Response.json({ uploadedAssets: [uploaded] });
+      case "/rest/assets":
+        return Response.json({
+          assets: uploaded === undefined ? [] : [uploaded],
+        });
+      case "/rest/assets/folders":
+        return Response.json({ folders: [] });
+      default:
+        throw new Error(`Unexpected copy request: ${path}`);
+    }
+  };
+  draftPersistence.reset("destination");
+  const unsubscribe = serverSyncStore.subscribe((id, changes) => {
+    if (changes.some(({ namespace }) => namespace === "pages")) {
+      reportTransactionCompletion(id, true);
+    }
+  });
+  try {
+    await expect(
+      handlePastePage(JSON.stringify(copied), ROOT_FOLDER_ID, (input) =>
+        transferBuilderPage({ ...input, request, readSourceRequest: request })
+      )
+    ).resolves.toEqual(pasteHandled);
+    expect(calls).toEqual([
+      "read:old-grant",
+      "renew",
+      "read:new-grant",
+      "reserve",
+      "upload",
+    ]);
   } finally {
     unsubscribe();
     draftPersistence.reset();

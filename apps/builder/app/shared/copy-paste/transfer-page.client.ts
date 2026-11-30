@@ -163,25 +163,29 @@ export const transferBuilderPage = async ({
     sourceRevision = authorized;
   }
   let grant = sourceGrant;
-  const readManifest = async () => {
+  const withSourceGrant = async <Result>(
+    read: (grant: string) => Promise<Result>
+  ): Promise<Result> => {
     try {
-      return await httpClient.readPageCopySourceManifest(
-        origin,
-        grant,
-        readSourceRequest
-      );
+      return await read(grant);
     } catch (error) {
-      if (httpClient.getErrorStatus(error) !== 403) {
+      if (
+        httpClient.getErrorStatus(error) !== 403 ||
+        typeof error !== "object" ||
+        error === null ||
+        !("code" in error) ||
+        error.code !== "PAGE_COPY_GRANT_EXPIRED"
+      ) {
         throw error;
       }
       grant = (await renewSource(grant)).grant;
-      return await httpClient.readPageCopySourceManifest(
-        origin,
-        grant,
-        readSourceRequest
-      );
+      return await read(grant);
     }
   };
+  const readManifest = () =>
+    withSourceGrant((current) =>
+      httpClient.readPageCopySourceManifest(origin, current, readSourceRequest)
+    );
   const awaitDraft = () =>
     draftPersistence.wait(projectId, { signal: AbortSignal.timeout(30_000) });
   await awaitDraft();
@@ -209,7 +213,14 @@ export const transferBuilderPage = async ({
   }
   const sameStorage = source.storageScope === initial.storageScope;
   const read = (asset: Asset) =>
-    httpClient.readPageCopySourceAsset(origin, grant, asset, readSourceRequest);
+    withSourceGrant((current) =>
+      httpClient.readPageCopySourceAsset(
+        origin,
+        current,
+        asset,
+        readSourceRequest
+      )
+    );
   const plan = await planPageTransfer({
     item,
     source,
