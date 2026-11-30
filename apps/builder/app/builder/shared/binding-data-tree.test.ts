@@ -313,6 +313,48 @@ describe("flattenBindingTree", () => {
     );
     expect(maxLevel).toBe(49);
   });
+
+  test("materializes sparse array holes as undefined-valued child rows", () => {
+    const sparse: Array<string | undefined> = [];
+    sparse[0] = "first";
+    sparse[2] = "third";
+
+    expect(
+      flattenBindingTree({
+        variableName: "sparse",
+        value: sparse,
+        expandedIds: new Set(["[]"]),
+      })
+    ).toEqual([
+      {
+        type: "node",
+        id: "[0]",
+        level: 0,
+        label: "[0]",
+        valueSummary: '"first"',
+        expressionPath: "sparse[0]",
+        isExpanded: undefined,
+      },
+      {
+        type: "node",
+        id: "[1]",
+        level: 0,
+        label: "[1]",
+        valueSummary: "",
+        expressionPath: "sparse[1]",
+        isExpanded: undefined,
+      },
+      {
+        type: "node",
+        id: "[2]",
+        level: 0,
+        label: "[2]",
+        valueSummary: '"third"',
+        expressionPath: "sparse[2]",
+        isExpanded: undefined,
+      },
+    ]);
+  });
 });
 
 describe("resolveSelectedBindingPath", () => {

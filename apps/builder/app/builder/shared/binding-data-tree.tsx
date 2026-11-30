@@ -106,11 +106,19 @@ const getVisibleChildSlice = (
   hasMore: boolean;
 } => {
   if (Array.isArray(value)) {
-    const visibleChildren = value.slice(0, limit).map((item, index) => ({
-      segment: index,
-      label: `[${index}]`,
-      value: item,
-    }));
+    const end = Math.min(value.length, limit);
+    const visibleChildren: Array<{
+      segment: number;
+      label: string;
+      value: unknown;
+    }> = [];
+    for (let index = 0; index < end; index += 1) {
+      visibleChildren.push({
+        segment: index,
+        label: `[${index}]`,
+        value: index in value ? value[index] : undefined,
+      });
+    }
     return { visibleChildren, hasMore: value.length > limit };
   }
   const visibleChildren: Array<{
