@@ -782,11 +782,17 @@ test.each(["sender", "recipients"] as const)(
             ref: (element: HTMLFormElement | null) => {
               formElement = element;
             },
+            "data-ws-managed-form-id": "form",
           },
           createElement("input", {
             type: "hidden",
             name: "name",
             value: "Notify",
+          }),
+          createElement("input", {
+            type: "hidden",
+            name: "contact",
+            value: "contact@example.com",
           }),
           createElement(EmailResourceForm, {
             ref: emailFormRef,
@@ -857,12 +863,11 @@ test.each(["sender", "recipients"] as const)(
     // Replace the default quoted empty string with the Form-scoped variable.
     await act(async () => userEvent.keyboard(`{${modKey}>}a{/${modKey}}`));
     await act(async () => userEvent.click(formDataVariable));
-    const formDataPath = Array.from(
+    const contactPath = Array.from(
       dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
-    ).find((button) => button.textContent?.startsWith("formData"))!;
-    expect(formDataPath).not.toBeNull();
-    await act(async () => userEvent.click(formDataPath));
-    await act(async () => userEvent.keyboard(".contact"));
+    ).find((button) => button.textContent?.startsWith("contact"))!;
+    expect(contactPath).not.toBeNull();
+    await act(async () => userEvent.click(contactPath));
     expect(expressionEditor.textContent).toContain(expression);
     const emailSettings = () =>
       JSON.parse(
