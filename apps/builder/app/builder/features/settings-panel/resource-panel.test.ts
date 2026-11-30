@@ -857,6 +857,11 @@ test.each(["sender", "recipients"] as const)(
     // Replace the default quoted empty string with the Form-scoped variable.
     await act(async () => userEvent.keyboard(`{${modKey}>}a{/${modKey}}`));
     await act(async () => userEvent.click(formDataVariable));
+    const formDataPath = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+    ).find((button) => button.textContent?.startsWith("formData"))!;
+    expect(formDataPath).not.toBeNull();
+    await act(async () => userEvent.click(formDataPath));
     await act(async () => userEvent.keyboard(".contact"));
     expect(expressionEditor.textContent).toContain(expression);
     const emailSettings = () =>
