@@ -26,7 +26,7 @@ export type BindingTreeRow =
       type: "node";
       id: string;
       level: number;
-      label: string;
+      label?: string;
       valueSummary: string;
       fullStringValue?: string;
       expressionPath: string;
@@ -359,11 +359,16 @@ export const flattenBindingTree = ({
         current.value.length > MAX_STRING_PREVIEW_LENGTH
           ? current.value
           : undefined;
+      const isPrimitiveRoot =
+        current.level === 0 &&
+        (current.value === null ||
+          (typeof current.value !== "object" &&
+            typeof current.value !== "function"));
       rows.push({
         type: "node",
         id,
         level: current.level === 0 ? 0 : current.level - 1,
-        label: current.label,
+        ...(isPrimitiveRoot ? {} : { label: current.label }),
         valueSummary: formatTreeValueSummary(current.value),
         ...(fullStringValue !== undefined ? { fullStringValue } : {}),
         expressionPath: formatExpressionPath(variableName, current.segments),
@@ -589,7 +594,9 @@ export const BindingDataTree = ({
                   },
                 }}
               >
-                <TreeNodeLabel>{row.label}</TreeNodeLabel>
+                {row.label !== undefined && (
+                  <TreeNodeLabel>{row.label}</TreeNodeLabel>
+                )}
                 <Tooltip
                   variant="wrapped"
                   content={row.fullStringValue}
@@ -599,11 +606,15 @@ export const BindingDataTree = ({
                     variant="mono"
                     color="subtle"
                     truncate
-                    css={{
-                      marginLeft: theme.spacing[3],
-                      maxWidth: "45%",
-                      flexShrink: 0,
-                    }}
+                    css={
+                      row.label === undefined
+                        ? { minWidth: 0, flexGrow: 1 }
+                        : {
+                            marginLeft: theme.spacing[3],
+                            maxWidth: "45%",
+                            flexShrink: 0,
+                          }
+                    }
                   >
                     {row.valueSummary}
                   </Text>

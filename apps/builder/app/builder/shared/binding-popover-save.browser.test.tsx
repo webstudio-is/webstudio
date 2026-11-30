@@ -479,17 +479,17 @@ test("selects and inserts root paths for undefined, scalar, empty object, and em
     const editor = dialog!.querySelector<HTMLElement>('[role="textbox"]')!;
     const view = EditorView.findFromDOM(editor)!;
 
-    const variableNames = [
-      "unsetVar",
-      "title",
-      "count",
-      "isActive",
-      "nullable",
-      "emptyObj",
-      "emptyArr",
+    const expectedRootTexts = [
+      { variableName: "unsetVar", expectedText: "unsetVarNo value available" },
+      { variableName: "title", expectedText: '"Example"' },
+      { variableName: "count", expectedText: "42" },
+      { variableName: "isActive", expectedText: "true" },
+      { variableName: "nullable", expectedText: "null" },
+      { variableName: "emptyObj", expectedText: "emptyObjObject" },
+      { variableName: "emptyArr", expectedText: "emptyArrArray (0)" },
     ];
 
-    for (const variableName of variableNames) {
+    for (const { variableName, expectedText } of expectedRootTexts) {
       const variableButton = Array.from(
         dialog!.querySelectorAll<HTMLElement>('[role="option"], button')
       ).find((element) => element.textContent === variableName);
@@ -499,13 +499,15 @@ test("selects and inserts root paths for undefined, scalar, empty object, and em
         variableButton!.click();
       });
 
-      const rootTreeButton = Array.from(
+      const rootTreeButtons = Array.from(
         dialog!.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
-      ).find((button) => button.textContent?.startsWith(variableName));
+      );
       expect(
-        rootTreeButton,
-        `missing root tree row for ${variableName}`
-      ).toBeDefined();
+        rootTreeButtons.length,
+        `expected single root tree row for ${variableName}`
+      ).toBe(1);
+      const rootTreeButton = rootTreeButtons[0];
+      expect(rootTreeButton.textContent).toBe(expectedText);
 
       act(() => {
         view.dispatch({

@@ -10,10 +10,14 @@ import { BindingDataTree } from "./binding-data-tree";
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 const renderTree = async ({
+  variableId = "item",
+  variableName = "item",
   value,
   onSelectPath = vi.fn(),
 }: {
-  value: Record<string, unknown>;
+  variableId?: string;
+  variableName?: string;
+  value: unknown;
   onSelectPath?: (expressionPath: string) => void;
 }) => {
   vi.stubGlobal(
@@ -32,8 +36,8 @@ const renderTree = async ({
     root.render(
       <TooltipProvider delayDuration={0}>
         <BindingDataTree
-          variableId="item"
-          variableName="item"
+          variableId={variableId}
+          variableName={variableName}
           value={value}
           hasVariables={true}
           onSelectPath={onSelectPath}
@@ -157,6 +161,87 @@ test("preserves keyboard expand/collapse and click behavior on tree rows with tr
     // Click the newly revealed child row.
     await userEvent.click(childRowButtons[2]);
     expect(onSelectPath).toHaveBeenCalledWith("item.nested.child");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("displays only the value for primitive roots while keeping them clickable to insert the variable path", async () => {
+  const cases = [
+    {
+      variableName: "title",
+      value: "Example",
+      expectedSummary: '"Example"',
+      expectedPath: "title",
+    },
+    {
+      variableName: "count",
+      value: 42,
+      expectedSummary: "42",
+      expectedPath: "count",
+    },
+    {
+      variableName: "isActive",
+      value: true,
+      expectedSummary: "true",
+      expectedPath: "isActive",
+    },
+    {
+      variableName: "nullable",
+      value: null,
+      expectedSummary: "null",
+      expectedPath: "nullable",
+    },
+  ] as const;
+
+  for (const { variableName, value, expectedSummary, expectedPath } of cases) {
+    const onSelectPath = vi.fn();
+    const { container, cleanup } = await renderTree({
+      variableId: variableName,
+      variableName,
+      value,
+      onSelectPath,
+    });
+
+    try {
+      const buttons = container.querySelectorAll<HTMLButtonElement>(
+        "button[data-tree-button]"
+      );
+      expect(buttons.length).toBe(1);
+      expect(buttons[0].textContent).toBe(expectedSummary);
+      expect(buttons[0].textContent).not.toContain(variableName);
+
+      await userEvent.click(buttons[0]);
+      expect(onSelectPath).toHaveBeenCalledWith(expectedPath);
+    } finally {
+      await cleanup();
+    }
+  }
+
+  const longText = `${"a".repeat(60)}XYZ_TAIL`;
+  const onSelectLongPath = vi.fn();
+  const { container, cleanup } = await renderTree({
+    variableId: "description",
+    variableName: "description",
+    value: longText,
+    onSelectPath: onSelectLongPath,
+  });
+
+  try {
+    const buttons = container.querySelectorAll<HTMLButtonElement>(
+      "button[data-tree-button]"
+    );
+    expect(buttons.length).toBe(1);
+    expect(buttons[0].textContent).toBe(JSON.stringify(`${"a".repeat(60)}…`));
+    expect(buttons[0].textContent).not.toContain("description");
+
+    await userEvent.hover(buttons[0].firstElementChild as HTMLElement);
+    await expect
+      .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
+      .toBe(longText);
+
+    await userEvent.click(buttons[0]);
+    expect(onSelectLongPath).toHaveBeenCalledWith("description");
   } finally {
     await cleanup();
   }
