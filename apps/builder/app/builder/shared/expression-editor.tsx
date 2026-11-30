@@ -608,7 +608,7 @@ export const ExpressionEditor = ({
   readOnly?: boolean;
   value?: string;
   onChange: (value: string) => void;
-  onChangeComplete: (value: string) => void;
+  onChangeComplete: (value: string, event?: FocusEvent) => void;
 }) => {
   const resolveCompletionScope = useContext(ExpressionCompletionScopeContext);
   const completionScope = useMemo(
@@ -729,12 +729,12 @@ export const ExpressionEditor = ({
     });
     onChange(expressionWithRestoredVariables);
   };
-  const handleChangeComplete = (newValue: string) => {
+  const handleChangeComplete = (newValue: string, event?: FocusEvent) => {
     const expressionWithRestoredVariables = restoreExpressionVariables({
       expression: newValue,
       maskedIdByName: idByName,
     });
-    onChangeComplete(expressionWithRestoredVariables);
+    onChangeComplete(expressionWithRestoredVariables, event);
   };
   const content = (
     <EditorContent

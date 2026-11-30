@@ -1,5 +1,6 @@
 import {
   type ButtonHTMLAttributes,
+  type MutableRefObject,
   forwardRef,
   useMemo,
   useRef,
@@ -48,6 +49,7 @@ const BindingPanel = ({
   aliases,
   valueError,
   value,
+  savePendingChangesRef,
   onChange,
   onSave,
 }: {
@@ -55,12 +57,15 @@ const BindingPanel = ({
   aliases: Map<string, string>;
   valueError?: string;
   value?: string;
+  savePendingChangesRef?: MutableRefObject<(() => void) | undefined>;
   onChange: () => void;
   onSave: (value: string, invalid: boolean) => void;
 }) => {
   const editorApiRef = useRef<undefined | EditorApi>(undefined);
+  const variableListRef = useRef<HTMLDivElement>(null);
   const normalizedValue = normalizeEditorValue(value);
   const [expression, setExpression] = useState(normalizedValue);
+  const latestExpressionRef = useRef(expression);
   const usedIdentifiers = useMemo(
     () => getExpressionIdentifiers(normalizedValue),
     [normalizedValue]
@@ -123,10 +128,19 @@ const BindingPanel = ({
   };
 
   const updateExpression = (newExpression: string) => {
+    latestExpressionRef.current = newExpression;
     setExpression(newExpression);
     onChange();
     validate(newExpression);
   };
+
+  if (savePendingChangesRef) {
+    savePendingChangesRef.current = () => {
+      const current = latestExpressionRef.current;
+      onSave(current, validate(current));
+      setTouched(true);
+    };
+  }
 
   return (
     <SplitView
@@ -157,6 +171,7 @@ const BindingPanel = ({
             </Flex>
           ) : (
             <Box
+              ref={variableListRef}
               css={{
                 paddingTop: theme.spacing[3],
                 paddingBottom: theme.spacing[5],
@@ -174,12 +189,6 @@ const BindingPanel = ({
                       active={activeVariableId === identifier}
                       onClick={() => {
                         setSelectedVariableId(identifier);
-                      }}
-                      // expression editor blur is fired after pointer down event
-                      // preventing it allows to not trigger validation
-                      // and flickering error tooltip
-                      onPointerDown={(event) => {
-                        event.preventDefault();
                       }}
                     />
                   );
@@ -253,7 +262,14 @@ const BindingPanel = ({
                   updateExpression(value);
                   setTouched(false);
                 }}
-                onChangeComplete={(value) => {
+                onChangeComplete={(value, event) => {
+                  // Keep editing state intact when moving focus to the variable list to preview data.
+                  if (
+                    event?.relatedTarget instanceof Node &&
+                    variableListRef.current?.contains(event.relatedTarget)
+                  ) {
+                    return;
+                  }
                   onSave(value, validate(value));
                   setTouched(true);
                 }}
@@ -397,6 +413,7 @@ export const BindingPopover = ({
   const [isOpen, onOpenChange] = useState(false);
   const hasUnsavedChange = useRef<boolean>(false);
   const preventedClosing = useRef<boolean>(false);
+  const savePendingChangesRef = useRef<(() => void) | undefined>(undefined);
   const isDesignMode = useStore($isDesignMode);
   const normalizedValue = normalizeEditorValue(value);
   const evaluatedValue = useAsyncValue(
@@ -423,6 +440,7 @@ export const BindingPopover = ({
           if (hasUnsavedChange.current) {
             // schedule closing after saving
             preventedClosing.current = true;
+            savePendingChangesRef.current?.();
             return;
           }
           preventedClosing.current = false;
@@ -465,6 +483,7 @@ export const BindingPopover = ({
           aliases={aliases}
           valueError={valueError}
           value={normalizedValue}
+          savePendingChangesRef={savePendingChangesRef}
           onChange={() => {
             hasUnsavedChange.current = true;
           }}

@@ -946,3 +946,158 @@ test("automatically reveals and selects a pre-bound array path beyond the first 
     vi.unstubAllGlobals();
   }
 });
+
+test("clicking a variable row moves DOM focus to the row, updates preview only, and preserves editor selection without saving", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  const onChange = vi.fn();
+  $builderMode.set("design");
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{
+              first: { title: "First" },
+              collection: { data: { result: { name: "Hello" } } },
+            }}
+            aliases={
+              new Map([
+                ["first", "first"],
+                ["collection", "collection"],
+              ])
+            }
+            variant="bound"
+            value="first.title + suffix"
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      );
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const view = EditorView.findFromDOM(editor)!;
+
+    // Make an unsaved temporarily-invalid edit and select "first.title" in the editor.
+    act(() => {
+      view.focus();
+      view.dispatch({
+        changes: {
+          from: view.state.doc.length,
+          to: view.state.doc.length,
+          insert: " + ",
+        },
+        selection: { anchor: 0, head: "first.title".length },
+      });
+    });
+
+    const collectionVariableButton = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("button[data-list-item]")
+    ).find((element) => element.textContent === "collection");
+    expect(collectionVariableButton).toBeDefined();
+
+    await act(async () => {
+      await userEvent.click(collectionVariableButton!);
+    });
+
+    // Clicking the variable row moves DOM keyboard focus to that row,
+    // updates the data preview, leaves expression text and selection unchanged,
+    // and does not trigger validation error flicker or an accidental save.
+    expect(document.activeElement).toBe(collectionVariableButton);
+    expect(collectionVariableButton!.getAttribute("data-active")).toBe("true");
+    expect(dialog.textContent).toContain("data");
+    expect(view.state.doc.toString()).toBe("first.title + suffix + ");
+    expect(view.state.selection.main.from).toBe(0);
+    expect(view.state.selection.main.to).toBe("first.title".length);
+    expect(dialog.querySelector('[data-invalid="true"]')).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Keyboard arrow navigation from the focused row works.
+    await act(async () => {
+      await userEvent.keyboard("{ArrowUp}");
+    });
+    const firstVariableButton = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("button[data-list-item]")
+    ).find((element) => element.textContent === "first");
+    expect(firstVariableButton).toBeDefined();
+    expect(document.activeElement).toBe(firstVariableButton);
+
+    // Fix the trailing operator, then click back on collection and insert a tree path
+    // using the preserved selection.
+    act(() => {
+      view.dispatch({
+        changes: {
+          from: view.state.doc.length,
+          to: view.state.doc.length,
+          insert: "extra",
+        },
+      });
+    });
+    expect(dialog.querySelector('[data-invalid="true"]')).toBeNull();
+
+    await act(async () => {
+      await userEvent.click(collectionVariableButton!);
+    });
+    expect(onChange).not.toHaveBeenCalled();
+
+    const dataTreeButton = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+    ).find((button) => button.textContent?.startsWith("data"));
+    expect(dataTreeButton).toBeDefined();
+
+    await act(async () => {
+      await userEvent.click(dataTreeButton!);
+    });
+
+    expect(view.state.doc.toString()).toBe("collection.data + suffix + extra");
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Click a variable row again so focus is in the variable list, then close via the Close button.
+    await act(async () => {
+      await userEvent.click(collectionVariableButton!);
+    });
+    expect(document.activeElement).toBe(collectionVariableButton);
+    expect(onChange).not.toHaveBeenCalled();
+
+    const closeButton = dialog.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close"]'
+    );
+    expect(closeButton).not.toBeNull();
+    await act(async () => {
+      await userEvent.click(closeButton!);
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      "collection.data + suffix + extra"
+    );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
