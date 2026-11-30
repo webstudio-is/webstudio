@@ -1523,16 +1523,17 @@ export const planPageTransfer = async ({
   ) {
     throw pageCopyError("PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED");
   }
+  const hasUnsupportedDynamicContentBlockSource = fragments.some(
+    (fragment) =>
+      hasDynamicContentBlockSource(fragment) &&
+      hasTransferableDynamicContentBlockSource(
+        fragment,
+        assetResourceDependencies
+      ) === false
+  );
   if (
-    fragments.some(
-      (fragment) =>
-        !hasRenderedScope &&
-        hasDynamicContentBlockSource(fragment) &&
-        hasTransferableDynamicContentBlockSource(
-          fragment,
-          assetResourceDependencies
-        ) === false
-    )
+    hasUnsupportedDynamicContentBlockSource &&
+    (!sameStorage || !hasRenderedScope)
   ) {
     throw pageCopyError("PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED");
   }
@@ -1686,6 +1687,14 @@ export const planPageTransfer = async ({
   const targetIds = new Map(
     assets.map(({ source, target }) => [source.id, target.id])
   );
+  if (
+    hasUnsupportedDynamicContentBlockSource &&
+    fragments.some((fragment) =>
+      fragment.assets.some(({ id }) => targetIds.get(id) !== id)
+    )
+  ) {
+    throw pageCopyError("PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED");
+  }
   if (
     hasUnsupportedAssetQueryDataLookup(
       fragments,

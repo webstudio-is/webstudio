@@ -171,6 +171,74 @@ test("a cross-storage copy points a literal Content Block source at the uploaded
   ]);
 });
 
+test("a rendered dynamic Content Block source is rejected before cross-storage staging", async () => {
+  const document: Asset = {
+    ...image,
+    id: "rendered-document",
+    type: "file",
+    name: "rendered_storage.mdx",
+    filename: "rendered",
+    format: "mdx",
+    meta: {},
+  };
+  const renderedFragment: WebstudioFragment = {
+    ...fragment,
+    children: [{ type: "id", value: "block" }],
+    instances: [
+      {
+        type: "instance",
+        id: "block",
+        component: blockComponent,
+        children: [],
+      },
+    ],
+    assets: [document],
+    props: [
+      {
+        id: "block-source",
+        instanceId: "block",
+        name: contentBlockSourceProp,
+        type: "expression",
+        value: "$ws$dataSource$documentId",
+      },
+    ],
+  };
+  const readDocument = vi.fn(async () => "# Rendered document");
+  const input = {
+    ...fixture,
+    item: { ...item, page, bodyFragment: renderedFragment },
+    source: { assets: [document], folders: [] },
+    hasRenderedScope: true,
+    readDocument,
+  };
+
+  await expect(
+    planPageTransfer({ ...input, sameStorage: false })
+  ).rejects.toMatchObject({
+    code: "PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED",
+  });
+  expect(readDocument).not.toHaveBeenCalled();
+
+  await expect(
+    planPageTransfer({ ...input, sameStorage: true })
+  ).resolves.toBeDefined();
+
+  await expect(
+    planPageTransfer({
+      ...input,
+      sameStorage: true,
+      target: {
+        assets: [
+          { ...document, id: "existing-document", projectId: "destination" },
+        ],
+        folders: [],
+      },
+    })
+  ).rejects.toMatchObject({
+    code: "PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED",
+  });
+});
+
 test("cross-storage page copies upload collection.json after its folder files", async () => {
   const config: Asset = {
     ...image,
@@ -904,9 +972,10 @@ test("dynamic Content Blocks only transfer direct asset ID paths from fixed quer
     ],
     resources: [resource],
   });
-  const plan = (source: string) =>
+  const plan = (source: string, hasRenderedScope = false) =>
     planPageTransfer({
       ...fixture,
+      hasRenderedScope,
       item: {
         ...item,
         bodyFragment: blockFragment(source),
@@ -996,6 +1065,9 @@ test("dynamic Content Blocks only transfer direct asset ID paths from fixed quer
   expect(directPlan.assets.map(({ source }) => source.id)).toContain(
     document.id
   );
+  await expect(
+    plan("$ws$dataSource$queryData.data.id", true)
+  ).resolves.toBeDefined();
 
   const collectionPlan = await planPageTransfer({
     ...fixture,
