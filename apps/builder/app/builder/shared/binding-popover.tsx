@@ -392,7 +392,7 @@ const BindingPanel = ({
             <Box
               css={{
                 paddingInline: theme.panel.paddingInline,
-                paddingTop: theme.spacing[2],
+                paddingTop: theme.spacing[1],
               }}
             >
               <SearchField
@@ -436,7 +436,7 @@ const BindingPanel = ({
             ) : (
               <Box
                 css={{
-                  paddingTop: theme.spacing[2],
+                  paddingTop: theme.spacing[1],
                   paddingBottom: theme.spacing[5],
                 }}
               >
@@ -460,6 +460,13 @@ const BindingPanel = ({
                               aria-label="Insert"
                               tabIndex={-1}
                               icon={<ArrowRightIcon />}
+                              css={{
+                                backgroundColor: cssVar(
+                                  "--background-floating"
+                                ),
+                                backgroundImage: `linear-gradient(${cssVar("--overlay-interaction-hover")}, ${cssVar("--overlay-interaction-hover")})`,
+                                borderRadius: theme.borderRadius[3],
+                              }}
                               onPointerDown={(event) => {
                                 // Keep focus and text selection in the expression editor.
                                 event.preventDefault();

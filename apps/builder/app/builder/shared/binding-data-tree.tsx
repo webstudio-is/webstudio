@@ -11,6 +11,8 @@ import {
   TreeNode,
   TreeNodeLabel,
   TreeRoot,
+  cssVar,
+  selectedItemBackground,
   theme,
 } from "@webstudio-is/design-system";
 import { parseStaticMemberPath } from "@webstudio-is/expression";
@@ -22,6 +24,11 @@ const MAX_STRING_PREVIEW_LENGTH = 60;
 export const MAX_TREE_DEPTH = 50;
 const CHILDREN_PAGE_SIZE = 100;
 const ROOT_NODE_ID = "[]";
+
+export type BindingTreeRange = {
+  start: number;
+  end: number;
+};
 
 export type BindingTreeRow =
   | {
@@ -35,7 +42,7 @@ export type BindingTreeRow =
       isExpanded: boolean | undefined;
     }
   | {
-      type: "show-more";
+      type: "show-previous" | "show-more";
       id: string;
       parentId: string;
       level: number;
@@ -98,32 +105,44 @@ const hasAnyChild = (value: Record<string, unknown> | unknown[]): boolean => {
   return false;
 };
 
+const DEFAULT_VISIBLE_RANGE: BindingTreeRange = {
+  start: 0,
+  end: CHILDREN_PAGE_SIZE,
+};
+
 const getVisibleChildSlice = (
   value: Record<string, unknown> | unknown[],
-  limit: number
+  range: BindingTreeRange
 ): {
   visibleChildren: Array<{
     segment: string | number;
     label: string;
     value: unknown;
   }>;
+  hasPrevious: boolean;
   hasMore: boolean;
 } => {
+  const start = Math.max(0, range.start);
+  const end = Math.max(start, range.end);
   if (Array.isArray(value)) {
-    const end = Math.min(value.length, limit);
+    const clampedEnd = Math.min(value.length, end);
     const visibleChildren: Array<{
       segment: number;
       label: string;
       value: unknown;
     }> = [];
-    for (let index = 0; index < end; index += 1) {
+    for (let index = start; index < clampedEnd; index += 1) {
       visibleChildren.push({
         segment: index,
         label: `[${index}]`,
         value: index in value ? value[index] : undefined,
       });
     }
-    return { visibleChildren, hasMore: value.length > limit };
+    return {
+      visibleChildren,
+      hasPrevious: start > 0 && value.length > 0,
+      hasMore: value.length > end,
+    };
   }
   const visibleChildren: Array<{
     segment: string;
@@ -131,17 +150,27 @@ const getVisibleChildSlice = (
     value: unknown;
   }> = [];
   let hasMore = false;
+  let index = 0;
   for (const key in value) {
     if (Object.prototype.hasOwnProperty.call(value, key) === false) {
       continue;
     }
-    if (visibleChildren.length === limit) {
+    if (index < start) {
+      index += 1;
+      continue;
+    }
+    if (index >= end) {
       hasMore = true;
       break;
     }
     visibleChildren.push({ segment: key, label: key, value: value[key] });
+    index += 1;
   }
-  return { visibleChildren, hasMore };
+  return {
+    visibleChildren,
+    hasPrevious: start > 0 && index > 0,
+    hasMore,
+  };
 };
 
 const getNodeId = (segments: ReadonlyArray<string | number>): string =>
@@ -164,19 +193,34 @@ const getObjectChildIndex = (
   return -1;
 };
 
-const getRequiredVisibleLimit = (childIndex: number): number =>
-  Math.ceil((childIndex + 1) / CHILDREN_PAGE_SIZE) * CHILDREN_PAGE_SIZE;
+const getRequiredVisibleRange = (childIndex: number): BindingTreeRange => {
+  const start =
+    Math.floor(childIndex / CHILDREN_PAGE_SIZE) * CHILDREN_PAGE_SIZE;
+  return { start, end: start + CHILDREN_PAGE_SIZE };
+};
 
-const mergeVisibleLimits = (
-  previous: Map<string, number>,
-  required: ReadonlyMap<string, number>
-): Map<string, number> => {
-  let next: Map<string, number> | undefined;
-  for (const [id, requiredLimit] of required) {
-    const currentLimit = previous.get(id) ?? CHILDREN_PAGE_SIZE;
-    if (currentLimit < requiredLimit) {
+const mergeVisibleRanges = (
+  previous: Map<string, BindingTreeRange>,
+  ancestorIds: ReadonlyArray<string>,
+  required: ReadonlyMap<string, BindingTreeRange>
+): Map<string, BindingTreeRange> => {
+  let next: Map<string, BindingTreeRange> | undefined;
+  for (const id of ancestorIds) {
+    const requiredRange = required.get(id) ?? DEFAULT_VISIBLE_RANGE;
+    const currentRange = previous.get(id) ?? DEFAULT_VISIBLE_RANGE;
+    if (
+      currentRange.start > requiredRange.start ||
+      currentRange.end < requiredRange.end
+    ) {
       next ??= new Map(previous);
-      next.set(id, requiredLimit);
+      if (
+        requiredRange.start === DEFAULT_VISIBLE_RANGE.start &&
+        requiredRange.end === DEFAULT_VISIBLE_RANGE.end
+      ) {
+        next.delete(id);
+      } else {
+        next.set(id, requiredRange);
+      }
     }
   }
   return next ?? previous;
@@ -185,7 +229,7 @@ const mergeVisibleLimits = (
 /**
  * Resolves a direct static member expression (e.g. `system.search.tag[0]`)
  * against the active variable's value into its tree node ID, ancestor IDs,
- * and minimum pagination limits needed to reveal each segment.
+ * and bounded pagination windows needed to reveal each segment.
  */
 export const resolveSelectedBindingPath = ({
   expression,
@@ -201,7 +245,7 @@ export const resolveSelectedBindingPath = ({
   | {
       nodeId: string;
       ancestorIds: string[];
-      visibleLimits: Map<string, number>;
+      visibleRanges: Map<string, BindingTreeRange>;
     }
   | undefined => {
   if (expression === undefined || variableId === undefined) {
@@ -225,7 +269,7 @@ export const resolveSelectedBindingPath = ({
   let current = value;
   const segments: Array<string | number> = [];
   const ancestorIds: string[] = [ROOT_NODE_ID];
-  const visibleLimits = new Map<string, number>();
+  const visibleRanges = new Map<string, BindingTreeRange>();
 
   for (const rawSegment of rawSegments) {
     if (
@@ -262,7 +306,7 @@ export const resolveSelectedBindingPath = ({
       current = (current as Record<string, unknown>)[rawSegment];
     }
     if (childIndex >= CHILDREN_PAGE_SIZE) {
-      visibleLimits.set(parentId, getRequiredVisibleLimit(childIndex));
+      visibleRanges.set(parentId, getRequiredVisibleRange(childIndex));
     }
     ancestorIds.push(getNodeId(segments));
   }
@@ -270,7 +314,7 @@ export const resolveSelectedBindingPath = ({
   return {
     nodeId: getNodeId(segments),
     ancestorIds: ancestorIds.slice(0, -1),
-    visibleLimits,
+    visibleRanges,
   };
 };
 
@@ -281,13 +325,13 @@ export const flattenBindingTree = ({
   variableName,
   value,
   expandedIds,
-  visibleLimits,
+  visibleRanges,
   isLoading = false,
 }: {
   variableName: string;
   value: unknown;
   expandedIds: ReadonlySet<string>;
-  visibleLimits?: ReadonlyMap<string, number>;
+  visibleRanges?: ReadonlyMap<string, BindingTreeRange>;
   isLoading?: boolean;
 }): BindingTreeRow[] => {
   if (value === undefined) {
@@ -316,7 +360,7 @@ export const flattenBindingTree = ({
         ancestors: Set<object>;
       }
     | {
-        kind: "show-more";
+        kind: "show-previous" | "show-more";
         parentId: string;
         level: number;
       };
@@ -334,10 +378,10 @@ export const flattenBindingTree = ({
 
   while (stack.length > 0) {
     const current = stack.pop()!;
-    if (current.kind === "show-more") {
+    if (current.kind !== "node") {
       rows.push({
-        type: "show-more",
-        id: `${current.parentId}:show-more`,
+        type: current.kind,
+        id: `${current.parentId}:${current.kind}`,
         parentId: current.parentId,
         level: current.level,
       });
@@ -379,10 +423,10 @@ export const flattenBindingTree = ({
     }
 
     if (isExpanded === true && isExpandableObject(current.value)) {
-      const limit = visibleLimits?.get(id) ?? CHILDREN_PAGE_SIZE;
-      const { visibleChildren, hasMore } = getVisibleChildSlice(
+      const range = visibleRanges?.get(id) ?? DEFAULT_VISIBLE_RANGE;
+      const { visibleChildren, hasPrevious, hasMore } = getVisibleChildSlice(
         current.value,
-        limit
+        range
       );
       const nextAncestors = new Set(current.ancestors);
       nextAncestors.add(current.value);
@@ -405,6 +449,15 @@ export const flattenBindingTree = ({
           value: child.value,
           level: current.level + 1,
           ancestors: nextAncestors,
+        });
+      }
+
+      if (hasPrevious) {
+        // Push show-previous last so it renders before all visible children.
+        stack.push({
+          kind: "show-previous",
+          parentId: id,
+          level: current.level,
         });
       }
     }
@@ -457,21 +510,21 @@ export const BindingDataTree = ({
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
     () => new Set([ROOT_NODE_ID, ...(selectedBinding?.ancestorIds ?? [])])
   );
-  const [visibleLimits, setVisibleLimits] = useState<Map<string, number>>(
-    () => new Map(selectedBinding?.visibleLimits)
-  );
+  const [visibleRanges, setVisibleRanges] = useState<
+    Map<string, BindingTreeRange>
+  >(() => new Map(selectedBinding?.visibleRanges));
 
   // Reset tree expansion and pagination when switching to a different variable.
   useEffect(() => {
     setExpandedIds(
       new Set([ROOT_NODE_ID, ...(selectedBinding?.ancestorIds ?? [])])
     );
-    setVisibleLimits(new Map(selectedBinding?.visibleLimits));
+    setVisibleRanges(new Map(selectedBinding?.visibleRanges));
     // Intentionally reset only on variable switch, not on every expression edit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [variableId]);
 
-  // Expand ancestors and raise pagination limits whenever the bound path changes
+  // Expand ancestors and update pagination windows whenever the bound path changes
   // (e.g. async value load or editing the expression to another branch under the same variable).
   useEffect(() => {
     if (selectedBinding === undefined) {
@@ -485,11 +538,13 @@ export const BindingDataTree = ({
         return new Set([...previous, ...selectedBinding.ancestorIds]);
       });
     }
-    if (selectedBinding.visibleLimits.size > 0) {
-      setVisibleLimits((previous) =>
-        mergeVisibleLimits(previous, selectedBinding.visibleLimits)
-      );
-    }
+    setVisibleRanges((previous) =>
+      mergeVisibleRanges(
+        previous,
+        selectedBinding.ancestorIds,
+        selectedBinding.visibleRanges
+      )
+    );
   }, [selectedBinding]);
 
   const rows = useMemo(() => {
@@ -500,10 +555,10 @@ export const BindingDataTree = ({
       variableName,
       value,
       expandedIds,
-      visibleLimits,
+      visibleRanges,
       isLoading,
     });
-  }, [variableName, value, expandedIds, visibleLimits, isLoading]);
+  }, [variableName, value, expandedIds, visibleRanges, isLoading]);
 
   if (hasVariables === false) {
     return <EmptyState message="No variables available" />;
@@ -536,11 +591,20 @@ export const BindingDataTree = ({
             {
               pointerEvents: "auto",
             },
+          "& [data-tree-action] button": {
+            backgroundColor: cssVar("--background-floating"),
+            backgroundImage: `linear-gradient(${cssVar("--overlay-interaction-hover")}, ${cssVar("--overlay-interaction-hover")})`,
+            borderRadius: theme.borderRadius[3],
+          },
+          '& [data-selection-state="selected"] [data-tree-action] button': {
+            backgroundColor: selectedItemBackground,
+          },
         }}
       >
         <TreeRoot>
           {rows.map((row, index) => {
-            if (row.type === "show-more") {
+            if (row.type !== "node") {
+              const isPrevious = row.type === "show-previous";
               return (
                 <Box
                   key={row.id}
@@ -555,13 +619,24 @@ export const BindingDataTree = ({
                       event.preventDefault();
                     }}
                     onClick={() => {
-                      setVisibleLimits((previous) => {
+                      setVisibleRanges((previous) => {
                         const next = new Map(previous);
-                        const currentLimit =
-                          next.get(row.parentId) ?? CHILDREN_PAGE_SIZE;
+                        const current =
+                          next.get(row.parentId) ?? DEFAULT_VISIBLE_RANGE;
                         next.set(
                           row.parentId,
-                          currentLimit + CHILDREN_PAGE_SIZE
+                          isPrevious
+                            ? {
+                                start: Math.max(
+                                  0,
+                                  current.start - CHILDREN_PAGE_SIZE
+                                ),
+                                end: current.end,
+                              }
+                            : {
+                                start: current.start,
+                                end: current.end + CHILDREN_PAGE_SIZE,
+                              }
                         );
                         return next;
                       });

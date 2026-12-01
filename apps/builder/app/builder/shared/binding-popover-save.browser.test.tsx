@@ -959,6 +959,203 @@ test("automatically reveals and selects a pre-bound array path beyond the first 
   }
 });
 
+test("reveals a bounded window around a pre-bound sparse array at a very high index and allows navigating to preceding pages", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  $builderMode.set("design");
+  const sparseList: unknown[] = [];
+  sparseList[99999] = { title: "Deep item" };
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{ list: sparseList }}
+            aliases={new Map([["list", "list"]])}
+            variant="bound"
+            value="list[99999].title"
+            onChange={vi.fn()}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const view = EditorView.findFromDOM(editor)!;
+
+    // Only a bounded window ([99900]..[99999] + nested title) is rendered.
+    const initialTreeButtons =
+      dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]");
+    expect(initialTreeButtons.length).toBe(101);
+    expect(initialTreeButtons[0].textContent).toContain("[99900]");
+
+    const selectedButton = dialog.querySelector<HTMLButtonElement>(
+      '[data-tree-button][aria-selected="true"]'
+    );
+    expect(selectedButton).not.toBeNull();
+    expect(selectedButton!.textContent).toContain("title");
+    expect(selectedButton!.textContent).toContain('"Deep item"');
+
+    // Preceding page control uses "Show more" and reveals earlier items while keeping the selected path visible and insertable.
+    const showMoreButton = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent === "Show more");
+    expect(showMoreButton).toBeDefined();
+    await act(async () => {
+      await userEvent.click(showMoreButton!);
+    });
+
+    const updatedTreeButtons =
+      dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]");
+    expect(updatedTreeButtons.length).toBe(201);
+    expect(updatedTreeButtons[0].textContent).toContain("[99800]");
+
+    act(() => {
+      view.dispatch({
+        selection: { anchor: 0, head: view.state.doc.length },
+      });
+    });
+    const updatedSelectedButton = dialog.querySelector<HTMLButtonElement>(
+      '[data-tree-button][aria-selected="true"]'
+    )!;
+    await clickTreeInsertButton(updatedSelectedButton);
+    expect(view.state.doc.toString()).toBe("list[99999].title");
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("recenters pagination window when editing expression from high-index to low-index and across pages within the same variable", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  $builderMode.set("design");
+  const sparseList: unknown[] = [];
+  sparseList[2] = { title: "Low item" };
+  sparseList[150] = { title: "Mid item" };
+  sparseList[99999] = { title: "Deep item" };
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{ list: sparseList }}
+            aliases={new Map([["list", "list"]])}
+            variant="bound"
+            value="list[99999].title"
+            onChange={vi.fn()}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const view = EditorView.findFromDOM(editor)!;
+
+    // Starts in high-index window [99900..99999].
+    expect(
+      dialog.querySelector<HTMLButtonElement>(
+        '[data-tree-button][aria-selected="true"]'
+      )?.textContent
+    ).toContain('"Deep item"');
+
+    // Editing to a low-index path recenters to [0..99] so list[2].title is visible and selected.
+    act(() => {
+      view.dispatch({
+        changes: {
+          from: 0,
+          to: view.state.doc.length,
+          insert: "list[2].title",
+        },
+      });
+    });
+    const lowSelected = dialog.querySelector<HTMLButtonElement>(
+      '[data-tree-button][aria-selected="true"]'
+    );
+    expect(lowSelected).not.toBeNull();
+    expect(lowSelected!.textContent).toContain('"Low item"');
+
+    // Expanding the lower page via "Show more" keeps list[2].title visible when still in range.
+    const showMoreButton = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent === "Show more")!;
+    expect(showMoreButton).toBeDefined();
+    await act(async () => {
+      await userEvent.click(showMoreButton);
+    });
+    expect(dialog.querySelectorAll("[data-tree-button]").length).toBe(201);
+    expect(
+      dialog.querySelector<HTMLButtonElement>(
+        '[data-tree-button][aria-selected="true"]'
+      )?.textContent
+    ).toContain('"Low item"');
+
+    // Moving from an expanded lower page to a distant pre-bound page recenters to that page.
+    act(() => {
+      view.dispatch({
+        changes: {
+          from: 0,
+          to: view.state.doc.length,
+          insert: "list[99999].title",
+        },
+      });
+    });
+    expect(dialog.querySelectorAll("[data-tree-button]").length).toBe(101);
+    expect(
+      dialog.querySelector<HTMLButtonElement>(
+        '[data-tree-button][aria-selected="true"]'
+      )?.textContent
+    ).toContain('"Deep item"');
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 test("clicking a variable row moves DOM focus to the row, updates preview only, and preserves editor selection without saving", async () => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -1479,6 +1676,22 @@ test("renders tree-row Insert button as an overlay on hover or keyboard focus wi
   $builderMode.set("design");
   const longValue =
     "https://example.com/very/long/path/that/uses/full/row/width/without/reserving/action/space";
+  document.documentElement.style.setProperty(
+    "--background-floating",
+    "rgb(240, 240, 240)"
+  );
+  document.documentElement.style.setProperty(
+    "--background-primary",
+    "rgb(255, 255, 255)"
+  );
+  document.documentElement.style.setProperty(
+    "--overlay-interaction-hover",
+    "rgba(0, 0, 0, 0.05)"
+  );
+  document.documentElement.style.setProperty(
+    "--background-accent",
+    "rgb(0, 100, 255)"
+  );
   try {
     await act(async () => {
       root.render(
@@ -1487,6 +1700,7 @@ test("renders tree-row Insert button as an overlay on hover or keyboard focus wi
             scope={{
               item: {
                 description: longValue,
+                title: "Short",
               },
             }}
             aliases={new Map([["item", "item"]])}
@@ -1542,6 +1756,12 @@ test("renders tree-row Insert button as an overlay on hover or keyboard focus wi
     });
     expect(getComputedStyle(actionWrapper).opacity).toBe("1");
     expect(getComputedStyle(actionWrapper).pointerEvents).toBe("auto");
+    expect(getComputedStyle(insertButton).backgroundColor).not.toBe(
+      "rgba(0, 0, 0, 0)"
+    );
+    expect(getComputedStyle(insertButton).backgroundImage).toContain(
+      "gradient"
+    );
     expect(valueSummary.getBoundingClientRect().width).toBe(
       restSummaryRect.width
     );
@@ -1577,10 +1797,41 @@ test("renders tree-row Insert button as an overlay on hover or keyboard focus wi
     expect(document.activeElement).toBe(insertButton);
     expect(getComputedStyle(actionWrapper).opacity).toBe("1");
     expect(getComputedStyle(actionWrapper).pointerEvents).toBe("auto");
+    expect(getComputedStyle(insertButton).backgroundColor).not.toBe(
+      "rgba(0, 0, 0, 0)"
+    );
+    expect(getComputedStyle(insertButton).backgroundImage).toContain(
+      "gradient"
+    );
     await expect
       .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
       .toBe("Insert");
+
+    // Unselected tree row uses --background-floating as its opaque base surface.
+    const titleTreeButton = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+    ).find((button) => button.textContent?.startsWith("title"))!;
+    expect(titleTreeButton.getAttribute("aria-selected")).toBe("false");
+    const titleInsertButton =
+      titleTreeButton.parentElement!.querySelector<HTMLButtonElement>(
+        '[data-tree-action] button[aria-label="Insert"]'
+      )!;
+    await act(async () => {
+      await userEvent.hover(titleTreeButton);
+    });
+    expect(getComputedStyle(titleInsertButton).backgroundColor).toBe(
+      "rgb(240, 240, 240)"
+    );
+    expect(getComputedStyle(titleInsertButton).backgroundImage).toContain(
+      "gradient"
+    );
   } finally {
+    document.documentElement.style.removeProperty("--background-floating");
+    document.documentElement.style.removeProperty("--background-primary");
+    document.documentElement.style.removeProperty(
+      "--overlay-interaction-hover"
+    );
+    document.documentElement.style.removeProperty("--background-accent");
     await act(async () => root.unmount());
     $builderMode.set(previousMode);
     container.remove();
@@ -1605,6 +1856,18 @@ test("renders variable-row Insert button as an overlay on hover or keyboard focu
   const longAlias =
     "very long variable alias that uses the full row width without reserving space for insert";
   const varId = encodeDataSourceVariable("long-alias");
+  document.documentElement.style.setProperty(
+    "--background-floating",
+    "rgb(240, 240, 240)"
+  );
+  document.documentElement.style.setProperty(
+    "--background-primary",
+    "rgb(255, 255, 255)"
+  );
+  document.documentElement.style.setProperty(
+    "--overlay-interaction-hover",
+    "rgba(0, 0, 0, 0.05)"
+  );
   try {
     await act(async () => {
       root.render(
@@ -1665,6 +1928,12 @@ test("renders variable-row Insert button as an overlay on hover or keyboard focu
       await userEvent.hover(variableRow);
     });
     expect(getComputedStyle(insertButton.parentElement!).display).toBe("flex");
+    expect(getComputedStyle(insertButton).backgroundColor).toBe(
+      "rgb(240, 240, 240)"
+    );
+    expect(getComputedStyle(insertButton).backgroundImage).toContain(
+      "gradient"
+    );
     expect(labelElement.getBoundingClientRect().width).toBe(
       restLabelRect.width
     );
@@ -1697,10 +1966,22 @@ test("renders variable-row Insert button as an overlay on hover or keyboard focu
     });
     expect(document.activeElement).toBe(insertButton);
     expect(getComputedStyle(insertButton.parentElement!).display).toBe("flex");
+    expect(getComputedStyle(insertButton).backgroundColor).toBe(
+      "rgb(240, 240, 240)"
+    );
+    expect(getComputedStyle(insertButton).backgroundImage).toContain(
+      "gradient"
+    );
     await expect
       .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
       .toBe("Insert");
   } finally {
+    document.documentElement.style.removeProperty("--background-floating");
+    document.documentElement.style.removeProperty("--background-primary");
+    document.documentElement.style.removeProperty(
+      "--overlay-interaction-hover"
+    );
+    document.documentElement.style.removeProperty("--background-accent");
     await act(async () => root.unmount());
     $builderMode.set(previousMode);
     container.remove();
@@ -1721,17 +2002,16 @@ test("keeps compact vertical spacing around the left-side search field", async (
       expect(variablesHeading).toBeDefined();
       expect(firstRow).not.toBeNull();
 
-      const searchContainer =
-        searchInput.closest("div")?.parentElement ?? searchInput;
+      const searchFieldBox = searchInput.closest("div")!;
       const headingRect = variablesHeading!.getBoundingClientRect();
-      const searchRect = searchContainer.getBoundingClientRect();
+      const searchRect = searchFieldBox.getBoundingClientRect();
       const firstRowRect = firstRow!.getBoundingClientRect();
 
-      expect(searchRect.height).toBeLessThanOrEqual(28);
+      expect(searchRect.height).toBeLessThanOrEqual(24);
       expect(searchRect.top - headingRect.bottom).toBeGreaterThanOrEqual(0);
-      expect(searchRect.top - headingRect.bottom).toBeLessThanOrEqual(4);
+      expect(searchRect.top - headingRect.bottom).toBeLessThanOrEqual(2);
       expect(firstRowRect.top - searchRect.bottom).toBeGreaterThanOrEqual(0);
-      expect(firstRowRect.top - searchRect.bottom).toBeLessThanOrEqual(4);
+      expect(firstRowRect.top - searchRect.bottom).toBeLessThanOrEqual(2);
     }
   );
 });

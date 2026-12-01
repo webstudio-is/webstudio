@@ -251,7 +251,7 @@ describe("flattenBindingTree", () => {
       variableName: "list",
       value: largeArray,
       expandedIds: new Set(["[]"]),
-      visibleLimits: new Map([["[]", 200]]),
+      visibleRanges: new Map([["[]", { start: 0, end: 200 }]]),
     });
     expect(expandedRows).toHaveLength(150);
     expect(expandedRows.some((row) => row.type === "show-more")).toBe(false);
@@ -414,7 +414,7 @@ describe("resolveSelectedBindingPath", () => {
     ).toEqual({
       nodeId: '["search","tag",1]',
       ancestorIds: ["[]", '["search"]', '["search","tag"]'],
-      visibleLimits: new Map(),
+      visibleRanges: new Map(),
     });
 
     expect(
@@ -426,7 +426,7 @@ describe("resolveSelectedBindingPath", () => {
     ).toEqual({
       nodeId: '["search","with-dash","nested"]',
       ancestorIds: ["[]", '["search"]', '["search","with-dash"]'],
-      visibleLimits: new Map(),
+      visibleRanges: new Map(),
     });
   });
 
@@ -478,7 +478,7 @@ describe("resolveSelectedBindingPath", () => {
     ).toEqual({
       nodeId: '["search","query"]',
       ancestorIds: ["[]", '["search"]'],
-      visibleLimits: new Map(),
+      visibleRanges: new Map(),
     });
 
     expect(
@@ -491,7 +491,7 @@ describe("resolveSelectedBindingPath", () => {
     ).toEqual({
       nodeId: '["search","query"]',
       ancestorIds: ["[]", '["search"]'],
-      visibleLimits: new Map(),
+      visibleRanges: new Map(),
     });
 
     expect(
@@ -504,7 +504,7 @@ describe("resolveSelectedBindingPath", () => {
     ).toBeUndefined();
   });
 
-  test("raises visibleLimits for array and object paths beyond the first page and reveals them in flattenBindingTree", () => {
+  test("resolves bounded visibleRanges for array and object paths beyond the first page and reveals them in flattenBindingTree", () => {
     const listValue = Array.from({ length: 150 }, (_, index) => ({
       title: `Item ${index}`,
     }));
@@ -516,14 +516,14 @@ describe("resolveSelectedBindingPath", () => {
     expect(listSelection).toEqual({
       nodeId: '[120,"title"]',
       ancestorIds: ["[]", "[120]"],
-      visibleLimits: new Map([["[]", 200]]),
+      visibleRanges: new Map([["[]", { start: 100, end: 200 }]]),
     });
 
     const listRows = flattenBindingTree({
       variableName: "list",
       value: listValue,
       expandedIds: new Set(listSelection!.ancestorIds),
-      visibleLimits: listSelection!.visibleLimits,
+      visibleRanges: listSelection!.visibleRanges,
     });
     expect(
       listRows.find(
@@ -549,14 +549,14 @@ describe("resolveSelectedBindingPath", () => {
     expect(objectSelection).toEqual({
       nodeId: '["items","key125"]',
       ancestorIds: ["[]", '["items"]'],
-      visibleLimits: new Map([['["items"]', 200]]),
+      visibleRanges: new Map([['["items"]', { start: 100, end: 200 }]]),
     });
 
     const objectRows = flattenBindingTree({
       variableName: "record",
       value: objectValue,
       expandedIds: new Set(objectSelection!.ancestorIds),
-      visibleLimits: objectSelection!.visibleLimits,
+      visibleRanges: objectSelection!.visibleRanges,
     });
     expect(
       objectRows.find(
@@ -567,6 +567,44 @@ describe("resolveSelectedBindingPath", () => {
       id: '["items","key125"]',
       expressionPath: "record.items.key125",
       valueSummary: "125",
+    });
+  });
+
+  test("reveals only a bounded window around a sparse high-index array path", () => {
+    const sparse: unknown[] = [];
+    sparse[99999] = { title: "Deep item" };
+
+    const selection = resolveSelectedBindingPath({
+      expression: "list[99999].title",
+      variableId: "list",
+      value: sparse,
+    });
+    expect(selection).toEqual({
+      nodeId: '[99999,"title"]',
+      ancestorIds: ["[]", "[99999]"],
+      visibleRanges: new Map([["[]", { start: 99900, end: 100000 }]]),
+    });
+
+    const rows = flattenBindingTree({
+      variableName: "list",
+      value: sparse,
+      expandedIds: new Set(selection!.ancestorIds),
+      visibleRanges: selection!.visibleRanges,
+    });
+    expect(rows[0]).toEqual({
+      type: "show-previous",
+      id: "[]:show-previous",
+      parentId: "[]",
+      level: 0,
+    });
+    expect(rows).toHaveLength(102);
+    expect(
+      rows.find((row) => row.type === "node" && row.id === selection!.nodeId)
+    ).toMatchObject({
+      type: "node",
+      id: '[99999,"title"]',
+      expressionPath: "list[99999].title",
+      valueSummary: '"Deep item"',
     });
   });
 });
