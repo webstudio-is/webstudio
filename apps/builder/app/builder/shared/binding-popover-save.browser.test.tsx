@@ -28,6 +28,9 @@ const getVariablesPane = (dialog: HTMLElement) =>
 const getExplorerPane = (dialog: HTMLElement) =>
   dialog.querySelector<HTMLElement>('[data-panel="explorer"]')!;
 
+const getExpressionEditor = (dialog: HTMLElement) =>
+  Array.from(dialog.querySelectorAll<HTMLElement>('[role="textbox"]')).at(-1)!;
+
 const clickTreeInsertButton = async (treeButton: HTMLButtonElement) => {
   await act(async () => {
     await userEvent.hover(treeButton);
@@ -184,7 +187,7 @@ test("previews variables without inserting, then inserts tree paths at the curso
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog).not.toBeNull();
-    const editor = dialog!.querySelector<HTMLElement>('[role="textbox"]')!;
+    const editor = getExpressionEditor(dialog!);
     const view = EditorView.findFromDOM(editor)!;
 
     // Dialog opens with no text selected.
@@ -211,11 +214,19 @@ test("previews variables without inserting, then inserts tree paths at the curso
       });
     });
 
+    // Expand `collection` in the left tree and insert `collection.data` via its Insert action.
+    const expandCollection =
+      collectionVariableButton!.parentElement!.querySelector<HTMLButtonElement>(
+        'button[aria-label="Expand"]'
+      )!;
+    await act(async () => {
+      await userEvent.click(expandCollection);
+    });
     const dataTreeButton = Array.from(
-      getExplorerPane(dialog!).querySelectorAll<HTMLButtonElement>(
+      getVariablesPane(dialog!).querySelectorAll<HTMLButtonElement>(
         "[data-tree-button]"
       )
-    ).find((button) => button.textContent?.startsWith("data"));
+    ).find((button) => button.textContent === "data");
     expect(dataTreeButton).toBeDefined();
 
     await clickTreeInsertButton(dataTreeButton!);
@@ -223,29 +234,25 @@ test("previews variables without inserting, then inserts tree paths at the curso
     expect(view.state.doc.toString()).toBe("collection.data + suffix");
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 
-    // Clicking the right tree row drills preview without inserting.
+    // Clicking the nested left tree row previews `collection.data` as JSON without inserting.
     await act(async () => {
       await userEvent.click(dataTreeButton!);
     });
     expect(view.state.doc.toString()).toBe("collection.data + suffix");
     expect(getExplorerPane(dialog!).textContent).toContain("result");
 
-    await act(async () => {
-      await userEvent.click(collectionVariableButton!);
-    });
-    const refreshedDataTreeButton = Array.from(
-      getExplorerPane(dialog!).querySelectorAll<HTMLButtonElement>(
-        "[data-tree-button]"
-      )
-    ).find((button) => button.textContent?.startsWith("data"));
-    expect(refreshedDataTreeButton).toBeDefined();
-
     act(() => {
       view.dispatch({
         selection: { anchor: view.state.doc.length },
       });
     });
-    await clickTreeInsertButton(refreshedDataTreeButton!);
+    const rightInsertButton = getExplorerPane(
+      dialog!
+    ).querySelector<HTMLButtonElement>('button[aria-label="Insert"]')!;
+    expect(rightInsertButton).not.toBeNull();
+    await act(async () => {
+      await userEvent.click(rightInsertButton);
+    });
 
     expect(view.state.doc.toString()).toBe(
       "collection.data + suffix + collection.data"
@@ -324,28 +331,33 @@ test("expands nested system.search object and selects its child values", async (
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog).not.toBeNull();
-    const editor = dialog!.querySelector<HTMLElement>('[role="textbox"]')!;
+    const editor = getExpressionEditor(dialog!);
     const view = EditorView.findFromDOM(editor)!;
 
-    // Panel headers show Variables and Value explorer, without the old Preview heading.
+    // Left header shows Variables, with no Value explorer or Preview heading.
     expect(dialog!.textContent).toContain("Variables");
-    expect(dialog!.textContent).toContain("Value explorer");
+    expect(dialog!.textContent).not.toContain("Value explorer");
     expect(dialog!.textContent).not.toContain("Preview");
 
     const findTreeButton = (label: string) =>
       Array.from(
-        getExplorerPane(dialog!).querySelectorAll<HTMLButtonElement>(
+        getVariablesPane(dialog!).querySelectorAll<HTMLButtonElement>(
           "[data-tree-button]"
         )
-      ).find((button) => button.textContent?.startsWith(label));
+      ).find((button) => button.textContent === label);
 
-    // Selected variable's root row is omitted; its children start at the first visible level.
-    expect(findTreeButton("system")).toBeUndefined();
+    // Expand `system`, then nested `system.search` object in the left tree.
+    const systemTreeButton = findTreeButton("system")!;
+    await act(async () => {
+      await userEvent.click(
+        systemTreeButton.parentElement!.querySelector<HTMLButtonElement>(
+          'button[aria-label="Expand"]'
+        )!
+      );
+    });
 
-    // Expand nested system.search object.
     const searchTreeButton = findTreeButton("search");
     expect(searchTreeButton).toBeDefined();
-    expect(searchTreeButton!.getAttribute("tabindex")).toBeNull();
 
     const expandSearchButton =
       searchTreeButton!.parentElement?.querySelector<HTMLButtonElement>(
@@ -372,17 +384,7 @@ test("expands nested system.search object and selects its child values", async (
 
     expect(view.state.doc.toString()).toBe("system.search.query");
 
-    // Re-select `search` in the left tree to return to its tree preview, then expand `tag`.
-    const searchLeftButton = Array.from(
-      getVariablesPane(dialog!).querySelectorAll<HTMLButtonElement>(
-        "[data-tree-button]"
-      )
-    ).find((button) => button.textContent === "search")!;
-    await act(async () => {
-      await userEvent.click(searchLeftButton);
-    });
-
-    // Expand nested array system.search.tag and select an element.
+    // Expand nested array system.search.tag and insert an element.
     const tagTreeButton = findTreeButton("tag");
     expect(tagTreeButton).toBeDefined();
 
@@ -464,18 +466,14 @@ test("Bound story expands nested system.search object and tag array", async () =
         )?.textContent
       ).toBe("search");
 
-      const rightLabels = Array.from(
-        getExplorerPane(dialog!).querySelectorAll<HTMLButtonElement>(
-          "[data-tree-button]"
-        )
-      ).map((button) => button.textContent);
-      expect(rightLabels.some((label) => label?.startsWith("search"))).toBe(
-        false
+      const explorerPane = getExplorerPane(dialog!);
+      expect(explorerPane.querySelectorAll("[data-tree-button]").length).toBe(
+        0
       );
-      expect(rightLabels.some((label) => label?.startsWith("query"))).toBe(
-        true
-      );
-      expect(rightLabels.some((label) => label?.startsWith("[1]"))).toBe(true);
+      expect(explorerPane.textContent).toContain("shoes");
+      expect(explorerPane.textContent).toContain("running");
+      expect(explorerPane.textContent).toContain("trail");
+      expect(leftLabels).toContain("[1]");
     });
   } finally {
     await act(async () => root.unmount());
@@ -543,7 +541,7 @@ test("selects and inserts root paths for undefined, scalar, empty object, and em
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog).not.toBeNull();
-    const editor = dialog!.querySelector<HTMLElement>('[role="textbox"]')!;
+    const editor = getExpressionEditor(dialog!);
     const view = EditorView.findFromDOM(editor)!;
 
     const expectedRootCases = [
@@ -551,12 +549,12 @@ test("selects and inserts root paths for undefined, scalar, empty object, and em
         variableName: "unsetVar",
         expectedPreview: "No value available",
       },
-      { variableName: "title", expectedPreview: '"Example"' },
+      { variableName: "title", expectedPreview: "Example" },
       { variableName: "count", expectedPreview: "42" },
       { variableName: "isActive", expectedPreview: "true" },
       { variableName: "nullable", expectedPreview: "null" },
-      { variableName: "emptyObj", expectedPreview: "Object" },
-      { variableName: "emptyArr", expectedPreview: "Array (0)" },
+      { variableName: "emptyObj", expectedPreview: "{}" },
+      { variableName: "emptyArr", expectedPreview: "[]" },
     ];
 
     const variablesPane = getVariablesPane(dialog!);
@@ -668,24 +666,17 @@ test("aligns tree row highlight with divider, keeps title inside header, and sel
     );
     expect(selectedLeftButton).not.toBeNull();
     expect(selectedLeftButton!.textContent).toBe("[1]");
-    expect(explorerPane.textContent).toContain('"beta"');
+    expect(explorerPane.textContent).toContain("beta");
+    expect(explorerPane.textContent).not.toContain('"beta"');
 
-    // 2. Right tree row highlight aligns flush with the SplitView end pane (divider)
+    // 2. Left tree row highlight aligns flush with the SplitView start pane
     // and the expander does not overlap the row label text.
-    const paramsLeftButton = Array.from(
-      getVariablesPane(dialog).querySelectorAll<HTMLButtonElement>(
-        "[data-tree-button]"
-      )
-    ).find((button) => button.textContent === "system")!;
-    await act(async () => {
-      await userEvent.click(paramsLeftButton);
-    });
     const treeButton =
-      explorerPane.querySelector<HTMLButtonElement>("[data-tree-button]")!;
+      getVariablesPane(dialog).querySelector<HTMLButtonElement>(
+        "[data-tree-button]"
+      )!;
     const rowContainer = treeButton.parentElement!;
-    const splitPane =
-      explorerPane.closest('[style*="flex"]') ??
-      rowContainer.parentElement!.parentElement!.parentElement!;
+    const splitPane = getVariablesPane(dialog).parentElement!;
     const expandButton = rowContainer.querySelector<HTMLButtonElement>(
       'button[aria-label="Collapse"], button[aria-label="Expand"]'
     )!;
@@ -712,7 +703,7 @@ test("aligns tree row highlight with divider, keeps title inside header, and sel
 
     // 4. Changing the expression to another branch under the same variable
     // auto-expands the new branch in the left tree and selects its leaf.
-    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const editor = getExpressionEditor(dialog);
     const view = EditorView.findFromDOM(editor)!;
     act(() => {
       view.dispatch({
@@ -731,7 +722,8 @@ test("aligns tree row highlight with divider, keeps title inside header, and sel
     );
     expect(updatedSelectedButton).not.toBeNull();
     expect(updatedSelectedButton!.textContent).toBe("slug");
-    expect(explorerPane.textContent).toContain('"summer-sale"');
+    expect(explorerPane.textContent).toContain("summer-sale");
+    expect(explorerPane.textContent).not.toContain('"summer-sale"');
   } finally {
     await act(async () => root.unmount());
     $builderMode.set(previousMode);
@@ -813,19 +805,21 @@ test("omits root row and handles duplicate system aliases in runtime scope", asy
 
     const findTreeButton = (label: string) =>
       Array.from(
-        getExplorerPane(dialog).querySelectorAll<HTMLButtonElement>(
+        getVariablesPane(dialog).querySelectorAll<HTMLButtonElement>(
           "[data-tree-button]"
         )
-      ).find((button) => button.textContent?.startsWith(label));
+      ).find((button) => button.textContent === label);
 
-    // Right pane omits the selected "system" root and starts with its children.
-    expect(findTreeButton("system")).toBeUndefined();
-    expect(findTreeButton("search")).toBeDefined();
-    expect(findTreeButton("params")).toBeDefined();
-    expect(findTreeButton("pathname")).toBeDefined();
-    expect(findTreeButton("origin")).toBeDefined();
+    // Expand "system" and nested "search" in the left tree and insert a child value.
+    const systemTreeButton = findTreeButton("system")!;
+    await act(async () => {
+      await userEvent.click(
+        systemTreeButton.parentElement!.querySelector<HTMLButtonElement>(
+          'button[aria-label="Expand"]'
+        )!
+      );
+    });
 
-    // Expand nested search object and select a child value.
     const searchTreeButton = findTreeButton("search")!;
     const expandSearchButton =
       searchTreeButton.parentElement?.querySelector<HTMLButtonElement>(
@@ -842,7 +836,7 @@ test("omits root row and handles duplicate system aliases in runtime scope", asy
 
     await clickTreeInsertButton(queryTreeButton!);
 
-    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const editor = getExpressionEditor(dialog);
     const view = EditorView.findFromDOM(editor)!;
     expect(view.state.doc.toString()).toBe("system.search.query");
     expect(queryTreeButton!.getAttribute("aria-selected")).toBe("true");
@@ -935,18 +929,8 @@ test("auto-expands pre-bound system path and saves inserted path to effective in
     expect(selectedButton).not.toBeNull();
     expect(selectedButton!.textContent).toBe("query");
 
-    // Clicking "search" in the left tree shows its children in the right explorer,
-    // and inserting "page" replaces the expression and saves using the effective internal ID.
-    const searchLeftButton = Array.from(
-      getVariablesPane(dialog).querySelectorAll<HTMLButtonElement>(
-        "[data-tree-button]"
-      )
-    ).find((button) => button.textContent === "search")!;
-    await act(async () => {
-      await userEvent.click(searchLeftButton);
-    });
-
-    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    // Inserting "page" from the left tree replaces the expression and saves using the effective internal ID.
+    const editor = getExpressionEditor(dialog);
     const view = EditorView.findFromDOM(editor)!;
     act(() => {
       view.dispatch({
@@ -955,10 +939,10 @@ test("auto-expands pre-bound system path and saves inserted path to effective in
     });
 
     const pageTreeButton = Array.from(
-      getExplorerPane(dialog).querySelectorAll<HTMLButtonElement>(
+      getVariablesPane(dialog).querySelectorAll<HTMLButtonElement>(
         "[data-tree-button]"
       )
-    ).find((button) => button.textContent?.startsWith("page"));
+    ).find((button) => button.textContent === "page");
     expect(pageTreeButton).toBeDefined();
 
     await clickTreeInsertButton(pageTreeButton!);
@@ -1043,7 +1027,7 @@ test("automatically reveals and selects a pre-bound array path beyond the first 
     );
     expect(selectedButton).not.toBeNull();
     expect(selectedButton!.textContent).toBe("title");
-    expect(getExplorerPane(dialog).textContent).toContain('"Item 120"');
+    expect(getExplorerPane(dialog).textContent).toContain("Item 120");
   } finally {
     await act(async () => root.unmount());
     $builderMode.set(previousMode);
@@ -1093,7 +1077,7 @@ test("reveals a bounded window around a pre-bound sparse array at a very high in
     });
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const editor = getExpressionEditor(dialog);
     const view = EditorView.findFromDOM(editor)!;
 
     const variablesPane = getVariablesPane(dialog);
@@ -1111,7 +1095,7 @@ test("reveals a bounded window around a pre-bound sparse array at a very high in
     );
     expect(selectedButton).not.toBeNull();
     expect(selectedButton!.textContent).toBe("title");
-    expect(explorerPane.textContent).toContain('"Deep item"');
+    expect(explorerPane.textContent).toContain("Deep item");
 
     // Preceding page control uses "Show more" and reveals earlier items while keeping the selected path visible and insertable.
     const showMoreButton = Array.from(
@@ -1189,7 +1173,7 @@ test("recenters pagination window when editing expression from high-index to low
     });
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const editor = getExpressionEditor(dialog);
     const view = EditorView.findFromDOM(editor)!;
 
     const variablesPane = getVariablesPane(dialog);
@@ -1201,7 +1185,7 @@ test("recenters pagination window when editing expression from high-index to low
         '[data-tree-button][aria-selected="true"]'
       )?.textContent
     ).toBe("title");
-    expect(explorerPane.textContent).toContain('"Deep item"');
+    expect(explorerPane.textContent).toContain("Deep item");
 
     // Editing to a low-index path recenters to [0..99] so list[2].title is visible and selected.
     act(() => {
@@ -1218,7 +1202,7 @@ test("recenters pagination window when editing expression from high-index to low
     );
     expect(lowSelected).not.toBeNull();
     expect(lowSelected!.textContent).toBe("title");
-    expect(explorerPane.textContent).toContain('"Low item"');
+    expect(explorerPane.textContent).toContain("Low item");
 
     // Expanding the lower page via "Show more" keeps list[2].title visible when still in range.
     const showMoreButton = Array.from(
@@ -1231,7 +1215,7 @@ test("recenters pagination window when editing expression from high-index to low
     expect(variablesPane.querySelectorAll("[data-tree-button]").length).toBe(
       202
     );
-    expect(explorerPane.textContent).toContain('"Low item"');
+    expect(explorerPane.textContent).toContain("Low item");
 
     // Moving from an expanded lower page to a distant pre-bound page recenters to that page.
     act(() => {
@@ -1246,7 +1230,7 @@ test("recenters pagination window when editing expression from high-index to low
     expect(variablesPane.querySelectorAll("[data-tree-button]").length).toBe(
       102
     );
-    expect(explorerPane.textContent).toContain('"Deep item"');
+    expect(explorerPane.textContent).toContain("Deep item");
   } finally {
     await act(async () => root.unmount());
     $builderMode.set(previousMode);
@@ -1303,7 +1287,7 @@ test("clicking a variable row moves DOM focus to the row, updates preview only, 
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
-    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const editor = getExpressionEditor(dialog);
     const view = EditorView.findFromDOM(editor)!;
 
     // Make an unsaved temporarily-invalid edit and select "first.title" in the editor.
@@ -1374,11 +1358,20 @@ test("clicking a variable row moves DOM focus to the row, updates preview only, 
     });
     expect(onChange).not.toHaveBeenCalled();
 
+    // Expand `collection` in the left tree and insert `collection.data` using the preserved selection.
+    const expandCollection =
+      collectionVariableButton!.parentElement!.querySelector<HTMLButtonElement>(
+        'button[aria-label="Expand"]'
+      )!;
+    await act(async () => {
+      await userEvent.click(expandCollection);
+    });
+
     const dataTreeButton = Array.from(
-      getExplorerPane(dialog).querySelectorAll<HTMLButtonElement>(
+      getVariablesPane(dialog).querySelectorAll<HTMLButtonElement>(
         "[data-tree-button]"
       )
-    ).find((button) => button.textContent?.startsWith("data"));
+    ).find((button) => button.textContent === "data");
     expect(dataTreeButton).toBeDefined();
 
     await clickTreeInsertButton(dataTreeButton!);
@@ -1466,7 +1459,7 @@ test("preserves two distinct variable references when inserting a root variable 
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
-    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const editor = getExpressionEditor(dialog);
     const view = EditorView.findFromDOM(editor)!;
 
     // Insert the first variable `sanity_url`.
@@ -1573,7 +1566,7 @@ test("inserts root path for nonempty object and array via left row Insert action
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
-    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const editor = getExpressionEditor(dialog);
     const view = EditorView.findFromDOM(editor)!;
 
     const findVariableRow = (name: string) =>
@@ -1593,7 +1586,8 @@ test("inserts root path for nonempty object and array via left row Insert action
       await userEvent.click(itemsRow);
     });
     expect(itemsRow.getAttribute("aria-selected")).toBe("true");
-    expect(dialog.textContent).toContain("[0]");
+    expect(getExplorerPane(dialog).textContent).toContain('"a"');
+    expect(getExplorerPane(dialog).textContent).toContain('"b"');
     expect(view.state.doc.toString()).toBe("");
     expect(onChange).not.toHaveBeenCalled();
 
@@ -1643,332 +1637,6 @@ test("inserts root path for nonempty object and array via left row Insert action
       `${itemsVarId} + ${companyVarId}`
     );
   } finally {
-    await act(async () => root.unmount());
-    $builderMode.set(previousMode);
-    container.remove();
-    vi.unstubAllGlobals();
-  }
-});
-
-test("inserts path only from right-side tree row Insert action while keeping row clicks non-inserting and expand intact", async () => {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  );
-  const container = document.createElement("div");
-  document.body.appendChild(container);
-  const root = createRoot(container);
-  const previousMode = $builderMode.get();
-  const onChange = vi.fn();
-  $builderMode.set("design");
-  try {
-    await act(async () => {
-      root.render(
-        <TooltipProvider>
-          <BindingPopover
-            scope={{
-              collection: { data: { result: { name: "Hello" } } },
-            }}
-            aliases={new Map([["collection", "collection"]])}
-            variant="bound"
-            value="prefix"
-            onChange={onChange}
-          />
-        </TooltipProvider>
-      );
-    });
-    await act(async () => {
-      container
-        .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
-        .click();
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => resolve())
-      );
-    });
-
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-    expect(dialog).not.toBeNull();
-    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
-    const view = EditorView.findFromDOM(editor)!;
-
-    act(() => {
-      view.focus();
-      view.dispatch({
-        selection: { anchor: 0, head: "prefix".length },
-      });
-    });
-
-    const dataTreeButton = Array.from(
-      getExplorerPane(dialog).querySelectorAll<HTMLButtonElement>(
-        "[data-tree-button]"
-      )
-    ).find((button) => button.textContent?.startsWith("data"));
-    expect(dataTreeButton).toBeDefined();
-
-    // Hover the tree row and click its Insert action.
-    await act(async () => {
-      await userEvent.hover(dataTreeButton!);
-    });
-    const dataNodeContainer = dataTreeButton!.parentElement!;
-    const treeInsertButton = dataNodeContainer.querySelector<HTMLButtonElement>(
-      '[data-tree-action] button[aria-label="Insert"]'
-    );
-    expect(treeInsertButton).not.toBeNull();
-    const dialogRect = dialog.getBoundingClientRect();
-    const insertRect = treeInsertButton!.getBoundingClientRect();
-    expect(insertRect.width).toBeGreaterThan(0);
-    expect(insertRect.left).toBeGreaterThanOrEqual(dialogRect.left);
-    expect(insertRect.right).toBeLessThanOrEqual(dialogRect.right);
-
-    await act(async () => {
-      await userEvent.click(treeInsertButton!);
-    });
-    expect(view.state.doc.toString()).toBe("collection.data");
-    expect(document.activeElement).toBe(editor);
-
-    // Re-select `collection` on the left to return to `data` in the right explorer,
-    // then expand `data` to reveal `result`.
-    const collectionLeftButton = Array.from(
-      getVariablesPane(dialog).querySelectorAll<HTMLButtonElement>(
-        "[data-tree-button]"
-      )
-    ).find((button) => button.textContent === "collection")!;
-    await act(async () => {
-      await userEvent.click(collectionLeftButton);
-    });
-    const refreshedDataTreeButton = Array.from(
-      getExplorerPane(dialog).querySelectorAll<HTMLButtonElement>(
-        "[data-tree-button]"
-      )
-    ).find((button) => button.textContent?.startsWith("data"))!;
-    const expandButton =
-      refreshedDataTreeButton.parentElement!.querySelector<HTMLButtonElement>(
-        'button[aria-label="Expand"]'
-      );
-    expect(expandButton).not.toBeNull();
-    await act(async () => {
-      await userEvent.click(expandButton!);
-    });
-    const resultTreeButton = Array.from(
-      getExplorerPane(dialog).querySelectorAll<HTMLButtonElement>(
-        "[data-tree-button]"
-      )
-    ).find((button) => button.textContent?.startsWith("result"));
-    expect(resultTreeButton).toBeDefined();
-
-    // Explicit Insert on the expanded row inserts the path; clicking the row drills without inserting.
-    await clickTreeInsertButton(resultTreeButton!);
-    expect(view.state.doc.toString()).toBe(
-      "collection.data + collection.data.result"
-    );
-
-    await act(async () => {
-      await userEvent.click(resultTreeButton!);
-    });
-    expect(view.state.doc.toString()).toBe(
-      "collection.data + collection.data.result"
-    );
-    expect(getExplorerPane(dialog).textContent).toContain("name");
-  } finally {
-    await act(async () => root.unmount());
-    $builderMode.set(previousMode);
-    container.remove();
-    vi.unstubAllGlobals();
-  }
-});
-
-test("renders tree-row Insert button as an overlay on hover or keyboard focus without reserving row width", async () => {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  );
-  const container = document.createElement("div");
-  document.body.appendChild(container);
-  const root = createRoot(container);
-  const previousMode = $builderMode.get();
-  $builderMode.set("design");
-  const longValue =
-    "https://example.com/very/long/path/that/uses/full/row/width/without/reserving/action/space";
-  document.documentElement.style.setProperty(
-    "--background-floating",
-    "rgb(240, 240, 240)"
-  );
-  document.documentElement.style.setProperty(
-    "--background-primary",
-    "rgb(255, 255, 255)"
-  );
-  document.documentElement.style.setProperty(
-    "--overlay-interaction-hover",
-    "rgba(0, 0, 0, 0.05)"
-  );
-  document.documentElement.style.setProperty(
-    "--background-accent",
-    "rgb(0, 100, 255)"
-  );
-  try {
-    await act(async () => {
-      root.render(
-        <TooltipProvider delayDuration={0}>
-          <BindingPopover
-            scope={{
-              item: {
-                description: longValue,
-                title: "Short",
-              },
-            }}
-            aliases={new Map([["item", "item"]])}
-            variant="bound"
-            value="item.description"
-            onChange={() => {}}
-          />
-        </TooltipProvider>
-      );
-    });
-    await act(async () => {
-      container
-        .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
-        .click();
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => resolve())
-      );
-    });
-
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-    // Pre-bound `item.description` selects `description` in the left tree; click `item` to view its tree in the right explorer.
-    expect(
-      getVariablesPane(dialog).querySelector<HTMLButtonElement>(
-        '[data-tree-button][aria-selected="true"]'
-      )?.textContent
-    ).toBe("description");
-    const itemLeftButton = Array.from(
-      getVariablesPane(dialog).querySelectorAll<HTMLButtonElement>(
-        "[data-tree-button]"
-      )
-    ).find((button) => button.textContent === "item")!;
-    await act(async () => {
-      await userEvent.click(itemLeftButton);
-    });
-    const descriptionTreeButton = Array.from(
-      getExplorerPane(dialog).querySelectorAll<HTMLButtonElement>(
-        "[data-tree-button]"
-      )
-    ).find((button) => button.textContent?.startsWith("description"));
-    expect(descriptionTreeButton).toBeDefined();
-    expect(descriptionTreeButton!.getAttribute("aria-selected")).toBe("true");
-    expect(
-      descriptionTreeButton!.parentElement!.getAttribute("data-selection-state")
-    ).toBe("selected");
-
-    const actionWrapper =
-      descriptionTreeButton!.parentElement!.querySelector<HTMLElement>(
-        "[data-tree-action]"
-      )!;
-    const insertButton = actionWrapper.querySelector<HTMLButtonElement>(
-      'button[aria-label="Insert"]'
-    )!;
-    const valueSummary = Array.from(
-      descriptionTreeButton!.querySelectorAll<HTMLElement>("*")
-    ).find((element) => element.textContent?.includes("https://example.com"))!;
-    expect(insertButton).not.toBeNull();
-    expect(insertButton.textContent).toBe("");
-    expect(valueSummary).toBeDefined();
-
-    // Hidden at rest even on an already-bound/selected row, with no width reserved.
-    expect(getComputedStyle(actionWrapper).opacity).toBe("0");
-    expect(getComputedStyle(actionWrapper).pointerEvents).toBe("none");
-    expect(getComputedStyle(descriptionTreeButton!).paddingRight).toBe("10px");
-    const restSummaryRect = valueSummary.getBoundingClientRect();
-
-    // Appears as an overlay on hover without shrinking the row content.
-    await act(async () => {
-      await userEvent.hover(descriptionTreeButton!);
-    });
-    expect(getComputedStyle(actionWrapper).opacity).toBe("1");
-    expect(getComputedStyle(actionWrapper).pointerEvents).toBe("auto");
-    expect(getComputedStyle(insertButton).backgroundColor).not.toBe(
-      "rgba(0, 0, 0, 0)"
-    );
-    expect(getComputedStyle(insertButton).backgroundImage).toContain(
-      "gradient"
-    );
-    expect(valueSummary.getBoundingClientRect().width).toBe(
-      restSummaryRect.width
-    );
-
-    const dialogRect = dialog.getBoundingClientRect();
-    const rowRect =
-      descriptionTreeButton!.parentElement!.getBoundingClientRect();
-    const insertRect = insertButton.getBoundingClientRect();
-    expect(insertRect.right).toBeLessThanOrEqual(dialogRect.right);
-    expect(rowRect.right - insertRect.right).toBeGreaterThanOrEqual(0);
-    expect(rowRect.right - insertRect.right).toBeLessThanOrEqual(16);
-
-    // Hovering the Insert icon button shows its "Insert" tooltip.
-    await act(async () => {
-      await userEvent.hover(insertButton);
-    });
-    await expect
-      .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
-      .toBe("Insert");
-
-    // Unhovering hides it again, and keyboard focus reveals it and its tooltip.
-    await act(async () => {
-      await userEvent.unhover(insertButton);
-      await userEvent.unhover(descriptionTreeButton!);
-    });
-    expect(getComputedStyle(actionWrapper).opacity).toBe("0");
-    expect(getComputedStyle(actionWrapper).pointerEvents).toBe("none");
-
-    await act(async () => {
-      descriptionTreeButton!.focus();
-      await userEvent.keyboard("{ArrowRight}");
-    });
-    expect(document.activeElement).toBe(insertButton);
-    expect(getComputedStyle(actionWrapper).opacity).toBe("1");
-    expect(getComputedStyle(actionWrapper).pointerEvents).toBe("auto");
-    expect(getComputedStyle(insertButton).backgroundColor).not.toBe(
-      "rgba(0, 0, 0, 0)"
-    );
-    expect(getComputedStyle(insertButton).backgroundImage).toContain(
-      "gradient"
-    );
-    await expect
-      .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
-      .toBe("Insert");
-
-    // Unselected tree row uses --background-floating as its opaque base surface.
-    const titleTreeButton = Array.from(
-      dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
-    ).find((button) => button.textContent?.startsWith("title"))!;
-    expect(titleTreeButton.getAttribute("aria-selected")).toBe("false");
-    const titleInsertButton =
-      titleTreeButton.parentElement!.querySelector<HTMLButtonElement>(
-        '[data-tree-action] button[aria-label="Insert"]'
-      )!;
-    await act(async () => {
-      await userEvent.hover(titleTreeButton);
-    });
-    expect(getComputedStyle(titleInsertButton).backgroundColor).toBe(
-      "rgb(240, 240, 240)"
-    );
-    expect(getComputedStyle(titleInsertButton).backgroundImage).toContain(
-      "gradient"
-    );
-  } finally {
-    document.documentElement.style.removeProperty("--background-floating");
-    document.documentElement.style.removeProperty("--background-primary");
-    document.documentElement.style.removeProperty(
-      "--overlay-interaction-hover"
-    );
-    document.documentElement.style.removeProperty("--background-accent");
     await act(async () => root.unmount());
     $builderMode.set(previousMode);
     container.remove();
@@ -2070,6 +1738,11 @@ test("renders variable-row Insert button as an overlay on hover or keyboard focu
     expect(insertButton.textContent).toBe("");
     expect(labelElement).not.toBeNull();
 
+    // Ensure pointer is not left over a tree row from a previous test.
+    await act(async () => {
+      await userEvent.unhover(variableRow);
+    });
+
     // Hovering reveals Insert as an overlay without shrinking the label width.
     expect(variableRow.getAttribute("aria-selected")).toBe("false");
     expect(getComputedStyle(actionWrapper).opacity).toBe("0");
@@ -2104,7 +1777,7 @@ test("renders variable-row Insert button as an overlay on hover or keyboard focu
     });
     await expect
       .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
-      .toBe("Insert");
+      .toContain("Insert");
 
     // Unhovering hides it again.
     await act(async () => {
@@ -2130,7 +1803,7 @@ test("renders variable-row Insert button as an overlay on hover or keyboard focu
     );
     await expect
       .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
-      .toBe("Insert");
+      .toContain("Insert");
   } finally {
     document.documentElement.style.removeProperty("--background-floating");
     document.documentElement.style.removeProperty("--background-primary");
@@ -2145,7 +1818,7 @@ test("renders variable-row Insert button as an overlay on hover or keyboard focu
   }
 });
 
-test("keeps compact vertical spacing around the left-side search field", async () => {
+test("matches panel vertical padding around the left-side search field", async () => {
   await withOpenBindingPopover(
     { first: { title: "First" }, second: { title: "Second" } },
     async ({ dialog, searchInput }) => {
@@ -2165,10 +1838,10 @@ test("keeps compact vertical spacing around the left-side search field", async (
       const firstRowRect = firstRow!.getBoundingClientRect();
 
       expect(searchRect.height).toBeLessThanOrEqual(24);
-      expect(searchRect.top - headingRect.bottom).toBeGreaterThanOrEqual(0);
-      expect(searchRect.top - headingRect.bottom).toBeLessThanOrEqual(2);
-      expect(firstRowRect.top - searchRect.bottom).toBeGreaterThanOrEqual(0);
-      expect(firstRowRect.top - searchRect.bottom).toBeLessThanOrEqual(2);
+      expect(searchRect.top - headingRect.bottom).toBeGreaterThanOrEqual(7);
+      expect(searchRect.top - headingRect.bottom).toBeLessThanOrEqual(9);
+      expect(firstRowRect.top - searchRect.bottom).toBeGreaterThanOrEqual(7);
+      expect(firstRowRect.top - searchRect.bottom).toBeLessThanOrEqual(9);
     }
   );
 });
@@ -2562,7 +2235,7 @@ test("incrementally schedules large collection indexing across tasks without blo
   );
 });
 
-test("supports nested left variable tree without value summaries, right-side drilling, primitive full-area preview, and switching back to object tree", async () => {
+test("supports nested left variable tree without value summaries, read-only JSON and raw primitive preview without Value explorer heading, and ArrowDownIcon Insert actions on both sides", async () => {
   await withOpenBindingPopover(
     {
       first: {
@@ -2577,15 +2250,18 @@ test("supports nested left variable tree without value summaries, right-side dri
     async ({ dialog }) => {
       const variablesPane = getVariablesPane(dialog);
       const explorerPane = getExplorerPane(dialog);
-      const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+      const editor = getExpressionEditor(dialog);
       const view = EditorView.findFromDOM(editor)!;
+
+      // No "Value explorer" heading on the right side.
+      expect(dialog.textContent).not.toContain("Value explorer");
 
       // Left tree shows no value summaries at all.
       expect(variablesPane.textContent).not.toContain("Object");
       expect(variablesPane.textContent).not.toContain("Array");
       expect(variablesPane.textContent).not.toContain("Standalone string");
 
-      // Expand `first` in the left tree and click `nested` -> right explorer shows `nested`'s children without repeating `nested` as root.
+      // Expand `first` in the left tree and click `nested` -> right preview renders read-only JSON (no tree buttons).
       const firstLeftRow = Array.from(
         variablesPane.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
       ).find((button) => button.textContent === "first")!;
@@ -2606,47 +2282,66 @@ test("supports nested left variable tree without value summaries, right-side dri
       // Row click must not insert.
       expect(view.state.doc.toString()).toBe("first.title");
 
-      const explorerLabels = Array.from(
-        explorerPane.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
-      ).map((button) => button.textContent);
-      expect(explorerLabels.some((text) => text?.startsWith("nested"))).toBe(
-        false
-      );
-      expect(explorerLabels.some((text) => text?.startsWith("leaf"))).toBe(
-        true
-      );
-      expect(explorerLabels.some((text) => text?.startsWith("count"))).toBe(
-        true
-      );
-
-      // Clicking `leaf` in the right explorer drills to its primitive full-area preview without inserting.
-      const leafRightRow = Array.from(
-        explorerPane.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
-      ).find((button) => button.textContent?.startsWith("leaf"))!;
-      await act(async () => {
-        await userEvent.click(leafRightRow);
-      });
-      expect(view.state.doc.toString()).toBe("first.title");
       expect(explorerPane.querySelectorAll("[data-tree-button]").length).toBe(
         0
       );
-      expect(explorerPane.textContent).toContain('"Hello world"');
+      expect(explorerPane.textContent).toContain('"leaf": "Hello world"');
+      expect(explorerPane.textContent).toContain('"count": 42');
 
-      // Choosing an object/array in the left tree switches back from primitive preview to its tree preview.
+      // Both left row Insert and right preview Insert use ArrowDownIcon.
+      const leftInsertPath = nestedLeftRow
+        .parentElement!.querySelector('button[aria-label="Insert"] path')
+        ?.getAttribute("d");
+      const rightInsertButton = explorerPane.querySelector<HTMLButtonElement>(
+        'button[aria-label="Insert"]'
+      )!;
+      expect(rightInsertButton).not.toBeNull();
+      const rightInsertPath = rightInsertButton
+        .querySelector("path")
+        ?.getAttribute("d");
+      expect(leftInsertPath).toBe("M8 3.333v9.334M12.667 8 8 12.667 3.333 8");
+      expect(rightInsertPath).toBe("M8 3.333v9.334M12.667 8 8 12.667 3.333 8");
+
+      // Expand `nested` in the left tree and select `leaf` -> right preview shows raw unquoted string.
+      const expandNested =
+        nestedLeftRow.parentElement!.querySelector<HTMLButtonElement>(
+          'button[aria-label="Expand"]'
+        )!;
+      await act(async () => {
+        await userEvent.click(expandNested);
+      });
+      const leafLeftRow = Array.from(
+        variablesPane.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+      ).find((button) => button.textContent === "leaf")!;
+      await act(async () => {
+        await userEvent.click(leafLeftRow);
+      });
+      expect(view.state.doc.toString()).toBe("first.title");
+      expect(explorerPane.textContent).toContain("Hello world");
+      expect(explorerPane.textContent).not.toContain('"Hello world"');
+
+      // Right preview Insert inserts the currently selected path (`first.nested.leaf`).
+      act(() => {
+        view.focus();
+        view.dispatch({
+          selection: { anchor: 0, head: view.state.doc.length },
+        });
+      });
+      await act(async () => {
+        await userEvent.click(rightInsertButton);
+      });
+      expect(view.state.doc.toString()).toBe("first.nested.leaf");
+
+      // Choosing `items` in the left tree switches back to read-only JSON preview, and left Insert inserts `first.items`.
       const itemsLeftRow = Array.from(
         variablesPane.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
       ).find((button) => button.textContent === "items")!;
       await act(async () => {
         await userEvent.click(itemsLeftRow);
       });
-      const itemsExplorerButtons = Array.from(
-        explorerPane.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
-      );
-      expect(itemsExplorerButtons.length).toBe(2);
-      expect(itemsExplorerButtons[0].textContent).toContain("[0]");
-      expect(itemsExplorerButtons[1].textContent).toContain("[1]");
+      expect(explorerPane.textContent).toContain('"alpha"');
+      expect(explorerPane.textContent).toContain('"beta"');
 
-      // Explicit Insert on a left nested row inserts its full expression path.
       act(() => {
         view.focus();
         view.dispatch({
@@ -2655,28 +2350,6 @@ test("supports nested left variable tree without value summaries, right-side dri
       });
       await clickTreeInsertButton(nestedLeftRow);
       expect(view.state.doc.toString()).toBe("first.nested");
-
-      // Explicit Insert on a right drilled row inserts its full expression path.
-      await act(async () => {
-        await userEvent.click(firstLeftRow);
-      });
-      const itemsRightRow = Array.from(
-        explorerPane.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
-      ).find((button) => button.textContent?.startsWith("items"))!;
-      await act(async () => {
-        await userEvent.click(itemsRightRow);
-      });
-      const firstArrayRightRow = Array.from(
-        explorerPane.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
-      ).find((button) => button.textContent?.startsWith("[0]"))!;
-      act(() => {
-        view.focus();
-        view.dispatch({
-          selection: { anchor: 0, head: view.state.doc.length },
-        });
-      });
-      await clickTreeInsertButton(firstArrayRightRow);
-      expect(view.state.doc.toString()).toBe("first.items[0]");
     }
   );
 });
@@ -2688,7 +2361,7 @@ test("inserts ${path} into template-literal text and replaces full static path w
       second: { label: "Second" },
     },
     async ({ dialog }) => {
-      const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+      const editor = getExpressionEditor(dialog);
       const view = EditorView.findFromDOM(editor)!;
 
       // Put an open template literal in the editor with caret inside template text.
@@ -2700,18 +2373,11 @@ test("inserts ${path} into template-literal text and replaces full static path w
         });
       });
 
-      const firstVariableButton = Array.from(
+      const titleNode = Array.from(
         getVariablesPane(dialog).querySelectorAll<HTMLButtonElement>(
           "[data-tree-button]"
         )
-      ).find((element) => element.textContent === "first");
-      expect(firstVariableButton).toBeDefined();
-      await act(async () => {
-        await userEvent.click(firstVariableButton!);
-      });
-      const titleNode = Array.from(
-        dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
-      ).find((element) => element.textContent?.includes("title"));
+      ).find((element) => element.textContent === "title");
       expect(titleNode).toBeDefined();
       await clickTreeInsertButton(titleNode!);
       expect(view.state.doc.toString()).toBe("`Hello ${first.title}`");
@@ -2730,14 +2396,317 @@ test("inserts ${path} into template-literal text and replaces full static path w
       ).find((element) => element.textContent === "second");
       expect(secondVariableButton).toBeDefined();
       await act(async () => {
-        await userEvent.click(secondVariableButton!);
+        await userEvent.click(
+          secondVariableButton!.parentElement!.querySelector<HTMLButtonElement>(
+            'button[aria-label="Expand"]'
+          )!
+        );
       });
       const labelNode = Array.from(
-        dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
-      ).find((element) => element.textContent?.includes("label"));
+        getVariablesPane(dialog).querySelectorAll<HTMLButtonElement>(
+          "[data-tree-button]"
+        )
+      ).find((element) => element.textContent === "label");
       expect(labelNode).toBeDefined();
       await clickTreeInsertButton(labelNode!);
       expect(view.state.doc.toString()).toBe("`Hello ${second.label}`");
     }
   );
+});
+
+test("places explorer Insert below preview, supports Cmd/Ctrl+Enter on focused tree rows, shows Kbd tooltip, and links InfoTooltip to docs", async () => {
+  await withOpenBindingPopover(
+    {
+      first: {
+        nested: "Nested value",
+      },
+      second: "Second value",
+    },
+    async ({ dialog }) => {
+      const variablesPane = getVariablesPane(dialog);
+      const explorerPane = getExplorerPane(dialog);
+      const editor = getExpressionEditor(dialog);
+      const view = EditorView.findFromDOM(editor)!;
+
+      // 1. Explorer Insert sits in a compact action row below the value preview.
+      const actionsRow = explorerPane.querySelector<HTMLElement>(
+        "[data-explorer-actions]"
+      )!;
+      expect(actionsRow).not.toBeNull();
+      const actionButtons = actionsRow.querySelectorAll("button");
+      expect(actionButtons.length).toBe(2);
+      expect(actionButtons[0].getAttribute("aria-label")).toBe("Copy path");
+      expect(actionButtons[1].getAttribute("aria-label")).toBe("Insert");
+      const previewArea = actionsRow.previousElementSibling as HTMLElement;
+      expect(previewArea).not.toBeNull();
+      expect(actionsRow.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        previewArea.getBoundingClientRect().bottom - 1
+      );
+
+      // 2. Cmd+Enter and Ctrl+Enter on a focused tree row insert that row's path.
+      const firstRow = Array.from(
+        variablesPane.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+      ).find((button) => button.textContent === "first")!;
+      await act(async () => {
+        await userEvent.click(
+          firstRow.parentElement!.querySelector<HTMLButtonElement>(
+            'button[aria-label="Expand"]'
+          )!
+        );
+      });
+      const nestedRow = Array.from(
+        variablesPane.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+      ).find((button) => button.textContent === "nested")!;
+      expect(nestedRow).toBeDefined();
+
+      act(() => {
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: "" },
+        });
+        nestedRow.focus();
+      });
+      await act(async () => {
+        nestedRow.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            metaKey: true,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      });
+      expect(view.state.doc.toString()).toBe("first.nested");
+
+      act(() => {
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: "" },
+        });
+        nestedRow.focus();
+      });
+      await act(async () => {
+        nestedRow.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      });
+      expect(view.state.doc.toString()).toBe("first.nested");
+
+      // Must not trigger from the search input or expression editor.
+      const searchInput = variablesPane.querySelector<HTMLInputElement>(
+        'input[aria-label="Search variables"]'
+      )!;
+      act(() => {
+        searchInput.focus();
+      });
+      await act(async () => {
+        searchInput.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            metaKey: true,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      });
+      expect(view.state.doc.toString()).toBe("first.nested");
+
+      act(() => {
+        view.focus();
+      });
+      await act(async () => {
+        editor.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      });
+      expect(view.state.doc.toString()).toBe("first.nested");
+
+      // 3. Left row Insert tooltip displays platform-appropriate Kbd shortcut while preserving aria-label="Insert".
+      const rowInsertButton =
+        nestedRow.parentElement!.querySelector<HTMLButtonElement>(
+          'button[aria-label="Insert"]'
+        )!;
+      expect(rowInsertButton.getAttribute("aria-label")).toBe("Insert");
+      await act(async () => {
+        await userEvent.hover(nestedRow);
+        await userEvent.hover(rowInsertButton);
+      });
+      const expectedShortcut = /mac/i.test(navigator.platform)
+        ? "⌘↵"
+        : "Ctrl ↵";
+      await expect
+        .poll(() =>
+          Array.from(
+            document.querySelectorAll<HTMLElement>('[role="tooltip"] kbd')
+          ).find((element) => element.textContent === expectedShortcut)
+        )
+        .toBeDefined();
+
+      // 4. Expression editor InfoTooltip links the exact sentence to docs.
+      const infoTrigger = dialog.querySelector<HTMLElement>(
+        '[aria-label="About the expression editor"]'
+      )!;
+      expect(infoTrigger).not.toBeNull();
+      act(() => {
+        infoTrigger.focus();
+      });
+      await act(async () => {
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => resolve())
+        );
+      });
+      const docsLink = Array.from(
+        document.querySelectorAll<HTMLAnchorElement>('[role="tooltip"] a')
+      ).find(
+        (anchor) =>
+          anchor.textContent ===
+          "Use JavaScript syntax to access variables along with comparison and arithmetic operators."
+      );
+      expect(docsLink).toBeDefined();
+      expect(docsLink?.getAttribute("href")).toBe(
+        "https://docs.webstudio.is/university/foundations/expression-editor"
+      );
+    }
+  );
+});
+
+test("copies the selected expression path from the explorer Copy path button without breaking Insert", async () => {
+  const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
+    navigator,
+    "clipboard"
+  );
+  const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: writeTextSpy },
+  });
+  try {
+    await withOpenBindingPopover(
+      {
+        first: {
+          nested: {
+            leaf: "Hello",
+          },
+          items: ["alpha", "beta"],
+        },
+      },
+      async ({ dialog }) => {
+        const variablesPane = getVariablesPane(dialog);
+        const explorerPane = getExplorerPane(dialog);
+        const editor = getExpressionEditor(dialog);
+        const view = EditorView.findFromDOM(editor)!;
+
+        const copyButton = explorerPane.querySelector<HTMLButtonElement>(
+          'button[aria-label="Copy path"]'
+        )!;
+        const insertButton = explorerPane.querySelector<HTMLButtonElement>(
+          'button[aria-label="Insert"]'
+        )!;
+        expect(copyButton).not.toBeNull();
+        expect(insertButton).not.toBeNull();
+
+        // Hovering Copy path shows its tooltip.
+        await act(async () => {
+          await userEvent.hover(copyButton);
+        });
+        await expect
+          .poll(() =>
+            Array.from(document.querySelectorAll('[role="tooltip"]')).some(
+              (element) => element.textContent === "Copy path"
+            )
+          )
+          .toBe(true);
+        await act(async () => {
+          await userEvent.unhover(copyButton);
+        });
+
+        // Expand `first` and select `nested`.
+        const firstRow = Array.from(
+          variablesPane.querySelectorAll<HTMLButtonElement>(
+            "[data-tree-button]"
+          )
+        ).find((button) => button.textContent === "first")!;
+        await act(async () => {
+          await userEvent.click(
+            firstRow.parentElement!.querySelector<HTMLButtonElement>(
+              'button[aria-label="Expand"]'
+            )!
+          );
+        });
+        const nestedRow = Array.from(
+          variablesPane.querySelectorAll<HTMLButtonElement>(
+            "[data-tree-button]"
+          )
+        ).find((button) => button.textContent === "nested")!;
+        await act(async () => {
+          await userEvent.click(nestedRow);
+        });
+
+        await act(async () => {
+          await userEvent.click(copyButton);
+        });
+        expect(writeTextSpy).toHaveBeenLastCalledWith("first.nested");
+
+        // Expand `items` and select `[0]`, then verify Copy path copies `first.items[0]` and Insert still inserts it.
+        const itemsRow = Array.from(
+          variablesPane.querySelectorAll<HTMLButtonElement>(
+            "[data-tree-button]"
+          )
+        ).find((button) => button.textContent === "items")!;
+        expect(itemsRow).toBeDefined();
+        const expandItems =
+          itemsRow.parentElement!.querySelector<HTMLButtonElement>(
+            'button[aria-label="Expand"]'
+          )!;
+        expect(expandItems).not.toBeNull();
+        await act(async () => {
+          await userEvent.click(expandItems);
+        });
+        const itemZeroRow = Array.from(
+          variablesPane.querySelectorAll<HTMLButtonElement>(
+            "[data-tree-button]"
+          )
+        ).find((button) => button.textContent === "[0]")!;
+        expect(itemZeroRow).toBeDefined();
+        await act(async () => {
+          await userEvent.click(itemZeroRow);
+        });
+
+        const updatedCopyButton = explorerPane.querySelector<HTMLButtonElement>(
+          'button[aria-label="Copy path"]'
+        )!;
+        await act(async () => {
+          await userEvent.click(updatedCopyButton);
+        });
+        expect(writeTextSpy).toHaveBeenLastCalledWith("first.items[0]");
+
+        act(() => {
+          view.focus();
+          view.dispatch({
+            selection: { anchor: 0, head: view.state.doc.length },
+          });
+        });
+        await act(async () => {
+          await userEvent.click(insertButton);
+        });
+        expect(view.state.doc.toString()).toBe("first.items[0]");
+      }
+    );
+  } finally {
+    if (originalClipboardDescriptor) {
+      Object.defineProperty(
+        navigator,
+        "clipboard",
+        originalClipboardDescriptor
+      );
+    }
+  }
 });

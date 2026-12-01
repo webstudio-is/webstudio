@@ -10,7 +10,13 @@ import {
 } from "react";
 import { useStore } from "@nanostores/react";
 import { matchSorter } from "match-sorter";
-import { DotIcon, PlusIcon, TrashIcon } from "@webstudio-is/icons";
+import {
+  ArrowDownIcon,
+  CopyIcon,
+  DotIcon,
+  PlusIcon,
+  TrashIcon,
+} from "@webstudio-is/icons";
 import {
   Box,
   Button,
@@ -20,6 +26,9 @@ import {
   DialogClose,
   FloatingPanel,
   Flex,
+  Link,
+  PanelContent,
+  ScrollAreaNative,
   SearchField,
   SmallIconButton,
   SplitView,
@@ -32,10 +41,14 @@ import { getExpressionIdentifiers } from "@webstudio-is/expression";
 import { getExpressionErrorMessages } from "@webstudio-is/project-build/runtime";
 import { $isDesignMode } from "~/shared/nano-states";
 import { $hasPendingResources } from "~/shared/resources";
+import { CopyToClipboard } from "~/shared/copy-to-clipboard";
 import { computeExpressionWithinScope } from "@webstudio-is/project-build/runtime";
-import { ExpressionEditor, type EditorApi } from "./expression-editor";
 import {
-  BindingDataTree,
+  ExpressionEditor,
+  formatValuePreview,
+  type EditorApi,
+} from "./expression-editor";
+import {
   BindingVariablesTree,
   type BindingTreeRange,
   MAX_TREE_DEPTH,
@@ -43,6 +56,7 @@ import {
   getValueAtSegments,
   resolveSelectedBindingPath,
 } from "./binding-data-tree";
+import { ValuePreviewFrame } from "./variable-value-preview";
 import { normalizeEditorValue } from "~/shared/code-editor-base";
 import { useAsyncValue } from "~/shared/use-async-value";
 
@@ -511,12 +525,7 @@ const BindingPanel = ({
             <Text variant="labels">Variables</Text>
           </Box>
           {scopeEntries.length > 0 && (
-            <Box
-              css={{
-                paddingInline: theme.panel.paddingInline,
-                paddingTop: theme.spacing[1],
-              }}
-            >
+            <PanelContent css={{ flexShrink: 0 }}>
               <SearchField
                 aria-label="Search variables"
                 placeholder="Search"
@@ -528,7 +537,7 @@ const BindingPanel = ({
                   setSearch("");
                 }}
               />
-            </Box>
+            </PanelContent>
           )}
           {scopeEntries.length === 0 || filteredScopeEntries.length === 0 ? (
             <Flex
@@ -563,36 +572,131 @@ const BindingPanel = ({
       }
       end={
         <Flex direction="column" css={{ height: "100%", minHeight: 0 }}>
-          <Box css={panelHeaderCss}>
-            <Text variant="labels">Value explorer</Text>
-          </Box>
           <Flex
             data-panel="explorer"
             direction="column"
             css={{ flex: "1 1 0%", minHeight: 0 }}
           >
-            <BindingDataTree
-              variableId={activeVariableId}
-              variableName={activeVariableName}
-              baseSegments={activeSegments}
-              aliases={aliases}
-              value={activeVariableValue}
-              expression={expression}
-              hasVariables={scopeEntries.length > 0}
-              isLoading={hasPendingResources}
-              onSelectNode={(segments) => {
-                if (activeVariableId === undefined) {
-                  return;
-                }
-                setPreviewTarget({
-                  variableId: activeVariableId,
-                  segments: [...activeSegments, ...segments],
-                });
-              }}
-              onSelectPath={(path) => {
-                editorApiRef.current?.replaceSelection(path);
-              }}
-            />
+            {scopeEntries.length === 0 || activeVariableName === undefined ? (
+              <Flex
+                justify="center"
+                align="center"
+                css={{
+                  flexGrow: 1,
+                  padding: theme.spacing[5],
+                  textAlign: "center",
+                }}
+              >
+                <Text variant="labels" color="subtle">
+                  No variables available
+                </Text>
+              </Flex>
+            ) : (
+              <>
+                {activeVariableValue === undefined ? (
+                  <Flex
+                    justify="center"
+                    align="center"
+                    css={{
+                      flexGrow: 1,
+                      padding: theme.spacing[5],
+                      textAlign: "center",
+                    }}
+                  >
+                    <Text variant="labels" color="subtle">
+                      {hasPendingResources
+                        ? "Loading..."
+                        : "No value available"}
+                    </Text>
+                  </Flex>
+                ) : typeof activeVariableValue === "object" &&
+                  activeVariableValue !== null ? (
+                  <Box
+                    css={{
+                      flexGrow: 1,
+                      minHeight: 0,
+                      paddingTop: theme.panel.paddingBlock,
+                    }}
+                  >
+                    <ValuePreviewFrame value={activeVariableValue} />
+                  </Box>
+                ) : (
+                  <ScrollAreaNative
+                    css={{
+                      flexGrow: 1,
+                      minHeight: 0,
+                    }}
+                  >
+                    <Box
+                      css={{
+                        paddingInline: theme.panel.paddingInline,
+                        paddingTop: theme.panel.paddingBlock,
+                        paddingBottom: theme.spacing[5],
+                      }}
+                    >
+                      <Text
+                        variant="mono"
+                        userSelect="text"
+                        css={{
+                          overflowWrap: "anywhere",
+                          whiteSpace: "pre-wrap",
+                        }}
+                      >
+                        {typeof activeVariableValue === "string"
+                          ? activeVariableValue
+                          : formatValuePreview(activeVariableValue)}
+                      </Text>
+                    </Box>
+                  </ScrollAreaNative>
+                )}
+                <Flex
+                  data-explorer-actions=""
+                  justify="end"
+                  align="center"
+                  gap="1"
+                  css={{
+                    flexShrink: 0,
+                    paddingInline: theme.panel.paddingInline,
+                    paddingBlock: theme.spacing[2],
+                  }}
+                >
+                  <CopyToClipboard
+                    text={formatExpressionPath(
+                      activeVariableName,
+                      activeSegments
+                    )}
+                    copyText="Copy path"
+                  >
+                    <SmallIconButton
+                      aria-label="Copy path"
+                      icon={<CopyIcon />}
+                      onPointerDown={(event) => {
+                        // Keep focus and text selection in the expression editor.
+                        event.preventDefault();
+                      }}
+                    />
+                  </CopyToClipboard>
+                  <Tooltip content="Insert" openOnFocus>
+                    <SmallIconButton
+                      aria-label="Insert"
+                      icon={<ArrowDownIcon />}
+                      onPointerDown={(event) => {
+                        // Keep focus and text selection in the expression editor.
+                        event.preventDefault();
+                      }}
+                      onClick={() => {
+                        editorApiRef.current?.replaceSelection(
+                          formatExpressionPath(
+                            activeVariableName,
+                            activeSegments
+                          )
+                        );
+                      }}
+                    />
+                  </Tooltip>
+                </Flex>
+              </>
+            )}
           </Flex>
           <Box
             css={{
@@ -613,8 +717,16 @@ const BindingPanel = ({
                 label="About the expression editor"
                 content={
                   <Text>
-                    Use JavaScript syntax to access variables along with
-                    comparison and arithmetic operators.
+                    <Link
+                      href="https://docs.webstudio.is/university/foundations/expression-editor"
+                      target="_blank"
+                      rel="noreferrer"
+                      color="inherit"
+                      variant="inherit"
+                    >
+                      Use JavaScript syntax to access variables along with
+                      comparison and arithmetic operators.
+                    </Link>
                     <br />
                     Use the dot notation to access nested object values:
                     <Text variant="mono">Variable.nested.value</Text>

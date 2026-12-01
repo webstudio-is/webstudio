@@ -18,7 +18,7 @@ import {
 } from "~/shared/preview-form-values";
 import { resolveFormParameterPreview } from "../form-context-preview";
 import { useResourceScope } from "../resource-scope";
-import { ValuePreviewFrame } from "./shared/variable-value-preview";
+import { ValuePreviewFrame } from "~/builder/shared/variable-value-preview";
 import type { PanelApi } from "./shared/variable-panel-api";
 
 export const ParameterForm = forwardRef<

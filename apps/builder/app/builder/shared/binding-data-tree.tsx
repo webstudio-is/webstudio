@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRightIcon } from "@webstudio-is/icons";
+import { ArrowDownIcon } from "@webstudio-is/icons";
 import {
   Box,
   Button,
   Flex,
+  Kbd,
   ScrollAreaNative,
   SmallIconButton,
   Text,
@@ -588,24 +589,10 @@ export const flattenVariablesTree = ({
     visibleRanges,
   });
 
-const EmptyState = ({ message }: { message: string }) => (
-  <Flex
-    justify="center"
-    align="center"
-    css={{ flexGrow: 1, padding: theme.spacing[5], textAlign: "center" }}
-  >
-    <Text variant="labels" color="subtle">
-      {message}
-    </Text>
-  </Flex>
-);
-
 const BindingTreeView = ({
   rows,
   selectedNodeId,
-  showValues,
-  paddingTop = theme.spacing[3],
-  keepEditorFocusOnRowClick = true,
+  paddingTop = theme.spacing[0],
   onSelectRow,
   onInsertPath,
   onExpand,
@@ -613,9 +600,7 @@ const BindingTreeView = ({
 }: {
   rows: ReadonlyArray<BindingTreeRow>;
   selectedNodeId?: string;
-  showValues: boolean;
   paddingTop?: string;
-  keepEditorFocusOnRowClick?: boolean;
   onSelectRow: (row: Extract<BindingTreeRow, { type: "node" }>) => void;
   onInsertPath: (expressionPath: string) => void;
   onExpand: (id: string, expanded: boolean) => void;
@@ -695,11 +680,19 @@ const BindingTreeView = ({
               isExpanded={row.isExpanded}
               actionCount={0}
               action={
-                <Tooltip content="Insert" openOnFocus>
+                <Tooltip
+                  content={
+                    <Flex align="center" gap="1">
+                      <Text>Insert</Text>
+                      <Kbd value={["meta", "enter"]} color="moreSubtle" />
+                    </Flex>
+                  }
+                  openOnFocus
+                >
                   <SmallIconButton
                     aria-label="Insert"
                     tabIndex={-1}
-                    icon={<ArrowRightIcon />}
+                    icon={<ArrowDownIcon />}
                     onPointerDown={(event) => {
                       // Keep focus and text selection in the expression editor.
                       event.preventDefault();
@@ -713,14 +706,6 @@ const BindingTreeView = ({
               onExpand={(expanded) => {
                 onExpand(row.id, expanded);
               }}
-              nodeProps={{
-                onPointerDown: keepEditorFocusOnRowClick
-                  ? (event) => {
-                      // Keep focus and text selection in the expression editor.
-                      event.preventDefault();
-                    }
-                  : undefined,
-              }}
               buttonProps={{
                 style: {
                   // TreeNode renders at level + 1 so the 24px expander (left: 4px + level * 16px)
@@ -730,43 +715,20 @@ const BindingTreeView = ({
                 onClick: () => {
                   onSelectRow(row);
                 },
-                onPointerDown: keepEditorFocusOnRowClick
-                  ? (event) => {
-                      // Keep focus and text selection in the expression editor.
-                      event.preventDefault();
-                    }
-                  : undefined,
+                onKeyDown: (event) => {
+                  if (
+                    event.key === "Enter" &&
+                    (event.metaKey || event.ctrlKey)
+                  ) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onInsertPath(row.expressionPath);
+                  }
+                },
               }}
             >
               {row.label !== undefined && (
                 <TreeNodeLabel>{row.label}</TreeNodeLabel>
-              )}
-              {showValues && (
-                <Tooltip
-                  variant="wrapped"
-                  content={row.fullStringValue}
-                  css={{ overflowWrap: "anywhere" }}
-                >
-                  <Text
-                    variant="mono"
-                    color="subtle"
-                    truncate
-                    css={
-                      row.label === undefined
-                        ? {
-                            minWidth: 0,
-                            flexGrow: 1,
-                          }
-                        : {
-                            marginLeft: theme.spacing[3],
-                            maxWidth: "45%",
-                            flexShrink: 0,
-                          }
-                    }
-                  >
-                    {row.valueSummary}
-                  </Text>
-                </Tooltip>
               )}
             </TreeNode>
           );
@@ -844,9 +806,7 @@ export const BindingVariablesTree = ({
     <BindingTreeView
       rows={rows}
       selectedNodeId={selectedNodeId}
-      showValues={false}
-      paddingTop={theme.spacing[1]}
-      keepEditorFocusOnRowClick={false}
+      paddingTop={theme.spacing[0]}
       onSelectRow={(row) => {
         const [variableId, ...segments] = JSON.parse(row.id) as [
           string,
@@ -855,173 +815,6 @@ export const BindingVariablesTree = ({
         onSelectNode({ variableId, segments });
       }}
       onInsertPath={onInsertPath}
-      onExpand={(id, expanded) => {
-        setExpandedIds((previous) => {
-          const next = new Set(previous);
-          if (expanded) {
-            next.add(id);
-          } else {
-            next.delete(id);
-          }
-          return next;
-        });
-      }}
-      onPaginate={(parentId, direction) => {
-        setVisibleRanges((previous) =>
-          stepVisibleRange(previous, parentId, direction)
-        );
-      }}
-    />
-  );
-};
-
-export const BindingDataTree = ({
-  variableId,
-  variableName,
-  baseSegments = [],
-  aliases,
-  value,
-  expression,
-  hasVariables,
-  isLoading = false,
-  onSelectNode,
-  onSelectPath,
-}: {
-  variableId?: string;
-  variableName?: string;
-  baseSegments?: ReadonlyArray<string | number>;
-  aliases?: ReadonlyMap<string, string>;
-  value: unknown;
-  expression?: string;
-  hasVariables: boolean;
-  isLoading?: boolean;
-  onSelectNode?: (segments: Array<string | number>) => void;
-  onSelectPath: (expressionPath: string) => void;
-}) => {
-  const baseKey = useMemo(() => JSON.stringify(baseSegments), [baseSegments]);
-  const selectedBinding = useMemo(
-    () =>
-      resolveSelectedBindingPath({
-        expression,
-        variableId,
-        aliases,
-        value,
-      }),
-    [expression, variableId, aliases, value]
-  );
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(
-    () => new Set([ROOT_NODE_ID, ...(selectedBinding?.ancestorIds ?? [])])
-  );
-  const [visibleRanges, setVisibleRanges] = useState<
-    Map<string, BindingTreeRange>
-  >(() => new Map(selectedBinding?.visibleRanges));
-
-  // Reset tree expansion and pagination when switching to a different preview node.
-  useEffect(() => {
-    setExpandedIds(
-      new Set([ROOT_NODE_ID, ...(selectedBinding?.ancestorIds ?? [])])
-    );
-    setVisibleRanges(new Map(selectedBinding?.visibleRanges));
-    // Intentionally reset only on target switch, not on every expression edit.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [variableId, baseKey]);
-
-  // Expand ancestors and update pagination windows whenever the bound path changes.
-  useEffect(() => {
-    if (selectedBinding === undefined) {
-      return;
-    }
-    if (selectedBinding.ancestorIds.length > 0) {
-      setExpandedIds((previous) => {
-        if (selectedBinding.ancestorIds.every((id) => previous.has(id))) {
-          return previous;
-        }
-        return new Set([...previous, ...selectedBinding.ancestorIds]);
-      });
-    }
-    setVisibleRanges((previous) =>
-      mergeVisibleRanges(
-        previous,
-        selectedBinding.ancestorIds,
-        selectedBinding.visibleRanges
-      )
-    );
-  }, [selectedBinding]);
-
-  const rows = useMemo(() => {
-    if (variableName === undefined || isExpandableObject(value) === false) {
-      return [];
-    }
-    return flattenBindingTree({
-      variableName,
-      baseSegments,
-      value,
-      expandedIds,
-      visibleRanges,
-      isLoading,
-    });
-  }, [
-    variableName,
-    baseSegments,
-    value,
-    expandedIds,
-    visibleRanges,
-    isLoading,
-  ]);
-
-  if (hasVariables === false || variableName === undefined) {
-    return <EmptyState message="No variables available" />;
-  }
-
-  if (value === undefined) {
-    return (
-      <EmptyState message={isLoading ? "Loading..." : "No value available"} />
-    );
-  }
-
-  if (isExpandableObject(value) === false) {
-    return (
-      <ScrollAreaNative
-        css={{
-          flexGrow: 1,
-          minHeight: 0,
-        }}
-      >
-        <Box
-          css={{
-            paddingInline: theme.panel.paddingInline,
-            paddingTop: theme.spacing[3],
-            paddingBottom: theme.spacing[5],
-          }}
-        >
-          <Text
-            variant="mono"
-            userSelect="text"
-            css={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
-          >
-            {typeof value === "string"
-              ? JSON.stringify(value)
-              : formatValuePreview(value)}
-          </Text>
-        </Box>
-      </ScrollAreaNative>
-    );
-  }
-
-  if (hasAnyChild(value) === false) {
-    return <EmptyState message={formatTreeValueSummary(value)} />;
-  }
-
-  return (
-    <BindingTreeView
-      rows={rows}
-      selectedNodeId={selectedBinding?.nodeId}
-      showValues={true}
-      onSelectRow={(row) => {
-        const segments = JSON.parse(row.id) as Array<string | number>;
-        onSelectNode?.(segments);
-      }}
-      onInsertPath={onSelectPath}
       onExpand={(id, expanded) => {
         setExpandedIds((previous) => {
           const next = new Set(previous);

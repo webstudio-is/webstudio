@@ -60,10 +60,10 @@ const BindingStory = ({
       }
       const label = expandLabels[index];
       const dialog = document.querySelector('[role="dialog"]');
-      const explorer = dialog?.querySelector('[data-panel="explorer"]');
-      const treeButton = explorer
+      const variables = dialog?.querySelector('[data-panel="variables"]');
+      const treeButton = variables
         ? Array.from(
-            explorer.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+            variables.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
           ).find((button) => button.textContent?.startsWith(label))
         : undefined;
       const expandButton =
@@ -145,7 +145,11 @@ const BindingStory = ({
 
 export const Default = () => <BindingStory variant="default" />;
 export const Bound = () => (
-  <BindingStory variant="bound" value="system.search" expandLabels={["tag"]} />
+  <BindingStory
+    variant="bound"
+    value="system.search"
+    expandLabels={["search", "tag"]}
+  />
 );
 export const Error = () => <BindingStory variant="bound" value="({})" error />;
 export const ResetDisabled = () => (
