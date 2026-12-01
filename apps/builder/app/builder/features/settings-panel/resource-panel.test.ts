@@ -1,6 +1,7 @@
 import { createElement, createRef, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
+import { EditorView } from "@codemirror/view";
 import { page, userEvent } from "@vitest/browser/context";
 import { afterEach, expect, test, vi } from "vitest";
 import {
@@ -856,7 +857,11 @@ test.each(["sender", "recipients"] as const)(
         (item) => item.textContent?.startsWith("Lookup")
       )
     ).toBe(false);
-    await act(async () => userEvent.click(expressionEditor));
+    const view = EditorView.findFromDOM(expressionEditor)!;
+    expect(view).not.toBeNull();
+    act(() => {
+      view.focus();
+    });
     const expression = `${encodeDataVariableName("formData")}.contact`;
     const savedExpression = `${encodeDataVariableId("form-data")}.contact`;
     const modKey = getCodeMirrorModKey();
@@ -2362,7 +2367,11 @@ test.each([
       )!;
       expect(expressionEditor).not.toBeNull();
       const modKey = getCodeMirrorModKey();
-      await act(async () => userEvent.click(expressionEditor));
+      const view = EditorView.findFromDOM(expressionEditor)!;
+      expect(view).not.toBeNull();
+      act(() => {
+        view.focus();
+      });
       await act(
         async () => await userEvent.keyboard(`{${modKey}>}a{/${modKey}}`)
       );
