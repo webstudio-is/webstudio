@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownIcon } from "@webstudio-is/icons";
+import { ArrowDownIcon, CopyIcon } from "@webstudio-is/icons";
 import {
   Box,
   Button,
@@ -15,14 +15,17 @@ import {
   cssVar,
   selectedItemBackground,
   theme,
+  updateTreeExpandedIds,
 } from "@webstudio-is/design-system";
 import { parseStaticMemberPath } from "@webstudio-is/expression";
 import { encodeDataVariableName } from "@webstudio-is/project-build/runtime";
+import { CopyToClipboard } from "~/shared/copy-to-clipboard";
 import { formatValuePreview } from "./expression-editor";
 
 const IDENTIFIER_PATTERN = /^[\p{ID_Start}$_][\p{ID_Continue}$_]*$/u;
 const MAX_STRING_PREVIEW_LENGTH = 60;
 export const MAX_TREE_DEPTH = 50;
+export const MAX_EXPAND_ALL_NODES = 1000;
 const CHILDREN_PAGE_SIZE = 100;
 const ROOT_NODE_ID = "[]";
 
@@ -603,7 +606,7 @@ const BindingTreeView = ({
   paddingTop?: string;
   onSelectRow: (row: Extract<BindingTreeRow, { type: "node" }>) => void;
   onInsertPath: (expressionPath: string) => void;
-  onExpand: (id: string, expanded: boolean) => void;
+  onExpand: (id: string, expanded: boolean, all: boolean) => void;
   onPaginate: (
     parentId: string,
     direction: "show-previous" | "show-more"
@@ -629,11 +632,17 @@ const BindingTreeView = ({
           left: "auto",
           translate: "none",
           pointerEvents: "none",
+          backgroundColor: cssVar("--background-floating"),
+          backgroundImage: `linear-gradient(${cssVar("--overlay-interaction-hover")}, ${cssVar("--overlay-interaction-hover")})`,
+          borderRadius: theme.borderRadius[3],
         },
         "& [data-selection-state]:is(:hover, :has(:focus-visible)) > [data-tree-action]":
           {
             pointerEvents: "auto",
           },
+        '& [data-selection-state="selected"] > [data-tree-action]': {
+          backgroundColor: selectedItemBackground,
+        },
         "& [data-tree-action] button": {
           backgroundColor: cssVar("--background-floating"),
           backgroundImage: `linear-gradient(${cssVar("--overlay-interaction-hover")}, ${cssVar("--overlay-interaction-hover")})`,
@@ -680,31 +689,75 @@ const BindingTreeView = ({
               isExpanded={row.isExpanded}
               actionCount={0}
               action={
-                <Tooltip
-                  content={
-                    <Flex align="center" gap="1">
-                      <Text>Insert</Text>
-                      <Kbd value={["meta", "enter"]} color="moreSubtle" />
-                    </Flex>
-                  }
-                  openOnFocus
-                >
-                  <SmallIconButton
-                    aria-label="Insert"
-                    tabIndex={-1}
-                    icon={<ArrowDownIcon />}
-                    onPointerDown={(event) => {
-                      // Keep focus and text selection in the expression editor.
-                      event.preventDefault();
-                    }}
-                    onClick={() => {
-                      onInsertPath(row.expressionPath);
-                    }}
-                  />
-                </Tooltip>
+                <Flex align="center" gap="1">
+                  <CopyToClipboard
+                    text={row.expressionPath}
+                    openOnFocus
+                    copyText={
+                      <Flex align="center" gap="1">
+                        <Text>Copy path</Text>
+                        <Kbd value={["meta", "c"]} color="moreSubtle" />
+                      </Flex>
+                    }
+                  >
+                    <SmallIconButton
+                      aria-label="Copy path"
+                      tabIndex={-1}
+                      icon={<CopyIcon />}
+                      onPointerDown={(event) => {
+                        // Keep focus and text selection in the expression editor.
+                        event.preventDefault();
+                      }}
+                    />
+                  </CopyToClipboard>
+                  <Tooltip
+                    content={
+                      <Flex align="center" gap="1">
+                        <Text>Insert</Text>
+                        <Kbd value={["meta", "enter"]} color="moreSubtle" />
+                      </Flex>
+                    }
+                    openOnFocus
+                  >
+                    <SmallIconButton
+                      aria-label="Insert"
+                      tabIndex={-1}
+                      icon={<ArrowDownIcon />}
+                      onPointerDown={(event) => {
+                        // Keep focus and text selection in the expression editor.
+                        event.preventDefault();
+                      }}
+                      onClick={() => {
+                        onInsertPath(row.expressionPath);
+                      }}
+                    />
+                  </Tooltip>
+                </Flex>
               }
-              onExpand={(expanded) => {
-                onExpand(row.id, expanded);
+              onExpand={(expanded, all) => {
+                onExpand(row.id, expanded, all);
+              }}
+              nodeProps={{
+                onKeyDown: (event) => {
+                  if (event.metaKey || event.ctrlKey) {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onInsertPath(row.expressionPath);
+                      return;
+                    }
+                    if (
+                      event.key.toLowerCase() === "c" &&
+                      event.shiftKey === false &&
+                      event.altKey === false &&
+                      (window.getSelection()?.toString() ?? "") === ""
+                    ) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void navigator.clipboard.writeText(row.expressionPath);
+                    }
+                  }
+                },
               }}
               buttonProps={{
                 style: {
@@ -714,16 +767,6 @@ const BindingTreeView = ({
                 },
                 onClick: () => {
                   onSelectRow(row);
-                },
-                onKeyDown: (event) => {
-                  if (
-                    event.key === "Enter" &&
-                    (event.metaKey || event.ctrlKey)
-                  ) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onInsertPath(row.expressionPath);
-                  }
                 },
               }}
             >
@@ -737,6 +780,161 @@ const BindingTreeView = ({
     </Box>
   </ScrollAreaNative>
 );
+
+const isDescendantNodeId = (
+  candidateId: string,
+  targetPath: ReadonlyArray<string | number>
+): boolean => {
+  try {
+    const parsed = JSON.parse(candidateId) as unknown;
+    if (Array.isArray(parsed) === false || parsed.length < targetPath.length) {
+      return false;
+    }
+    return targetPath.every((segment, index) => parsed[index] === segment);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Updates expanded node IDs for a single node or, when `all` is true,
+ * expands/collapses its visible paginated subtree in a bounded, cycle-safe BFS.
+ */
+export const updateExpandedIdsForNode = ({
+  previous,
+  entries,
+  visibleRanges,
+  id,
+  expanded,
+  all,
+}: {
+  previous: ReadonlySet<string>;
+  entries: ReadonlyArray<[string, unknown]>;
+  visibleRanges: ReadonlyMap<string, BindingTreeRange>;
+  id: string;
+  expanded: boolean;
+  all: boolean;
+}): Set<string> => {
+  if (all === false) {
+    return updateTreeExpandedIds({
+      expandedIds: previous,
+      node: id,
+      getId: (nodeId) => nodeId,
+      getChildren: () => [],
+      expanded,
+      all: false,
+    });
+  }
+
+  let parsedPath: [string, ...(string | number)[]];
+  try {
+    const parsed = JSON.parse(id) as unknown;
+    if (Array.isArray(parsed) === false || typeof parsed[0] !== "string") {
+      return new Set(previous);
+    }
+    parsedPath = parsed as [string, ...(string | number)[]];
+  } catch {
+    return new Set(previous);
+  }
+
+  const [variableId, ...segments] = parsedPath;
+  const rootEntry = entries.find(([key]) => key === variableId);
+  if (rootEntry === undefined) {
+    return updateTreeExpandedIds({
+      expandedIds: previous,
+      node: id,
+      getId: (nodeId) => nodeId,
+      getChildren: () => [],
+      isDescendantId:
+        expanded === false
+          ? (candidateId) => isDescendantNodeId(candidateId, parsedPath)
+          : undefined,
+      expanded,
+      all: true,
+    });
+  }
+
+  let currentValue = rootEntry[1];
+  const initialAncestors = new Set<object>();
+  for (const segment of segments) {
+    if (isExpandableObject(currentValue) === false) {
+      return new Set(previous);
+    }
+    if (initialAncestors.has(currentValue)) {
+      return new Set(previous);
+    }
+    initialAncestors.add(currentValue);
+    currentValue = (currentValue as Record<string | number, unknown>)[segment];
+  }
+
+  if (
+    expanded &&
+    (isExpandableObject(currentValue) === false ||
+      segments.length >= MAX_TREE_DEPTH ||
+      initialAncestors.has(currentValue) ||
+      hasAnyChild(currentValue) === false)
+  ) {
+    return new Set(previous);
+  }
+
+  type ExpandNode = {
+    nodeId: string;
+    segments: Array<string | number>;
+    value: unknown;
+    ancestors: Set<object>;
+  };
+
+  return updateTreeExpandedIds<ExpandNode>({
+    expandedIds: previous,
+    node: {
+      nodeId: id,
+      segments: [...segments],
+      value: currentValue,
+      ancestors: initialAncestors,
+    },
+    getId: (node) => node.nodeId,
+    isDescendantId:
+      expanded === false
+        ? (candidateId) => isDescendantNodeId(candidateId, parsedPath)
+        : undefined,
+    getChildren: (node) => {
+      if (
+        isExpandableObject(node.value) === false ||
+        node.segments.length >= MAX_TREE_DEPTH ||
+        node.ancestors.has(node.value) ||
+        hasAnyChild(node.value) === false
+      ) {
+        return [];
+      }
+      const range = visibleRanges.get(node.nodeId) ?? DEFAULT_VISIBLE_RANGE;
+      const { visibleChildren } = getVisibleChildSlice(node.value, range);
+      const nextAncestors = new Set(node.ancestors);
+      nextAncestors.add(node.value);
+      const children: ExpandNode[] = [];
+      for (const child of visibleChildren) {
+        if (
+          isExpandableObject(child.value) &&
+          nextAncestors.has(child.value) === false &&
+          hasAnyChild(child.value)
+        ) {
+          const childSegments = [...node.segments, child.segment];
+          if (childSegments.length < MAX_TREE_DEPTH) {
+            children.push({
+              nodeId: getNodeId([variableId, ...childSegments]),
+              segments: childSegments,
+              value: child.value,
+              ancestors: nextAncestors,
+            });
+          }
+        }
+      }
+      return children;
+    },
+    expanded,
+    all: true,
+    maxNodes: MAX_EXPAND_ALL_NODES,
+  });
+};
 
 export const BindingVariablesTree = ({
   entries,
@@ -815,16 +1013,17 @@ export const BindingVariablesTree = ({
         onSelectNode({ variableId, segments });
       }}
       onInsertPath={onInsertPath}
-      onExpand={(id, expanded) => {
-        setExpandedIds((previous) => {
-          const next = new Set(previous);
-          if (expanded) {
-            next.add(id);
-          } else {
-            next.delete(id);
-          }
-          return next;
-        });
+      onExpand={(id, expanded, all) => {
+        setExpandedIds((previous) =>
+          updateExpandedIdsForNode({
+            previous,
+            entries,
+            visibleRanges,
+            id,
+            expanded,
+            all,
+          })
+        );
       }}
       onPaginate={(parentId, direction) => {
         setVisibleRanges((previous) =>

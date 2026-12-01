@@ -35,6 +35,7 @@ import {
   TreeNodeLabel,
   TreeRoot,
   TreeSortableItem,
+  updateTreeExpandedIds,
   type TreeDropTarget,
 } from "@webstudio-is/design-system";
 import { showAttribute, getCollectionEntries } from "@webstudio-is/react-sdk";
@@ -516,25 +517,27 @@ export const $flatTree = computed(
 );
 
 const handleExpand = (item: TreeItem, isExpanded: boolean, all: boolean) => {
-  const expandedItems = new Set($expandedItems.get());
   const instances = $instances.get();
-  const traverse = (instanceId: Instance["id"], selector: InstanceSelector) => {
-    const key = getSelectorKey(selector);
-    if (isExpanded) {
-      expandedItems.add(key);
-    } else {
-      expandedItems.delete(key);
-    }
-    const instance = instances.get(instanceId);
-    // expand all descendants as well when alt is pressed
-    if (all && instance) {
-      for (const child of instance.children) {
-        traverse(child.value, [child.value, ...selector]);
-      }
-    }
-  };
-  traverse(item.instance.id, item.selector);
-  $expandedItems.set(expandedItems);
+  $expandedItems.set(
+    updateTreeExpandedIds({
+      expandedIds: $expandedItems.get(),
+      node: { instanceId: item.instance.id, selector: item.selector },
+      getId: ({ selector }) => getSelectorKey(selector),
+      getChildren: ({ instanceId, selector }) => {
+        const instance = instances.get(instanceId);
+        if (instance === undefined) {
+          return [];
+        }
+        return instance.children.map((child) => ({
+          instanceId: child.value,
+          selector: [child.value, ...selector],
+        }));
+      },
+      expanded: isExpanded,
+      all,
+      maxNodes: Number.MAX_SAFE_INTEGER,
+    })
+  );
 };
 
 const pulse = keyframes({

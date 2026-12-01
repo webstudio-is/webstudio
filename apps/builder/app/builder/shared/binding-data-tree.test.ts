@@ -1,9 +1,11 @@
 import { describe, expect, test } from "vitest";
 import { encodeDataVariableName } from "@webstudio-is/project-build/runtime";
 import {
+  MAX_EXPAND_ALL_NODES,
   flattenBindingTree,
   formatExpressionPath,
   resolveSelectedBindingPath,
+  updateExpandedIdsForNode,
 } from "./binding-data-tree";
 
 describe("formatExpressionPath", () => {
@@ -606,5 +608,114 @@ describe("resolveSelectedBindingPath", () => {
       expressionPath: "list[99999].title",
       valueSummary: '"Deep item"',
     });
+  });
+});
+
+describe("updateExpandedIdsForNode", () => {
+  test("expands and collapses all descendants while preserving sibling expansion", () => {
+    const entries: Array<[string, unknown]> = [
+      [
+        "root",
+        {
+          a: { b: { c: 1 } },
+          d: { e: 2 },
+        },
+      ],
+      ["other", { x: 1 }],
+    ];
+    const expanded = updateExpandedIdsForNode({
+      previous: new Set(['["other"]']),
+      entries,
+      visibleRanges: new Map(),
+      id: '["root"]',
+      expanded: true,
+      all: true,
+    });
+    expect(expanded).toEqual(
+      new Set([
+        '["other"]',
+        '["root"]',
+        '["root","a"]',
+        '["root","a","b"]',
+        '["root","d"]',
+      ])
+    );
+
+    const collapsed = updateExpandedIdsForNode({
+      previous: expanded,
+      entries,
+      visibleRanges: new Map(),
+      id: '["root"]',
+      expanded: false,
+      all: true,
+    });
+    expect(collapsed).toEqual(new Set(['["other"]']));
+  });
+
+  test("handles circular references and large paginated collections safely", () => {
+    const circular: Record<string, unknown> = { child: {} };
+    circular.self = circular;
+    const circularExpanded = updateExpandedIdsForNode({
+      previous: new Set(),
+      entries: [["circ", circular]],
+      visibleRanges: new Map(),
+      id: '["circ"]',
+      expanded: true,
+      all: true,
+    });
+    expect(circularExpanded.has('["circ"]')).toBe(true);
+    expect(circularExpanded.has('["circ","self"]')).toBe(false);
+
+    const sparse: Array<Record<string, unknown>> = [];
+    sparse[99999] = { nested: { ok: true } };
+    sparse[0] = { nested: { ok: true } };
+    const sparseExpanded = updateExpandedIdsForNode({
+      previous: new Set(),
+      entries: [["list", sparse]],
+      visibleRanges: new Map([['["list"]', { start: 99900, end: 100000 }]]),
+      id: '["list"]',
+      expanded: true,
+      all: true,
+    });
+    expect(sparseExpanded.has('["list"]')).toBe(true);
+    expect(sparseExpanded.has('["list",99999]')).toBe(true);
+    expect(sparseExpanded.has('["list",99999,"nested"]')).toBe(true);
+    expect(sparseExpanded.has('["list",0]')).toBe(false);
+    expect(sparseExpanded.size).toBeLessThanOrEqual(MAX_EXPAND_ALL_NODES);
+  });
+
+  test("caps expand-all at MAX_EXPAND_ALL_NODES fairly across siblings via BFS", () => {
+    const buildDeepBranch = (prefix: string, depth: number) => {
+      const root: Record<string, unknown> = {};
+      let current = root;
+      for (let level = 0; level < depth; level += 1) {
+        const next: Record<string, unknown> = { leaf: `${prefix}-${level}` };
+        current[`lvl${level}`] = next;
+        current = next;
+      }
+      return root;
+    };
+
+    const wideRoot: Record<string, unknown> = {};
+    for (let index = 0; index < 30; index += 1) {
+      wideRoot[`branch${index}`] = buildDeepBranch(`b${index}`, 45);
+    }
+
+    const expanded = updateExpandedIdsForNode({
+      previous: new Set(),
+      entries: [["wide", wideRoot]],
+      visibleRanges: new Map(),
+      id: '["wide"]',
+      expanded: true,
+      all: true,
+    });
+
+    expect(expanded.size).toBe(MAX_EXPAND_ALL_NODES);
+    // BFS expands all top-level siblings before exhausting the budget in branch0.
+    for (let index = 0; index < 30; index += 1) {
+      expect(expanded.has(JSON.stringify(["wide", `branch${index}`]))).toBe(
+        true
+      );
+    }
   });
 });

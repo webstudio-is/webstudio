@@ -3,6 +3,7 @@ import { act } from "react-dom/test-utils";
 import { createRoot } from "react-dom/client";
 import { userEvent } from "@vitest/browser/context";
 import { EditorView } from "@codemirror/view";
+import { language } from "@codemirror/language";
 import { expect, test, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import {
@@ -246,13 +247,10 @@ test("previews variables without inserting, then inserts tree paths at the curso
         selection: { anchor: view.state.doc.length },
       });
     });
-    const rightInsertButton = getExplorerPane(
-      dialog!
-    ).querySelector<HTMLButtonElement>('button[aria-label="Insert"]')!;
-    expect(rightInsertButton).not.toBeNull();
-    await act(async () => {
-      await userEvent.click(rightInsertButton);
-    });
+    expect(
+      getExplorerPane(dialog!).querySelector('button[aria-label="Insert"]')
+    ).toBeNull();
+    await clickTreeInsertButton(dataTreeButton!);
 
     expect(view.state.doc.toString()).toBe(
       "collection.data + suffix + collection.data"
@@ -334,8 +332,8 @@ test("expands nested system.search object and selects its child values", async (
     const editor = getExpressionEditor(dialog!);
     const view = EditorView.findFromDOM(editor)!;
 
-    // Left header shows Variables, with no Value explorer or Preview heading.
-    expect(dialog!.textContent).toContain("Variables");
+    // Left panel has no Variables, Value explorer, or Preview heading.
+    expect(dialog!.textContent).not.toContain("Variables");
     expect(dialog!.textContent).not.toContain("Value explorer");
     expect(dialog!.textContent).not.toContain("Preview");
 
@@ -666,8 +664,7 @@ test("aligns tree row highlight with divider, keeps title inside header, and sel
     );
     expect(selectedLeftButton).not.toBeNull();
     expect(selectedLeftButton!.textContent).toBe("[1]");
-    expect(explorerPane.textContent).toContain("beta");
-    expect(explorerPane.textContent).not.toContain('"beta"');
+    expect(explorerPane.textContent).toContain('"beta"');
 
     // 2. Left tree row highlight aligns flush with the SplitView start pane
     // and the expander does not overlap the row label text.
@@ -722,8 +719,7 @@ test("aligns tree row highlight with divider, keeps title inside header, and sel
     );
     expect(updatedSelectedButton).not.toBeNull();
     expect(updatedSelectedButton!.textContent).toBe("slug");
-    expect(explorerPane.textContent).toContain("summer-sale");
-    expect(explorerPane.textContent).not.toContain('"summer-sale"');
+    expect(explorerPane.textContent).toContain('"summer-sale"');
   } finally {
     await act(async () => root.unmount());
     $builderMode.set(previousMode);
@@ -1613,10 +1609,10 @@ test("inserts root path for nonempty object and array via left row Insert action
     expect(onChange).not.toHaveBeenCalled();
 
     // Keyboard-focusing a collapsed variable row, expanding it with ArrowRight, and pressing ArrowRight
-    // focuses its Insert button and inserts the nonempty object's encoded root path.
+    // twice focuses its Insert button (past Copy path) and inserts the nonempty object's encoded root path.
     await act(async () => {
       await userEvent.click(companyRow);
-      await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+      await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
     });
     const companyInsertButton =
       companyRow.parentElement!.querySelector<HTMLButtonElement>(
@@ -1755,6 +1751,12 @@ test("renders variable-row Insert button as an overlay on hover or keyboard focu
     });
     expect(getComputedStyle(actionWrapper).opacity).toBe("1");
     expect(getComputedStyle(actionWrapper).pointerEvents).toBe("auto");
+    expect(getComputedStyle(actionWrapper).backgroundColor).toBe(
+      "rgb(240, 240, 240)"
+    );
+    expect(getComputedStyle(actionWrapper).backgroundImage).toContain(
+      "gradient"
+    );
     expect(getComputedStyle(insertButton).backgroundColor).toBe(
       "rgb(240, 240, 240)"
     );
@@ -1787,14 +1789,20 @@ test("renders variable-row Insert button as an overlay on hover or keyboard focu
     expect(getComputedStyle(actionWrapper).opacity).toBe("0");
     expect(getComputedStyle(actionWrapper).pointerEvents).toBe("none");
 
-    // Keyboard focusing the collapsed row, expanding with ArrowRight, and pressing ArrowRight focuses Insert with its tooltip.
+    // Keyboard focusing the collapsed row, expanding with ArrowRight, and pressing ArrowRight twice focuses Insert with its tooltip.
     await act(async () => {
       variableRow.focus();
-      await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+      await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
     });
     expect(document.activeElement).toBe(insertButton);
     expect(getComputedStyle(actionWrapper).opacity).toBe("1");
     expect(getComputedStyle(actionWrapper).pointerEvents).toBe("auto");
+    expect(getComputedStyle(actionWrapper).backgroundColor).toBe(
+      "rgb(240, 240, 240)"
+    );
+    expect(getComputedStyle(actionWrapper).backgroundImage).toContain(
+      "gradient"
+    );
     expect(getComputedStyle(insertButton).backgroundColor).toBe(
       "rgb(240, 240, 240)"
     );
@@ -1818,28 +1826,27 @@ test("renders variable-row Insert button as an overlay on hover or keyboard focu
   }
 });
 
-test("matches panel vertical padding around the left-side search field", async () => {
+test("matches panel vertical padding around the left-side search field without Variables heading", async () => {
   await withOpenBindingPopover(
     { first: { title: "First" }, second: { title: "Second" } },
     async ({ dialog, searchInput }) => {
+      const variablesPane = getVariablesPane(dialog);
       const variablesHeading = Array.from(
         dialog.querySelectorAll<HTMLElement>("*")
       ).find((element) => element.textContent === "Variables");
       const firstRow =
-        getVariablesPane(dialog).querySelector<HTMLButtonElement>(
-          "[data-tree-button]"
-        );
-      expect(variablesHeading).toBeDefined();
+        variablesPane.querySelector<HTMLButtonElement>("[data-tree-button]");
+      expect(variablesHeading).toBeUndefined();
       expect(firstRow).not.toBeNull();
 
       const searchFieldBox = searchInput.closest("div")!;
-      const headingRect = variablesHeading!.getBoundingClientRect();
+      const paneRect = variablesPane.getBoundingClientRect();
       const searchRect = searchFieldBox.getBoundingClientRect();
       const firstRowRect = firstRow!.getBoundingClientRect();
 
       expect(searchRect.height).toBeLessThanOrEqual(24);
-      expect(searchRect.top - headingRect.bottom).toBeGreaterThanOrEqual(7);
-      expect(searchRect.top - headingRect.bottom).toBeLessThanOrEqual(9);
+      expect(searchRect.top - paneRect.top).toBeGreaterThanOrEqual(7);
+      expect(searchRect.top - paneRect.top).toBeLessThanOrEqual(9);
       expect(firstRowRect.top - searchRect.bottom).toBeGreaterThanOrEqual(7);
       expect(firstRowRect.top - searchRect.bottom).toBeLessThanOrEqual(9);
     }
@@ -2287,22 +2294,24 @@ test("supports nested left variable tree without value summaries, read-only JSON
       );
       expect(explorerPane.textContent).toContain('"leaf": "Hello world"');
       expect(explorerPane.textContent).toContain('"count": 42');
+      // Right value pane uses valid JSON without JS expression parentheses.
+      expect(explorerPane.textContent).not.toContain("({");
+      expect(explorerPane.querySelector("button")).toBeNull();
 
-      // Both left row Insert and right preview Insert use ArrowDownIcon.
-      const leftInsertPath = nestedLeftRow
-        .parentElement!.querySelector('button[aria-label="Insert"] path')
-        ?.getAttribute("d");
-      const rightInsertButton = explorerPane.querySelector<HTMLButtonElement>(
-        'button[aria-label="Insert"]'
-      )!;
-      expect(rightInsertButton).not.toBeNull();
-      const rightInsertPath = rightInsertButton
+      // Left row has Copy path to the left of Insert (ArrowDownIcon).
+      const rowActions =
+        nestedLeftRow.parentElement!.querySelectorAll<HTMLButtonElement>(
+          "[data-tree-action] button"
+        );
+      expect(rowActions.length).toBe(2);
+      expect(rowActions[0].getAttribute("aria-label")).toBe("Copy path");
+      expect(rowActions[1].getAttribute("aria-label")).toBe("Insert");
+      const leftInsertPath = rowActions[1]
         .querySelector("path")
         ?.getAttribute("d");
       expect(leftInsertPath).toBe("M8 3.333v9.334M12.667 8 8 12.667 3.333 8");
-      expect(rightInsertPath).toBe("M8 3.333v9.334M12.667 8 8 12.667 3.333 8");
 
-      // Expand `nested` in the left tree and select `leaf` -> right preview shows raw unquoted string.
+      // Expand `nested` in the left tree and select `leaf` -> right preview shows JSON-quoted string.
       const expandNested =
         nestedLeftRow.parentElement!.querySelector<HTMLButtonElement>(
           'button[aria-label="Expand"]'
@@ -2317,19 +2326,16 @@ test("supports nested left variable tree without value summaries, read-only JSON
         await userEvent.click(leafLeftRow);
       });
       expect(view.state.doc.toString()).toBe("first.title");
-      expect(explorerPane.textContent).toContain("Hello world");
-      expect(explorerPane.textContent).not.toContain('"Hello world"');
+      expect(explorerPane.textContent).toContain('"Hello world"');
 
-      // Right preview Insert inserts the currently selected path (`first.nested.leaf`).
+      // Left row Insert inserts `first.nested.leaf`.
       act(() => {
         view.focus();
         view.dispatch({
           selection: { anchor: 0, head: view.state.doc.length },
         });
       });
-      await act(async () => {
-        await userEvent.click(rightInsertButton);
-      });
+      await clickTreeInsertButton(leafLeftRow);
       expect(view.state.doc.toString()).toBe("first.nested.leaf");
 
       // Choosing `items` in the left tree switches back to read-only JSON preview, and left Insert inserts `first.items`.
@@ -2414,7 +2420,7 @@ test("inserts ${path} into template-literal text and replaces full static path w
   );
 });
 
-test("places explorer Insert below preview, supports Cmd/Ctrl+Enter on focused tree rows, shows Kbd tooltip, and links InfoTooltip to docs", async () => {
+test("supports tree row shortcuts, JSON preview, and the expression editor docs link", async () => {
   await withOpenBindingPopover(
     {
       first: {
@@ -2428,20 +2434,19 @@ test("places explorer Insert below preview, supports Cmd/Ctrl+Enter on focused t
       const editor = getExpressionEditor(dialog);
       const view = EditorView.findFromDOM(editor)!;
 
-      // 1. Explorer Insert sits in a compact action row below the value preview.
-      const actionsRow = explorerPane.querySelector<HTMLElement>(
-        "[data-explorer-actions]"
-      )!;
-      expect(actionsRow).not.toBeNull();
-      const actionButtons = actionsRow.querySelectorAll("button");
-      expect(actionButtons.length).toBe(2);
-      expect(actionButtons[0].getAttribute("aria-label")).toBe("Copy path");
-      expect(actionButtons[1].getAttribute("aria-label")).toBe("Insert");
-      const previewArea = actionsRow.previousElementSibling as HTMLElement;
-      expect(previewArea).not.toBeNull();
-      expect(actionsRow.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-        previewArea.getBoundingClientRect().bottom - 1
+      // 1. Explorer has no action row and ValuePreviewFrame fills the right pane edge-to-edge.
+      expect(explorerPane.querySelector("[data-explorer-actions]")).toBeNull();
+      const previewFrame = explorerPane.firstElementChild as HTMLElement;
+      expect(previewFrame).not.toBeNull();
+      const explorerRect = explorerPane.getBoundingClientRect();
+      const previewRect = previewFrame.getBoundingClientRect();
+      expect(Math.abs(previewRect.top - explorerRect.top)).toBeLessThanOrEqual(
+        1
       );
+      expect(
+        Math.abs(previewRect.bottom - explorerRect.bottom)
+      ).toBeLessThanOrEqual(1);
+      expect(getComputedStyle(previewFrame).paddingTop).toBe("0px");
 
       // 2. Cmd+Enter and Ctrl+Enter on a focused tree row insert that row's path.
       const firstRow = Array.from(
@@ -2578,7 +2583,7 @@ test("places explorer Insert below preview, supports Cmd/Ctrl+Enter on focused t
   );
 });
 
-test("copies the selected expression path from the explorer Copy path button without breaking Insert", async () => {
+test("copies row expression path from left Variables tree Copy path action to the left of Insert without breaking Insert", async () => {
   const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
     navigator,
     "clipboard"
@@ -2600,35 +2605,10 @@ test("copies the selected expression path from the explorer Copy path button wit
       },
       async ({ dialog }) => {
         const variablesPane = getVariablesPane(dialog);
-        const explorerPane = getExplorerPane(dialog);
         const editor = getExpressionEditor(dialog);
         const view = EditorView.findFromDOM(editor)!;
 
-        const copyButton = explorerPane.querySelector<HTMLButtonElement>(
-          'button[aria-label="Copy path"]'
-        )!;
-        const insertButton = explorerPane.querySelector<HTMLButtonElement>(
-          'button[aria-label="Insert"]'
-        )!;
-        expect(copyButton).not.toBeNull();
-        expect(insertButton).not.toBeNull();
-
-        // Hovering Copy path shows its tooltip.
-        await act(async () => {
-          await userEvent.hover(copyButton);
-        });
-        await expect
-          .poll(() =>
-            Array.from(document.querySelectorAll('[role="tooltip"]')).some(
-              (element) => element.textContent === "Copy path"
-            )
-          )
-          .toBe(true);
-        await act(async () => {
-          await userEvent.unhover(copyButton);
-        });
-
-        // Expand `first` and select `nested`.
+        // Expand `first` and inspect `nested` row actions.
         const firstRow = Array.from(
           variablesPane.querySelectorAll<HTMLButtonElement>(
             "[data-tree-button]"
@@ -2646,45 +2626,120 @@ test("copies the selected expression path from the explorer Copy path button wit
             "[data-tree-button]"
           )
         ).find((button) => button.textContent === "nested")!;
-        await act(async () => {
-          await userEvent.click(nestedRow);
-        });
+        const nestedActions =
+          nestedRow.parentElement!.querySelectorAll<HTMLButtonElement>(
+            "[data-tree-action] button"
+          );
+        expect(nestedActions.length).toBe(2);
+        const copyButton = nestedActions[0];
+        const insertButton = nestedActions[1];
+        expect(copyButton.getAttribute("aria-label")).toBe("Copy path");
+        expect(insertButton.getAttribute("aria-label")).toBe("Insert");
 
+        // Hovering reveals row actions and Copy path is to the left of Insert.
         await act(async () => {
-          await userEvent.click(copyButton);
+          await userEvent.hover(nestedRow);
+          await userEvent.hover(copyButton);
+        });
+        expect(copyButton.getBoundingClientRect().right).toBeLessThanOrEqual(
+          insertButton.getBoundingClientRect().left
+        );
+        await expect
+          .poll(() =>
+            Array.from(document.querySelectorAll('[role="tooltip"]')).some(
+              (element) => element.textContent?.includes("Copy path")
+            )
+          )
+          .toBe(true);
+
+        // Keyboard focus on Copy path shows tooltip, and Enter activates without losing focus or hiding overlay.
+        const actionWrapper =
+          nestedRow.parentElement!.querySelector<HTMLElement>(
+            "[data-tree-action]"
+          )!;
+        await act(async () => {
+          await userEvent.unhover(copyButton);
+          await userEvent.unhover(nestedRow);
+          nestedRow.focus();
+          await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+        });
+        expect(document.activeElement).toBe(copyButton);
+        expect(getComputedStyle(actionWrapper).opacity).toBe("1");
+        await expect
+          .poll(() =>
+            Array.from(document.querySelectorAll('[role="tooltip"]')).some(
+              (element) => element.textContent?.includes("Copy path")
+            )
+          )
+          .toBe(true);
+        await act(async () => {
+          await userEvent.keyboard("{Enter}");
         });
         expect(writeTextSpy).toHaveBeenLastCalledWith("first.nested");
+        expect(document.activeElement).toBe(copyButton);
+        expect(getComputedStyle(actionWrapper).opacity).toBe("1");
 
-        // Expand `items` and select `[0]`, then verify Copy path copies `first.items[0]` and Insert still inserts it.
+        // Cmd/Ctrl+C on a focused tree row copies its expression path, and Cmd/Ctrl+Enter inserts via real keyboard flow.
+        writeTextSpy.mockClear();
+        await act(async () => {
+          nestedRow.focus();
+          await userEvent.keyboard("{Control>}c{/Control}");
+        });
+        expect(writeTextSpy).toHaveBeenCalledExactlyOnceWith("first.nested");
+        writeTextSpy.mockClear();
+        await act(async () => {
+          nestedRow.focus();
+          await userEvent.keyboard("{Meta>}c{/Meta}");
+        });
+        expect(writeTextSpy).toHaveBeenCalledExactlyOnceWith("first.nested");
+
+        act(() => {
+          view.dispatch({
+            changes: { from: 0, to: view.state.doc.length, insert: "" },
+          });
+          nestedRow.focus();
+        });
+        await act(async () => {
+          await userEvent.keyboard("{Control>}{Enter}{/Control}");
+        });
+        expect(view.state.doc.toString()).toBe("first.nested");
+
+        act(() => {
+          view.dispatch({
+            changes: { from: 0, to: view.state.doc.length, insert: "" },
+          });
+          nestedRow.focus();
+        });
+        await act(async () => {
+          await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+        });
+        expect(view.state.doc.toString()).toBe("first.nested");
+
+        // Expand `items` and verify Copy path copies `first.items[0]` and Insert still inserts it.
         const itemsRow = Array.from(
           variablesPane.querySelectorAll<HTMLButtonElement>(
             "[data-tree-button]"
           )
         ).find((button) => button.textContent === "items")!;
-        expect(itemsRow).toBeDefined();
-        const expandItems =
-          itemsRow.parentElement!.querySelector<HTMLButtonElement>(
-            'button[aria-label="Expand"]'
-          )!;
-        expect(expandItems).not.toBeNull();
         await act(async () => {
-          await userEvent.click(expandItems);
+          await userEvent.click(
+            itemsRow.parentElement!.querySelector<HTMLButtonElement>(
+              'button[aria-label="Expand"]'
+            )!
+          );
         });
         const itemZeroRow = Array.from(
           variablesPane.querySelectorAll<HTMLButtonElement>(
             "[data-tree-button]"
           )
         ).find((button) => button.textContent === "[0]")!;
-        expect(itemZeroRow).toBeDefined();
+        const itemZeroCopyButton =
+          itemZeroRow.parentElement!.querySelector<HTMLButtonElement>(
+            'button[aria-label="Copy path"]'
+          )!;
         await act(async () => {
-          await userEvent.click(itemZeroRow);
-        });
-
-        const updatedCopyButton = explorerPane.querySelector<HTMLButtonElement>(
-          'button[aria-label="Copy path"]'
-        )!;
-        await act(async () => {
-          await userEvent.click(updatedCopyButton);
+          await userEvent.hover(itemZeroRow);
+          await userEvent.click(itemZeroCopyButton);
         });
         expect(writeTextSpy).toHaveBeenLastCalledWith("first.items[0]");
 
@@ -2694,9 +2749,7 @@ test("copies the selected expression path from the explorer Copy path button wit
             selection: { anchor: 0, head: view.state.doc.length },
           });
         });
-        await act(async () => {
-          await userEvent.click(insertButton);
-        });
+        await clickTreeInsertButton(itemZeroRow);
         expect(view.state.doc.toString()).toBe("first.items[0]");
       }
     );
@@ -2709,4 +2762,146 @@ test("copies the selected expression path from the explorer Copy path button wit
       );
     }
   }
+});
+
+test("expands and collapses all descendants via Option/Alt-click and Option/Alt+Arrow/Space", async () => {
+  await withOpenBindingPopover(
+    {
+      root: {
+        branchA: {
+          leafA: {
+            deep: 1,
+          },
+        },
+        branchB: {
+          leafB: 2,
+        },
+      },
+    },
+    async ({ dialog, getVariableRowNames }) => {
+      const variablesPane = getVariablesPane(dialog);
+      const findRow = (label: string) =>
+        Array.from(
+          variablesPane.querySelectorAll<HTMLButtonElement>(
+            "[data-tree-button]"
+          )
+        ).find((button) => button.textContent === label);
+
+      const rootRow = findRow("root")!;
+      const rootExpand =
+        rootRow.parentElement!.querySelector<HTMLButtonElement>(
+          'button[aria-label="Expand"]'
+        )!;
+
+      // Alt-click expands all descendants.
+      await act(async () => {
+        await userEvent.click(rootExpand, { modifiers: ["Alt"] });
+      });
+      expect(getVariableRowNames()).toEqual([
+        "root",
+        "branchA",
+        "leafA",
+        "deep",
+        "branchB",
+        "leafB",
+      ]);
+
+      // Alt-click again collapses all descendants.
+      await act(async () => {
+        await userEvent.click(
+          findRow("root")!.parentElement!.querySelector<HTMLButtonElement>(
+            'button[aria-label="Collapse"]'
+          )!,
+          { modifiers: ["Alt"] }
+        );
+      });
+      expect(getVariableRowNames()).toEqual(["root"]);
+
+      // Alt+ArrowRight expands all descendants; Alt+ArrowLeft collapses all descendants.
+      await act(async () => {
+        findRow("root")!.focus();
+        await userEvent.keyboard("{Alt>}{ArrowRight}{/Alt}");
+      });
+      expect(getVariableRowNames()).toEqual([
+        "root",
+        "branchA",
+        "leafA",
+        "deep",
+        "branchB",
+        "leafB",
+      ]);
+
+      await act(async () => {
+        findRow("root")!.focus();
+        await userEvent.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+      });
+      expect(getVariableRowNames()).toEqual(["root"]);
+
+      // Alt+Space toggles expanding and collapsing all descendants.
+      await act(async () => {
+        findRow("root")!.focus();
+        await userEvent.keyboard("{Alt>} {/Alt}");
+      });
+      expect(getVariableRowNames()).toEqual([
+        "root",
+        "branchA",
+        "leafA",
+        "deep",
+        "branchB",
+        "leafB",
+      ]);
+
+      await act(async () => {
+        findRow("root")!.focus();
+        await userEvent.keyboard("{Alt>} {/Alt}");
+      });
+      expect(getVariableRowNames()).toEqual(["root"]);
+    }
+  );
+});
+
+test("renders selected values in read-only JSON mode with JSON syntax highlighting and string escaping", async () => {
+  await withOpenBindingPopover(
+    {
+      first: {
+        title: 'line1\n"quoted"',
+      },
+      obj: {
+        count: 42,
+        active: true,
+      },
+    },
+    async ({ dialog }) => {
+      const variablesPane = getVariablesPane(dialog);
+      const explorerPane = getExplorerPane(dialog);
+
+      // Primitive string renders with JSON quotes and escaping.
+      await expect
+        .poll(() => explorerPane.querySelector(".cm-content")?.textContent)
+        .toBe('"line1\\n\\"quoted\\""');
+
+      // Select object `obj` and verify JSON syntax highlighting tokens (no JS `({})` wrapper).
+      const objRow = Array.from(
+        variablesPane.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+      ).find((button) => button.textContent === "obj")!;
+      await act(async () => {
+        await userEvent.click(objRow);
+      });
+      const previewContent =
+        explorerPane.querySelector<HTMLElement>(".cm-content")!;
+      expect(previewContent.textContent).toContain('"count": 42');
+      expect(previewContent.textContent).not.toContain("({");
+      // Wait for dynamically loaded JSON language support to tokenize `.cm-content` and verify JSON facet.
+      const previewView = EditorView.findFromDOM(previewContent)!;
+      await expect
+        .poll(() => previewView.state.facet(language)?.name)
+        .toBe("json");
+      await expect
+        .poll(() => {
+          const spans = previewContent.querySelectorAll("span");
+          return new Set(Array.from(spans, (span) => span.className)).size;
+        })
+        .toBeGreaterThan(1);
+    }
+  );
 });

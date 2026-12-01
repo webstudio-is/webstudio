@@ -536,7 +536,11 @@ export const TreeNode = ({
       // allow to expand and then navigate to next node
       event.preventDefault();
     }
-    if (event.key === " ") {
+    if (
+      event.key === " " &&
+      (event.target instanceof Element === false ||
+        event.target.closest("[data-tree-action]") === null)
+    ) {
       onExpand?.(isExpanded === false, event.altKey);
       // prevent scrolling
       event.preventDefault();
@@ -618,4 +622,81 @@ export const TreeNodeLabel = ({
       </Text>
     </>
   );
+};
+
+export const updateTreeExpandedIds = <Node,>({
+  expandedIds,
+  node,
+  getId,
+  getChildren,
+  isDescendantId,
+  expanded,
+  all,
+  maxNodes = 1000,
+}: {
+  expandedIds: ReadonlySet<string>;
+  node: Node;
+  getId: (node: Node) => string;
+  getChildren: (node: Node) => Iterable<Node>;
+  isDescendantId?: (candidateId: string, rootId: string) => boolean;
+  expanded: boolean;
+  all: boolean;
+  maxNodes?: number;
+}): Set<string> => {
+  const next = new Set(expandedIds);
+  const rootId = getId(node);
+
+  if (all === false) {
+    if (expanded) {
+      next.add(rootId);
+    } else {
+      next.delete(rootId);
+    }
+    return next;
+  }
+
+  if (expanded === false) {
+    if (isDescendantId !== undefined) {
+      for (const existingId of expandedIds) {
+        if (isDescendantId(existingId, rootId)) {
+          next.delete(existingId);
+        }
+      }
+      next.delete(rootId);
+      return next;
+    }
+    const queue: Node[] = [node];
+    const visited = new Set<string>();
+    let head = 0;
+    while (head < queue.length && visited.size < maxNodes) {
+      const current = queue[head++];
+      const currentId = getId(current);
+      if (visited.has(currentId)) {
+        continue;
+      }
+      visited.add(currentId);
+      next.delete(currentId);
+      for (const child of getChildren(current)) {
+        queue.push(child);
+      }
+    }
+    return next;
+  }
+
+  const queue: Node[] = [node];
+  const visited = new Set<string>();
+  let head = 0;
+  while (head < queue.length && visited.size < maxNodes) {
+    const current = queue[head++];
+    const currentId = getId(current);
+    if (visited.has(currentId)) {
+      continue;
+    }
+    visited.add(currentId);
+    next.add(currentId);
+    for (const child of getChildren(current)) {
+      queue.push(child);
+    }
+  }
+  return next;
 };
