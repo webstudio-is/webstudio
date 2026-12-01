@@ -847,7 +847,9 @@ test.each(["sender", "recipients"] as const)(
       .poll(() => bindingButton.getAttribute("aria-expanded"))
       .toBe("true");
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-    const expressionEditor = dialog.querySelector<HTMLElement>(".cm-content")!;
+    const expressionEditor = dialog.querySelector<HTMLElement>(
+      '.cm-content[contenteditable="true"]'
+    )!;
     const formDataVariable = Array.from(
       dialog.querySelectorAll<HTMLElement>("[data-list-item]")
     ).find((item) => item.textContent?.startsWith("formData"))!;
@@ -939,8 +941,9 @@ test.each(["sender", "recipients"] as const)(
     await expect
       .poll(
         () =>
-          document.querySelector<HTMLElement>('[role="dialog"] .cm-content')
-            ?.textContent
+          document.querySelector<HTMLElement>(
+            '[role="dialog"] .cm-content[contenteditable="true"]'
+          )?.textContent
       )
       .toContain(expression);
   }
