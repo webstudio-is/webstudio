@@ -292,8 +292,9 @@ test("expands nested system.search object and selects its child values", async (
     const editor = dialog!.querySelector<HTMLElement>('[role="textbox"]')!;
     const view = EditorView.findFromDOM(editor)!;
 
-    // Variable list shows names only without value previews or removed headings.
-    expect(dialog!.textContent).not.toContain("Variables");
+    // Panel headers show Variables and Value explorer, without the old Preview heading.
+    expect(dialog!.textContent).toContain("Variables");
+    expect(dialog!.textContent).toContain("Value explorer");
     expect(dialog!.textContent).not.toContain("Preview");
 
     const findTreeButton = (label: string) =>

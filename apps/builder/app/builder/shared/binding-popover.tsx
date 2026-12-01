@@ -44,6 +44,12 @@ export const evaluateExpressionWithinScope = async (
   scope: Record<string, unknown>
 ) => computeExpressionWithinScope(expression, scope);
 
+const panelHeaderCss = {
+  paddingInline: theme.panel.paddingInline,
+  paddingTop: theme.panel.paddingBlock,
+  flexShrink: 0,
+};
+
 const BindingPanel = ({
   scope,
   aliases,
@@ -149,57 +155,74 @@ const BindingPanel = ({
       minimumEndSize={280}
       separatorLabel="Resize panels"
       start={
-        <ScrollAreaNative
+        <Flex
+          direction="column"
           css={{
-            display: "flex",
-            flexDirection: "column",
             width: "100%",
             height: "100%",
             minWidth: 0,
-            overflowX: "hidden",
+            minHeight: 0,
           }}
         >
-          {scopeEntries.length === 0 ? (
-            <Flex
-              justify="center"
-              align="center"
-              css={{ height: "100%", padding: theme.spacing[5] }}
-            >
-              <Text variant="labels" color="subtle" align="center">
-                No variables available
-              </Text>
-            </Flex>
-          ) : (
-            <Box
-              ref={variableListRef}
-              css={{
-                paddingTop: theme.spacing[3],
-                paddingBottom: theme.spacing[5],
-              }}
-            >
-              <InteractiveListArrowFocus>
-                {scopeEntries.map(([identifier], index) => {
-                  const name = aliases.get(identifier) ?? identifier;
-                  return (
-                    <InteractiveListItem
-                      key={identifier}
-                      id={identifier}
-                      index={index}
-                      label={<Label truncate>{name}</Label>}
-                      active={activeVariableId === identifier}
-                      onClick={() => {
-                        setSelectedVariableId(identifier);
-                      }}
-                    />
-                  );
-                })}
-              </InteractiveListArrowFocus>
-            </Box>
-          )}
-        </ScrollAreaNative>
+          <Box css={panelHeaderCss}>
+            <Text variant="labels">Variables</Text>
+          </Box>
+          <ScrollAreaNative
+            css={{
+              display: "flex",
+              flexDirection: "column",
+              flex: "1 1 0%",
+              width: "100%",
+              minWidth: 0,
+              minHeight: 0,
+              overflowX: "hidden",
+            }}
+          >
+            {scopeEntries.length === 0 ? (
+              <Flex
+                justify="center"
+                align="center"
+                css={{ height: "100%", padding: theme.spacing[5] }}
+              >
+                <Text variant="labels" color="subtle" align="center">
+                  No variables available
+                </Text>
+              </Flex>
+            ) : (
+              <Box
+                ref={variableListRef}
+                css={{
+                  paddingTop: theme.spacing[3],
+                  paddingBottom: theme.spacing[5],
+                }}
+              >
+                <InteractiveListArrowFocus>
+                  {scopeEntries.map(([identifier], index) => {
+                    const name = aliases.get(identifier) ?? identifier;
+                    return (
+                      <InteractiveListItem
+                        key={identifier}
+                        id={identifier}
+                        index={index}
+                        label={<Label truncate>{name}</Label>}
+                        active={activeVariableId === identifier}
+                        onClick={() => {
+                          setSelectedVariableId(identifier);
+                        }}
+                      />
+                    );
+                  })}
+                </InteractiveListArrowFocus>
+              </Box>
+            )}
+          </ScrollAreaNative>
+        </Flex>
       }
       end={
         <Flex direction="column" css={{ height: "100%", minHeight: 0 }}>
+          <Box css={panelHeaderCss}>
+            <Text variant="labels">Value explorer</Text>
+          </Box>
           <Flex direction="column" css={{ flex: "1 1 0%", minHeight: 0 }}>
             <BindingDataTree
               variableId={activeVariableId}
