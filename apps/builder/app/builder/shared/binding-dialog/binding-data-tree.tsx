@@ -1010,7 +1010,7 @@ export const BindingVariablesTree = ({
       onSelectRow={(row) => {
         const [variableId, ...segments] = JSON.parse(row.id) as [
           string,
-          ...(string | number)[]
+          ...(string | number)[],
         ];
         onSelectNode({ variableId, segments });
       }}
