@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
+import { ArrowRightIcon } from "@webstudio-is/icons";
 import {
   Box,
   Button,
   Flex,
   ScrollAreaNative,
+  SmallIconButton,
   Text,
   Tooltip,
   TreeNode,
@@ -580,18 +582,20 @@ export const BindingDataTree = ({
                 isExpanded={row.isExpanded}
                 actionCount={0}
                 action={
-                  <Button
-                    tabIndex={-1}
-                    onPointerDown={(event) => {
-                      // Keep focus and text selection in the expression editor.
-                      event.preventDefault();
-                    }}
-                    onClick={() => {
-                      onSelectPath(row.expressionPath);
-                    }}
-                  >
-                    Insert
-                  </Button>
+                  <Tooltip content="Insert" openOnFocus>
+                    <SmallIconButton
+                      aria-label="Insert"
+                      tabIndex={-1}
+                      icon={<ArrowRightIcon />}
+                      onPointerDown={(event) => {
+                        // Keep focus and text selection in the expression editor.
+                        event.preventDefault();
+                      }}
+                      onClick={() => {
+                        onSelectPath(row.expressionPath);
+                      }}
+                    />
+                  </Tooltip>
                 }
                 onExpand={(expanded) => {
                   setExpandedIds((previous) => {

@@ -120,12 +120,12 @@ test("shows full original string in tooltip on hover only for strings truncated 
     await userEvent.click(longSummary!);
     expect(onSelectPath).not.toHaveBeenCalled();
 
-    const longRowInsertButton = Array.from(
-      longSummary!
-        .closest("[data-selection-state]")!
-        .querySelectorAll<HTMLButtonElement>("[data-tree-action] button")
-    ).find((button) => button.textContent === "Insert");
-    expect(longRowInsertButton).toBeDefined();
+    const longRowInsertButton = longSummary!
+      .closest("[data-selection-state]")!
+      .querySelector<HTMLButtonElement>(
+        '[data-tree-action] button[aria-label="Insert"]'
+      );
+    expect(longRowInsertButton).not.toBeNull();
     await userEvent.click(longRowInsertButton!);
     expect(onSelectPath).toHaveBeenCalledWith("item.longText");
   } finally {
@@ -173,12 +173,11 @@ test("preserves keyboard expand/collapse and Insert-button behavior on tree rows
 
     // Hovering and clicking its Insert button inserts the path.
     await userEvent.hover(childRowButtons[2]);
-    const childInsertButton = Array.from(
-      childRowButtons[2].parentElement!.querySelectorAll<HTMLButtonElement>(
-        "[data-tree-action] button"
-      )
-    ).find((button) => button.textContent === "Insert");
-    expect(childInsertButton).toBeDefined();
+    const childInsertButton =
+      childRowButtons[2].parentElement!.querySelector<HTMLButtonElement>(
+        '[data-tree-action] button[aria-label="Insert"]'
+      );
+    expect(childInsertButton).not.toBeNull();
     await userEvent.click(childInsertButton!);
     expect(onSelectPath).toHaveBeenCalledWith("item.nested.child");
   } finally {
@@ -235,12 +234,11 @@ test("displays only the value for primitive roots and inserts via the Insert but
       expect(onSelectPath).not.toHaveBeenCalled();
 
       await userEvent.hover(buttons[0]);
-      const insertButton = Array.from(
-        buttons[0].parentElement!.querySelectorAll<HTMLButtonElement>(
-          "[data-tree-action] button"
-        )
-      ).find((button) => button.textContent === "Insert");
-      expect(insertButton).toBeDefined();
+      const insertButton =
+        buttons[0].parentElement!.querySelector<HTMLButtonElement>(
+          '[data-tree-action] button[aria-label="Insert"]'
+        );
+      expect(insertButton).not.toBeNull();
       await userEvent.click(insertButton!);
       expect(onSelectPath).toHaveBeenCalledWith(expectedPath);
     } finally {
@@ -273,12 +271,11 @@ test("displays only the value for primitive roots and inserts via the Insert but
     await userEvent.click(buttons[0]);
     expect(onSelectLongPath).not.toHaveBeenCalled();
 
-    const insertButton = Array.from(
-      buttons[0].parentElement!.querySelectorAll<HTMLButtonElement>(
-        "[data-tree-action] button"
-      )
-    ).find((button) => button.textContent === "Insert");
-    expect(insertButton).toBeDefined();
+    const insertButton =
+      buttons[0].parentElement!.querySelector<HTMLButtonElement>(
+        '[data-tree-action] button[aria-label="Insert"]'
+      );
+    expect(insertButton).not.toBeNull();
     await userEvent.click(insertButton!);
     expect(onSelectLongPath).toHaveBeenCalledWith("description");
   } finally {

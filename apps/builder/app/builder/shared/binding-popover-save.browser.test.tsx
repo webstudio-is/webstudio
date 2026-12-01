@@ -26,12 +26,11 @@ const clickTreeInsertButton = async (treeButton: HTMLButtonElement) => {
   await act(async () => {
     await userEvent.hover(treeButton);
   });
-  const insertButton = Array.from(
-    treeButton.parentElement!.querySelectorAll<HTMLButtonElement>(
-      "[data-tree-action] button"
-    )
-  ).find((button) => button.textContent === "Insert");
-  expect(insertButton).toBeDefined();
+  const insertButton =
+    treeButton.parentElement!.querySelector<HTMLButtonElement>(
+      '[data-tree-action] button[aria-label="Insert"]'
+    );
+  expect(insertButton).not.toBeNull();
   await act(async () => {
     await userEvent.click(insertButton!);
   });
@@ -1298,10 +1297,12 @@ test("inserts root path for nonempty object and array via left row Insert action
     await act(async () => {
       await userEvent.hover(itemsRow);
     });
-    const itemsInsertButton = Array.from(
-      itemsRow.parentElement!.querySelectorAll<HTMLButtonElement>("button")
-    ).find((button) => button.textContent === "Insert");
-    expect(itemsInsertButton).toBeDefined();
+    const itemsInsertButton =
+      itemsRow.parentElement!.querySelector<HTMLButtonElement>(
+        'button[aria-label="Insert"]'
+      );
+    expect(itemsInsertButton).not.toBeNull();
+    expect(itemsInsertButton!.textContent).toBe("");
     expect(getComputedStyle(itemsInsertButton!.parentElement!).display).toBe(
       "flex"
     );
@@ -1319,10 +1320,11 @@ test("inserts root path for nonempty object and array via left row Insert action
       await userEvent.click(companyRow);
       await userEvent.keyboard("{ArrowRight}");
     });
-    const companyInsertButton = Array.from(
-      companyRow.parentElement!.querySelectorAll<HTMLButtonElement>("button")
-    ).find((button) => button.textContent === "Insert");
-    expect(companyInsertButton).toBeDefined();
+    const companyInsertButton =
+      companyRow.parentElement!.querySelector<HTMLButtonElement>(
+        'button[aria-label="Insert"]'
+      );
+    expect(companyInsertButton).not.toBeNull();
     expect(document.activeElement).toBe(companyInsertButton);
 
     await act(async () => {
@@ -1413,12 +1415,10 @@ test("inserts path only from right-side tree row Insert action while keeping row
       await userEvent.hover(dataTreeButton!);
     });
     const dataNodeContainer = dataTreeButton!.parentElement!;
-    const treeInsertButton = Array.from(
-      dataNodeContainer.querySelectorAll<HTMLButtonElement>(
-        "[data-tree-action] button"
-      )
-    ).find((button) => button.textContent === "Insert");
-    expect(treeInsertButton).toBeDefined();
+    const treeInsertButton = dataNodeContainer.querySelector<HTMLButtonElement>(
+      '[data-tree-action] button[aria-label="Insert"]'
+    );
+    expect(treeInsertButton).not.toBeNull();
     const dialogRect = dialog.getBoundingClientRect();
     const insertRect = treeInsertButton!.getBoundingClientRect();
     expect(insertRect.width).toBeGreaterThan(0);
@@ -1482,7 +1482,7 @@ test("renders tree-row Insert button as an overlay on hover or keyboard focus wi
   try {
     await act(async () => {
       root.render(
-        <TooltipProvider>
+        <TooltipProvider delayDuration={0}>
           <BindingPopover
             scope={{
               item: {
@@ -1520,13 +1520,14 @@ test("renders tree-row Insert button as an overlay on hover or keyboard focus wi
       descriptionTreeButton!.parentElement!.querySelector<HTMLElement>(
         "[data-tree-action]"
       )!;
-    const insertButton = Array.from(
-      actionWrapper.querySelectorAll<HTMLButtonElement>("button")
-    ).find((button) => button.textContent === "Insert")!;
+    const insertButton = actionWrapper.querySelector<HTMLButtonElement>(
+      'button[aria-label="Insert"]'
+    )!;
     const valueSummary = Array.from(
       descriptionTreeButton!.querySelectorAll<HTMLElement>("*")
     ).find((element) => element.textContent?.includes("https://example.com"))!;
-    expect(insertButton).toBeDefined();
+    expect(insertButton).not.toBeNull();
+    expect(insertButton.textContent).toBe("");
     expect(valueSummary).toBeDefined();
 
     // Hidden at rest even on an already-bound/selected row, with no width reserved.
@@ -1553,8 +1554,17 @@ test("renders tree-row Insert button as an overlay on hover or keyboard focus wi
     expect(rowRect.right - insertRect.right).toBeGreaterThanOrEqual(0);
     expect(rowRect.right - insertRect.right).toBeLessThanOrEqual(16);
 
-    // Unhovering hides it again, and keyboard focus reveals it.
+    // Hovering the Insert icon button shows its "Insert" tooltip.
     await act(async () => {
+      await userEvent.hover(insertButton);
+    });
+    await expect
+      .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
+      .toBe("Insert");
+
+    // Unhovering hides it again, and keyboard focus reveals it and its tooltip.
+    await act(async () => {
+      await userEvent.unhover(insertButton);
       await userEvent.unhover(descriptionTreeButton!);
     });
     expect(getComputedStyle(actionWrapper).opacity).toBe("0");
@@ -1562,10 +1572,14 @@ test("renders tree-row Insert button as an overlay on hover or keyboard focus wi
 
     await act(async () => {
       descriptionTreeButton!.focus();
-      await userEvent.keyboard("{ArrowDown}{ArrowUp}");
+      await userEvent.keyboard("{ArrowRight}");
     });
+    expect(document.activeElement).toBe(insertButton);
     expect(getComputedStyle(actionWrapper).opacity).toBe("1");
     expect(getComputedStyle(actionWrapper).pointerEvents).toBe("auto");
+    await expect
+      .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
+      .toBe("Insert");
   } finally {
     await act(async () => root.unmount());
     $builderMode.set(previousMode);
@@ -1594,7 +1608,7 @@ test("renders variable-row Insert button as an overlay on hover or keyboard focu
   try {
     await act(async () => {
       root.render(
-        <TooltipProvider>
+        <TooltipProvider delayDuration={0}>
           <BindingPopover
             scope={{
               [varId]: { title: "Acme" },
@@ -1632,11 +1646,13 @@ test("renders variable-row Insert button as an overlay on hover or keyboard focu
     ).find((element) => element.textContent === longAlias)!;
     expect(variableRow).toBeDefined();
 
-    const insertButton = Array.from(
-      variableRow.parentElement!.querySelectorAll<HTMLButtonElement>("button")
-    ).find((button) => button.textContent === "Insert")!;
+    const insertButton =
+      variableRow.parentElement!.querySelector<HTMLButtonElement>(
+        'button[aria-label="Insert"]'
+      )!;
     const labelElement = variableRow.querySelector<HTMLElement>("label")!;
-    expect(insertButton).toBeDefined();
+    expect(insertButton).not.toBeNull();
+    expect(insertButton.textContent).toBe("");
     expect(labelElement).not.toBeNull();
 
     // Even though this variable row is active for preview, Insert stays hidden when not hovered or focused.
@@ -1660,14 +1676,30 @@ test("renders variable-row Insert button as an overlay on hover or keyboard focu
     expect(insertRect.height).toBeLessThanOrEqual(24);
     expect(insertRect.right).toBeLessThanOrEqual(rowRect.right);
 
-    // Keyboard focusing the row also reveals Insert and ArrowRight focuses it.
     await act(async () => {
+      await userEvent.hover(insertButton);
+    });
+    await expect
+      .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
+      .toBe("Insert");
+
+    // Unhovering hides it again.
+    await act(async () => {
+      await userEvent.unhover(insertButton);
       await userEvent.unhover(variableRow);
+    });
+    expect(getComputedStyle(insertButton.parentElement!).display).toBe("none");
+
+    // Keyboard focusing the row also reveals Insert and ArrowRight focuses it with its tooltip.
+    await act(async () => {
       variableRow.focus();
       await userEvent.keyboard("{ArrowRight}");
     });
     expect(document.activeElement).toBe(insertButton);
     expect(getComputedStyle(insertButton.parentElement!).display).toBe("flex");
+    await expect
+      .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
+      .toBe("Insert");
   } finally {
     await act(async () => root.unmount());
     $builderMode.set(previousMode);

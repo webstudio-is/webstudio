@@ -10,7 +10,12 @@ import {
 } from "react";
 import { useStore } from "@nanostores/react";
 import { matchSorter } from "match-sorter";
-import { DotIcon, PlusIcon, TrashIcon } from "@webstudio-is/icons";
+import {
+  ArrowRightIcon,
+  DotIcon,
+  PlusIcon,
+  TrashIcon,
+} from "@webstudio-is/icons";
 import {
   Box,
   Button,
@@ -450,20 +455,22 @@ const BindingPanel = ({
                           setSelectedVariableId(identifier);
                         }}
                         buttons={
-                          <Button
-                            tabIndex={-1}
-                            onPointerDown={(event) => {
-                              // Keep focus and text selection in the expression editor.
-                              event.preventDefault();
-                            }}
-                            onClick={() => {
-                              editorApiRef.current?.replaceSelection(
-                                formatExpressionPath(name, [])
-                              );
-                            }}
-                          >
-                            Insert
-                          </Button>
+                          <Tooltip content="Insert" openOnFocus>
+                            <SmallIconButton
+                              aria-label="Insert"
+                              tabIndex={-1}
+                              icon={<ArrowRightIcon />}
+                              onPointerDown={(event) => {
+                                // Keep focus and text selection in the expression editor.
+                                event.preventDefault();
+                              }}
+                              onClick={() => {
+                                editorApiRef.current?.replaceSelection(
+                                  formatExpressionPath(name, [])
+                                );
+                              }}
+                            />
+                          </Tooltip>
                         }
                       />
                     );
