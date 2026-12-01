@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { encodeDataVariableName } from "@webstudio-is/project-build/runtime";
 import {
-  MAX_EXPAND_ALL_NODES,
+  MAX_EXPAND_ALL_ROWS,
   flattenVariablesTree,
   formatExpressionPath,
   getValueAtSegments,
@@ -571,7 +571,9 @@ describe("resolveSelectedBindingPath", () => {
     ).toMatchObject({
       type: "node",
       id: '["$ws$dataSource$collectionItem","items",120,"slug"]',
-      expressionPath: `${encodeDataVariableName("Collection Item")}.items[120].slug`,
+      expressionPath: `${encodeDataVariableName(
+        "Collection Item"
+      )}.items[120].slug`,
     });
 
     expect(
@@ -845,10 +847,36 @@ describe("updateExpandedIdsForNode", () => {
     expect(sparseExpanded.has('["list",99999]')).toBe(true);
     expect(sparseExpanded.has('["list",99999,"nested"]')).toBe(true);
     expect(sparseExpanded.has('["list",0]')).toBe(false);
-    expect(sparseExpanded.size).toBeLessThanOrEqual(MAX_EXPAND_ALL_NODES);
+    expect(sparseExpanded.size).toBeLessThanOrEqual(MAX_EXPAND_ALL_ROWS);
   });
 
-  test("caps expand-all at MAX_EXPAND_ALL_NODES fairly across siblings via BFS", () => {
+  test("preserves single-node expand and collapse when all is false", () => {
+    const entries: Array<[string, unknown]> = [
+      ["root", { a: { b: 1 } }],
+      ["other", { x: 2 }],
+    ];
+    const expanded = updateExpandedIdsForNode({
+      previous: new Set(['["other"]']),
+      entries,
+      visibleRanges: new Map(),
+      id: '["root"]',
+      expanded: true,
+      all: false,
+    });
+    expect(expanded).toEqual(new Set(['["other"]', '["root"]']));
+
+    const collapsed = updateExpandedIdsForNode({
+      previous: expanded,
+      entries,
+      visibleRanges: new Map(),
+      id: '["root"]',
+      expanded: false,
+      all: false,
+    });
+    expect(collapsed).toEqual(new Set(['["other"]']));
+  });
+
+  test("caps expand-all at MAX_EXPAND_ALL_ROWS fairly across siblings via BFS", () => {
     const buildDeepBranch = (prefix: string, depth: number) => {
       const root: Record<string, unknown> = {};
       let current = root;
@@ -874,13 +902,53 @@ describe("updateExpandedIdsForNode", () => {
       all: true,
     });
 
-    expect(expanded.size).toBe(MAX_EXPAND_ALL_NODES);
+    const rows = flattenVariablesTree({
+      entries: [["wide", wideRoot]],
+      aliases: new Map(),
+      expandedIds: expanded,
+    });
+    expect(rows.length).toBeLessThanOrEqual(MAX_EXPAND_ALL_ROWS);
+    expect(rows.length).toBe(999);
     // BFS expands all top-level siblings before exhausting the budget in branch0.
     for (let index = 0; index < 30; index += 1) {
       expect(expanded.has(JSON.stringify(["wide", `branch${index}`]))).toBe(
         true
       );
     }
+  });
+
+  test("caps rendered rows within MAX_EXPAND_ALL_ROWS on a wide nested tree (100x100x100)", () => {
+    const scalarChildren: Record<string, number> = {};
+    for (let s = 0; s < 100; s += 1) {
+      scalarChildren[`scalar${s}`] = s;
+    }
+    const nestedObjects: Record<string, Record<string, number>> = {};
+    for (let n = 0; n < 100; n += 1) {
+      nestedObjects[`nested${n}`] = scalarChildren;
+    }
+    const wideTree: Record<string, Record<string, Record<string, number>>> = {};
+    for (let p = 0; p < 100; p += 1) {
+      wideTree[`parent${p}`] = nestedObjects;
+    }
+
+    const entries: Array<[string, unknown]> = [["wide", wideTree]];
+    const expanded = updateExpandedIdsForNode({
+      previous: new Set(),
+      entries,
+      visibleRanges: new Map(),
+      id: '["wide"]',
+      expanded: true,
+      all: true,
+    });
+
+    const rows = flattenVariablesTree({
+      entries,
+      aliases: new Map(),
+      expandedIds: expanded,
+    });
+    expect(rows.length).toBeLessThanOrEqual(MAX_EXPAND_ALL_ROWS);
+    expect(rows.length).toBeGreaterThan(100);
+    expect(expanded.has('["wide"]')).toBe(true);
   });
 
   test("guards throwing getters when resolving target node or expanding children", () => {
@@ -916,6 +984,160 @@ describe("updateExpandedIdsForNode", () => {
     });
     expect(expandedFromRoot).toEqual(
       new Set(['["root"]', '["root","safe"]', '["root","safe","child"]'])
+    );
+  });
+
+  test("accounts for already-expanded descendants behind a single-collapsed ancestor (shape 1)", () => {
+    const makeScalars = () =>
+      Object.fromEntries(
+        Array.from({ length: 100 }, (_, index) => [`s${index}`, index])
+      );
+    const a: Record<string, Record<string, number>> = {};
+    for (let index = 0; index < 20; index += 1) {
+      a[`b${index}`] = makeScalars();
+    }
+    const entries: Array<[string, unknown]> = [["root", { a }]];
+
+    // Pre-expand root, a, and b0..b19, then single-collapse a (leaving b0..b19 in set).
+    let expanded = new Set<string>(['["root"]', '["root","a"]']);
+    for (let index = 0; index < 20; index += 1) {
+      expanded.add(JSON.stringify(["root", "a", `b${index}`]));
+    }
+    expanded = updateExpandedIdsForNode({
+      previous: expanded,
+      entries,
+      visibleRanges: new Map(),
+      id: '["root","a"]',
+      expanded: false,
+      all: false,
+    });
+    expect(expanded.has('["root","a"]')).toBe(false);
+    expect(expanded.has('["root","a","b0"]')).toBe(true);
+
+    // All-expanding `a` would reveal 2021 rows (> MAX_EXPAND_ALL_ROWS), so `a` stays collapsed.
+    const afterAllExpand = updateExpandedIdsForNode({
+      previous: expanded,
+      entries,
+      visibleRanges: new Map(),
+      id: '["root","a"]',
+      expanded: true,
+      all: true,
+    });
+    const rows = flattenVariablesTree({
+      entries,
+      aliases: new Map(),
+      expandedIds: afterAllExpand,
+    });
+    expect(rows.length).toBeLessThanOrEqual(MAX_EXPAND_ALL_ROWS);
+    expect(afterAllExpand.has('["root","a"]')).toBe(false);
+
+    // When only b0..b4 are pre-expanded behind collapsed `a`, revealing `a` fits
+    // within budget and BFS expands b5..b8 up to MAX_EXPAND_ALL_ROWS.
+    const partialPrevious = new Set<string>(['["root"]']);
+    for (let index = 0; index < 5; index += 1) {
+      partialPrevious.add(JSON.stringify(["root", "a", `b${index}`]));
+    }
+    const partialExpanded = updateExpandedIdsForNode({
+      previous: partialPrevious,
+      entries,
+      visibleRanges: new Map(),
+      id: '["root","a"]',
+      expanded: true,
+      all: true,
+    });
+    const partialRows = flattenVariablesTree({
+      entries,
+      aliases: new Map(),
+      expandedIds: partialExpanded,
+    });
+    expect(partialExpanded.has('["root","a"]')).toBe(true);
+    expect(partialExpanded.has('["root","a","b8"]')).toBe(true);
+    expect(partialExpanded.has('["root","a","b9"]')).toBe(false);
+    expect(partialRows.length).toBeLessThanOrEqual(MAX_EXPAND_ALL_ROWS);
+  });
+
+  test("accounts for deeper already-expanded branches reached after shallower siblings (shape 2)", () => {
+    const makeScalars = () =>
+      Object.fromEntries(
+        Array.from({ length: 100 }, (_, index) => [`s${index}`, index])
+      );
+    const buildShape2 = (aCount: number) => {
+      const root: Record<string, unknown> = {};
+      for (let index = 0; index < 9; index += 1) {
+        root[`b${index}`] = makeScalars();
+      }
+      const a: Record<string, Record<string, number>> = {};
+      for (let index = 0; index < aCount; index += 1) {
+        a[`a${index}`] = makeScalars();
+      }
+      root.a = a;
+      return root;
+    };
+
+    // Exact shape (2): b0..b8 (100 each) + a with a0..a9 (100 each) already expanded.
+    const exactRoot = buildShape2(10);
+    const exactEntries: Array<[string, unknown]> = [["root", exactRoot]];
+    const exactPrevious = new Set<string>(['["root"]', '["root","a"]']);
+    for (let index = 0; index < 10; index += 1) {
+      exactPrevious.add(JSON.stringify(["root", "a", `a${index}`]));
+    }
+    const exactExpanded = updateExpandedIdsForNode({
+      previous: exactPrevious,
+      entries: exactEntries,
+      visibleRanges: new Map(),
+      id: '["root"]',
+      expanded: true,
+      all: true,
+    });
+    expect(exactExpanded).toEqual(exactPrevious);
+
+    // Budget-fitting variant: a has a0..a7 (819 rows <= MAX_EXPAND_ALL_ROWS),
+    // so all-expanding root fits b0 (919 rows) and stops before b1.
+    const boundedRoot = buildShape2(8);
+    const boundedEntries: Array<[string, unknown]> = [["root", boundedRoot]];
+    const boundedPrevious = new Set<string>(['["root"]', '["root","a"]']);
+    for (let index = 0; index < 8; index += 1) {
+      boundedPrevious.add(JSON.stringify(["root", "a", `a${index}`]));
+    }
+    const boundedExpanded = updateExpandedIdsForNode({
+      previous: boundedPrevious,
+      entries: boundedEntries,
+      visibleRanges: new Map(),
+      id: '["root"]',
+      expanded: true,
+      all: true,
+    });
+    const boundedRows = flattenVariablesTree({
+      entries: boundedEntries,
+      aliases: new Map(),
+      expandedIds: boundedExpanded,
+    });
+    expect(boundedRows.length).toBeLessThanOrEqual(MAX_EXPAND_ALL_ROWS);
+    expect(boundedExpanded.has('["root","b0"]')).toBe(true);
+    expect(boundedExpanded.has('["root","b1"]')).toBe(false);
+  });
+
+  test("preserves DAG sharing semantics across sibling branches during expand-all", () => {
+    const shared = { nested: { leaf: 1 } };
+    const entries: Array<[string, unknown]> = [
+      ["root", { first: shared, second: shared }],
+    ];
+    const expanded = updateExpandedIdsForNode({
+      previous: new Set(),
+      entries,
+      visibleRanges: new Map(),
+      id: '["root"]',
+      expanded: true,
+      all: true,
+    });
+    expect(expanded).toEqual(
+      new Set([
+        '["root"]',
+        '["root","first"]',
+        '["root","first","nested"]',
+        '["root","second"]',
+        '["root","second","nested"]',
+      ])
     );
   });
 });

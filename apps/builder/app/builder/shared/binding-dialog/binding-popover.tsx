@@ -34,7 +34,7 @@ import { getExpressionIdentifiers } from "@webstudio-is/expression";
 import { getExpressionErrorMessages } from "@webstudio-is/project-build/runtime";
 import { $isDesignMode } from "~/shared/nano-states";
 import { $hasPendingResources } from "~/shared/resources";
-import { ExpressionEditor, type EditorApi } from "./expression-editor";
+import { ExpressionEditor, type EditorApi } from "../expression-editor";
 import {
   BindingVariablesTree,
   type BindingTreeRange,
@@ -43,8 +43,8 @@ import {
   getValueAtSegments,
   resolveSelectedBindingPath,
 } from "./binding-data-tree";
-import { evaluateExpressionWithinScope } from "./evaluate-expression";
-import { ValuePreviewFrame } from "./variable-value-preview";
+import { evaluateExpressionWithinScope } from "../evaluate-expression";
+import { ValuePreviewFrame } from "../variable-value-preview";
 import { normalizeEditorValue } from "~/shared/code-editor-base";
 import { useAsyncValue } from "~/shared/use-async-value";
 

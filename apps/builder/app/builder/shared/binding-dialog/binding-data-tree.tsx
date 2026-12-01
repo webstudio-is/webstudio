@@ -26,7 +26,7 @@ import {
 
 const IDENTIFIER_PATTERN = /^[\p{ID_Start}$_][\p{ID_Continue}$_]*$/u;
 export const MAX_TREE_DEPTH = 50;
-export const MAX_EXPAND_ALL_NODES = 1000;
+export const MAX_EXPAND_ALL_ROWS = 1000;
 const CHILDREN_PAGE_SIZE = 100;
 const ROOT_NODE_ID = "[]";
 const UNREADABLE_VALUE = Symbol("unreadable-value");
@@ -541,7 +541,9 @@ const BindingTreeView = ({
           translate: "none",
           pointerEvents: "none",
           backgroundColor: cssVar("--background-floating"),
-          backgroundImage: `linear-gradient(${cssVar("--overlay-interaction-hover")}, ${cssVar("--overlay-interaction-hover")})`,
+          backgroundImage: `linear-gradient(${cssVar(
+            "--overlay-interaction-hover"
+          )}, ${cssVar("--overlay-interaction-hover")})`,
           borderRadius: theme.borderRadius[3],
         },
         "& [data-selection-state]:is(:hover, :has(:focus-visible)) > [data-tree-action]":
@@ -553,7 +555,9 @@ const BindingTreeView = ({
         },
         "& [data-tree-action] button": {
           backgroundColor: cssVar("--background-floating"),
-          backgroundImage: `linear-gradient(${cssVar("--overlay-interaction-hover")}, ${cssVar("--overlay-interaction-hover")})`,
+          backgroundImage: `linear-gradient(${cssVar(
+            "--overlay-interaction-hover"
+          )}, ${cssVar("--overlay-interaction-hover")})`,
           borderRadius: theme.borderRadius[3],
         },
         '& [data-selection-state="selected"] [data-tree-action] button': {
@@ -760,6 +764,19 @@ export const updateExpandedIdsForNode = ({
     });
   }
 
+  if (expanded === false) {
+    return updateTreeExpandedIds({
+      expandedIds: previous,
+      node: id,
+      getId: (nodeId) => nodeId,
+      getChildren: () => [],
+      isDescendantId: (candidateId) =>
+        isDescendantNodeId(candidateId, parsedPath),
+      expanded: false,
+      all: true,
+    });
+  }
+
   let currentValue = rootEntry[1];
   const initialAncestors = new Set<object>();
   for (const segment of segments) {
@@ -778,11 +795,10 @@ export const updateExpandedIdsForNode = ({
   }
 
   if (
-    expanded &&
-    (isExpandableObject(currentValue) === false ||
-      segments.length >= MAX_TREE_DEPTH ||
-      initialAncestors.has(currentValue) ||
-      hasAnyChild(currentValue) === false)
+    isExpandableObject(currentValue) === false ||
+    segments.length >= MAX_TREE_DEPTH ||
+    initialAncestors.has(currentValue) ||
+    hasAnyChild(currentValue) === false
   ) {
     return new Set(previous);
   }
@@ -790,60 +806,122 @@ export const updateExpandedIdsForNode = ({
   type ExpandNode = {
     nodeId: string;
     segments: Array<string | number>;
-    value: unknown;
+    value: unknown[] | Record<string, unknown>;
     ancestors: Set<object>;
   };
 
-  return updateTreeExpandedIds<ExpandNode>({
-    expandedIds: previous,
-    node: {
-      nodeId: id,
-      segments: [...segments],
-      value: currentValue,
-      ancestors: initialAncestors,
-    },
-    getId: (node) => node.nodeId,
-    isDescendantId:
-      expanded === false
-        ? (candidateId) => isDescendantNodeId(candidateId, parsedPath)
-        : undefined,
-    getChildren: (node) => {
+  const isNodeExpandable = (node: ExpandNode) =>
+    node.segments.length < MAX_TREE_DEPTH &&
+    node.ancestors.has(node.value) === false &&
+    hasAnyChild(node.value);
+
+  const getExpandableChildren = (
+    node: ExpandNode,
+    visibleChildren: ReadonlyArray<{
+      segment: string | number;
+      value: unknown;
+    }>
+  ): ExpandNode[] => {
+    const nextAncestors = new Set(node.ancestors);
+    nextAncestors.add(node.value);
+    const children: ExpandNode[] = [];
+    for (const child of visibleChildren) {
       if (
-        isExpandableObject(node.value) === false ||
-        node.segments.length >= MAX_TREE_DEPTH ||
-        node.ancestors.has(node.value) ||
-        hasAnyChild(node.value) === false
+        isExpandableObject(child.value) &&
+        nextAncestors.has(child.value) === false &&
+        hasAnyChild(child.value)
       ) {
-        return [];
-      }
-      const range = visibleRanges.get(node.nodeId) ?? DEFAULT_VISIBLE_RANGE;
-      const { visibleChildren } = getVisibleChildSlice(node.value, range);
-      const nextAncestors = new Set(node.ancestors);
-      nextAncestors.add(node.value);
-      const children: ExpandNode[] = [];
-      for (const child of visibleChildren) {
-        if (
-          isExpandableObject(child.value) &&
-          nextAncestors.has(child.value) === false &&
-          hasAnyChild(child.value)
-        ) {
-          const childSegments = [...node.segments, child.segment];
-          if (childSegments.length < MAX_TREE_DEPTH) {
-            children.push({
-              nodeId: getNodeId([variableId, ...childSegments]),
-              segments: childSegments,
-              value: child.value,
-              ancestors: nextAncestors,
-            });
-          }
+        const childSegments = [...node.segments, child.segment];
+        if (childSegments.length < MAX_TREE_DEPTH) {
+          children.push({
+            nodeId: getNodeId([variableId, ...childSegments]),
+            segments: childSegments,
+            value: child.value,
+            ancestors: nextAncestors,
+          });
         }
       }
-      return children;
-    },
-    expanded,
-    all: true,
-    maxNodes: MAX_EXPAND_ALL_NODES,
-  });
+    }
+    return children;
+  };
+
+  const next = new Set(previous);
+
+  // Count rows that become visible when `rootNode` is expanded, including any
+  // already-expanded descendants in `next`, stopping early once `budget` is exceeded.
+  const countRevealedRows = (rootNode: ExpandNode, budget: number): number => {
+    let count = 0;
+    const stack: ExpandNode[] = [rootNode];
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if (isNodeExpandable(node) === false) {
+        continue;
+      }
+      const range = visibleRanges.get(node.nodeId) ?? DEFAULT_VISIBLE_RANGE;
+      const { visibleChildren, hasPrevious, hasMore } = getVisibleChildSlice(
+        node.value,
+        range
+      );
+      count +=
+        visibleChildren.length + (hasPrevious ? 1 : 0) + (hasMore ? 1 : 0);
+      if (count > budget) {
+        return count;
+      }
+      for (const child of getExpandableChildren(node, visibleChildren)) {
+        if (next.has(child.nodeId)) {
+          stack.push(child);
+        }
+      }
+    }
+    return count;
+  };
+
+  const rootNode: ExpandNode = {
+    nodeId: id,
+    segments: [...segments],
+    value: currentValue,
+    ancestors: initialAncestors,
+  };
+  const queue: ExpandNode[] = [rootNode];
+  const visited = new Set<string>();
+  let renderedRows = 1;
+  if (next.has(id)) {
+    renderedRows += countRevealedRows(
+      rootNode,
+      MAX_EXPAND_ALL_ROWS - renderedRows
+    );
+  }
+  let head = 0;
+
+  while (head < queue.length && renderedRows < MAX_EXPAND_ALL_ROWS) {
+    const current = queue[head++];
+    if (visited.has(current.nodeId)) {
+      continue;
+    }
+    visited.add(current.nodeId);
+
+    if (isNodeExpandable(current) === false) {
+      continue;
+    }
+
+    if (next.has(current.nodeId) === false) {
+      const remainingBudget = MAX_EXPAND_ALL_ROWS - renderedRows;
+      const revealedRows = countRevealedRows(current, remainingBudget);
+      if (revealedRows > remainingBudget) {
+        continue;
+      }
+      next.add(current.nodeId);
+      renderedRows += revealedRows;
+    }
+
+    const range = visibleRanges.get(current.nodeId) ?? DEFAULT_VISIBLE_RANGE;
+    const { visibleChildren } = getVisibleChildSlice(current.value, range);
+    for (const child of getExpandableChildren(current, visibleChildren)) {
+      queue.push(child);
+    }
+  }
+
+  return next;
 };
 
 export const BindingVariablesTree = ({
@@ -932,7 +1010,7 @@ export const BindingVariablesTree = ({
       onSelectRow={(row) => {
         const [variableId, ...segments] = JSON.parse(row.id) as [
           string,
-          ...(string | number)[],
+          ...(string | number)[]
         ];
         onSelectNode({ variableId, segments });
       }}

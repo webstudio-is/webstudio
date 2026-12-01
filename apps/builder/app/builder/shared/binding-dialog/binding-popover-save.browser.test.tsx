@@ -12,7 +12,7 @@ import {
 } from "@webstudio-is/sdk";
 import { $builderMode } from "~/shared/nano-states";
 import { BindingPopover } from "./binding-popover";
-import { evaluateExpressionWithinScope } from "./evaluate-expression";
+import { evaluateExpressionWithinScope } from "../evaluate-expression";
 import * as stories from "./binding-popover.stories";
 
 const { Bound: BoundStory } = composeStories(stories);
