@@ -540,6 +540,8 @@ const BindingTreeView = ({
           left: "auto",
           translate: "none",
           pointerEvents: "none",
+          padding: theme.spacing[2],
+          boxSizing: "border-box",
           backgroundColor: cssVar("--background-floating"),
           backgroundImage: `linear-gradient(${cssVar(
             "--overlay-interaction-hover"
