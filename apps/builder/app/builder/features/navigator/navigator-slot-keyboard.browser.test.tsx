@@ -1,4 +1,3 @@
-import { page, userEvent } from "@vitest/browser/context";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -100,18 +99,39 @@ const selectedRows = () =>
     (button) => button.textContent?.trim()
   );
 
-test("Shift+ArrowDown selects exactly one additional row in the shared Slot", async () => {
-  await act(async () =>
-    page.getByRole("button", { name: "Drop Div", exact: true }).click()
-  );
+const getRowButton = (rootElement: HTMLElement, label: string) => {
+  const button = Array.from(
+    rootElement.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+  ).find((candidate) => candidate.textContent?.trim() === label);
+  if (button === undefined) {
+    throw new Error(`Expected tree row button "${label}"`);
+  }
+  return button;
+};
+
+const dispatchKeyDown = (target: HTMLElement, init: KeyboardEventInit) =>
+  act(() => {
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      })
+    );
+  });
+
+test("Shift+ArrowDown selects exactly one additional row in the shared Slot", () => {
+  const dropDivButton = getRowButton(container, "Drop Div");
+  act(() => {
+    dropDivButton.click();
+    dropDivButton.focus();
+  });
   expect(selectedRows()).toEqual(["Drop Div"]);
 
-  await act(async () => userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}"));
+  dispatchKeyDown(dropDivButton, { key: "ArrowDown", shiftKey: true });
 
   expect(selectedRows()).toEqual(["Drop Div", "Slot Heading"]);
-  await expect
-    .element(page.getByRole("button", { name: "Slot Heading", exact: true }))
-    .toHaveFocus();
+  expect(document.activeElement).toBe(getRowButton(container, "Slot Heading"));
 });
 
 test.each([
@@ -129,11 +149,13 @@ test.each([
   },
 ])(
   "Ctrl+$key moves $label out of both Slot occurrences from Navigator focus",
-  async ({ label, key, remaining, order }) => {
-    await act(async () => {
-      await page.getByRole("button", { name: label, exact: true }).click();
-      await userEvent.keyboard(`{Control>}{${key}}{/Control}`);
+  ({ label, key, remaining, order }) => {
+    const rowButton = getRowButton(container, label);
+    act(() => {
+      rowButton.click();
+      rowButton.focus();
     });
+    dispatchKeyDown(rowButton, { key, ctrlKey: true });
 
     const instances = $instances.get();
     expectSlotsShareFragment(instances, ["slot-a", "slot-b"]);
@@ -146,7 +168,7 @@ test.each([
   }
 );
 
-test("Cmd/Ctrl+Arrow move shortcuts do not move Builder items when unrelated element or another tree has focus", async () => {
+test("Cmd/Ctrl+Arrow move shortcuts do not move Builder items when unrelated element or another tree has focus", () => {
   const otherContainer = document.createElement("div");
   document.body.appendChild(otherContainer);
   const otherRoot = createRoot(otherContainer);
@@ -176,10 +198,8 @@ test("Cmd/Ctrl+Arrow move shortcuts do not move Builder items when unrelated ele
     const outsideButton =
       otherContainer.querySelector<HTMLButtonElement>("button")!;
     outsideButton.focus();
-    await act(async () => {
-      await userEvent.keyboard("{Control>}{ArrowUp}{/Control}");
-      await userEvent.keyboard("{Meta>}{ArrowDown}{/Meta}");
-    });
+    dispatchKeyDown(outsideButton, { key: "ArrowUp", ctrlKey: true });
+    dispatchKeyDown(outsideButton, { key: "ArrowDown", metaKey: true });
     expect($instances.get().get("fragment")?.children).toEqual(
       beforeFragmentChildren
     );
@@ -189,11 +209,9 @@ test("Cmd/Ctrl+Arrow move shortcuts do not move Builder items when unrelated ele
     const otherTreeRow =
       otherContainer.querySelector<HTMLButtonElement>("[data-tree-button]")!;
     otherTreeRow.focus();
-    await act(async () => {
-      await userEvent.keyboard("{Control>}{ArrowUp}{/Control}");
-      await userEvent.keyboard("{Meta>}{ArrowRight}{/Meta}");
-      await userEvent.keyboard("{Control>}{ArrowLeft}{/Control}");
-    });
+    dispatchKeyDown(otherTreeRow, { key: "ArrowUp", ctrlKey: true });
+    dispatchKeyDown(otherTreeRow, { key: "ArrowRight", metaKey: true });
+    dispatchKeyDown(otherTreeRow, { key: "ArrowLeft", ctrlKey: true });
     expect($instances.get().get("fragment")?.children).toEqual(
       beforeFragmentChildren
     );

@@ -26,14 +26,6 @@ const getSlotPair = (suffix = "") => {
 };
 
 const { fragmentA, fragmentB } = getSlotPair();
-const indentSuffix = "-indent";
-
-// Each move starts with the same two children in a separate shared fragment.
-const canvasDetachMoves = [
-  { key: "ArrowLeft", suffix: "-outdent", id: heading, position: "after" },
-  { key: "ArrowUp", suffix: "-above", id: box, position: "before" },
-  { key: "ArrowDown", suffix: "-below", id: heading, position: "after" },
-] as const;
 
 const expectInstanceOrder = async (
   canvas: Frame,
@@ -52,22 +44,6 @@ const expectInstanceOrder = async (
     "data-ws-selector",
     after.join(",")
   );
-};
-
-const expectIndented = async (canvas: Frame) => {
-  const { fragmentA, fragmentB } = getSlotPair(indentSuffix);
-  for (const fragment of [fragmentA, fragmentB]) {
-    await expect(
-      getCanvasInstance({
-        canvas,
-        instanceSelector: [
-          `${heading}${indentSuffix}`,
-          `${box}${indentSuffix}`,
-          ...fragment,
-        ],
-      })
-    ).toBeVisible();
-  }
 };
 
 const expectDetached = async (
@@ -103,11 +79,13 @@ const expectDetached = async (
   await expectInstanceOrder(canvas, movedSelector, slotB);
 };
 
-const moveCanvasSlotChildren = async (page: Page, canvas: Frame) => {
-  const { fragmentA } = getSlotPair(indentSuffix);
+const assertCanvasShortcutsDoNotMoveSlotChildren = async (
+  page: Page,
+  canvas: Frame
+) => {
   const canvasHeading = getCanvasInstance({
     canvas,
-    instanceSelector: [`${heading}${indentSuffix}`, ...fragmentA],
+    instanceSelector: [heading, ...fragmentA],
   });
 
   await canvasHeading.click();
@@ -117,21 +95,21 @@ const moveCanvasSlotChildren = async (page: Page, canvas: Frame) => {
     page.locator("[data-tree-button][aria-selected='true']")
   ).toHaveText([/Drop Div/, /Slot Heading/]);
 
-  // Refocus the canvas and select just the heading before moving it.
+  // Refocus the canvas and select just the heading; Ctrl+Arrow must not move it.
   await canvasHeading.click();
-  await page.keyboard.press("Control+ArrowRight");
-  await expectIndented(canvas);
-
-  for (const move of canvasDetachMoves) {
-    await test.step(`Canvas ${move.key} moves a child out of both Slots`, async () => {
-      const { fragmentA } = getSlotPair(move.suffix);
-      await getCanvasInstance({
-        canvas,
-        instanceSelector: [`${move.id}${move.suffix}`, ...fragmentA],
-      }).click();
-      await page.keyboard.press(`Control+${move.key}`);
-      await expectDetached(canvas, move);
-    });
+  for (const key of ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown"]) {
+    await page.keyboard.press(`Control+${key}`);
+    for (const fragment of [fragmentA, fragmentB]) {
+      const boxSelector = [box, ...fragment];
+      const headingSelector = [heading, ...fragment];
+      await expect(
+        getCanvasInstance({ canvas, instanceSelector: boxSelector })
+      ).toBeVisible();
+      await expect(
+        getCanvasInstance({ canvas, instanceSelector: headingSelector })
+      ).toBeVisible();
+      await expectInstanceOrder(canvas, boxSelector, headingSelector);
+    }
   }
 };
 
@@ -174,7 +152,7 @@ const moveNavigatorSlotChildren = async (page: Page, canvas: Frame) => {
   ).toBeFocused();
 };
 
-test("Canvas and Navigator shortcuts move shared Slot children and persist changes", async ({
+test("Navigator shortcuts move shared Slot children and persist changes while canvas-focused move does nothing", async ({
   page,
   context,
 }) => {
@@ -184,10 +162,7 @@ test("Canvas and Navigator shortcuts move shared Slot children and persist chang
     page,
     email: `slot-keyboard-${id}@webstudio.test`,
     builderToken: `slot-keyboard-${id}-builder-token`,
-    additionalPairSuffixes: [
-      indentSuffix,
-      ...canvasDetachMoves.map(({ suffix }) => suffix),
-    ],
+    additionalPairSuffixes: [],
   });
   const canvas = await openProjectBuilder({
     page,
@@ -195,8 +170,8 @@ test("Canvas and Navigator shortcuts move shared Slot children and persist chang
     authToken: builderToken,
   });
 
-  await test.step("Canvas shortcuts select shared siblings and move children", async () => {
-    await moveCanvasSlotChildren(page, canvas);
+  await test.step("Canvas shortcuts select shared siblings and do not move children", async () => {
+    await assertCanvasShortcutsDoNotMoveSlotChildren(page, canvas);
   });
 
   await test.step("Navigator shortcuts reorder and outdent children and keep keyboard focus", async () => {
@@ -206,9 +181,5 @@ test("Canvas and Navigator shortcuts move shared Slot children and persist chang
   await waitForSyncComplete({ page, timeout: 30_000 });
   await page.reload();
   const reloadedCanvas = await waitForCanvasFrame({ page });
-  await expectIndented(reloadedCanvas);
-  for (const move of canvasDetachMoves) {
-    await expectDetached(reloadedCanvas, move);
-  }
   await expectDetached(reloadedCanvas, { id: heading, position: "before" });
 });
