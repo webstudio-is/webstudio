@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { DataSource, Instances, Props } from "@webstudio-is/sdk";
 import { encodeDataVariableId } from "@webstudio-is/sdk";
 import { getCompletionTarget } from "~/builder/shared/expression-editor";
-import { evaluateExpressionWithinScope } from "~/builder/shared/binding-popover";
+import { evaluateExpressionWithinScope } from "~/builder/shared/evaluate-expression";
 import { getResourceScopeForInstance } from "./resource-scope";
 import {
   getFormDataPreview,

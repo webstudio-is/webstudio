@@ -11,10 +11,8 @@ import {
   SYSTEM_VARIABLE_ID,
 } from "@webstudio-is/sdk";
 import { $builderMode } from "~/shared/nano-states";
-import {
-  BindingPopover,
-  evaluateExpressionWithinScope,
-} from "./binding-popover";
+import { BindingPopover } from "./binding-popover";
+import { evaluateExpressionWithinScope } from "./evaluate-expression";
 import * as stories from "./binding-popover.stories";
 
 const { Bound: BoundStory } = composeStories(stories);
@@ -2030,6 +2028,10 @@ const withOpenBindingPopover = async (
     dialog: HTMLElement;
     searchInput: HTMLInputElement;
     getVariableRowNames: () => Array<string | null>;
+    rerender: (
+      nextScope: Record<string, unknown>,
+      nextAliases?: Map<string, string>
+    ) => Promise<void>;
   }) => Promise<void>
 ) => {
   vi.stubGlobal(
@@ -2045,20 +2047,23 @@ const withOpenBindingPopover = async (
   const root = createRoot(container);
   const previousMode = $builderMode.get();
   $builderMode.set("design");
-  const aliases = new Map(Object.keys(scope).map((key) => [key, key]));
+  const renderPopover = (
+    currentScope: Record<string, unknown>,
+    currentAliases = new Map(Object.keys(currentScope).map((key) => [key, key]))
+  ) => (
+    <TooltipProvider>
+      <BindingPopover
+        scope={currentScope}
+        aliases={currentAliases}
+        variant="bound"
+        value="first.title"
+        onChange={vi.fn()}
+      />
+    </TooltipProvider>
+  );
   try {
     await act(async () => {
-      root.render(
-        <TooltipProvider>
-          <BindingPopover
-            scope={scope}
-            aliases={aliases}
-            variant="bound"
-            value="first.title"
-            onChange={vi.fn()}
-          />
-        </TooltipProvider>
-      );
+      root.render(renderPopover(scope));
     });
     await act(async () => {
       container
@@ -2078,7 +2083,15 @@ const withOpenBindingPopover = async (
           "[data-tree-button]"
         )
       ).map((element) => element.textContent);
-    await run({ dialog, searchInput, getVariableRowNames });
+    const rerender = async (
+      nextScope: Record<string, unknown>,
+      nextAliases?: Map<string, string>
+    ) => {
+      await act(async () => {
+        root.render(renderPopover(nextScope, nextAliases));
+      });
+    };
+    await run({ dialog, searchInput, getVariableRowNames, rerender });
   } finally {
     await act(async () => root.unmount());
     $builderMode.set(previousMode);
@@ -2921,6 +2934,130 @@ test("renders selected values in read-only JSON mode with JSON syntax highlighti
           return new Set(Array.from(spans, (span) => span.className)).size;
         })
         .toBeGreaterThan(1);
+    }
+  );
+});
+
+test("preserves manual preview selection and collapsed branches when parent renders fresh scope and aliases", async () => {
+  await withOpenBindingPopover(
+    {
+      first: { title: "hello" },
+      second: { detail: "world" },
+    },
+    async ({ dialog, getVariableRowNames, rerender }) => {
+      const variablesPane = getVariablesPane(dialog);
+      const explorerPane = getExplorerPane(dialog);
+      const findRow = (name: string) =>
+        Array.from(
+          variablesPane.querySelectorAll<HTMLButtonElement>(
+            "[data-tree-button]"
+          )
+        ).find((button) => button.textContent === name)!;
+
+      expect(getVariableRowNames()).toEqual(["first", "title", "second"]);
+
+      // Manually collapse `first` branch.
+      await act(async () => {
+        findRow("first").focus();
+        await userEvent.keyboard(" ");
+      });
+      expect(getVariableRowNames()).toEqual(["first", "second"]);
+
+      // Manually select `second` for preview.
+      await act(async () => {
+        await userEvent.click(findRow("second"));
+      });
+      await expect
+        .poll(() => explorerPane.querySelector(".cm-content")?.textContent)
+        .toContain('"detail": "world"');
+
+      // Re-render parent with fresh scope and aliases objects for the same data.
+      await rerender({
+        first: { title: "hello" },
+        second: { detail: "world" },
+      });
+
+      expect(getVariableRowNames()).toEqual(["first", "second"]);
+      expect(
+        findRow("second")
+          .closest("[data-selection-state]")
+          ?.getAttribute("data-selection-state")
+      ).toBe("selected");
+      expect(explorerPane.querySelector(".cm-content")?.textContent).toContain(
+        '"detail": "world"'
+      );
+    }
+  );
+});
+
+test("handles clipboard write rejection and unavailable clipboard in row copy action", async () => {
+  await withOpenBindingPopover(
+    {
+      first: { title: "hello" },
+    },
+    async ({ dialog }) => {
+      const variablesPane = getVariablesPane(dialog);
+      const titleRow = Array.from(
+        variablesPane.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+      ).find((button) => button.textContent === "title")!;
+      const copyButton = titleRow
+        .closest("[data-selection-state]")!
+        .querySelector<HTMLButtonElement>('button[aria-label="Copy path"]')!;
+
+      const writeTextSpy = vi
+        .spyOn(navigator.clipboard, "writeText")
+        .mockRejectedValue(new Error("Clipboard permission denied"));
+
+      const unhandledRejections: unknown[] = [];
+      const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+        unhandledRejections.push(event.reason);
+      };
+      window.addEventListener("unhandledrejection", onUnhandledRejection);
+
+      try {
+        await act(async () => {
+          await userEvent.click(copyButton);
+          titleRow.focus();
+          await userEvent.keyboard(
+            navigator.platform.includes("Mac")
+              ? "{Meta>}c{/Meta}"
+              : "{Control>}c{/Control}"
+          );
+          await Promise.resolve();
+        });
+        expect(writeTextSpy).toHaveBeenCalledTimes(2);
+        expect(unhandledRejections).toEqual([]);
+
+        writeTextSpy.mockRestore();
+        const originalDescriptor = Object.getOwnPropertyDescriptor(
+          Navigator.prototype,
+          "clipboard"
+        );
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: undefined,
+        });
+        try {
+          await act(async () => {
+            await userEvent.click(copyButton);
+            titleRow.focus();
+            await userEvent.keyboard(
+              navigator.platform.includes("Mac")
+                ? "{Meta>}c{/Meta}"
+                : "{Control>}c{/Control}"
+            );
+          });
+        } finally {
+          if (originalDescriptor !== undefined) {
+            Object.defineProperty(navigator, "clipboard", originalDescriptor);
+          } else {
+            delete (navigator as { clipboard?: unknown }).clipboard;
+          }
+        }
+      } finally {
+        window.removeEventListener("unhandledrejection", onUnhandledRejection);
+        writeTextSpy.mockRestore();
+      }
     }
   );
 });

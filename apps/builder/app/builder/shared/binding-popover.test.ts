@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { encodeDataSourceVariable } from "@webstudio-is/sdk";
-import { evaluateExpressionWithinScope } from "./binding-popover";
+import { evaluateExpressionWithinScope } from "./evaluate-expression";
 
 test("evaluateExpressionWithinScope works", async () => {
   const variableName = "jsonVariable";

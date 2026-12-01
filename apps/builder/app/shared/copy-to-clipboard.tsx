@@ -1,6 +1,21 @@
 import { Tooltip } from "@webstudio-is/design-system";
 import { useState } from "react";
 
+export const copyTextToClipboard = async (text: string): Promise<boolean> => {
+  if (
+    typeof navigator === "undefined" ||
+    typeof navigator.clipboard?.writeText !== "function"
+  ) {
+    return false;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export const CopyToClipboard = ({
   text,
   copyText = "Copy to clipboard",
@@ -21,8 +36,11 @@ export const CopyToClipboard = ({
       style={{ display: "contents" }}
       onClick={(event) => {
         event.preventDefault();
-        navigator.clipboard.writeText(text);
-        setIsCopied(true);
+        void copyTextToClipboard(text).then((copied) => {
+          if (copied) {
+            setIsCopied(true);
+          }
+        });
       }}
     >
       <Tooltip

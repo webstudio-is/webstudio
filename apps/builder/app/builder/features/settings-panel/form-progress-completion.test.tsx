@@ -15,10 +15,8 @@ import {
   ExpressionCompletionScopeContext,
   ExpressionEditor,
 } from "~/builder/shared/expression-editor";
-import {
-  BindingPopover,
-  evaluateExpressionWithinScope,
-} from "~/builder/shared/binding-popover";
+import { BindingPopover } from "~/builder/shared/binding-popover";
+import { evaluateExpressionWithinScope } from "~/builder/shared/evaluate-expression";
 import { getResourceScopeForInstance } from "./resource-scope";
 import { getFormProgressCompletionScope } from "./form-context-preview";
 

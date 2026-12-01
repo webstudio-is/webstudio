@@ -30,7 +30,7 @@ import { CodeEditor } from "~/shared/code-editor";
 import { type ControlProps, VerticalLayout } from "../shared";
 import { FieldLabel, useIsBindingResetForbidden } from "../property-label";
 import { useBindableControl } from "./use-bindable-control";
-import { evaluateExpressionWithinScope } from "~/builder/shared/binding-popover";
+import { evaluateExpressionWithinScope } from "~/builder/shared/evaluate-expression";
 import { getTextContentUpdateOperation } from "./text-content-utils";
 import { useCodeTextLanguageSupport } from "./code";
 import { parseError } from "~/shared/error/error-parse";

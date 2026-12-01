@@ -6,7 +6,7 @@ import {
   type QueryValueEditorProps,
 } from "@webstudio-is/query-builder-react";
 import type { QueryDefinition } from "@webstudio-is/query-builder";
-import { evaluateExpressionWithinScope } from "./binding-popover";
+import { evaluateExpressionWithinScope } from "./evaluate-expression";
 import { BindableExpressionControl } from "./bindable-expression";
 import { ExpressionEditor, formatValue } from "./expression-editor";
 import { useAsyncValue } from "~/shared/use-async-value";

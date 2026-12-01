@@ -34,7 +34,6 @@ import { getExpressionIdentifiers } from "@webstudio-is/expression";
 import { getExpressionErrorMessages } from "@webstudio-is/project-build/runtime";
 import { $isDesignMode } from "~/shared/nano-states";
 import { $hasPendingResources } from "~/shared/resources";
-import { computeExpressionWithinScope } from "@webstudio-is/project-build/runtime";
 import { ExpressionEditor, type EditorApi } from "./expression-editor";
 import {
   BindingVariablesTree,
@@ -44,14 +43,10 @@ import {
   getValueAtSegments,
   resolveSelectedBindingPath,
 } from "./binding-data-tree";
+import { evaluateExpressionWithinScope } from "./evaluate-expression";
 import { ValuePreviewFrame } from "./variable-value-preview";
 import { normalizeEditorValue } from "~/shared/code-editor-base";
 import { useAsyncValue } from "~/shared/use-async-value";
-
-export const evaluateExpressionWithinScope = async (
-  expression: string,
-  scope: Record<string, unknown>
-) => computeExpressionWithinScope(expression, scope);
 
 const MAX_ARRAY_INDEX = 2 ** 32 - 1;
 const SEARCH_INDEX_STEPS_PER_CHUNK = 500;
@@ -377,12 +372,25 @@ const BindingPanel = ({
     [expression, scopeEntries, aliases]
   );
 
+  const expressionTargetKey =
+    expressionTarget !== undefined
+      ? JSON.stringify([
+          expressionTarget.variableId,
+          ...expressionTarget.segments,
+        ])
+      : undefined;
+  const previousExpressionTargetKeyRef = useRef(expressionTargetKey);
+
   useEffect(() => {
+    if (previousExpressionTargetKeyRef.current === expressionTargetKey) {
+      return;
+    }
+    previousExpressionTargetKeyRef.current = expressionTargetKey;
     if (expressionTarget === undefined) {
       return;
     }
     setPreviewTarget(expressionTarget);
-  }, [expressionTarget]);
+  }, [expressionTarget, expressionTargetKey]);
 
   const normalizedSearch = search.trim();
   const { searchableScopeEntries, isIndexing } = useScopeSearchIndex(

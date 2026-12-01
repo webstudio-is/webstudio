@@ -51,7 +51,7 @@ import {
   $props,
   $resources,
 } from "~/shared/sync/data-stores";
-import { evaluateExpressionWithinScope } from "~/builder/shared/binding-popover";
+import { evaluateExpressionWithinScope } from "~/builder/shared/evaluate-expression";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { useAsyncValue } from "~/shared/use-async-value";

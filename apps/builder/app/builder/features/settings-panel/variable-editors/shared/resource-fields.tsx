@@ -25,7 +25,7 @@ import {
   theme,
 } from "@webstudio-is/design-system";
 import { MinusIcon, PlusIcon } from "@webstudio-is/icons";
-import { evaluateExpressionWithinScope } from "~/builder/shared/binding-popover";
+import { evaluateExpressionWithinScope } from "~/builder/shared/evaluate-expression";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
 import { ExpressionEditor } from "~/builder/shared/expression-editor";
 import { useAsyncValue } from "~/shared/use-async-value";

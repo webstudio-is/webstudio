@@ -27,7 +27,7 @@ import {
 } from "@webstudio-is/design-system";
 import { $selectedInstance } from "~/shared/nano-states";
 import { $resources } from "~/shared/sync/data-stores";
-import { evaluateExpressionWithinScope } from "~/builder/shared/binding-popover";
+import { evaluateExpressionWithinScope } from "~/builder/shared/evaluate-expression";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
 import { ExpressionEditor } from "~/builder/shared/expression-editor";
 import {

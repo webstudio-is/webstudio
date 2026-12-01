@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownIcon, CopyIcon } from "@webstudio-is/icons";
 import {
   Box,
@@ -19,15 +19,17 @@ import {
 } from "@webstudio-is/design-system";
 import { parseStaticMemberPath } from "@webstudio-is/expression";
 import { encodeDataVariableName } from "@webstudio-is/project-build/runtime";
-import { CopyToClipboard } from "~/shared/copy-to-clipboard";
-import { formatValuePreview } from "./expression-editor";
+import {
+  CopyToClipboard,
+  copyTextToClipboard,
+} from "~/shared/copy-to-clipboard";
 
 const IDENTIFIER_PATTERN = /^[\p{ID_Start}$_][\p{ID_Continue}$_]*$/u;
-const MAX_STRING_PREVIEW_LENGTH = 60;
 export const MAX_TREE_DEPTH = 50;
 export const MAX_EXPAND_ALL_NODES = 1000;
 const CHILDREN_PAGE_SIZE = 100;
 const ROOT_NODE_ID = "[]";
+const UNREADABLE_VALUE = Symbol("unreadable-value");
 
 export type BindingTreeRange = {
   start: number;
@@ -39,9 +41,7 @@ export type BindingTreeRow =
       type: "node";
       id: string;
       level: number;
-      label?: string;
-      valueSummary: string;
-      fullStringValue?: string;
+      label: string;
       expressionPath: string;
       isExpanded: boolean | undefined;
     }
@@ -51,6 +51,17 @@ export type BindingTreeRow =
       parentId: string;
       level: number;
     };
+
+const readPropertyValue = (
+  target: object,
+  segment: string | number
+): unknown => {
+  try {
+    return (target as Record<string | number, unknown>)[segment];
+  } catch {
+    return UNREADABLE_VALUE;
+  }
+};
 
 /**
  * Formats a root variable name and property/index segments into a JS expression path.
@@ -70,26 +81,6 @@ export const formatExpressionPath = (
     }
   }
   return path;
-};
-
-/**
- * Formats a concise value or type summary for a tree node.
- */
-export const formatTreeValueSummary = (value: unknown): string => {
-  if (Array.isArray(value)) {
-    return `Array (${value.length})`;
-  }
-  if (typeof value === "object" && value !== null) {
-    return "Object";
-  }
-  if (typeof value === "string") {
-    const truncated =
-      value.length > MAX_STRING_PREVIEW_LENGTH
-        ? `${value.slice(0, MAX_STRING_PREVIEW_LENGTH)}…`
-        : value;
-    return JSON.stringify(truncated);
-  }
-  return formatValuePreview(value);
 };
 
 const isExpandableObject = (
@@ -136,10 +127,12 @@ const getVisibleChildSlice = (
       value: unknown;
     }> = [];
     for (let index = start; index < clampedEnd; index += 1) {
+      const itemValue =
+        index in value ? readPropertyValue(value, index) : undefined;
       visibleChildren.push({
         segment: index,
         label: `[${index}]`,
-        value: index in value ? value[index] : undefined,
+        value: itemValue === UNREADABLE_VALUE ? undefined : itemValue,
       });
     }
     return {
@@ -167,7 +160,12 @@ const getVisibleChildSlice = (
       hasMore = true;
       break;
     }
-    visibleChildren.push({ segment: key, label: key, value: value[key] });
+    const propValue = readPropertyValue(value, key);
+    visibleChildren.push({
+      segment: key,
+      label: key,
+      value: propValue === UNREADABLE_VALUE ? undefined : propValue,
+    });
     index += 1;
   }
   return {
@@ -261,7 +259,11 @@ export const getValueAtSegments = (
     if (current === null || typeof current !== "object") {
       return undefined;
     }
-    current = (current as Record<string | number, unknown>)[segment];
+    const next = readPropertyValue(current, segment);
+    if (next === UNREADABLE_VALUE) {
+      return undefined;
+    }
+    current = next;
   }
   return current;
 };
@@ -333,11 +335,19 @@ export const resolveSelectedBindingPath = ({
       ) {
         return undefined;
       }
+      const next = readPropertyValue(current, index);
+      if (next === UNREADABLE_VALUE) {
+        return undefined;
+      }
       childIndex = index;
       segments.push(index);
-      current = current[index];
+      current = next;
     } else {
       if (Object.prototype.hasOwnProperty.call(current, rawSegment) === false) {
+        return undefined;
+      }
+      const next = readPropertyValue(current, rawSegment);
+      if (next === UNREADABLE_VALUE) {
         return undefined;
       }
       childIndex = getObjectChildIndex(
@@ -345,7 +355,7 @@ export const resolveSelectedBindingPath = ({
         rawSegment
       );
       segments.push(rawSegment);
-      current = (current as Record<string, unknown>)[rawSegment];
+      current = next;
     }
     if (childIndex >= CHILDREN_PAGE_SIZE) {
       visibleRanges.set(parentId, getRequiredVisibleRange(childIndex));
@@ -360,21 +370,17 @@ export const resolveSelectedBindingPath = ({
   };
 };
 
-type FlattenNodeRoot = {
-  idPrefix?: string;
-  variableName: string;
-  baseSegments?: ReadonlyArray<string | number>;
-  label: string;
-  value: unknown;
-  includeRoot: boolean;
-};
-
-const flattenTreeRoots = ({
-  roots,
+/**
+ * Flattens only expanded branches of variable values so large or deep data stays responsive.
+ */
+export const flattenVariablesTree = ({
+  entries,
+  aliases,
   expandedIds,
   visibleRanges,
 }: {
-  roots: ReadonlyArray<FlattenNodeRoot>;
+  entries: ReadonlyArray<[string, unknown]>;
+  aliases: ReadonlyMap<string, string>;
   expandedIds: ReadonlySet<string>;
   visibleRanges?: ReadonlyMap<string, BindingTreeRange>;
 }): BindingTreeRow[] => {
@@ -383,14 +389,12 @@ const flattenTreeRoots = ({
   type StackEntry =
     | {
         kind: "node";
-        idPrefix: string | undefined;
+        idPrefix: string;
         variableName: string;
-        baseSegments: ReadonlyArray<string | number>;
         segments: Array<string | number>;
         label: string;
         value: unknown;
         level: number;
-        includeRoot: boolean;
         ancestors: Set<object>;
       }
     | {
@@ -400,18 +404,17 @@ const flattenTreeRoots = ({
       };
 
   const stack: StackEntry[] = [];
-  for (let index = roots.length - 1; index >= 0; index -= 1) {
-    const root = roots[index];
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const [identifier, value] = entries[index];
+    const name = aliases.get(identifier) ?? identifier;
     stack.push({
       kind: "node",
-      idPrefix: root.idPrefix,
-      variableName: root.variableName,
-      baseSegments: root.baseSegments ?? [],
+      idPrefix: identifier,
+      variableName: name,
       segments: [],
-      label: root.label,
-      value: root.value,
+      label: name,
+      value,
       level: 0,
-      includeRoot: root.includeRoot,
       ancestors: new Set(),
     });
   }
@@ -428,10 +431,7 @@ const flattenTreeRoots = ({
       continue;
     }
 
-    const id =
-      current.idPrefix !== undefined
-        ? getNodeId([current.idPrefix, ...current.segments])
-        : getNodeId(current.segments);
+    const id = getNodeId([current.idPrefix, ...current.segments]);
     const expandable =
       isExpandableObject(current.value) &&
       current.level < MAX_TREE_DEPTH &&
@@ -442,36 +442,17 @@ const flattenTreeRoots = ({
         : false;
     const isExpanded = hasChildren ? expandedIds.has(id) : undefined;
 
-    if (current.includeRoot || current.level > 0 || hasChildren === false) {
-      const fullStringValue =
-        typeof current.value === "string" &&
-        current.value.length > MAX_STRING_PREVIEW_LENGTH
-          ? current.value
-          : undefined;
-      const isPrimitiveRoot =
-        current.includeRoot === false &&
-        current.level === 0 &&
-        (current.value === null ||
-          (typeof current.value !== "object" &&
-            typeof current.value !== "function"));
-      rows.push({
-        type: "node",
-        id,
-        level: current.includeRoot
-          ? current.level
-          : current.level === 0
-            ? 0
-            : current.level - 1,
-        ...(isPrimitiveRoot ? {} : { label: current.label }),
-        valueSummary: formatTreeValueSummary(current.value),
-        ...(fullStringValue !== undefined ? { fullStringValue } : {}),
-        expressionPath: formatExpressionPath(current.variableName, [
-          ...current.baseSegments,
-          ...current.segments,
-        ]),
-        isExpanded,
-      });
-    }
+    rows.push({
+      type: "node",
+      id,
+      level: current.level,
+      label: current.label,
+      expressionPath: formatExpressionPath(
+        current.variableName,
+        current.segments
+      ),
+      isExpanded,
+    });
 
     if (isExpanded === true && isExpandableObject(current.value)) {
       const range = visibleRanges?.get(id) ?? DEFAULT_VISIBLE_RANGE;
@@ -487,7 +468,7 @@ const flattenTreeRoots = ({
         stack.push({
           kind: "show-more",
           parentId: id,
-          level: current.includeRoot ? current.level + 1 : current.level,
+          level: current.level + 1,
         });
       }
 
@@ -497,12 +478,10 @@ const flattenTreeRoots = ({
           kind: "node",
           idPrefix: current.idPrefix,
           variableName: current.variableName,
-          baseSegments: current.baseSegments,
           segments: [...current.segments, child.segment],
           label: child.label,
           value: child.value,
           level: current.level + 1,
-          includeRoot: current.includeRoot,
           ancestors: nextAncestors,
         });
       }
@@ -512,7 +491,7 @@ const flattenTreeRoots = ({
         stack.push({
           kind: "show-previous",
           parentId: id,
-          level: current.includeRoot ? current.level + 1 : current.level,
+          level: current.level + 1,
         });
       }
     }
@@ -520,79 +499,6 @@ const flattenTreeRoots = ({
 
   return rows;
 };
-
-/**
- * Flattens only expanded branches of a variable's value so large or deep data stays responsive.
- */
-export const flattenBindingTree = ({
-  variableName,
-  baseSegments,
-  value,
-  expandedIds,
-  visibleRanges,
-  isLoading = false,
-}: {
-  variableName: string;
-  baseSegments?: ReadonlyArray<string | number>;
-  value: unknown;
-  expandedIds: ReadonlySet<string>;
-  visibleRanges?: ReadonlyMap<string, BindingTreeRange>;
-  isLoading?: boolean;
-}): BindingTreeRow[] => {
-  if (value === undefined) {
-    return [
-      {
-        type: "node",
-        id: ROOT_NODE_ID,
-        level: 0,
-        label: variableName,
-        valueSummary: isLoading ? "Loading..." : "No value available",
-        expressionPath: formatExpressionPath(variableName, baseSegments ?? []),
-        isExpanded: undefined,
-      },
-    ];
-  }
-
-  return flattenTreeRoots({
-    roots: [
-      {
-        variableName,
-        baseSegments,
-        label: variableName,
-        value,
-        includeRoot: false,
-      },
-    ],
-    expandedIds,
-    visibleRanges,
-  });
-};
-
-export const flattenVariablesTree = ({
-  entries,
-  aliases,
-  expandedIds,
-  visibleRanges,
-}: {
-  entries: ReadonlyArray<[string, unknown]>;
-  aliases: ReadonlyMap<string, string>;
-  expandedIds: ReadonlySet<string>;
-  visibleRanges?: ReadonlyMap<string, BindingTreeRange>;
-}): BindingTreeRow[] =>
-  flattenTreeRoots({
-    roots: entries.map(([identifier, value]) => {
-      const name = aliases.get(identifier) ?? identifier;
-      return {
-        idPrefix: identifier,
-        variableName: name,
-        label: name,
-        value,
-        includeRoot: true,
-      };
-    }),
-    expandedIds,
-    visibleRanges,
-  });
 
 const BindingTreeView = ({
   rows,
@@ -756,7 +662,7 @@ const BindingTreeView = ({
                     ) {
                       event.preventDefault();
                       event.stopPropagation();
-                      void navigator.clipboard.writeText(row.expressionPath);
+                      void copyTextToClipboard(row.expressionPath);
                     }
                   }
                 },
@@ -772,9 +678,7 @@ const BindingTreeView = ({
                 },
               }}
             >
-              {row.label !== undefined && (
-                <TreeNodeLabel>{row.label}</TreeNodeLabel>
-              )}
+              <TreeNodeLabel>{row.label}</TreeNodeLabel>
             </TreeNode>
           );
         })}
@@ -866,7 +770,11 @@ export const updateExpandedIdsForNode = ({
       return new Set(previous);
     }
     initialAncestors.add(currentValue);
-    currentValue = (currentValue as Record<string | number, unknown>)[segment];
+    const nextValue = readPropertyValue(currentValue, segment);
+    if (nextValue === UNREADABLE_VALUE) {
+      return new Set(previous);
+    }
+    currentValue = nextValue;
   }
 
   if (
@@ -965,7 +873,26 @@ export const BindingVariablesTree = ({
     Map<string, BindingTreeRange>
   >(() => new Map(selectedPathRanges));
 
+  const selectedNodeId =
+    selectedTarget !== undefined
+      ? getNodeId([selectedTarget.variableId, ...selectedTarget.segments])
+      : undefined;
+
+  const selectedRevealKey =
+    selectedPathAncestors !== undefined
+      ? JSON.stringify({
+          nodeId: selectedNodeId,
+          ancestors: selectedPathAncestors,
+          ranges: Array.from(selectedPathRanges ?? []),
+        })
+      : undefined;
+  const previousRevealKeyRef = useRef(selectedRevealKey);
+
   useEffect(() => {
+    if (previousRevealKeyRef.current === selectedRevealKey) {
+      return;
+    }
+    previousRevealKeyRef.current = selectedRevealKey;
     if (selectedPathAncestors === undefined) {
       return;
     }
@@ -984,7 +911,7 @@ export const BindingVariablesTree = ({
         selectedPathRanges ?? new Map()
       )
     );
-  }, [selectedPathAncestors, selectedPathRanges]);
+  }, [selectedRevealKey, selectedPathAncestors, selectedPathRanges]);
 
   const rows = useMemo(
     () =>
@@ -996,11 +923,6 @@ export const BindingVariablesTree = ({
       }),
     [entries, aliases, expandedIds, visibleRanges]
   );
-
-  const selectedNodeId =
-    selectedTarget !== undefined
-      ? getNodeId([selectedTarget.variableId, ...selectedTarget.segments])
-      : undefined;
 
   return (
     <BindingTreeView

@@ -49,9 +49,11 @@ import type { PanelApi } from "./variable-editors/shared/variable-panel-api";
 const { expressionEvaluations } = vi.hoisted(() => ({
   expressionEvaluations: vi.fn(),
 }));
-vi.mock("~/builder/shared/binding-popover", async (importOriginal) => {
+vi.mock("~/builder/shared/evaluate-expression", async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import("~/builder/shared/binding-popover")>();
+    await importOriginal<
+      typeof import("~/builder/shared/evaluate-expression")
+    >();
   return {
     ...actual,
     evaluateExpressionWithinScope: (
@@ -273,7 +275,8 @@ test("changing another Email field does not reevaluate custom recipients", async
     expressionEvaluations.mock.calls.filter(
       ([expression]) => expression === recipientExpression
     ).length;
-  await expect.poll(recipientEvaluations).toBe(1);
+  // Both EmailField and its nested BindingPopover evaluate the initial expression once.
+  await expect.poll(recipientEvaluations).toBe(2);
 
   const sender = container.querySelector<HTMLInputElement>(
     'input[placeholder="John <john@example.com>"]'
@@ -282,7 +285,7 @@ test("changing another Email field does not reevaluate custom recipients", async
     userEvent.fill(sender, "Support <support@example.com>")
   );
   await expect.poll(() => sender.value).toBe("Support <support@example.com>");
-  expect(recipientEvaluations()).toBe(1);
+  expect(recipientEvaluations()).toBe(2);
 });
 
 test("Email Resource uses Subject and Body inputs with a separate binding editor", async () => {
