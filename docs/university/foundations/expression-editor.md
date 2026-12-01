@@ -23,7 +23,7 @@ Hint: Expand Expression editor to work within a larger window.
 
 Binding is when you “connect” or “map” various values to fields within Webstudio. For example, when creating a Dynamic Page for a blog, only one page exists in Webstudio, but the values within that page dynamically change based on the URL viewed. The dynamic aspect is enabled by _binding_ the various CMS fields to Webstudio components.
 
-You will see [Variables](variables.md) within the Expression editor. Use the search field to filter across variables, nested properties, and values. Choose a variable to preview its data in the Value explorer, or hover or focus a variable row and click **Insert** to insert its root path. In the Value explorer, select a node—or hover or focus it and click **Insert**—to insert its path. You can also type an expression or use autocomplete.
+Click a variable to preview its data. To insert a variable or value path, hover over or focus its row and choose Insert. You can also type an expression or use autocomplete.
 
 Take, for example, the value of a custom Variable called CMS Data:
 
