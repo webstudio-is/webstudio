@@ -17,6 +17,7 @@ let cachedJsonLanguageSupport: LanguageSupport | undefined;
 const MAX_DEPTH = 10;
 const MAX_ITEMS = 100;
 const MAX_STRING_LENGTH = 500;
+const MAX_BIGINT_MAGNITUDE = 10n ** BigInt(MAX_STRING_LENGTH) - 1n;
 const MAX_NODES = 500;
 const MAX_OUTPUT_CHARS = 20_000;
 
@@ -29,6 +30,15 @@ const truncateText = (text: string): string =>
   text.length > MAX_STRING_LENGTH
     ? `${text.slice(0, MAX_STRING_LENGTH)}…`
     : text;
+
+const formatDateValue = (value: object): string | null | undefined => {
+  try {
+    const time = Date.prototype.getTime.call(value);
+    return Number.isNaN(time) ? null : Date.prototype.toISOString.call(value);
+  } catch {
+    return undefined;
+  }
+};
 
 const projectPreviewValue = (
   value: unknown,
@@ -43,13 +53,19 @@ const projectPreviewValue = (
     return text;
   }
   if (typeof value === "bigint") {
-    const text = `${value}n`;
+    const absValue = value < 0n ? -value : value;
+    const text = absValue > MAX_BIGINT_MAGNITUDE ? "[BigInt]" : `${value}n`;
     budget.chars += text.length + 2;
     return text;
   }
-  if (value === null || typeof value !== "object" || value instanceof Date) {
-    budget.chars += value instanceof Date ? 26 : 8;
+  if (value === null || typeof value !== "object") {
+    budget.chars += 8;
     return value;
+  }
+  const dateValue = formatDateValue(value);
+  if (dateValue !== undefined) {
+    budget.chars += dateValue === null ? 4 : dateValue.length + 2;
+    return dateValue;
   }
   if (ancestors.has(value)) {
     budget.chars += 12;
@@ -76,6 +92,7 @@ const projectPreviewValue = (
         }
         budget.chars += itemOverhead;
         if (index in value === false) {
+          budget.nodes += 1;
           budget.chars += 4;
           result.push(undefined);
           continue;
@@ -85,6 +102,7 @@ const projectPreviewValue = (
             projectPreviewValue(value[index], depth + 1, ancestors, budget)
           );
         } catch {
+          budget.nodes += 1;
           budget.chars += 9;
           result.push("[Error]");
         }
@@ -139,6 +157,7 @@ const projectPreviewValue = (
         );
         count += 1;
       } catch {
+        budget.nodes += 1;
         budget.chars += 9;
         result[projectedKey] = "[Error]";
         count += 1;

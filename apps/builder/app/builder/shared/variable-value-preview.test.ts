@@ -150,4 +150,78 @@ describe("formatJsonValue", () => {
     expect(parsedEscaped.length).toBeLessThan(50);
     expect(parsedEscaped.at(-1)).toBe("…");
   });
+
+  test("caps huge BigInts without stringifying them", () => {
+    expect(JSON.parse(formatJsonValue(123n))).toBe("123n");
+    expect(JSON.parse(formatJsonValue(10n ** 10_000n))).toBe("[BigInt]");
+    expect(JSON.parse(formatJsonValue(-(10n ** 10_000n)))).toBe("[BigInt]");
+  });
+
+  test("handles cross-realm Dates, overridden toJSON, and hostile Symbol.toStringTag safely", () => {
+    const iframe = document.createElement("iframe");
+    document.body.appendChild(iframe);
+    try {
+      const CrossRealmDate = (
+        iframe.contentWindow as Window & { Date: typeof Date }
+      ).Date;
+      const crossRealmValid = new CrossRealmDate("2026-01-01T00:00:00.000Z");
+      const crossRealmInvalid = new CrossRealmDate(Number.NaN);
+
+      expect(JSON.parse(formatJsonValue(crossRealmValid))).toBe(
+        "2026-01-01T00:00:00.000Z"
+      );
+      expect(JSON.parse(formatJsonValue(crossRealmInvalid))).toBeNull();
+    } finally {
+      iframe.remove();
+    }
+
+    const throwingToJsonDate = new Date("2026-01-01T00:00:00.000Z");
+    throwingToJsonDate.toJSON = () => {
+      throw new Error("toJSON failed");
+    };
+    expect(JSON.parse(formatJsonValue(throwingToJsonDate))).toBe(
+      "2026-01-01T00:00:00.000Z"
+    );
+
+    const oversizedToJsonDate = new Date("2026-01-01T00:00:00.000Z");
+    oversizedToJsonDate.toJSON = () => "x".repeat(50_000);
+    expect(JSON.parse(formatJsonValue(oversizedToJsonDate))).toBe(
+      "2026-01-01T00:00:00.000Z"
+    );
+
+    const hostileTagObject: Record<string, unknown> = { ok: 1 };
+    Object.defineProperty(hostileTagObject, Symbol.toStringTag, {
+      get() {
+        throw new Error("hostile toStringTag");
+      },
+    });
+    expect(JSON.parse(formatJsonValue(hostileTagObject))).toEqual({ ok: 1 });
+  });
+
+  test("counts array holes and throwing getters toward MAX_NODES", () => {
+    const nestedSparse = Array.from({ length: 20 }, () => new Array(100));
+    const formattedSparse = formatJsonValue(nestedSparse);
+    expect(formattedSparse.length).toBeLessThan(8_000);
+    const parsedSparse = JSON.parse(formattedSparse) as unknown[];
+    expect(parsedSparse.length).toBeLessThan(20);
+    expect(parsedSparse.at(-1)).toBe("…");
+
+    const manyThrowingGetters = Array.from({ length: 20 }, () => {
+      const item: Record<string, unknown> = {};
+      for (let index = 0; index < 50; index += 1) {
+        Object.defineProperty(item, `bad${index}`, {
+          enumerable: true,
+          get() {
+            throw new Error("boom");
+          },
+        });
+      }
+      return item;
+    });
+    const formattedGetters = formatJsonValue(manyThrowingGetters);
+    expect(formattedGetters.length).toBeLessThan(20_000);
+    const parsedGetters = JSON.parse(formattedGetters) as unknown[];
+    expect(parsedGetters.length).toBeLessThan(20);
+    expect(parsedGetters.at(-1)).toBe("…");
+  });
 });
