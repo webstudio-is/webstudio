@@ -15,6 +15,8 @@ export type CommandMeta<CommandName extends string> = {
   preventDefault?: boolean;
   /** listen hotkeys only locally without sharing with other apps */
   disableHotkeyOutsideApp?: boolean;
+  /** keep defaultHotkeys metadata for UI/docs while disabling global keydown dispatch */
+  disableGlobalHotkey?: boolean;
   /**
    * Inputs, text editors (including read-only ones), and Radix options
    * will not invoke the command when its hotkey is pressed.
@@ -159,6 +161,9 @@ export const createCommandsEmitter = <CommandName extends string>({
       let emitted = false;
       let preventDefault = true;
       for (const commandMeta of findCommandsMatchingHotkeys(event)) {
+        if (commandMeta.disableGlobalHotkey) {
+          continue;
+        }
         if (
           commandMeta.disableHotkeyOutsideApp &&
           commandHandlers.has(commandMeta.name) === false

@@ -122,4 +122,42 @@ describe("createCommandsEmitter", () => {
 
     expect(calls).toEqual(["canvas"]);
   });
+
+  test("disableGlobalHotkey preserves defaultHotkeys metadata while ignoring document keydown", () => {
+    const handler = vi.fn();
+    const { emitCommand, subscribeCommands } = createCommandsEmitter({
+      source: "builder",
+      commands: [
+        {
+          name: "moveCommand",
+          defaultHotkeys: ["meta+arrowup", "ctrl+arrowup"],
+          disableGlobalHotkey: true,
+          handler,
+        },
+      ],
+    });
+
+    const unsubscribe = subscribeCommands();
+    try {
+      expect($commandMetas.get().get("moveCommand")?.defaultHotkeys).toEqual([
+        "meta+arrowup",
+        "ctrl+arrowup",
+      ]);
+
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowUp",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+      expect(handler).not.toHaveBeenCalled();
+
+      emitCommand("moveCommand");
+      expect(handler).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+    }
+  });
 });

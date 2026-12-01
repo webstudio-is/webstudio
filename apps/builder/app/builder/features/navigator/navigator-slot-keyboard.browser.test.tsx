@@ -2,7 +2,11 @@ import { page, userEvent } from "@vitest/browser/context";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { TooltipProvider } from "@webstudio-is/design-system";
+import {
+  TooltipProvider,
+  TreeNode,
+  TreeRoot,
+} from "@webstudio-is/design-system";
 import type { Project } from "@webstudio-is/project";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import { coreMetas, elementComponent, type Instance } from "@webstudio-is/sdk";
@@ -141,3 +145,61 @@ test.each([
     ]);
   }
 );
+
+test("Cmd/Ctrl+Arrow move shortcuts do not move Builder items when unrelated element or another tree has focus", async () => {
+  const otherContainer = document.createElement("div");
+  document.body.appendChild(otherContainer);
+  const otherRoot = createRoot(otherContainer);
+  try {
+    act(() =>
+      otherRoot.render(
+        <TooltipProvider>
+          <button type="button">Outside control</button>
+          <TreeRoot>
+            <TreeNode
+              level={1}
+              isSelected={false}
+              buttonProps={{}}
+              action={null}
+            >
+              Other Tree Row
+            </TreeNode>
+          </TreeRoot>
+        </TooltipProvider>
+      )
+    );
+
+    const beforeFragmentChildren = $instances.get().get("fragment")?.children;
+    const beforeBodyChildren = $instances.get().get("body")?.children;
+
+    // 1. Focus an unrelated button outside Navigator.
+    const outsideButton =
+      otherContainer.querySelector<HTMLButtonElement>("button")!;
+    outsideButton.focus();
+    await act(async () => {
+      await userEvent.keyboard("{Control>}{ArrowUp}{/Control}");
+      await userEvent.keyboard("{Meta>}{ArrowDown}{/Meta}");
+    });
+    expect($instances.get().get("fragment")?.children).toEqual(
+      beforeFragmentChildren
+    );
+    expect($instances.get().get("body")?.children).toEqual(beforeBodyChildren);
+
+    // 2. Focus a row in another TreeRoot (without onMove).
+    const otherTreeRow =
+      otherContainer.querySelector<HTMLButtonElement>("[data-tree-button]")!;
+    otherTreeRow.focus();
+    await act(async () => {
+      await userEvent.keyboard("{Control>}{ArrowUp}{/Control}");
+      await userEvent.keyboard("{Meta>}{ArrowRight}{/Meta}");
+      await userEvent.keyboard("{Control>}{ArrowLeft}{/Control}");
+    });
+    expect($instances.get().get("fragment")?.children).toEqual(
+      beforeFragmentChildren
+    );
+    expect($instances.get().get("body")?.children).toEqual(beforeBodyChildren);
+  } finally {
+    act(() => otherRoot.unmount());
+    otherContainer.remove();
+  }
+});

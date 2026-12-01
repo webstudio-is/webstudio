@@ -1014,6 +1014,7 @@ export const { emitCommand, subscribeCommands } = createCommandsEmitter({
         ...commandMeta,
         category: "Navigator" as const,
         defaultHotkeys: [`meta+${shortcut}`, `ctrl+${shortcut}`],
+        disableGlobalHotkey: true,
         disableOnInputLikeControls: true,
         handler: () => moveSelectedInstance(direction),
       })

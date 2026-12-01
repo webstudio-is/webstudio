@@ -920,6 +920,17 @@ const NavigatorRow = memo(
           isExpanded={item.isExpanded}
           isActionVisible={isAnimating || isMdx}
           onExpand={(isExpanded, all) => handleExpand(item, isExpanded, all)}
+          onMove={(direction) => {
+            emitCommand(
+              direction === "up"
+                ? "moveInstanceUp"
+                : direction === "down"
+                  ? "moveInstanceDown"
+                  : direction === "out"
+                    ? "moveInstanceOut"
+                    : "moveInstanceIntoPreviousSibling"
+            );
+          }}
           nodeProps={{
             style: {
               opacity: item.isHidden ? 0.4 : undefined,
