@@ -7,7 +7,7 @@ import {
 } from "react";
 import { matchSorter } from "match-sorter";
 import type { SyntaxNode } from "@lezer/common";
-import { Facet, RangeSetBuilder } from "@codemirror/state";
+import { type EditorState, Facet, RangeSetBuilder } from "@codemirror/state";
 import {
   type DecorationSet,
   type ViewUpdate,
@@ -18,7 +18,11 @@ import {
   EditorView,
   tooltips,
 } from "@codemirror/view";
-import { bracketMatching, syntaxTree } from "@codemirror/language";
+import {
+  bracketMatching,
+  ensureSyntaxTree,
+  syntaxTree,
+} from "@codemirror/language";
 import { linter } from "@codemirror/lint";
 import {
   type Completion,
@@ -573,6 +577,36 @@ const expressionLinter = linter((view) => {
   });
 });
 
+const PRECEDING_IDENTIFIER_TOKENS = new Set([
+  "VariableName",
+  "PropertyName",
+  "PrivatePropertyName",
+]);
+
+/**
+ * Prevents an inserted binding path from merging into an immediately
+ * preceding identifier token (e.g. `sanity_url` + `company$32$name`).
+ */
+export const getExpressionPathInsertion = (
+  state: EditorState,
+  path: string
+): string => {
+  const { from } = state.selection.main;
+  if (from === 0) {
+    return path;
+  }
+  const tree =
+    ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
+  const tokenBefore = tree.resolveInner(from, -1);
+  if (
+    PRECEDING_IDENTIFIER_TOKENS.has(tokenBefore.name) &&
+    tokenBefore.to === from
+  ) {
+    return ` + ${path}`;
+  }
+  return path;
+};
+
 export const ExpressionEditor = ({
   "aria-label": ariaLabel,
   editorApiRef,
@@ -746,6 +780,7 @@ export const ExpressionEditor = ({
       showLineNumbers={showLineNumbers}
       readOnly={readOnly}
       autoFocus={autoFocus}
+      formatReplacement={getExpressionPathInsertion}
       value={expressionWithUnsetVariables}
       onChange={handleChange}
       onChangeComplete={handleChangeComplete}
@@ -772,6 +807,7 @@ export const ExpressionEditor = ({
               showLineNumbers
               readOnly={readOnly}
               autoFocus={autoFocus}
+              formatReplacement={getExpressionPathInsertion}
               value={expressionWithUnsetVariables}
               onChange={handleChange}
               onChangeComplete={handleChangeComplete}

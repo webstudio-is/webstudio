@@ -359,6 +359,7 @@ type EditorContentProps = {
   showLineNumbers?: boolean;
   chromeless?: boolean;
   resetHistoryOnExternalChange?: boolean;
+  formatReplacement?: (state: EditorState, text: string) => string;
   value?: string;
   onChange: (value: string) => void;
   onChangeComplete: (value: string, event?: FocusEvent) => void;
@@ -376,6 +377,7 @@ export const EditorContent = ({
   showLineNumbers = true,
   chromeless = false,
   resetHistoryOnExternalChange = false,
+  formatReplacement,
   value,
   onChange,
   onChangeComplete,
@@ -562,7 +564,10 @@ export const EditorContent = ({
         return;
       }
 
-      view.dispatch(view.state.replaceSelection(string));
+      const replacement = formatReplacement
+        ? formatReplacement(view.state, string)
+        : string;
+      view.dispatch(view.state.replaceSelection(replacement));
       view.focus();
     },
     insertTemplate({ prefix, suffix, placeholder }) {

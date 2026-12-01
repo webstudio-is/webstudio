@@ -12,6 +12,7 @@ import {
   generateCompletionOptions,
   getCompletionTarget,
   getCompletionReplacement,
+  getExpressionPathInsertion,
 } from "./expression-editor";
 
 type CompletionReplacement = ReturnType<typeof getCompletionReplacement>;
@@ -534,5 +535,57 @@ describe("generateCompletionOptions", () => {
         { label: "arr", detail: "JSON" },
       ]);
     });
+  });
+});
+
+describe("getExpressionPathInsertion", () => {
+  const applyPathInsertion = (
+    doc: string,
+    path: string,
+    anchor: number,
+    head = anchor
+  ) => {
+    const state = EditorState.create({
+      doc,
+      selection: { anchor, head },
+      extensions: [javascript({})],
+    });
+    const insertion = getExpressionPathInsertion(state, path);
+    return state.update(state.replaceSelection(insertion)).state.doc.toString();
+  };
+
+  test("inserts directly in empty editor or after operators", () => {
+    expect(applyPathInsertion("", "sanity_url", 0)).toBe("sanity_url");
+    expect(
+      applyPathInsertion(
+        "sanity_url + ",
+        "company$32$name",
+        "sanity_url + ".length
+      )
+    ).toBe("sanity_url + company$32$name");
+  });
+
+  test("separates from immediately preceding identifier with +", () => {
+    expect(
+      applyPathInsertion("sanity_url", "company$32$name", "sanity_url".length)
+    ).toBe("sanity_url + company$32$name");
+    expect(
+      applyPathInsertion(
+        "collection.data",
+        "company$32$name",
+        "collection.data".length
+      )
+    ).toBe("collection.data + company$32$name");
+  });
+
+  test("replaces selected sub-expressions without adding extra operators", () => {
+    expect(
+      applyPathInsertion(
+        "first.title + suffix",
+        "collection.data",
+        0,
+        "first.title".length
+      )
+    ).toBe("collection.data + suffix");
   });
 });

@@ -10,7 +10,10 @@ import {
   SYSTEM_VARIABLE_ID,
 } from "@webstudio-is/sdk";
 import { $builderMode } from "~/shared/nano-states";
-import { BindingPopover } from "./binding-popover";
+import {
+  BindingPopover,
+  evaluateExpressionWithinScope,
+} from "./binding-popover";
 import * as stories from "./binding-popover.stories";
 
 const { Bound: BoundStory } = composeStories(stories);
@@ -210,7 +213,7 @@ test("previews variables without inserting, then inserts tree paths at the curso
     });
 
     expect(view.state.doc.toString()).toBe(
-      "collection.data + suffixcollection.data"
+      "collection.data + suffix + collection.data"
     );
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 
@@ -219,7 +222,7 @@ test("previews variables without inserting, then inserts tree paths at the curso
     });
 
     expect(onChange).toHaveBeenCalledExactlyOnceWith(
-      "collection.data + suffixcollection.data"
+      "collection.data + suffix + collection.data"
     );
   } finally {
     await act(async () => root.unmount());
@@ -1096,6 +1099,119 @@ test("clicking a variable row moves DOM focus to the row, updates preview only, 
       "collection.data + suffix + extra"
     );
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("preserves two distinct variable references when inserting a root variable immediately after another", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  const onChange = vi.fn();
+  const sanityVarId = encodeDataSourceVariable("sanity-url");
+  const companyVarId = encodeDataSourceVariable("company-name");
+  const scope = {
+    [sanityVarId]: "sanity_url",
+    [companyVarId]: "company name",
+  };
+  const aliases = new Map([
+    [sanityVarId, "sanity_url"],
+    [companyVarId, "company name"],
+  ]);
+  $builderMode.set("design");
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={scope}
+            aliases={aliases}
+            variant="default"
+            value=""
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      );
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="default"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const view = EditorView.findFromDOM(editor)!;
+
+    // Insert the first variable `sanity_url`.
+    const sanityVariableButton = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("button[data-list-item]")
+    ).find((element) => element.textContent === "sanity_url");
+    expect(sanityVariableButton).toBeDefined();
+    await act(async () => {
+      await userEvent.click(sanityVariableButton!);
+    });
+    const sanityRootButton =
+      dialog.querySelector<HTMLButtonElement>("[data-tree-button]");
+    expect(sanityRootButton).not.toBeNull();
+    await act(async () => {
+      await userEvent.click(sanityRootButton!);
+    });
+    expect(view.state.doc.toString()).toBe("sanity_url");
+
+    // Put the caret immediately after `sanity_url`.
+    act(() => {
+      view.focus();
+      view.dispatch({
+        selection: { anchor: view.state.doc.length },
+      });
+    });
+
+    // Select `company name` and choose its root row.
+    const companyVariableButton = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("button[data-list-item]")
+    ).find((element) => element.textContent === "company name");
+    expect(companyVariableButton).toBeDefined();
+    await act(async () => {
+      await userEvent.click(companyVariableButton!);
+    });
+    const companyRootButton =
+      dialog.querySelector<HTMLButtonElement>("[data-tree-button]");
+    expect(companyRootButton).not.toBeNull();
+    await act(async () => {
+      await userEvent.click(companyRootButton!);
+    });
+
+    expect(view.state.doc.toString()).toBe("sanity_url + company$32$name");
+
+    act(() => {
+      view.contentDOM.blur();
+    });
+
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      `${sanityVarId} + ${companyVarId}`
+    );
+    const savedExpression = onChange.mock.calls[0][0] as string;
+    await expect(
+      evaluateExpressionWithinScope(savedExpression, scope)
+    ).resolves.toBe("sanity_urlcompany name");
   } finally {
     await act(async () => root.unmount());
     $builderMode.set(previousMode);
