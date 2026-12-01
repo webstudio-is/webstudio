@@ -1809,3 +1809,219 @@ test("filters variables by name, nested property, value, and fuzzy match, shows 
     vi.unstubAllGlobals();
   }
 });
+
+const withOpenBindingPopover = async (
+  scope: Record<string, unknown>,
+  run: (helpers: {
+    dialog: HTMLElement;
+    searchInput: HTMLInputElement;
+    getVariableRowNames: () => Array<string | null>;
+  }) => Promise<void>
+) => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  $builderMode.set("design");
+  const aliases = new Map(Object.keys(scope).map((key) => [key, key]));
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={scope}
+            aliases={aliases}
+            variant="bound"
+            value="first.title"
+            onChange={vi.fn()}
+          />
+        </TooltipProvider>
+      );
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const searchInput = dialog.querySelector<HTMLInputElement>(
+      'input[aria-label="Search variables"]'
+    )!;
+    const getVariableRowNames = () =>
+      Array.from(
+        dialog.querySelectorAll<HTMLButtonElement>("button[data-list-item]")
+      ).map((element) => element.textContent);
+    await run({ dialog, searchInput, getVariableRowNames });
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+};
+
+test("defers search indexing until nonempty search and preserves getter safety and depth limit", async () => {
+  const deepGetterSpy = vi.fn(() => "hiddenDeepValue");
+  const lazyGetterSpy = vi.fn(() => "revealedSecret");
+  const nestedWithGetter: Record<string, unknown> = {};
+  Object.defineProperty(nestedWithGetter, "deepSecret", {
+    enumerable: true,
+    get: deepGetterSpy,
+  });
+  const lazyVar: Record<string, unknown> = {};
+  Object.defineProperty(lazyVar, "secret", {
+    enumerable: true,
+    get: lazyGetterSpy,
+  });
+  Object.defineProperty(lazyVar, "broken", {
+    enumerable: true,
+    get() {
+      throw new Error("getter failure");
+    },
+  });
+  const deepVar: Record<string, unknown> = {};
+  let cursor = deepVar;
+  for (let depth = 1; depth < 50; depth += 1) {
+    cursor = cursor[`level${depth}`] = {};
+  }
+  cursor.atLimit = "withinDepthLimit";
+  cursor.tooDeepObject = { beyondLimit: "tooDeepToIndex" };
+
+  await withOpenBindingPopover(
+    { first: { title: "First", nested: nestedWithGetter }, lazyVar, deepVar },
+    async ({ dialog, searchInput, getVariableRowNames }) => {
+      expect(deepGetterSpy).not.toHaveBeenCalled();
+      expect(lazyGetterSpy).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await userEvent.click(searchInput);
+        await userEvent.type(searchInput, "   ");
+      });
+      expect(deepGetterSpy).not.toHaveBeenCalled();
+      expect(lazyGetterSpy).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await userEvent.clear(searchInput);
+        await userEvent.type(searchInput, "revealedSecret");
+      });
+      await vi.waitFor(() => {
+        expect(getVariableRowNames()).toEqual(["lazyVar"]);
+      });
+      expect(deepGetterSpy).toHaveBeenCalled();
+      expect(lazyGetterSpy).toHaveBeenCalled();
+
+      await act(async () => {
+        await userEvent.clear(searchInput);
+        await userEvent.type(searchInput, "withinDepthLimit");
+      });
+      expect(getVariableRowNames()).toEqual(["deepVar"]);
+
+      await act(async () => {
+        await userEvent.clear(searchInput);
+        await userEvent.type(searchInput, "tooDeepToIndex");
+      });
+      expect(getVariableRowNames()).toEqual([]);
+      expect(dialog.textContent).toContain("No matching variables");
+    }
+  );
+});
+
+test("searches sparse arrays via present own enumerable indices without traversing holes", async () => {
+  const rawSparse: unknown[] = [];
+  rawSparse[555_555] = { marker: "sparseTarget" };
+  const accessedIndexKeys: string[] = [];
+  const sparseProxy = new Proxy(rawSparse, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string" && /^\d+$/.test(prop)) {
+        accessedIndexKeys.push(prop);
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+
+  await withOpenBindingPopover(
+    { first: { title: "First" }, sparseVar: sparseProxy },
+    async ({ searchInput, getVariableRowNames }) => {
+      expect(accessedIndexKeys).toEqual([]);
+
+      await act(async () => {
+        await userEvent.click(searchInput);
+        await userEvent.type(searchInput, "sparseTarget");
+      });
+      await vi.waitFor(() => {
+        expect(getVariableRowNames()).toEqual(["sparseVar"]);
+      });
+      expect(accessedIndexKeys).toEqual(["555555"]);
+
+      await act(async () => {
+        await userEvent.clear(searchInput);
+        await userEvent.type(searchInput, "[[555555]");
+      });
+      expect(getVariableRowNames()).toEqual(["sparseVar"]);
+
+      await act(async () => {
+        await userEvent.clear(searchInput);
+        await userEvent.type(searchInput, "[[2]");
+      });
+      expect(getVariableRowNames()).toEqual([]);
+
+      await act(async () => {
+        await userEvent.clear(searchInput);
+        await userEvent.type(searchInput, "undefined");
+      });
+      expect(getVariableRowNames()).toEqual([]);
+    }
+  );
+});
+
+test("incrementally schedules large collection indexing across tasks without blocking render or showing false no-match", async () => {
+  const largeList = Array.from({ length: 2000 }, (_, index) => ({
+    label: `item-${index}`,
+  }));
+
+  await withOpenBindingPopover(
+    { first: { title: "First" }, largeList },
+    async ({ dialog, searchInput, getVariableRowNames }) => {
+      const setInputValue = (nextValue: string) => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value"
+        )!.set!.call(searchInput, nextValue);
+        searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+
+      act(() => {
+        setInputValue("item-1999");
+      });
+      expect(dialog.textContent).toContain("Loading...");
+      expect(dialog.textContent).not.toContain("No matching variables");
+
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      });
+      expect(getVariableRowNames()).toEqual([]);
+      expect(dialog.textContent).not.toContain("No matching variables");
+
+      await vi.waitFor(() => {
+        expect(getVariableRowNames()).toEqual(["largeList"]);
+      });
+
+      act(() => {
+        setInputValue("nonexistent-xyz");
+      });
+      expect(getVariableRowNames()).toEqual([]);
+      expect(dialog.textContent).toContain("No matching variables");
+    }
+  );
+});

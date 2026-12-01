@@ -2,6 +2,7 @@ import {
   type ButtonHTMLAttributes,
   type MutableRefObject,
   forwardRef,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -56,11 +57,27 @@ const panelHeaderCss = {
   flexShrink: 0,
 };
 
-const collectScopeSearchTerms = (rootValue: unknown): string[] => {
-  const terms = new Set<string>();
-  const visited = new Set<object>();
+const MAX_ARRAY_INDEX = 2 ** 32 - 1;
+const SEARCH_INDEX_STEPS_PER_CHUNK = 500;
+const SEARCH_INDEX_CHUNK_BUDGET_MS = 8;
 
-  const visit = (value: unknown, depth: number) => {
+const isArrayIndexKey = (key: string) => {
+  const index = Number(key);
+  return (
+    Number.isInteger(index) &&
+    index >= 0 &&
+    index < MAX_ARRAY_INDEX &&
+    String(index) === key
+  );
+};
+
+const traverseScopeTerms = function* (
+  rootValue: unknown,
+  terms: Set<string>
+): Generator<void> {
+  const visited = new Set<object>();
+  const visit = function* (value: unknown, depth: number): Generator<void> {
+    yield;
     if (value === undefined) {
       terms.add("undefined");
       return;
@@ -81,35 +98,154 @@ const collectScopeSearchTerms = (rootValue: unknown): string[] => {
       }
       return;
     }
-    if (typeof value !== "object") {
-      return;
-    }
-    if (visited.has(value) || depth >= MAX_TREE_DEPTH) {
+    if (
+      typeof value !== "object" ||
+      visited.has(value) ||
+      depth >= MAX_TREE_DEPTH
+    ) {
       return;
     }
     visited.add(value);
-    if (Array.isArray(value)) {
-      for (let index = 0; index < value.length; index += 1) {
-        terms.add(`[${index}]`);
-        visit(index in value ? value[index] : undefined, depth + 1);
-      }
-      return;
-    }
+    const isArray = Array.isArray(value);
     for (const key in value) {
       if (Object.prototype.hasOwnProperty.call(value, key) === false) {
         continue;
       }
-      terms.add(key);
+      terms.add(isArray && isArrayIndexKey(key) ? `[${key}]` : key);
       try {
-        visit((value as Record<string, unknown>)[key], depth + 1);
+        yield* visit((value as Record<string, unknown>)[key], depth + 1);
       } catch {
         // Ignore properties whose getters throw during search indexing.
       }
     }
   };
+  yield* visit(rootValue, 0);
+};
 
-  visit(rootValue, 0);
-  return Array.from(terms);
+const useScopeSearchIndex = (
+  scopeEntries: ReadonlyArray<[string, unknown]>,
+  aliases: Map<string, string>,
+  enabled: boolean
+) => {
+  const [indexState, setIndexState] = useState<{
+    scopeEntries: ReadonlyArray<[string, unknown]>;
+    aliases: Map<string, string>;
+    termsByIndex: Array<string[] | undefined>;
+    isComplete: boolean;
+  }>(() => ({
+    scopeEntries,
+    aliases,
+    termsByIndex: [],
+    isComplete: scopeEntries.length === 0,
+  }));
+
+  const iteratorRef = useRef<{
+    scopeEntries: ReadonlyArray<[string, unknown]>;
+    aliases: Map<string, string>;
+    entryIndex: number;
+    terms: Set<string>;
+    iter: Generator<void>;
+    termsByIndex: Array<string[] | undefined>;
+    isComplete: boolean;
+  }>();
+
+  useEffect(() => {
+    if (
+      iteratorRef.current?.scopeEntries !== scopeEntries ||
+      iteratorRef.current?.aliases !== aliases
+    ) {
+      const terms = new Set<string>();
+      iteratorRef.current = {
+        scopeEntries,
+        aliases,
+        entryIndex: 0,
+        terms,
+        iter:
+          scopeEntries.length > 0
+            ? traverseScopeTerms(scopeEntries[0][1], terms)
+            : (function* () {})(),
+        termsByIndex: [],
+        isComplete: scopeEntries.length === 0,
+      };
+      setIndexState({
+        scopeEntries,
+        aliases,
+        termsByIndex: [],
+        isComplete: scopeEntries.length === 0,
+      });
+    }
+
+    const state = iteratorRef.current;
+    if (enabled === false || state.isComplete) {
+      return;
+    }
+
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    const runChunk = () => {
+      const startTime = performance.now();
+      let steps = 0;
+      let updated = false;
+      while (
+        state.isComplete === false &&
+        steps < SEARCH_INDEX_STEPS_PER_CHUNK &&
+        (steps === 0 ||
+          performance.now() - startTime < SEARCH_INDEX_CHUNK_BUDGET_MS)
+      ) {
+        steps += 1;
+        if (state.iter.next().done) {
+          state.termsByIndex[state.entryIndex] = Array.from(state.terms);
+          updated = true;
+          state.entryIndex += 1;
+          if (state.entryIndex >= state.scopeEntries.length) {
+            state.isComplete = true;
+            break;
+          }
+          state.terms = new Set<string>();
+          state.iter = traverseScopeTerms(
+            state.scopeEntries[state.entryIndex][1],
+            state.terms
+          );
+        }
+      }
+      if (updated || state.isComplete) {
+        setIndexState({
+          scopeEntries,
+          aliases,
+          termsByIndex: state.termsByIndex.slice(),
+          isComplete: state.isComplete,
+        });
+      }
+      if (state.isComplete === false) {
+        timerId = setTimeout(runChunk, 0);
+      }
+    };
+
+    timerId = setTimeout(runChunk, 0);
+    return () => {
+      if (timerId !== undefined) {
+        clearTimeout(timerId);
+      }
+    };
+  }, [scopeEntries, aliases, enabled]);
+
+  const isCurrent =
+    indexState.scopeEntries === scopeEntries && indexState.aliases === aliases;
+  const isComplete =
+    scopeEntries.length === 0 || (isCurrent && indexState.isComplete);
+  const searchableScopeEntries = useMemo(
+    () =>
+      scopeEntries.map((entry, index) => ({
+        entry,
+        name: aliases.get(entry[0]) ?? entry[0],
+        terms: isCurrent ? (indexState.termsByIndex[index] ?? []) : [],
+      })),
+    [scopeEntries, aliases, isCurrent, indexState.termsByIndex]
+  );
+
+  return {
+    searchableScopeEntries,
+    isIndexing: enabled && isComplete === false,
+  };
 };
 
 const BindingPanel = ({
@@ -175,20 +311,13 @@ const BindingPanel = ({
     return scopeEntries[0]?.[0];
   });
 
-  const searchableScopeEntries = useMemo(
-    () =>
-      scopeEntries.map((entry) => {
-        const [identifier, entryValue] = entry;
-        return {
-          entry,
-          name: aliases.get(identifier) ?? identifier,
-          terms: collectScopeSearchTerms(entryValue),
-        };
-      }),
-    [scopeEntries, aliases]
+  const normalizedSearch = search.trim();
+  const { searchableScopeEntries, isIndexing } = useScopeSearchIndex(
+    scopeEntries,
+    aliases,
+    normalizedSearch !== ""
   );
 
-  const normalizedSearch = search.trim();
   const filteredScopeEntries = useMemo(() => {
     if (normalizedSearch === "") {
       return scopeEntries;
@@ -294,7 +423,9 @@ const BindingPanel = ({
                 <Text variant="labels" color="subtle" align="center">
                   {scopeEntries.length === 0
                     ? "No variables available"
-                    : "No matching variables"}
+                    : isIndexing
+                      ? "Loading..."
+                      : "No matching variables"}
                 </Text>
               </Flex>
             ) : (
