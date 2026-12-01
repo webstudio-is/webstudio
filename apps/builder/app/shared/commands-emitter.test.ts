@@ -123,27 +123,41 @@ describe("createCommandsEmitter", () => {
     expect(calls).toEqual(["canvas"]);
   });
 
-  test("disableGlobalHotkey preserves defaultHotkeys metadata while ignoring document keydown", () => {
+  test("hotkeyScopes restricts global keydown dispatch by emitter source while preserving defaultHotkeys and emitCommand", () => {
     const handler = vi.fn();
+    pubsubMock.setPublisher({
+      publish: (action) => {
+        const { type, payload } = action as {
+          type: string;
+          payload: CommandPayload;
+        };
+        pubsubMock.emit(type, payload);
+      },
+    });
     const { emitCommand, subscribeCommands } = createCommandsEmitter({
       source: "builder",
       commands: [
         {
           name: "moveCommand",
           defaultHotkeys: ["meta+arrowup", "ctrl+arrowup"],
-          disableGlobalHotkey: true,
+          hotkeyScopes: ["canvas"],
           handler,
         },
       ],
     });
+    const canvasEmitter = createCommandsEmitter({
+      source: "canvas",
+      commands: [],
+    });
 
-    const unsubscribe = subscribeCommands();
+    const unsubscribeBuilder = subscribeCommands();
     try {
       expect($commandMetas.get().get("moveCommand")?.defaultHotkeys).toEqual([
         "meta+arrowup",
         "ctrl+arrowup",
       ]);
 
+      // Builder document skips global keydown dispatch for canvas-scoped commands.
       document.dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "ArrowUp",
@@ -154,10 +168,29 @@ describe("createCommandsEmitter", () => {
       );
       expect(handler).not.toHaveBeenCalled();
 
+      // Direct emitCommand (e.g. Navigator row onMove or context menu) still executes.
       emitCommand("moveCommand");
-      expect(handler).toHaveBeenCalledOnce();
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(handler).toHaveBeenLastCalledWith("builder");
+
+      // Canvas document dispatches global keydown for canvas-scoped commands.
+      const unsubscribeCanvas = canvasEmitter.subscribeCommands();
+      try {
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "ArrowUp",
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+        expect(handler).toHaveBeenCalledTimes(2);
+        expect(handler).toHaveBeenLastCalledWith("canvas");
+      } finally {
+        unsubscribeCanvas();
+      }
     } finally {
-      unsubscribe();
+      unsubscribeBuilder();
     }
   });
 });
