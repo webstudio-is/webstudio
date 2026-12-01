@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { useStore } from "@nanostores/react";
+import { matchSorter } from "match-sorter";
 import { DotIcon, PlusIcon, TrashIcon } from "@webstudio-is/icons";
 import {
   Box,
@@ -22,6 +23,7 @@ import {
   Flex,
   Label,
   ScrollAreaNative,
+  SearchField,
   SmallIconButton,
   SplitView,
   Text,
@@ -35,7 +37,11 @@ import { $isDesignMode } from "~/shared/nano-states";
 import { $hasPendingResources } from "~/shared/resources";
 import { computeExpressionWithinScope } from "@webstudio-is/project-build/runtime";
 import { ExpressionEditor, type EditorApi } from "./expression-editor";
-import { BindingDataTree } from "./binding-data-tree";
+import {
+  BindingDataTree,
+  MAX_TREE_DEPTH,
+  formatExpressionPath,
+} from "./binding-data-tree";
 import { normalizeEditorValue } from "~/shared/code-editor-base";
 import { useAsyncValue } from "~/shared/use-async-value";
 
@@ -48,6 +54,62 @@ const panelHeaderCss = {
   paddingInline: theme.panel.paddingInline,
   paddingTop: theme.panel.paddingBlock,
   flexShrink: 0,
+};
+
+const collectScopeSearchTerms = (rootValue: unknown): string[] => {
+  const terms = new Set<string>();
+  const visited = new Set<object>();
+
+  const visit = (value: unknown, depth: number) => {
+    if (value === undefined) {
+      terms.add("undefined");
+      return;
+    }
+    if (value === null) {
+      terms.add("null");
+      return;
+    }
+    if (
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "boolean" ||
+      typeof value === "bigint"
+    ) {
+      const text = String(value);
+      if (text !== "") {
+        terms.add(text);
+      }
+      return;
+    }
+    if (typeof value !== "object") {
+      return;
+    }
+    if (visited.has(value) || depth >= MAX_TREE_DEPTH) {
+      return;
+    }
+    visited.add(value);
+    if (Array.isArray(value)) {
+      for (let index = 0; index < value.length; index += 1) {
+        terms.add(`[${index}]`);
+        visit(index in value ? value[index] : undefined, depth + 1);
+      }
+      return;
+    }
+    for (const key in value) {
+      if (Object.prototype.hasOwnProperty.call(value, key) === false) {
+        continue;
+      }
+      terms.add(key);
+      try {
+        visit((value as Record<string, unknown>)[key], depth + 1);
+      } catch {
+        // Ignore properties whose getters throw during search indexing.
+      }
+    }
+  };
+
+  visit(rootValue, 0);
+  return Array.from(terms);
 };
 
 const BindingPanel = ({
@@ -68,8 +130,9 @@ const BindingPanel = ({
   onSave: (value: string, invalid: boolean) => void;
 }) => {
   const editorApiRef = useRef<undefined | EditorApi>(undefined);
-  const variableListRef = useRef<HTMLDivElement>(null);
+  const variablesPanelRef = useRef<HTMLDivElement>(null);
   const normalizedValue = normalizeEditorValue(value);
+  const [search, setSearch] = useState("");
   const [expression, setExpression] = useState(normalizedValue);
   const latestExpressionRef = useRef(expression);
   const usedIdentifiers = useMemo(
@@ -111,6 +174,29 @@ const BindingPanel = ({
     }
     return scopeEntries[0]?.[0];
   });
+
+  const searchableScopeEntries = useMemo(
+    () =>
+      scopeEntries.map((entry) => {
+        const [identifier, entryValue] = entry;
+        return {
+          entry,
+          name: aliases.get(identifier) ?? identifier,
+          terms: collectScopeSearchTerms(entryValue),
+        };
+      }),
+    [scopeEntries, aliases]
+  );
+
+  const normalizedSearch = search.trim();
+  const filteredScopeEntries = useMemo(() => {
+    if (normalizedSearch === "") {
+      return scopeEntries;
+    }
+    return matchSorter(searchableScopeEntries, normalizedSearch, {
+      keys: ["name", "terms"],
+    }).map((item) => item.entry);
+  }, [scopeEntries, searchableScopeEntries, normalizedSearch]);
 
   const activeVariableId =
     selectedVariableId !== undefined &&
@@ -156,6 +242,7 @@ const BindingPanel = ({
       separatorLabel="Resize panels"
       start={
         <Flex
+          ref={variablesPanelRef}
           direction="column"
           css={{
             width: "100%",
@@ -167,6 +254,26 @@ const BindingPanel = ({
           <Box css={panelHeaderCss}>
             <Text variant="labels">Variables</Text>
           </Box>
+          {scopeEntries.length > 0 && (
+            <Box
+              css={{
+                paddingInline: theme.panel.paddingInline,
+                paddingTop: theme.spacing[3],
+              }}
+            >
+              <SearchField
+                aria-label="Search variables"
+                placeholder="Search"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                }}
+                onAbort={() => {
+                  setSearch("");
+                }}
+              />
+            </Box>
+          )}
           <ScrollAreaNative
             css={{
               display: "flex",
@@ -178,37 +285,61 @@ const BindingPanel = ({
               overflowX: "hidden",
             }}
           >
-            {scopeEntries.length === 0 ? (
+            {scopeEntries.length === 0 || filteredScopeEntries.length === 0 ? (
               <Flex
                 justify="center"
                 align="center"
                 css={{ height: "100%", padding: theme.spacing[5] }}
               >
                 <Text variant="labels" color="subtle" align="center">
-                  No variables available
+                  {scopeEntries.length === 0
+                    ? "No variables available"
+                    : "No matching variables"}
                 </Text>
               </Flex>
             ) : (
               <Box
-                ref={variableListRef}
                 css={{
                   paddingTop: theme.spacing[3],
                   paddingBottom: theme.spacing[5],
                 }}
               >
                 <InteractiveListArrowFocus>
-                  {scopeEntries.map(([identifier], index) => {
+                  {filteredScopeEntries.map(([identifier], index) => {
                     const name = aliases.get(identifier) ?? identifier;
                     return (
                       <InteractiveListItem
                         key={identifier}
                         id={identifier}
                         index={index}
-                        label={<Label truncate>{name}</Label>}
+                        label={
+                          <Label
+                            truncate
+                            css={{ marginRight: theme.spacing[13] }}
+                          >
+                            {name}
+                          </Label>
+                        }
                         active={activeVariableId === identifier}
                         onClick={() => {
                           setSelectedVariableId(identifier);
                         }}
+                        buttons={
+                          <Button
+                            tabIndex={-1}
+                            onPointerDown={(event) => {
+                              // Keep focus and text selection in the expression editor.
+                              event.preventDefault();
+                            }}
+                            onClick={() => {
+                              editorApiRef.current?.replaceSelection(
+                                formatExpressionPath(name, [])
+                              );
+                            }}
+                          >
+                            Insert
+                          </Button>
+                        }
                       />
                     );
                   })}
@@ -286,10 +417,10 @@ const BindingPanel = ({
                   setTouched(false);
                 }}
                 onChangeComplete={(value, event) => {
-                  // Keep editing state intact when moving focus to the variable list to preview data.
+                  // Keep editing state intact when moving focus to the Variables panel to search or preview data.
                   if (
                     event?.relatedTarget instanceof Node &&
-                    variableListRef.current?.contains(event.relatedTarget)
+                    variablesPanelRef.current?.contains(event.relatedTarget)
                   ) {
                     return;
                   }

@@ -1220,3 +1220,592 @@ test("preserves two distinct variable references when inserting a root variable 
     vi.unstubAllGlobals();
   }
 });
+
+test("inserts root path for nonempty object and array via left row Insert action while keeping name clicks preview-only", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  const onChange = vi.fn();
+  const companyVarId = encodeDataSourceVariable("company-data");
+  const itemsVarId = encodeDataSourceVariable("items-list");
+  $builderMode.set("design");
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{
+              [companyVarId]: { title: "Acme" },
+              [itemsVarId]: ["a", "b"],
+            }}
+            aliases={
+              new Map([
+                [companyVarId, "company data"],
+                [itemsVarId, "items"],
+              ])
+            }
+            variant="default"
+            value=""
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      );
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="default"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const view = EditorView.findFromDOM(editor)!;
+
+    const findVariableRow = (name: string) =>
+      Array.from(
+        dialog.querySelectorAll<HTMLButtonElement>("button[data-list-item]")
+      ).find((element) => element.textContent === name);
+
+    const itemsRow = findVariableRow("items")!;
+    const companyRow = findVariableRow("company data")!;
+    expect(itemsRow).toBeDefined();
+    expect(companyRow).toBeDefined();
+
+    // Clicking the variable name remains preview-only.
+    await act(async () => {
+      await userEvent.click(itemsRow);
+    });
+    expect(itemsRow.getAttribute("data-active")).toBe("true");
+    expect(dialog.textContent).toContain("[0]");
+    expect(view.state.doc.toString()).toBe("");
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Hovering/focusing the left row reveals Insert and inserts the nonempty array root path.
+    await act(async () => {
+      await userEvent.hover(itemsRow);
+    });
+    const itemsInsertButton = Array.from(
+      itemsRow.parentElement!.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent === "Insert");
+    expect(itemsInsertButton).toBeDefined();
+    expect(getComputedStyle(itemsInsertButton!.parentElement!).display).toBe(
+      "flex"
+    );
+
+    await act(async () => {
+      await userEvent.click(itemsInsertButton!);
+    });
+    expect(view.state.doc.toString()).toBe("items");
+    expect(document.activeElement).toBe(editor);
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Keyboard-focusing a variable row and pressing ArrowRight focuses its Insert button
+    // and inserts the nonempty object's encoded root path.
+    await act(async () => {
+      await userEvent.click(companyRow);
+      await userEvent.keyboard("{ArrowRight}");
+    });
+    const companyInsertButton = Array.from(
+      companyRow.parentElement!.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent === "Insert");
+    expect(companyInsertButton).toBeDefined();
+    expect(document.activeElement).toBe(companyInsertButton);
+
+    await act(async () => {
+      await userEvent.keyboard("{Enter}");
+    });
+    expect(view.state.doc.toString()).toBe("items + company$32$data");
+
+    act(() => {
+      view.contentDOM.blur();
+    });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(
+      `${itemsVarId} + ${companyVarId}`
+    );
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("inserts path from a right-side tree row Insert action while preserving click-to-insert and expand", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  const onChange = vi.fn();
+  $builderMode.set("design");
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{
+              collection: { data: { result: { name: "Hello" } } },
+            }}
+            aliases={new Map([["collection", "collection"]])}
+            variant="bound"
+            value="prefix"
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      );
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+    const view = EditorView.findFromDOM(editor)!;
+
+    act(() => {
+      view.focus();
+      view.dispatch({
+        selection: { anchor: 0, head: "prefix".length },
+      });
+    });
+
+    const dataTreeButton = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+    ).find((button) => button.textContent?.startsWith("data"));
+    expect(dataTreeButton).toBeDefined();
+
+    // Hover the tree row and click its Insert action.
+    await act(async () => {
+      await userEvent.hover(dataTreeButton!);
+    });
+    const dataNodeContainer = dataTreeButton!.parentElement!;
+    const treeInsertButton = Array.from(
+      dataNodeContainer.querySelectorAll<HTMLButtonElement>(
+        "[data-tree-action] button"
+      )
+    ).find((button) => button.textContent === "Insert");
+    expect(treeInsertButton).toBeDefined();
+    const dialogRect = dialog.getBoundingClientRect();
+    const insertRect = treeInsertButton!.getBoundingClientRect();
+    const dataValueSummary = Array.from(
+      dataTreeButton!.querySelectorAll<HTMLElement>("*")
+    ).find((element) => element.textContent === "Object");
+    expect(dataValueSummary).toBeDefined();
+    expect(insertRect.width).toBeGreaterThan(0);
+    expect(insertRect.left).toBeGreaterThanOrEqual(dialogRect.left);
+    expect(insertRect.right).toBeLessThanOrEqual(dialogRect.right);
+    expect(dataValueSummary!.getBoundingClientRect().right).toBeLessThanOrEqual(
+      insertRect.left
+    );
+
+    await act(async () => {
+      await userEvent.click(treeInsertButton!);
+    });
+    expect(view.state.doc.toString()).toBe("collection.data");
+    expect(document.activeElement).toBe(editor);
+
+    // Existing expand button still expands nested children.
+    const expandButton = dataNodeContainer.querySelector<HTMLButtonElement>(
+      'button[aria-label="Expand"]'
+    );
+    expect(expandButton).not.toBeNull();
+    await act(async () => {
+      await userEvent.click(expandButton!);
+    });
+    const resultTreeButton = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+    ).find((button) => button.textContent?.startsWith("result"));
+    expect(resultTreeButton).toBeDefined();
+
+    // Existing click-to-insert on the tree row still works.
+    await act(async () => {
+      await userEvent.click(resultTreeButton!);
+    });
+    expect(view.state.doc.toString()).toBe(
+      "collection.data + collection.data.result"
+    );
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("keeps long tree-row value summaries from overlapping the Insert button", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  $builderMode.set("design");
+  const longValue =
+    "https://example.com/very/long/path/that/would/overlap/the/insert/button";
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{
+              item: {
+                description: longValue,
+              },
+            }}
+            aliases={new Map([["item", "item"]])}
+            variant="default"
+            value=""
+            onChange={() => {}}
+          />
+        </TooltipProvider>
+      );
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="default"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const descriptionTreeButton = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+    ).find((button) => button.textContent?.startsWith("description"));
+    expect(descriptionTreeButton).toBeDefined();
+
+    await act(async () => {
+      await userEvent.hover(descriptionTreeButton!);
+    });
+
+    const insertButton = Array.from(
+      descriptionTreeButton!.parentElement!.querySelectorAll<HTMLButtonElement>(
+        "[data-tree-action] button"
+      )
+    ).find((button) => button.textContent === "Insert");
+    const valueSummary = Array.from(
+      descriptionTreeButton!.querySelectorAll<HTMLElement>("*")
+    ).find((element) => element.textContent?.includes("https://example.com"));
+    expect(insertButton).toBeDefined();
+    expect(valueSummary).toBeDefined();
+
+    const dialogRect = dialog.getBoundingClientRect();
+    const rowRect =
+      descriptionTreeButton!.parentElement!.getBoundingClientRect();
+    const insertRect = insertButton!.getBoundingClientRect();
+    const summaryRect = valueSummary!.getBoundingClientRect();
+    expect(insertRect.right).toBeLessThanOrEqual(dialogRect.right);
+    expect(rowRect.right - insertRect.right).toBeGreaterThanOrEqual(0);
+    expect(rowRect.right - insertRect.right).toBeLessThanOrEqual(16);
+    expect(summaryRect.right).toBeLessThanOrEqual(insertRect.left);
+    expect(summaryRect.width).toBeGreaterThan(48);
+
+    // Shrink the right Value explorer pane to its minimum width (280px).
+    const separator = dialog.querySelector<HTMLElement>('[role="separator"]')!;
+    expect(separator).not.toBeNull();
+    await act(async () => {
+      separator.focus();
+      for (let step = 0; step < 20; step += 1) {
+        await userEvent.keyboard("{ArrowRight}");
+      }
+      await userEvent.hover(descriptionTreeButton!);
+    });
+    const minRowRect =
+      descriptionTreeButton!.parentElement!.getBoundingClientRect();
+    const minInsertRect = insertButton!.getBoundingClientRect();
+    const minSummaryRect = valueSummary!.getBoundingClientRect();
+    expect(minRowRect.width).toBeLessThanOrEqual(300);
+    expect(minInsertRect.right).toBeLessThanOrEqual(dialogRect.right);
+    expect(minRowRect.right - minInsertRect.right).toBeGreaterThanOrEqual(0);
+    expect(minRowRect.right - minInsertRect.right).toBeLessThanOrEqual(16);
+    expect(minSummaryRect.right).toBeLessThanOrEqual(minInsertRect.left);
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("keeps long variable aliases from overlapping the left row Insert button in a narrow pane", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  $builderMode.set("design");
+  const longAlias =
+    "very long variable alias that must truncate cleanly before the insert action";
+  const varId = encodeDataSourceVariable("long-alias");
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{
+              [varId]: { title: "Acme" },
+            }}
+            aliases={new Map([[varId, longAlias]])}
+            variant="default"
+            value=""
+            onChange={() => {}}
+          />
+        </TooltipProvider>
+      );
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="default"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const separator = dialog.querySelector<HTMLElement>('[role="separator"]')!;
+    expect(separator).not.toBeNull();
+    // Shrink the left Variables pane to its minimum width (180px).
+    await act(async () => {
+      separator.focus();
+      for (let step = 0; step < 10; step += 1) {
+        await userEvent.keyboard("{ArrowLeft}");
+      }
+    });
+
+    const variableRow = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("button[data-list-item]")
+    ).find((element) => element.textContent === longAlias)!;
+    expect(variableRow).toBeDefined();
+
+    await act(async () => {
+      await userEvent.hover(variableRow);
+    });
+
+    const insertButton = Array.from(
+      variableRow.parentElement!.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent === "Insert");
+    const labelElement = variableRow.querySelector<HTMLElement>("label");
+    expect(insertButton).toBeDefined();
+    expect(labelElement).not.toBeNull();
+
+    const rowRect = variableRow.getBoundingClientRect();
+    const labelRect = labelElement!.getBoundingClientRect();
+    const insertRect = insertButton!.getBoundingClientRect();
+    expect(rowRect.width).toBeLessThanOrEqual(200);
+    expect(insertRect.width).toBeGreaterThan(0);
+    expect(insertRect.height).toBeLessThanOrEqual(24);
+    expect(insertRect.right).toBeLessThanOrEqual(rowRect.right);
+    expect(insertRect.left - labelRect.right).toBeGreaterThanOrEqual(8);
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("filters variables by name, nested property, value, and fuzzy match, shows empty result copy, clears search, and preserves preview", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const previousMode = $builderMode.get();
+  const onChange = vi.fn();
+  $builderMode.set("design");
+  const cyclicFirst: Record<string, unknown> = { title: "First" };
+  cyclicFirst.self = cyclicFirst;
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{
+              first: cyclicFirst,
+              collection: {
+                data: { items: [{ label: "Neon", count: 42 }] },
+              },
+              userEmail: "ada@example.com",
+              unavailableVar: undefined,
+            }}
+            aliases={
+              new Map([
+                ["first", "first"],
+                ["collection", "collection"],
+                ["userEmail", "userEmail"],
+                ["unavailableVar", "unavailableVar"],
+              ])
+            }
+            variant="bound"
+            value="first.title"
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      );
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[data-variant="bound"]')!
+        .click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+
+    // Preview `collection` before searching.
+    const collectionRow = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("button[data-list-item]")
+    ).find((element) => element.textContent === "collection")!;
+    await act(async () => {
+      await userEvent.click(collectionRow);
+    });
+    expect(dialog.textContent).toContain("data");
+
+    const searchInput = dialog.querySelector<HTMLInputElement>(
+      'input[aria-label="Search variables"]'
+    )!;
+    expect(searchInput).not.toBeNull();
+
+    const getVariableRowNames = () =>
+      Array.from(
+        dialog.querySelectorAll<HTMLButtonElement>("button[data-list-item]")
+      ).map((element) => element.textContent);
+
+    // Filter by variable name; preview remains intact and no save occurs.
+    await act(async () => {
+      await userEvent.click(searchInput);
+      await userEvent.type(searchInput, "EMAIL");
+    });
+    expect(getVariableRowNames()).toEqual(["userEmail"]);
+    expect(dialog.textContent).toContain("data");
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Filter by nested object property name inside an array.
+    await act(async () => {
+      await userEvent.clear(searchInput);
+      await userEvent.type(searchInput, "label");
+    });
+    expect(getVariableRowNames()).toEqual(["collection"]);
+
+    // Filter by nested primitive value.
+    await act(async () => {
+      await userEvent.clear(searchInput);
+      await userEvent.type(searchInput, "Neon");
+    });
+    expect(getVariableRowNames()).toEqual(["collection"]);
+
+    // Filter by array index label (escape `[` for userEvent.type).
+    await act(async () => {
+      await userEvent.clear(searchInput);
+      await userEvent.type(searchInput, "[[0]");
+    });
+    expect(searchInput.value).toBe("[0]");
+    expect(getVariableRowNames()).toEqual(["collection"]);
+
+    // Filter by literal "undefined" for unavailable values.
+    await act(async () => {
+      await userEvent.clear(searchInput);
+      await userEvent.type(searchInput, "undefined");
+    });
+    expect(getVariableRowNames()).toEqual(["unavailableVar"]);
+
+    // Fuzzy match against variable name.
+    await act(async () => {
+      await userEvent.clear(searchInput);
+      await userEvent.type(searchInput, "usrem");
+    });
+    expect(getVariableRowNames()).toEqual(["userEmail"]);
+
+    // Filtering with no matches shows the approved empty-result copy.
+    await act(async () => {
+      await userEvent.clear(searchInput);
+      await userEvent.type(searchInput, "nonexistent");
+    });
+    expect(getVariableRowNames()).toEqual([]);
+    expect(dialog.textContent).toContain("No matching variables");
+    expect(dialog.textContent).not.toContain("No variables available");
+
+    // Clearing via Reset search button restores all rows and preserves preview selection.
+    const resetButton = dialog.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reset search"]'
+    )!;
+    await act(async () => {
+      await userEvent.click(resetButton);
+    });
+    expect(searchInput.value).toBe("");
+    expect(getVariableRowNames()).toEqual([
+      "first",
+      "collection",
+      "userEmail",
+      "unavailableVar",
+    ]);
+    const restoredCollectionRow = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>("button[data-list-item]")
+    ).find((element) => element.textContent === "collection")!;
+    expect(restoredCollectionRow.getAttribute("data-active")).toBe("true");
+
+    // Escape clears active search without closing the dialog.
+    await act(async () => {
+      await userEvent.type(searchInput, "first");
+      await userEvent.keyboard("{Escape}");
+    });
+    expect(searchInput.value).toBe("");
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(getVariableRowNames().length).toBe(4);
+  } finally {
+    await act(async () => root.unmount());
+    $builderMode.set(previousMode);
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});

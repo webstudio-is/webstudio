@@ -9,6 +9,7 @@ import {
   TreeNode,
   TreeNodeLabel,
   TreeRoot,
+  treeActionBoundary,
   theme,
 } from "@webstudio-is/design-system";
 import { parseStaticMemberPath } from "@webstudio-is/expression";
@@ -17,7 +18,7 @@ import { formatValuePreview } from "./expression-editor";
 
 const IDENTIFIER_PATTERN = /^[\p{ID_Start}$_][\p{ID_Continue}$_]*$/u;
 const MAX_STRING_PREVIEW_LENGTH = 60;
-const MAX_TREE_DEPTH = 50;
+export const MAX_TREE_DEPTH = 50;
 const CHILDREN_PAGE_SIZE = 100;
 const ROOT_NODE_ID = "[]";
 
@@ -512,7 +513,13 @@ export const BindingDataTree = ({
   }
 
   return (
-    <ScrollAreaNative css={{ flexGrow: 1, minHeight: 0 }}>
+    <ScrollAreaNative
+      css={{
+        flexGrow: 1,
+        minHeight: 0,
+        [treeActionBoundary]: `calc(100% + ${theme.spacing[6]})`,
+      }}
+    >
       <Box
         css={{
           paddingTop: theme.spacing[3],
@@ -561,7 +568,22 @@ export const BindingDataTree = ({
                 tabbable={index === 0}
                 isSelected={row.id === selectedBinding?.nodeId}
                 isExpanded={row.isExpanded}
-                action={null}
+                actionCount={2}
+                action={
+                  <Button
+                    tabIndex={-1}
+                    css={{ position: "relative", left: theme.spacing[6] }}
+                    onPointerDown={(event) => {
+                      // Keep focus and text selection in the expression editor.
+                      event.preventDefault();
+                    }}
+                    onClick={() => {
+                      onSelectPath(row.expressionPath);
+                    }}
+                  >
+                    Insert
+                  </Button>
+                }
                 onExpand={(expanded) => {
                   setExpandedIds((previous) => {
                     const next = new Set(previous);
@@ -608,9 +630,14 @@ export const BindingDataTree = ({
                     truncate
                     css={
                       row.label === undefined
-                        ? { minWidth: 0, flexGrow: 1 }
+                        ? {
+                            minWidth: 0,
+                            flexGrow: 1,
+                            marginRight: theme.spacing[16],
+                          }
                         : {
                             marginLeft: theme.spacing[3],
+                            marginRight: theme.spacing[16],
                             maxWidth: "45%",
                             flexShrink: 0,
                           }
