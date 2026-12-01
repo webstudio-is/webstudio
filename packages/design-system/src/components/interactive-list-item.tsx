@@ -124,6 +124,7 @@ type Props = ComponentProps<typeof ItemButton> & {
   focused?: boolean;
   state?: "open";
   active?: boolean;
+  buttonsOverlay?: boolean;
 };
 
 const ItemWrapper = styled("div", {
@@ -146,6 +147,20 @@ const ItemWrapper = styled("div", {
       display: "none",
     },
   },
+  variants: {
+    buttonsOverlay: {
+      true: {
+        "&[data-active=true]:not(:hover):not(:focus-within)": {
+          [`& ${IconButtonsWrapper}`]: {
+            display: "none",
+          },
+          [`& ${SuffixWrapper}`]: {
+            display: "flex",
+          },
+        },
+      },
+    },
+  },
 });
 
 const FakeSmallButton = styled("div", {
@@ -163,6 +178,7 @@ export const InteractiveListItem = forwardRef(
       focused,
       state,
       active,
+      buttonsOverlay,
       index,
       id,
       hidden,
@@ -172,10 +188,11 @@ export const InteractiveListItem = forwardRef(
     }: Props,
     ref: Ref<HTMLButtonElement>
   ) => {
-    const buttonsCount = buttons
-      ? // When children is a single element, count results in 0
-        Children.count(buttons.props.children) || 1
-      : 0;
+    const buttonsCount =
+      buttons && buttonsOverlay !== true
+        ? // When children is a single element, count results in 0
+          Children.count(buttons.props.children) || 1
+        : 0;
 
     const fakeButtonsCount = Math.max(buttonsCount, suffix ? 1 : 0);
 
@@ -194,6 +211,7 @@ export const InteractiveListItem = forwardRef(
       <ArrowFocus
         render={({ handleKeyDown }) => (
           <ItemWrapper
+            buttonsOverlay={buttonsOverlay}
             onKeyDown={(event) => {
               if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
                 handleKeyDown(event);

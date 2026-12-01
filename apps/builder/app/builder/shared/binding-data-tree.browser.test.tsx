@@ -104,10 +104,10 @@ test("shows full original string in tooltip on hover only for strings truncated 
       countSummary!,
       objectSummary!,
     ]) {
-      await userEvent.hover(element);
+      await userEvent.hover(element, { force: true });
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(document.querySelector('[role="tooltip"]')).toBeNull();
-      await userEvent.unhover(element);
+      await userEvent.unhover(element, { force: true });
     }
 
     // Truncated string (> 60 chars) shows the full original string in the tooltip on hover.
@@ -116,15 +116,24 @@ test("shows full original string in tooltip on hover only for strings truncated 
       .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
       .toBe(longText);
 
-    // Clicking the shortened value still selects the tree row path.
+    // Clicking the shortened value must not insert; only the Insert button inserts.
     await userEvent.click(longSummary!);
+    expect(onSelectPath).not.toHaveBeenCalled();
+
+    const longRowInsertButton = Array.from(
+      longSummary!
+        .closest("[data-selection-state]")!
+        .querySelectorAll<HTMLButtonElement>("[data-tree-action] button")
+    ).find((button) => button.textContent === "Insert");
+    expect(longRowInsertButton).toBeDefined();
+    await userEvent.click(longRowInsertButton!);
     expect(onSelectPath).toHaveBeenCalledWith("item.longText");
   } finally {
     await cleanup();
   }
 });
 
-test("preserves keyboard expand/collapse and click behavior on tree rows with truncated strings", async () => {
+test("preserves keyboard expand/collapse and Insert-button behavior on tree rows with truncated strings", async () => {
   const onSelectPath = vi.fn();
   const { container, cleanup } = await renderTree({
     value: {
@@ -158,15 +167,26 @@ test("preserves keyboard expand/collapse and click behavior on tree rows with tr
     );
     expect(childRowButtons.length).toBe(3);
 
-    // Click the newly revealed child row.
+    // Clicking the newly revealed child row does not insert.
     await userEvent.click(childRowButtons[2]);
+    expect(onSelectPath).not.toHaveBeenCalled();
+
+    // Hovering and clicking its Insert button inserts the path.
+    await userEvent.hover(childRowButtons[2]);
+    const childInsertButton = Array.from(
+      childRowButtons[2].parentElement!.querySelectorAll<HTMLButtonElement>(
+        "[data-tree-action] button"
+      )
+    ).find((button) => button.textContent === "Insert");
+    expect(childInsertButton).toBeDefined();
+    await userEvent.click(childInsertButton!);
     expect(onSelectPath).toHaveBeenCalledWith("item.nested.child");
   } finally {
     await cleanup();
   }
 });
 
-test("displays only the value for primitive roots while keeping them clickable to insert the variable path", async () => {
+test("displays only the value for primitive roots and inserts via the Insert button only", async () => {
   const cases = [
     {
       variableName: "title",
@@ -212,6 +232,16 @@ test("displays only the value for primitive roots while keeping them clickable t
       expect(buttons[0].textContent).not.toContain(variableName);
 
       await userEvent.click(buttons[0]);
+      expect(onSelectPath).not.toHaveBeenCalled();
+
+      await userEvent.hover(buttons[0]);
+      const insertButton = Array.from(
+        buttons[0].parentElement!.querySelectorAll<HTMLButtonElement>(
+          "[data-tree-action] button"
+        )
+      ).find((button) => button.textContent === "Insert");
+      expect(insertButton).toBeDefined();
+      await userEvent.click(insertButton!);
       expect(onSelectPath).toHaveBeenCalledWith(expectedPath);
     } finally {
       await cleanup();
@@ -241,6 +271,15 @@ test("displays only the value for primitive roots while keeping them clickable t
       .toBe(longText);
 
     await userEvent.click(buttons[0]);
+    expect(onSelectLongPath).not.toHaveBeenCalled();
+
+    const insertButton = Array.from(
+      buttons[0].parentElement!.querySelectorAll<HTMLButtonElement>(
+        "[data-tree-action] button"
+      )
+    ).find((button) => button.textContent === "Insert");
+    expect(insertButton).toBeDefined();
+    await userEvent.click(insertButton!);
     expect(onSelectLongPath).toHaveBeenCalledWith("description");
   } finally {
     await cleanup();

@@ -387,7 +387,7 @@ const BindingPanel = ({
             <Box
               css={{
                 paddingInline: theme.panel.paddingInline,
-                paddingTop: theme.spacing[3],
+                paddingTop: theme.spacing[2],
               }}
             >
               <SearchField
@@ -431,7 +431,7 @@ const BindingPanel = ({
             ) : (
               <Box
                 css={{
-                  paddingTop: theme.spacing[3],
+                  paddingTop: theme.spacing[2],
                   paddingBottom: theme.spacing[5],
                 }}
               >
@@ -443,14 +443,8 @@ const BindingPanel = ({
                         key={identifier}
                         id={identifier}
                         index={index}
-                        label={
-                          <Label
-                            truncate
-                            css={{ marginRight: theme.spacing[13] }}
-                          >
-                            {name}
-                          </Label>
-                        }
+                        buttonsOverlay
+                        label={<Label truncate>{name}</Label>}
                         active={activeVariableId === identifier}
                         onClick={() => {
                           setSelectedVariableId(identifier);

@@ -9,7 +9,6 @@ import {
   TreeNode,
   TreeNodeLabel,
   TreeRoot,
-  treeActionBoundary,
   theme,
 } from "@webstudio-is/design-system";
 import { parseStaticMemberPath } from "@webstudio-is/expression";
@@ -517,13 +516,24 @@ export const BindingDataTree = ({
       css={{
         flexGrow: 1,
         minHeight: 0,
-        [treeActionBoundary]: `calc(100% + ${theme.spacing[6]})`,
       }}
     >
       <Box
         css={{
           paddingTop: theme.spacing[3],
           paddingBottom: theme.spacing[5],
+          "& [data-tree-action]": {
+            position: "absolute",
+            right: theme.spacing[6],
+            top: 0,
+            left: "auto",
+            translate: "none",
+            pointerEvents: "none",
+          },
+          "& [data-selection-state]:is(:hover, :has(:focus-visible)) > [data-tree-action]":
+            {
+              pointerEvents: "auto",
+            },
         }}
       >
         <TreeRoot>
@@ -568,11 +578,10 @@ export const BindingDataTree = ({
                 tabbable={index === 0}
                 isSelected={row.id === selectedBinding?.nodeId}
                 isExpanded={row.isExpanded}
-                actionCount={2}
+                actionCount={0}
                 action={
                   <Button
                     tabIndex={-1}
-                    css={{ position: "relative", left: theme.spacing[6] }}
                     onPointerDown={(event) => {
                       // Keep focus and text selection in the expression editor.
                       event.preventDefault();
@@ -607,9 +616,6 @@ export const BindingDataTree = ({
                     // stays inside the row while the row highlight aligns flush with the divider.
                     paddingLeft: `calc(28px + ${row.level} * 16px)`,
                   },
-                  onClick: () => {
-                    onSelectPath(row.expressionPath);
-                  },
                   onPointerDown: (event) => {
                     // Keep focus and text selection in the expression editor.
                     event.preventDefault();
@@ -633,11 +639,9 @@ export const BindingDataTree = ({
                         ? {
                             minWidth: 0,
                             flexGrow: 1,
-                            marginRight: theme.spacing[16],
                           }
                         : {
                             marginLeft: theme.spacing[3],
-                            marginRight: theme.spacing[16],
                             maxWidth: "45%",
                             flexShrink: 0,
                           }
