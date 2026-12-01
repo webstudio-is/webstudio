@@ -1,5 +1,6 @@
 import { page } from "@vitest/browser/context";
 import { createElement, memo } from "react";
+import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { afterEach, expect, test, vi } from "vitest";
@@ -375,4 +376,113 @@ test("tree actions stay transparent over selected and hovered rows", async () =>
   await page.elementLocator(node).hover();
 
   expect(getComputedStyle(action).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+});
+
+test("ignores keyboard shortcuts from a portaled TreeNode action", () => {
+  const container = document.createElement("div");
+  const portalHost = document.createElement("div");
+  document.body.append(container, portalHost);
+  root = createRoot(container);
+  const onExpand = vi.fn();
+
+  act(() => {
+    root?.render(
+      createElement(
+        TreeRoot,
+        null,
+        createElement(TreeNode, {
+          level: 1,
+          isSelected: false,
+          isExpanded: false,
+          onExpand,
+          buttonProps: {},
+          action: createPortal(
+            createElement("input", { "aria-label": "Portaled action input" }),
+            portalHost
+          ),
+          children: "First",
+        }),
+        createElement(TreeNode, {
+          level: 1,
+          isSelected: false,
+          buttonProps: {},
+          action: null,
+          children: "Second",
+        })
+      )
+    );
+  });
+
+  const input = portalHost.querySelector<HTMLInputElement>("input")!;
+  input.focus();
+  expect(document.activeElement).toBe(input);
+
+  for (const key of ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", " "]) {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      input.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented, `key "${key}"`).toBe(false);
+    expect(document.activeElement, `key "${key}"`).toBe(input);
+  }
+  expect(onExpand).not.toHaveBeenCalled();
+});
+
+test("ignores keyboard shortcuts from a portaled sibling under TreeRoot", () => {
+  const container = document.createElement("div");
+  const portalHost = document.createElement("div");
+  document.body.append(container, portalHost);
+  root = createRoot(container);
+  const onExpand = vi.fn();
+
+  act(() => {
+    root?.render(
+      createElement(
+        TreeRoot,
+        null,
+        createElement(TreeNode, {
+          level: 1,
+          isSelected: false,
+          isExpanded: false,
+          onExpand,
+          buttonProps: {},
+          action: null,
+          children: "First",
+        }),
+        createElement(TreeNode, {
+          level: 1,
+          isSelected: false,
+          buttonProps: {},
+          action: null,
+          children: "Second",
+        }),
+        createPortal(
+          createElement("input", { "aria-label": "Portaled sibling input" }),
+          portalHost
+        )
+      )
+    );
+  });
+
+  const input = portalHost.querySelector<HTMLInputElement>("input")!;
+  input.focus();
+  expect(document.activeElement).toBe(input);
+
+  for (const key of ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", " "]) {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      input.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented, `key "${key}"`).toBe(false);
+    expect(document.activeElement, `key "${key}"`).toBe(input);
+  }
+  expect(onExpand).not.toHaveBeenCalled();
 });

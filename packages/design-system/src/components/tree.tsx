@@ -110,6 +110,12 @@ const TreeContainer = ({ children }: { children: ReactNode }) => {
         }
       }}
       onKeyDown={(event) => {
+        if (
+          event.target instanceof Node === false ||
+          event.currentTarget.contains(event.target) === false
+        ) {
+          return;
+        }
         cancelFocusRestore();
         if (event.defaultPrevented) {
           return;
@@ -518,6 +524,12 @@ export const TreeNode = ({
     }
   }, [isSelected]);
   const handleKeydown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.target instanceof Node === false ||
+      event.currentTarget.contains(event.target) === false
+    ) {
+      return;
+    }
     nodeProps?.onKeyDown?.(event);
 
     if (event.defaultPrevented) {
