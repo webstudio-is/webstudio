@@ -10,7 +10,11 @@ import {
 } from "@webstudio-is/project-build/runtime";
 import { toggleInstanceShow } from "~/shared/instance-utils/mutation";
 import { insertWebstudioFragmentAt } from "~/shared/instance-utils/insert";
-import { toast } from "@webstudio-is/design-system";
+import {
+  toast,
+  treeMoveShortcuts,
+  type TreeMoveDirection,
+} from "@webstudio-is/design-system";
 import {
   ROOT_INSTANCE_ID,
   isComponentDetachable,
@@ -292,42 +296,47 @@ const requestSelectedPageItemDelete = () => {
 
 type InstanceMoveDirection = "up" | "down" | "intoPreviousSibling" | "out";
 
-export const instanceMoveCommandMetas = [
-  {
+const instanceMoveMetaByTreeDirection = {
+  up: {
     name: "moveInstanceUp",
     label: "Move up",
     description: "Move selected instance above the previous sibling",
     direction: "up",
-    shortcut: "arrowup",
   },
-  {
+  down: {
     name: "moveInstanceDown",
     label: "Move down",
     description: "Move selected instance below the next sibling",
     direction: "down",
-    shortcut: "arrowdown",
   },
-  {
+  out: {
     name: "moveInstanceOut",
     label: "Move out",
     description: "Move selected instance out of its parent",
     direction: "out",
-    shortcut: "arrowleft",
   },
-  {
+  in: {
     name: "moveInstanceIntoPreviousSibling",
     label: "Move in",
     description: "Move selected instance into the previous sibling",
     direction: "intoPreviousSibling",
-    shortcut: "arrowright",
   },
-] as const satisfies readonly {
-  name: string;
-  label: string;
-  description: string;
-  direction: InstanceMoveDirection;
-  shortcut: string;
-}[];
+} as const satisfies Record<
+  TreeMoveDirection,
+  {
+    name: string;
+    label: string;
+    description: string;
+    direction: InstanceMoveDirection;
+  }
+>;
+
+export const instanceMoveCommandMetas = treeMoveShortcuts.map(
+  ({ direction, hotkey }) => ({
+    ...instanceMoveMetaByTreeDirection[direction],
+    shortcut: hotkey,
+  })
+);
 
 type SelectedInstancePath = {
   index: number;

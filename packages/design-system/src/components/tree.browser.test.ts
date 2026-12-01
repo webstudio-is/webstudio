@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { afterEach, expect, test, vi } from "vitest";
 import "../colors/colors.css";
-import { TreeNode, TreeRoot } from "./tree";
+import { treeMoveShortcuts, TreeNode, TreeRoot } from "./tree";
 
 let root: Root | undefined;
 
@@ -385,6 +385,15 @@ test("tree actions stay transparent over selected and hovered rows", async () =>
   expect(getComputedStyle(action).backgroundColor).toBe("rgba(0, 0, 0, 0)");
 });
 
+test("treeMoveShortcuts defines direction, key, and hotkey token mappings", () => {
+  expect(treeMoveShortcuts).toEqual([
+    { direction: "up", key: "ArrowUp", hotkey: "arrowup" },
+    { direction: "down", key: "ArrowDown", hotkey: "arrowdown" },
+    { direction: "out", key: "ArrowLeft", hotkey: "arrowleft" },
+    { direction: "in", key: "ArrowRight", hotkey: "arrowright" },
+  ]);
+});
+
 test.each(["ctrlKey", "metaKey"] as const)(
   "TreeNode onMove maps %s+Arrow keys only when the row button has focus",
   (modifier) => {
@@ -424,14 +433,9 @@ test.each(["ctrlKey", "metaKey"] as const)(
       "[data-tree-action] button"
     )!;
 
-    // Focused row with onMove maps ArrowUp/ArrowDown/ArrowLeft/ArrowRight -> up/down/out/in.
+    // Focused row with onMove maps treeMoveShortcuts keys -> directions.
     rowButton.focus();
-    for (const [key, expected] of [
-      ["ArrowUp", "up"],
-      ["ArrowDown", "down"],
-      ["ArrowLeft", "out"],
-      ["ArrowRight", "in"],
-    ] as const) {
+    for (const { key, direction } of treeMoveShortcuts) {
       const event = new KeyboardEvent("keydown", {
         key,
         [modifier]: true,
@@ -442,9 +446,9 @@ test.each(["ctrlKey", "metaKey"] as const)(
         rowButton.dispatchEvent(event);
       });
       expect(event.defaultPrevented).toBe(true);
-      expect(onMove).toHaveBeenLastCalledWith(expected);
+      expect(onMove).toHaveBeenLastCalledWith(direction);
     }
-    expect(onMove).toHaveBeenCalledTimes(4);
+    expect(onMove).toHaveBeenCalledTimes(treeMoveShortcuts.length);
 
     // Shift+Arrow does not trigger onMove.
     onMove.mockClear();
