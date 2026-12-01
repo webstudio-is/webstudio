@@ -2555,7 +2555,7 @@ test("supports tree row shortcuts, JSON preview, and the expression editor docs 
         )
         .toBeDefined();
 
-      // 4. Expression editor InfoTooltip links the exact sentence to docs.
+      // 4. Expression editor InfoTooltip keeps explanatory sentence as plain text and links top-right IconLink to docs.
       const infoTrigger = dialog.querySelector<HTMLElement>(
         '[aria-label="About the expression editor"]'
       )!;
@@ -2568,16 +2568,35 @@ test("supports tree row shortcuts, JSON preview, and the expression editor docs 
           requestAnimationFrame(() => resolve())
         );
       });
-      const docsLink = Array.from(
-        document.querySelectorAll<HTMLAnchorElement>('[role="tooltip"] a')
+      const infoTooltip = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="tooltip"]')
+      ).find((tooltip) =>
+        tooltip.textContent?.includes(
+          "Use JavaScript syntax to access variables along with comparison and arithmetic operators."
+        )
+      );
+      expect(infoTooltip).toBeDefined();
+      const docsLink = infoTooltip!.querySelector<HTMLAnchorElement>(
+        'a[aria-label="About the expression editor"]'
+      )!;
+      expect(docsLink).not.toBeNull();
+      expect(docsLink.textContent).toBe("");
+      expect(docsLink.getAttribute("href")).toBe(
+        "https://docs.webstudio.is/university/foundations/expression-editor"
+      );
+      expect(docsLink.getAttribute("target")).toBe("_blank");
+      expect(docsLink.getAttribute("rel")).toBe("noreferrer");
+      const sentenceElement = Array.from(
+        infoTooltip!.querySelectorAll<HTMLElement>("*")
       ).find(
-        (anchor) =>
-          anchor.textContent ===
+        (element) =>
+          element.textContent ===
           "Use JavaScript syntax to access variables along with comparison and arithmetic operators."
       );
-      expect(docsLink).toBeDefined();
-      expect(docsLink?.getAttribute("href")).toBe(
-        "https://docs.webstudio.is/university/foundations/expression-editor"
+      expect(sentenceElement).toBeDefined();
+      expect(sentenceElement!.closest("a")).toBeNull();
+      expect(docsLink.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+        sentenceElement!.getBoundingClientRect().right - 1
       );
     }
   );

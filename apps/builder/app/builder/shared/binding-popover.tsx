@@ -20,7 +20,7 @@ import {
   DialogClose,
   FloatingPanel,
   Flex,
-  Link,
+  IconLink,
   PanelContent,
   SearchField,
   SmallIconButton,
@@ -613,21 +613,28 @@ const BindingPanel = ({
               <InfoTooltip
                 label="About the expression editor"
                 content={
-                  <Text>
-                    <Link
-                      href="https://docs.webstudio.is/university/foundations/expression-editor"
-                      target="_blank"
-                      rel="noreferrer"
-                      color="inherit"
-                      variant="inherit"
-                    >
-                      Use JavaScript syntax to access variables along with
-                      comparison and arithmetic operators.
-                    </Link>
-                    <br />
-                    Use the dot notation to access nested object values:
-                    <Text variant="mono">Variable.nested.value</Text>
-                  </Text>
+                  <Flex direction="column" gap="1">
+                    <Flex justify="between" align="start" gap="2">
+                      <Text>
+                        Use JavaScript syntax to access variables along with
+                        comparison and arithmetic operators.
+                      </Text>
+                      <IconLink
+                        aria-label="About the expression editor"
+                        href="https://docs.webstudio.is/university/foundations/expression-editor"
+                        target="_blank"
+                        rel="noreferrer"
+                        color="inherit"
+                        variant="inherit"
+                        size={13}
+                        css={{ flexShrink: 0 }}
+                      />
+                    </Flex>
+                    <Text>
+                      Use the dot notation to access nested object values:
+                      <Text variant="mono">Variable.nested.value</Text>
+                    </Text>
+                  </Flex>
                 }
               />
             </Flex>
