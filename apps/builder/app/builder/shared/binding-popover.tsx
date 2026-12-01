@@ -10,25 +10,16 @@ import {
 } from "react";
 import { useStore } from "@nanostores/react";
 import { matchSorter } from "match-sorter";
-import {
-  ArrowRightIcon,
-  DotIcon,
-  PlusIcon,
-  TrashIcon,
-} from "@webstudio-is/icons";
+import { DotIcon, PlusIcon, TrashIcon } from "@webstudio-is/icons";
 import {
   Box,
   Button,
   cssVar,
   declareCssVar,
   InfoTooltip,
-  InteractiveListArrowFocus,
-  InteractiveListItem,
   DialogClose,
   FloatingPanel,
   Flex,
-  Label,
-  ScrollAreaNative,
   SearchField,
   SmallIconButton,
   SplitView,
@@ -45,8 +36,12 @@ import { computeExpressionWithinScope } from "@webstudio-is/project-build/runtim
 import { ExpressionEditor, type EditorApi } from "./expression-editor";
 import {
   BindingDataTree,
+  BindingVariablesTree,
+  type BindingTreeRange,
   MAX_TREE_DEPTH,
   formatExpressionPath,
+  getValueAtSegments,
+  resolveSelectedBindingPath,
 } from "./binding-data-tree";
 import { normalizeEditorValue } from "~/shared/code-editor-base";
 import { useAsyncValue } from "~/shared/use-async-value";
@@ -253,6 +248,79 @@ const useScopeSearchIndex = (
   };
 };
 
+type PreviewTarget = {
+  variableId: string;
+  segments: Array<string | number>;
+};
+
+const resolveExpressionTarget = ({
+  expression,
+  scopeEntries,
+  aliases,
+}: {
+  expression: string;
+  scopeEntries: ReadonlyArray<[string, unknown]>;
+  aliases: ReadonlyMap<string, string>;
+}): PreviewTarget | undefined => {
+  for (const [identifier, value] of scopeEntries) {
+    const resolved = resolveSelectedBindingPath({
+      expression,
+      variableId: identifier,
+      aliases,
+      value,
+    });
+    if (resolved !== undefined) {
+      return {
+        variableId: identifier,
+        segments: JSON.parse(resolved.nodeId) as Array<string | number>,
+      };
+    }
+  }
+  return undefined;
+};
+
+const resolveInitialPreviewTarget = ({
+  expression,
+  scopeEntries,
+  aliases,
+  usedIdentifiers,
+}: {
+  expression: string;
+  scopeEntries: ReadonlyArray<[string, unknown]>;
+  aliases: ReadonlyMap<string, string>;
+  usedIdentifiers: ReadonlySet<string>;
+}): PreviewTarget | undefined => {
+  const fromExpression = resolveExpressionTarget({
+    expression,
+    scopeEntries,
+    aliases,
+  });
+  if (fromExpression !== undefined) {
+    return fromExpression;
+  }
+  for (const [identifier] of scopeEntries) {
+    if (usedIdentifiers.has(identifier)) {
+      return { variableId: identifier, segments: [] };
+    }
+  }
+  for (const usedIdentifier of usedIdentifiers) {
+    const usedName = aliases.get(usedIdentifier);
+    if (usedName === undefined) {
+      continue;
+    }
+    const matchingEntry = scopeEntries.find(
+      ([identifier]) => (aliases.get(identifier) ?? identifier) === usedName
+    );
+    if (matchingEntry !== undefined) {
+      return { variableId: matchingEntry[0], segments: [] };
+    }
+  }
+  const firstId = scopeEntries[0]?.[0];
+  return firstId !== undefined
+    ? { variableId: firstId, segments: [] }
+    : undefined;
+};
+
 const BindingPanel = ({
   scope,
   aliases,
@@ -293,28 +361,32 @@ const BindingPanel = ({
     }
     return Array.from(entriesByName.values());
   }, [scope, aliases]);
-  const [selectedVariableId, setSelectedVariableId] = useState<
-    string | undefined
-  >(() => {
-    for (const [identifier] of scopeEntries) {
-      if (usedIdentifiers.has(identifier)) {
-        return identifier;
-      }
+  const [previewTarget, setPreviewTarget] = useState<PreviewTarget | undefined>(
+    () =>
+      resolveInitialPreviewTarget({
+        expression: normalizedValue,
+        scopeEntries,
+        aliases,
+        usedIdentifiers,
+      })
+  );
+
+  const expressionTarget = useMemo(
+    () =>
+      resolveExpressionTarget({
+        expression,
+        scopeEntries,
+        aliases,
+      }),
+    [expression, scopeEntries, aliases]
+  );
+
+  useEffect(() => {
+    if (expressionTarget === undefined) {
+      return;
     }
-    for (const usedIdentifier of usedIdentifiers) {
-      const usedName = aliases.get(usedIdentifier);
-      if (usedName === undefined) {
-        continue;
-      }
-      const matchingEntry = scopeEntries.find(
-        ([identifier]) => (aliases.get(identifier) ?? identifier) === usedName
-      );
-      if (matchingEntry !== undefined) {
-        return matchingEntry[0];
-      }
-    }
-    return scopeEntries[0]?.[0];
-  });
+    setPreviewTarget(expressionTarget);
+  }, [expressionTarget]);
 
   const normalizedSearch = search.trim();
   const { searchableScopeEntries, isIndexing } = useScopeSearchIndex(
@@ -332,17 +404,66 @@ const BindingPanel = ({
     }).map((item) => item.entry);
   }, [scopeEntries, searchableScopeEntries, normalizedSearch]);
 
-  const activeVariableId =
-    selectedVariableId !== undefined &&
-    scopeEntries.some(([identifier]) => identifier === selectedVariableId)
-      ? selectedVariableId
-      : scopeEntries[0]?.[0];
+  const activeTarget = useMemo<PreviewTarget | undefined>(() => {
+    if (
+      previewTarget !== undefined &&
+      scopeEntries.some(
+        ([identifier]) => identifier === previewTarget.variableId
+      )
+    ) {
+      return previewTarget;
+    }
+    const firstId = scopeEntries[0]?.[0];
+    return firstId !== undefined
+      ? { variableId: firstId, segments: [] }
+      : undefined;
+  }, [previewTarget, scopeEntries]);
+
+  const activeVariableId = activeTarget?.variableId;
   const activeVariableName =
     activeVariableId !== undefined
       ? (aliases.get(activeVariableId) ?? activeVariableId)
       : undefined;
+  const activeSegments = useMemo(
+    () => activeTarget?.segments ?? [],
+    [activeTarget]
+  );
   const activeVariableValue =
-    activeVariableId !== undefined ? scope[activeVariableId] : undefined;
+    activeVariableId !== undefined
+      ? getValueAtSegments(scope[activeVariableId], activeSegments)
+      : undefined;
+
+  const leftSelectionState = useMemo(() => {
+    if (activeVariableId === undefined || activeVariableName === undefined) {
+      return undefined;
+    }
+    const resolved = resolveSelectedBindingPath({
+      expression: formatExpressionPath(activeVariableName, activeSegments),
+      variableId: activeVariableId,
+      aliases,
+      value: scope[activeVariableId],
+    });
+    if (resolved === undefined) {
+      return undefined;
+    }
+    const ancestorIds = resolved.ancestorIds.map((ancestorId) =>
+      JSON.stringify([
+        activeVariableId,
+        ...(JSON.parse(ancestorId) as Array<string | number>),
+      ])
+    );
+    const visibleRanges = new Map<string, BindingTreeRange>();
+    for (const [rangeKey, range] of resolved.visibleRanges) {
+      visibleRanges.set(
+        JSON.stringify([
+          activeVariableId,
+          ...(JSON.parse(rangeKey) as Array<string | number>),
+        ]),
+        range
+      );
+    }
+    return { ancestorIds, visibleRanges };
+  }, [activeVariableId, activeVariableName, activeSegments, aliases, scope]);
 
   const validate = (expression: string) => {
     const errors = getExpressionErrorMessages({
@@ -377,6 +498,7 @@ const BindingPanel = ({
       start={
         <Flex
           ref={variablesPanelRef}
+          data-panel="variables"
           direction="column"
           css={{
             width: "100%",
@@ -408,84 +530,35 @@ const BindingPanel = ({
               />
             </Box>
           )}
-          <ScrollAreaNative
-            css={{
-              display: "flex",
-              flexDirection: "column",
-              flex: "1 1 0%",
-              width: "100%",
-              minWidth: 0,
-              minHeight: 0,
-              overflowX: "hidden",
-            }}
-          >
-            {scopeEntries.length === 0 || filteredScopeEntries.length === 0 ? (
-              <Flex
-                justify="center"
-                align="center"
-                css={{ height: "100%", padding: theme.spacing[5] }}
-              >
-                <Text variant="labels" color="subtle" align="center">
-                  {scopeEntries.length === 0
-                    ? "No variables available"
-                    : isIndexing
-                      ? "Loading..."
-                      : "No matching variables"}
-                </Text>
-              </Flex>
-            ) : (
-              <Box
-                css={{
-                  paddingTop: theme.spacing[1],
-                  paddingBottom: theme.spacing[5],
-                }}
-              >
-                <InteractiveListArrowFocus>
-                  {filteredScopeEntries.map(([identifier], index) => {
-                    const name = aliases.get(identifier) ?? identifier;
-                    return (
-                      <InteractiveListItem
-                        key={identifier}
-                        id={identifier}
-                        index={index}
-                        buttonsOverlay
-                        label={<Label truncate>{name}</Label>}
-                        active={activeVariableId === identifier}
-                        onClick={() => {
-                          setSelectedVariableId(identifier);
-                        }}
-                        buttons={
-                          <Tooltip content="Insert" openOnFocus>
-                            <SmallIconButton
-                              aria-label="Insert"
-                              tabIndex={-1}
-                              icon={<ArrowRightIcon />}
-                              css={{
-                                backgroundColor: cssVar(
-                                  "--background-floating"
-                                ),
-                                backgroundImage: `linear-gradient(${cssVar("--overlay-interaction-hover")}, ${cssVar("--overlay-interaction-hover")})`,
-                                borderRadius: theme.borderRadius[3],
-                              }}
-                              onPointerDown={(event) => {
-                                // Keep focus and text selection in the expression editor.
-                                event.preventDefault();
-                              }}
-                              onClick={() => {
-                                editorApiRef.current?.replaceSelection(
-                                  formatExpressionPath(name, [])
-                                );
-                              }}
-                            />
-                          </Tooltip>
-                        }
-                      />
-                    );
-                  })}
-                </InteractiveListArrowFocus>
-              </Box>
-            )}
-          </ScrollAreaNative>
+          {scopeEntries.length === 0 || filteredScopeEntries.length === 0 ? (
+            <Flex
+              justify="center"
+              align="center"
+              css={{ flex: "1 1 0%", padding: theme.spacing[5] }}
+            >
+              <Text variant="labels" color="subtle" align="center">
+                {scopeEntries.length === 0
+                  ? "No variables available"
+                  : isIndexing
+                    ? "Loading..."
+                    : "No matching variables"}
+              </Text>
+            </Flex>
+          ) : (
+            <BindingVariablesTree
+              entries={filteredScopeEntries}
+              aliases={aliases}
+              selectedTarget={activeTarget}
+              selectedPathAncestors={leftSelectionState?.ancestorIds}
+              selectedPathRanges={leftSelectionState?.visibleRanges}
+              onSelectNode={(target) => {
+                setPreviewTarget(target);
+              }}
+              onInsertPath={(path) => {
+                editorApiRef.current?.replaceSelection(path);
+              }}
+            />
+          )}
         </Flex>
       }
       end={
@@ -493,15 +566,29 @@ const BindingPanel = ({
           <Box css={panelHeaderCss}>
             <Text variant="labels">Value explorer</Text>
           </Box>
-          <Flex direction="column" css={{ flex: "1 1 0%", minHeight: 0 }}>
+          <Flex
+            data-panel="explorer"
+            direction="column"
+            css={{ flex: "1 1 0%", minHeight: 0 }}
+          >
             <BindingDataTree
               variableId={activeVariableId}
               variableName={activeVariableName}
+              baseSegments={activeSegments}
               aliases={aliases}
               value={activeVariableValue}
               expression={expression}
               hasVariables={scopeEntries.length > 0}
               isLoading={hasPendingResources}
+              onSelectNode={(segments) => {
+                if (activeVariableId === undefined) {
+                  return;
+                }
+                setPreviewTarget({
+                  variableId: activeVariableId,
+                  segments: [...activeSegments, ...segments],
+                });
+              }}
               onSelectPath={(path) => {
                 editorApiRef.current?.replaceSelection(path);
               }}

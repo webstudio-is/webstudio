@@ -185,99 +185,62 @@ test("preserves keyboard expand/collapse and Insert-button behavior on tree rows
   }
 });
 
-test("displays only the value for primitive roots and inserts via the Insert button only", async () => {
+test("renders full-area primitive value without tree rows for primitive roots", async () => {
   const cases = [
     {
       variableName: "title",
       value: "Example",
-      expectedSummary: '"Example"',
-      expectedPath: "title",
+      expectedText: '"Example"',
     },
     {
       variableName: "count",
       value: 42,
-      expectedSummary: "42",
-      expectedPath: "count",
+      expectedText: "42",
     },
     {
       variableName: "isActive",
       value: true,
-      expectedSummary: "true",
-      expectedPath: "isActive",
+      expectedText: "true",
     },
     {
       variableName: "nullable",
       value: null,
-      expectedSummary: "null",
-      expectedPath: "nullable",
+      expectedText: "null",
     },
   ] as const;
 
-  for (const { variableName, value, expectedSummary, expectedPath } of cases) {
-    const onSelectPath = vi.fn();
+  for (const { variableName, value, expectedText } of cases) {
     const { container, cleanup } = await renderTree({
       variableId: variableName,
       variableName,
       value,
-      onSelectPath,
     });
 
     try {
-      const buttons = container.querySelectorAll<HTMLButtonElement>(
-        "button[data-tree-button]"
-      );
-      expect(buttons.length).toBe(1);
-      expect(buttons[0].textContent).toBe(expectedSummary);
-      expect(buttons[0].textContent).not.toContain(variableName);
-
-      await userEvent.click(buttons[0]);
-      expect(onSelectPath).not.toHaveBeenCalled();
-
-      await userEvent.hover(buttons[0]);
-      const insertButton =
-        buttons[0].parentElement!.querySelector<HTMLButtonElement>(
-          '[data-tree-action] button[aria-label="Insert"]'
-        );
-      expect(insertButton).not.toBeNull();
-      await userEvent.click(insertButton!);
-      expect(onSelectPath).toHaveBeenCalledWith(expectedPath);
+      expect(
+        container.querySelectorAll<HTMLButtonElement>(
+          "button[data-tree-button]"
+        ).length
+      ).toBe(0);
+      expect(container.textContent).toBe(expectedText);
     } finally {
       await cleanup();
     }
   }
 
   const longText = `${"a".repeat(60)}XYZ_TAIL`;
-  const onSelectLongPath = vi.fn();
   const { container, cleanup } = await renderTree({
     variableId: "description",
     variableName: "description",
     value: longText,
-    onSelectPath: onSelectLongPath,
   });
 
   try {
-    const buttons = container.querySelectorAll<HTMLButtonElement>(
-      "button[data-tree-button]"
-    );
-    expect(buttons.length).toBe(1);
-    expect(buttons[0].textContent).toBe(JSON.stringify(`${"a".repeat(60)}…`));
-    expect(buttons[0].textContent).not.toContain("description");
-
-    await userEvent.hover(buttons[0].firstElementChild as HTMLElement);
-    await expect
-      .poll(() => document.querySelector('[role="tooltip"]')?.textContent)
-      .toBe(longText);
-
-    await userEvent.click(buttons[0]);
-    expect(onSelectLongPath).not.toHaveBeenCalled();
-
-    const insertButton =
-      buttons[0].parentElement!.querySelector<HTMLButtonElement>(
-        '[data-tree-action] button[aria-label="Insert"]'
-      );
-    expect(insertButton).not.toBeNull();
-    await userEvent.click(insertButton!);
-    expect(onSelectLongPath).toHaveBeenCalledWith("description");
+    expect(
+      container.querySelectorAll<HTMLButtonElement>("button[data-tree-button]")
+        .length
+    ).toBe(0);
+    expect(container.textContent).toBe(JSON.stringify(longText));
   } finally {
     await cleanup();
   }
