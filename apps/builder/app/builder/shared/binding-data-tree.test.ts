@@ -506,6 +506,64 @@ describe("resolveSelectedBindingPath", () => {
     ).toBeUndefined();
   });
 
+  test("matches encoded display aliases with spaces and digits and reveals nested/paginated descendants", () => {
+    const collectionValue = {
+      items: Array.from({ length: 150 }, (_, index) => ({
+        slug: `item-${index}`,
+      })),
+    };
+    const aliases = new Map([
+      ["$ws$dataSource$collectionItem", "Collection Item"],
+      ["$ws$dataSource$item2", "Item 2"],
+    ]);
+
+    const selection = resolveSelectedBindingPath({
+      expression: formatExpressionPath("Collection Item", [
+        "items",
+        120,
+        "slug",
+      ]),
+      variableId: "$ws$dataSource$collectionItem",
+      aliases,
+      value: collectionValue,
+    });
+
+    expect(selection).toEqual({
+      nodeId: '["items",120,"slug"]',
+      ancestorIds: ["[]", '["items"]', '["items",120]'],
+      visibleRanges: new Map([['["items"]', { start: 100, end: 200 }]]),
+    });
+
+    const rows = flattenBindingTree({
+      variableName: "Collection Item",
+      value: collectionValue,
+      expandedIds: new Set(selection!.ancestorIds),
+      visibleRanges: selection!.visibleRanges,
+    });
+
+    expect(
+      rows.find((row) => row.type === "node" && row.id === selection!.nodeId)
+    ).toMatchObject({
+      type: "node",
+      id: '["items",120,"slug"]',
+      expressionPath: `${encodeDataVariableName("Collection Item")}.items[120].slug`,
+      valueSummary: '"item-120"',
+    });
+
+    expect(
+      resolveSelectedBindingPath({
+        expression: formatExpressionPath("Item 2", ["items", 0, "slug"]),
+        variableId: "$ws$dataSource$item2",
+        aliases,
+        value: collectionValue,
+      })
+    ).toEqual({
+      nodeId: '["items",0,"slug"]',
+      ancestorIds: ["[]", '["items"]', '["items",0]'],
+      visibleRanges: new Map(),
+    });
+  });
+
   test("resolves bounded visibleRanges for array and object paths beyond the first page and reveals them in flattenBindingTree", () => {
     const listValue = Array.from({ length: 150 }, (_, index) => ({
       title: `Item ${index}`,

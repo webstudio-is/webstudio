@@ -297,8 +297,10 @@ export const resolveSelectedBindingPath = ({
   }
   const [rootId, ...rawSegments] = parsedPath;
   const displayAlias = aliases?.get(variableId) ?? variableId;
+  const encodedDisplayAlias = encodeDataVariableName(displayAlias);
   const isMatchingRoot =
     rootId === variableId ||
+    rootId === encodedDisplayAlias ||
     (aliases !== undefined &&
       (rootId === displayAlias ||
         (aliases.has(rootId) && aliases.get(rootId) === displayAlias)));
