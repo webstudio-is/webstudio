@@ -2025,3 +2025,64 @@ test("incrementally schedules large collection indexing across tasks without blo
     }
   );
 });
+
+test("inserts ${path} into template-literal text and replaces full static path when caret is strictly inside it", async () => {
+  await withOpenBindingPopover(
+    {
+      first: { title: "First" },
+      second: { label: "Second" },
+    },
+    async ({ dialog }) => {
+      const editor = dialog.querySelector<HTMLElement>('[role="textbox"]')!;
+      const view = EditorView.findFromDOM(editor)!;
+
+      // Put an open template literal in the editor with caret inside template text.
+      act(() => {
+        view.focus();
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: "`Hello `" },
+          selection: { anchor: "`Hello ".length },
+        });
+      });
+
+      const firstVariableButton = Array.from(
+        dialog.querySelectorAll<HTMLButtonElement>("button[data-list-item]")
+      ).find((element) => element.textContent === "first");
+      expect(firstVariableButton).toBeDefined();
+      await act(async () => {
+        await userEvent.click(firstVariableButton!);
+      });
+      const titleNode = Array.from(
+        dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+      ).find((element) => element.textContent?.includes("title"));
+      expect(titleNode).toBeDefined();
+      await act(async () => {
+        await userEvent.click(titleNode!);
+      });
+      expect(view.state.doc.toString()).toBe("`Hello ${first.title}`");
+
+      // Place caret strictly inside `first.title` inside `${...}`.
+      const innerPos = "`Hello ${fir".length;
+      act(() => {
+        view.focus();
+        view.dispatch({ selection: { anchor: innerPos } });
+      });
+
+      const secondVariableButton = Array.from(
+        dialog.querySelectorAll<HTMLButtonElement>("button[data-list-item]")
+      ).find((element) => element.textContent === "second");
+      expect(secondVariableButton).toBeDefined();
+      await act(async () => {
+        await userEvent.click(secondVariableButton!);
+      });
+      const labelNode = Array.from(
+        dialog.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+      ).find((element) => element.textContent?.includes("label"));
+      expect(labelNode).toBeDefined();
+      await act(async () => {
+        await userEvent.click(labelNode!);
+      });
+      expect(view.state.doc.toString()).toBe("`Hello ${second.label}`");
+    }
+  );
+});

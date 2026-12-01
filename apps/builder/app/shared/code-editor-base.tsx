@@ -347,6 +347,10 @@ export const getTemplateInsertion = ({
   };
 };
 
+export type EditorReplacement =
+  | string
+  | { from: number; to: number; insert: string };
+
 type EditorContentProps = {
   editorApiRef?: RefObject<undefined | EditorApi>;
   ariaLabel?: string;
@@ -359,7 +363,7 @@ type EditorContentProps = {
   showLineNumbers?: boolean;
   chromeless?: boolean;
   resetHistoryOnExternalChange?: boolean;
-  formatReplacement?: (state: EditorState, text: string) => string;
+  formatReplacement?: (state: EditorState, text: string) => EditorReplacement;
   value?: string;
   onChange: (value: string) => void;
   onChangeComplete: (value: string, event?: FocusEvent) => void;
@@ -567,7 +571,17 @@ export const EditorContent = ({
       const replacement = formatReplacement
         ? formatReplacement(view.state, string)
         : string;
-      view.dispatch(view.state.replaceSelection(replacement));
+      view.dispatch(
+        typeof replacement === "string"
+          ? view.state.replaceSelection(replacement)
+          : {
+              changes: replacement,
+              selection: {
+                anchor: replacement.from + replacement.insert.length,
+              },
+              scrollIntoView: true,
+            }
+      );
       view.focus();
     },
     insertTemplate({ prefix, suffix, placeholder }) {

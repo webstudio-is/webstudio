@@ -6,7 +6,7 @@ import {
   type RefObject,
 } from "react";
 import { matchSorter } from "match-sorter";
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
 import { type EditorState, Facet, RangeSetBuilder } from "@codemirror/state";
 import {
   type DecorationSet,
@@ -51,6 +51,7 @@ import {
   EditorDialogButton,
   EditorDialogControl,
   type EditorApi,
+  type EditorReplacement,
   foldGutterExtension,
   getCodeEditorCssVars,
   linterTooltipTheme,
@@ -583,20 +584,259 @@ const PRECEDING_IDENTIFIER_TOKENS = new Set([
   "PrivatePropertyName",
 ]);
 
+const isClosedTemplateString = (state: EditorState, node: SyntaxNode) => {
+  if (node.to - node.from < 2) {
+    return false;
+  }
+  if (state.doc.sliceString(node.to - 1, node.to) !== "`") {
+    return false;
+  }
+  const lastChild = node.lastChild;
+  if (lastChild && (lastChild.type.isError || lastChild.to === node.to)) {
+    return false;
+  }
+  return true;
+};
+
+const isPositionInsideInterpolation = (
+  interpolation: SyntaxNode,
+  pos: number
+) => {
+  const start = interpolation.firstChild;
+  if (start?.name !== "InterpolationStart") {
+    return false;
+  }
+  const lastChild = interpolation.lastChild;
+  const end = lastChild?.name === "InterpolationEnd" ? lastChild : null;
+  if (end) {
+    return pos > start.from && pos < end.to;
+  }
+  return pos > start.from && pos <= interpolation.to;
+};
+
+const getEnclosingTemplateTextNode = (
+  state: EditorState,
+  tree: Tree,
+  pos: number
+): SyntaxNode | undefined => {
+  let node: SyntaxNode | null = tree.resolveInner(pos, -1);
+  while (node) {
+    if (node.name === "Interpolation") {
+      if (isPositionInsideInterpolation(node, pos)) {
+        return;
+      }
+      node = node.parent;
+      continue;
+    }
+    if (node.name === "TemplateString") {
+      const closed = isClosedTemplateString(state, node);
+      if (pos > node.from && (closed ? pos < node.to : pos <= node.to)) {
+        return node;
+      }
+      return;
+    }
+    node = node.parent;
+  }
+  return;
+};
+
+const isInsideTemplateLiteralText = (
+  state: EditorState,
+  tree: Tree,
+  from: number,
+  to: number
+): boolean => {
+  const startTemplate = getEnclosingTemplateTextNode(state, tree, from);
+  if (startTemplate === undefined) {
+    return false;
+  }
+  if (from === to) {
+    return true;
+  }
+  const endTemplate = getEnclosingTemplateTextNode(state, tree, to);
+  if (
+    endTemplate === undefined ||
+    endTemplate.from !== startTemplate.from ||
+    endTemplate.to !== startTemplate.to
+  ) {
+    return false;
+  }
+  for (
+    let child = startTemplate.firstChild;
+    child !== null;
+    child = child.nextSibling
+  ) {
+    if (child.name === "Interpolation" && from < child.to && to > child.from) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const isStaticMemberExpression = (node: SyntaxNode): boolean => {
+  if (node.name !== "MemberExpression") {
+    return false;
+  }
+  const object = node.firstChild;
+  if (object === null || object.type.isError) {
+    return false;
+  }
+  if (object.name !== "VariableName" && !isStaticMemberExpression(object)) {
+    return false;
+  }
+  const operator = object.nextSibling;
+  if (operator === null || operator.type.isError) {
+    return false;
+  }
+  if (operator.name === ".") {
+    const property = operator.nextSibling;
+    return (
+      property !== null &&
+      !property.type.isError &&
+      property.name === "PropertyName" &&
+      property.nextSibling === null
+    );
+  }
+  if (operator.name === "[") {
+    const key = operator.nextSibling;
+    const closeBracket = key?.nextSibling ?? null;
+    if (
+      key === null ||
+      key.type.isError ||
+      closeBracket === null ||
+      closeBracket.type.isError ||
+      closeBracket.name !== "]" ||
+      closeBracket.nextSibling !== null
+    ) {
+      return false;
+    }
+    if (key.name === "Number") {
+      return true;
+    }
+    if (key.name === "String") {
+      return key.to - key.from >= 2 && key.firstChild === null;
+    }
+    return false;
+  }
+  return false;
+};
+
+const isSameNode = (left: SyntaxNode | null, right: SyntaxNode) =>
+  left !== null &&
+  left.from === right.from &&
+  left.to === right.to &&
+  left.name === right.name;
+
+const getStaticDataPathRange = (
+  tree: Tree,
+  pos: number
+): { from: number; to: number } | undefined => {
+  let node: SyntaxNode | null = tree.resolveInner(pos, -1);
+  if (node.name !== "VariableName") {
+    if (node.parent?.name === "MemberExpression") {
+      node = node.parent;
+    } else {
+      return;
+    }
+  }
+  if (node.name === "MemberExpression" && !isStaticMemberExpression(node)) {
+    return;
+  }
+  while (
+    node.parent?.name === "MemberExpression" &&
+    isSameNode(node.parent.firstChild, node)
+  ) {
+    if (!isStaticMemberExpression(node.parent)) {
+      return;
+    }
+    node = node.parent;
+  }
+  let callee = node;
+  while (callee.parent?.name === "ParenthesizedExpression") {
+    callee = callee.parent;
+  }
+  const calleeParent = callee.parent;
+  if (
+    calleeParent &&
+    ((calleeParent.name === "CallExpression" &&
+      isSameNode(calleeParent.firstChild, callee)) ||
+      (calleeParent.name === "TaggedTemplateExpression" &&
+        isSameNode(calleeParent.firstChild, callee)) ||
+      (calleeParent.name === "NewExpression" &&
+        calleeParent.firstChild?.name === "new" &&
+        isSameNode(calleeParent.firstChild.nextSibling, callee)))
+  ) {
+    return;
+  }
+  if (node.from < pos && pos < node.to) {
+    return { from: node.from, to: node.to };
+  }
+  return;
+};
+
+const getTemplateEscapeNode = (
+  tree: Tree,
+  pos: number
+): SyntaxNode | undefined => {
+  const inner = tree.resolveInner(pos, -1);
+  if (
+    inner.name === "Escape" &&
+    inner.from < pos &&
+    pos < inner.to &&
+    inner.parent?.name === "TemplateString"
+  ) {
+    return inner;
+  }
+  return;
+};
+
 /**
- * Prevents an inserted binding path from merging into an immediately
+ * Formats an inserted binding path for template-literal text (`${path}`),
+ * replaces a complete static data path when the collapsed caret is strictly
+ * inside it, and prevents an inserted path from merging into an immediately
  * preceding identifier token (e.g. `sanity_url` + `company$32$name`).
  */
 export const getExpressionPathInsertion = (
   state: EditorState,
   path: string
-): string => {
-  const { from } = state.selection.main;
+): EditorReplacement => {
+  if (state.selection.ranges.length > 1) {
+    return path;
+  }
+  const { from, to } = state.selection.main;
+  const tree =
+    ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
+
+  if (from === to) {
+    const escapeNode = getTemplateEscapeNode(tree, from);
+    if (escapeNode) {
+      const escapeText = state.doc.sliceString(escapeNode.from, escapeNode.to);
+      return {
+        from: escapeNode.from,
+        to: escapeNode.to,
+        insert: `\${${path}}${escapeText}`,
+      };
+    }
+  }
+
+  if (isInsideTemplateLiteralText(state, tree, from, to)) {
+    return `\${${path}}`;
+  }
+
+  if (from === to) {
+    const staticPathRange = getStaticDataPathRange(tree, from);
+    if (staticPathRange) {
+      return {
+        from: staticPathRange.from,
+        to: staticPathRange.to,
+        insert: path,
+      };
+    }
+  }
+
   if (from === 0) {
     return path;
   }
-  const tree =
-    ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
   const tokenBefore = tree.resolveInner(from, -1);
   if (
     PRECEDING_IDENTIFIER_TOKENS.has(tokenBefore.name) &&
