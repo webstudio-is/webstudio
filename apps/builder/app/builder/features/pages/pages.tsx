@@ -11,7 +11,6 @@ import {
   PanelTitle,
   Separator,
   TreeSortableItem,
-  updateTreeExpandedIds,
   type TreeDropTarget,
   toast,
   ScrollAreaNative,
@@ -58,6 +57,7 @@ import {
 import { $pages } from "~/shared/sync/data-stores";
 import {
   canDropPageTarget,
+  getAllChildrenAndSelf,
   getStoredPageDropTarget,
 } from "@webstudio-is/project-build/runtime";
 import { duplicateFolder, getPageDisplayName, isFolder } from "./page-utils";
@@ -383,20 +383,18 @@ const PagesTree = ({
       <TreeRoot>
         {flatPagesTree.map((item, index) => {
           const handleExpand = (isExpanded: boolean, all: boolean) => {
-            $expandedItems.set(
-              updateTreeExpandedIds({
-                expandedIds: $expandedItems.get(),
-                node: item.id,
-                getId: (id) => id,
-                getChildren: (id) =>
-                  (pages.folders.get(id)?.children ?? []).filter((childId) =>
-                    pages.folders.has(childId)
-                  ),
-                expanded: isExpanded,
-                all,
-                maxNodes: Number.MAX_SAFE_INTEGER,
-              })
-            );
+            const expandedItems = new Set($expandedItems.get());
+            const items = all
+              ? getAllChildrenAndSelf(item.id, pages.folders, "folder")
+              : [item.id];
+            for (const itemId of items) {
+              if (isExpanded) {
+                expandedItems.add(itemId);
+              } else {
+                expandedItems.delete(itemId);
+              }
+            }
+            $expandedItems.set(expandedItems);
           };
 
           return (

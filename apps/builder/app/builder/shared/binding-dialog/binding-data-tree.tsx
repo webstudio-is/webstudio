@@ -16,7 +16,6 @@ import {
   cssVar,
   selectedItemBackground,
   theme,
-  updateTreeExpandedIds,
 } from "@webstudio-is/design-system";
 import { parseStaticMemberPath } from "@webstudio-is/expression";
 import { encodeDataVariableName } from "@webstudio-is/project-build/runtime";
@@ -719,14 +718,13 @@ export const updateExpandedIdsForNode = ({
   all: boolean;
 }): Set<string> => {
   if (all === false) {
-    return updateTreeExpandedIds({
-      expandedIds: previous,
-      node: id,
-      getId: (nodeId) => nodeId,
-      getChildren: () => [],
-      expanded,
-      all: false,
-    });
+    const next = new Set(previous);
+    if (expanded) {
+      next.add(id);
+    } else {
+      next.delete(id);
+    }
+    return next;
   }
 
   let parsedPath: [string, ...(string | number)[]];
@@ -740,34 +738,21 @@ export const updateExpandedIdsForNode = ({
     return new Set(previous);
   }
 
+  if (expanded === false) {
+    const next = new Set(previous);
+    for (const existingId of previous) {
+      if (isDescendantNodeId(existingId, parsedPath)) {
+        next.delete(existingId);
+      }
+    }
+    next.delete(id);
+    return next;
+  }
+
   const [variableId, ...segments] = parsedPath;
   const rootEntry = entries.find(([key]) => key === variableId);
   if (rootEntry === undefined) {
-    return updateTreeExpandedIds({
-      expandedIds: previous,
-      node: id,
-      getId: (nodeId) => nodeId,
-      getChildren: () => [],
-      isDescendantId:
-        expanded === false
-          ? (candidateId) => isDescendantNodeId(candidateId, parsedPath)
-          : undefined,
-      expanded,
-      all: true,
-    });
-  }
-
-  if (expanded === false) {
-    return updateTreeExpandedIds({
-      expandedIds: previous,
-      node: id,
-      getId: (nodeId) => nodeId,
-      getChildren: () => [],
-      isDescendantId: (candidateId) =>
-        isDescendantNodeId(candidateId, parsedPath),
-      expanded: false,
-      all: true,
-    });
+    return new Set(previous);
   }
 
   let currentValue = rootEntry[1];
