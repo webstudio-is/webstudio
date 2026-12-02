@@ -11,6 +11,7 @@ import {
 import { toggleInstanceShow } from "~/shared/instance-utils/mutation";
 import { insertWebstudioFragmentAt } from "~/shared/instance-utils/insert";
 import {
+  copyTextToClipboard,
   toast,
   treeMoveShortcuts,
   type TreeMoveDirection,
@@ -959,7 +960,7 @@ export const { emitCommand, subscribeCommands } = createCommandsEmitter({
           return;
         }
         try {
-          await navigator.clipboard.writeText(link);
+          await copyTextToClipboard(link);
         } catch {
           toast.error("Could not copy link");
         }

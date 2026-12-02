@@ -24,6 +24,7 @@ import {
   IconButton,
   MenuItemButton,
   MenuList,
+  copyTextToClipboard,
 } from "@webstudio-is/design-system";
 import { CheckMarkIcon, CopyIcon, DynamicPageIcon } from "@webstudio-is/icons";
 import {
@@ -67,8 +68,11 @@ const useCopyUrl = (pageUrl: string) => {
     copyIcon = <CheckMarkIcon />;
   }
   const onClick = () => {
-    navigator.clipboard.writeText(pageUrl);
-    setCopyState("copied");
+    void copyTextToClipboard(pageUrl)
+      .then(() => {
+        setCopyState("copied");
+      })
+      .catch(() => {});
   };
   return {
     tooltipProps: {

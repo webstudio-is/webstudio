@@ -10,6 +10,7 @@ import {
   DropdownMenuItem,
   Button,
   SmallIconButton,
+  copyTextToClipboard,
   toast,
 } from "@webstudio-is/design-system";
 import { EllipsesIcon } from "@webstudio-is/icons";
@@ -58,7 +59,7 @@ const getVariableToDelete = (variable: DataSource): VariableToDelete => {
 
 const copyVariable = async (variable: DataSource) => {
   try {
-    await navigator.clipboard.writeText(
+    await copyTextToClipboard(
       serializeVariable(variable, $resources.get(), $dataSources.get())
     );
   } catch (error) {

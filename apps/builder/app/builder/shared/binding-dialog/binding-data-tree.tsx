@@ -12,6 +12,7 @@ import {
   TreeNode,
   TreeNodeLabel,
   TreeRoot,
+  copyTextToClipboard,
   cssVar,
   selectedItemBackground,
   theme,
@@ -19,10 +20,7 @@ import {
 } from "@webstudio-is/design-system";
 import { parseStaticMemberPath } from "@webstudio-is/expression";
 import { encodeDataVariableName } from "@webstudio-is/project-build/runtime";
-import {
-  CopyToClipboard,
-  copyTextToClipboard,
-} from "~/shared/copy-to-clipboard";
+import { CopyToClipboard } from "~/shared/copy-to-clipboard";
 
 const IDENTIFIER_PATTERN = /^[\p{ID_Start}$_][\p{ID_Continue}$_]*$/u;
 export const MAX_TREE_DEPTH = 50;
@@ -659,7 +657,9 @@ const BindingTreeView = ({
                     ) {
                       event.preventDefault();
                       event.stopPropagation();
-                      void copyTextToClipboard(row.expressionPath);
+                      void copyTextToClipboard(row.expressionPath).catch(
+                        () => {}
+                      );
                     }
                   }
                 },
