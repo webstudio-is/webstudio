@@ -16,7 +16,7 @@ import {
   ExpressionEditor,
 } from "~/builder/shared/expression-editor";
 import { BindingPopover } from "~/builder/shared/binding-dialog/binding-popover";
-import { evaluateExpressionWithinScope } from "~/builder/shared/evaluate-expression";
+import { computeExpressionWithinScope } from "@webstudio-is/project-build/runtime";
 import { getResourceScopeForInstance } from "./resource-scope";
 import { getFormProgressCompletionScope } from "./form-context-preview";
 
@@ -112,7 +112,7 @@ test("Resource expression suggests example file fields while evaluating real emp
       expect.arrayContaining(["id", "fieldName", "name", "size", "type"])
     );
     expect(
-      await evaluateExpressionWithinScope(
+      await computeExpressionWithinScope(
         `${encodeDataSourceVariable(variable.id)}.files.length`,
         scope
       )

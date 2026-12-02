@@ -51,11 +51,11 @@ import {
   $props,
   $resources,
 } from "~/shared/sync/data-stores";
-import { evaluateExpressionWithinScope } from "~/builder/shared/evaluate-expression";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { useAsyncValue } from "~/shared/use-async-value";
 import {
+  computeExpressionWithinScope,
   createResourceFieldsFromFormData,
   getExpressionErrorMessages,
   getResourceExpressionErrors,
@@ -92,7 +92,7 @@ const EmailExpressionField = ({
 }) => {
   const id = useId();
   const evaluatedValue = useAsyncValue(
-    () => evaluateExpressionWithinScope(expression, scope),
+    () => computeExpressionWithinScope(expression, scope),
     [expression, scope],
     ""
   );

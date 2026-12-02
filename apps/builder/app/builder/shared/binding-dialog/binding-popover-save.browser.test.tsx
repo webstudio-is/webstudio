@@ -12,7 +12,7 @@ import {
 } from "@webstudio-is/sdk";
 import { $builderMode } from "~/shared/nano-states";
 import { BindingPopover } from "./binding-popover";
-import { evaluateExpressionWithinScope } from "../evaluate-expression";
+import { computeExpressionWithinScope } from "@webstudio-is/project-build/runtime";
 import * as stories from "./binding-popover.stories";
 
 const { Bound: BoundStory } = composeStories(stories);
@@ -1500,7 +1500,7 @@ test("preserves two distinct variable references when inserting a root variable 
     );
     const savedExpression = onChange.mock.calls[0][0] as string;
     await expect(
-      evaluateExpressionWithinScope(savedExpression, scope)
+      computeExpressionWithinScope(savedExpression, scope)
     ).resolves.toBe("sanity_urlcompany name");
   } finally {
     await act(async () => root.unmount());

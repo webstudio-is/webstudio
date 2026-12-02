@@ -6,7 +6,7 @@ import {
   type QueryValueEditorProps,
 } from "@webstudio-is/query-builder-react";
 import type { QueryDefinition } from "@webstudio-is/query-builder";
-import { evaluateExpressionWithinScope } from "./evaluate-expression";
+import { computeExpressionWithinScope } from "@webstudio-is/project-build/runtime";
 import { BindableExpressionControl } from "./bindable-expression";
 import { ExpressionEditor, formatValue } from "./expression-editor";
 import { useAsyncValue } from "~/shared/use-async-value";
@@ -29,7 +29,7 @@ const BoundExpression = ({
 }) => {
   const bound = isLiteralExpression(value) === false;
   const evaluatedValue = useAsyncValue(
-    () => evaluateExpressionWithinScope(value, scope),
+    () => computeExpressionWithinScope(value, scope),
     [scope, value],
     undefined
   );

@@ -47,7 +47,7 @@ import {
   resolveInitialPreviewTarget,
   traverseScopeTerms,
 } from "./binding-popover-utils";
-import { evaluateExpressionWithinScope } from "../evaluate-expression";
+import { computeExpressionWithinScope } from "@webstudio-is/project-build/runtime";
 import { ValuePreviewFrame } from "../variable-value-preview";
 import { normalizeEditorValue } from "~/shared/code-editor-base";
 import { useAsyncValue } from "~/shared/use-async-value";
@@ -618,7 +618,7 @@ export const BindingPopover = ({
   const isDesignMode = useStore($isDesignMode);
   const normalizedValue = normalizeEditorValue(value);
   const evaluatedValue = useAsyncValue(
-    () => evaluateExpressionWithinScope(normalizedValue, scope),
+    () => computeExpressionWithinScope(normalizedValue, scope),
     [normalizedValue, scope],
     undefined
   );
@@ -664,7 +664,7 @@ export const BindingPopover = ({
                   return;
                 }
                 // inline variables and close dialog
-                const evaluatedValue = await evaluateExpressionWithinScope(
+                const evaluatedValue = await computeExpressionWithinScope(
                   normalizedValue,
                   scope
                 );

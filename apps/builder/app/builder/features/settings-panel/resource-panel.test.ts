@@ -49,18 +49,18 @@ import type { PanelApi } from "./variable-editors/shared/variable-panel-api";
 const { expressionEvaluations } = vi.hoisted(() => ({
   expressionEvaluations: vi.fn(),
 }));
-vi.mock("~/builder/shared/evaluate-expression", async (importOriginal) => {
+vi.mock("@webstudio-is/project-build/runtime", async (importOriginal) => {
   const actual =
     await importOriginal<
-      typeof import("~/builder/shared/evaluate-expression")
+      typeof import("@webstudio-is/project-build/runtime")
     >();
   return {
     ...actual,
-    evaluateExpressionWithinScope: (
-      ...args: Parameters<typeof actual.evaluateExpressionWithinScope>
+    computeExpressionWithinScope: (
+      ...args: Parameters<typeof actual.computeExpressionWithinScope>
     ) => {
       expressionEvaluations(...args);
-      return actual.evaluateExpressionWithinScope(...args);
+      return actual.computeExpressionWithinScope(...args);
     },
   };
 });
