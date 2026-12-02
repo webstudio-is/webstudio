@@ -2,10 +2,12 @@ import { describe, expect, test } from "vitest";
 import { encodeDataVariableName } from "@webstudio-is/project-build/runtime";
 import {
   MAX_EXPAND_ALL_ROWS,
+  MAX_TREE_DEPTH,
   flattenVariablesTree,
   formatExpressionPath,
   getValueAtSegments,
-  resolveSelectedBindingPath,
+  isMatchingVariableRoot,
+  resolveBindingSegments,
   updateExpandedIdsForNode,
 } from "./binding-data-tree";
 
@@ -54,6 +56,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["collection"]',
+        variableId: "collection",
+        segments: [],
         level: 0,
         label: "collection",
         expressionPath: "collection",
@@ -62,6 +66,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["title"]',
+        variableId: "title",
+        segments: [],
         level: 0,
         label: "title",
         expressionPath: "title",
@@ -70,6 +76,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["count"]',
+        variableId: "count",
+        segments: [],
         level: 0,
         label: "count",
         expressionPath: "count",
@@ -78,6 +86,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["isActive"]',
+        variableId: "isActive",
+        segments: [],
         level: 0,
         label: "isActive",
         expressionPath: "isActive",
@@ -86,6 +96,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["nullable"]',
+        variableId: "nullable",
+        segments: [],
         level: 0,
         label: "nullable",
         expressionPath: "nullable",
@@ -94,6 +106,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["emptyObj"]',
+        variableId: "emptyObj",
+        segments: [],
         level: 0,
         label: "emptyObj",
         expressionPath: "emptyObj",
@@ -102,6 +116,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["emptyArr"]',
+        variableId: "emptyArr",
+        segments: [],
         level: 0,
         label: "emptyArr",
         expressionPath: "emptyArr",
@@ -130,6 +146,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["collection"]',
+        variableId: "collection",
+        segments: [],
         level: 0,
         label: "collection",
         expressionPath: "collection",
@@ -138,6 +156,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["collection","items"]',
+        variableId: "collection",
+        segments: ["items"],
         level: 1,
         label: "items",
         expressionPath: "collection.items",
@@ -146,6 +166,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["collection","items",0]',
+        variableId: "collection",
+        segments: ["items", 0],
         level: 2,
         label: "[0]",
         expressionPath: "collection.items[0]",
@@ -154,6 +176,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["collection","items",0,"name"]',
+        variableId: "collection",
+        segments: ["items", 0, "name"],
         level: 3,
         label: "name",
         expressionPath: "collection.items[0].name",
@@ -162,6 +186,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["collection","items",1]',
+        variableId: "collection",
+        segments: ["items", 1],
         level: 2,
         label: "[1]",
         expressionPath: "collection.items[1]",
@@ -170,6 +196,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["collection","meta"]',
+        variableId: "collection",
+        segments: ["meta"],
         level: 1,
         label: "meta",
         expressionPath: "collection.meta",
@@ -276,6 +304,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["sparse"]',
+        variableId: "sparse",
+        segments: [],
         level: 0,
         label: "sparse",
         expressionPath: "sparse",
@@ -284,6 +314,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["sparse",0]',
+        variableId: "sparse",
+        segments: [0],
         level: 1,
         label: "[0]",
         expressionPath: "sparse[0]",
@@ -292,6 +324,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["sparse",1]',
+        variableId: "sparse",
+        segments: [1],
         level: 1,
         label: "[1]",
         expressionPath: "sparse[1]",
@@ -300,6 +334,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["sparse",2]',
+        variableId: "sparse",
+        segments: [2],
         level: 1,
         label: "[2]",
         expressionPath: "sparse[2]",
@@ -337,6 +373,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["obj"]',
+        variableId: "obj",
+        segments: [],
         level: 0,
         label: "obj",
         expressionPath: "obj",
@@ -345,6 +383,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["obj","safe"]',
+        variableId: "obj",
+        segments: ["safe"],
         level: 1,
         label: "safe",
         expressionPath: "obj.safe",
@@ -353,6 +393,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["obj","broken"]',
+        variableId: "obj",
+        segments: ["broken"],
         level: 1,
         label: "broken",
         expressionPath: "obj.broken",
@@ -361,6 +403,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["arr"]',
+        variableId: "arr",
+        segments: [],
         level: 0,
         label: "arr",
         expressionPath: "arr",
@@ -369,6 +413,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["arr",0]',
+        variableId: "arr",
+        segments: [0],
         level: 1,
         label: "[0]",
         expressionPath: "arr[0]",
@@ -377,6 +423,8 @@ describe("flattenVariablesTree", () => {
       {
         type: "node",
         id: '["arr",1]',
+        variableId: "arr",
+        segments: [1],
         level: 1,
         label: "[1]",
         expressionPath: "arr[1]",
@@ -386,7 +434,67 @@ describe("flattenVariablesTree", () => {
   });
 });
 
-describe("resolveSelectedBindingPath", () => {
+describe("isMatchingVariableRoot", () => {
+  test("matches direct IDs, display aliases, shadowed variable IDs, and encoded aliases", () => {
+    const aliases = new Map([
+      ["$ws$system", "system"],
+      ["$ws$dataSource$pageSystem", "system"],
+      ["$ws$dataSource$title", "title"],
+      ["$ws$dataSource$collectionItem", "Collection Item"],
+      ["$ws$dataSource$item2", "Item 2"],
+    ]);
+
+    expect(
+      isMatchingVariableRoot({
+        rootId: "system",
+        variableId: "system",
+      })
+    ).toBe(true);
+    expect(
+      isMatchingVariableRoot({
+        rootId: "other",
+        variableId: "system",
+      })
+    ).toBe(false);
+    expect(
+      isMatchingVariableRoot({
+        rootId: "system",
+        variableId: "$ws$dataSource$pageSystem",
+        aliases,
+      })
+    ).toBe(true);
+    expect(
+      isMatchingVariableRoot({
+        rootId: "$ws$system",
+        variableId: "$ws$dataSource$pageSystem",
+        aliases,
+      })
+    ).toBe(true);
+    expect(
+      isMatchingVariableRoot({
+        rootId: "$ws$dataSource$title",
+        variableId: "$ws$dataSource$pageSystem",
+        aliases,
+      })
+    ).toBe(false);
+    expect(
+      isMatchingVariableRoot({
+        rootId: encodeDataVariableName("Collection Item"),
+        variableId: "$ws$dataSource$collectionItem",
+        aliases,
+      })
+    ).toBe(true);
+    expect(
+      isMatchingVariableRoot({
+        rootId: encodeDataVariableName("Item 2"),
+        variableId: "$ws$dataSource$item2",
+        aliases,
+      })
+    ).toBe(true);
+  });
+});
+
+describe("resolveBindingSegments", () => {
   const sampleValue = {
     search: {
       query: "hello",
@@ -395,199 +503,51 @@ describe("resolveSelectedBindingPath", () => {
     },
   };
 
-  test("resolves static dot and bracket paths against the active variable value", () => {
+  test("resolves static object and array segments against a variable value", () => {
     expect(
-      resolveSelectedBindingPath({
-        expression: "system.search.tag[1]",
-        variableId: "system",
+      resolveBindingSegments({
         value: sampleValue,
+        rawSegments: ["search", "tag", 1],
       })
     ).toEqual({
+      segments: ["search", "tag", 1],
       nodeId: '["search","tag",1]',
       ancestorIds: ["[]", '["search"]', '["search","tag"]'],
       visibleRanges: new Map(),
     });
 
     expect(
-      resolveSelectedBindingPath({
-        expression: 'system.search["with-dash"].nested',
-        variableId: "system",
+      resolveBindingSegments({
         value: sampleValue,
+        rawSegments: ["search", "with-dash", "nested"],
       })
     ).toEqual({
+      segments: ["search", "with-dash", "nested"],
       nodeId: '["search","with-dash","nested"]',
       ancestorIds: ["[]", '["search"]', '["search","with-dash"]'],
       visibleRanges: new Map(),
     });
   });
 
-  test("returns undefined for non-static, mismatched, or missing paths", () => {
+  test("returns undefined for missing properties, out-of-bounds indices, or non-containers", () => {
     expect(
-      resolveSelectedBindingPath({
-        expression: 'system.search.query + "!"',
-        variableId: "system",
+      resolveBindingSegments({
         value: sampleValue,
+        rawSegments: ["search", "tag", 99],
       })
     ).toBeUndefined();
     expect(
-      resolveSelectedBindingPath({
-        expression: "system.search.tag[index]",
-        variableId: "system",
+      resolveBindingSegments({
         value: sampleValue,
+        rawSegments: ["search", "missing"],
       })
     ).toBeUndefined();
     expect(
-      resolveSelectedBindingPath({
-        expression: "other.search.query",
-        variableId: "system",
+      resolveBindingSegments({
         value: sampleValue,
+        rawSegments: ["search", "query", "nested"],
       })
     ).toBeUndefined();
-    expect(
-      resolveSelectedBindingPath({
-        expression: "system.search.tag[99]",
-        variableId: "system",
-        value: sampleValue,
-      })
-    ).toBeUndefined();
-  });
-
-  test("matches display alias and shadowed variable IDs when aliases are provided", () => {
-    const aliases = new Map([
-      ["$ws$system", "system"],
-      ["$ws$dataSource$pageSystem", "system"],
-      ["$ws$dataSource$title", "title"],
-    ]);
-
-    expect(
-      resolveSelectedBindingPath({
-        expression: "system.search.query",
-        variableId: "$ws$dataSource$pageSystem",
-        aliases,
-        value: sampleValue,
-      })
-    ).toEqual({
-      nodeId: '["search","query"]',
-      ancestorIds: ["[]", '["search"]'],
-      visibleRanges: new Map(),
-    });
-
-    expect(
-      resolveSelectedBindingPath({
-        expression: "$ws$system.search.query",
-        variableId: "$ws$dataSource$pageSystem",
-        aliases,
-        value: sampleValue,
-      })
-    ).toEqual({
-      nodeId: '["search","query"]',
-      ancestorIds: ["[]", '["search"]'],
-      visibleRanges: new Map(),
-    });
-
-    expect(
-      resolveSelectedBindingPath({
-        expression: "$ws$dataSource$title.search.query",
-        variableId: "$ws$dataSource$pageSystem",
-        aliases,
-        value: sampleValue,
-      })
-    ).toBeUndefined();
-  });
-
-  test("matches encoded display aliases with spaces and digits and reveals nested/paginated descendants", () => {
-    const collectionValue = {
-      items: Array.from({ length: 150 }, (_, index) => ({
-        slug: `item-${index}`,
-      })),
-    };
-    const aliases = new Map([
-      ["$ws$dataSource$collectionItem", "Collection Item"],
-      ["$ws$dataSource$item2", "Item 2"],
-    ]);
-
-    const selection = resolveSelectedBindingPath({
-      expression: formatExpressionPath("Collection Item", [
-        "items",
-        120,
-        "slug",
-      ]),
-      variableId: "$ws$dataSource$collectionItem",
-      aliases,
-      value: collectionValue,
-    });
-
-    expect(selection).toEqual({
-      nodeId: '["items",120,"slug"]',
-      ancestorIds: ["[]", '["items"]', '["items",120]'],
-      visibleRanges: new Map([['["items"]', { start: 100, end: 200 }]]),
-    });
-
-    const toVariableExpandedIds = (
-      variableId: string,
-      ancestorIds: ReadonlyArray<string>
-    ) =>
-      new Set(
-        ancestorIds.map((ancestorId) =>
-          JSON.stringify([
-            variableId,
-            ...(JSON.parse(ancestorId) as Array<string | number>),
-          ])
-        )
-      );
-    const toVariableVisibleRanges = (
-      variableId: string,
-      ranges: ReadonlyMap<string, { start: number; end: number }>
-    ) =>
-      new Map(
-        Array.from(ranges, ([rangeKey, range]) => [
-          JSON.stringify([
-            variableId,
-            ...(JSON.parse(rangeKey) as Array<string | number>),
-          ]),
-          range,
-        ])
-      );
-
-    const rows = flattenVariablesTree({
-      entries: [["$ws$dataSource$collectionItem", collectionValue]],
-      aliases,
-      expandedIds: toVariableExpandedIds(
-        "$ws$dataSource$collectionItem",
-        selection!.ancestorIds
-      ),
-      visibleRanges: toVariableVisibleRanges(
-        "$ws$dataSource$collectionItem",
-        selection!.visibleRanges
-      ),
-    });
-
-    expect(
-      rows.find(
-        (row) =>
-          row.type === "node" &&
-          row.id === '["$ws$dataSource$collectionItem","items",120,"slug"]'
-      )
-    ).toMatchObject({
-      type: "node",
-      id: '["$ws$dataSource$collectionItem","items",120,"slug"]',
-      expressionPath: `${encodeDataVariableName(
-        "Collection Item"
-      )}.items[120].slug`,
-    });
-
-    expect(
-      resolveSelectedBindingPath({
-        expression: formatExpressionPath("Item 2", ["items", 0, "slug"]),
-        variableId: "$ws$dataSource$item2",
-        aliases,
-        value: collectionValue,
-      })
-    ).toEqual({
-      nodeId: '["items",0,"slug"]',
-      ancestorIds: ["[]", '["items"]', '["items",0]'],
-      visibleRanges: new Map(),
-    });
   });
 
   test("resolves bounded visibleRanges for array and object paths beyond the first page and reveals them in flattenVariablesTree", () => {
@@ -621,12 +581,12 @@ describe("resolveSelectedBindingPath", () => {
     const listValue = Array.from({ length: 150 }, (_, index) => ({
       title: `Item ${index}`,
     }));
-    const listSelection = resolveSelectedBindingPath({
-      expression: "list[120].title",
-      variableId: "list",
+    const listSelection = resolveBindingSegments({
       value: listValue,
+      rawSegments: [120, "title"],
     });
     expect(listSelection).toEqual({
+      segments: [120, "title"],
       nodeId: '[120,"title"]',
       ancestorIds: ["[]", "[120]"],
       visibleRanges: new Map([["[]", { start: 100, end: 200 }]]),
@@ -656,12 +616,12 @@ describe("resolveSelectedBindingPath", () => {
         Array.from({ length: 150 }, (_, index) => [`key${index}`, index])
       ),
     };
-    const objectSelection = resolveSelectedBindingPath({
-      expression: "record.items.key125",
-      variableId: "record",
+    const objectSelection = resolveBindingSegments({
       value: objectValue,
+      rawSegments: ["items", "key125"],
     });
     expect(objectSelection).toEqual({
+      segments: ["items", "key125"],
       nodeId: '["items","key125"]',
       ancestorIds: ["[]", '["items"]'],
       visibleRanges: new Map([['["items"]', { start: 100, end: 200 }]]),
@@ -694,12 +654,12 @@ describe("resolveSelectedBindingPath", () => {
     const sparse: unknown[] = [];
     sparse[99999] = { title: "Deep item" };
 
-    const selection = resolveSelectedBindingPath({
-      expression: "list[99999].title",
-      variableId: "list",
+    const selection = resolveBindingSegments({
       value: sparse,
+      rawSegments: [99999, "title"],
     });
     expect(selection).toEqual({
+      segments: [99999, "title"],
       nodeId: '[99999,"title"]',
       ancestorIds: ["[]", "[99999]"],
       visibleRanges: new Map([["[]", { start: 99900, end: 100000 }]]),
@@ -746,17 +706,39 @@ describe("resolveSelectedBindingPath", () => {
     });
 
     expect(
-      resolveSelectedBindingPath({
-        expression: "data.broken.nested",
-        variableId: "data",
+      resolveBindingSegments({
         value: obj,
+        rawSegments: ["broken", "nested"],
       })
     ).toBeUndefined();
     expect(
-      resolveSelectedBindingPath({
-        expression: "list[0].title",
-        variableId: "list",
+      resolveBindingSegments({
         value: arr,
+        rawSegments: [0, "title"],
+      })
+    ).toBeUndefined();
+  });
+
+  test("stops resolving beyond MAX_TREE_DEPTH", () => {
+    let deepValue: Record<string, unknown> = { leaf: "ok" };
+    for (let index = 0; index < MAX_TREE_DEPTH; index += 1) {
+      deepValue = { next: deepValue };
+    }
+
+    const atLimit = resolveBindingSegments({
+      value: deepValue,
+      rawSegments: Array.from({ length: MAX_TREE_DEPTH }, () => "next"),
+    });
+    expect(atLimit).toBeDefined();
+    expect(atLimit?.segments).toHaveLength(MAX_TREE_DEPTH);
+
+    expect(
+      resolveBindingSegments({
+        value: deepValue,
+        rawSegments: [
+          ...Array.from({ length: MAX_TREE_DEPTH }, () => "next"),
+          "leaf",
+        ],
       })
     ).toBeUndefined();
   });
@@ -1139,5 +1121,28 @@ describe("updateExpandedIdsForNode", () => {
         '["root","second","nested"]',
       ])
     );
+  });
+
+  test("reads each expanded node visible child slice only once during expand-all", () => {
+    let reads = 0;
+    const node = {};
+    Object.defineProperty(node, "child", {
+      enumerable: true,
+      get: () => {
+        reads += 1;
+        return { leaf: 1 };
+      },
+    });
+    const entries: Array<[string, unknown]> = [["root", node]];
+    const expanded = updateExpandedIdsForNode({
+      previous: new Set(),
+      entries,
+      visibleRanges: new Map(),
+      id: '["root"]',
+      expanded: true,
+      all: true,
+    });
+    expect(expanded).toEqual(new Set(['["root"]', '["root","child"]']));
+    expect(reads).toBe(1);
   });
 });

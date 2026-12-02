@@ -1,11 +1,15 @@
 import { matchSorter } from "match-sorter";
-import { getExpressionIdentifiers } from "@webstudio-is/expression";
+import {
+  getExpressionIdentifiers,
+  parseStaticMemberPath,
+} from "@webstudio-is/expression";
 import { getExpressionErrorMessages } from "@webstudio-is/project-build/runtime";
 import {
   type BindingTreeRange,
   MAX_TREE_DEPTH,
-  formatExpressionPath,
-  resolveSelectedBindingPath,
+  formatBindingNodeId,
+  isMatchingVariableRoot,
+  resolveBindingSegments,
 } from "./binding-data-tree";
 
 const MAX_ARRAY_INDEX = 2 ** 32 - 1;
@@ -97,17 +101,23 @@ export const resolveExpressionTarget = ({
   scopeEntries: ReadonlyArray<[string, unknown]>;
   aliases: ReadonlyMap<string, string>;
 }): PreviewTarget | undefined => {
+  const parsedPath = parseStaticMemberPath(expression);
+  if (parsedPath === undefined) {
+    return undefined;
+  }
+  const [rootId, ...rawSegments] = parsedPath;
   for (const [identifier, value] of scopeEntries) {
-    const resolved = resolveSelectedBindingPath({
-      expression,
-      variableId: identifier,
-      aliases,
-      value,
-    });
+    if (
+      isMatchingVariableRoot({ rootId, variableId: identifier, aliases }) ===
+      false
+    ) {
+      continue;
+    }
+    const resolved = resolveBindingSegments({ value, rawSegments });
     if (resolved !== undefined) {
       return {
         variableId: identifier,
-        segments: JSON.parse(resolved.nodeId) as Array<string | number>,
+        segments: resolved.segments,
       };
     }
   }
@@ -119,7 +129,16 @@ export const getPreviewTargetKey = (
 ): string | undefined =>
   target === undefined
     ? undefined
-    : JSON.stringify([target.variableId, ...target.segments]);
+    : formatBindingNodeId(target.segments, target.variableId);
+
+const getFirstVariableTarget = (
+  scopeEntries: ReadonlyArray<[string, unknown]>
+): PreviewTarget | undefined => {
+  const firstId = scopeEntries[0]?.[0];
+  return firstId !== undefined
+    ? { variableId: firstId, segments: [] }
+    : undefined;
+};
 
 export const resolveInitialPreviewTarget = ({
   expression,
@@ -156,10 +175,7 @@ export const resolveInitialPreviewTarget = ({
       return { variableId: matchingEntry[0], segments: [] };
     }
   }
-  const firstId = scopeEntries[0]?.[0];
-  return firstId !== undefined
-    ? { variableId: firstId, segments: [] }
-    : undefined;
+  return getFirstVariableTarget(scopeEntries);
 };
 
 export const resolveActivePreviewTarget = ({
@@ -175,10 +191,7 @@ export const resolveActivePreviewTarget = ({
   ) {
     return previewTarget;
   }
-  const firstId = scopeEntries[0]?.[0];
-  return firstId !== undefined
-    ? { variableId: firstId, segments: [] }
-    : undefined;
+  return getFirstVariableTarget(scopeEntries);
 };
 
 export type SelectedTreeState = {
@@ -188,46 +201,28 @@ export type SelectedTreeState = {
 
 export const deriveSelectedTreeState = ({
   variableId,
-  variableName,
   segments,
-  aliases,
   value,
 }: {
   variableId: string | undefined;
-  variableName: string | undefined;
   segments: ReadonlyArray<string | number>;
-  aliases: ReadonlyMap<string, string>;
   value: unknown;
 }): SelectedTreeState | undefined => {
-  if (variableId === undefined || variableName === undefined) {
+  if (variableId === undefined) {
     return undefined;
   }
-  const resolved = resolveSelectedBindingPath({
-    expression: formatExpressionPath(variableName, segments),
-    variableId,
-    aliases,
+  const resolved = resolveBindingSegments({
     value,
+    rawSegments: segments,
+    idPrefix: variableId,
   });
   if (resolved === undefined) {
     return undefined;
   }
-  const ancestorIds = resolved.ancestorIds.map((ancestorId) =>
-    JSON.stringify([
-      variableId,
-      ...(JSON.parse(ancestorId) as Array<string | number>),
-    ])
-  );
-  const visibleRanges = new Map<string, BindingTreeRange>();
-  for (const [rangeKey, range] of resolved.visibleRanges) {
-    visibleRanges.set(
-      JSON.stringify([
-        variableId,
-        ...(JSON.parse(rangeKey) as Array<string | number>),
-      ]),
-      range
-    );
-  }
-  return { ancestorIds, visibleRanges };
+  return {
+    ancestorIds: resolved.ancestorIds,
+    visibleRanges: resolved.visibleRanges,
+  };
 };
 
 export const getBindingValidationResult = ({

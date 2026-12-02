@@ -52,6 +52,7 @@ import { $commandMetas } from "~/shared/commands-emitter";
 import {
   __testing__,
   emitCommand,
+  getInstanceMoveCommandName,
   instanceMoveCommandMetas,
   subscribeCommands,
 } from "./commands";
@@ -2657,15 +2658,17 @@ describe("instanceMoveCommandMetas", () => {
           shortcut,
         }))
       ).toEqual(
-        treeMoveShortcuts.map(({ direction, hotkey }) => ({
+        treeMoveShortcuts.map(({ direction, key }) => ({
           name: expectedCommandByDirection[direction],
-          shortcut: hotkey,
+          shortcut: key.toLowerCase(),
         }))
       );
 
       const commandMetas = $commandMetas.get();
-      for (const { direction, hotkey } of treeMoveShortcuts) {
+      for (const { direction, key } of treeMoveShortcuts) {
+        const hotkey = key.toLowerCase();
         const commandName = expectedCommandByDirection[direction];
+        expect(getInstanceMoveCommandName(direction)).toBe(commandName);
         const commandMeta = commandMetas.get(commandName);
         expect(commandMeta).toMatchObject({
           name: commandName,

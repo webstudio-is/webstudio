@@ -332,10 +332,13 @@ const instanceMoveMetaByTreeDirection = {
   }
 >;
 
+export const getInstanceMoveCommandName = (direction: TreeMoveDirection) =>
+  instanceMoveMetaByTreeDirection[direction].name;
+
 export const instanceMoveCommandMetas = treeMoveShortcuts.map(
-  ({ direction, hotkey }) => ({
+  ({ direction, key }) => ({
     ...instanceMoveMetaByTreeDirection[direction],
-    shortcut: hotkey,
+    shortcut: key.toLowerCase() as Lowercase<typeof key>,
   })
 );
 

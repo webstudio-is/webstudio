@@ -385,12 +385,12 @@ test("tree actions stay transparent over selected and hovered rows", async () =>
   expect(getComputedStyle(action).backgroundColor).toBe("rgba(0, 0, 0, 0)");
 });
 
-test("treeMoveShortcuts defines direction, key, and hotkey token mappings", () => {
+test("treeMoveShortcuts defines direction and key mappings", () => {
   expect(treeMoveShortcuts).toEqual([
-    { direction: "up", key: "ArrowUp", hotkey: "arrowup" },
-    { direction: "down", key: "ArrowDown", hotkey: "arrowdown" },
-    { direction: "out", key: "ArrowLeft", hotkey: "arrowleft" },
-    { direction: "in", key: "ArrowRight", hotkey: "arrowright" },
+    { direction: "up", key: "ArrowUp" },
+    { direction: "down", key: "ArrowDown" },
+    { direction: "out", key: "ArrowLeft" },
+    { direction: "in", key: "ArrowRight" },
   ]);
 });
 

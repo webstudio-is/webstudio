@@ -62,19 +62,16 @@ const useScopeSearchIndex = (
 ) => {
   const [indexState, setIndexState] = useState<{
     scopeEntries: ReadonlyArray<[string, unknown]>;
-    aliases: Map<string, string>;
     termsByIndex: Array<string[] | undefined>;
     isComplete: boolean;
   }>(() => ({
     scopeEntries,
-    aliases,
     termsByIndex: [],
     isComplete: scopeEntries.length === 0,
   }));
 
   const iteratorRef = useRef<{
     scopeEntries: ReadonlyArray<[string, unknown]>;
-    aliases: Map<string, string>;
     entryIndex: number;
     terms: Set<string>;
     iter: Generator<string>;
@@ -83,13 +80,9 @@ const useScopeSearchIndex = (
   }>();
 
   useEffect(() => {
-    if (
-      iteratorRef.current?.scopeEntries !== scopeEntries ||
-      iteratorRef.current?.aliases !== aliases
-    ) {
+    if (iteratorRef.current?.scopeEntries !== scopeEntries) {
       iteratorRef.current = {
         scopeEntries,
-        aliases,
         entryIndex: 0,
         terms: new Set<string>(),
         iter:
@@ -101,7 +94,6 @@ const useScopeSearchIndex = (
       };
       setIndexState({
         scopeEntries,
-        aliases,
         termsByIndex: [],
         isComplete: scopeEntries.length === 0,
       });
@@ -144,7 +136,6 @@ const useScopeSearchIndex = (
       if (updated || state.isComplete) {
         setIndexState({
           scopeEntries,
-          aliases,
           termsByIndex: state.termsByIndex.slice(),
           isComplete: state.isComplete,
         });
@@ -160,10 +151,9 @@ const useScopeSearchIndex = (
         clearTimeout(timerId);
       }
     };
-  }, [scopeEntries, aliases, enabled]);
+  }, [scopeEntries, enabled]);
 
-  const isCurrent =
-    indexState.scopeEntries === scopeEntries && indexState.aliases === aliases;
+  const isCurrent = indexState.scopeEntries === scopeEntries;
   const isComplete =
     scopeEntries.length === 0 || (isCurrent && indexState.isComplete);
   const searchableScopeEntries = useMemo(
@@ -298,13 +288,11 @@ const BindingPanel = ({
     () =>
       deriveSelectedTreeState({
         variableId: activeVariableId,
-        variableName: activeVariableName,
         segments: activeSegments,
-        aliases,
         value:
           activeVariableId !== undefined ? scope[activeVariableId] : undefined,
       }),
-    [activeVariableId, activeVariableName, activeSegments, aliases, scope]
+    [activeVariableId, activeSegments, scope]
   );
 
   const validate = (expression: string) => {

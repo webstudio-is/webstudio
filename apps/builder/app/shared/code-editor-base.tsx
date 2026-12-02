@@ -1,6 +1,7 @@
 import {
   useEffect,
   useRef,
+  useState,
   type ReactNode,
   forwardRef,
   type ComponentProps,
@@ -29,7 +30,13 @@ import {
   historyKeymap,
   indentWithTab,
 } from "@codemirror/commands";
-import { foldGutter, syntaxHighlighting } from "@codemirror/language";
+import {
+  LanguageDescription,
+  type LanguageSupport,
+  foldGutter,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import { languages } from "@codemirror/language-data";
 import {
   theme,
   textVariants,
@@ -80,6 +87,55 @@ export const clampEditorSelection = (
 };
 
 export const normalizeEditorValue = (value: undefined | string) => value ?? "";
+
+export const matchCodeEditorLanguage = (selectedLanguage: unknown) => {
+  if (typeof selectedLanguage !== "string") {
+    return;
+  }
+
+  return (
+    LanguageDescription.matchLanguageName(languages, selectedLanguage, false) ??
+    undefined
+  );
+};
+
+export const useCodeEditorLanguageSupport = (selectedLanguage: unknown) => {
+  const [languageSupport, setLanguageSupport] = useState<
+    LanguageSupport | undefined
+  >(() => matchCodeEditorLanguage(selectedLanguage)?.support);
+
+  useEffect(() => {
+    const description = matchCodeEditorLanguage(selectedLanguage);
+    if (description === undefined) {
+      setLanguageSupport(undefined);
+      return;
+    }
+    if (description.support !== undefined) {
+      setLanguageSupport(description.support);
+      return;
+    }
+
+    let canceled = false;
+    setLanguageSupport(undefined);
+
+    void description.load().then(
+      (support) => {
+        if (canceled === false) {
+          setLanguageSupport(support);
+        }
+      },
+      () => {
+        // Keep the editor in plain-text mode when a language fails to load.
+      }
+    );
+
+    return () => {
+      canceled = true;
+    };
+  }, [selectedLanguage]);
+
+  return languageSupport;
+};
 
 export const getCodeEditorCssVars = ({
   minHeight,

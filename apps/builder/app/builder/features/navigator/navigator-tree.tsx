@@ -91,7 +91,10 @@ import {
   isDescendantOrSelf,
   type InstanceSelector,
 } from "@webstudio-is/project-build/runtime";
-import { emitCommand } from "~/builder/shared/commands";
+import {
+  emitCommand,
+  getInstanceMoveCommandName,
+} from "~/builder/shared/commands";
 import { useContentEditable } from "~/shared/dom-hooks";
 import {
   executeRuntimeMutation,
@@ -918,15 +921,7 @@ const NavigatorRow = memo(
           isActionVisible={isAnimating || isMdx}
           onExpand={(isExpanded, all) => handleExpand(item, isExpanded, all)}
           onMove={(direction) => {
-            emitCommand(
-              direction === "up"
-                ? "moveInstanceUp"
-                : direction === "down"
-                  ? "moveInstanceDown"
-                  : direction === "out"
-                    ? "moveInstanceOut"
-                    : "moveInstanceIntoPreviousSibling"
-            );
+            emitCommand(getInstanceMoveCommandName(direction));
           }}
           nodeProps={{
             style: {

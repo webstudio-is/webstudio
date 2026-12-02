@@ -32,7 +32,7 @@ import { type ControlProps, VerticalLayout } from "../shared";
 import { FieldLabel, useIsBindingResetForbidden } from "../property-label";
 import { useBindableControl } from "./use-bindable-control";
 import { getTextContentUpdateOperation } from "./text-content-utils";
-import { useCodeTextLanguageSupport } from "./code";
+import { useCodeEditorLanguageSupport } from "~/shared/code-editor-base";
 import { parseError } from "~/shared/error/error-parse";
 import { useAsyncValue } from "~/shared/use-async-value";
 
@@ -51,7 +51,7 @@ export const TextContent = ({
 }: ControlProps<"textContent">) => {
   const instance = useInstance(instanceId);
   const languageProp = meta.editor?.languageProp;
-  const languageSupport = useCodeTextLanguageSupport(
+  const languageSupport = useCodeEditorLanguageSupport(
     languageProp === undefined
       ? undefined
       : (computedProps?.get(languageProp) ?? codeTextDefaultLanguage)

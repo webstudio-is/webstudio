@@ -17,7 +17,6 @@ import {
   selectedItemBackground,
   theme,
 } from "@webstudio-is/design-system";
-import { parseStaticMemberPath } from "@webstudio-is/expression";
 import { encodeDataVariableName } from "@webstudio-is/project-build/runtime";
 import { CopyToClipboard } from "~/shared/copy-to-clipboard";
 
@@ -25,7 +24,6 @@ const IDENTIFIER_PATTERN = /^[\p{ID_Start}$_][\p{ID_Continue}$_]*$/u;
 export const MAX_TREE_DEPTH = 50;
 export const MAX_EXPAND_ALL_ROWS = 1000;
 const CHILDREN_PAGE_SIZE = 100;
-const ROOT_NODE_ID = "[]";
 const UNREADABLE_VALUE = Symbol("unreadable-value");
 
 export type BindingTreeRange = {
@@ -37,6 +35,8 @@ export type BindingTreeRow =
   | {
       type: "node";
       id: string;
+      variableId: string;
+      segments: Array<string | number>;
       level: number;
       label: string;
       expressionPath: string;
@@ -172,8 +172,13 @@ const getVisibleChildSlice = (
   };
 };
 
-const getNodeId = (segments: ReadonlyArray<string | number>): string =>
-  JSON.stringify(segments);
+export const formatBindingNodeId = (
+  segments: ReadonlyArray<string | number>,
+  variableId?: string
+): string =>
+  variableId === undefined
+    ? JSON.stringify(segments)
+    : JSON.stringify([variableId, ...segments]);
 
 const getObjectChildIndex = (
   value: Record<string, unknown>,
@@ -265,51 +270,49 @@ export const getValueAtSegments = (
   return current;
 };
 
-/**
- * Resolves a direct static member expression (e.g. `system.search.tag[0]`)
- * against the active variable's value into its tree node ID, ancestor IDs,
- * and bounded pagination windows needed to reveal each segment.
- */
-export const resolveSelectedBindingPath = ({
-  expression,
+export const isMatchingVariableRoot = ({
+  rootId,
   variableId,
   aliases,
-  value,
 }: {
-  expression?: string;
-  variableId?: string;
+  rootId: string;
+  variableId: string;
   aliases?: ReadonlyMap<string, string>;
+}): boolean => {
+  const displayAlias = aliases?.get(variableId) ?? variableId;
+  const encodedDisplayAlias = encodeDataVariableName(displayAlias);
+  return (
+    rootId === variableId ||
+    rootId === encodedDisplayAlias ||
+    (aliases !== undefined &&
+      (rootId === displayAlias ||
+        (aliases.has(rootId) && aliases.get(rootId) === displayAlias)))
+  );
+};
+
+/**
+ * Walks static path segments against a variable's value into typed segments,
+ * node/ancestor IDs (optionally prefixed with `idPrefix`), and pagination windows.
+ */
+export const resolveBindingSegments = ({
+  value,
+  rawSegments,
+  idPrefix,
+}: {
   value: unknown;
+  rawSegments: ReadonlyArray<string | number>;
+  idPrefix?: string;
 }):
   | {
+      segments: Array<string | number>;
       nodeId: string;
       ancestorIds: string[];
       visibleRanges: Map<string, BindingTreeRange>;
     }
   | undefined => {
-  if (expression === undefined || variableId === undefined) {
-    return undefined;
-  }
-  const parsedPath = parseStaticMemberPath(expression);
-  if (parsedPath === undefined) {
-    return undefined;
-  }
-  const [rootId, ...rawSegments] = parsedPath;
-  const displayAlias = aliases?.get(variableId) ?? variableId;
-  const encodedDisplayAlias = encodeDataVariableName(displayAlias);
-  const isMatchingRoot =
-    rootId === variableId ||
-    rootId === encodedDisplayAlias ||
-    (aliases !== undefined &&
-      (rootId === displayAlias ||
-        (aliases.has(rootId) && aliases.get(rootId) === displayAlias)));
-  if (isMatchingRoot === false) {
-    return undefined;
-  }
-
   let current = value;
   const segments: Array<string | number> = [];
-  const ancestorIds: string[] = [ROOT_NODE_ID];
+  const ancestorIds: string[] = [formatBindingNodeId([], idPrefix)];
   const visibleRanges = new Map<string, BindingTreeRange>();
 
   for (const rawSegment of rawSegments) {
@@ -320,14 +323,15 @@ export const resolveSelectedBindingPath = ({
     ) {
       return undefined;
     }
-    const parentId = getNodeId(segments);
+    const parentId = formatBindingNodeId(segments, idPrefix);
     let childIndex: number;
     if (Array.isArray(current)) {
-      const index = Number(rawSegment);
+      const index =
+        typeof rawSegment === "number" ? rawSegment : Number(rawSegment);
       if (
         Number.isInteger(index) === false ||
         index < 0 ||
-        String(index) !== rawSegment ||
+        String(index) !== String(rawSegment) ||
         index >= current.length
       ) {
         return undefined;
@@ -340,28 +344,27 @@ export const resolveSelectedBindingPath = ({
       segments.push(index);
       current = next;
     } else {
-      if (Object.prototype.hasOwnProperty.call(current, rawSegment) === false) {
+      const key = String(rawSegment);
+      if (Object.prototype.hasOwnProperty.call(current, key) === false) {
         return undefined;
       }
-      const next = readPropertyValue(current, rawSegment);
+      const next = readPropertyValue(current, key);
       if (next === UNREADABLE_VALUE) {
         return undefined;
       }
-      childIndex = getObjectChildIndex(
-        current as Record<string, unknown>,
-        rawSegment
-      );
-      segments.push(rawSegment);
+      childIndex = getObjectChildIndex(current as Record<string, unknown>, key);
+      segments.push(key);
       current = next;
     }
     if (childIndex >= CHILDREN_PAGE_SIZE) {
       visibleRanges.set(parentId, getRequiredVisibleRange(childIndex));
     }
-    ancestorIds.push(getNodeId(segments));
+    ancestorIds.push(formatBindingNodeId(segments, idPrefix));
   }
 
   return {
-    nodeId: getNodeId(segments),
+    segments,
+    nodeId: formatBindingNodeId(segments, idPrefix),
     ancestorIds: ancestorIds.slice(0, -1),
     visibleRanges,
   };
@@ -428,7 +431,7 @@ export const flattenVariablesTree = ({
       continue;
     }
 
-    const id = getNodeId([current.idPrefix, ...current.segments]);
+    const id = formatBindingNodeId(current.segments, current.idPrefix);
     const expandable =
       isExpandableObject(current.value) &&
       current.level < MAX_TREE_DEPTH &&
@@ -442,6 +445,8 @@ export const flattenVariablesTree = ({
     rows.push({
       type: "node",
       id,
+      variableId: current.idPrefix,
+      segments: current.segments,
       level: current.level,
       label: current.label,
       expressionPath: formatExpressionPath(
@@ -812,7 +817,7 @@ export const updateExpandedIdsForNode = ({
         const childSegments = [...node.segments, child.segment];
         if (childSegments.length < MAX_TREE_DEPTH) {
           children.push({
-            nodeId: getNodeId([variableId, ...childSegments]),
+            nodeId: formatBindingNodeId(childSegments, variableId),
             segments: childSegments,
             value: child.value,
             ancestors: nextAncestors,
@@ -824,6 +829,16 @@ export const updateExpandedIdsForNode = ({
   };
 
   const next = new Set(previous);
+  const sliceCache = new Map<string, ReturnType<typeof getVisibleChildSlice>>();
+  const getCachedVisibleChildSlice = (node: ExpandNode) => {
+    let slice = sliceCache.get(node.nodeId);
+    if (slice === undefined) {
+      const range = visibleRanges.get(node.nodeId) ?? DEFAULT_VISIBLE_RANGE;
+      slice = getVisibleChildSlice(node.value, range);
+      sliceCache.set(node.nodeId, slice);
+    }
+    return slice;
+  };
 
   // Count rows that become visible when `rootNode` is expanded, including any
   // already-expanded descendants in `next`, stopping early once `budget` is exceeded.
@@ -835,11 +850,8 @@ export const updateExpandedIdsForNode = ({
       if (isNodeExpandable(node) === false) {
         continue;
       }
-      const range = visibleRanges.get(node.nodeId) ?? DEFAULT_VISIBLE_RANGE;
-      const { visibleChildren, hasPrevious, hasMore } = getVisibleChildSlice(
-        node.value,
-        range
-      );
+      const { visibleChildren, hasPrevious, hasMore } =
+        getCachedVisibleChildSlice(node);
       count +=
         visibleChildren.length + (hasPrevious ? 1 : 0) + (hasMore ? 1 : 0);
       if (count > budget) {
@@ -892,8 +904,7 @@ export const updateExpandedIdsForNode = ({
       renderedRows += revealedRows;
     }
 
-    const range = visibleRanges.get(current.nodeId) ?? DEFAULT_VISIBLE_RANGE;
-    const { visibleChildren } = getVisibleChildSlice(current.value, range);
+    const { visibleChildren } = getCachedVisibleChildSlice(current);
     for (const child of getExpandableChildren(current, visibleChildren)) {
       queue.push(child);
     }
@@ -931,7 +942,7 @@ export const BindingVariablesTree = ({
 
   const selectedNodeId =
     selectedTarget !== undefined
-      ? getNodeId([selectedTarget.variableId, ...selectedTarget.segments])
+      ? formatBindingNodeId(selectedTarget.segments, selectedTarget.variableId)
       : undefined;
 
   const selectedRevealKey =
@@ -985,11 +996,7 @@ export const BindingVariablesTree = ({
       rows={rows}
       selectedNodeId={selectedNodeId}
       onSelectRow={(row) => {
-        const [variableId, ...segments] = JSON.parse(row.id) as [
-          string,
-          ...(string | number)[],
-        ];
-        onSelectNode({ variableId, segments });
+        onSelectNode({ variableId: row.variableId, segments: row.segments });
       }}
       onInsertPath={onInsertPath}
       onExpand={(id, expanded, all) => {

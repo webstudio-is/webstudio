@@ -1,18 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
-import {
-  LanguageDescription,
-  type LanguageSupport,
-} from "@codemirror/language";
-import { languages } from "@codemirror/language-data";
+import { useMemo } from "react";
 import { Grid } from "@webstudio-is/design-system";
-import { EditorContent, foldGutterExtension } from "~/shared/code-editor-base";
-
-const jsonLanguageDescription = LanguageDescription.matchLanguageName(
-  languages,
-  "json",
-  false
-);
-let cachedJsonLanguageSupport: LanguageSupport | undefined;
+import {
+  EditorContent,
+  foldGutterExtension,
+  useCodeEditorLanguageSupport,
+} from "~/shared/code-editor-base";
 
 const MAX_DEPTH = 10;
 const MAX_ITEMS = 100;
@@ -190,33 +182,7 @@ export const formatJsonValue = (value: unknown): string => {
 };
 
 export const ValuePreviewFrame = ({ value }: { value: unknown }) => {
-  const [jsonLanguage, setJsonLanguage] = useState<LanguageSupport | undefined>(
-    cachedJsonLanguageSupport
-  );
-
-  useEffect(() => {
-    if (
-      cachedJsonLanguageSupport !== undefined ||
-      jsonLanguageDescription === null
-    ) {
-      return;
-    }
-    let canceled = false;
-    void jsonLanguageDescription.load().then(
-      (support) => {
-        cachedJsonLanguageSupport = support;
-        if (canceled === false) {
-          setJsonLanguage(support);
-        }
-      },
-      () => {
-        // Keep plain-text mode if JSON language support fails to load.
-      }
-    );
-    return () => {
-      canceled = true;
-    };
-  }, []);
+  const jsonLanguage = useCodeEditorLanguageSupport("json");
 
   const formattedValue = useMemo(() => formatJsonValue(value), [value]);
 

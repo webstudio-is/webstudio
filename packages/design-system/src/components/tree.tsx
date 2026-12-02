@@ -484,14 +484,13 @@ export type TreeMoveDirection = "up" | "down" | "out" | "in";
 export type TreeMoveShortcut = {
   direction: TreeMoveDirection;
   key: "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
-  hotkey: "arrowup" | "arrowdown" | "arrowleft" | "arrowright";
 };
 
 export const treeMoveShortcuts = [
-  { direction: "up", key: "ArrowUp", hotkey: "arrowup" },
-  { direction: "down", key: "ArrowDown", hotkey: "arrowdown" },
-  { direction: "out", key: "ArrowLeft", hotkey: "arrowleft" },
-  { direction: "in", key: "ArrowRight", hotkey: "arrowright" },
+  { direction: "up", key: "ArrowUp" },
+  { direction: "down", key: "ArrowDown" },
+  { direction: "out", key: "ArrowLeft" },
+  { direction: "in", key: "ArrowRight" },
 ] as const satisfies readonly TreeMoveShortcut[];
 
 const moveDirectionByKey: Record<string, TreeMoveDirection | undefined> =

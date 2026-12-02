@@ -86,6 +86,47 @@ describe("resolveExpressionTarget and resolveInitialPreviewTarget", () => {
       variableId: "collectionId",
       segments: ["first-name"],
     });
+
+    const sparse = [];
+    sparse[2] = { label: "third" };
+    const arrayEntries: Array<[string, unknown]> = [
+      ["arrId", { sparse, keyedObj: { "0": { ok: true } } }],
+    ];
+    const arrayAliases = new Map([["arrId", "arr"]]);
+    expect(
+      resolveExpressionTarget({
+        expression: "arr.sparse[2].label",
+        scopeEntries: arrayEntries,
+        aliases: arrayAliases,
+      })
+    ).toEqual({
+      variableId: "arrId",
+      segments: ["sparse", 2, "label"],
+    });
+    expect(
+      resolveExpressionTarget({
+        expression: 'arr.keyedObj["0"].ok',
+        scopeEntries: arrayEntries,
+        aliases: arrayAliases,
+      })
+    ).toEqual({
+      variableId: "arrId",
+      segments: ["keyedObj", "0", "ok"],
+    });
+    expect(
+      resolveExpressionTarget({
+        expression: "arr.sparse[-1]",
+        scopeEntries: arrayEntries,
+        aliases: arrayAliases,
+      })
+    ).toBeUndefined();
+    expect(
+      resolveExpressionTarget({
+        expression: 'arr.sparse["02"]',
+        scopeEntries: arrayEntries,
+        aliases: arrayAliases,
+      })
+    ).toBeUndefined();
   });
 
   test("returns undefined when expression does not resolve to a scope path", () => {
@@ -226,13 +267,10 @@ describe("deriveSelectedTreeState", () => {
     const items = Array.from({ length: 120 }, (_, index) => ({
       name: `Item ${index}`,
     }));
-    const aliases = new Map([["dataId", "data"]]);
 
     const state = deriveSelectedTreeState({
       variableId: "dataId",
-      variableName: "data",
       segments: ["items", 105, "name"],
-      aliases,
       value: { items },
     });
 
@@ -249,14 +287,10 @@ describe("deriveSelectedTreeState", () => {
   });
 
   test("returns undefined when variable or path cannot be resolved", () => {
-    const aliases = new Map([["dataId", "data"]]);
-
     expect(
       deriveSelectedTreeState({
         variableId: undefined,
-        variableName: "data",
         segments: [],
-        aliases,
         value: {},
       })
     ).toBeUndefined();
@@ -264,10 +298,55 @@ describe("deriveSelectedTreeState", () => {
     expect(
       deriveSelectedTreeState({
         variableId: "dataId",
-        variableName: "data",
         segments: ["missing"],
-        aliases,
         value: { present: 1 },
+      })
+    ).toBeUndefined();
+  });
+
+  test("handles sparse arrays, numeric keys on objects, throwing getters, and max depth", () => {
+    const sparse = [];
+    sparse[1] = { title: "ok" };
+    expect(
+      deriveSelectedTreeState({
+        variableId: "dataId",
+        segments: ["sparse", 1, "title"],
+        value: { sparse },
+      })?.ancestorIds
+    ).toEqual(['["dataId"]', '["dataId","sparse"]', '["dataId","sparse",1]']);
+
+    expect(
+      deriveSelectedTreeState({
+        variableId: "dataId",
+        segments: ["obj", 0, "ok"],
+        value: { obj: { "0": { ok: true } } },
+      })?.ancestorIds
+    ).toEqual(['["dataId"]', '["dataId","obj"]', '["dataId","obj","0"]']);
+
+    const throwing = {};
+    Object.defineProperty(throwing, "bad", {
+      enumerable: true,
+      get: () => {
+        throw new Error("boom");
+      },
+    });
+    expect(
+      deriveSelectedTreeState({
+        variableId: "dataId",
+        segments: ["bad"],
+        value: throwing,
+      })
+    ).toBeUndefined();
+
+    let deep: Record<string, unknown> = { leaf: 1 };
+    for (let i = 0; i < 55; i += 1) {
+      deep = { next: deep };
+    }
+    expect(
+      deriveSelectedTreeState({
+        variableId: "dataId",
+        segments: Array.from({ length: 51 }, () => "next"),
+        value: deep,
       })
     ).toBeUndefined();
   });
