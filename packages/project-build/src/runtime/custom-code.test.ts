@@ -1,0 +1,44 @@
+import { describe, expect, test } from "vitest";
+import {
+  bareCssInProjectCustomCodeMessage,
+  validateProjectCustomCode,
+} from "./custom-code";
+
+describe("validateProjectCustomCode", () => {
+  test.each([
+    "body { color: red; }",
+    ":root { --brand-color: red; }",
+    "@media (min-width: 600px) { body { color: red; } }",
+    '@import url("theme.css");',
+  ])("flags bare CSS: %s", (value) => {
+    expect(validateProjectCustomCode(value)).toBe(
+      bareCssInProjectCustomCodeMessage
+    );
+  });
+
+  test("accepts CSS wrapped in a style tag", () => {
+    expect(
+      validateProjectCustomCode("<style>body { color: red; }</style>")
+    ).toBeUndefined();
+  });
+
+  test("accepts an HTML snippet", () => {
+    expect(
+      validateProjectCustomCode(
+        '<meta name="description" content="Example"><link rel="preconnect" href="https://example.com">'
+      )
+    ).toBeUndefined();
+  });
+
+  test("accepts JavaScript with braces inside a script tag", () => {
+    expect(
+      validateProjectCustomCode(
+        '<script>const theme = { color: "red" }; if (theme) { console.log(theme.color); }</script>'
+      )
+    ).toBeUndefined();
+  });
+
+  test("does not flag plain text as CSS", () => {
+    expect(validateProjectCustomCode("Contact us for support")).toBeUndefined();
+  });
+});

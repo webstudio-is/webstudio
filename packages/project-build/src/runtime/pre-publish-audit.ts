@@ -13,7 +13,9 @@ import {
   formatBuildIntegrityIssue,
   getBuildIntegrityIssues,
 } from "../build-integrity";
+import type { ProjectSettings } from "../shared/project-settings";
 import { isTreeSatisfyingContentModel } from "./content-model";
+import { validateProjectCustomCode } from "./custom-code";
 
 export type PrePublishAuditFinding = {
   ruleId: string;
@@ -49,6 +51,7 @@ export class PrePublishAuditError extends Error {
 
 type PrePublishAuditContext = {
   pages: Pages;
+  projectSettings?: ProjectSettings;
   instances: Instances;
   props: Props;
   dataSources: DataSources;
@@ -219,7 +222,23 @@ const checkDeprecatedWebhookForms: PrePublishAuditCheck = ({
   return findings;
 };
 
+const checkProjectCustomCode: PrePublishAuditCheck = ({ projectSettings }) => {
+  const message = validateProjectCustomCode(projectSettings?.meta.code ?? "");
+  if (message === undefined) {
+    return [];
+  }
+  return [
+    {
+      ruleId: "bare-css-in-custom-code",
+      severity: "error",
+      message,
+      location: {},
+    },
+  ];
+};
+
 const prePublishAuditChecks: PrePublishAuditCheck[] = [
+  checkProjectCustomCode,
   checkHtmlContentModel,
   checkDeprecatedWebhookForms,
   checkJsonPropValues,
