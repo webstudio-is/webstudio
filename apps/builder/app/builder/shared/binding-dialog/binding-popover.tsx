@@ -19,6 +19,7 @@ import {
   DialogClose,
   FloatingPanel,
   Flex,
+  Grid,
   IconLink,
   PanelContent,
   SearchField,
@@ -181,6 +182,19 @@ const useScopeSearchIndex = (
   };
 };
 
+const EmptyPanelState = ({ children }: { children: string }) => (
+  <Flex
+    grow
+    justify="center"
+    align="center"
+    css={{ padding: theme.spacing[5] }}
+  >
+    <Text variant="labels" color="subtle" align="center">
+      {children}
+    </Text>
+  </Flex>
+);
+
 const BindingPanel = ({
   scope,
   aliases,
@@ -331,8 +345,6 @@ const BindingPanel = ({
           css={{
             width: "100%",
             height: "100%",
-            minWidth: 0,
-            minHeight: 0,
           }}
         >
           {scopeEntries.length > 0 && (
@@ -351,19 +363,13 @@ const BindingPanel = ({
             </PanelContent>
           )}
           {scopeEntries.length === 0 || filteredScopeEntries.length === 0 ? (
-            <Flex
-              justify="center"
-              align="center"
-              css={{ flex: "1 1 0%", padding: theme.spacing[5] }}
-            >
-              <Text variant="labels" color="subtle" align="center">
-                {scopeEntries.length === 0
-                  ? "No variables available"
-                  : isIndexing
-                    ? "Loading..."
-                    : "No matching variables"}
-              </Text>
-            </Flex>
+            <EmptyPanelState>
+              {scopeEntries.length === 0
+                ? "No variables available"
+                : isIndexing
+                  ? "Loading..."
+                  : "No matching variables"}
+            </EmptyPanelState>
           ) : (
             <BindingVariablesTree
               entries={filteredScopeEntries}
@@ -382,61 +388,32 @@ const BindingPanel = ({
         </Flex>
       }
       end={
-        <Flex direction="column" css={{ height: "100%", minHeight: 0 }}>
+        <Flex direction="column" css={{ height: "100%" }}>
           <Flex
             data-panel="explorer"
             direction="column"
-            css={{ flex: "1 1 0%", minHeight: 0 }}
+            css={{ flex: "1 1 0%" }}
           >
             {scopeEntries.length === 0 || activeVariableName === undefined ? (
-              <Flex
-                justify="center"
-                align="center"
-                css={{
-                  flexGrow: 1,
-                  padding: theme.spacing[5],
-                  textAlign: "center",
-                }}
-              >
-                <Text variant="labels" color="subtle">
-                  No variables available
-                </Text>
-              </Flex>
+              <EmptyPanelState>No variables available</EmptyPanelState>
             ) : activeVariableValue === undefined ? (
-              <Flex
-                justify="center"
-                align="center"
-                css={{
-                  flexGrow: 1,
-                  padding: theme.spacing[5],
-                  textAlign: "center",
-                }}
-              >
-                <Text variant="labels" color="subtle">
-                  {hasPendingResources ? "Loading..." : "No value available"}
-                </Text>
-              </Flex>
+              <EmptyPanelState>
+                {hasPendingResources ? "Loading..." : "No value available"}
+              </EmptyPanelState>
             ) : (
-              <Box
-                css={{
-                  flexGrow: 1,
-                  minHeight: 0,
-                }}
-              >
+              <Flex direction="column" grow>
                 <ValuePreviewFrame value={activeVariableValue} />
-              </Box>
+              </Flex>
             )}
           </Flex>
-          <Box
+          <PanelContent
+            as={Grid}
+            gapY={1}
             css={{
               flex: "0 0 30%",
               minHeight: theme.spacing[20],
               borderTop: `1px solid ${cssVar("--border-default")}`,
-              padding: theme.panel.padding,
-              boxSizing: "border-box",
-              display: "grid",
               gridTemplateRows: "auto minmax(0, 1fr)",
-              rowGap: theme.spacing[3],
               "& > div": { height: "100%", minHeight: 0 },
             }}
           >
@@ -503,7 +480,7 @@ const BindingPanel = ({
                 }}
               />
             </InputErrorsTooltip>
-          </Box>
+          </PanelContent>
         </Flex>
       }
     />
@@ -579,19 +556,15 @@ const BindingButton = forwardRef<
         }}
         {...props}
         icon={
-          <Box
+          <Flex
+            justify="center"
+            align="center"
             css={{
               width: 12,
               height: 12,
               borderRadius: "50%",
               backgroundColor: cssVar("--background-accent"),
               color: cssVar("--foreground-on-accent"),
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "center",
-              "&[data-variant=bound]": {
-                backgroundColor: cssVar("--background-accent"),
-              },
               "&[data-variant=error]": {
                 backgroundColor: cssVar("--background-negative"),
                 color: cssVar("--foreground-on-negative"),
@@ -613,7 +586,7 @@ const BindingButton = forwardRef<
                 color: "currentColor",
               }}
             />
-          </Box>
+          </Flex>
         }
       />
     </Tooltip>

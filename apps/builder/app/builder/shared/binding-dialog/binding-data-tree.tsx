@@ -500,10 +500,11 @@ export const flattenVariablesTree = ({
   return rows;
 };
 
+const getRowPaddingLeft = (level: number) => `calc(28px + ${level} * 16px)`;
+
 const BindingTreeView = ({
   rows,
   selectedNodeId,
-  paddingTop = theme.spacing[0],
   onSelectRow,
   onInsertPath,
   onExpand,
@@ -511,7 +512,6 @@ const BindingTreeView = ({
 }: {
   rows: ReadonlyArray<BindingTreeRow>;
   selectedNodeId?: string;
-  paddingTop?: string;
   onSelectRow: (row: Extract<BindingTreeRow, { type: "node" }>) => void;
   onInsertPath: (expressionPath: string) => void;
   onExpand: (id: string, expanded: boolean, all: boolean) => void;
@@ -524,14 +524,12 @@ const BindingTreeView = ({
     css={{
       flexGrow: 1,
       minHeight: 0,
-      width: "100%",
       minWidth: 0,
       overflowX: "hidden",
     }}
   >
     <Box
       css={{
-        paddingTop,
         paddingBottom: theme.spacing[5],
         "& [data-tree-action]": {
           position: "absolute",
@@ -542,6 +540,8 @@ const BindingTreeView = ({
           pointerEvents: "none",
           padding: theme.spacing[2],
           boxSizing: "border-box",
+        },
+        "& [data-tree-action], & [data-tree-action] button": {
           backgroundColor: cssVar("--background-floating"),
           backgroundImage: `linear-gradient(${cssVar(
             "--overlay-interaction-hover"
@@ -552,19 +552,10 @@ const BindingTreeView = ({
           {
             pointerEvents: "auto",
           },
-        '& [data-selection-state="selected"] > [data-tree-action]': {
-          backgroundColor: selectedItemBackground,
-        },
-        "& [data-tree-action] button": {
-          backgroundColor: cssVar("--background-floating"),
-          backgroundImage: `linear-gradient(${cssVar(
-            "--overlay-interaction-hover"
-          )}, ${cssVar("--overlay-interaction-hover")})`,
-          borderRadius: theme.borderRadius[3],
-        },
-        '& [data-selection-state="selected"] [data-tree-action] button': {
-          backgroundColor: selectedItemBackground,
-        },
+        '& [data-selection-state="selected"] > [data-tree-action], & [data-selection-state="selected"] [data-tree-action] button':
+          {
+            backgroundColor: selectedItemBackground,
+          },
       }}
     >
       <TreeRoot>
@@ -575,7 +566,7 @@ const BindingTreeView = ({
               <Box
                 key={row.id}
                 css={{
-                  paddingLeft: `calc(28px + ${row.level} * 16px)`,
+                  paddingLeft: getRowPaddingLeft(row.level),
                   paddingBlock: theme.spacing[2],
                 }}
               >
@@ -677,7 +668,7 @@ const BindingTreeView = ({
                 style: {
                   // TreeNode renders at level + 1 so the 24px expander (left: 4px + level * 16px)
                   // stays inside the row while the row highlight aligns flush with the divider.
-                  paddingLeft: `calc(28px + ${row.level} * 16px)`,
+                  paddingLeft: getRowPaddingLeft(row.level),
                 },
                 onClick: () => {
                   onSelectRow(row);
@@ -1008,7 +999,6 @@ export const BindingVariablesTree = ({
     <BindingTreeView
       rows={rows}
       selectedNodeId={selectedNodeId}
-      paddingTop={theme.spacing[0]}
       onSelectRow={(row) => {
         const [variableId, ...segments] = JSON.parse(row.id) as [
           string,
