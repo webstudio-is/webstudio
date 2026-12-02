@@ -16,6 +16,14 @@ describe("validateProjectCustomCode", () => {
     );
   });
 
+  test("flags bare CSS mixed with valid HTML snippets", () => {
+    expect(
+      validateProjectCustomCode(
+        '<script src="/analytics.js"></script>\nbody { color: red; }\n<meta name="description" content="Example">'
+      )
+    ).toBe(bareCssInProjectCustomCodeMessage);
+  });
+
   test("accepts CSS wrapped in a style tag", () => {
     expect(
       validateProjectCustomCode("<style>body { color: red; }</style>")

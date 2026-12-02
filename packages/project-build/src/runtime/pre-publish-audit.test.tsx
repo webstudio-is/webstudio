@@ -123,7 +123,7 @@ test("flags bare CSS in project custom code before publishing", () => {
     ruleId: "bare-css-in-custom-code",
     severity: "error",
     message:
-      "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so it is applied instead of rendered as text.",
+      "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
     location: {},
   });
 });

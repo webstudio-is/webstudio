@@ -2,15 +2,17 @@ import * as csstree from "css-tree";
 import { defaultTreeAdapter, parseFragment } from "parse5";
 
 export const bareCssInProjectCustomCodeMessage =
-  "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so it is applied instead of rendered as text.";
+  "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.";
 
 const stylesheetAtrules = new Set([
   "charset",
   "color-profile",
   "container",
   "counter-style",
+  "document",
   "font-face",
   "font-feature-values",
+  "font-features-values",
   "font-palette-values",
   "import",
   "keyframes",
@@ -23,6 +25,7 @@ const stylesheetAtrules = new Set([
   "scope",
   "starting-style",
   "supports",
+  "view-transition",
   "viewport",
 ]);
 
