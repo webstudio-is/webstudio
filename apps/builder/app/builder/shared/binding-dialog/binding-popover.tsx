@@ -9,7 +9,6 @@ import {
   type ReactNode,
 } from "react";
 import { useStore } from "@nanostores/react";
-import { matchSorter } from "match-sorter";
 import { DotIcon, PlusIcon, TrashIcon } from "@webstudio-is/icons";
 import {
   Box,
@@ -30,88 +29,30 @@ import {
   InputErrorsTooltip,
   theme,
 } from "@webstudio-is/design-system";
-import { getExpressionIdentifiers } from "@webstudio-is/expression";
-import { getExpressionErrorMessages } from "@webstudio-is/project-build/runtime";
 import { $isDesignMode } from "~/shared/nano-states";
 import { $hasPendingResources } from "~/shared/resources";
 import { ExpressionEditor, type EditorApi } from "../expression-editor";
+import { BindingVariablesTree, getValueAtSegments } from "./binding-data-tree";
 import {
-  BindingVariablesTree,
-  type BindingTreeRange,
-  MAX_TREE_DEPTH,
-  formatExpressionPath,
-  getValueAtSegments,
-  resolveSelectedBindingPath,
-} from "./binding-data-tree";
+  type PreviewTarget,
+  buildScopeEntries,
+  buildSearchableScopeEntries,
+  deriveSelectedTreeState,
+  filterSearchableScopeEntries,
+  getBindingValidationResult,
+  getPreviewTargetKey,
+  resolveActivePreviewTarget,
+  resolveExpressionTarget,
+  resolveInitialPreviewTarget,
+  traverseScopeTerms,
+} from "./binding-popover-utils";
 import { evaluateExpressionWithinScope } from "../evaluate-expression";
 import { ValuePreviewFrame } from "../variable-value-preview";
 import { normalizeEditorValue } from "~/shared/code-editor-base";
 import { useAsyncValue } from "~/shared/use-async-value";
 
-const MAX_ARRAY_INDEX = 2 ** 32 - 1;
 const SEARCH_INDEX_STEPS_PER_CHUNK = 500;
 const SEARCH_INDEX_CHUNK_BUDGET_MS = 8;
-
-const isArrayIndexKey = (key: string) => {
-  const index = Number(key);
-  return (
-    Number.isInteger(index) &&
-    index >= 0 &&
-    index < MAX_ARRAY_INDEX &&
-    String(index) === key
-  );
-};
-
-const traverseScopeTerms = function* (
-  rootValue: unknown,
-  terms: Set<string>
-): Generator<void> {
-  const visited = new Set<object>();
-  const visit = function* (value: unknown, depth: number): Generator<void> {
-    yield;
-    if (value === undefined) {
-      terms.add("undefined");
-      return;
-    }
-    if (value === null) {
-      terms.add("null");
-      return;
-    }
-    if (
-      typeof value === "string" ||
-      typeof value === "number" ||
-      typeof value === "boolean" ||
-      typeof value === "bigint"
-    ) {
-      const text = String(value);
-      if (text !== "") {
-        terms.add(text);
-      }
-      return;
-    }
-    if (
-      typeof value !== "object" ||
-      visited.has(value) ||
-      depth >= MAX_TREE_DEPTH
-    ) {
-      return;
-    }
-    visited.add(value);
-    const isArray = Array.isArray(value);
-    for (const key in value) {
-      if (Object.prototype.hasOwnProperty.call(value, key) === false) {
-        continue;
-      }
-      terms.add(isArray && isArrayIndexKey(key) ? `[${key}]` : key);
-      try {
-        yield* visit((value as Record<string, unknown>)[key], depth + 1);
-      } catch {
-        // Ignore properties whose getters throw during search indexing.
-      }
-    }
-  };
-  yield* visit(rootValue, 0);
-};
 
 const useScopeSearchIndex = (
   scopeEntries: ReadonlyArray<[string, unknown]>,
@@ -135,7 +76,7 @@ const useScopeSearchIndex = (
     aliases: Map<string, string>;
     entryIndex: number;
     terms: Set<string>;
-    iter: Generator<void>;
+    iter: Generator<string>;
     termsByIndex: Array<string[] | undefined>;
     isComplete: boolean;
   }>();
@@ -145,15 +86,14 @@ const useScopeSearchIndex = (
       iteratorRef.current?.scopeEntries !== scopeEntries ||
       iteratorRef.current?.aliases !== aliases
     ) {
-      const terms = new Set<string>();
       iteratorRef.current = {
         scopeEntries,
         aliases,
         entryIndex: 0,
-        terms,
+        terms: new Set<string>(),
         iter:
           scopeEntries.length > 0
-            ? traverseScopeTerms(scopeEntries[0][1], terms)
+            ? traverseScopeTerms(scopeEntries[0][1])
             : (function* () {})(),
         termsByIndex: [],
         isComplete: scopeEntries.length === 0,
@@ -183,7 +123,8 @@ const useScopeSearchIndex = (
           performance.now() - startTime < SEARCH_INDEX_CHUNK_BUDGET_MS)
       ) {
         steps += 1;
-        if (state.iter.next().done) {
+        const step = state.iter.next();
+        if (step.done) {
           state.termsByIndex[state.entryIndex] = Array.from(state.terms);
           updated = true;
           state.entryIndex += 1;
@@ -193,9 +134,10 @@ const useScopeSearchIndex = (
           }
           state.terms = new Set<string>();
           state.iter = traverseScopeTerms(
-            state.scopeEntries[state.entryIndex][1],
-            state.terms
+            state.scopeEntries[state.entryIndex][1]
           );
+        } else {
+          state.terms.add(step.value);
         }
       }
       if (updated || state.isComplete) {
@@ -225,11 +167,11 @@ const useScopeSearchIndex = (
     scopeEntries.length === 0 || (isCurrent && indexState.isComplete);
   const searchableScopeEntries = useMemo(
     () =>
-      scopeEntries.map((entry, index) => ({
-        entry,
-        name: aliases.get(entry[0]) ?? entry[0],
-        terms: isCurrent ? (indexState.termsByIndex[index] ?? []) : [],
-      })),
+      buildSearchableScopeEntries({
+        scopeEntries,
+        aliases,
+        termsByIndex: isCurrent ? indexState.termsByIndex : undefined,
+      }),
     [scopeEntries, aliases, isCurrent, indexState.termsByIndex]
   );
 
@@ -237,79 +179,6 @@ const useScopeSearchIndex = (
     searchableScopeEntries,
     isIndexing: enabled && isComplete === false,
   };
-};
-
-type PreviewTarget = {
-  variableId: string;
-  segments: Array<string | number>;
-};
-
-const resolveExpressionTarget = ({
-  expression,
-  scopeEntries,
-  aliases,
-}: {
-  expression: string;
-  scopeEntries: ReadonlyArray<[string, unknown]>;
-  aliases: ReadonlyMap<string, string>;
-}): PreviewTarget | undefined => {
-  for (const [identifier, value] of scopeEntries) {
-    const resolved = resolveSelectedBindingPath({
-      expression,
-      variableId: identifier,
-      aliases,
-      value,
-    });
-    if (resolved !== undefined) {
-      return {
-        variableId: identifier,
-        segments: JSON.parse(resolved.nodeId) as Array<string | number>,
-      };
-    }
-  }
-  return undefined;
-};
-
-const resolveInitialPreviewTarget = ({
-  expression,
-  scopeEntries,
-  aliases,
-  usedIdentifiers,
-}: {
-  expression: string;
-  scopeEntries: ReadonlyArray<[string, unknown]>;
-  aliases: ReadonlyMap<string, string>;
-  usedIdentifiers: ReadonlySet<string>;
-}): PreviewTarget | undefined => {
-  const fromExpression = resolveExpressionTarget({
-    expression,
-    scopeEntries,
-    aliases,
-  });
-  if (fromExpression !== undefined) {
-    return fromExpression;
-  }
-  for (const [identifier] of scopeEntries) {
-    if (usedIdentifiers.has(identifier)) {
-      return { variableId: identifier, segments: [] };
-    }
-  }
-  for (const usedIdentifier of usedIdentifiers) {
-    const usedName = aliases.get(usedIdentifier);
-    if (usedName === undefined) {
-      continue;
-    }
-    const matchingEntry = scopeEntries.find(
-      ([identifier]) => (aliases.get(identifier) ?? identifier) === usedName
-    );
-    if (matchingEntry !== undefined) {
-      return { variableId: matchingEntry[0], segments: [] };
-    }
-  }
-  const firstId = scopeEntries[0]?.[0];
-  return firstId !== undefined
-    ? { variableId: firstId, segments: [] }
-    : undefined;
 };
 
 const BindingPanel = ({
@@ -335,30 +204,19 @@ const BindingPanel = ({
   const [search, setSearch] = useState("");
   const [expression, setExpression] = useState(normalizedValue);
   const latestExpressionRef = useRef(expression);
-  const usedIdentifiers = useMemo(
-    () => getExpressionIdentifiers(normalizedValue),
-    [normalizedValue]
-  );
   const [errorsCount, setErrorsCount] = useState<number>(0);
   const [touched, setTouched] = useState(false);
   const hasPendingResources = useStore($hasPendingResources);
-  // Match ExpressionEditor's shadowing behavior when multiple scope entries
-  // share the same display alias (e.g. global system and a page/user system).
-  const scopeEntries = useMemo(() => {
-    const entriesByName = new Map<string, [string, unknown]>();
-    for (const entry of Object.entries(scope)) {
-      const name = aliases.get(entry[0]) ?? entry[0];
-      entriesByName.set(name, entry);
-    }
-    return Array.from(entriesByName.values());
-  }, [scope, aliases]);
+  const scopeEntries = useMemo(
+    () => buildScopeEntries(scope, aliases),
+    [scope, aliases]
+  );
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | undefined>(
     () =>
       resolveInitialPreviewTarget({
         expression: normalizedValue,
         scopeEntries,
         aliases,
-        usedIdentifiers,
       })
   );
 
@@ -372,13 +230,7 @@ const BindingPanel = ({
     [expression, scopeEntries, aliases]
   );
 
-  const expressionTargetKey =
-    expressionTarget !== undefined
-      ? JSON.stringify([
-          expressionTarget.variableId,
-          ...expressionTarget.segments,
-        ])
-      : undefined;
+  const expressionTargetKey = getPreviewTargetKey(expressionTarget);
   const previousExpressionTargetKeyRef = useRef(expressionTargetKey);
 
   useEffect(() => {
@@ -399,29 +251,20 @@ const BindingPanel = ({
     normalizedSearch !== ""
   );
 
-  const filteredScopeEntries = useMemo(() => {
-    if (normalizedSearch === "") {
-      return scopeEntries;
-    }
-    return matchSorter(searchableScopeEntries, normalizedSearch, {
-      keys: ["name", "terms"],
-    }).map((item) => item.entry);
-  }, [scopeEntries, searchableScopeEntries, normalizedSearch]);
+  const filteredScopeEntries = useMemo(
+    () =>
+      filterSearchableScopeEntries({
+        scopeEntries,
+        searchableScopeEntries,
+        search,
+      }),
+    [scopeEntries, searchableScopeEntries, search]
+  );
 
-  const activeTarget = useMemo<PreviewTarget | undefined>(() => {
-    if (
-      previewTarget !== undefined &&
-      scopeEntries.some(
-        ([identifier]) => identifier === previewTarget.variableId
-      )
-    ) {
-      return previewTarget;
-    }
-    const firstId = scopeEntries[0]?.[0];
-    return firstId !== undefined
-      ? { variableId: firstId, segments: [] }
-      : undefined;
-  }, [previewTarget, scopeEntries]);
+  const activeTarget = useMemo(
+    () => resolveActivePreviewTarget({ previewTarget, scopeEntries }),
+    [previewTarget, scopeEntries]
+  );
 
   const activeVariableId = activeTarget?.variableId;
   const activeVariableName =
@@ -437,45 +280,26 @@ const BindingPanel = ({
       ? getValueAtSegments(scope[activeVariableId], activeSegments)
       : undefined;
 
-  const leftSelectionState = useMemo(() => {
-    if (activeVariableId === undefined || activeVariableName === undefined) {
-      return undefined;
-    }
-    const resolved = resolveSelectedBindingPath({
-      expression: formatExpressionPath(activeVariableName, activeSegments),
-      variableId: activeVariableId,
-      aliases,
-      value: scope[activeVariableId],
-    });
-    if (resolved === undefined) {
-      return undefined;
-    }
-    const ancestorIds = resolved.ancestorIds.map((ancestorId) =>
-      JSON.stringify([
-        activeVariableId,
-        ...(JSON.parse(ancestorId) as Array<string | number>),
-      ])
-    );
-    const visibleRanges = new Map<string, BindingTreeRange>();
-    for (const [rangeKey, range] of resolved.visibleRanges) {
-      visibleRanges.set(
-        JSON.stringify([
-          activeVariableId,
-          ...(JSON.parse(rangeKey) as Array<string | number>),
-        ]),
-        range
-      );
-    }
-    return { ancestorIds, visibleRanges };
-  }, [activeVariableId, activeVariableName, activeSegments, aliases, scope]);
+  const leftSelectionState = useMemo(
+    () =>
+      deriveSelectedTreeState({
+        variableId: activeVariableId,
+        variableName: activeVariableName,
+        segments: activeSegments,
+        aliases,
+        value:
+          activeVariableId !== undefined ? scope[activeVariableId] : undefined,
+      }),
+    [activeVariableId, activeVariableName, activeSegments, aliases, scope]
+  );
 
   const validate = (expression: string) => {
-    const errors = getExpressionErrorMessages({
+    const { errorsCount, isInvalid } = getBindingValidationResult({
       expression,
-      availableVariables: new Set(aliases.keys()),
+      aliases,
     });
-    setErrorsCount(errors.length);
-    return errors.length > 0;
+    setErrorsCount(errorsCount);
+    return isInvalid;
   };
 
   const updateExpression = (newExpression: string) => {
