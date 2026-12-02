@@ -10,6 +10,8 @@ describe("validateProjectCustomCode", () => {
     ":root { --brand-color: red; }",
     "@media (min-width: 600px) { body { color: red; } }",
     '@import url("theme.css");',
+    "@-webkit-keyframes spin { from { opacity: 0 } to { opacity: 1 } }",
+    "@-moz-document url-prefix() { body { color: red; } }",
   ])("flags bare CSS: %s", (value) => {
     expect(validateProjectCustomCode(value)).toBe(
       bareCssInProjectCustomCodeMessage

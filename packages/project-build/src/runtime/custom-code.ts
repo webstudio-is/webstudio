@@ -29,6 +29,9 @@ const stylesheetAtrules = new Set([
   "viewport",
 ]);
 
+const getUnprefixedAtruleName = (name: string) =>
+  csstree.keyword(name).basename;
+
 const isCssStylesheet = (source: string) => {
   if (source.trim() === "") {
     return false;
@@ -58,7 +61,7 @@ const isCssStylesheet = (source: string) => {
       (node) =>
         node.type === "Rule" ||
         (node.type === "Atrule" &&
-          stylesheetAtrules.has(node.name.toLowerCase()))
+          stylesheetAtrules.has(getUnprefixedAtruleName(node.name)))
     );
 };
 
