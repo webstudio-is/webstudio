@@ -152,6 +152,9 @@ export const Bound = () => (
   />
 );
 export const Error = () => <BindingStory variant="bound" value="({})" error />;
+export const ExpressionSyntaxError = () => (
+  <BindingStory variant="bound" value="system.search +" />
+);
 export const ResetDisabled = () => (
   <BindingStory variant="bound" value="title" removable={false} />
 );

@@ -688,24 +688,66 @@ const BindingTreeView = ({
   </ScrollAreaNative>
 );
 
+const parseBindingNodeId = (
+  id: string
+): [string, ...(string | number)[]] | undefined => {
+  try {
+    const parsed = JSON.parse(id) as unknown;
+    if (Array.isArray(parsed) === false || typeof parsed[0] !== "string") {
+      return undefined;
+    }
+    return parsed as [string, ...(string | number)[]];
+  } catch {
+    return undefined;
+  }
+};
+
 const isDescendantNodeId = (
   candidateId: string,
   targetPath: ReadonlyArray<string | number>
 ): boolean => {
-  try {
-    const parsed = JSON.parse(candidateId) as unknown;
-    if (Array.isArray(parsed) === false || parsed.length < targetPath.length) {
+  const parsed = parseBindingNodeId(candidateId);
+  if (parsed === undefined || parsed.length < targetPath.length) {
+    return false;
+  }
+  return targetPath.every((segment, index) => parsed[index] === segment);
+};
+
+const isSiblingNodeId = (
+  candidateId: string,
+  targetPath: ReadonlyArray<string | number>
+): boolean => {
+  const parsed = parseBindingNodeId(candidateId);
+  if (parsed === undefined || parsed.length !== targetPath.length) {
+    return false;
+  }
+  const lastIndex = targetPath.length - 1;
+  if (parsed[lastIndex] === targetPath[lastIndex]) {
+    return false;
+  }
+  for (let index = 0; index < lastIndex; index += 1) {
+    if (parsed[index] !== targetPath[index]) {
       return false;
     }
-    return targetPath.every((segment, index) => parsed[index] === segment);
-  } catch {
-    return false;
+  }
+  return true;
+};
+
+const deleteSiblingNodeIds = (
+  expandedIds: Set<string>,
+  targetPath: ReadonlyArray<string | number>
+) => {
+  for (const existingId of expandedIds) {
+    if (isSiblingNodeId(existingId, targetPath)) {
+      expandedIds.delete(existingId);
+    }
   }
 };
 
 /**
  * Updates expanded node IDs for a single node or, when `all` is true,
  * expands/collapses its visible paginated subtree in a bounded, cycle-safe BFS.
+ * Opening a node collapses expanded siblings sharing the same parent.
  */
 export const updateExpandedIdsForNode = ({
   previous,
@@ -722,9 +764,14 @@ export const updateExpandedIdsForNode = ({
   expanded: boolean;
   all: boolean;
 }): Set<string> => {
+  const parsedPath = parseBindingNodeId(id);
+
   if (all === false) {
     const next = new Set(previous);
     if (expanded) {
+      if (parsedPath !== undefined) {
+        deleteSiblingNodeIds(next, parsedPath);
+      }
       next.add(id);
     } else {
       next.delete(id);
@@ -732,14 +779,7 @@ export const updateExpandedIdsForNode = ({
     return next;
   }
 
-  let parsedPath: [string, ...(string | number)[]];
-  try {
-    const parsed = JSON.parse(id) as unknown;
-    if (Array.isArray(parsed) === false || typeof parsed[0] !== "string") {
-      return new Set(previous);
-    }
-    parsedPath = parsed as [string, ...(string | number)[]];
-  } catch {
+  if (parsedPath === undefined) {
     return new Set(previous);
   }
 
@@ -872,15 +912,29 @@ export const updateExpandedIdsForNode = ({
     value: currentValue,
     ancestors: initialAncestors,
   };
-  const queue: ExpandNode[] = [rootNode];
-  const visited = new Set<string>();
   let renderedRows = 1;
   if (next.has(id)) {
     renderedRows += countRevealedRows(
       rootNode,
       MAX_EXPAND_ALL_ROWS - renderedRows
     );
+    if (renderedRows > MAX_EXPAND_ALL_ROWS) {
+      return new Set(previous);
+    }
+  } else {
+    const remainingBudget = MAX_EXPAND_ALL_ROWS - renderedRows;
+    const revealedRows = countRevealedRows(rootNode, remainingBudget);
+    if (revealedRows > remainingBudget) {
+      return new Set(previous);
+    }
+    next.add(id);
+    renderedRows += revealedRows;
   }
+
+  deleteSiblingNodeIds(next, parsedPath);
+
+  const queue: ExpandNode[] = [rootNode];
+  const visited = new Set<string>();
   let head = 0;
 
   while (head < queue.length && renderedRows < MAX_EXPAND_ALL_ROWS) {
@@ -968,7 +1022,15 @@ export const BindingVariablesTree = ({
         if (selectedPathAncestors.every((id) => previous.has(id))) {
           return previous;
         }
-        return new Set([...previous, ...selectedPathAncestors]);
+        const next = new Set(previous);
+        for (const ancestorId of selectedPathAncestors) {
+          const parsed = parseBindingNodeId(ancestorId);
+          if (parsed !== undefined) {
+            deleteSiblingNodeIds(next, parsed);
+          }
+          next.add(ancestorId);
+        }
+        return next;
       });
     }
     setVisibleRanges((previous) =>

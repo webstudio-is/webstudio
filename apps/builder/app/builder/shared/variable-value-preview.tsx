@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { EditorView } from "@codemirror/view";
 import { Grid } from "@webstudio-is/design-system";
 import {
   EditorContent,
@@ -181,18 +182,53 @@ export const formatJsonValue = (value: unknown): string => {
   }
 };
 
-export const ValuePreviewFrame = ({ value }: { value: unknown }) => {
+export const ValuePreviewFrame = ({
+  value,
+  text,
+  invalid = false,
+  chromeless = true,
+  ariaLabel,
+  ariaLive,
+  ariaBusy = false,
+}: {
+  value?: unknown;
+  text?: string;
+  invalid?: boolean;
+  chromeless?: boolean;
+  ariaLabel?: string;
+  ariaLive?: "polite" | "assertive" | "off";
+  ariaBusy?: boolean;
+}) => {
   const jsonLanguage = useCodeEditorLanguageSupport("json");
+  const isPlainText = text !== undefined;
 
-  const formattedValue = useMemo(() => formatJsonValue(value), [value]);
-
-  const extensions = useMemo(
-    () =>
-      jsonLanguage !== undefined
-        ? [jsonLanguage, foldGutterExtension]
-        : [foldGutterExtension],
-    [jsonLanguage]
+  const formattedValue = useMemo(
+    () => (isPlainText ? text : formatJsonValue(value)),
+    [isPlainText, text, value]
   );
+
+  const extensions = useMemo(() => {
+    const liveExtensions =
+      ariaLive !== undefined || ariaBusy
+        ? [
+            EditorView.contentAttributes.of({
+              ...(ariaLive === undefined
+                ? {}
+                : { "aria-live": ariaLive, "aria-atomic": "true" }),
+              ...(ariaBusy ? { "aria-busy": "true" } : {}),
+            }),
+          ]
+        : [];
+    if (isPlainText) {
+      return liveExtensions;
+    }
+    return [
+      ...(jsonLanguage !== undefined
+        ? [jsonLanguage, foldGutterExtension]
+        : [foldGutterExtension]),
+      ...liveExtensions,
+    ];
+  }, [isPlainText, jsonLanguage, ariaLive, ariaBusy]);
 
   return (
     <Grid
@@ -206,8 +242,10 @@ export const ValuePreviewFrame = ({ value }: { value: unknown }) => {
       }}
     >
       <EditorContent
+        ariaLabel={ariaLabel}
         readOnly
-        chromeless
+        chromeless={chromeless}
+        invalid={invalid}
         extensions={extensions}
         value={formattedValue}
         onChange={() => {}}

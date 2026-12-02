@@ -538,10 +538,12 @@ export const EditorContent = ({
         EditorView.lineWrapping,
         // Read-only editors must keep keyboard focus instead of leaving
         // destructive Builder shortcuts active after clicking their content.
-        EditorView.contentAttributes.of({ tabindex: "0" }),
-        ...(ariaLabel === undefined
-          ? []
-          : [EditorView.contentAttributes.of({ "aria-label": ariaLabel })]),
+        EditorView.contentAttributes.of({
+          tabindex: "0",
+          ...(ariaLabel === undefined ? {} : { "aria-label": ariaLabel }),
+          ...(readOnly ? { "aria-readonly": "true" } : {}),
+          ...(invalid ? { "aria-invalid": "true" } : {}),
+        }),
         EditorView.editable.of(readOnly === false),
         EditorState.readOnly.of(readOnly === true),
         // https://github.com/uiwjs/react-codemirror/blob/5d7a37245ce70e61f215b77dc42a7eaf295c46e7/core/src/useCodeMirror.ts#L57-L70
@@ -569,7 +571,7 @@ export const EditorContent = ({
         }),
       ]),
     });
-  }, [ariaLabel, readOnly, extensions, showLineNumbers]);
+  }, [ariaLabel, invalid, readOnly, extensions, showLineNumbers]);
 
   // update editor with react value
   // https://github.com/uiwjs/react-codemirror/blob/5d7a37245ce70e61f215b77dc42a7eaf295c46e7/core/src/useCodeMirror.ts#L158-L169

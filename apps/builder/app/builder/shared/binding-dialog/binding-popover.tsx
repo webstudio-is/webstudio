@@ -35,11 +35,14 @@ import { $hasPendingResources } from "~/shared/resources";
 import { ExpressionEditor, type EditorApi } from "../expression-editor";
 import { BindingVariablesTree, getValueAtSegments } from "./binding-data-tree";
 import {
+  type BindingExpressionEvaluation,
   type PreviewTarget,
   buildScopeEntries,
   buildSearchableScopeEntries,
   deriveSelectedTreeState,
+  evaluateBindingExpressionSync,
   filterSearchableScopeEntries,
+  formatEvaluationError,
   getBindingValidationResult,
   getPreviewTargetKey,
   resolveActivePreviewTarget,
@@ -311,6 +314,54 @@ const BindingPanel = ({
     validate(newExpression);
   };
 
+  const syncEvaluation = useMemo(
+    () => evaluateBindingExpressionSync({ expression, scope, aliases }),
+    [expression, scope, aliases]
+  );
+  const [asyncResult, setAsyncResult] = useState<{
+    promise: PromiseLike<unknown>;
+    result: BindingExpressionEvaluation;
+  }>();
+
+  useEffect(() => {
+    if (syncEvaluation.status !== "pending") {
+      return;
+    }
+    let active = true;
+    const { promise } = syncEvaluation;
+    void Promise.resolve(promise).then(
+      (resolvedValue) => {
+        if (active) {
+          setAsyncResult({
+            promise,
+            result: { status: "value", value: resolvedValue },
+          });
+        }
+      },
+      (error) => {
+        if (active) {
+          setAsyncResult({
+            promise,
+            result: {
+              status: "error",
+              message: formatEvaluationError(error, aliases),
+            },
+          });
+        }
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [syncEvaluation, aliases]);
+
+  const resultEvaluation: BindingExpressionEvaluation | { status: "pending" } =
+    syncEvaluation.status !== "pending"
+      ? syncEvaluation
+      : asyncResult?.promise === syncEvaluation.promise
+        ? asyncResult.result
+        : { status: "pending" };
+
   if (savePendingChangesRef) {
     savePendingChangesRef.current = () => {
       const current = latestExpressionRef.current;
@@ -321,81 +372,71 @@ const BindingPanel = ({
 
   return (
     <SplitView
-      defaultSize={{ value: 240, unit: "px" }}
+      defaultSize={{ value: 50, unit: "%" }}
       minimumStartSize={180}
-      minimumEndSize={280}
+      minimumEndSize={180}
       separatorLabel="Resize panels"
       start={
         <Flex
-          ref={variablesPanelRef}
-          data-panel="variables"
           direction="column"
           css={{
             width: "100%",
             height: "100%",
+            minHeight: 0,
           }}
         >
-          {scopeEntries.length > 0 && (
-            <PanelContent css={{ flexShrink: 0 }}>
-              <SearchField
-                aria-label="Search variables"
-                placeholder="Search"
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                }}
-                onAbort={() => {
-                  setSearch("");
-                }}
-              />
-            </PanelContent>
-          )}
-          {scopeEntries.length === 0 || filteredScopeEntries.length === 0 ? (
-            <EmptyPanelState>
-              {scopeEntries.length === 0
-                ? "No variables available"
-                : isIndexing
-                  ? "Loading..."
-                  : "No matching variables"}
-            </EmptyPanelState>
-          ) : (
-            <BindingVariablesTree
-              entries={filteredScopeEntries}
-              aliases={aliases}
-              selectedTarget={activeTarget}
-              selectedPathAncestors={leftSelectionState?.ancestorIds}
-              selectedPathRanges={leftSelectionState?.visibleRanges}
-              onSelectNode={(target) => {
-                setPreviewTarget(target);
-              }}
-              onInsertPath={(path) => {
-                editorApiRef.current?.replaceSelection(path);
-              }}
-            />
-          )}
-        </Flex>
-      }
-      end={
-        <Flex direction="column" css={{ height: "100%" }}>
           <Flex
-            data-panel="explorer"
+            ref={variablesPanelRef}
+            data-panel="variables"
             direction="column"
-            css={{ flex: "1 1 0%" }}
+            css={{
+              flex: "1 1 0%",
+              width: "100%",
+              minHeight: 0,
+            }}
           >
-            {scopeEntries.length === 0 || activeVariableName === undefined ? (
-              <EmptyPanelState>No variables available</EmptyPanelState>
-            ) : activeVariableValue === undefined ? (
+            {scopeEntries.length > 0 && (
+              <PanelContent css={{ flexShrink: 0 }}>
+                <SearchField
+                  aria-label="Search variables"
+                  placeholder="Search"
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                  }}
+                  onAbort={() => {
+                    setSearch("");
+                  }}
+                />
+              </PanelContent>
+            )}
+            {scopeEntries.length === 0 || filteredScopeEntries.length === 0 ? (
               <EmptyPanelState>
-                {hasPendingResources ? "Loading..." : "No value available"}
+                {scopeEntries.length === 0
+                  ? "No variables available"
+                  : isIndexing
+                    ? "Loading..."
+                    : "No matching variables"}
               </EmptyPanelState>
             ) : (
-              <Flex direction="column" grow>
-                <ValuePreviewFrame value={activeVariableValue} />
-              </Flex>
+              <BindingVariablesTree
+                entries={filteredScopeEntries}
+                aliases={aliases}
+                selectedTarget={activeTarget}
+                selectedPathAncestors={leftSelectionState?.ancestorIds}
+                selectedPathRanges={leftSelectionState?.visibleRanges}
+                onSelectNode={(target) => {
+                  setPreviewTarget(target);
+                }}
+                onInsertPath={(path) => {
+                  editorApiRef.current?.replaceSelection(path);
+                }}
+              />
             )}
           </Flex>
           <PanelContent
             as={Grid}
+            data-panel="expression"
             gapY={1}
             css={{
               flex: "0 0 30%",
@@ -439,11 +480,13 @@ const BindingPanel = ({
               errors={valueError === undefined ? undefined : [valueError]}
             >
               <ExpressionEditor
+                aria-label="Expression editor"
                 editorApiRef={editorApiRef}
                 scope={scope}
                 aliases={aliases}
                 size="full"
                 maximizable={false}
+                showBlurredCaret
                 color={
                   (touched && errorsCount > 0) || valueError !== undefined
                     ? "error"
@@ -468,6 +511,84 @@ const BindingPanel = ({
                 }}
               />
             </InputErrorsTooltip>
+          </PanelContent>
+        </Flex>
+      }
+      end={
+        <Flex
+          direction="column"
+          css={{ width: "100%", height: "100%", minHeight: 0 }}
+        >
+          <Flex
+            data-panel="explorer"
+            direction="column"
+            css={{ flex: "1 1 0%", minHeight: 0 }}
+          >
+            {scopeEntries.length === 0 || activeVariableName === undefined ? (
+              <EmptyPanelState>No variables available</EmptyPanelState>
+            ) : activeVariableValue === undefined ? (
+              <EmptyPanelState>
+                {hasPendingResources ? "Loading..." : "No value available"}
+              </EmptyPanelState>
+            ) : (
+              <Flex direction="column" grow css={{ minHeight: 0 }}>
+                <ValuePreviewFrame value={activeVariableValue} />
+              </Flex>
+            )}
+          </Flex>
+          <PanelContent
+            as={Grid}
+            data-panel="result"
+            gapY={1}
+            css={{
+              flex: "0 0 30%",
+              minHeight: theme.spacing[20],
+              borderTop: `1px solid ${cssVar("--border-default")}`,
+              gridTemplateRows: "auto minmax(0, 1fr)",
+              "& > div": { height: "100%", minHeight: 0 },
+            }}
+          >
+            <Flex align="center" gap="1">
+              <Text variant="labels">Result</Text>
+            </Flex>
+            {resultEvaluation.status === "pending" ? (
+              <ValuePreviewFrame
+                ariaLabel="Result"
+                ariaLive="polite"
+                ariaBusy
+                chromeless={false}
+                text="Loading..."
+              />
+            ) : resultEvaluation.status === "error" ? (
+              <ValuePreviewFrame
+                ariaLabel="Result"
+                ariaLive="polite"
+                chromeless={false}
+                invalid
+                text={resultEvaluation.message}
+              />
+            ) : resultEvaluation.status === "value" &&
+              resultEvaluation.value === undefined &&
+              hasPendingResources ? (
+              <ValuePreviewFrame
+                ariaLabel="Result"
+                ariaLive="polite"
+                ariaBusy
+                chromeless={false}
+                text="Loading..."
+              />
+            ) : (
+              <ValuePreviewFrame
+                ariaLabel="Result"
+                ariaLive="polite"
+                chromeless={false}
+                value={
+                  resultEvaluation.status === "value"
+                    ? resultEvaluation.value
+                    : undefined
+                }
+              />
+            )}
           </PanelContent>
         </Flex>
       }
@@ -606,7 +727,10 @@ export const BindingPopover = ({
   const isDesignMode = useStore($isDesignMode);
   const normalizedValue = normalizeEditorValue(value);
   const evaluatedValue = useAsyncValue(
-    () => computeExpressionWithinScope(normalizedValue, scope),
+    () =>
+      computeExpressionWithinScope(normalizedValue, scope).catch(
+        () => undefined
+      ),
     [normalizedValue, scope],
     undefined
   );
@@ -652,10 +776,15 @@ export const BindingPopover = ({
                   return;
                 }
                 // inline variables and close dialog
-                const evaluatedValue = await computeExpressionWithinScope(
-                  normalizedValue,
-                  scope
-                );
+                let evaluatedValue: unknown;
+                try {
+                  evaluatedValue = await computeExpressionWithinScope(
+                    normalizedValue,
+                    scope
+                  );
+                } catch {
+                  return;
+                }
 
                 onRemove(evaluatedValue);
                 preventedClosing.current = false;

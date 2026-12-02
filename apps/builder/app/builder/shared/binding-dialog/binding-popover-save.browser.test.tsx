@@ -12,10 +12,12 @@ import {
 } from "@webstudio-is/sdk";
 import { $builderMode } from "~/shared/nano-states";
 import { BindingPopover } from "./binding-popover";
+import { ExpressionEditor } from "../expression-editor";
 import { computeExpressionWithinScope } from "@webstudio-is/project-build/runtime";
 import * as stories from "./binding-popover.stories";
 
-const { Bound: BoundStory } = composeStories(stories);
+const { Bound: BoundStory, ExpressionSyntaxError: ExpressionSyntaxErrorStory } =
+  composeStories(stories);
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -28,7 +30,12 @@ const getExplorerPane = (dialog: HTMLElement) =>
   dialog.querySelector<HTMLElement>('[data-panel="explorer"]')!;
 
 const getExpressionEditor = (dialog: HTMLElement) =>
-  Array.from(dialog.querySelectorAll<HTMLElement>('[role="textbox"]')).at(-1)!;
+  dialog.querySelector<HTMLElement>(
+    '[data-panel="expression"] [role="textbox"]'
+  )!;
+
+const getResultPane = (dialog: HTMLElement) =>
+  dialog.querySelector<HTMLElement>('[data-panel="result"]')!;
 
 const clickTreeInsertButton = async (treeButton: HTMLButtonElement) => {
   await act(async () => {
@@ -1319,7 +1326,9 @@ test("clicking a variable row moves DOM focus to the row, updates preview only, 
     expect(view.state.doc.toString()).toBe("first.title + suffix + ");
     expect(view.state.selection.main.from).toBe(0);
     expect(view.state.selection.main.to).toBe("first.title".length);
-    expect(dialog.querySelector('[data-invalid="true"]')).toBeNull();
+    expect(
+      dialog.querySelector('[data-panel="expression"] [data-invalid="true"]')
+    ).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
 
     // Keyboard arrow navigation from the focused row works.
@@ -3060,4 +3069,690 @@ test("handles clipboard write rejection and unavailable clipboard in row copy ac
       }
     }
   );
+});
+
+test("uses a 50% horizontal split with 70/30 vertical proportions and Result heading above read-only editor", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BoundStory />
+        </TooltipProvider>
+      );
+    });
+
+    const dialog = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    await act(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      );
+    });
+
+    const separator = dialog.querySelector<HTMLElement>('[role="separator"]')!;
+    expect(separator).not.toBeNull();
+    expect(separator.getAttribute("aria-valuenow")).toBe("50");
+
+    const variablesPane = getVariablesPane(dialog);
+    const expressionPane = dialog.querySelector<HTMLElement>(
+      '[data-panel="expression"]'
+    )!;
+    const explorerPane = getExplorerPane(dialog);
+    const resultPane = getResultPane(dialog);
+
+    const variablesRect = variablesPane.getBoundingClientRect();
+    const expressionRect = expressionPane.getBoundingClientRect();
+    const explorerRect = explorerPane.getBoundingClientRect();
+    const resultRect = resultPane.getBoundingClientRect();
+
+    // Horizontal 50/50 split: left column (variables/expression) and right column (explorer/result).
+    expect(
+      Math.abs(variablesRect.width - explorerRect.width)
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs(expressionRect.width - resultRect.width)
+    ).toBeLessThanOrEqual(2);
+    expect(expressionRect.left).toBeLessThan(resultRect.left);
+
+    // Vertical 70/30 proportions on both sides.
+    const leftTotalHeight = variablesRect.height + expressionRect.height;
+    const rightTotalHeight = explorerRect.height + resultRect.height;
+    expect(expressionRect.height / leftTotalHeight).toBeCloseTo(0.3, 1);
+    expect(variablesRect.height / leftTotalHeight).toBeCloseTo(0.7, 1);
+    expect(resultRect.height / rightTotalHeight).toBeCloseTo(0.3, 1);
+    expect(explorerRect.height / rightTotalHeight).toBeCloseTo(0.7, 1);
+    expect(Math.abs(expressionRect.top - resultRect.top)).toBeLessThanOrEqual(
+      2
+    );
+
+    // Exact "Result" heading above a read-only code editor in the bottom-right pane.
+    const resultHeading = resultPane.querySelector("span, p, div");
+    expect(resultHeading?.textContent).toBe("Result");
+    const resultEditor =
+      resultPane.querySelector<HTMLElement>('[role="textbox"]')!;
+    expect(resultEditor).not.toBeNull();
+    expect(resultEditor.getAttribute("contenteditable")).toBe("false");
+    expect(resultEditor.textContent).toContain('"query": "shoes"');
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+test("shows a blurred fake caret at the retained insertion position only in the binding dialog editor", async () => {
+  await withOpenBindingPopover(
+    {
+      first: { title: "Alpha" },
+      second: { title: "Beta" },
+    },
+    async ({ dialog }) => {
+      const expressionPane = dialog.querySelector<HTMLElement>(
+        '[data-panel="expression"]'
+      )!;
+      const editor = getExpressionEditor(dialog);
+      const view = EditorView.findFromDOM(editor)!;
+
+      // Focused editor hides the fake caret.
+      await act(async () => {
+        view.focus();
+        view.dispatch({ selection: { anchor: 5 } });
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => resolve())
+        );
+      });
+      expect(view.hasFocus).toBe(true);
+      expect(expressionPane.querySelector(".cm-blurredCaret")).toBeNull();
+
+      // Blurring by clicking a variable row shows the fake caret at the retained position.
+      const secondRow = Array.from(
+        getVariablesPane(dialog).querySelectorAll<HTMLButtonElement>(
+          "[data-tree-button]"
+        )
+      ).find((button) => button.textContent === "second")!;
+      await act(async () => {
+        await userEvent.click(secondRow);
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => resolve())
+        );
+      });
+      expect(view.hasFocus).toBe(false);
+      const caretAt5 =
+        expressionPane.querySelector<HTMLElement>(".cm-blurredCaret");
+      expect(caretAt5).not.toBeNull();
+      const rectAt5 = caretAt5!.getBoundingClientRect();
+      const expectedCoordsAt5 = view.coordsAtPos(5);
+      expect(expectedCoordsAt5).not.toBeNull();
+      expect(
+        Math.abs(rectAt5.left - expectedCoordsAt5!.left)
+      ).toBeLessThanOrEqual(2);
+
+      // Moving the retained insertion position moves the fake caret accordingly.
+      await act(async () => {
+        view.dispatch({ selection: { anchor: 0 } });
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => resolve())
+        );
+      });
+      const caretAt0 =
+        expressionPane.querySelector<HTMLElement>(".cm-blurredCaret");
+      expect(caretAt0).not.toBeNull();
+      const rectAt0 = caretAt0!.getBoundingClientRect();
+      expect(rectAt0.left).toBeLessThan(rectAt5.left);
+
+      // Refocusing hides the fake caret again, and insertion at the retained position still works.
+      await act(async () => {
+        view.focus();
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => resolve())
+        );
+      });
+      expect(expressionPane.querySelector(".cm-blurredCaret")).toBeNull();
+
+      await clickTreeInsertButton(secondRow);
+      expect(view.state.doc.toString()).toBe("secondfirst.title");
+    }
+  );
+
+  // Standalone ExpressionEditor without opt-in prop must not show a blurred caret.
+  const standaloneContainer = document.createElement("div");
+  document.body.appendChild(standaloneContainer);
+  const standaloneRoot = createRoot(standaloneContainer);
+  try {
+    await act(async () => {
+      standaloneRoot.render(
+        <ExpressionEditor
+          value="plain"
+          maximizable={false}
+          onChange={() => {}}
+          onChangeComplete={() => {}}
+        />
+      );
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve())
+      );
+    });
+    expect(standaloneContainer.querySelector(".cm-blurredCaret")).toBeNull();
+  } finally {
+    await act(async () => standaloneRoot.unmount());
+    standaloneContainer.remove();
+  }
+});
+
+test("collapses same-parent root and nested siblings when opening nodes in BindingVariablesTree", async () => {
+  await withOpenBindingPopover(
+    {
+      first: {
+        title: "Alpha",
+        branchA: { leafA: 1 },
+        branchB: { leafB: 2 },
+      },
+      second: {
+        nested: { value: "Beta" },
+      },
+    },
+    async ({ dialog, getVariableRowNames }) => {
+      const clickToggleFor = async (
+        label: string,
+        action: "Expand" | "Collapse"
+      ) => {
+        const row = Array.from(
+          getVariablesPane(dialog).querySelectorAll<HTMLButtonElement>(
+            "[data-tree-button]"
+          )
+        ).find((button) => button.textContent === label)!;
+        const toggle = row.parentElement!.querySelector<HTMLButtonElement>(
+          `button[aria-label="${action}"]`
+        )!;
+        expect(toggle).not.toBeNull();
+        await act(async () => {
+          await userEvent.click(toggle);
+        });
+      };
+
+      // `first` is initially expanded because initial value is `first.title`.
+      expect(getVariableRowNames()).toContain("branchA");
+      expect(getVariableRowNames()).toContain("branchB");
+
+      // Expand nested sibling branchA, then branchB -> branchA collapses, first stays open.
+      await clickToggleFor("branchA", "Expand");
+      expect(getVariableRowNames()).toContain("leafA");
+
+      await clickToggleFor("branchB", "Expand");
+      expect(getVariableRowNames()).toContain("leafB");
+      expect(getVariableRowNames()).not.toContain("leafA");
+      expect(getVariableRowNames()).toContain("branchA");
+
+      // Expand root sibling `second` -> root `first` collapses.
+      await clickToggleFor("second", "Expand");
+      expect(getVariableRowNames()).toContain("nested");
+      expect(getVariableRowNames()).not.toContain("branchA");
+      expect(getVariableRowNames()).not.toContain("branchB");
+    }
+  );
+});
+
+test("live-evaluates Result pane for success, syntax/runtime errors, and async promise settlement/rejection without unhandled rejections", async () => {
+  let resolveSlow!: (value: unknown) => void;
+  let rejectFailing!: (reason?: unknown) => void;
+  let resolveAsyncUser!: (value: unknown) => void;
+  let rejectAsyncNested!: (reason?: unknown) => void;
+  let rejectStaleNested!: (reason?: unknown) => void;
+  const slowPromise = new Promise((resolve) => {
+    resolveSlow = resolve;
+  });
+  const failingPromise = new Promise((_resolve, reject) => {
+    rejectFailing = reject;
+  });
+  const asyncUserPromise = new Promise((resolve) => {
+    resolveAsyncUser = resolve;
+  });
+  const asyncNestedFailingPromise = new Promise((_resolve, reject) => {
+    rejectAsyncNested = reject;
+  });
+  const staleNestedFailingPromise = new Promise((_resolve, reject) => {
+    rejectStaleNested = reject;
+  });
+
+  const unhandledRejections: unknown[] = [];
+  const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+    unhandledRejections.push(event.reason);
+  };
+  window.addEventListener("unhandledrejection", onUnhandledRejection);
+
+  try {
+    await withOpenBindingPopover(
+      {
+        first: {
+          title: "Alpha",
+          count: 2,
+          get boom() {
+            throw new Error("Getter exploded");
+          },
+        },
+        count: 42,
+        slow: slowPromise,
+        failing: failingPromise,
+        asyncUser: asyncUserPromise,
+        asyncNestedFailing: asyncNestedFailingPromise,
+        staleNestedFailing: staleNestedFailingPromise,
+      },
+      async ({ dialog }) => {
+        const editor = getExpressionEditor(dialog);
+        const view = EditorView.findFromDOM(editor)!;
+        const resultPane = getResultPane(dialog);
+        const getResultText = () =>
+          resultPane.querySelector<HTMLElement>('[role="textbox"]')
+            ?.textContent ?? "";
+
+        // Initial valid expression live-renders formatted JSON.
+        expect(getResultText()).toBe('"Alpha"');
+        expect(resultPane.querySelector('[data-invalid="true"]')).toBeNull();
+
+        // Live update on edit without blurring.
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "first.count + 40",
+            },
+          });
+        });
+        expect(getResultText()).toBe("42");
+
+        // Type-based method error on numeric variable matches ExpressionEditor lint.
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "count.toUpperCase()",
+            },
+          });
+        });
+        expect(
+          resultPane.querySelector('[data-invalid="true"]')
+        ).not.toBeNull();
+        expect(getResultText()).toBe('"toUpperCase" function is not supported');
+
+        // Syntax error displays in Result pane with invalid state.
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "first.count +",
+            },
+          });
+        });
+        expect(
+          resultPane.querySelector('[data-invalid="true"]')
+        ).not.toBeNull();
+        expect(getResultText().length).toBeGreaterThan(0);
+
+        // Runtime error displays in Result pane with invalid state.
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "first.boom",
+            },
+          });
+        });
+        expect(
+          resultPane.querySelector('[data-invalid="true"]')
+        ).not.toBeNull();
+        expect(getResultText()).toBe("Getter exploded");
+
+        // Async promise shows Loading... then displays rejection safely.
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "failing",
+            },
+          });
+        });
+        expect(getResultText()).toBe("Loading...");
+
+        await act(async () => {
+          rejectFailing(new Error("Async boom"));
+          await Promise.resolve();
+        });
+        expect(
+          resultPane.querySelector('[data-invalid="true"]')
+        ).not.toBeNull();
+        expect(getResultText()).toBe("Async boom");
+
+        // Nested async member access resolves PromiseLike before evaluating `.name`.
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "asyncUser.name",
+            },
+          });
+        });
+        expect(getResultText()).toBe("Loading...");
+
+        await act(async () => {
+          resolveAsyncUser({ name: "Ada" });
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(resultPane.querySelector('[data-invalid="true"]')).toBeNull();
+        expect(getResultText()).toBe('"Ada"');
+
+        // Nested async rejection displays error in Result pane safely.
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "asyncNestedFailing.name",
+            },
+          });
+        });
+        expect(getResultText()).toBe("Loading...");
+
+        await act(async () => {
+          rejectAsyncNested(new Error("Nested async boom"));
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(
+          resultPane.querySelector('[data-invalid="true"]')
+        ).not.toBeNull();
+        expect(getResultText()).toBe("Nested async boom");
+
+        // Stale async resolution after switching expressions must not overwrite newer result.
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "slow",
+            },
+          });
+        });
+        expect(getResultText()).toBe("Loading...");
+
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "first.title",
+            },
+          });
+        });
+        expect(getResultText()).toBe('"Alpha"');
+
+        await act(async () => {
+          resolveSlow("stale-value");
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(getResultText()).toBe('"Alpha"');
+
+        // Stale async rejection after switching expressions must not overwrite newer result or trigger unhandledrejection.
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "staleNestedFailing.name",
+            },
+          });
+        });
+        expect(getResultText()).toBe("Loading...");
+
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "first.title",
+            },
+          });
+        });
+        expect(getResultText()).toBe('"Alpha"');
+
+        await act(async () => {
+          rejectStaleNested(new Error("Stale async boom"));
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(resultPane.querySelector('[data-invalid="true"]')).toBeNull();
+        expect(getResultText()).toBe('"Alpha"');
+      }
+    );
+
+    // ExpressionSyntaxError story renders syntax error in Result pane.
+    const storyContainer = document.createElement("div");
+    document.body.appendChild(storyContainer);
+    const storyRoot = createRoot(storyContainer);
+    try {
+      await act(async () => {
+        storyRoot.render(
+          <TooltipProvider>
+            <ExpressionSyntaxErrorStory />
+          </TooltipProvider>
+        );
+      });
+      const storyDialog = await vi.waitFor(() => {
+        const element = document.querySelector<HTMLElement>('[role="dialog"]');
+        expect(element).not.toBeNull();
+        return element!;
+      });
+      const storyResultPane = getResultPane(storyDialog);
+      expect(
+        storyResultPane.querySelector('[data-invalid="true"]')
+      ).not.toBeNull();
+    } finally {
+      await act(async () => storyRoot.unmount());
+      storyContainer.remove();
+    }
+
+    expect(unhandledRejections).toEqual([]);
+  } finally {
+    window.removeEventListener("unhandledrejection", onUnhandledRejection);
+  }
+});
+
+test("keeps dialog and binding intact when Reset binding rejects during expression evaluation", async () => {
+  const failingId = encodeDataSourceVariable("failing-reset");
+  const failingPromise = Promise.reject(new Error("Reset evaluation failed"));
+  // Avoid unhandled rejection before BindingPopover attaches its handlers.
+  failingPromise.catch(() => {});
+
+  const unhandledRejections: unknown[] = [];
+  const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+    unhandledRejections.push(event.reason);
+  };
+  window.addEventListener("unhandledrejection", onUnhandledRejection);
+
+  const previousMode = $builderMode.get();
+  const onRemove = vi.fn();
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+
+  try {
+    $builderMode.set("design");
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <BindingPopover
+            scope={{ [failingId]: failingPromise }}
+            aliases={new Map([[failingId, "failing"]])}
+            variant="bound"
+            value={failingId}
+            onChange={() => {}}
+            onRemove={onRemove}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[data-variant="bound"]'
+    );
+    expect(trigger).not.toBeNull();
+    await act(async () => {
+      trigger!.click();
+    });
+
+    const dialog = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+
+    const resetButton = dialog.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reset binding"]'
+    );
+    expect(resetButton).not.toBeNull();
+    expect(resetButton!.disabled).toBe(false);
+
+    await act(async () => {
+      resetButton!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(unhandledRejections).toEqual([]);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    $builderMode.set(previousMode);
+    window.removeEventListener("unhandledrejection", onUnhandledRejection);
+  }
+});
+
+test("exposes accessible read-only, live, busy, and invalid semantics on the Result textbox and settles nested PromiseLike values safely", async () => {
+  let resolveNested!: (value: string) => void;
+  const nestedPending = new Promise<string>((resolve) => {
+    resolveNested = resolve;
+  });
+  let rejectNested!: (reason?: unknown) => void;
+  const nestedFailing = new Promise<string>((_resolve, reject) => {
+    rejectNested = reject;
+  });
+
+  const unhandledRejections: unknown[] = [];
+  const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+    unhandledRejections.push(event.reason);
+  };
+  window.addEventListener("unhandledrejection", onUnhandledRejection);
+
+  try {
+    await withOpenBindingPopover(
+      {
+        first: {
+          title: "Ready",
+        },
+        box: {
+          label: "Ready",
+          pending: nestedPending,
+          failing: nestedFailing,
+        },
+      },
+      async ({ dialog }) => {
+        const editor = getExpressionEditor(dialog);
+        const view = EditorView.findFromDOM(editor)!;
+        const resultPane = getResultPane(dialog);
+        const getResultTextbox = () => {
+          const textbox =
+            resultPane.querySelector<HTMLElement>('[role="textbox"]');
+          expect(textbox).not.toBeNull();
+          return textbox!;
+        };
+        const getResultText = () =>
+          EditorView.findFromDOM(getResultTextbox())!.state.doc.toString();
+
+        // Valid state: read-only, live, not busy, not invalid.
+        const textbox = getResultTextbox();
+        expect(textbox.getAttribute("aria-label")).toBe("Result");
+        expect(textbox.getAttribute("aria-readonly")).toBe("true");
+        expect(textbox.getAttribute("aria-live")).toBe("polite");
+        expect(textbox.getAttribute("aria-atomic")).toBe("true");
+        expect(textbox.getAttribute("aria-invalid")).toBeNull();
+        expect(textbox.getAttribute("aria-busy")).toBeNull();
+        expect(getResultText()).toBe('"Ready"');
+
+        // Nested PromiseLike pending -> busy=true, then resolves cleanly.
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "box.pending",
+            },
+          });
+        });
+        expect(getResultText()).toBe("Loading...");
+        expect(getResultTextbox().getAttribute("aria-busy")).toBe("true");
+        expect(getResultTextbox().getAttribute("aria-invalid")).toBeNull();
+
+        await act(async () => {
+          resolveNested("Nested OK");
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(getResultText()).toBe('"Nested OK"');
+        expect(getResultTextbox().getAttribute("aria-busy")).toBeNull();
+        expect(getResultTextbox().getAttribute("aria-invalid")).toBeNull();
+
+        // Nested PromiseLike rejecting with empty string -> invalid=true with non-empty fallback.
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "box.failing",
+            },
+          });
+        });
+        expect(getResultTextbox().getAttribute("aria-busy")).toBe("true");
+
+        await act(async () => {
+          rejectNested("");
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(getResultTextbox().getAttribute("aria-busy")).toBeNull();
+        expect(getResultTextbox().getAttribute("aria-invalid")).toBe("true");
+        expect(getResultText()).toBe("Expression evaluation failed");
+
+        // Returning to a valid expression clears aria-invalid.
+        await act(async () => {
+          view.dispatch({
+            changes: {
+              from: 0,
+              to: view.state.doc.length,
+              insert: "box.label",
+            },
+          });
+        });
+        expect(getResultTextbox().getAttribute("aria-invalid")).toBeNull();
+        expect(getResultText()).toBe('"Ready"');
+      }
+    );
+
+    expect(unhandledRejections).toEqual([]);
+  } finally {
+    window.removeEventListener("unhandledrejection", onUnhandledRejection);
+  }
 });

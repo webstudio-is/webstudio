@@ -63,3 +63,30 @@ test("filters excluded keys while preserving nested JSON values", () => {
 
   expect(String(formData.visible)).toBe('{"values":["one","two"]}');
 });
+
+test("leaves PromiseLike properties unwrapped while preserving proxy semantics for plain objects and throwing then getters", async () => {
+  const thenable: PromiseLike<string> = {
+    then(onFulfilled) {
+      return Promise.resolve("thenable-ok").then(onFulfilled);
+    },
+  };
+  const throwingThen = {
+    label: "safe",
+    get then() {
+      throw new Error("then boom");
+    },
+  };
+  const proxied = createJsonStringifyProxy({
+    pending: Promise.resolve("promise-ok"),
+    thenable,
+    nonThenable: { then: "tomorrow" },
+    nested: { a: 1 },
+    throwingThen,
+  });
+
+  await expect(proxied.pending).resolves.toBe("promise-ok");
+  await expect(Promise.resolve(proxied.thenable)).resolves.toBe("thenable-ok");
+  expect(String(proxied.nonThenable)).toBe('{"then":"tomorrow"}');
+  expect(String(proxied.nested)).toBe('{"a":1}');
+  expect(proxied.throwingThen.label).toBe("safe");
+});

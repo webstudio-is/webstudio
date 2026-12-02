@@ -760,7 +760,7 @@ describe("getValueAtSegments", () => {
 });
 
 describe("updateExpandedIdsForNode", () => {
-  test("expands and collapses all descendants while preserving sibling expansion", () => {
+  test("expands and collapses all descendants while collapsing same-parent siblings and preserving independent branches", () => {
     const entries: Array<[string, unknown]> = [
       [
         "root",
@@ -769,10 +769,10 @@ describe("updateExpandedIdsForNode", () => {
           d: { e: 2 },
         },
       ],
-      ["other", { x: 1 }],
+      ["other", { x: { y: 1 } }],
     ];
     const expanded = updateExpandedIdsForNode({
-      previous: new Set(['["other"]']),
+      previous: new Set(['["other"]', '["other","x"]']),
       entries,
       visibleRanges: new Map(),
       id: '["root"]',
@@ -781,7 +781,7 @@ describe("updateExpandedIdsForNode", () => {
     });
     expect(expanded).toEqual(
       new Set([
-        '["other"]',
+        '["other","x"]',
         '["root"]',
         '["root","a"]',
         '["root","a","b"]',
@@ -797,7 +797,7 @@ describe("updateExpandedIdsForNode", () => {
       expanded: false,
       all: true,
     });
-    expect(collapsed).toEqual(new Set(['["other"]']));
+    expect(collapsed).toEqual(new Set(['["other","x"]']));
   });
 
   test("handles circular references and large paginated collections safely", () => {
@@ -832,12 +832,20 @@ describe("updateExpandedIdsForNode", () => {
     expect(sparseExpanded.size).toBeLessThanOrEqual(MAX_EXPAND_ALL_ROWS);
   });
 
-  test("preserves single-node expand and collapse when all is false", () => {
+  test("collapses root and nested siblings on single-node expand while preserving independent branches", () => {
     const entries: Array<[string, unknown]> = [
-      ["root", { a: { b: 1 } }],
-      ["other", { x: 2 }],
+      [
+        "root",
+        {
+          a: { x: { leaf: 1 }, y: { leaf: 2 } },
+          b: { z: 3 },
+        },
+      ],
+      ["other", { m: { n: 4 } }],
     ];
-    const expanded = updateExpandedIdsForNode({
+
+    // Opening a root node collapses other expanded root siblings.
+    const rootExpanded = updateExpandedIdsForNode({
       previous: new Set(['["other"]']),
       entries,
       visibleRanges: new Map(),
@@ -845,17 +853,61 @@ describe("updateExpandedIdsForNode", () => {
       expanded: true,
       all: false,
     });
-    expect(expanded).toEqual(new Set(['["other"]', '["root"]']));
+    expect(rootExpanded).toEqual(new Set(['["root"]']));
 
-    const collapsed = updateExpandedIdsForNode({
-      previous: expanded,
+    // Opening a nested sibling collapses siblings with the same parent
+    // while preserving the parent and independent branches.
+    const nestedExpanded = updateExpandedIdsForNode({
+      previous: new Set([
+        '["root"]',
+        '["root","a"]',
+        '["other","m"]',
+        '["other","m","n"]',
+      ]),
       entries,
       visibleRanges: new Map(),
-      id: '["root"]',
+      id: '["root","b"]',
+      expanded: true,
+      all: false,
+    });
+    expect(nestedExpanded).toEqual(
+      new Set([
+        '["root"]',
+        '["root","b"]',
+        '["other","m"]',
+        '["other","m","n"]',
+      ])
+    );
+
+    // Opening a deeply nested sibling collapses only its same-parent sibling.
+    const deepExpanded = updateExpandedIdsForNode({
+      previous: new Set([
+        '["root"]',
+        '["root","a"]',
+        '["root","a","x"]',
+        '["other","m"]',
+      ]),
+      entries,
+      visibleRanges: new Map(),
+      id: '["root","a","y"]',
+      expanded: true,
+      all: false,
+    });
+    expect(deepExpanded).toEqual(
+      new Set(['["root"]', '["root","a"]', '["root","a","y"]', '["other","m"]'])
+    );
+
+    const collapsed = updateExpandedIdsForNode({
+      previous: deepExpanded,
+      entries,
+      visibleRanges: new Map(),
+      id: '["root","a","y"]',
       expanded: false,
       all: false,
     });
-    expect(collapsed).toEqual(new Set(['["other"]']));
+    expect(collapsed).toEqual(
+      new Set(['["root"]', '["root","a"]', '["other","m"]'])
+    );
   });
 
   test("caps expand-all at MAX_EXPAND_ALL_ROWS fairly across siblings via BFS", () => {
@@ -1144,5 +1196,60 @@ describe("updateExpandedIdsForNode", () => {
     });
     expect(expanded).toEqual(new Set(['["root"]', '["root","child"]']));
     expect(reads).toBe(1);
+  });
+
+  test("preserves already-expanded sibling when Alt+Expand target exceeds rendered-row budget", () => {
+    const makeScalars = () => {
+      const obj: Record<string, number> = {};
+      for (let index = 0; index < 100; index += 1) {
+        obj[`k${index}`] = index;
+      }
+      return obj;
+    };
+    const heavyBranch: Record<string, Record<string, number>> = {};
+    for (let index = 0; index < 10; index += 1) {
+      heavyBranch[`c${index}`] = makeScalars();
+    }
+    const entries: Array<[string, unknown]> = [
+      [
+        "root",
+        {
+          sibling: { leaf: 1 },
+          heavy: heavyBranch,
+          light: { child: { leaf: 2 } },
+        },
+      ],
+    ];
+    // `sibling` is expanded; `heavy` is collapsed but has 10 pre-expanded children
+    // (1010 revealed rows > MAX_EXPAND_ALL_ROWS - 1), so Alt+Expanding `heavy` must fail.
+    const previous = new Set<string>(['["root"]', '["root","sibling"]']);
+    for (let index = 0; index < 10; index += 1) {
+      previous.add(JSON.stringify(["root", "heavy", `c${index}`]));
+    }
+
+    const rejected = updateExpandedIdsForNode({
+      previous,
+      entries,
+      visibleRanges: new Map(),
+      id: '["root","heavy"]',
+      expanded: true,
+      all: true,
+    });
+    expect(rejected).toEqual(previous);
+    expect(rejected.has('["root","sibling"]')).toBe(true);
+    expect(rejected.has('["root","heavy"]')).toBe(false);
+
+    // When a sibling target fits within the budget, the previously expanded sibling is collapsed.
+    const accepted = updateExpandedIdsForNode({
+      previous,
+      entries,
+      visibleRanges: new Map(),
+      id: '["root","light"]',
+      expanded: true,
+      all: true,
+    });
+    expect(accepted.has('["root","sibling"]')).toBe(false);
+    expect(accepted.has('["root","light"]')).toBe(true);
+    expect(accepted.has('["root","light","child"]')).toBe(true);
   });
 });

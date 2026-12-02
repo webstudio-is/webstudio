@@ -7,14 +7,21 @@ import {
 } from "react";
 import { matchSorter } from "match-sorter";
 import type { SyntaxNode, Tree } from "@lezer/common";
-import { type EditorState, Facet, RangeSetBuilder } from "@codemirror/state";
+import {
+  type EditorState,
+  EditorSelection,
+  Facet,
+  RangeSetBuilder,
+} from "@codemirror/state";
 import {
   type DecorationSet,
   type ViewUpdate,
   Decoration,
+  RectangleMarker,
   WidgetType,
   ViewPlugin,
   keymap,
+  layer,
   EditorView,
   tooltips,
 } from "@codemirror/view";
@@ -569,6 +576,44 @@ const fullSizeEditorTheme = EditorView.theme({
   },
 });
 
+const blurredCaretLayer = layer({
+  above: true,
+  class: "cm-blurredCaretLayer",
+  update(update) {
+    return (
+      update.docChanged ||
+      update.selectionSet ||
+      update.focusChanged ||
+      update.geometryChanged ||
+      update.viewportChanged
+    );
+  },
+  markers(view) {
+    if (view.hasFocus) {
+      return [];
+    }
+    const { head, assoc } = view.state.selection.main;
+    return RectangleMarker.forRange(
+      view,
+      "cm-blurredCaret",
+      EditorSelection.cursor(head, assoc)
+    );
+  },
+});
+
+const blurredCaretTheme = EditorView.theme({
+  ".cm-blurredCaretLayer": {
+    pointerEvents: "none",
+  },
+  ".cm-blurredCaret": {
+    borderLeft: "1.2px solid currentColor",
+    marginLeft: 0,
+    pointerEvents: "none",
+  },
+});
+
+const blurredCaretExtension = [blurredCaretLayer, blurredCaretTheme];
+
 const expressionLinter = linter((view) => {
   const [{ scope }] = view.state.facet(VariablesData);
   return lintExpression({
@@ -859,6 +904,7 @@ export const ExpressionEditor = ({
   maximizable = true,
   autoFocus = false,
   readOnly = false,
+  showBlurredCaret = false,
   value,
   onChange,
   onChangeComplete,
@@ -880,6 +926,7 @@ export const ExpressionEditor = ({
   maximizable?: boolean;
   autoFocus?: boolean;
   readOnly?: boolean;
+  showBlurredCaret?: boolean;
   value?: string;
   onChange: (value: string) => void;
   onChangeComplete: (value: string, event?: FocusEvent) => void;
@@ -965,12 +1012,14 @@ export const ExpressionEditor = ({
       expressionLinter,
       linterTooltipTheme,
       ...(size === "full" ? [fullSizeEditorTheme] : []),
+      ...(showBlurredCaret ? blurredCaretExtension : []),
     ],
     [
       scopeWithUnsetVariables,
       completionScopeWithUnsetVariables,
       aliasesWithUnsetVariables,
       size,
+      showBlurredCaret,
     ]
   );
   const dialogExtensions = useMemo(
@@ -1012,7 +1061,7 @@ export const ExpressionEditor = ({
   };
   const content = (
     <EditorContent
-      aria-label={ariaLabel}
+      ariaLabel={ariaLabel}
       editorApiRef={editorApiRef}
       extensions={extensions}
       invalid={color === "error"}
@@ -1039,7 +1088,7 @@ export const ExpressionEditor = ({
           title="Expression editor"
           content={
             <EditorContent
-              aria-label={ariaLabel}
+              ariaLabel={ariaLabel}
               editorApiRef={editorApiRef}
               extensions={dialogExtensions}
               invalid={color === "error"}
