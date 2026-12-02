@@ -519,11 +519,20 @@ const BindingPanel = ({
           direction="column"
           css={{ width: "100%", height: "100%", minHeight: 0 }}
         >
-          <Flex
+          <PanelContent
+            as={Grid}
             data-panel="explorer"
-            direction="column"
-            css={{ flex: "1 1 0%", minHeight: 0 }}
+            gapY={1}
+            css={{
+              flex: "1 1 0%",
+              minHeight: 0,
+              gridTemplateRows: "auto minmax(0, 1fr)",
+              "& > div": { height: "100%", minHeight: 0 },
+            }}
           >
+            <Flex align="center" gap="1">
+              <Text variant="labels">Selected variable value</Text>
+            </Flex>
             {scopeEntries.length === 0 || activeVariableName === undefined ? (
               <EmptyPanelState>No variables available</EmptyPanelState>
             ) : activeVariableValue === undefined ? (
@@ -531,11 +540,13 @@ const BindingPanel = ({
                 {hasPendingResources ? "Loading..." : "No value available"}
               </EmptyPanelState>
             ) : (
-              <Flex direction="column" grow css={{ minHeight: 0 }}>
-                <ValuePreviewFrame value={activeVariableValue} />
-              </Flex>
+              <ValuePreviewFrame
+                ariaLabel="Selected variable value"
+                chromeless={false}
+                value={activeVariableValue}
+              />
             )}
-          </Flex>
+          </PanelContent>
           <PanelContent
             as={Grid}
             data-panel="result"
@@ -549,11 +560,11 @@ const BindingPanel = ({
             }}
           >
             <Flex align="center" gap="1">
-              <Text variant="labels">Result</Text>
+              <Text variant="labels">Expression result</Text>
             </Flex>
             {resultEvaluation.status === "pending" ? (
               <ValuePreviewFrame
-                ariaLabel="Result"
+                ariaLabel="Expression result"
                 ariaLive="polite"
                 ariaBusy
                 chromeless={false}
@@ -561,7 +572,7 @@ const BindingPanel = ({
               />
             ) : resultEvaluation.status === "error" ? (
               <ValuePreviewFrame
-                ariaLabel="Result"
+                ariaLabel="Expression result"
                 ariaLive="polite"
                 chromeless={false}
                 invalid
@@ -571,7 +582,7 @@ const BindingPanel = ({
               resultEvaluation.value === undefined &&
               hasPendingResources ? (
               <ValuePreviewFrame
-                ariaLabel="Result"
+                ariaLabel="Expression result"
                 ariaLive="polite"
                 ariaBusy
                 chromeless={false}
@@ -579,7 +590,7 @@ const BindingPanel = ({
               />
             ) : (
               <ValuePreviewFrame
-                ariaLabel="Result"
+                ariaLabel="Expression result"
                 ariaLive="polite"
                 chromeless={false}
                 value={

@@ -20,6 +20,7 @@ import {
   RectangleMarker,
   WidgetType,
   ViewPlugin,
+  getDrawSelectionConfig,
   keymap,
   layer,
   EditorView,
@@ -576,16 +577,37 @@ const fullSizeEditorTheme = EditorView.theme({
   },
 });
 
+const setBlurredCaretBlinkRate = (state: EditorState, dom: HTMLElement) => {
+  const blinkRate = getDrawSelectionConfig(state).cursorBlinkRate ?? 1200;
+  dom.style.animationDuration = `${blinkRate}ms`;
+};
+
 const blurredCaretLayer = layer({
   above: true,
   class: "cm-blurredCaretLayer",
-  update(update) {
+  mount(dom, view) {
+    setBlurredCaretBlinkRate(view.state, dom);
+  },
+  update(update, dom) {
+    if (update.view.hasFocus) {
+      dom.style.animationName = "";
+    } else if (update.selectionSet || update.focusChanged) {
+      dom.style.animationName =
+        dom.style.animationName === "cm-blink" ? "cm-blink2" : "cm-blink";
+    }
+    const blinkRateChanged =
+      getDrawSelectionConfig(update.startState).cursorBlinkRate !==
+      getDrawSelectionConfig(update.state).cursorBlinkRate;
+    if (blinkRateChanged) {
+      setBlurredCaretBlinkRate(update.state, dom);
+    }
     return (
       update.docChanged ||
       update.selectionSet ||
       update.focusChanged ||
       update.geometryChanged ||
-      update.viewportChanged
+      update.viewportChanged ||
+      blinkRateChanged
     );
   },
   markers(view) {
@@ -604,6 +626,17 @@ const blurredCaretLayer = layer({
 const blurredCaretTheme = EditorView.theme({
   ".cm-blurredCaretLayer": {
     pointerEvents: "none",
+  },
+  "&:not(.cm-focused) > .cm-scroller > .cm-blurredCaretLayer": {
+    animation: "steps(1) cm-blink 1.2s infinite",
+  },
+  "&.cm-focused > .cm-scroller > .cm-blurredCaretLayer": {
+    display: "none",
+  },
+  "@media (prefers-reduced-motion: reduce)": {
+    ".cm-blurredCaretLayer": {
+      animation: "none !important",
+    },
   },
   ".cm-blurredCaret": {
     borderLeft: "1.2px solid currentColor",

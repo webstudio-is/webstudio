@@ -2456,19 +2456,18 @@ test("supports tree row shortcuts, JSON preview, and the expression editor docs 
       const editor = getExpressionEditor(dialog);
       const view = EditorView.findFromDOM(editor)!;
 
-      // 1. Explorer has no action row and ValuePreviewFrame fills the right pane edge-to-edge.
+      // 1. Explorer has no action row and displays the "Selected variable value" title with spacing matching "Expression result".
       expect(explorerPane.querySelector("[data-explorer-actions]")).toBeNull();
-      const previewFrame = explorerPane.firstElementChild as HTMLElement;
-      expect(previewFrame).not.toBeNull();
-      const explorerRect = explorerPane.getBoundingClientRect();
-      const previewRect = previewFrame.getBoundingClientRect();
-      expect(Math.abs(previewRect.top - explorerRect.top)).toBeLessThanOrEqual(
-        1
-      );
-      expect(
-        Math.abs(previewRect.bottom - explorerRect.bottom)
-      ).toBeLessThanOrEqual(1);
-      expect(getComputedStyle(previewFrame).paddingTop).toBe("0px");
+      const resultPane = getResultPane(dialog);
+      const explorerHeading = explorerPane.firstElementChild as HTMLElement;
+      expect(explorerHeading?.textContent).toBe("Selected variable value");
+      const explorerStyle = getComputedStyle(explorerPane);
+      const resultStyle = getComputedStyle(resultPane);
+      expect(explorerStyle.paddingTop).toBe(resultStyle.paddingTop);
+      expect(explorerStyle.paddingBottom).toBe(resultStyle.paddingBottom);
+      expect(explorerStyle.paddingLeft).toBe(resultStyle.paddingLeft);
+      expect(explorerStyle.paddingRight).toBe(resultStyle.paddingRight);
+      expect(explorerStyle.rowGap).toBe(resultStyle.rowGap);
 
       // 2. Cmd+Enter and Ctrl+Enter on a focused tree row insert that row's path.
       const firstRow = Array.from(
@@ -3071,7 +3070,7 @@ test("handles clipboard write rejection and unavailable clipboard in row copy ac
   );
 });
 
-test("uses a 50% horizontal split with 70/30 vertical proportions and Result heading above read-only editor", async () => {
+test("uses a 50% horizontal split with 70/30 vertical proportions and Selected variable value and Expression result headings above read-only editors", async () => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -3131,12 +3130,33 @@ test("uses a 50% horizontal split with 70/30 vertical proportions and Result hea
       2
     );
 
-    // Exact "Result" heading above a read-only code editor in the bottom-right pane.
+    // Exact "Selected variable value" heading above a read-only code editor in the top-right pane,
+    // with vertical and horizontal spacing matching the "Expression result" section.
+    const explorerHeading = explorerPane.querySelector("span, p, div");
+    expect(explorerHeading?.textContent).toBe("Selected variable value");
+    const explorerEditor =
+      explorerPane.querySelector<HTMLElement>('[role="textbox"]')!;
+    expect(explorerEditor).not.toBeNull();
+    expect(explorerEditor.getAttribute("aria-label")).toBe(
+      "Selected variable value"
+    );
+    expect(explorerEditor.getAttribute("contenteditable")).toBe("false");
+
+    const explorerStyle = getComputedStyle(explorerPane);
+    const resultStyle = getComputedStyle(resultPane);
+    expect(explorerStyle.paddingTop).toBe(resultStyle.paddingTop);
+    expect(explorerStyle.paddingBottom).toBe(resultStyle.paddingBottom);
+    expect(explorerStyle.paddingLeft).toBe(resultStyle.paddingLeft);
+    expect(explorerStyle.paddingRight).toBe(resultStyle.paddingRight);
+    expect(explorerStyle.rowGap).toBe(resultStyle.rowGap);
+
+    // Exact "Expression result" heading above a read-only code editor in the bottom-right pane.
     const resultHeading = resultPane.querySelector("span, p, div");
-    expect(resultHeading?.textContent).toBe("Result");
+    expect(resultHeading?.textContent).toBe("Expression result");
     const resultEditor =
       resultPane.querySelector<HTMLElement>('[role="textbox"]')!;
     expect(resultEditor).not.toBeNull();
+    expect(resultEditor.getAttribute("aria-label")).toBe("Expression result");
     expect(resultEditor.getAttribute("contenteditable")).toBe("false");
     expect(resultEditor.textContent).toContain('"query": "shoes"');
   } finally {
@@ -3157,19 +3177,33 @@ test("shows a blurred fake caret at the retained insertion position only in the 
       )!;
       const editor = getExpressionEditor(dialog);
       const view = EditorView.findFromDOM(editor)!;
+      const getBlurredCaretLayer = () =>
+        expressionPane.querySelector<HTMLElement>(".cm-blurredCaretLayer");
+      const getCursorLayer = () =>
+        expressionPane.querySelector<HTMLElement>(".cm-cursorLayer");
 
-      // Focused editor hides the fake caret.
+      // Focused editor hides the fake caret and uses CodeMirror's cursor blink.
       await act(async () => {
         view.focus();
         view.dispatch({ selection: { anchor: 5 } });
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => resolve())
-        );
       });
-      expect(view.hasFocus).toBe(true);
-      expect(expressionPane.querySelector(".cm-blurredCaret")).toBeNull();
+      await vi.waitFor(() => {
+        expect(view.hasFocus).toBe(true);
+        expect(view.dom.classList.contains("cm-focused")).toBe(true);
+        expect(expressionPane.querySelector(".cm-blurredCaret")).toBeNull();
+      });
+      const focusedBlurredLayer = getBlurredCaretLayer()!;
+      expect(focusedBlurredLayer).not.toBeNull();
+      expect(getComputedStyle(focusedBlurredLayer).display).toBe("none");
+      expect(getComputedStyle(focusedBlurredLayer).animationName).toBe("none");
+      const focusedCursorLayerStyle = getComputedStyle(getCursorLayer()!);
+      const focusedCursorBlink = {
+        duration: focusedCursorLayerStyle.animationDuration,
+        timingFunction: focusedCursorLayerStyle.animationTimingFunction,
+        iterationCount: focusedCursorLayerStyle.animationIterationCount,
+      };
 
-      // Blurring by clicking a variable row shows the fake caret at the retained position.
+      // Blurring by clicking a variable row shows the blinking fake caret at the retained position.
       const secondRow = Array.from(
         getVariablesPane(dialog).querySelectorAll<HTMLButtonElement>(
           "[data-tree-button]"
@@ -3177,42 +3211,70 @@ test("shows a blurred fake caret at the retained insertion position only in the 
       ).find((button) => button.textContent === "second")!;
       await act(async () => {
         await userEvent.click(secondRow);
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => resolve())
-        );
       });
-      expect(view.hasFocus).toBe(false);
-      const caretAt5 =
-        expressionPane.querySelector<HTMLElement>(".cm-blurredCaret");
-      expect(caretAt5).not.toBeNull();
-      const rectAt5 = caretAt5!.getBoundingClientRect();
+      const caretAt5 = await vi.waitFor(() => {
+        expect(view.hasFocus).toBe(false);
+        expect(view.dom.classList.contains("cm-focused")).toBe(false);
+        const caret =
+          expressionPane.querySelector<HTMLElement>(".cm-blurredCaret");
+        expect(caret).not.toBeNull();
+        return caret!;
+      });
+      const blurredLayerStyle = getComputedStyle(focusedBlurredLayer);
+      expect(blurredLayerStyle.display).not.toBe("none");
+      expect(["cm-blink", "cm-blink2"]).toContain(
+        blurredLayerStyle.animationName
+      );
+      expect(blurredLayerStyle.animationDuration).toBe(
+        focusedCursorBlink.duration
+      );
+      expect(blurredLayerStyle.animationTimingFunction).toBe(
+        focusedCursorBlink.timingFunction
+      );
+      expect(blurredLayerStyle.animationIterationCount).toBe(
+        focusedCursorBlink.iterationCount
+      );
+      const rectAt5 = caretAt5.getBoundingClientRect();
       const expectedCoordsAt5 = view.coordsAtPos(5);
       expect(expectedCoordsAt5).not.toBeNull();
       expect(
         Math.abs(rectAt5.left - expectedCoordsAt5!.left)
       ).toBeLessThanOrEqual(2);
 
-      // Moving the retained insertion position moves the fake caret accordingly.
+      // Moving the retained insertion position moves the fake caret and restarts its blink cycle.
+      const blinkNameBeforeMove = focusedBlurredLayer.style.animationName;
       await act(async () => {
         view.dispatch({ selection: { anchor: 0 } });
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => resolve())
-        );
       });
-      const caretAt0 =
-        expressionPane.querySelector<HTMLElement>(".cm-blurredCaret");
+      const caretAt0 = await vi.waitFor(() => {
+        const caret =
+          expressionPane.querySelector<HTMLElement>(".cm-blurredCaret");
+        expect(caret).not.toBeNull();
+        expect(caret!.getBoundingClientRect().left).toBeLessThan(rectAt5.left);
+        return caret!;
+      });
       expect(caretAt0).not.toBeNull();
-      const rectAt0 = caretAt0!.getBoundingClientRect();
-      expect(rectAt0.left).toBeLessThan(rectAt5.left);
+      expect(focusedBlurredLayer.style.animationName).not.toBe(
+        blinkNameBeforeMove
+      );
+      expect(["cm-blink", "cm-blink2"]).toContain(
+        focusedBlurredLayer.style.animationName
+      );
 
-      // Refocusing hides the fake caret again, and insertion at the retained position still works.
+      // Refocusing without dispatching a transaction still hides the fake caret once
+      // CodeMirror completes its asynchronous focus update, and insertion at the retained position works.
       await act(async () => {
         view.focus();
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => resolve())
+      });
+      await vi.waitFor(() => {
+        expect(view.hasFocus).toBe(true);
+        expect(view.dom.classList.contains("cm-focused")).toBe(true);
+        expect(expressionPane.querySelector(".cm-blurredCaret")).toBeNull();
+        expect(getComputedStyle(focusedBlurredLayer).display).toBe("none");
+        expect(getComputedStyle(focusedBlurredLayer).animationName).toBe(
+          "none"
         );
       });
-      expect(expressionPane.querySelector(".cm-blurredCaret")).toBeNull();
 
       await clickTreeInsertButton(secondRow);
       expect(view.state.doc.toString()).toBe("secondfirst.title");
@@ -3684,7 +3746,7 @@ test("exposes accessible read-only, live, busy, and invalid semantics on the Res
 
         // Valid state: read-only, live, not busy, not invalid.
         const textbox = getResultTextbox();
-        expect(textbox.getAttribute("aria-label")).toBe("Result");
+        expect(textbox.getAttribute("aria-label")).toBe("Expression result");
         expect(textbox.getAttribute("aria-readonly")).toBe("true");
         expect(textbox.getAttribute("aria-live")).toBe("polite");
         expect(textbox.getAttribute("aria-atomic")).toBe("true");
