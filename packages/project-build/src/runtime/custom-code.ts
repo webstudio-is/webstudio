@@ -50,6 +50,8 @@ const isCssStylesheet = (source: string) => {
     return false;
   }
 
+  // Keep the check conservative: plain text and JavaScript-like input either
+  // fail parsing or produce raw nodes instead of complete rules.
   return stylesheet.children
     .toArray()
     .some(
