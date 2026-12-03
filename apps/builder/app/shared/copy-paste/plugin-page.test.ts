@@ -2651,3 +2651,158 @@ test("uses a single forward-moving global progress owner for legacy page paste",
     unsubscribe();
   }
 });
+
+test("renews an expired same-storage source grant once during relink and clears unconfirmed target IDs before retry", async () => {
+  resetBuildStores();
+  $project.set({ id: "destination" } as Project);
+  $pages.set(
+    createDefaultPages({ homePageId: "target-home", rootInstanceId: "body" })
+  );
+  $instances.set(
+    new Map([
+      [
+        "body",
+        { id: "body", type: "instance", component: "Body", children: [] },
+      ],
+    ])
+  );
+  const copied = JSON.parse((await copyPageData("target-home")) ?? "");
+  const item = copied["@webstudio/page/v0.1"];
+  const sourceAsset: Asset = {
+    id: "source-image",
+    projectId: "source",
+    name: "hero.png",
+    type: "image",
+    size: 4,
+    format: "png",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    meta: { width: 1, height: 1 },
+  };
+  item.page.id = "source-home";
+  item.page.meta.socialImageAssetId = sourceAsset.id;
+  item.bodyFragment.assets = [sourceAsset];
+  item.assetPaths = { [sourceAsset.id]: sourceAsset.name };
+  item.sourceProjectId = "source";
+  item.sourceGrant = "old-grant";
+  item.sourceRevision = { buildId: "source-build", version: 4 };
+
+  const calls: string[] = [];
+  let relinked: Asset[] = [];
+  let failOnRetry = false;
+  let renewCalls = 0;
+
+  const request: typeof fetch = async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    const body =
+      init?.body === undefined ? undefined : JSON.parse(String(init.body));
+    switch (path) {
+      case "/rest/page-copy/grant":
+        renewCalls += 1;
+        expect(body).toMatchObject({
+          projectId: "source",
+          pageId: "source-home",
+          renewGrant: "old-grant",
+        });
+        calls.push("renew");
+        return Response.json({ grant: "new-grant", ...item.sourceRevision });
+      case "/rest/page-copy/content":
+        expect(body.kind).toBe("manifest");
+        return Response.json({
+          source: {
+            projectId: "source",
+            pageId: "source-home",
+            ...item.sourceRevision,
+          },
+          storageScope: "shared",
+          assets: [sourceAsset],
+          folders: [],
+        });
+      case "/rest/page-copy/destination": {
+        if (init?.method !== "POST") {
+          return Response.json({
+            buildId: "target-build",
+            version: 7,
+            storageScope: "shared",
+            contractVersion: "copy",
+          });
+        }
+        expect(body.kind).toBe("relink");
+        calls.push(`relink:${body.grant}`);
+        if (body.grant === "old-grant" || failOnRetry) {
+          return Response.json(
+            { code: "PAGE_COPY_GRANT_EXPIRED" },
+            { status: 403 }
+          );
+        }
+        expect(body.grant).toBe("new-grant");
+        relinked = body.assets.map(({ targetId }: { targetId: string }) => ({
+          ...sourceAsset,
+          id: targetId,
+          projectId: "destination",
+        }));
+        return Response.json({ created: relinked, reused: [] });
+      }
+      case "/rest/assets":
+        return Response.json({ assets: relinked });
+      case "/rest/assets/folders":
+        return Response.json({ folders: [] });
+      default:
+        throw new Error(`Unexpected copy request: ${path}`);
+    }
+  };
+
+  draftPersistence.reset("destination");
+  const unsubscribe = serverSyncStore.subscribe((id, changes) => {
+    if (changes.some(({ namespace }) => namespace === "pages")) {
+      calls.push("commit");
+      reportTransactionCompletion(id, true);
+    }
+  });
+  try {
+    await expect(
+      handlePastePage(JSON.stringify(copied), ROOT_FOLDER_ID, (input) =>
+        transferBuilderPage({ ...input, request, readSourceRequest: request })
+      )
+    ).resolves.toEqual(pasteHandled);
+    expect(calls).toEqual([
+      "relink:old-grant",
+      "renew",
+      "relink:new-grant",
+      "commit",
+    ]);
+    expect(renewCalls).toBe(1);
+
+    // If the retried relink also receives 403 PAGE_COPY_GRANT_EXPIRED, renewal runs at most once
+    // and unconfirmedAssetIds is cleared because no aliases were inserted.
+    calls.length = 0;
+    relinked = [];
+    renewCalls = 0;
+    failOnRetry = true;
+    const failedResult = await transferBuilderPage({
+      item,
+      sourceOrigin: window.location.origin,
+      sourceGrant: "old-grant",
+      sourceProjectId: "source",
+      sourceRevision: item.sourceRevision,
+      targetFolderId: ROOT_FOLDER_ID,
+      projectId: "destination",
+      conflictResolution: undefined,
+      rootStyleConflictResolution: undefined,
+      request,
+      readSourceRequest: request,
+    });
+    expect(renewCalls).toBe(1);
+    expect(calls).toEqual(["relink:old-grant", "renew", "relink:new-grant"]);
+    expect(failedResult).toMatchObject({
+      status: "failed",
+      code: "PAGE_COPY_GRANT_EXPIRED",
+      artifacts: {
+        assetIds: [],
+        unconfirmedAssetIds: [],
+      },
+    });
+  } finally {
+    unsubscribe();
+    draftPersistence.reset();
+  }
+});

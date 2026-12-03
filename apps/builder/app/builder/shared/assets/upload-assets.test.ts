@@ -4,6 +4,7 @@ import { assetType, type Asset } from "@webstudio-is/sdk";
 import { createAssetFolderFixture } from "@webstudio-is/sdk/testing";
 import type { Project } from "@webstudio-is/project";
 import { createDefaultPages } from "@webstudio-is/project-build";
+import { $authToken } from "~/shared/nano-states";
 import {
   $assetFolders,
   $assets,
@@ -31,6 +32,7 @@ describe("upload-assets", () => {
   beforeEach(() => {
     globalProgress.reset();
     request.mockReset();
+    $authToken.set(undefined);
     $project.set(undefined);
     $assetFolders.set(new Map());
     $assets.set(new Map());
@@ -1522,12 +1524,25 @@ describe("upload-assets", () => {
   });
 
   test("passes the existing browser content hash to the shared upload ticket", async () => {
+    const existingAsset: Asset = {
+      id: "existing-asset-id",
+      projectId: "project-id",
+      name: "existing-name",
+      filename: "image",
+      type: "image",
+      format: "png",
+      size: 7,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      description: null,
+      meta: { width: 1, height: 1 },
+    };
     request.mockResolvedValue(
       new Response(
         JSON.stringify({
           assetId: "existing-asset-id",
           name: "existing-name",
           deduplicated: true,
+          asset: existingAsset,
         })
       )
     );
@@ -1547,6 +1562,7 @@ describe("upload-assets", () => {
       assetId: "existing-asset-id",
       name: "existing-name",
       deduplicated: true,
+      asset: existingAsset,
     });
 
     const [, init] = request.mock.calls[0] as [string, { body: FormData }];
@@ -1665,29 +1681,24 @@ describe("upload-assets", () => {
   });
 
   test("sends the source URL and stable filename for server content deduplication", async () => {
-    $assets.set(
-      new Map([
-        [
-          "existing",
-          {
-            id: "existing",
-            projectId: "target-project",
-            name: "hero.svg",
-            type: "image",
-            format: "svg",
-            size: 4,
-            createdAt: "2026-01-01",
-            description: null,
-            meta: { width: 100, height: 100 },
-          } satisfies Asset,
-        ],
-      ])
-    );
+    const existingAsset: Asset = {
+      id: "existing",
+      projectId: "target-project",
+      name: "hero.svg",
+      type: "image",
+      format: "svg",
+      size: 4,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: { width: 100, height: 100 },
+    };
+    $assets.set(new Map([[existingAsset.id, existingAsset]]));
     request.mockResolvedValue(
       Response.json({
         assetId: "existing",
         name: "hero.svg",
         deduplicated: true,
+        asset: existingAsset,
       })
     );
     await createUploadTicket({
@@ -1833,5 +1844,634 @@ describe("upload-assets", () => {
       const result = deduplicateAssetName("file.png", existingNames);
       expect(result).toBe("file_1.png");
     });
+  });
+
+  test("imports multiple legacy cross-origin assets in one destination batch request and syncs once", async () => {
+    $project.set({ id: "target-project" } as Project);
+    const localAsset: Asset = {
+      id: "local-asset",
+      projectId: "target-project",
+      name: "local.png",
+      type: "image",
+      format: "png",
+      size: 10,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: { width: 10, height: 10 },
+    };
+    $assets.set(new Map([[localAsset.id, localAsset]]));
+
+    const remoteImage: Asset = {
+      id: "src-img",
+      projectId: "source-project",
+      name: "hero.png",
+      type: "image",
+      format: "png",
+      size: 20,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: { width: 100, height: 50 },
+    };
+    const remoteDoc: Asset = {
+      id: "src-doc",
+      projectId: "source-project",
+      name: "post.md",
+      type: "file",
+      format: "md",
+      size: 30,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: {},
+    };
+    const remoteVideo: Asset = {
+      id: "src-vid",
+      projectId: "source-project",
+      name: "clip.mp4",
+      type: "video",
+      format: "mp4",
+      size: 40,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: { width: 1920, height: 1080 },
+    };
+
+    const importedImage: Asset = {
+      ...remoteImage,
+      id: "dest-img",
+      projectId: "target-project",
+    };
+    const importedDoc: Asset = {
+      ...remoteDoc,
+      id: "dest-doc",
+      projectId: "target-project",
+    };
+    const importedVideo: Asset = {
+      ...remoteVideo,
+      id: "dest-vid",
+      projectId: "target-project",
+    };
+
+    let releaseBatch!: (response: Response) => void;
+    request.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          releaseBatch = resolve;
+        })
+    );
+
+    const seenProgress: number[] = [];
+    const unsubscribe = globalProgress.subscribe(() => {
+      seenProgress.push(globalProgress.getSnapshot().value);
+    });
+
+    try {
+      const pending = importAssets(
+        "target-project",
+        [
+          {
+            asset: localAsset,
+            url: `${window.location.origin}/cgi/image/local.png?format=raw`,
+          },
+          {
+            asset: remoteImage,
+            url: "https://source.example.com/cgi/image/hero.png?format=raw",
+          },
+          {
+            asset: remoteDoc,
+            url: "https://source.example.com/cgi/asset/post.md?format=raw",
+          },
+          {
+            asset: remoteVideo,
+            url: "https://source.example.com/cgi/asset/clip.mp4?format=raw",
+          },
+        ],
+        { request }
+      );
+
+      await vi.waitFor(() => {
+        expect(releaseBatch).toBeTypeOf("function");
+      });
+      expect(globalProgress.getSnapshot().activeCount).toBe(1);
+      expect(globalProgress.getSnapshot().value).toBe(25);
+
+      releaseBatch(
+        Response.json({
+          assets: [
+            { sourceId: remoteImage.id, asset: importedImage },
+            { sourceId: remoteDoc.id, asset: importedDoc },
+            { sourceId: remoteVideo.id, asset: importedVideo },
+          ],
+        })
+      );
+
+      const result = await pending;
+      expect(request).toHaveBeenCalledOnce();
+      const [requestUrl, requestInit] = request.mock.calls[0] as [
+        string,
+        RequestInit,
+      ];
+      expect(requestUrl).toBe(
+        "/rest/page-copy/destination?projectId=target-project"
+      );
+      expect(requestInit.method).toBe("POST");
+      expect(new Headers(requestInit.headers).get("x-auth-token")).toBeNull();
+      expect(JSON.parse(String(requestInit.body))).toEqual({
+        kind: "import",
+        assets: [
+          {
+            sourceId: remoteImage.id,
+            url: "https://source.example.com/cgi/image/hero.png?format=raw",
+            type: "image",
+            filename: "hero.png",
+            deduplicate: true,
+            preserveFilename: true,
+          },
+          {
+            sourceId: remoteDoc.id,
+            url: "https://source.example.com/cgi/asset/post.md?format=raw",
+            type: "file",
+            filename: "post.md",
+            deduplicate: false,
+            preserveFilename: false,
+          },
+          {
+            sourceId: remoteVideo.id,
+            url: "https://source.example.com/cgi/asset/clip.mp4?format=raw",
+            type: "video",
+            filename: "clip.mp4",
+            deduplicate: true,
+            preserveFilename: false,
+            dimensions: { width: 1920, height: 1080 },
+          },
+        ],
+      });
+      expect(result).toEqual(
+        new Map<Asset["id"], Asset>([
+          [localAsset.id, localAsset],
+          [remoteImage.id, importedImage],
+          [remoteDoc.id, importedDoc],
+          [remoteVideo.id, importedVideo],
+        ])
+      );
+      expect($assets.get().get(importedImage.id)).toEqual(importedImage);
+      expect($assets.get().get(importedDoc.id)).toEqual(importedDoc);
+      expect($assets.get().get(importedVideo.id)).toEqual(importedVideo);
+      expect(serverSyncStore.transactionManager.currentStack).toHaveLength(1);
+      expect(seenProgress).toEqual([10, 25, 95, 100]);
+      expect(globalProgress.getSnapshot()).toEqual({
+        value: 100,
+        activeCount: 0,
+      });
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  test("forwards x-auth-token on batch import request when $authToken is set", async () => {
+    $project.set({ id: "target-project" } as Project);
+    $authToken.set("share-token");
+    const sourceAsset: Asset = {
+      id: "src-img",
+      projectId: "source-project",
+      name: "hero.png",
+      type: "image",
+      format: "png",
+      size: 20,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: { width: 100, height: 50 },
+    };
+    const importedAsset: Asset = {
+      ...sourceAsset,
+      id: "dest-img",
+      projectId: "target-project",
+    };
+
+    request.mockResolvedValueOnce(
+      Response.json({
+        assets: [{ sourceId: sourceAsset.id, asset: importedAsset }],
+      })
+    );
+
+    try {
+      await importAssets(
+        "target-project",
+        [
+          {
+            asset: sourceAsset,
+            url: "https://source.example.com/cgi/image/hero.png?format=raw",
+          },
+        ],
+        { request }
+      );
+
+      expect(request).toHaveBeenCalledOnce();
+      const [, requestInit] = request.mock.calls[0] as [string, RequestInit];
+      const headers = new Headers(requestInit.headers);
+      expect(headers.get("Content-Type")).toBe("application/json");
+      expect(headers.get("x-auth-token")).toBe("share-token");
+    } finally {
+      $authToken.set(undefined);
+    }
+  });
+
+  test("aborts batch import request and skips Builder store sync when project switches", async () => {
+    $project.set({ id: "project-a" } as Project);
+    const sourceAsset: Asset = {
+      id: "src-img",
+      projectId: "source-project",
+      name: "hero.png",
+      type: "image",
+      format: "png",
+      size: 20,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: { width: 100, height: 50 },
+    };
+
+    let capturedSignal: AbortSignal | null | undefined;
+    let releaseBatch!: (response: Response) => void;
+    request.mockImplementationOnce(
+      (_url, init) =>
+        new Promise<Response>((resolve) => {
+          capturedSignal = init?.signal;
+          releaseBatch = resolve;
+        })
+    );
+
+    const pending = importAssets(
+      "project-a",
+      [
+        {
+          asset: sourceAsset,
+          url: "https://source.example.com/cgi/image/hero.png?format=raw",
+        },
+      ],
+      { request }
+    );
+
+    await vi.waitFor(() => {
+      expect(releaseBatch).toBeTypeOf("function");
+    });
+
+    $project.set({ id: "project-b" } as Project);
+    expect(capturedSignal?.aborted).toBe(true);
+
+    releaseBatch(
+      Response.json({
+        assets: [
+          {
+            sourceId: sourceAsset.id,
+            asset: {
+              ...sourceAsset,
+              id: "dest-img",
+              projectId: "project-a",
+            },
+          },
+        ],
+      })
+    );
+
+    await expect(pending).rejects.toThrow(
+      "Project changed while importing assets"
+    );
+    expect($assets.get().size).toBe(0);
+    expect(serverSyncStore.transactionManager.currentStack).toHaveLength(0);
+    expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
+  });
+
+  test("rejects 429 and malformed upload tickets without issuing /rest/assets/uploads/undefined", async () => {
+    $project.set({ id: "target-project" } as Project);
+
+    request.mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: "RATE_LIMITED", retryAfter: 5 }), {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    await expect(
+      createUploadTicket({
+        authToken: "token",
+        projectId: "target-project",
+        fileOrUrl: new URL("https://source.example.com/hero.png"),
+        assetType: "image",
+        request,
+      })
+    ).rejects.toThrow("Failed to create upload ticket (429)");
+
+    request.mockResolvedValueOnce(
+      new Response("{invalid-json", { status: 200 })
+    );
+    await expect(
+      createUploadTicket({
+        authToken: "token",
+        projectId: "target-project",
+        fileOrUrl: new URL("https://source.example.com/hero.png"),
+        assetType: "image",
+        request,
+      })
+    ).rejects.toThrow("Invalid upload ticket response");
+
+    request.mockResolvedValueOnce(
+      Response.json({ assetId: "asset-1", deduplicated: false })
+    );
+    await expect(
+      createUploadTicket({
+        authToken: "token",
+        projectId: "target-project",
+        fileOrUrl: new URL("https://source.example.com/hero.png"),
+        assetType: "image",
+        request,
+      })
+    ).rejects.toThrow("Invalid upload ticket response");
+
+    request.mockReset();
+    request.mockResolvedValue(
+      new Response(JSON.stringify({ message: "Too many requests" }), {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+    const uploaded = await uploadAssets(
+      "image",
+      [new URL("https://source.example.com/hero.png")],
+      {},
+      { request }
+    );
+    expect(uploaded.size).toBe(0);
+    expect(request).toHaveBeenCalledOnce();
+    expect(
+      request.mock.calls.some(([url]) =>
+        String(url).includes("/uploads/undefined")
+      )
+    ).toBe(false);
+    expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
+  });
+
+  test("rejects undefined upload names and non-2xx or malformed responses in submitAssetUpload", async () => {
+    const onCompleted = vi.fn();
+    const onError = vi.fn();
+
+    await submitAssetUpload({
+      authToken: undefined,
+      uploadName: undefined as unknown as string,
+      fileOrUrl: new URL("https://source.example.com/hero.png"),
+      onCompleted,
+      onError,
+      request,
+    });
+    expect(request).not.toHaveBeenCalled();
+    expect(onCompleted).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith("Upload name is required");
+
+    onError.mockClear();
+    request.mockResolvedValueOnce(
+      new Response(JSON.stringify({ message: "Rate limited" }), {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    await submitAssetUpload({
+      authToken: undefined,
+      uploadName: "upload-name.png",
+      fileOrUrl: new URL("https://source.example.com/hero.png"),
+      onCompleted,
+      onError,
+      request,
+    });
+    expect(onCompleted).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith("Rate limited");
+
+    onError.mockClear();
+    request.mockResolvedValueOnce(
+      new Response("<html>502</html>", { status: 200 })
+    );
+    await submitAssetUpload({
+      authToken: undefined,
+      uploadName: "upload-name.png",
+      fileOrUrl: new URL("https://source.example.com/hero.png"),
+      onCompleted,
+      onError,
+      request,
+    });
+    expect(onCompleted).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith("Invalid upload response");
+  });
+
+  test("rejects deduplicated upload tickets without a valid SDK asset and never publishes rejected asset IDs", async () => {
+    $project.set({ id: "target-project" } as Project);
+
+    for (const malformedTicket of [
+      { assetId: "existing-1", name: "hero.png", deduplicated: true },
+      {
+        assetId: "existing-1",
+        name: "hero.png",
+        deduplicated: true,
+        asset: { id: "existing-1" },
+      },
+      {
+        assetId: "existing-1",
+        name: "hero.png",
+        deduplicated: true,
+        asset: {
+          id: "different-id",
+          projectId: "target-project",
+          name: "hero.png",
+          type: "image",
+          format: "png",
+          size: 4,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          description: null,
+          meta: { width: 1, height: 1 },
+        },
+      },
+    ]) {
+      request.mockResolvedValueOnce(Response.json(malformedTicket));
+      await expect(
+        createUploadTicket({
+          authToken: "token",
+          projectId: "target-project",
+          fileOrUrl: new URL("https://source.example.com/hero.png"),
+          assetType: "image",
+          request,
+        })
+      ).rejects.toThrow("Invalid upload ticket response");
+
+      request.mockResolvedValueOnce(Response.json(malformedTicket));
+      const result = await uploadAssets(
+        "image",
+        [new URL("https://source.example.com/hero.png")],
+        {},
+        { request }
+      );
+      expect(result.size).toBe(0);
+      expect($assets.get().size).toBe(0);
+      expect(globalProgress.getSnapshot()).toEqual({
+        value: 0,
+        activeCount: 0,
+      });
+    }
+  });
+
+  test("publishes deduplicated asset IDs only after the asset is safely accepted into the target project", async () => {
+    $project.set({ id: "target-project" } as Project);
+    const validAsset: Asset = {
+      id: "dedup-asset-1",
+      projectId: "target-project",
+      name: "hero.png",
+      filename: "hero",
+      type: "image",
+      format: "png",
+      size: 12,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      description: null,
+      meta: { width: 10, height: 10 },
+    };
+
+    const url = new URL("https://source.example.com/hero.png");
+    request.mockResolvedValueOnce(
+      Response.json({
+        assetId: validAsset.id,
+        name: validAsset.name,
+        deduplicated: true,
+        asset: validAsset,
+      })
+    );
+
+    const observedAssetInStoreDuringUpdate: boolean[] = [];
+    const unsubscribe = $assets.listen((assets) => {
+      observedAssetInStoreDuringUpdate.push(assets.has(validAsset.id));
+    });
+    try {
+      const uploaded = await uploadAssets("image", [url], {}, { request });
+      expect(uploaded.get(url)).toBe(validAsset.id);
+      expect($assets.get().get(validAsset.id)).toEqual(validAsset);
+      expect(observedAssetInStoreDuringUpdate).toContain(true);
+    } finally {
+      unsubscribe();
+    }
+
+    // Switching projects before acceptance must not publish the deduplicated asset ID.
+    $assets.set(new Map());
+    const url2 = new URL("https://source.example.com/hero2.png");
+    request.mockImplementationOnce(async () => {
+      $project.set({ id: "other-project" } as Project);
+      return Response.json({
+        assetId: validAsset.id,
+        name: validAsset.name,
+        deduplicated: true,
+        asset: validAsset,
+      });
+    });
+
+    const skipped = await uploadAssets(
+      "image",
+      [url2],
+      { projectId: "target-project" },
+      { request }
+    );
+    expect(skipped.size).toBe(0);
+    expect($assets.get().size).toBe(0);
+  });
+
+  test("chunks more than 500 cross-origin assets into bounded batch requests and applies one final store sync", async () => {
+    $project.set({ id: "target-project" } as Project);
+    const sources = Array.from({ length: 501 }, (_, index) => {
+      const sourceAsset: Asset = {
+        id: `src-${index}`,
+        projectId: "source-project",
+        name: `img-${index}.png`,
+        type: "image",
+        format: "png",
+        size: 10,
+        createdAt: "2026-01-01",
+        description: null,
+        meta: { width: 10, height: 10 },
+      };
+      return {
+        asset: sourceAsset,
+        url: `https://source.example.com/cgi/image/img-${index}.png?format=raw`,
+      };
+    });
+
+    const chunkSizes: number[] = [];
+    request.mockImplementation(async (_url, init) => {
+      const payload = JSON.parse(String(init?.body)) as {
+        kind: string;
+        assets: Array<{ sourceId: string }>;
+      };
+      chunkSizes.push(payload.assets.length);
+      return Response.json({
+        assets: payload.assets.map(({ sourceId }) => ({
+          sourceId,
+          asset: {
+            id: `dest-${sourceId}`,
+            projectId: "target-project",
+            name: `${sourceId}.png`,
+            type: "image",
+            format: "png",
+            size: 10,
+            createdAt: "2026-01-01",
+            description: null,
+            meta: { width: 10, height: 10 },
+          } satisfies Asset,
+        })),
+      });
+    });
+
+    const seenProgress: number[] = [];
+    const unsubscribe = globalProgress.subscribe(() => {
+      seenProgress.push(globalProgress.getSnapshot().value);
+    });
+
+    try {
+      const result = await importAssets("target-project", sources, { request });
+
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(chunkSizes).toEqual([500, 1]);
+      expect(result.size).toBe(501);
+      expect(result.get("src-0")?.id).toBe("dest-src-0");
+      expect(result.get("src-500")?.id).toBe("dest-src-500");
+      expect($assets.get().size).toBe(501);
+      expect(serverSyncStore.transactionManager.currentStack).toHaveLength(1);
+      expect(seenProgress).toEqual([10, 25, 60, 95, 100]);
+    } finally {
+      unsubscribe();
+    }
+
+    // Also verify a project switch after chunk 1 aborts before chunk 2 and skips store sync.
+    request.mockReset();
+    $assets.set(new Map());
+    serverSyncStore.transactionManager.currentStack = [];
+    request.mockImplementationOnce(async (_url, init) => {
+      const payload = JSON.parse(String(init?.body)) as {
+        assets: Array<{ sourceId: string }>;
+      };
+      $project.set({ id: "other-project" } as Project);
+      return Response.json({
+        assets: payload.assets.map(({ sourceId }) => ({
+          sourceId,
+          asset: {
+            id: `dest-${sourceId}`,
+            projectId: "target-project",
+            name: `${sourceId}.png`,
+            type: "image",
+            format: "png",
+            size: 10,
+            createdAt: "2026-01-01",
+            description: null,
+            meta: { width: 10, height: 10 },
+          } satisfies Asset,
+        })),
+      });
+    });
+
+    await expect(
+      importAssets("target-project", sources, { request })
+    ).rejects.toThrow("Project changed while importing assets");
+    expect(request).toHaveBeenCalledOnce();
+    expect($assets.get().size).toBe(0);
+    expect(serverSyncStore.transactionManager.currentStack).toHaveLength(0);
   });
 });

@@ -1,6 +1,7 @@
 import warnOnce from "warn-once";
 import invariant from "tiny-invariant";
 import {
+  asset as assetSchema,
   getFileNameParts,
   type Asset,
   type AssetType,
@@ -35,6 +36,7 @@ import {
 import { createTransactionFromBuilderPatchPayload } from "~/shared/sync/builder-patch";
 import { formatAssetName } from "@webstudio-is/project-build/runtime";
 import {
+  deduplicateAssetName,
   getFileName,
   getFileUploadFingerprint,
   getMimeType,
@@ -42,7 +44,6 @@ import {
   getSha256HashOfFile,
 } from "./asset-utils";
 
-type AssetActionResponse = AssetUploadResult | { errors: string };
 type UploadAssetsOptions = {
   projectId?: string;
   folderId?: string;
@@ -334,17 +335,52 @@ const getVideoDimensions = async (file: File) => {
   });
 };
 
-const deduplicateAssetName = (name: string, existingNames: Set<string>) => {
-  const { basename, extension } = getFileNameParts(name);
-  const extensionWithDot = extension === "" ? "" : `.${extension}`;
-  // eslint-disable-next-line no-constant-condition
-  for (let index = 0; true; index += 1) {
-    const suffix = index === 0 ? "" : `_${index}`;
-    const nameWithSuffix = basename + suffix + extensionWithDot;
-    if (!existingNames.has(nameWithSuffix)) {
-      return nameWithSuffix;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const parseJsonSafely = async (response: Response) => {
+  try {
+    return { ok: true as const, data: (await response.json()) as unknown };
+  } catch {
+    return { ok: false as const, data: undefined };
+  }
+};
+
+const getResponseErrorMessage = (data: unknown, fallback: string) => {
+  if (isRecord(data)) {
+    for (const key of ["errors", "error", "message"] as const) {
+      const value = data[key];
+      if (typeof value === "string" && value.length > 0) {
+        return value;
+      }
     }
   }
+  return fallback;
+};
+
+const isUploadTicket = (value: unknown): value is UploadTicket => {
+  if (!isRecord(value) || "errors" in value) {
+    return false;
+  }
+  if (
+    typeof value.assetId !== "string" ||
+    value.assetId.length === 0 ||
+    typeof value.name !== "string" ||
+    value.name.length === 0 ||
+    typeof value.deduplicated !== "boolean"
+  ) {
+    return false;
+  }
+  if (value.deduplicated === true) {
+    const parsedAsset = assetSchema.safeParse(value.asset);
+    if (
+      parsedAsset.success === false ||
+      parsedAsset.data.id !== value.assetId
+    ) {
+      return false;
+    }
+  }
+  return true;
 };
 
 const createAssetUploadHeaders = (authToken: undefined | string) => {
@@ -375,6 +411,10 @@ const submitAssetUpload = async ({
   request?: typeof fetch;
 }) => {
   try {
+    if (typeof uploadName !== "string" || uploadName.length === 0) {
+      throw new Error("Upload name is required");
+    }
+
     const mimeType = getMimeType(fileOrUrl);
     const authHeaders = createAssetUploadHeaders(authToken);
 
@@ -404,13 +444,29 @@ const submitAssetUpload = async ({
       }
     );
 
-    const uploadData: AssetActionResponse = await uploadResponse.json();
-
-    if ("errors" in uploadData) {
-      throw Error(uploadData.errors);
+    const parsed = await parseJsonSafely(uploadResponse);
+    if (uploadResponse.ok === false) {
+      throw new Error(
+        getResponseErrorMessage(
+          parsed.data,
+          `Upload failed (${uploadResponse.status})`
+        )
+      );
+    }
+    if (
+      parsed.ok === false ||
+      !isRecord(parsed.data) ||
+      !Array.isArray(parsed.data.uploadedAssets)
+    ) {
+      throw new Error(
+        getResponseErrorMessage(parsed.data, "Invalid upload response")
+      );
+    }
+    if ("errors" in parsed.data && typeof parsed.data.errors === "string") {
+      throw new Error(parsed.data.errors);
     }
 
-    onCompleted(uploadData);
+    onCompleted(parsed.data as AssetUploadResult);
   } catch (error) {
     onError(error instanceof Error ? error.message : String(error));
   }
@@ -489,14 +545,22 @@ const createUploadTicket = async ({
       headers: authHeaders,
     });
 
-    const metaData: UploadTicket | { errors: string } =
-      await metaResponse.json();
-
-    if ("errors" in metaData) {
-      throw Error(metaData.errors);
+    const parsed = await parseJsonSafely(metaResponse);
+    if (metaResponse.ok === false) {
+      throw new Error(
+        getResponseErrorMessage(
+          parsed.data,
+          `Failed to create upload ticket (${metaResponse.status})`
+        )
+      );
+    }
+    if (parsed.ok === false || !isUploadTicket(parsed.data)) {
+      throw new Error(
+        getResponseErrorMessage(parsed.data, "Invalid upload ticket response")
+      );
     }
 
-    return metaData;
+    return parsed.data;
   } finally {
     if (onReserveFilename === undefined) {
       releaseReservedFilename?.();
@@ -771,15 +835,24 @@ export const uploadAssets = async <T extends File | URL>(
       fileData.assetId = ticket.assetId;
       fileData.uploadName = ticket.name;
       if (ticket.deduplicated) {
-        publishUploadedAssetId(fileData, uploadKey, ticket.assetId);
-        URL.revokeObjectURL(fileData.objectURL);
+        let accepted = true;
         if ($assets.get().has(ticket.asset.id) === false) {
-          safeSetAsset(
+          accepted = safeSetAsset(
             { ...ticket.asset, folderId: fileData.folderId },
             projectId
           );
+        } else if ($project.get()?.id !== projectId) {
+          accepted = false;
         }
-        moveExistingAsset(ticket.asset, fileData.folderId);
+        URL.revokeObjectURL(fileData.objectURL);
+        if (accepted === false) {
+          return { assetId: undefined, succeeded: false };
+        }
+        moveExistingAsset(
+          $assets.get().get(ticket.asset.id) ?? ticket.asset,
+          fileData.folderId
+        );
+        publishUploadedAssetId(fileData, uploadKey, ticket.assetId);
         toast.info("Asset already exists");
         return { assetId: ticket.assetId, succeeded: true };
       }
@@ -976,6 +1049,8 @@ export const uploadAssets = async <T extends File | URL>(
   return res;
 };
 
+const importBatchChunkSize = 500;
+
 export const importAssets = async (
   projectId: string,
   sources: { asset: Asset; url?: string }[],
@@ -987,19 +1062,15 @@ export const importAssets = async (
     ) => Promise<Map<URL, string>>;
     waitForUpload?: typeof waitForAssetUpload;
     onProgress?: (value: number) => void;
+    request?: typeof fetch;
   } = {}
 ) => {
-  const upload = dependencies.upload ?? uploadAssets;
-  const waitForUpload = dependencies.waitForUpload ?? waitForAssetUpload;
   const importedAssets = new Map<Asset["id"], Asset>();
-  const uploadGroups = new Map<
-    string,
-    {
-      type: AssetType;
-      options: UploadAssetsOptions;
-      sources: { asset: Asset; url: URL }[];
-    }
-  >();
+  const pendingSources: {
+    asset: Asset;
+    url: URL;
+    options: UploadAssetsOptions;
+  }[] = [];
 
   for (const source of sources) {
     if ($project.get()?.id !== projectId) {
@@ -1039,19 +1110,189 @@ export const importAssets = async (
     if (source.asset.type === "image" || source.asset.type === "font") {
       options = { ...options, preserveFilename: true };
     }
-    const key = JSON.stringify([source.asset.type, options]);
-    let group = uploadGroups.get(key);
-    if (group === undefined) {
-      group = { type: source.asset.type, options, sources: [] };
-      uploadGroups.set(key, group);
-    }
-    group.sources.push({ asset: source.asset, url });
+    pendingSources.push({ asset: source.asset, url, options });
   }
 
-  const totalAssets = Array.from(uploadGroups.values()).reduce(
-    (sum, group) => sum + group.sources.length,
-    0
-  );
+  if (
+    dependencies.upload === undefined &&
+    dependencies.waitForUpload === undefined
+  ) {
+    if (pendingSources.length === 0) {
+      return importedAssets;
+    }
+    const ownedProgress =
+      dependencies.onProgress === undefined
+        ? globalProgress.start(10)
+        : undefined;
+    const reportProgress = dependencies.onProgress ?? ownedProgress?.set;
+    const abortController = new AbortController();
+    const unsubscribeProject = $project.listen((project) => {
+      if (project?.id !== projectId) {
+        abortController.abort();
+      }
+    });
+    const request = dependencies.request ?? fetch;
+
+    try {
+      const chunks: (typeof pendingSources)[] = [];
+      for (
+        let index = 0;
+        index < pendingSources.length;
+        index += importBatchChunkSize
+      ) {
+        chunks.push(pendingSources.slice(index, index + importBatchChunkSize));
+      }
+      const headers = createAssetUploadHeaders($authToken.get());
+      headers.set("Content-Type", "application/json");
+      const endpoint = `/rest/page-copy/destination?${new URLSearchParams({
+        projectId,
+      })}`;
+      const returnedBySourceId = new Map<string, Asset>();
+
+      for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
+        if (
+          $project.get()?.id !== projectId ||
+          abortController.signal.aborted
+        ) {
+          throw new Error("Project changed while importing assets");
+        }
+        const chunk = chunks[chunkIndex]!;
+        reportProgress?.(25 + Math.round((chunkIndex / chunks.length) * 70));
+        const response = await request(endpoint, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            kind: "import",
+            assets: chunk.map(({ asset, url, options }) => ({
+              sourceId: asset.id,
+              url: url.href,
+              type: asset.type,
+              filename: getFileName(url),
+              deduplicate: options.deduplicate !== false,
+              preserveFilename: options.preserveFilename === true,
+              ...(options.dimensions === undefined
+                ? {}
+                : { dimensions: options.dimensions }),
+            })),
+          }),
+          signal: abortController.signal,
+        });
+        if (
+          $project.get()?.id !== projectId ||
+          abortController.signal.aborted
+        ) {
+          throw new Error("Project changed while importing assets");
+        }
+        const parsed = await parseJsonSafely(response);
+        if (response.ok === false) {
+          throw new Error(
+            getResponseErrorMessage(
+              parsed.data,
+              `Failed to import assets (${response.status})`
+            )
+          );
+        }
+        if (
+          parsed.ok === false ||
+          !isRecord(parsed.data) ||
+          !Array.isArray(parsed.data.assets)
+        ) {
+          throw new Error("Invalid batch asset import response");
+        }
+        const chunkSourceIds = new Set<string>();
+        for (const entry of parsed.data.assets) {
+          if (!isRecord(entry) || typeof entry.sourceId !== "string") {
+            throw new Error("Invalid batch asset import response");
+          }
+          const parsedAsset = assetSchema.safeParse(entry.asset);
+          if (parsedAsset.success === false) {
+            throw new Error("Invalid batch asset import response");
+          }
+          if (returnedBySourceId.has(entry.sourceId)) {
+            throw new Error("Duplicate asset in batch import response");
+          }
+          returnedBySourceId.set(entry.sourceId, parsedAsset.data);
+          chunkSourceIds.add(entry.sourceId);
+        }
+        for (const { asset: sourceAsset } of chunk) {
+          if (chunkSourceIds.has(sourceAsset.id) === false) {
+            throw new Error("Failed to import asset");
+          }
+          const importedAsset = returnedBySourceId.get(sourceAsset.id)!;
+          if (importedAsset.projectId !== projectId) {
+            throw new Error("Imported asset project does not match target");
+          }
+          if (importedAsset.type !== sourceAsset.type) {
+            throw new Error("Imported asset type does not match its source");
+          }
+          importedAssets.set(sourceAsset.id, importedAsset);
+        }
+      }
+      if ($project.get()?.id !== projectId || abortController.signal.aborted) {
+        throw new Error("Project changed while importing assets");
+      }
+      const existingAssets = $assets.get();
+      const assetsToSync = new Map<Asset["id"], Asset>();
+      for (const { asset: sourceAsset } of pendingSources) {
+        const importedAsset = importedAssets.get(sourceAsset.id)!;
+        if (existingAssets.has(importedAsset.id) === false) {
+          assetsToSync.set(importedAsset.id, importedAsset);
+        }
+      }
+      if (assetsToSync.size > 0) {
+        createTransactionFromBuilderPatchPayload({
+          data: getWebstudioData(),
+          payload: [
+            {
+              namespace: "assets",
+              patches: [...assetsToSync.values()].map((asset) => ({
+                op: "add",
+                path: [asset.id],
+                value: asset,
+              })),
+            },
+          ],
+        });
+        onNextTransactionComplete(() => {
+          invalidateAssets();
+        });
+      }
+      reportProgress?.(95);
+      ownedProgress?.complete();
+      return importedAssets;
+    } catch (error) {
+      ownedProgress?.fail();
+      if ($project.get()?.id !== projectId) {
+        throw new Error("Project changed while importing assets");
+      }
+      throw error;
+    } finally {
+      unsubscribeProject();
+    }
+  }
+
+  const upload = dependencies.upload ?? uploadAssets;
+  const waitForUpload = dependencies.waitForUpload ?? waitForAssetUpload;
+  const uploadGroups = new Map<
+    string,
+    {
+      type: AssetType;
+      options: UploadAssetsOptions;
+      sources: { asset: Asset; url: URL }[];
+    }
+  >();
+
+  for (const { asset, url, options } of pendingSources) {
+    const key = JSON.stringify([asset.type, options]);
+    let group = uploadGroups.get(key);
+    if (group === undefined) {
+      group = { type: asset.type, options, sources: [] };
+      uploadGroups.set(key, group);
+    }
+    group.sources.push({ asset, url });
+  }
+
+  const totalAssets = pendingSources.length;
   const ownedProgress =
     dependencies.onProgress === undefined && totalAssets > 0
       ? globalProgress.start(10)

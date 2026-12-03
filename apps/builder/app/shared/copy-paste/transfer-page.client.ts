@@ -186,19 +186,19 @@ export const transferBuilderPage = async ({
       sourceRevision = authorized;
     }
     let grant = sourceGrant;
+    const isExpiredGrantError = (error: unknown) =>
+      httpClient.getErrorStatus(error) === 403 &&
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "PAGE_COPY_GRANT_EXPIRED";
     const withSourceGrant = async <Result>(
       read: (grant: string) => Promise<Result>
     ): Promise<Result> => {
       try {
         return await read(grant);
       } catch (error) {
-        if (
-          httpClient.getErrorStatus(error) !== 403 ||
-          typeof error !== "object" ||
-          error === null ||
-          !("code" in error) ||
-          error.code !== "PAGE_COPY_GRANT_EXPIRED"
-        ) {
+        if (!isExpiredGrantError(error)) {
           throw error;
         }
         grant = (await renewSource(grant)).grant;
@@ -337,20 +337,27 @@ export const transferBuilderPage = async ({
             plans,
             sameStorage,
             relink: async (plans) => {
-              artifacts.unconfirmedAssetIds.push(
-                ...plans.map(({ target }) => target.id)
-              );
-              const { created, reused } = await httpClient.relinkPageCopyAssets(
-                destination,
-                {
-                  grant,
-                  expectedVersion: initial.version,
-                  assets: plans.map(({ source, target }) => ({
-                    sourceId: source.id,
-                    targetId: target.id,
-                    expectedName: source.name,
-                    folderId: target.folderId,
-                  })),
+              const targetIds = plans.map(({ target }) => target.id);
+              const { created, reused } = await withSourceGrant(
+                async (currentGrant) => {
+                  artifacts.unconfirmedAssetIds.push(...targetIds);
+                  try {
+                    return await httpClient.relinkPageCopyAssets(destination, {
+                      grant: currentGrant,
+                      expectedVersion: initial.version,
+                      assets: plans.map(({ source, target }) => ({
+                        sourceId: source.id,
+                        targetId: target.id,
+                        expectedName: source.name,
+                        folderId: target.folderId,
+                      })),
+                    });
+                  } catch (error) {
+                    if (isExpiredGrantError(error)) {
+                      artifacts.unconfirmedAssetIds = [];
+                    }
+                    throw error;
+                  }
                 }
               );
               artifacts.unconfirmedAssetIds = [];
