@@ -584,14 +584,23 @@ export const handlePastePage = async (
     if (rootStyleConflictResolution === "cancel") {
       return pasteHandled;
     }
+    const hasPageAssets =
+      item.type === "page" &&
+      (item.rootFragment.assets.length > 0 ||
+        item.bodyFragment.assets.length > 0);
+    const hasDynamicContentSource =
+      item.type === "page" &&
+      [item.rootFragment, item.bodyFragment].some(hasDynamicContentBlockSource);
+    const isLegacyAssetClipboard =
+      sourceProjectId === undefined && sourceOrigin !== undefined;
     if (
       item.type === "page" &&
       isSameProject === false &&
       (sourceGrant !== undefined ||
         sourceGrantError !== undefined ||
-        item.rootFragment.assets.length > 0 ||
-        item.bodyFragment.assets.length > 0 ||
-        hasPageCopyAssetsQuery(item))
+        hasPageCopyAssetsQuery(item) ||
+        hasDynamicContentSource ||
+        (hasPageAssets && isLegacyAssetClipboard === false))
     ) {
       try {
         if (sourceGrantError !== undefined) {

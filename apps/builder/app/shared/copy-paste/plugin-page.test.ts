@@ -562,11 +562,67 @@ const checkCrossOriginPageAssets = async (targetProjectId: string) => {
       "Could not paste Webstudio page data. The clipboard data appears to be incomplete or invalid.",
   });
   expect(importAssets).not.toHaveBeenCalled();
-
   expect(
     await handlePastePage(JSON.stringify(clipboardData), ROOT_FOLDER_ID)
-  ).toMatchObject({ success: false });
+  ).toMatchObject({
+    success: false,
+    transfer: { code: "PAGE_COPY_RECOPY_REQUIRED" },
+  });
   expect(importAssets).not.toHaveBeenCalled();
+
+  const legacyClipboardData = structuredClone(clipboardData);
+  delete legacyClipboardData["@webstudio/page/v0.1"].sourceProjectId;
+  delete legacyClipboardData["@webstudio/page/v0.1"].sourceGrant;
+  delete legacyClipboardData["@webstudio/page/v0.1"].sourceGrantError;
+  delete legacyClipboardData["@webstudio/page/v0.1"].sourceRevision;
+
+  importAssets.mockImplementation(
+    async (_projectId, inputs) =>
+      new Map(inputs.map(({ asset }) => [asset.id, importedAsset]))
+  );
+  expect(
+    await handlePastePage(JSON.stringify(legacyClipboardData), ROOT_FOLDER_ID)
+  ).toEqual(pasteHandled);
+  expect(importAssets).toHaveBeenCalledWith(
+    targetProjectId,
+    expect.arrayContaining([
+      expect.objectContaining({
+        asset: sourceAsset,
+        url: "https://source.example.com/cgi/image/hero.png?format=raw",
+      }),
+    ])
+  );
+  const legacyPastedPage = Array.from($pages.get()?.pages.values() ?? []).find(
+    ({ id }) => id !== "target-page"
+  );
+  expect(legacyPastedPage?.meta.socialImageAssetId).toBe(importedAsset.id);
+  expect(legacyPastedPage?.marketplace?.thumbnailAssetId).toBe(
+    importedAsset.id
+  );
+
+  resetBuildStores();
+  $project.set({ id: targetProjectId } as Project);
+  $pages.set(
+    createDefaultPages({
+      homePageId: "target-page",
+      rootInstanceId: "target-root",
+    })
+  );
+  $selectedPageId.set("target-page");
+  $instances.set(
+    new Map([
+      [
+        "target-root",
+        {
+          type: "instance",
+          id: "target-root",
+          component: "Body",
+          children: [],
+        } satisfies Instance,
+      ],
+    ])
+  );
+  importAssets.mockClear();
 
   const sourceBuild = { buildId: "source-build", version: 4 };
   const targetBuild = {
@@ -688,7 +744,7 @@ const checkCrossOriginPageAssets = async (targetProjectId: string) => {
 };
 
 test.each(["target-project", "source-project"])(
-  "requires a grant to upload cross-origin page assets to %s",
+  "imports grantless legacy assets but requires grants for current page data to %s",
   checkCrossOriginPageAssets
 );
 
