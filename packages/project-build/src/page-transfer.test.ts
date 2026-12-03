@@ -101,6 +101,41 @@ test("a same-storage copy stages an alias with no binary upload", async () => {
   });
 });
 
+test("same-storage cross-project copy reuses matching assets across null/undefined descriptions while rejecting differing storage names", async () => {
+  const existingMatch: Asset = {
+    ...image,
+    id: "target-existing-image",
+    projectId: "destination",
+    description: undefined,
+  };
+  const reusedPlan = await planPageTransfer({
+    ...fixture,
+    target: { assets: [existingMatch], folders: [] },
+  });
+  expect(reusedPlan.assets).toEqual([
+    {
+      source: image,
+      target: existingMatch,
+      reuse: true,
+    },
+  ]);
+
+  await expect(
+    planPageTransfer({
+      ...fixture,
+      target: {
+        assets: [
+          {
+            ...existingMatch,
+            name: "different_storage.png",
+          },
+        ],
+        folders: [],
+      },
+    })
+  ).rejects.toMatchObject({ code: "PAGE_COPY_ASSET_CONFLICT" });
+});
+
 test("a cross-storage copy points a literal Content Block source at the uploaded document", async () => {
   const sourceDocument: Asset = {
     ...image,

@@ -1645,7 +1645,8 @@ export const planPageTransfer = async ({
       (existingIds.length > 0 &&
         (!sameStorage ||
           existing?.name !== asset.name ||
-          existing.description !== asset.description))
+          (existing.description ?? undefined) !==
+            (asset.description ?? undefined)))
     ) {
       throw pageCopyError("PAGE_COPY_ASSET_CONFLICT");
     }

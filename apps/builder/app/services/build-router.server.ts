@@ -56,6 +56,10 @@ import {
   publishValidationInput,
   validatePublish,
 } from "./publish-validation.server";
+import {
+  importBatchAssets,
+  importBatchAssetsInput,
+} from "./page-copy-import.server";
 
 const projectBundleInput = z.object({
   projectId: z.string(),
@@ -360,6 +364,9 @@ export const buildRouter = router({
       removeStagedUpload,
     })
   ),
+  importAssets: procedure
+    .input(importBatchAssetsInput)
+    .mutation(importBatchAssets),
 
   restorePoint: procedure
     .input(buildRestorePointInput)

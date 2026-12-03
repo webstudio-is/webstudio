@@ -1955,13 +1955,19 @@ describe("upload-assets", () => {
       expect(globalProgress.getSnapshot().value).toBe(25);
 
       releaseBatch(
-        Response.json({
-          assets: [
-            { sourceId: remoteImage.id, asset: importedImage },
-            { sourceId: remoteDoc.id, asset: importedDoc },
-            { sourceId: remoteVideo.id, asset: importedVideo },
-          ],
-        })
+        Response.json([
+          {
+            result: {
+              data: {
+                assets: [
+                  { sourceId: remoteImage.id, asset: importedImage },
+                  { sourceId: remoteDoc.id, asset: importedDoc },
+                  { sourceId: remoteVideo.id, asset: importedVideo },
+                ],
+              },
+            },
+          },
+        ])
       );
 
       const result = await pending;
@@ -1970,40 +1976,40 @@ describe("upload-assets", () => {
         string,
         RequestInit,
       ];
-      expect(requestUrl).toBe(
-        "/rest/page-copy/destination?projectId=target-project"
-      );
+      expect(requestUrl).toBe("/trpc/build.importAssets?batch=1");
       expect(requestInit.method).toBe("POST");
       expect(new Headers(requestInit.headers).get("x-auth-token")).toBeNull();
       expect(JSON.parse(String(requestInit.body))).toEqual({
-        kind: "import",
-        assets: [
-          {
-            sourceId: remoteImage.id,
-            url: "https://source.example.com/cgi/image/hero.png?format=raw",
-            type: "image",
-            filename: "hero.png",
-            deduplicate: true,
-            preserveFilename: true,
-          },
-          {
-            sourceId: remoteDoc.id,
-            url: "https://source.example.com/cgi/asset/post.md?format=raw",
-            type: "file",
-            filename: "post.md",
-            deduplicate: false,
-            preserveFilename: false,
-          },
-          {
-            sourceId: remoteVideo.id,
-            url: "https://source.example.com/cgi/asset/clip.mp4?format=raw",
-            type: "video",
-            filename: "clip.mp4",
-            deduplicate: true,
-            preserveFilename: false,
-            dimensions: { width: 1920, height: 1080 },
-          },
-        ],
+        "0": {
+          projectId: "target-project",
+          assets: [
+            {
+              sourceId: remoteImage.id,
+              url: "https://source.example.com/cgi/image/hero.png?format=raw",
+              type: "image",
+              filename: "hero.png",
+              deduplicate: true,
+              preserveFilename: true,
+            },
+            {
+              sourceId: remoteDoc.id,
+              url: "https://source.example.com/cgi/asset/post.md?format=raw",
+              type: "file",
+              filename: "post.md",
+              deduplicate: false,
+              preserveFilename: false,
+            },
+            {
+              sourceId: remoteVideo.id,
+              url: "https://source.example.com/cgi/asset/clip.mp4?format=raw",
+              type: "video",
+              filename: "clip.mp4",
+              deduplicate: true,
+              preserveFilename: false,
+              dimensions: { width: 1920, height: 1080 },
+            },
+          ],
+        },
       });
       expect(result).toEqual(
         new Map<Asset["id"], Asset>([
@@ -2048,9 +2054,15 @@ describe("upload-assets", () => {
     };
 
     request.mockResolvedValueOnce(
-      Response.json({
-        assets: [{ sourceId: sourceAsset.id, asset: importedAsset }],
-      })
+      Response.json([
+        {
+          result: {
+            data: {
+              assets: [{ sourceId: sourceAsset.id, asset: importedAsset }],
+            },
+          },
+        },
+      ])
     );
 
     try {
@@ -2118,18 +2130,24 @@ describe("upload-assets", () => {
     expect(capturedSignal?.aborted).toBe(true);
 
     releaseBatch(
-      Response.json({
-        assets: [
-          {
-            sourceId: sourceAsset.id,
-            asset: {
-              ...sourceAsset,
-              id: "dest-img",
-              projectId: "project-a",
+      Response.json([
+        {
+          result: {
+            data: {
+              assets: [
+                {
+                  sourceId: sourceAsset.id,
+                  asset: {
+                    ...sourceAsset,
+                    id: "dest-img",
+                    projectId: "project-a",
+                  },
+                },
+              ],
             },
           },
-        ],
-      })
+        },
+      ])
     );
 
     await expect(pending).rejects.toThrow(
@@ -2138,6 +2156,113 @@ describe("upload-assets", () => {
     expect($assets.get().size).toBe(0);
     expect(serverSyncStore.transactionManager.currentStack).toHaveLength(0);
     expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
+  });
+
+  test("creates an isolated tRPC client per import and reports project change even if $project switches A -> B -> A before catch runs", async () => {
+    $project.set({ id: "project-a" } as Project);
+    const sourceAsset1: Asset = {
+      id: "src-img-1",
+      projectId: "source-project",
+      name: "hero1.png",
+      type: "image",
+      format: "png",
+      size: 20,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: { width: 100, height: 50 },
+    };
+    const sourceAsset2: Asset = {
+      id: "src-img-2",
+      projectId: "source-project",
+      name: "hero2.png",
+      type: "image",
+      format: "png",
+      size: 20,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: { width: 100, height: 50 },
+    };
+
+    const capturedSignals: Array<AbortSignal | null | undefined> = [];
+    const capturedBodies: unknown[] = [];
+    const resolvers: Array<(response: Response) => void> = [];
+    const rejectors: Array<(reason?: unknown) => void> = [];
+    request.mockImplementation(
+      (_url, init) =>
+        new Promise<Response>((resolve, reject) => {
+          capturedSignals.push(init?.signal);
+          capturedBodies.push(JSON.parse(String(init?.body)));
+          resolvers.push(resolve);
+          rejectors.push(reject);
+        })
+    );
+
+    // Two concurrent imports started in the same tick must use isolated HTTP requests and signals.
+    const firstPending = importAssets(
+      "project-a",
+      [
+        {
+          asset: sourceAsset1,
+          url: "https://source.example.com/cgi/image/hero1.png?format=raw",
+        },
+      ],
+      { request }
+    );
+    const secondPending = importAssets(
+      "project-a",
+      [
+        {
+          asset: sourceAsset2,
+          url: "https://source.example.com/cgi/image/hero2.png?format=raw",
+        },
+      ],
+      { request }
+    );
+
+    await vi.waitFor(() => {
+      expect(rejectors).toHaveLength(2);
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(capturedSignals[0]).not.toBe(capturedSignals[1]);
+    expect(Object.keys(capturedBodies[0] as Record<string, unknown>)).toEqual([
+      "0",
+    ]);
+    expect(Object.keys(capturedBodies[1] as Record<string, unknown>)).toEqual([
+      "0",
+    ]);
+
+    // Resolve the second import while still on project-a, then switch A -> B -> A and reject the first on abort.
+    resolvers[1]!(
+      Response.json([
+        {
+          result: {
+            data: {
+              assets: [
+                {
+                  sourceId: sourceAsset2.id,
+                  asset: {
+                    ...sourceAsset2,
+                    id: "dest-img-2",
+                    projectId: "project-a",
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ])
+    );
+    await expect(secondPending).resolves.toBeInstanceOf(Map);
+
+    // Switch project-a -> project-b -> project-a before the aborted request settles.
+    $project.set({ id: "project-b" } as Project);
+    expect(capturedSignals[0]?.aborted).toBe(true);
+    $project.set({ id: "project-a" } as Project);
+    rejectors[0]!(new DOMException("Aborted", "AbortError"));
+
+    await expect(firstPending).rejects.toThrow(
+      "Project changed while importing assets"
+    );
   });
 
   test("rejects 429 and malformed upload tickets without issuing /rest/assets/uploads/undefined", async () => {
@@ -2397,27 +2522,37 @@ describe("upload-assets", () => {
 
     const chunkSizes: number[] = [];
     request.mockImplementation(async (_url, init) => {
-      const payload = JSON.parse(String(init?.body)) as {
-        kind: string;
-        assets: Array<{ sourceId: string }>;
-      };
+      const payload = (
+        JSON.parse(String(init?.body)) as {
+          "0": {
+            projectId: string;
+            assets: Array<{ sourceId: string }>;
+          };
+        }
+      )["0"];
       chunkSizes.push(payload.assets.length);
-      return Response.json({
-        assets: payload.assets.map(({ sourceId }) => ({
-          sourceId,
-          asset: {
-            id: `dest-${sourceId}`,
-            projectId: "target-project",
-            name: `${sourceId}.png`,
-            type: "image",
-            format: "png",
-            size: 10,
-            createdAt: "2026-01-01",
-            description: null,
-            meta: { width: 10, height: 10 },
-          } satisfies Asset,
-        })),
-      });
+      return Response.json([
+        {
+          result: {
+            data: {
+              assets: payload.assets.map(({ sourceId }) => ({
+                sourceId,
+                asset: {
+                  id: `dest-${sourceId}`,
+                  projectId: "target-project",
+                  name: `${sourceId}.png`,
+                  type: "image",
+                  format: "png",
+                  size: 10,
+                  createdAt: "2026-01-01",
+                  description: null,
+                  meta: { width: 10, height: 10 },
+                } satisfies Asset,
+              })),
+            },
+          },
+        },
+      ]);
     });
 
     const seenProgress: number[] = [];
@@ -2445,26 +2580,36 @@ describe("upload-assets", () => {
     $assets.set(new Map());
     serverSyncStore.transactionManager.currentStack = [];
     request.mockImplementationOnce(async (_url, init) => {
-      const payload = JSON.parse(String(init?.body)) as {
-        assets: Array<{ sourceId: string }>;
-      };
+      const payload = (
+        JSON.parse(String(init?.body)) as {
+          "0": {
+            assets: Array<{ sourceId: string }>;
+          };
+        }
+      )["0"];
       $project.set({ id: "other-project" } as Project);
-      return Response.json({
-        assets: payload.assets.map(({ sourceId }) => ({
-          sourceId,
-          asset: {
-            id: `dest-${sourceId}`,
-            projectId: "target-project",
-            name: `${sourceId}.png`,
-            type: "image",
-            format: "png",
-            size: 10,
-            createdAt: "2026-01-01",
-            description: null,
-            meta: { width: 10, height: 10 },
-          } satisfies Asset,
-        })),
-      });
+      return Response.json([
+        {
+          result: {
+            data: {
+              assets: payload.assets.map(({ sourceId }) => ({
+                sourceId,
+                asset: {
+                  id: `dest-${sourceId}`,
+                  projectId: "target-project",
+                  name: `${sourceId}.png`,
+                  type: "image",
+                  format: "png",
+                  size: 10,
+                  createdAt: "2026-01-01",
+                  description: null,
+                  meta: { width: 10, height: 10 },
+                } satisfies Asset,
+              })),
+            },
+          },
+        },
+      ]);
     });
 
     await expect(

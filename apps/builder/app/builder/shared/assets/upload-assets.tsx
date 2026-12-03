@@ -20,6 +20,7 @@ import { sanitizeS3Key } from "@webstudio-is/asset-uploader";
 import { getImageAttributes, wsImageLoader } from "@webstudio-is/image";
 import { restAssetsUploadPath } from "~/shared/router-utils";
 import { fetch } from "~/shared/fetch.client";
+import { createNativeClient } from "~/shared/trpc/trpc-client";
 import {
   $authToken,
   $uploadingFilesDataStore,
@@ -1131,7 +1132,11 @@ export const importAssets = async (
         abortController.abort();
       }
     });
-    const request = dependencies.request ?? fetch;
+    const authToken = $authToken.get();
+    const trpcClient = createNativeClient(
+      authToken === undefined ? undefined : { "x-auth-token": authToken },
+      dependencies.request
+    );
 
     try {
       const chunks: (typeof pendingSources)[] = [];
@@ -1142,11 +1147,6 @@ export const importAssets = async (
       ) {
         chunks.push(pendingSources.slice(index, index + importBatchChunkSize));
       }
-      const headers = createAssetUploadHeaders($authToken.get());
-      headers.set("Content-Type", "application/json");
-      const endpoint = `/rest/page-copy/destination?${new URLSearchParams({
-        projectId,
-      })}`;
       const returnedBySourceId = new Map<string, Asset>();
 
       for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
@@ -1158,11 +1158,9 @@ export const importAssets = async (
         }
         const chunk = chunks[chunkIndex]!;
         reportProgress?.(25 + Math.round((chunkIndex / chunks.length) * 70));
-        const response = await request(endpoint, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            kind: "import",
+        const result = await trpcClient.build.importAssets.mutate(
+          {
+            projectId,
             assets: chunk.map(({ asset, url, options }) => ({
               sourceId: asset.id,
               url: url.href,
@@ -1174,33 +1172,20 @@ export const importAssets = async (
                 ? {}
                 : { dimensions: options.dimensions }),
             })),
-          }),
-          signal: abortController.signal,
-        });
+          },
+          { signal: abortController.signal }
+        );
         if (
           $project.get()?.id !== projectId ||
           abortController.signal.aborted
         ) {
           throw new Error("Project changed while importing assets");
         }
-        const parsed = await parseJsonSafely(response);
-        if (response.ok === false) {
-          throw new Error(
-            getResponseErrorMessage(
-              parsed.data,
-              `Failed to import assets (${response.status})`
-            )
-          );
-        }
-        if (
-          parsed.ok === false ||
-          !isRecord(parsed.data) ||
-          !Array.isArray(parsed.data.assets)
-        ) {
+        if (!isRecord(result) || !Array.isArray(result.assets)) {
           throw new Error("Invalid batch asset import response");
         }
         const chunkSourceIds = new Set<string>();
-        for (const entry of parsed.data.assets) {
+        for (const entry of result.assets) {
           if (!isRecord(entry) || typeof entry.sourceId !== "string") {
             throw new Error("Invalid batch asset import response");
           }
@@ -1262,7 +1247,7 @@ export const importAssets = async (
       return importedAssets;
     } catch (error) {
       ownedProgress?.fail();
-      if ($project.get()?.id !== projectId) {
+      if ($project.get()?.id !== projectId || abortController.signal.aborted) {
         throw new Error("Project changed while importing assets");
       }
       throw error;
