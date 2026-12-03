@@ -256,6 +256,7 @@ export const transferBuilderPage = async ({
       sameStorage,
       sameProject: sameStorage && source.source.projectId === projectId,
       hasRenderedScope: true,
+      supportsRelinkFilename: initial.supportsRelinkFilename,
       readDocument: async (asset) => await (await read(asset)).text(),
     });
     progress.set(25);
@@ -350,6 +351,10 @@ export const transferBuilderPage = async ({
                         targetId: target.id,
                         expectedName: source.name,
                         folderId: target.folderId,
+                        ...(target.filename !== undefined &&
+                        target.filename !== source.filename
+                          ? { filename: target.filename }
+                          : {}),
                       })),
                     });
                   } catch (error) {

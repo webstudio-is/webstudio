@@ -145,6 +145,7 @@ export const copyMcpPage = async ({
     sameStorage,
     sameProject: sameStorage && source.projectId === destination.projectId,
     hasRenderedScope: false,
+    supportsRelinkFilename: destinationInfo.supportsRelinkFilename,
     readDocument: async (asset) => {
       const response = await httpClient.readProjectAssetContent({
         ...source,
@@ -306,6 +307,10 @@ export const copyMcpPage = async ({
               expectedName: source.name,
               targetId: target.id,
               folderId: target.folderId,
+              ...(target.filename !== undefined &&
+              target.filename !== source.filename
+                ? { filename: target.filename }
+                : {}),
             }));
             const { created, reused } = await withSourceGrant(
               (grant) => {

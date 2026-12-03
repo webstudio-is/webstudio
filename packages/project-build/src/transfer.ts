@@ -1,4 +1,6 @@
 import { parse as parseJavaScript, parseExpressionAt } from "acorn";
+import deepEqual from "fast-deep-equal";
+import isValidFilename from "valid-filename";
 import {
   createCanonicalAssetPath,
   discoverNamedMdxAssetReferences,
@@ -21,6 +23,7 @@ import {
   parseDirectPathExpression,
   parseJsonExpression,
 } from "@webstudio-is/expression";
+import { assetResourceLimits } from "@webstudio-is/sdk/asset-resource-limits";
 import {
   createWebstudioDataFromFragment,
   extractWebstudioFragment,
@@ -36,6 +39,7 @@ import {
   createId,
   createStructuredAssetQueryResourceBody,
   formatAssetName,
+  getAssetDisplayNameParts,
   getAssetFolderSiblingKey,
   findContentBlockBodyContainers,
   getContentBlockSource,
@@ -385,6 +389,63 @@ const groupTransferPaths = (paths: Iterable<[string, string]>) => {
     byPath.set(path, ids);
   }
   return byPath;
+};
+
+const getTransferCollectionFolderIds = (assets: readonly Asset[]) =>
+  new Set(
+    assets.flatMap((asset) =>
+      asset.folderId !== undefined &&
+      formatAssetName(asset) === collectionConfigFilename
+        ? [asset.folderId]
+        : []
+    )
+  );
+
+const hasCompatibleAssetMetadata = (left: Asset, right: Asset) =>
+  left.name === right.name &&
+  left.type === right.type &&
+  left.format === right.format &&
+  left.size === right.size &&
+  (left.description ?? undefined) === (right.description ?? undefined) &&
+  deepEqual(left.meta, right.meta);
+
+const isValidTransferAssetDisplayName = (
+  basename: string,
+  displayName: string
+) =>
+  isValidFilename(basename) &&
+  displayName.length <= assetResourceLimits.assetFilenameCharacters &&
+  // Keep in sync with protocol's isAssetFileName without introducing a cycle.
+  /^(?!\.{1,2}$)[^/\\]+$/.test(displayName);
+
+// valid-filename rejects basenames longer than 255 characters.
+const maxValidAssetBasenameCharacters = 255;
+
+const createUniqueTransferDisplayFilename = (
+  asset: Asset,
+  isTaken: (displayName: string) => boolean
+) => {
+  const { basename, ext } = getAssetDisplayNameParts(asset);
+  const extWithDot = ext === "" ? "" : `.${ext}`;
+  const maxBasenameLength = Math.min(
+    maxValidAssetBasenameCharacters,
+    assetResourceLimits.assetFilenameCharacters - extWithDot.length
+  );
+  for (let copyNumber = 1; ; copyNumber += 1) {
+    const suffix = copyNumber === 1 ? " copy" : ` copy ${copyNumber}`;
+    const maxBaseLength = maxBasenameLength - suffix.length;
+    if (maxBaseLength < 1) {
+      throw pageCopyError("PAGE_COPY_ASSET_CONFLICT");
+    }
+    const bounded = `${basename.slice(0, maxBaseLength)}${suffix}`;
+    const displayName = `${bounded}${extWithDot}`;
+    if (!isTaken(displayName)) {
+      if (!isValidTransferAssetDisplayName(bounded, displayName)) {
+        throw pageCopyError("PAGE_COPY_ASSET_CONFLICT");
+      }
+      return bounded;
+    }
+  }
 };
 
 const getTransferNamedAssets = ({ assets, folders }: PageCopyCatalog) => {
@@ -1491,6 +1552,7 @@ export const planPageTransfer = async ({
   sameStorage,
   sameProject,
   hasRenderedScope,
+  supportsRelinkFilename = false,
   readDocument,
   createAssetId = () => createId("nano"),
 }: {
@@ -1501,6 +1563,7 @@ export const planPageTransfer = async ({
   sameStorage: boolean;
   sameProject: boolean;
   hasRenderedScope: boolean;
+  supportsRelinkFilename?: boolean;
   readDocument: (asset: Asset) => Promise<string>;
   createAssetId?: () => string;
 }) => {
@@ -1603,9 +1666,38 @@ export const planPageTransfer = async ({
   const targetFolderForSource = new Map<string, string>();
   const folders: AssetFolder[] = [];
   const assets: PageCopyAssetPlan[] = [];
+  const getBasenames = (paths: Record<string, string>) =>
+    groupTransferPaths(
+      Object.entries(paths).map(([id, path]) => [id, path.split("/").at(-1)!])
+    );
+  const beforeNames = getBasenames(targetPaths);
+  const documentDependencyIds = new Set(
+    [...documents.values()].flatMap(({ references }) =>
+      references.map(({ assetId }) => assetId)
+    )
+  );
+  const sourceCollectionFolderIds = getTransferCollectionFolderIds(
+    source.assets
+  );
+  const targetCollectionFolderIds = getTransferCollectionFolderIds(
+    target.assets
+  );
+  const requiredSourcePaths = new Set(
+    [...requiredAssets.keys()].map((id) => sourcePaths[id])
+  );
+  const claimedTargetAssetIds = new Set<string>();
+  const pendingAssets: Array<{
+    asset: Asset;
+    folderId: string | undefined;
+    folderNames: string[];
+    path: string;
+    existingIds: string[];
+    exactTarget: Asset | undefined;
+  }> = [];
   for (const asset of requiredAssets.values()) {
     let folderId: string | undefined;
-    for (const sourceFolder of sourceFolders.getPath(asset.folderId)) {
+    const sourceFolderPath = sourceFolders.getPath(asset.folderId);
+    for (const sourceFolder of sourceFolderPath) {
       const mapped = targetFolderForSource.get(sourceFolder.id);
       if (mapped !== undefined) {
         folderId = mapped;
@@ -1637,35 +1729,130 @@ export const planPageTransfer = async ({
       targetFolderForSource.set(sourceFolder.id, folderId);
     }
     const path = sourcePaths[asset.id];
+    if (sourcesByName.get(path)?.length !== 1) {
+      throw pageCopyError("PAGE_COPY_ASSET_CONFLICT");
+    }
     const existingIds = targetPathsByName.get(path) ?? [];
     const existing =
       existingIds.length === 1 ? targetAssets.get(existingIds[0]) : undefined;
-    if (
-      sourcesByName.get(path)?.length !== 1 ||
-      (existingIds.length > 0 &&
-        (!sameStorage ||
-          existing?.name !== asset.name ||
-          (existing.description ?? undefined) !==
-            (asset.description ?? undefined)))
-    ) {
+    const exactTarget =
+      sameStorage &&
+      existing !== undefined &&
+      !claimedTargetAssetIds.has(existing.id) &&
+      existing.folderId === folderId &&
+      hasCompatibleAssetMetadata(existing, asset)
+        ? existing
+        : undefined;
+    if (exactTarget === undefined && !sameStorage && existingIds.length > 0) {
       throw pageCopyError("PAGE_COPY_ASSET_CONFLICT");
     }
+    if (exactTarget !== undefined) {
+      claimedTargetAssetIds.add(exactTarget.id);
+    }
+    pendingAssets.push({
+      asset,
+      folderId,
+      folderNames: sourceFolderPath.map(({ name }) => name),
+      path,
+      existingIds,
+      exactTarget,
+    });
+  }
+  for (const {
+    asset,
+    folderId,
+    folderNames,
+    path,
+    existingIds,
+    exactTarget,
+  } of pendingAssets) {
+    const displayName = formatAssetName(asset);
+    const encodedDisplayName = createCanonicalAssetPath({
+      folderNames: [],
+      name: displayName,
+    });
+    const isFixedPathAsset =
+      displayName === collectionConfigFilename ||
+      (asset.folderId !== undefined &&
+        sourceCollectionFolderIds.has(asset.folderId)) ||
+      (folderId !== undefined && targetCollectionFolderIds.has(folderId)) ||
+      documentDependencyIds.has(asset.id);
+    const hasLogicalCollision =
+      sameStorage &&
+      exactTarget === undefined &&
+      (existingIds.length > 0 ||
+        beforeNames.get(encodedDisplayName)?.length === 1);
+    if (hasLogicalCollision && (isFixedPathAsset || !supportsRelinkFilename)) {
+      // Collection protocol files, document dependencies, and older
+      // destinations without relink filename support cannot rename safely.
+      throw pageCopyError("PAGE_COPY_ASSET_CONFLICT");
+    }
+    let reusableTarget = exactTarget;
+    if (
+      reusableTarget === undefined &&
+      hasLogicalCollision &&
+      supportsRelinkFilename
+    ) {
+      const aliasMatches = target.assets.filter(
+        (candidate) =>
+          !claimedTargetAssetIds.has(candidate.id) &&
+          candidate.folderId === folderId &&
+          hasCompatibleAssetMetadata(candidate, asset)
+      );
+      if (aliasMatches.length === 1) {
+        reusableTarget = aliasMatches[0];
+        claimedTargetAssetIds.add(reusableTarget.id);
+      }
+    }
+    if (reusableTarget !== undefined) {
+      assets.push({
+        source: asset,
+        target: reusableTarget,
+        reuse: true,
+      });
+      continue;
+    }
+    const renamedFilename = hasLogicalCollision
+      ? createUniqueTransferDisplayFilename(asset, (candidateDisplayName) => {
+          const candidateEncodedName = createCanonicalAssetPath({
+            folderNames: [],
+            name: candidateDisplayName,
+          });
+          const candidatePath = createCanonicalAssetPath({
+            folderNames,
+            name: candidateDisplayName,
+          });
+          return (
+            candidateDisplayName === collectionConfigFilename ||
+            targetPathsByName.has(candidatePath) ||
+            requiredSourcePaths.has(candidatePath) ||
+            beforeNames.get(candidateEncodedName)?.length === 1
+          );
+        })
+      : undefined;
     const id =
-      existing?.id ??
-      (sameStorage && !targetAssets.has(asset.id) ? asset.id : createAssetId());
-    const predicted = existing ?? {
+      sameStorage && !targetAssets.has(asset.id) ? asset.id : createAssetId();
+    const predicted = {
       ...asset,
       id,
       folderId,
       projectId: targetProjectId,
+      ...(renamedFilename === undefined ? {} : { filename: renamedFilename }),
     };
+    const predictedPath =
+      renamedFilename === undefined
+        ? path
+        : createCanonicalAssetPath({
+            folderNames,
+            name: formatAssetName(predicted),
+          });
     assets.push({
       source: asset,
       target: predicted,
-      reuse: existing !== undefined,
+      reuse: false,
     });
     targetAssets.set(id, predicted);
-    targetPathsByName.set(path, [id]);
+    targetPathsByName.set(predictedPath, [id]);
   }
 
   const after = {
@@ -1673,11 +1860,6 @@ export const planPageTransfer = async ({
     folders: [...targetFolders.values()],
   };
   const afterPaths = getAssetCatalogPaths(after);
-  const getBasenames = (paths: Record<string, string>) =>
-    groupTransferPaths(
-      Object.entries(paths).map(([id, path]) => [id, path.split("/").at(-1)!])
-    );
-  const beforeNames = getBasenames(targetPaths);
   const afterNames = getBasenames(afterPaths);
   for (const [name, ids] of beforeNames) {
     if (ids.length === 1 && (afterNames.get(name)?.length ?? 0) > 1) {
@@ -1918,6 +2100,16 @@ export const projectPageCopyAssets = async ({
       const saved = linked.get(target.id);
       if (saved === undefined) {
         throw pageCopyError("PAGE_COPY_DESTINATION_ASSET_MISSING");
+      }
+      if (
+        saved.projectId !== target.projectId ||
+        saved.folderId !== target.folderId ||
+        saved.type !== target.type ||
+        saved.name !== target.name ||
+        (saved.filename ?? undefined) !== (target.filename ?? undefined) ||
+        formatAssetName(saved) !== formatAssetName(target)
+      ) {
+        throw pageCopyError("PAGE_COPY_DESTINATION_ASSET_MISMATCH");
       }
       assets.set(source.id, saved);
     }

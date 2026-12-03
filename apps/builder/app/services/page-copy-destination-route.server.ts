@@ -3,19 +3,26 @@ import {
   type ActionFunctionArgs,
   type LoaderFunctionArgs,
 } from "@remix-run/server-runtime";
+import isValidFilename from "valid-filename";
 import {
   assertAssetCapacity,
   createAssetRows,
+  getCollectionFolderIds,
   loadAssetDataByProject,
   loadAssetFoldersByProjectWithClient,
   validateCollectionAssetPatch,
   PostgresAssetRepository,
 } from "@webstudio-is/asset-uploader/server";
-import { readBoundedRequestBytes } from "@webstudio-is/content-engine";
+import {
+  collectionConfigFilename,
+  readBoundedRequestBytes,
+} from "@webstudio-is/content-engine";
 import {
   isAssetFileName,
   publicApiContractVersion,
 } from "@webstudio-is/protocol";
+import { createAssetFolderHierarchy, formatAssetName } from "@webstudio-is/sdk";
+import { assetResourceLimits } from "@webstudio-is/sdk/asset-resource-limits";
 import { pageTransferInsertInput } from "@webstudio-is/project-build/runtime";
 import { executeApiRuntimeMutation } from "~/services/api-runtime.server";
 import {
@@ -62,6 +69,12 @@ const relinkInput = z.object({
         expectedName: z.string().min(1),
         targetId: z.string().min(1).max(256),
         folderId: z.string().min(1).max(256).optional(),
+        filename: z
+          .string()
+          .min(1)
+          .max(assetResourceLimits.assetFilenameCharacters)
+          .refine(isValidFilename)
+          .optional(),
       })
     )
     .max(500),
@@ -115,37 +128,11 @@ const authorizeDestination = async (
   return { projectId, context };
 };
 
-export const loadPageCopyRoute = async ({ request }: LoaderFunctionArgs) => {
-  preventCrossOriginCookie(request);
-  try {
-    const { projectId, context } = await authorizeDestination(request);
-    const storageScope = getPageCopyStorageScope();
-    if (storageScope === undefined) {
-      return json({ code: "PAGE_COPY_UNSUPPORTED" }, { status: 501 });
-    }
-    const build = await loadDevBuildByProjectId(context, projectId);
-    const pageId = new URL(request.url).searchParams.get("pageId");
-    return json(
-      {
-        storageScope,
-        contractVersion: publicApiContractVersion,
-        buildId: build.id,
-        version: build.version,
-        ...(pageId === null
-          ? {}
-          : { pageExists: build.pages.pages.has(pageId) }),
-      },
-      { headers: privateNoStoreResponseHeaders }
-    );
-  } catch (error) {
-    return assetRestErrorResponse(error);
-  }
-};
-
 const destinationDependencies = {
   authorizeApiProject,
   hasProjectPermit: authorizeProject.hasProjectPermit,
   authorize: authorizeDestination,
+  getStorageScope: getPageCopyStorageScope,
   checkCsrf: ensureApiCsrf,
   loadBuild: loadDevBuildByProjectId,
   loadRawBuild: loadRawBuildById,
@@ -172,6 +159,46 @@ const destinationDependencies = {
       assetStore,
     }),
 };
+
+export const createPageCopyDestinationLoader =
+  (overrides: Partial<typeof destinationDependencies> = {}) =>
+  async ({ request }: LoaderFunctionArgs) => {
+    const dependencies = { ...destinationDependencies, ...overrides };
+    preventCrossOriginCookie(request);
+    try {
+      const { projectId, context } = await dependencies.authorize(
+        request,
+        "build",
+        {
+          authorizeApiProject: dependencies.authorizeApiProject,
+          hasProjectPermit: dependencies.hasProjectPermit,
+        }
+      );
+      const storageScope = dependencies.getStorageScope();
+      if (storageScope === undefined) {
+        return json({ code: "PAGE_COPY_UNSUPPORTED" }, { status: 501 });
+      }
+      const build = await dependencies.loadBuild(context, projectId);
+      const pageId = new URL(request.url).searchParams.get("pageId");
+      return json(
+        {
+          storageScope,
+          contractVersion: publicApiContractVersion,
+          buildId: build.id,
+          version: build.version,
+          supportsRelinkFilename: true,
+          ...(pageId === null
+            ? {}
+            : { pageExists: build.pages.pages.has(pageId) }),
+        },
+        { headers: privateNoStoreResponseHeaders }
+      );
+    } catch (error) {
+      return assetRestErrorResponse(error);
+    }
+  };
+
+export const loadPageCopyRoute = createPageCopyDestinationLoader();
 
 export const createPageCopyDestinationAction =
   (overrides: Partial<typeof destinationDependencies> = {}) =>
@@ -353,18 +380,37 @@ export const createPageCopyDestinationAction =
       const targetAssets = new Map(
         target.assets.map((asset) => [asset.id, asset])
       );
+      const sourceFolders = new Map(
+        source.assetFolders.map((folder) => [folder.id, folder])
+      );
       const targetFolders = new Map(
         target.assetFolders.map((folder) => [folder.id, folder])
       );
+      const sourceHierarchy = createAssetFolderHierarchy(sourceFolders);
+      const targetHierarchy = createAssetFolderHierarchy(targetFolders);
+      const sourceCollectionFolderIds = getCollectionFolderIds(source.assets);
+      const targetCollectionFolderIds = getCollectionFolderIds(target.assets);
       const sourcePaths = createClipboardAssetPaths(
         source.assets,
-        new Map(source.assetFolders.map((folder) => [folder.id, folder]))
+        sourceFolders
+      );
+      const initialTargetPathList = Object.entries(
+        createClipboardAssetPaths(target.assets, targetFolders)
+      );
+      const initialTargetPaths = new Set(
+        initialTargetPathList.map(([, path]) => path)
       );
       const targetPaths = new Map(
-        Object.entries(
-          createClipboardAssetPaths(target.assets, targetFolders)
-        ).map(([id, path]) => [path, id])
+        initialTargetPathList.map(([id, path]) => [path, id])
       );
+      const beforeBasenameCounts = new Map<string, number>();
+      for (const asset of target.assets) {
+        const name = formatAssetName(asset);
+        beforeBasenameCounts.set(
+          name,
+          (beforeBasenameCounts.get(name) ?? 0) + 1
+        );
+      }
       const created = [];
       const reused = [];
       for (const item of input.assets) {
@@ -383,19 +429,39 @@ export const createPageCopyDestinationAction =
         if (item.folderId !== undefined && !targetFolders.has(item.folderId)) {
           return json({ code: "PAGE_COPY_STALE" }, { status: 409 });
         }
+        const sourceFolderNames = sourceHierarchy
+          .getPath(sourceAsset.folderId)
+          .map(({ name }) => name);
+        const targetFolderNames = targetHierarchy
+          .getPath(item.folderId)
+          .map(({ name }) => name);
+        if (
+          sourceFolderNames.length !== targetFolderNames.length ||
+          sourceFolderNames.some(
+            (name, index) => name !== targetFolderNames[index]
+          )
+        ) {
+          return json({ code: "PAGE_COPY_ASSET_CONFLICT" }, { status: 409 });
+        }
         const existing = targetAssets.get(item.targetId);
         const alias = {
           ...sourceAsset,
           id: item.targetId,
           projectId,
           folderId: item.folderId,
+          ...(item.filename === undefined ? {} : { filename: item.filename }),
         };
+        const displayName = formatAssetName(alias);
+        if (
+          item.filename !== undefined &&
+          (displayName.length > assetResourceLimits.assetFilenameCharacters ||
+            isAssetFileName(displayName) === false)
+        ) {
+          return json({ code: "PAGE_COPY_INVALID_INPUT" }, { status: 400 });
+        }
         const path = createClipboardAssetPaths([alias], targetFolders)[
           alias.id
         ];
-        if (path !== sourcePaths[item.sourceId]) {
-          return json({ code: "PAGE_COPY_ASSET_CONFLICT" }, { status: 409 });
-        }
         if (existing !== undefined) {
           if (
             existing.name !== alias.name ||
@@ -409,6 +475,29 @@ export const createPageCopyDestinationAction =
           reused.push(existing);
         } else {
           if (targetPaths.has(path)) {
+            return json({ code: "PAGE_COPY_ASSET_CONFLICT" }, { status: 409 });
+          }
+          const sourceDisplayName = formatAssetName(sourceAsset);
+          const isRenamed = displayName !== sourceDisplayName;
+          if (isRenamed) {
+            const hasCollision =
+              initialTargetPaths.has(sourcePaths[item.sourceId]) ||
+              beforeBasenameCounts.get(sourceDisplayName) === 1;
+            const isCollectionProtocol =
+              sourceDisplayName === collectionConfigFilename ||
+              displayName === collectionConfigFilename ||
+              (sourceAsset.folderId !== undefined &&
+                sourceCollectionFolderIds.has(sourceAsset.folderId)) ||
+              (item.folderId !== undefined &&
+                targetCollectionFolderIds.has(item.folderId));
+            if (!hasCollision || isCollectionProtocol) {
+              return json(
+                { code: "PAGE_COPY_ASSET_CONFLICT" },
+                { status: 409 }
+              );
+            }
+          }
+          if (beforeBasenameCounts.get(displayName) === 1) {
             return json({ code: "PAGE_COPY_ASSET_CONFLICT" }, { status: 409 });
           }
           created.push(alias);

@@ -2909,6 +2909,11 @@ type PageCopyCapability = {
   buildId: string;
   version: number;
   pageExists?: boolean;
+  supportsRelinkFilename?: boolean;
+};
+
+export type PageCopyDestinationCapability = PageCopyCapability & {
+  supportsRelinkFilename: boolean;
 };
 
 const readPageCopyCapability = async (
@@ -2963,10 +2968,25 @@ const readPageCopyCapability = async (
 export const getPageCopySource = (connection: PageCopyConnection) =>
   readPageCopyCapability("source", connection);
 
-export const getPageCopyDestination = (
+export const getPageCopyDestination = async (
   connection: PageCopyConnection,
   pageId?: string
-) => readPageCopyCapability("destination", connection, pageId);
+): Promise<PageCopyDestinationCapability> => {
+  const result = await readPageCopyCapability(
+    "destination",
+    connection,
+    pageId
+  );
+  return {
+    ...result,
+    supportsRelinkFilename: result.supportsRelinkFilename === true,
+  };
+};
+
+const pageCopyDestinationAssetMismatch = () =>
+  Object.assign(new Error("PAGE_COPY_DESTINATION_ASSET_MISMATCH"), {
+    code: "PAGE_COPY_DESTINATION_ASSET_MISMATCH",
+  });
 
 export const relinkPageCopyAssets = async (
   connection: PageCopyConnection,
@@ -2978,10 +2998,11 @@ export const relinkPageCopyAssets = async (
       expectedName: string;
       targetId: string;
       folderId?: string;
+      filename?: string;
     }[];
   }
-): Promise<{ created: Asset[]; reused: Asset[] }> =>
-  await (
+): Promise<{ created: Asset[]; reused: Asset[] }> => {
+  const result = (await (
     await pageCopyRequest(
       connection.origin,
       getPageCopyDestinationPath(connection.projectId),
@@ -2992,7 +3013,35 @@ export const relinkPageCopyAssets = async (
         body: JSON.stringify({ kind: "relink", ...input }),
       }
     )
-  ).json();
+  ).json()) as { created?: Asset[]; reused?: Asset[] };
+  if (!Array.isArray(result?.created) || !Array.isArray(result?.reused)) {
+    throw pageCopyDestinationAssetMismatch();
+  }
+  const returned = new Map<string, Asset>();
+  for (const asset of [...result.created, ...result.reused]) {
+    if (typeof asset?.id !== "string" || returned.has(asset.id)) {
+      throw pageCopyDestinationAssetMismatch();
+    }
+    returned.set(asset.id, asset);
+  }
+  if (returned.size !== input.assets.length) {
+    throw pageCopyDestinationAssetMismatch();
+  }
+  for (const requested of input.assets) {
+    const asset = returned.get(requested.targetId);
+    if (
+      asset === undefined ||
+      asset.projectId !== connection.projectId ||
+      asset.name !== requested.expectedName ||
+      asset.folderId !== requested.folderId ||
+      (requested.filename !== undefined &&
+        asset.filename !== requested.filename)
+    ) {
+      throw pageCopyDestinationAssetMismatch();
+    }
+  }
+  return { created: result.created, reused: result.reused };
+};
 
 export const commitPageCopyPatch = async (
   connection: PageCopyConnection,

@@ -25,7 +25,11 @@ import {
 import { createPageCopyData } from "@webstudio-is/project-build/runtime";
 import { createBuilderStateFromCompactBuild } from "@webstudio-is/project-build/state";
 import type { WebstudioData } from "@webstudio-is/sdk";
-import { createPageCopyDestinationAction } from "./page-copy-destination-route.server";
+import { publicApiContractVersion } from "@webstudio-is/protocol";
+import {
+  createPageCopyDestinationAction,
+  createPageCopyDestinationLoader,
+} from "./page-copy-destination-route.server";
 
 const timestamp = "2026-11-17T00:00:00.000Z";
 const sourceFolder: AssetFolder = {
@@ -70,7 +74,7 @@ const fixture = ({
   });
   const restoreFiles = vi.fn(async () => {
     events.push("file-restore");
-    return { data: [{ name: asset.name }], error: null };
+    return { data: [{ name: sourceAsset.name }], error: null };
   });
   const context = {
     postgrest: {
@@ -549,5 +553,182 @@ test("relink reuses an existing asset when description is undefined vs null whil
   expect(conflictResponse.status).toBe(409);
   expect(await conflictResponse.json()).toEqual({
     code: "PAGE_COPY_ASSET_CONFLICT",
+  });
+});
+
+test("relink accepts a unique display filename on same-storage logical collision while rejecting unsafe or unprovoked renames", async () => {
+  const displayBasename = "manrope_xYx48DNjIhcsBYeKDLY_v_vwn3T3IK21HqSFYice3Qv";
+  const sourceFont: Asset = {
+    id: "pRaz3YYsLphShSe9wkWky",
+    projectId: "source",
+    type: "font",
+    format: "woff2",
+    name: `${displayBasename}_sourceStorage123456.woff2`,
+    filename: displayBasename,
+    size: 42_128,
+    createdAt: timestamp,
+    description: null,
+    meta: { family: "Manrope", style: "normal", weight: 400 },
+  };
+  const destinationFont: Asset = {
+    ...sourceFont,
+    id: "kE6tkV-xtVqEs97HKCD3j",
+    projectId: "destination",
+    name: `${displayBasename}_destStorage7890123.woff2`,
+    filename: undefined,
+  };
+  const sendRelink = (
+    action: ReturnType<typeof fixture>["action"],
+    assets: Array<{
+      sourceId: string;
+      expectedName: string;
+      targetId: string;
+      folderId?: string;
+      filename?: string;
+    }>
+  ) =>
+    action({
+      params: {},
+      context: {},
+      request: new Request(
+        "https://destination.example/rest/page-copy/destination?projectId=destination",
+        {
+          method: "POST",
+          headers: {
+            "sec-fetch-site": "same-origin",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            kind: "relink",
+            grant: "source-grant",
+            expectedVersion: 8,
+            assets,
+          }),
+        }
+      ),
+    });
+
+  const renamedFixture = fixture({
+    sourceAsset: sourceFont,
+    targetAssets: [destinationFont],
+  });
+  const okResponse = await sendRelink(renamedFixture.action, [
+    {
+      sourceId: sourceFont.id,
+      expectedName: sourceFont.name,
+      targetId: sourceFont.id,
+      filename: `${displayBasename} copy`,
+    },
+  ]);
+  expect(okResponse.status).toBe(200);
+  expect(await okResponse.json()).toEqual({
+    created: [
+      {
+        ...sourceFont,
+        projectId: "destination",
+        folderId: undefined,
+        filename: `${displayBasename} copy`,
+      },
+    ],
+    reused: [],
+  });
+  expect(renamedFixture.insert).toHaveBeenCalledWith([
+    expect.objectContaining({
+      id: sourceFont.id,
+      name: sourceFont.name,
+      filename: `${displayBasename} copy`,
+    }),
+  ]);
+
+  // Reject unprovoked rename when destination has no collision.
+  const noCollisionFixture = fixture({ sourceAsset: sourceFont });
+  const unprovokedResponse = await sendRelink(noCollisionFixture.action, [
+    {
+      sourceId: sourceFont.id,
+      expectedName: sourceFont.name,
+      targetId: sourceFont.id,
+      filename: `${displayBasename} copy`,
+    },
+  ]);
+  expect(unprovokedResponse.status).toBe(409);
+  expect(await unprovokedResponse.json()).toEqual({
+    code: "PAGE_COPY_ASSET_CONFLICT",
+  });
+  expect(noCollisionFixture.insert).not.toHaveBeenCalled();
+
+  // Reject renaming collection protocol files even when colliding.
+  const collectionConfigSource: Asset = {
+    ...asset,
+    filename: getFileNameParts(collectionConfigFilename).basename,
+  };
+  const collectionConfigDest: Asset = {
+    ...collectionConfigSource,
+    id: "dest-collection-config",
+    projectId: "destination",
+    folderId: destinationFolder.id,
+    name: "other_collection.json",
+  };
+  const collectionFixture = fixture({
+    sourceAsset: collectionConfigSource,
+    targetAssets: [collectionConfigDest],
+  });
+  const collectionResponse = await sendRelink(collectionFixture.action, [
+    {
+      sourceId: collectionConfigSource.id,
+      expectedName: collectionConfigSource.name,
+      targetId: "target-collection-config",
+      folderId: destinationFolder.id,
+      filename: "collection copy",
+    },
+  ]);
+  expect(collectionResponse.status).toBe(409);
+  expect(await collectionResponse.json()).toEqual({
+    code: "PAGE_COPY_ASSET_CONFLICT",
+  });
+  expect(collectionFixture.insert).not.toHaveBeenCalled();
+
+  // Reject invalid filename payloads.
+  const invalidFilenameResponse = await sendRelink(renamedFixture.action, [
+    {
+      sourceId: sourceFont.id,
+      expectedName: sourceFont.name,
+      targetId: sourceFont.id,
+      filename: "../evil",
+    },
+  ]);
+  expect(invalidFilenameResponse.status).toBe(400);
+  expect(await invalidFilenameResponse.json()).toEqual({
+    code: "PAGE_COPY_INVALID_INPUT",
+  });
+});
+
+test("destination GET probe advertises supportsRelinkFilename capability", async () => {
+  const { compactBuild } = fixture();
+  const loader = createPageCopyDestinationLoader({
+    authorize: async () => ({
+      projectId: "destination",
+      context: {} as AppContext,
+    }),
+    getStorageScope: () => "shared-scope",
+    loadBuild: async () => compactBuild,
+  });
+  const response = await loader({
+    params: {},
+    context: {},
+    request: new Request(
+      "https://destination.example/rest/page-copy/destination?projectId=destination&pageId=home",
+      {
+        headers: { "sec-fetch-site": "same-origin" },
+      }
+    ),
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    storageScope: "shared-scope",
+    contractVersion: publicApiContractVersion,
+    buildId: compactBuild.id,
+    version: compactBuild.version,
+    supportsRelinkFilename: true,
+    pageExists: true,
   });
 });

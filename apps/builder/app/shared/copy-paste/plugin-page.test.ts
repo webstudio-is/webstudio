@@ -2806,3 +2806,244 @@ test("renews an expired same-storage source grant once during relink and clears 
     draftPersistence.reset();
   }
 });
+
+const createCollidingFontPasteFixture = async ({
+  supportsRelinkFilename,
+  relinkResponseMode = "preserve",
+}: {
+  supportsRelinkFilename: boolean;
+  relinkResponseMode?: "preserve" | "strip" | "wrong";
+}) => {
+  resetBuildStores();
+  $project.set({ id: "destination" } as Project);
+  $pages.set(
+    createDefaultPages({ homePageId: "target-home", rootInstanceId: "body" })
+  );
+  $instances.set(
+    new Map([
+      [
+        "body",
+        { id: "body", type: "instance", component: "Body", children: [] },
+      ],
+    ])
+  );
+  const copied = JSON.parse((await copyPageData("target-home")) ?? "");
+  const item = copied["@webstudio/page/v0.1"];
+  const displayBasename = "manrope_xYx48DNjIhcsBYeKDLY_v_vwn3T3IK21HqSFYice3Qv";
+  const sourceAsset: Asset = {
+    id: "pRaz3YYsLphShSe9wkWky",
+    projectId: "source",
+    name: `${displayBasename}_sourceStorage123456.woff2`,
+    filename: displayBasename,
+    type: "font",
+    size: 42_128,
+    format: "woff2",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    meta: { family: "Manrope", style: "normal", weight: 400 },
+  };
+  const destinationAsset: Asset = {
+    ...sourceAsset,
+    id: "kE6tkV-xtVqEs97HKCD3j",
+    projectId: "destination",
+    name: `${displayBasename}_destStorage7890123.woff2`,
+    filename: undefined,
+  };
+  item.page.id = "source-home";
+  item.bodyFragment.assets = [sourceAsset];
+  item.assetPaths = { [sourceAsset.id]: `${displayBasename}.woff2` };
+  item.sourceProjectId = "source";
+  item.sourceGrant = "grant-1";
+  item.sourceRevision = { buildId: "source-build", version: 4 };
+
+  const relinkRequests: unknown[] = [];
+  let relinked: Asset | undefined;
+  let commitCount = 0;
+  const request: typeof fetch = async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    const body =
+      init?.body === undefined ? undefined : JSON.parse(String(init.body));
+    switch (path) {
+      case "/rest/page-copy/content":
+        return Response.json({
+          source: {
+            projectId: "source",
+            pageId: "source-home",
+            ...item.sourceRevision,
+          },
+          storageScope: "shared",
+          assets: [sourceAsset],
+          folders: [],
+        });
+      case "/rest/page-copy/destination":
+        if (init?.method !== "POST") {
+          return Response.json({
+            buildId: "target-build",
+            version: 7,
+            storageScope: "shared",
+            contractVersion: "copy",
+            ...(supportsRelinkFilename ? { supportsRelinkFilename: true } : {}),
+          });
+        }
+        expect(body.kind).toBe("relink");
+        relinkRequests.push(body.assets);
+        relinked = {
+          ...sourceAsset,
+          id: body.assets[0].targetId,
+          projectId: "destination",
+          filename:
+            relinkResponseMode === "preserve"
+              ? body.assets[0].filename
+              : relinkResponseMode === "strip"
+                ? undefined
+                : `${displayBasename} wrong`,
+        };
+        return Response.json({ created: [relinked], reused: [] });
+      case "/rest/assets":
+        return Response.json({
+          assets:
+            relinked === undefined
+              ? [destinationAsset]
+              : [destinationAsset, relinked],
+        });
+      case "/rest/assets/folders":
+        return Response.json({ folders: [] });
+      default:
+        throw new Error(`Unexpected copy request: ${path}`);
+    }
+  };
+
+  draftPersistence.reset("destination");
+  const unsubscribe = serverSyncStore.subscribe((id, changes) => {
+    if (changes.some(({ namespace }) => namespace === "pages")) {
+      commitCount += 1;
+      reportTransactionCompletion(id, true);
+    }
+  });
+  return {
+    copiedJson: JSON.stringify(copied),
+    displayBasename,
+    sourceAsset,
+    relinkRequests,
+    getCommitCount: () => commitCount,
+    request,
+    cleanup: () => {
+      unsubscribe();
+      draftPersistence.reset();
+    },
+  };
+};
+
+test("same-storage Builder page paste relinks with a unique display filename on collision and reuses it on repeat paste", async () => {
+  const fixture = await createCollidingFontPasteFixture({
+    supportsRelinkFilename: true,
+  });
+  try {
+    await expect(
+      handlePastePage(fixture.copiedJson, ROOT_FOLDER_ID, (input) =>
+        transferBuilderPage({
+          ...input,
+          request: fixture.request,
+          readSourceRequest: fixture.request,
+        })
+      )
+    ).resolves.toEqual(pasteHandled);
+    expect(fixture.relinkRequests).toEqual([
+      [
+        {
+          sourceId: fixture.sourceAsset.id,
+          targetId: fixture.sourceAsset.id,
+          expectedName: fixture.sourceAsset.name,
+          folderId: undefined,
+          filename: `${fixture.displayBasename} copy`,
+        },
+      ],
+    ]);
+    expect($assets.get().get(fixture.sourceAsset.id)).toMatchObject({
+      id: fixture.sourceAsset.id,
+      name: fixture.sourceAsset.name,
+      filename: `${fixture.displayBasename} copy`,
+    });
+    expect(fixture.getCommitCount()).toBe(1);
+
+    // Repeat paste reuses the already relinked alias without another relink or copy 2.
+    await expect(
+      handlePastePage(fixture.copiedJson, ROOT_FOLDER_ID, (input) =>
+        transferBuilderPage({
+          ...input,
+          request: fixture.request,
+          readSourceRequest: fixture.request,
+        })
+      )
+    ).resolves.toEqual(pasteHandled);
+    expect(fixture.relinkRequests).toHaveLength(1);
+    expect(fixture.getCommitCount()).toBe(2);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("Builder page paste fails safely with PAGE_COPY_ASSET_CONFLICT when older destination omits supportsRelinkFilename", async () => {
+  const fixture = await createCollidingFontPasteFixture({
+    supportsRelinkFilename: false,
+  });
+  try {
+    const result = await handlePastePage(
+      fixture.copiedJson,
+      ROOT_FOLDER_ID,
+      (input) =>
+        transferBuilderPage({
+          ...input,
+          request: fixture.request,
+          readSourceRequest: fixture.request,
+        })
+    );
+    expect(result).toMatchObject({
+      success: false,
+      transfer: {
+        status: "failed",
+        code: "PAGE_COPY_ASSET_CONFLICT",
+      },
+    });
+    expect(fixture.relinkRequests).toEqual([]);
+    expect(fixture.getCommitCount()).toBe(0);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test.each(["strip", "wrong"] as const)(
+  "Builder page paste rejects %s relink filename responses before committing",
+  async (relinkResponseMode) => {
+    const fixture = await createCollidingFontPasteFixture({
+      supportsRelinkFilename: true,
+      relinkResponseMode,
+    });
+    try {
+      const result = await handlePastePage(
+        fixture.copiedJson,
+        ROOT_FOLDER_ID,
+        (input) =>
+          transferBuilderPage({
+            ...input,
+            request: fixture.request,
+            readSourceRequest: fixture.request,
+          })
+      );
+      expect(result).toMatchObject({
+        success: false,
+        transfer: {
+          status: "failed",
+          code: "PAGE_COPY_DESTINATION_ASSET_MISMATCH",
+          artifacts: {
+            assetIds: [],
+            unconfirmedAssetIds: [fixture.sourceAsset.id],
+          },
+        },
+      });
+      expect(fixture.getCommitCount()).toBe(0);
+      expect($assets.get().has(fixture.sourceAsset.id)).toBe(false);
+    } finally {
+      fixture.cleanup();
+    }
+  }
+);

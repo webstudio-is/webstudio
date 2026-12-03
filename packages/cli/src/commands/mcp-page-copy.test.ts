@@ -477,3 +477,330 @@ test.each([
     }
   }
 );
+
+const startCollidingFontCopyServer = async ({
+  supportsRelinkFilename,
+  relinkResponseMode = "preserve",
+}: {
+  supportsRelinkFilename: boolean;
+  relinkResponseMode?: "preserve" | "strip" | "wrong";
+}) => {
+  const displayBasename = "manrope_xYx48DNjIhcsBYeKDLY_v_vwn3T3IK21HqSFYice3Qv";
+  const timestamp = "2026-11-17T00:00:00.000Z";
+  const sourceFont = {
+    id: "pRaz3YYsLphShSe9wkWky",
+    projectId: "800a57a7-de7a-49a1-976d-37522ca21d74",
+    name: `${displayBasename}_sourceStorage123456.woff2`,
+    filename: displayBasename,
+    type: "font" as const,
+    format: "woff2" as const,
+    size: 42_128,
+    meta: { family: "Manrope", style: "normal" as const, weight: 400 },
+    description: null,
+    createdAt: timestamp,
+  };
+  const destinationFont = {
+    ...sourceFont,
+    id: "kE6tkV-xtVqEs97HKCD3j",
+    projectId: "3274ebde-fa97-421c-83a3-8dfafff69c53",
+    name: `${displayBasename}_destStorage7890123.woff2`,
+    filename: undefined,
+  };
+  let relinkedFont:
+    | (Omit<typeof sourceFont, "filename"> & { filename?: string })
+    | undefined;
+  let commitCount = 0;
+  const relinkCalls: unknown[] = [];
+
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url ?? "", "http://localhost");
+    const token = request.headers["x-auth-token"];
+    const isSource = token === "source-token";
+    const projectId = isSource
+      ? sourceFont.projectId
+      : destinationFont.projectId;
+    const pageId = isSource ? "1h20UjWZB-95RdimqhTsN" : "target-home";
+    const common = {
+      buildId: `${projectId}-build`,
+      version: 4,
+      contractVersion: publicApiContractVersion,
+      storageScope: "staging-shared-scope",
+    };
+    const json = (body: unknown, status = 200) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(body));
+    };
+    const readBody = async () => JSON.parse(await text(request));
+    if (url.pathname === "/rest/page-copy/grant") {
+      return request.method === "GET"
+        ? json(common)
+        : json({ ...common, grant: "source-grant" });
+    }
+    if (url.pathname === "/rest/page-copy/content") {
+      return json({
+        source: {
+          projectId: sourceFont.projectId,
+          pageId: "1h20UjWZB-95RdimqhTsN",
+          buildId: `${sourceFont.projectId}-build`,
+          version: 4,
+        },
+        storageScope: common.storageScope,
+        assets: [sourceFont],
+        folders: [],
+      });
+    }
+    if (url.pathname === "/rest/page-copy/destination") {
+      if (request.method !== "POST") {
+        const observed = url.searchParams.get("pageId");
+        const capability = supportsRelinkFilename
+          ? { supportsRelinkFilename: true }
+          : {};
+        return json(
+          observed === null
+            ? { ...common, ...capability }
+            : {
+                ...common,
+                ...capability,
+                version: 5,
+                pageExists: true,
+              }
+        );
+      }
+      const body = await readBody();
+      if (body.kind === "relink") {
+        relinkCalls.push(body.assets);
+        relinkedFont = {
+          ...sourceFont,
+          id: body.assets[0].targetId,
+          projectId: destinationFont.projectId,
+          filename:
+            relinkResponseMode === "preserve"
+              ? body.assets[0].filename
+              : relinkResponseMode === "strip"
+                ? undefined
+                : `${displayBasename} wrong`,
+        };
+        return json({ created: [relinkedFont], reused: [] });
+      }
+      expect(body.kind).toBe("commit");
+      commitCount += 1;
+      return json({ version: 5 });
+    }
+    if (url.pathname === "/rest/assets") {
+      return json({
+        assets:
+          relinkedFont === undefined
+            ? [destinationFont]
+            : [destinationFont, relinkedFont],
+      });
+    }
+    if (url.pathname === "/rest/assets/folders") {
+      return json({ folders: [] });
+    }
+    if (url.pathname === "/trpc/api.projects.permissions") {
+      return json([
+        {
+          result: {
+            data: {
+              apiContract: {
+                version: publicApiContractVersion,
+                operationIds: [],
+              },
+            },
+          },
+        },
+      ]);
+    }
+    if (url.pathname === "/trpc/api.build.get") {
+      return json([
+        {
+          result: {
+            data: {
+              version: 4,
+              projectId,
+              buildId: common.buildId,
+              homePageId: pageId,
+              rootFolderId: "root-folder",
+              pages: [
+                {
+                  id: pageId,
+                  name: "Home",
+                  path: "",
+                  rootInstanceId: "body",
+                  title: '""',
+                  meta: {},
+                },
+              ],
+              folders: [
+                {
+                  id: "root-folder",
+                  name: "Pages",
+                  slug: "",
+                  children: [pageId],
+                },
+              ],
+              instances: [
+                {
+                  id: "body",
+                  component: "Body",
+                  type: "instance",
+                  children: [],
+                },
+              ],
+              props: [],
+              breakpoints: [],
+              styles: isSource
+                ? [
+                    {
+                      styleSourceId: "body-style",
+                      breakpointId: "base",
+                      property: "fontFamily",
+                      value: { type: "fontFamily", value: ["Manrope"] },
+                    },
+                  ]
+                : [],
+              styleSources: isSource
+                ? [{ type: "local", id: "body-style" }]
+                : [],
+              styleSourceSelections: isSource
+                ? [{ instanceId: "body", values: ["body-style"] }]
+                : [],
+              dataSources: [],
+              resources: [],
+              assets: isSource
+                ? [sourceFont]
+                : relinkedFont === undefined
+                  ? [destinationFont]
+                  : [destinationFont, relinkedFont],
+              assetFolders: [],
+            },
+          },
+        },
+      ]);
+    }
+    return json({ path: url.pathname }, 404);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const runCopy = (dryRun: boolean) =>
+    copyMcpPage({
+      args: {
+        sourceProjectId: sourceFont.projectId,
+        sourcePage: "1h20UjWZB-95RdimqhTsN",
+      },
+      dryRun,
+      source: {
+        origin,
+        projectId: sourceFont.projectId,
+        authToken: "source-token",
+      },
+      destination: {
+        origin,
+        projectId: destinationFont.projectId,
+        authToken: "destination-token",
+      },
+    });
+  return {
+    displayBasename,
+    sourceFont,
+    getRelinkCalls: () => relinkCalls,
+    getCommitCount: () => commitCount,
+    runCopy,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+};
+
+test("same-storage copyMcpPage dry-run, copy, and repeat copy handle font display-filename collisions via relink capability", async () => {
+  const fixture = await startCollidingFontCopyServer({
+    supportsRelinkFilename: true,
+  });
+  try {
+    const dryRunResult = await fixture.runCopy(true);
+    expect(dryRunResult).toMatchObject({
+      dryRun: true,
+      sameStorage: true,
+      reusedAssets: 0,
+      linkedAssets: 1,
+      uploadedAssets: 0,
+    });
+    expect(fixture.getRelinkCalls()).toEqual([]);
+    expect(fixture.getCommitCount()).toBe(0);
+
+    const copyResult = await fixture.runCopy(false);
+    expect(copyResult).toMatchObject({ version: 5 });
+    expect(fixture.getRelinkCalls()).toEqual([
+      [
+        {
+          sourceId: fixture.sourceFont.id,
+          expectedName: fixture.sourceFont.name,
+          targetId: fixture.sourceFont.id,
+          folderId: undefined,
+          filename: `${fixture.displayBasename} copy`,
+        },
+      ],
+    ]);
+    expect(fixture.getCommitCount()).toBe(1);
+
+    // Repeated copy reuses the already relinked alias without another relink or copy 2.
+    const repeatDryRun = await fixture.runCopy(true);
+    expect(repeatDryRun).toMatchObject({
+      dryRun: true,
+      sameStorage: true,
+      reusedAssets: 1,
+      linkedAssets: 0,
+      uploadedAssets: 0,
+    });
+    const repeatCopy = await fixture.runCopy(false);
+    expect(repeatCopy).toMatchObject({ version: 5 });
+    expect(fixture.getRelinkCalls()).toHaveLength(1);
+    expect(fixture.getCommitCount()).toBe(2);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("copyMcpPage fails safely with PAGE_COPY_ASSET_CONFLICT when older destination omits supportsRelinkFilename capability", async () => {
+  const fixture = await startCollidingFontCopyServer({
+    supportsRelinkFilename: false,
+  });
+  try {
+    await expect(fixture.runCopy(true)).rejects.toMatchObject({
+      code: "PAGE_COPY_ASSET_CONFLICT",
+    });
+    await expect(fixture.runCopy(false)).rejects.toMatchObject({
+      code: "PAGE_COPY_ASSET_CONFLICT",
+    });
+    expect(fixture.getRelinkCalls()).toEqual([]);
+    expect(fixture.getCommitCount()).toBe(0);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test.each(["strip", "wrong"] as const)(
+  "copyMcpPage rejects %s relink filename responses before committing",
+  async (relinkResponseMode) => {
+    const fixture = await startCollidingFontCopyServer({
+      supportsRelinkFilename: true,
+      relinkResponseMode,
+    });
+    try {
+      const result = await fixture.runCopy(false);
+      expect(result).toMatchObject({
+        status: "failed",
+        code: "PAGE_COPY_DESTINATION_ASSET_MISMATCH",
+        artifacts: {
+          assetIds: [],
+          unconfirmedAssetIds: [fixture.sourceFont.id],
+        },
+      });
+      expect(fixture.getCommitCount()).toBe(0);
+    } finally {
+      await fixture.close();
+    }
+  }
+);

@@ -61,6 +61,7 @@ import {
   getBuildSnapshot,
   getPage,
   getPageByPath,
+  getPageCopyDestination,
   getBuildPatchSummary,
   getMarketplaceProduct,
   getProjectPermissions,
@@ -99,6 +100,7 @@ import {
   publish,
   validatePublish,
   readProjectAssetContent,
+  relinkPageCopyAssets,
   parseBuildPatchTransactions,
   parseBuilderUrl,
   pasteDesignToken,
@@ -2768,4 +2770,102 @@ test("rejects project bundles over the import size limit", async () => {
   }
 
   expect(requestCount).toBe(0);
+});
+
+test("getPageCopyDestination normalizes supportsRelinkFilename and relinkPageCopyAssets validates requested filenames", async () => {
+  const baseAsset = createImageAssetFixture({
+    id: "target-id",
+    projectId: "destination",
+    name: "manrope_source.woff2",
+  });
+  const baseProbe = {
+    storageScope: "shared",
+    contractVersion: "copy",
+    buildId: "build-1",
+    version: 3,
+  };
+
+  const oldRequest: typeof fetch = async () => Response.json(baseProbe);
+  await expect(
+    getPageCopyDestination({
+      origin: "https://destination.example",
+      projectId: "destination",
+      request: oldRequest,
+    })
+  ).resolves.toEqual({
+    ...baseProbe,
+    supportsRelinkFilename: false,
+  });
+
+  const newRequest: typeof fetch = async () =>
+    Response.json({ ...baseProbe, supportsRelinkFilename: true });
+  await expect(
+    getPageCopyDestination({
+      origin: "https://destination.example",
+      projectId: "destination",
+      request: newRequest,
+    })
+  ).resolves.toEqual({
+    ...baseProbe,
+    supportsRelinkFilename: true,
+  });
+
+  const preservedRequest: typeof fetch = async () =>
+    Response.json({
+      created: [{ ...baseAsset, filename: "manrope copy" }],
+      reused: [],
+    });
+  await expect(
+    relinkPageCopyAssets(
+      {
+        origin: "https://destination.example",
+        projectId: "destination",
+        request: preservedRequest,
+      },
+      {
+        grant: "grant-1",
+        expectedVersion: 3,
+        assets: [
+          {
+            sourceId: "source-id",
+            expectedName: baseAsset.name,
+            targetId: "target-id",
+            filename: "manrope copy",
+          },
+        ],
+      }
+    )
+  ).resolves.toEqual({
+    created: [{ ...baseAsset, filename: "manrope copy" }],
+    reused: [],
+  });
+
+  for (const badFilename of [undefined, "manrope", "wrong copy"]) {
+    const badRequest: typeof fetch = async () =>
+      Response.json({
+        created: [{ ...baseAsset, filename: badFilename }],
+        reused: [],
+      });
+    await expect(
+      relinkPageCopyAssets(
+        {
+          origin: "https://destination.example",
+          projectId: "destination",
+          request: badRequest,
+        },
+        {
+          grant: "grant-1",
+          expectedVersion: 3,
+          assets: [
+            {
+              sourceId: "source-id",
+              expectedName: baseAsset.name,
+              targetId: "target-id",
+              filename: "manrope copy",
+            },
+          ],
+        }
+      )
+    ).rejects.toMatchObject({ code: "PAGE_COPY_DESTINATION_ASSET_MISMATCH" });
+  }
 });

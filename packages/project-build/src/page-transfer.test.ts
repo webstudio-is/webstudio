@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { collectionConfigFilename } from "@webstudio-is/content-engine";
+import { assetResourceLimits } from "@webstudio-is/sdk/asset-resource-limits";
 import { createDefaultPages } from "./index";
 import {
   executePageTransfer,
@@ -59,6 +60,7 @@ const fixture = {
   sameStorage: true,
   sameProject: false,
   hasRenderedScope: false,
+  supportsRelinkFilename: true,
   source: { assets: [image], folders: [] },
   target: { assets: [], folders: [] },
   targetProjectId: "destination",
@@ -101,7 +103,7 @@ test("a same-storage copy stages an alias with no binary upload", async () => {
   });
 });
 
-test("same-storage cross-project copy reuses matching assets across null/undefined descriptions while rejecting differing storage names", async () => {
+test("same-storage cross-project copy reuses matching assets across null/undefined descriptions while relinking differing storage names with a unique display filename", async () => {
   const existingMatch: Asset = {
     ...image,
     id: "target-existing-image",
@@ -120,18 +122,739 @@ test("same-storage cross-project copy reuses matching assets across null/undefin
     },
   ]);
 
+  const differingStorageAsset: Asset = {
+    ...existingMatch,
+    name: "different_storage.png",
+  };
+  const renamedPlan = await planPageTransfer({
+    ...fixture,
+    target: { assets: [differingStorageAsset], folders: [] },
+  });
+  expect(renamedPlan.assets).toEqual([
+    {
+      source: image,
+      target: {
+        ...image,
+        projectId: "destination",
+        filename: "hero copy",
+      },
+      reuse: false,
+    },
+  ]);
+
   await expect(
     planPageTransfer({
       ...fixture,
+      sameStorage: false,
+      target: { assets: [differingStorageAsset], folders: [] },
+    })
+  ).rejects.toMatchObject({ code: "PAGE_COPY_ASSET_CONFLICT" });
+});
+
+test("same-storage copy preserves source Manrope font bytes with a unique display filename on display-name collision", async () => {
+  const displayBasename = "manrope_xYx48DNjIhcsBYeKDLY_v_vwn3T3IK21HqSFYice3Qv";
+  const sourceFont: Asset = {
+    id: "pRaz3YYsLphShSe9wkWky",
+    projectId: "800a57a7-de7a-49a1-976d-37522ca21d74",
+    type: "font",
+    format: "woff2",
+    name: `${displayBasename}_sourceStorageKey12345.woff2`,
+    filename: displayBasename,
+    size: 42_128,
+    createdAt: "2026-11-17T00:00:00.000Z",
+    description: null,
+    meta: { family: "Manrope", style: "normal", weight: 400 },
+  };
+  const destinationFont: Asset = {
+    ...sourceFont,
+    id: "kE6tkV-xtVqEs97HKCD3j",
+    projectId: "3274ebde-fa97-421c-83a3-8dfafff69c53",
+    name: `${displayBasename}_destStorageKey6789012.woff2`,
+    filename: undefined,
+  };
+  const fontPageItem: PageTransferData = {
+    type: "page",
+    page: {
+      ...page,
+      meta: { ...page.meta, socialImageAssetId: sourceFont.id },
+    },
+    rootFragment: fragment,
+    bodyFragment: {
+      ...fragment,
+      instances: [
+        { id: "root", type: "instance", component: "Box", children: [] },
+      ],
+      props: [
+        {
+          id: "font-prop",
+          instanceId: "root",
+          name: "src",
+          type: "asset",
+          value: sourceFont.id,
+        },
+      ],
+      assets: [sourceFont],
+    },
+  };
+  const plan = await planPageTransfer({
+    ...fixture,
+    item: fontPageItem,
+    targetProjectId: destinationFont.projectId,
+    source: { assets: [sourceFont], folders: [] },
+    target: { assets: [destinationFont], folders: [] },
+  });
+  expect(plan.assets).toEqual([
+    {
+      source: sourceFont,
+      target: {
+        ...sourceFont,
+        projectId: destinationFont.projectId,
+        filename: `${displayBasename} copy`,
+      },
+      reuse: false,
+    },
+  ]);
+  expect(formatAssetName(plan.assets[0].target)).toBe(
+    `${displayBasename} copy.woff2`
+  );
+
+  const relink = vi.fn(async (plans: typeof plan.assets) =>
+    plans.map(({ target }) => target)
+  );
+  const upload = vi.fn(async () => {
+    throw new Error("Unexpected upload");
+  });
+  const result = await executePageTransfer({
+    plan,
+    createFolder: async () => {
+      throw new Error("Unexpected folder");
+    },
+    stageAssets: (plans) =>
+      projectPageCopyAssets({ plans, sameStorage: true, relink, upload }),
+    readTarget: async () => ({
+      assets: [destinationFont, plan.assets[0].target],
+      folders: [],
+    }),
+    commit: async (committed) => ({
+      pageId: committed.page.id,
+      assets: committed.bodyFragment.assets,
+    }),
+  });
+  expect(relink).toHaveBeenCalledWith([
+    expect.objectContaining({
+      source: sourceFont,
+      target: expect.objectContaining({
+        id: sourceFont.id,
+        name: sourceFont.name,
+        filename: `${displayBasename} copy`,
+      }),
+    }),
+  ]);
+  expect(upload).not.toHaveBeenCalled();
+  expect(result.pageId).toBe(page.id);
+});
+
+test("same-storage renaming avoids colliding with other copied assets and destination unique basenames", async () => {
+  const sourceHeroCopy: Asset = {
+    ...image,
+    id: "source-hero-copy",
+    name: "hero_copy_storage.png",
+    filename: "hero copy",
+  };
+  const destinationHero: Asset = {
+    ...image,
+    id: "dest-hero",
+    projectId: "destination",
+    name: "dest_hero_storage.png",
+  };
+  const otherFolder: AssetFolder = {
+    id: "other-folder",
+    projectId: "destination",
+    name: "Other",
+    createdAt: image.createdAt,
+  };
+  const uniqueInOtherFolder: Asset = {
+    ...image,
+    id: "dest-other-copy2",
+    projectId: "destination",
+    folderId: otherFolder.id,
+    name: "other_copy2_storage.png",
+    filename: "hero copy 2",
+  };
+  const plan = await planPageTransfer({
+    ...fixture,
+    item: {
+      ...item,
+      bodyFragment: { ...fragment, assets: [image, sourceHeroCopy] },
+    },
+    source: { assets: [image, sourceHeroCopy], folders: [] },
+    target: {
+      assets: [destinationHero, uniqueInOtherFolder],
+      folders: [otherFolder],
+    },
+  });
+  expect(plan.assets.map(({ target }) => formatAssetName(target))).toEqual([
+    "hero copy 3.png",
+    "hero copy.png",
+  ]);
+});
+
+test("same-storage renaming produces valid bounded names when source basename already ends in copy N and candidates collide", async () => {
+  const shortSource: Asset = {
+    ...image,
+    id: "source-hero-copy2",
+    name: "hero_copy2_storage.png",
+    filename: "hero copy 2",
+  };
+  const shortDestColliding: Asset = {
+    ...shortSource,
+    id: "dest-hero-copy2",
+    projectId: "destination",
+    name: "dest_hero_copy2_storage.png",
+    filename: "hero copy 2",
+  };
+  const shortDestCollidingCopy: Asset = {
+    ...shortSource,
+    id: "dest-hero-copy2-copy",
+    projectId: "destination",
+    name: "dest_hero_copy2_copy_storage.png",
+    filename: "hero copy 2 copy",
+  };
+  const shortPlan = await planPageTransfer({
+    ...fixture,
+    item: {
+      ...item,
+      page: {
+        ...page,
+        meta: { ...page.meta, socialImageAssetId: shortSource.id },
+      },
+      bodyFragment: { ...fragment, assets: [shortSource] },
+    },
+    source: { assets: [shortSource], folders: [] },
+    target: {
+      assets: [shortDestColliding, shortDestCollidingCopy],
+      folders: [],
+    },
+  });
+  expect(shortPlan.assets[0]).toMatchObject({
+    reuse: false,
+    target: {
+      filename: "hero copy 2 copy 2",
+    },
+  });
+  expect(formatAssetName(shortPlan.assets[0].target)).toBe(
+    "hero copy 2 copy 2.png"
+  );
+
+  const maxBasenameLength = Math.min(
+    255,
+    assetResourceLimits.assetFilenameCharacters - ".woff2".length
+  );
+  const boundedSourceBasename = `${"a".repeat(maxBasenameLength - " copy 2".length)} copy 2`;
+  const boundedSource: Asset = {
+    id: "source-font-copy2",
+    projectId: "source",
+    type: "font",
+    format: "woff2",
+    name: `${boundedSourceBasename}_sourceStorage.woff2`,
+    filename: boundedSourceBasename,
+    size: 42_128,
+    createdAt: image.createdAt,
+    description: null,
+    meta: { family: "Manrope", style: "normal", weight: 400 },
+  };
+  const boundedDestColliding: Asset = {
+    ...boundedSource,
+    id: "dest-font-copy2",
+    projectId: "destination",
+    name: `${boundedSourceBasename.slice(0, 40)}_destStorage.woff2`,
+    filename: boundedSourceBasename,
+  };
+  const boundedDestCopy1: Asset = {
+    ...boundedSource,
+    id: "dest-font-copy2-copy1",
+    projectId: "destination",
+    name: "dest_font_copy1_storage.woff2",
+    filename: `${boundedSourceBasename.slice(0, maxBasenameLength - " copy".length)} copy`,
+  };
+  const boundedDestCopy3: Asset = {
+    ...boundedSource,
+    id: "dest-font-copy2-copy3",
+    projectId: "destination",
+    name: "dest_font_copy3_storage.woff2",
+    filename: `${boundedSourceBasename.slice(0, maxBasenameLength - " copy 3".length)} copy 3`,
+  };
+  const boundedPlan = await planPageTransfer({
+    ...fixture,
+    item: {
+      ...item,
+      page: {
+        ...page,
+        meta: { ...page.meta, socialImageAssetId: boundedSource.id },
+      },
+      bodyFragment: { ...fragment, assets: [boundedSource] },
+    },
+    source: { assets: [boundedSource], folders: [] },
+    target: {
+      assets: [boundedDestColliding, boundedDestCopy1, boundedDestCopy3],
+      folders: [],
+    },
+  });
+  const expectedBoundedFilename = `${boundedSourceBasename.slice(0, maxBasenameLength - " copy 4".length)} copy 4`;
+  expect(boundedPlan.assets[0]).toMatchObject({
+    reuse: false,
+    target: {
+      filename: expectedBoundedFilename,
+    },
+  });
+  expect(formatAssetName(boundedPlan.assets[0].target)).toBe(
+    `${expectedBoundedFilename}.woff2`
+  );
+  expect(
+    formatAssetName(boundedPlan.assets[0].target).length
+  ).toBeLessThanOrEqual(assetResourceLimits.assetFilenameCharacters);
+});
+
+test("repeated same-storage copy and retry reuse an existing unique relinked alias even when target ID differs", async () => {
+  const displayBasename = "manrope_xYx48DNjIhcsBYeKDLY_v_vwn3T3IK21HqSFYice3Qv";
+  const sourceFont: Asset = {
+    id: "pRaz3YYsLphShSe9wkWky",
+    projectId: "source",
+    type: "font",
+    format: "woff2",
+    name: `${displayBasename}_sourceStorageKey12345.woff2`,
+    filename: displayBasename,
+    size: 42_128,
+    createdAt: "2026-11-17T00:00:00.000Z",
+    description: null,
+    meta: { family: "Manrope", style: "normal", weight: 400 },
+  };
+  const collidingDestFont: Asset = {
+    ...sourceFont,
+    id: sourceFont.id,
+    projectId: "destination",
+    name: `${displayBasename}_destStorageKey6789012.woff2`,
+    filename: undefined,
+  };
+  const fontPageItem: PageTransferData = {
+    type: "page",
+    page: {
+      ...page,
+      meta: { ...page.meta, socialImageAssetId: sourceFont.id },
+    },
+    rootFragment: fragment,
+    bodyFragment: {
+      ...fragment,
+      children: [{ type: "id", value: "root" }],
+      instances: [
+        { id: "root", type: "instance", component: "Box", children: [] },
+      ],
+      props: [
+        {
+          id: "font-prop",
+          instanceId: "root",
+          name: "src",
+          type: "asset",
+          value: sourceFont.id,
+        },
+      ],
+      assets: [sourceFont],
+    },
+  };
+
+  // First copy creates a renamed alias with a new target ID because source ID is occupied.
+  const firstPlan = await planPageTransfer({
+    ...fixture,
+    item: fontPageItem,
+    source: { assets: [sourceFont], folders: [] },
+    target: { assets: [collidingDestFont], folders: [] },
+    createAssetId: () => "relinked-alias-id",
+  });
+  expect(firstPlan.assets).toEqual([
+    {
+      source: sourceFont,
+      target: {
+        ...sourceFont,
+        id: "relinked-alias-id",
+        projectId: "destination",
+        filename: `${displayBasename} copy`,
+      },
+      reuse: false,
+    },
+  ]);
+
+  const relinkedAlias = firstPlan.assets[0].target;
+  // Retry / repeated copy sees the relinked alias in target and reuses it instead of creating copy 2.
+  const retryPlan = await planPageTransfer({
+    ...fixture,
+    item: fontPageItem,
+    source: { assets: [sourceFont], folders: [] },
+    target: { assets: [collidingDestFont, relinkedAlias], folders: [] },
+  });
+  expect(retryPlan.assets).toEqual([
+    {
+      source: sourceFont,
+      target: relinkedAlias,
+      reuse: true,
+    },
+  ]);
+  const preview = previewPageTransfer(retryPlan);
+  expect(preview.page.meta.socialImageAssetId).toBe(relinkedAlias.id);
+  expect(preview.bodyFragment.props).toEqual([
+    expect.objectContaining({ value: relinkedAlias.id }),
+  ]);
+
+  const relink = vi.fn(async () => {
+    throw new Error("Unexpected relink on reuse");
+  });
+  const upload = vi.fn(async () => {
+    throw new Error("Unexpected upload");
+  });
+  const result = await executePageTransfer({
+    plan: retryPlan,
+    createFolder: async () => {
+      throw new Error("Unexpected folder");
+    },
+    stageAssets: (plans) =>
+      projectPageCopyAssets({ plans, sameStorage: true, relink, upload }),
+    readTarget: async () => ({
+      assets: [collidingDestFont, relinkedAlias],
+      folders: [],
+    }),
+    commit: async (committed) => ({
+      pageId: committed.page.id,
+      socialImageAssetId: committed.page.meta.socialImageAssetId,
+      propAssetId: committed.bodyFragment.props[0]?.value,
+    }),
+  });
+  expect(relink).not.toHaveBeenCalled();
+  expect(upload).not.toHaveBeenCalled();
+  expect(result).toEqual({
+    pageId: page.id,
+    socialImageAssetId: relinkedAlias.id,
+    propAssetId: relinkedAlias.id,
+  });
+});
+
+test("same-storage alias reuse requires a unique matching asset in the same folder with compatible metadata", async () => {
+  const displayBasename = "manrope_xYx48DNjIhcsBYeKDLY_v_vwn3T3IK21HqSFYice3Qv";
+  const sourceFolder: AssetFolder = {
+    id: "source-fonts",
+    projectId: "source",
+    name: "Fonts",
+    createdAt: image.createdAt,
+  };
+  const targetFolder: AssetFolder = {
+    ...sourceFolder,
+    id: "target-fonts",
+    projectId: "destination",
+  };
+  const otherFolder: AssetFolder = {
+    id: "other-fonts",
+    projectId: "destination",
+    name: "Archive",
+    createdAt: image.createdAt,
+  };
+  const sourceFont: Asset = {
+    id: "source-font",
+    projectId: "source",
+    folderId: sourceFolder.id,
+    type: "font",
+    format: "woff2",
+    name: `${displayBasename}_sourceStorage.woff2`,
+    filename: displayBasename,
+    size: 42_128,
+    createdAt: image.createdAt,
+    description: null,
+    meta: { family: "Manrope", style: "normal", weight: 400 },
+  };
+  const collidingDest: Asset = {
+    ...sourceFont,
+    id: "dest-colliding",
+    projectId: "destination",
+    folderId: targetFolder.id,
+    name: `${displayBasename}_destStorage.woff2`,
+    filename: undefined,
+  };
+  const compatibleAlias: Asset = {
+    ...sourceFont,
+    id: "alias-1",
+    projectId: "destination",
+    folderId: targetFolder.id,
+    filename: `${displayBasename} copy`,
+    description: undefined,
+  };
+  const fontItem: PageTransferData = {
+    type: "page",
+    page,
+    rootFragment: fragment,
+    bodyFragment: { ...fragment, assets: [sourceFont] },
+  };
+
+  // Ambiguous: two compatible matching aliases in the same folder -> do not reuse either.
+  const secondCompatibleAlias: Asset = {
+    ...compatibleAlias,
+    id: "alias-2",
+    filename: `${displayBasename} copy 2`,
+  };
+  const ambiguousPlan = await planPageTransfer({
+    ...fixture,
+    item: fontItem,
+    source: { assets: [sourceFont], folders: [sourceFolder] },
+    target: {
+      assets: [collidingDest, compatibleAlias, secondCompatibleAlias],
+      folders: [targetFolder],
+    },
+  });
+  expect(ambiguousPlan.assets[0]).toMatchObject({
+    reuse: false,
+    target: {
+      filename: `${displayBasename} copy 3`,
+    },
+  });
+
+  // Different folder: alias in another folder is not reused.
+  const aliasInOtherFolder: Asset = {
+    ...compatibleAlias,
+    folderId: otherFolder.id,
+  };
+  const wrongFolderPlan = await planPageTransfer({
+    ...fixture,
+    item: fontItem,
+    source: { assets: [sourceFont], folders: [sourceFolder] },
+    target: {
+      assets: [collidingDest, aliasInOtherFolder],
+      folders: [targetFolder, otherFolder],
+    },
+  });
+  expect(wrongFolderPlan.assets[0]).toMatchObject({
+    reuse: false,
+    target: {
+      folderId: targetFolder.id,
+      filename: `${displayBasename} copy 2`,
+    },
+  });
+
+  // Incompatible metadata (description / meta / size) is not reused, and leaves a unique compatible alias reusable.
+  const incompatibleDescriptionAlias: Asset = {
+    ...compatibleAlias,
+    id: "alias-incompatible-desc",
+    filename: `${displayBasename} copy 2`,
+    description: "Edited",
+  };
+  const incompatibleMetaAlias: Asset = {
+    ...compatibleAlias,
+    id: "alias-incompatible-meta",
+    filename: `${displayBasename} copy 3`,
+    meta: { family: "Manrope", style: "normal", weight: 700 },
+  };
+  const filteredUniquePlan = await planPageTransfer({
+    ...fixture,
+    item: fontItem,
+    source: { assets: [sourceFont], folders: [sourceFolder] },
+    target: {
+      assets: [
+        collidingDest,
+        compatibleAlias,
+        incompatibleDescriptionAlias,
+        incompatibleMetaAlias,
+      ],
+      folders: [targetFolder],
+    },
+  });
+  expect(filteredUniquePlan.assets[0]).toEqual({
+    source: sourceFont,
+    target: compatibleAlias,
+    reuse: true,
+  });
+
+  const onlyIncompatiblePlan = await planPageTransfer({
+    ...fixture,
+    item: fontItem,
+    source: { assets: [sourceFont], folders: [sourceFolder] },
+    target: {
+      assets: [collidingDest, incompatibleDescriptionAlias],
+      folders: [targetFolder],
+    },
+  });
+  expect(onlyIncompatiblePlan.assets[0]).toMatchObject({
+    reuse: false,
+    target: {
+      filename: `${displayBasename} copy`,
+    },
+  });
+});
+
+test("older destination without relink filename capability fails safely with PAGE_COPY_ASSET_CONFLICT on collision and projectPageCopyAssets rejects stripped filename responses", async () => {
+  const collidingTarget: Asset = {
+    ...image,
+    id: "target-other",
+    projectId: "destination",
+    name: "other_storage.png",
+  };
+  await expect(
+    planPageTransfer({
+      ...fixture,
+      supportsRelinkFilename: false,
+      target: { assets: [collidingTarget], folders: [] },
+    })
+  ).rejects.toMatchObject({ code: "PAGE_COPY_ASSET_CONFLICT" });
+
+  // Omitted capability flag also fails closed.
+  const { supportsRelinkFilename: _omitted, ...legacyFixture } = fixture;
+  await expect(
+    planPageTransfer({
+      ...legacyFixture,
+      target: { assets: [collidingTarget], folders: [] },
+    })
+  ).rejects.toMatchObject({ code: "PAGE_COPY_ASSET_CONFLICT" });
+
+  // Exact unrenamed match still reuses safely without relink filename capability.
+  const exactTarget: Asset = {
+    ...image,
+    id: "target-exact",
+    projectId: "destination",
+  };
+  const exactPlan = await planPageTransfer({
+    ...fixture,
+    supportsRelinkFilename: false,
+    target: { assets: [exactTarget], folders: [] },
+  });
+  expect(exactPlan.assets[0]).toEqual({
+    source: image,
+    target: exactTarget,
+    reuse: true,
+  });
+
+  // Stripped filename in relink result is rejected.
+  const plan = await planPageTransfer({
+    ...fixture,
+    target: { assets: [collidingTarget], folders: [] },
+  });
+  await expect(
+    projectPageCopyAssets({
+      plans: plan.assets,
+      sameStorage: true,
+      relink: async (plans) =>
+        plans.map(({ target }) => ({ ...target, filename: undefined })),
+      upload: async () => {
+        throw new Error("Unexpected upload");
+      },
+    })
+  ).rejects.toMatchObject({ code: "PAGE_COPY_DESTINATION_ASSET_MISMATCH" });
+});
+
+test("same-storage copy retains PAGE_COPY_ASSET_CONFLICT instead of renaming collection protocol files or document dependencies", async () => {
+  const collectionFolder: AssetFolder = {
+    id: "source-collection",
+    projectId: "source",
+    name: "Blog",
+    createdAt: image.createdAt,
+  };
+  const targetCollectionFolder: AssetFolder = {
+    ...collectionFolder,
+    id: "target-collection",
+    projectId: "destination",
+  };
+  const sourceConfig: Asset = {
+    ...image,
+    id: "source-config",
+    folderId: collectionFolder.id,
+    type: "file",
+    format: "json",
+    name: "collection_source.json",
+    filename: "collection",
+    meta: {},
+  };
+  const targetConfig: Asset = {
+    ...sourceConfig,
+    id: "target-config",
+    folderId: targetCollectionFolder.id,
+    projectId: "destination",
+    name: "collection_target.json",
+  };
+  const sourceEntry: Asset = {
+    ...image,
+    id: "source-entry",
+    folderId: collectionFolder.id,
+    type: "file",
+    format: "mdx",
+    name: "post_source.mdx",
+    filename: "post",
+    meta: {},
+  };
+  const targetEntry: Asset = {
+    ...sourceEntry,
+    id: "target-entry",
+    folderId: targetCollectionFolder.id,
+    projectId: "destination",
+    name: "post_target.mdx",
+  };
+
+  await expect(
+    planPageTransfer({
+      ...fixture,
+      item: {
+        ...item,
+        page,
+        bodyFragment: { ...fragment, assets: [sourceConfig] },
+      },
+      source: { assets: [sourceConfig], folders: [collectionFolder] },
+      target: { assets: [targetConfig], folders: [targetCollectionFolder] },
+      readDocument: async () => JSON.stringify({ template: "template.mdx" }),
+    })
+  ).rejects.toMatchObject({ code: "PAGE_COPY_ASSET_CONFLICT" });
+
+  await expect(
+    planPageTransfer({
+      ...fixture,
+      item: {
+        ...item,
+        page,
+        bodyFragment: { ...fragment, assets: [sourceEntry] },
+      },
+      source: {
+        assets: [sourceConfig, sourceEntry],
+        folders: [collectionFolder],
+      },
+      target: {
+        assets: [{ ...targetConfig, name: sourceConfig.name }, targetEntry],
+        folders: [targetCollectionFolder],
+      },
+      readDocument: async () => "# Post",
+    })
+  ).rejects.toMatchObject({ code: "PAGE_COPY_ASSET_CONFLICT" });
+
+  const documentAsset: Asset = {
+    ...image,
+    id: "source-doc",
+    type: "file",
+    format: "md",
+    name: "guide_source.md",
+    filename: "guide",
+    meta: {},
+  };
+  await expect(
+    planPageTransfer({
+      ...fixture,
+      item: {
+        ...item,
+        page,
+        bodyFragment: { ...fragment, assets: [documentAsset] },
+      },
+      source: { assets: [documentAsset, image], folders: [] },
       target: {
         assets: [
           {
-            ...existingMatch,
+            ...image,
+            id: "target-other-hero",
+            projectId: "destination",
             name: "different_storage.png",
           },
         ],
         folders: [],
       },
+      readDocument: async () => "![Hero](./hero.png)",
     })
   ).rejects.toMatchObject({ code: "PAGE_COPY_ASSET_CONFLICT" });
 });
