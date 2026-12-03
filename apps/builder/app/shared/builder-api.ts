@@ -1,6 +1,6 @@
 import { createRecursiveProxy } from "@trpc/server/shared";
 import invariant from "tiny-invariant";
-import { toast } from "@webstudio-is/design-system";
+import { globalProgress, toast } from "@webstudio-is/design-system";
 import {
   importAssets,
   uploadAssets,
@@ -84,10 +84,20 @@ const _builderApi = {
     error: toast.error as ToastHandler,
     success: toast.success as ToastHandler,
   },
-  uploadImages: async (srcs: string[]) => {
+  globalProgress: {
+    start: globalProgress.start,
+    set: globalProgress.set,
+    reset: globalProgress.reset,
+  },
+  uploadImages: async (
+    srcs: string[],
+    options?: { onProgress?: (value: number) => void }
+  ) => {
     const urlToIds = await uploadAssets(
       "image",
-      srcs.map((src) => new URL(src))
+      srcs.map((src) => new URL(src)),
+      {},
+      { onProgress: options?.onProgress }
     );
 
     return new Map([...urlToIds.entries()].map(([url, id]) => [url.href, id]));

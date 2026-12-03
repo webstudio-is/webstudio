@@ -1,5 +1,6 @@
 import { getPageCopySource } from "@webstudio-is/http-client";
 import { fetch as builderFetch } from "../fetch.client";
+import { startGlobalProgress } from "../global-progress";
 import { draftPersistence } from "../sync/draft-persistence";
 import {
   getPageClipboardGrant,
@@ -53,7 +54,10 @@ import { $selectedPage } from "../nano-states";
 import { getPageActionTarget } from "../page-action-target";
 import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
 import { breakpointPasteLimitWarning } from "@webstudio-is/project-build/runtime";
-import { transferFragmentAssets } from "./asset-transfer-utils";
+import {
+  mapImportProgress,
+  transferFragmentAssets,
+} from "./asset-transfer-utils";
 import { builderApi } from "../builder-api";
 import { rewriteTransferredDocumentAssetReferences } from "./mdx-asset-transfer";
 import {
@@ -602,6 +606,8 @@ export const handlePastePage = async (
         hasDynamicContentSource ||
         (hasPageAssets && isLegacyAssetClipboard === false))
     ) {
+      const progress = startGlobalProgress(10);
+      let completed = false;
       try {
         if (sourceGrantError !== undefined) {
           throw pageCopyError(sourceGrantError);
@@ -616,6 +622,7 @@ export const handlePastePage = async (
           targetFolderId: folderId,
           conflictResolution,
           rootStyleConflictResolution,
+          onProgress: progress.set,
         });
         if (result.status !== "committed") {
           return {
@@ -628,6 +635,8 @@ export const handlePastePage = async (
           toast.warn(breakpointPasteLimitWarning);
         }
         toast.success("Page pasted");
+        progress.complete();
+        completed = true;
         return pasteHandled;
       } catch (error) {
         return {
@@ -635,93 +644,112 @@ export const handlePastePage = async (
           error: invalidPasteDataMessage,
           transfer: pageCopyFailure(error, createPageCopyArtifacts()),
         } as const;
+      } finally {
+        if (completed === false) {
+          progress.fail();
+        }
       }
     }
-    const transferred = await transferFragmentAssets({
-      sourceOrigin: sourceOrigin ?? window.location.origin,
-      projectId,
-      fragments: sourcePageItems.flatMap((item) => [
-        item.rootFragment,
-        item.bodyFragment,
-      ]),
-      importAssets: builderApi.importAssets,
-    });
-    if (transferred.success === false) {
-      return transferred;
-    }
-    if ($project.get()?.id !== projectId) {
-      return {
-        success: false,
-        error: "Project changed while pasting.",
-      } as const;
-    }
-    if (sourceOrigin !== undefined) {
-      const sourceAssets = new Map(
-        sourcePageItems.flatMap((item) =>
-          [item.rootFragment, item.bodyFragment].flatMap((fragment) =>
-            fragment.assets.map((asset) => [asset.id, asset] as const)
-          )
-        )
-      );
-      try {
-        const { skippedInvalidAssetIds } =
-          await rewriteTransferredDocumentAssetReferences({
-            sourceOrigin,
-            projectId,
-            sourceAssets: Array.from(sourceAssets.values()),
-            sourceAssetPaths: assetPaths,
-            importedAssets: transferred.assets,
-          });
-        if (skippedInvalidAssetIds.length > 0) {
-          toast.warn(
-            "Some invalid content files were copied unchanged. Open them to review their diagnostics."
-          );
-        }
-      } catch {
+    const progress = startGlobalProgress(10);
+    let completed = false;
+    try {
+      const transferred = await transferFragmentAssets({
+        sourceOrigin: sourceOrigin ?? window.location.origin,
+        projectId,
+        fragments: sourcePageItems.flatMap((item) => [
+          item.rootFragment,
+          item.bodyFragment,
+        ]),
+        importAssets: builderApi.importAssets,
+        onProgress: (value) => progress.set(mapImportProgress(value, 10, 70)),
+      });
+      if (transferred.success === false) {
+        return transferred;
+      }
+      if ($project.get()?.id !== projectId) {
         return {
           success: false,
-          error:
-            "Could not update Asset references in the copied content files.",
+          error: "Project changed while pasting.",
         } as const;
       }
-    }
-    if ($project.get()?.id !== projectId) {
-      return {
-        success: false,
-        error: "Project changed while pasting.",
-      } as const;
-    }
-    item = remapPageTransferAssets(
-      item,
-      transferred.fragments,
-      transferred.assetIds
-    );
-    const result = executeRuntimeMutation({
-      id: "pageTransfer.insert",
-      input: {
+      progress.set(70);
+      if (sourceOrigin !== undefined) {
+        const sourceAssets = new Map(
+          sourcePageItems.flatMap((item) =>
+            [item.rootFragment, item.bodyFragment].flatMap((fragment) =>
+              fragment.assets.map((asset) => [asset.id, asset] as const)
+            )
+          )
+        );
+        try {
+          const { skippedInvalidAssetIds } =
+            await rewriteTransferredDocumentAssetReferences({
+              sourceOrigin,
+              projectId,
+              sourceAssets: Array.from(sourceAssets.values()),
+              sourceAssetPaths: assetPaths,
+              importedAssets: transferred.assets,
+            });
+          if (skippedInvalidAssetIds.length > 0) {
+            toast.warn(
+              "Some invalid content files were copied unchanged. Open them to review their diagnostics."
+            );
+          }
+        } catch {
+          return {
+            success: false,
+            error:
+              "Could not update Asset references in the copied content files.",
+          } as const;
+        }
+      }
+      if ($project.get()?.id !== projectId) {
+        return {
+          success: false,
+          error: "Project changed while pasting.",
+        } as const;
+      }
+      progress.set(90);
+      item = remapPageTransferAssets(
         item,
-        targetFolderId: folderId,
-        projectId,
-        conflictResolution,
-        rootStyleConflictResolution,
-      },
-    });
-    if (result?.result.didReachBreakpointLimit) {
-      toast.warn(breakpointPasteLimitWarning);
-    }
-    const newId = result?.result.id;
-    if (newId) {
-      toast.success(
-        item.type === "page"
-          ? "Page pasted"
-          : item.type === "template"
-            ? "Template pasted"
-            : "Folder pasted"
+        transferred.fragments,
+        transferred.assetIds
       );
-      return pasteHandled;
-    }
+      const result = executeRuntimeMutation({
+        id: "pageTransfer.insert",
+        input: {
+          item,
+          targetFolderId: folderId,
+          projectId,
+          conflictResolution,
+          rootStyleConflictResolution,
+        },
+      });
+      if (result?.result.didReachBreakpointLimit) {
+        toast.warn(breakpointPasteLimitWarning);
+      }
+      const newId = result?.result.id;
+      if (newId) {
+        toast.success(
+          item.type === "page"
+            ? "Page pasted"
+            : item.type === "template"
+              ? "Template pasted"
+              : "Folder pasted"
+        );
+        progress.complete();
+        completed = true;
+        return pasteHandled;
+      }
 
-    return pasteHandled;
+      progress.complete();
+      completed = true;
+      return pasteHandled;
+    } finally {
+      if (completed === false) {
+        progress.fail();
+      }
+    }
   } catch {
     return pasteHandled;
   }

@@ -13,8 +13,12 @@ import {
   getWebstudioData,
 } from "../instance-utils/data";
 import { builderApi } from "../builder-api";
+import { startGlobalProgress } from "../global-progress";
 import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
-import { transferFragmentAssets } from "./asset-transfer-utils";
+import {
+  mapImportProgress,
+  transferFragmentAssets,
+} from "./asset-transfer-utils";
 
 export const copyTokenData = (tokenId: string) =>
   copyDesignToken(getWebstudioData(), {
@@ -66,12 +70,21 @@ export const styleSource: Plugin = {
     if (sourceType !== "tag" && instanceId === undefined) {
       return { success: false, error: cannotPaste };
     }
+    const progress =
+      parsed.data.fragment.assets.length > 0
+        ? startGlobalProgress(10)
+        : undefined;
+    let completed = false;
     try {
       const transfer = await transferFragmentAssets({
         sourceOrigin: parsed.data.sourceOrigin,
         projectId,
         fragments: [parsed.data.fragment],
         importAssets: builderApi.importAssets,
+        onProgress:
+          progress === undefined
+            ? undefined
+            : (value) => progress.set(mapImportProgress(value, 10, 95)),
       });
       if (transfer.success === false) {
         return { success: false, error: transfer.error };
@@ -86,11 +99,18 @@ export const styleSource: Plugin = {
         id: "designTokens.paste",
         input: { instanceId, data, assetIds: [...transfer.assetIds] },
       });
-      return result === undefined
-        ? { success: false, error: cannotPaste }
-        : pasteHandled;
+      if (result === undefined) {
+        return { success: false, error: cannotPaste };
+      }
+      progress?.complete();
+      completed = true;
+      return pasteHandled;
     } catch {
       return { success: false, error: cannotPaste };
+    } finally {
+      if (completed === false) {
+        progress?.fail();
+      }
     }
   },
 };

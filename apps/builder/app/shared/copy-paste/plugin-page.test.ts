@@ -1,4 +1,5 @@
 import { afterAll, afterEach, expect, test, vi } from "vitest";
+import { globalProgress } from "@webstudio-is/design-system";
 import { enableMapSet } from "immer";
 import { createAssetContentSession } from "@webstudio-is/content-engine/asset-content-session";
 import { createDefaultPages } from "@webstudio-is/project-build";
@@ -61,6 +62,7 @@ afterAll(builderApiTesting.useLocalApi());
 const { preparePageTransferItem } = __testing__;
 
 afterEach(() => {
+  globalProgress.reset();
   vi.restoreAllMocks();
 });
 
@@ -590,7 +592,8 @@ const checkCrossOriginPageAssets = async (targetProjectId: string) => {
         asset: sourceAsset,
         url: "https://source.example.com/cgi/image/hero.png?format=raw",
       }),
-    ])
+    ]),
+    { onProgress: expect.any(Function) }
   );
   const legacyPastedPage = Array.from($pages.get()?.pages.values() ?? []).find(
     ({ id }) => id !== "target-page"
@@ -2152,5 +2155,499 @@ test("an immediate copy waits for the source edit to save before authorizing a c
   } finally {
     unsubscribe();
     draftPersistence.reset();
+  }
+});
+
+test("reports global progress during whole-page paste and cleans up on completion and failure", async () => {
+  const sourceAsset: Asset = {
+    id: "source-asset",
+    projectId: "source-project",
+    name: "hero.png",
+    type: "image",
+    format: "png",
+    size: 100,
+    createdAt: "2026-01-01",
+    meta: { width: 100, height: 100 },
+  };
+  resetBuildStores();
+  $project.set({ id: "source-project" } as Project);
+  $pages.set(
+    createDefaultPages({
+      homePageId: "source-page",
+      rootInstanceId: "source-root",
+    })
+  );
+  $selectedPageId.set("source-page");
+  $assets.set(new Map([[sourceAsset.id, sourceAsset]]));
+  $instances.set(
+    new Map([
+      [
+        "source-root",
+        {
+          type: "instance",
+          id: "source-root",
+          component: "Body",
+          children: [],
+        } satisfies Instance,
+      ],
+    ])
+  );
+  const page = $pages.get()!.pages.get("source-page")!;
+  $pages.set({
+    ...$pages.get()!,
+    pages: new Map([
+      [
+        page.id,
+        {
+          ...page,
+          meta: {
+            ...page.meta,
+            socialImageAssetId: sourceAsset.id,
+          },
+        },
+      ],
+    ]),
+  });
+  const clipboard = JSON.parse((await copyPageData("source-page")) ?? "");
+  clipboard["@webstudio/page/v0.1"].sourceOrigin = "https://source.example.com";
+  clipboard["@webstudio/page/v0.1"].sourceGrant = "grant-1";
+  clipboard["@webstudio/page/v0.1"].sourceRevision = {
+    buildId: "source-build",
+    version: 1,
+  };
+
+  resetBuildStores();
+  $project.set({ id: "target-project" } as Project);
+  $pages.set(
+    createDefaultPages({
+      homePageId: "target-page",
+      rootInstanceId: "target-root",
+    })
+  );
+  $selectedPageId.set("target-page");
+  $instances.set(
+    new Map([
+      [
+        "target-root",
+        {
+          type: "instance",
+          id: "target-root",
+          component: "Body",
+          children: [],
+        } satisfies Instance,
+      ],
+    ])
+  );
+
+  let resolveTransfer!: (value: {
+    status: "committed";
+    pageId: string;
+    didReachBreakpointLimit: boolean;
+  }) => void;
+  const transferPage = vi.fn(
+    () =>
+      new Promise<{
+        status: "committed";
+        pageId: string;
+        didReachBreakpointLimit: boolean;
+      }>((resolve) => {
+        resolveTransfer = resolve;
+      })
+  );
+
+  const pastePromise = handlePastePage(
+    JSON.stringify(clipboard),
+    ROOT_FOLDER_ID,
+    transferPage as unknown as typeof transferBuilderPage
+  );
+  await vi.waitFor(() => {
+    expect(transferPage).toHaveBeenCalledOnce();
+  });
+  expect(globalProgress.getSnapshot().activeCount).toBe(1);
+  expect(globalProgress.getSnapshot().value).toBeGreaterThan(0);
+
+  resolveTransfer({
+    status: "committed",
+    pageId: "pasted-page",
+    didReachBreakpointLimit: false,
+  });
+  await expect(pastePromise).resolves.toEqual(pasteHandled);
+  expect(globalProgress.getSnapshot()).toEqual({ value: 100, activeCount: 0 });
+
+  globalProgress.reset();
+  const failingTransferPage = vi.fn(async () => {
+    throw new Error("Transfer failed");
+  });
+  const failedPaste = await handlePastePage(
+    JSON.stringify(clipboard),
+    ROOT_FOLDER_ID,
+    failingTransferPage as unknown as typeof transferBuilderPage
+  );
+  expect(failedPaste).toMatchObject({ success: false });
+  expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
+});
+
+test("uses a single global progress owner during whole-page transfer", async () => {
+  const sourcePages = createDefaultPages({
+    homePageId: "source-home",
+    rootInstanceId: "source-body",
+  });
+  resetBuildStores();
+  $project.set({ id: "source" } as Project);
+  $pages.set(sourcePages);
+  $instances.set(
+    new Map([
+      [
+        "source-body",
+        {
+          id: "source-body",
+          type: "instance",
+          component: "Body",
+          children: [],
+        },
+      ],
+    ])
+  );
+  const sourceRequest: typeof fetch = async (url) => {
+    const path = new URL(String(url)).pathname;
+    if (path === "/rest/page-copy/grant") {
+      return Response.json({
+        grant: "grant-1",
+        buildId: "source-build",
+        version: 1,
+      });
+    }
+    if (path === "/rest/page-copy/content") {
+      return Response.json({
+        source: {
+          projectId: "source",
+          pageId: "source-home",
+          buildId: "source-build",
+          version: 1,
+        },
+        storageScope: "source-scope",
+        assets: [],
+        folders: [],
+      });
+    }
+    throw new Error(`Unexpected source request: ${path}`);
+  };
+  draftPersistence.reset("source");
+  const clipboard = JSON.parse(
+    (await copyPageData("source-home", sourceRequest)) ?? ""
+  );
+  clipboard["@webstudio/page/v0.1"].sourceOrigin = "https://source.example";
+  clipboard["@webstudio/page/v0.1"].sourceProjectId = "source";
+  clipboard["@webstudio/page/v0.1"].sourceGrant = "grant-1";
+  clipboard["@webstudio/page/v0.1"].sourceRevision = {
+    buildId: "source-build",
+    version: 1,
+  };
+
+  resetBuildStores();
+  $project.set({ id: "destination" } as Project);
+  $pages.set(
+    createDefaultPages({
+      homePageId: "destination-home",
+      rootInstanceId: "destination-body",
+    })
+  );
+  $instances.set(
+    new Map([
+      [
+        "destination-body",
+        {
+          id: "destination-body",
+          type: "instance",
+          component: "Body",
+          children: [],
+        },
+      ],
+    ])
+  );
+  draftPersistence.reset("destination");
+  const destinationRequest: typeof fetch = async (url) => {
+    const path = new URL(String(url)).pathname;
+    if (path === "/rest/page-copy/destination") {
+      return Response.json({
+        buildId: "destination-build",
+        version: 8,
+        contractVersion: "copy",
+        storageScope: "destination-scope",
+      });
+    }
+    if (path === "/rest/assets") {
+      return Response.json({ assets: [] });
+    }
+    if (path === "/rest/assets/folders") {
+      return Response.json({ folders: [] });
+    }
+    throw new Error(`Unexpected destination request: ${path}`);
+  };
+
+  let maxActiveCount = 0;
+  const seenValues: number[] = [];
+  const unsubscribeProgress = globalProgress.subscribe(() => {
+    const snapshot = globalProgress.getSnapshot();
+    maxActiveCount = Math.max(maxActiveCount, snapshot.activeCount);
+    seenValues.push(snapshot.value);
+  });
+  const unsubscribeSync = serverSyncStore.subscribe((id, changes) => {
+    if (changes.some(({ namespace }) => namespace === "pages")) {
+      reportTransactionCompletion(id, true);
+    }
+  });
+  try {
+    await expect(
+      handlePastePage(JSON.stringify(clipboard), ROOT_FOLDER_ID, (input) =>
+        transferBuilderPage({
+          ...input,
+          request: destinationRequest,
+          readSourceRequest: sourceRequest,
+        })
+      )
+    ).resolves.toEqual(pasteHandled);
+    expect(maxActiveCount).toBe(1);
+    expect(seenValues).toContain(25);
+    expect(seenValues).toContain(90);
+    expect(seenValues).toContain(100);
+    expect(globalProgress.getSnapshot().activeCount).toBe(0);
+  } finally {
+    unsubscribeProgress();
+    unsubscribeSync();
+    draftPersistence.reset();
+  }
+});
+
+test("does not report 100% progress when a partial upload completes before legacy page paste fails", async () => {
+  const docAsset: Asset = {
+    id: "source-doc",
+    projectId: "source-project",
+    name: "post.md",
+    type: "file",
+    format: "md",
+    size: 10,
+    createdAt: "2026-01-01",
+    meta: {},
+  };
+  const importedDocAsset: Asset = {
+    ...docAsset,
+    id: "imported-doc",
+    projectId: "target-project",
+  };
+  resetBuildStores();
+  $project.set({ id: "source-project" } as Project);
+  $pages.set(
+    createDefaultPages({
+      homePageId: "source-page",
+      rootInstanceId: "source-root",
+    })
+  );
+  $selectedPageId.set("source-page");
+  $assets.set(new Map([[docAsset.id, docAsset]]));
+  $instances.set(
+    new Map([
+      [
+        "source-root",
+        {
+          type: "instance",
+          id: "source-root",
+          component: "Body",
+          children: [],
+        } satisfies Instance,
+      ],
+    ])
+  );
+  $props.set(
+    new Map([
+      [
+        "doc-prop",
+        {
+          id: "doc-prop",
+          instanceId: "source-root",
+          name: "content",
+          type: "asset",
+          value: docAsset.id,
+        },
+      ],
+    ])
+  );
+  const clipboard = JSON.parse((await copyPageData("source-page")) ?? "");
+  clipboard["@webstudio/page/v0.1"].sourceOrigin = "https://source.example.com";
+  delete clipboard["@webstudio/page/v0.1"].sourceProjectId;
+  delete clipboard["@webstudio/page/v0.1"].sourceGrant;
+  delete clipboard["@webstudio/page/v0.1"].sourceGrantError;
+  delete clipboard["@webstudio/page/v0.1"].sourceRevision;
+
+  resetBuildStores();
+  $project.set({ id: "target-project" } as Project);
+  $pages.set(
+    createDefaultPages({
+      homePageId: "target-page",
+      rootInstanceId: "target-root",
+    })
+  );
+  $selectedPageId.set("target-page");
+  $instances.set(
+    new Map([
+      [
+        "target-root",
+        {
+          type: "instance",
+          id: "target-root",
+          component: "Body",
+          children: [],
+        } satisfies Instance,
+      ],
+    ])
+  );
+
+  // Child upload completes normally, then document rewriting fails because the
+  // remote document asset cannot be fetched in the test environment.
+  const importAssets = vi
+    .spyOn(builderApiTesting.api, "importAssets")
+    .mockImplementation(async (_projectId, inputs) => {
+      const childTask = globalProgress.start(10);
+      childTask.set(90);
+      childTask.complete();
+      return new Map(inputs.map(({ asset }) => [asset.id, importedDocAsset]));
+    });
+
+  const seenValues: number[] = [];
+  const unsubscribe = globalProgress.subscribe(() => {
+    seenValues.push(globalProgress.getSnapshot().value);
+  });
+
+  try {
+    const result = await handlePastePage(
+      JSON.stringify(clipboard),
+      ROOT_FOLDER_ID
+    );
+    expect(result).toEqual({
+      success: false,
+      error: "Could not update Asset references in the copied content files.",
+    });
+    expect(importAssets).toHaveBeenCalledOnce();
+    expect(seenValues).not.toContain(100);
+    expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("uses a single forward-moving global progress owner for legacy page paste", async () => {
+  const sourceAsset: Asset = {
+    id: "source-asset",
+    projectId: "source-project",
+    name: "hero.png",
+    type: "image",
+    format: "png",
+    size: 100,
+    createdAt: "2026-01-01",
+    meta: { width: 100, height: 100 },
+  };
+  const importedAsset: Asset = {
+    ...sourceAsset,
+    id: "imported-asset",
+    projectId: "target-project",
+  };
+  resetBuildStores();
+  $project.set({ id: "source-project" } as Project);
+  $pages.set(
+    createDefaultPages({
+      homePageId: "source-page",
+      rootInstanceId: "source-root",
+    })
+  );
+  $selectedPageId.set("source-page");
+  $assets.set(new Map([[sourceAsset.id, sourceAsset]]));
+  $instances.set(
+    new Map([
+      [
+        "source-root",
+        {
+          type: "instance",
+          id: "source-root",
+          component: "Body",
+          children: [],
+        } satisfies Instance,
+      ],
+    ])
+  );
+  const page = $pages.get()!.pages.get("source-page")!;
+  $pages.set({
+    ...$pages.get()!,
+    pages: new Map([
+      [
+        page.id,
+        {
+          ...page,
+          meta: {
+            ...page.meta,
+            socialImageAssetId: sourceAsset.id,
+          },
+        },
+      ],
+    ]),
+  });
+  const clipboard = JSON.parse((await copyPageData("source-page")) ?? "");
+  clipboard["@webstudio/page/v0.1"].sourceOrigin = "https://source.example.com";
+  delete clipboard["@webstudio/page/v0.1"].sourceProjectId;
+  delete clipboard["@webstudio/page/v0.1"].sourceGrant;
+  delete clipboard["@webstudio/page/v0.1"].sourceGrantError;
+  delete clipboard["@webstudio/page/v0.1"].sourceRevision;
+
+  resetBuildStores();
+  $project.set({ id: "target-project" } as Project);
+  $pages.set(
+    createDefaultPages({
+      homePageId: "target-page",
+      rootInstanceId: "target-root",
+    })
+  );
+  $selectedPageId.set("target-page");
+  $instances.set(
+    new Map([
+      [
+        "target-root",
+        {
+          type: "instance",
+          id: "target-root",
+          component: "Body",
+          children: [],
+        } satisfies Instance,
+      ],
+    ])
+  );
+
+  const importAssets = vi
+    .spyOn(builderApiTesting.api, "importAssets")
+    .mockImplementation(async (_projectId, inputs, dependencies) => {
+      dependencies?.onProgress?.(52.5);
+      return new Map(inputs.map(({ asset }) => [asset.id, importedAsset]));
+    });
+
+  let maxActiveCount = 0;
+  const seenValues: number[] = [];
+  const unsubscribe = globalProgress.subscribe(() => {
+    const snapshot = globalProgress.getSnapshot();
+    maxActiveCount = Math.max(maxActiveCount, snapshot.activeCount);
+    seenValues.push(snapshot.value);
+  });
+
+  try {
+    await expect(
+      handlePastePage(JSON.stringify(clipboard), ROOT_FOLDER_ID)
+    ).resolves.toEqual(pasteHandled);
+    expect(importAssets).toHaveBeenCalledWith(
+      "target-project",
+      expect.any(Array),
+      { onProgress: expect.any(Function) }
+    );
+    expect(maxActiveCount).toBe(1);
+    expect(seenValues).toEqual([10, 40, 70, 90, 100]);
+    expect(globalProgress.getSnapshot().activeCount).toBe(0);
+  } finally {
+    unsubscribe();
   }
 });

@@ -1,4 +1,5 @@
-import { beforeEach, describe, test, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, test, expect, vi } from "vitest";
+import { globalProgress } from "@webstudio-is/design-system";
 import { assetType, type Asset } from "@webstudio-is/sdk";
 import { createAssetFolderFixture } from "@webstudio-is/sdk/testing";
 import type { Project } from "@webstudio-is/project";
@@ -13,12 +14,14 @@ import { registerContainers, serverSyncStore } from "~/shared/sync/sync-stores";
 import { __testing__, importAssets } from "./upload-assets";
 
 const {
+  createSemaphore,
   createUploadTicket,
   deduplicateAssetName,
   getFilesData,
   getUniqueFilesData,
   safeSetAsset,
   submitAssetUpload,
+  uploadAssets,
 } = __testing__;
 const request = vi.fn<typeof fetch>();
 
@@ -26,6 +29,7 @@ registerContainers();
 
 describe("upload-assets", () => {
   beforeEach(() => {
+    globalProgress.reset();
     request.mockReset();
     $project.set(undefined);
     $assetFolders.set(new Map());
@@ -34,6 +38,10 @@ describe("upload-assets", () => {
     serverSyncStore.transactionManager.currentStack = [];
     serverSyncStore.transactionManager.undoneStack = [];
     serverSyncStore.popAll();
+  });
+
+  afterEach(() => {
+    globalProgress.reset();
   });
 
   test("commits a server-validated collection template repair", () => {
@@ -285,20 +293,994 @@ describe("upload-assets", () => {
       1,
       "font",
       [new URL("https://source.example.com/brand.woff2")],
-      { preserveFilename: true }
+      { preserveFilename: true, projectId: "target-project" }
     );
     expect(upload).toHaveBeenNthCalledWith(
       2,
       "video",
       [new URL("https://source.example.com/demo.mp4")],
-      { dimensions: { width: 1920, height: 1080 } }
+      { dimensions: { width: 1920, height: 1080 }, projectId: "target-project" }
     );
     expect(upload).toHaveBeenNthCalledWith(
       3,
       "file",
       [new URL("https://source.example.com/guide.pdf")],
-      {}
+      { projectId: "target-project" }
     );
+  });
+
+  test("batches same-type imports so server URL uploads can run concurrently", async () => {
+    $project.set({ id: "target-project" } as Project);
+    const sources: Asset[] = ["hero.png", "logo.png"].map((name, index) => ({
+      id: `source-${index}`,
+      projectId: "source-project",
+      name,
+      type: "image" as const,
+      format: "png",
+      size: 1,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: { width: 1, height: 1 },
+    }));
+    const targetAssets = new Map(
+      sources.map((asset) => [
+        `target-${asset.id}`,
+        { ...asset, id: `target-${asset.id}`, projectId: "target-project" },
+      ])
+    );
+    const upload = vi.fn(
+      async (_type, urls: URL[]) =>
+        new Map(
+          urls.map((url) => [
+            url,
+            `target-source-${url.pathname.endsWith("hero.png") ? 0 : 1}`,
+          ])
+        )
+    );
+    const waitForUpload = vi.fn(async (assetId: string) => {
+      const asset = targetAssets.get(assetId);
+      if (asset === undefined) {
+        throw new Error("Missing imported test asset");
+      }
+      return asset;
+    });
+
+    await expect(
+      importAssets(
+        "target-project",
+        sources.map((asset) => ({
+          asset,
+          url: `https://source.example.com/${asset.name}`,
+        })),
+        { upload, waitForUpload }
+      )
+    ).resolves.toEqual(
+      new Map(
+        sources.map((asset) => [
+          asset.id,
+          targetAssets.get(`target-${asset.id}`),
+        ])
+      )
+    );
+
+    expect(upload).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledWith(
+      "image",
+      [
+        new URL("https://source.example.com/hero.png"),
+        new URL("https://source.example.com/logo.png"),
+      ],
+      { preserveFilename: true, projectId: "target-project" }
+    );
+    expect(waitForUpload).toHaveBeenCalledTimes(2);
+  });
+
+  test("uploads server-fetched URLs with bounded concurrency", async () => {
+    $project.set({ id: "target-project" } as Project);
+    const assetIdsByUploadName = new Map<string, string>();
+    let activeUploads = 0;
+    let maximumConcurrentUploads = 0;
+    request.mockImplementation(async (requestInfo, init) => {
+      if (init?.body instanceof FormData) {
+        const filename = String(init.body.get("filename"));
+        const assetId = `asset-${filename}`;
+        const uploadName = `upload-${filename}`;
+        assetIdsByUploadName.set(uploadName, assetId);
+        return Response.json({
+          assetId,
+          name: uploadName,
+          deduplicated: false,
+        });
+      }
+
+      const uploadName = new URL(
+        String(requestInfo),
+        window.location.origin
+      ).pathname
+        .split("/")
+        .at(-1);
+      const assetId =
+        uploadName === undefined
+          ? undefined
+          : assetIdsByUploadName.get(uploadName);
+      if (assetId === undefined || uploadName === undefined) {
+        throw new Error(`Unexpected upload request: ${String(requestInfo)}`);
+      }
+      activeUploads += 1;
+      maximumConcurrentUploads = Math.max(
+        maximumConcurrentUploads,
+        activeUploads
+      );
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      activeUploads -= 1;
+      const filename = uploadName.replace("upload-", "");
+      const asset: Asset = {
+        id: assetId,
+        projectId: "target-project",
+        name: filename,
+        type: "image",
+        format: "png",
+        size: 1,
+        createdAt: "2026-01-01",
+        description: null,
+        meta: { width: 1, height: 1 },
+      };
+      return Response.json({ uploadedAssets: [asset], deduplicated: false });
+    });
+
+    const urls = Array.from(
+      { length: 7 },
+      (_, index) => new URL(`https://source.example.com/image-${index}.png`)
+    );
+    const imported = await uploadAssets(
+      "image",
+      urls,
+      { preserveFilename: true },
+      { request }
+    );
+
+    expect(imported.size).toBe(urls.length);
+    expect(maximumConcurrentUploads).toBe(4);
+  });
+
+  test("never exceeds bounded concurrency of 4 across queued waiters and overlapping callers", async () => {
+    const runWithSlot = createSemaphore(4);
+    let active = 0;
+    let maxActive = 0;
+    const releaseHolders: (() => void)[] = [];
+
+    const startTask = (hold: boolean) =>
+      runWithSlot(async () => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        if (hold) {
+          await new Promise<void>((resolve) => {
+            releaseHolders.push(resolve);
+          });
+        } else {
+          await Promise.resolve();
+        }
+        active -= 1;
+      });
+
+    const firstFour = [
+      startTask(true),
+      startTask(true),
+      startTask(true),
+      startTask(true),
+    ];
+    const fifthWaiter = startTask(false);
+
+    await vi.waitFor(() => {
+      expect(releaseHolders).toHaveLength(4);
+    });
+    expect(active).toBe(4);
+
+    // Release one holder and schedule a sixth caller right between release()
+    // waking the fifth waiter and the fifth waiter's microtask resuming.
+    releaseHolders.shift()!();
+    const sixthCaller = new Promise<void>((resolve, reject) => {
+      queueMicrotask(() => {
+        queueMicrotask(() => {
+          startTask(true).then(resolve, reject);
+        });
+      });
+    });
+
+    await vi.waitFor(() => {
+      expect(releaseHolders.length).toBeGreaterThanOrEqual(4);
+    });
+    for (const release of releaseHolders.splice(0)) {
+      release();
+    }
+    await Promise.all([...firstFour, fifthWaiter, sixthCaller]);
+    expect(maxActive).toBe(4);
+    expect(active).toBe(0);
+  });
+
+  test("aborts remaining import groups and does not upload to the new project after a project switch", async () => {
+    $project.set({ id: "target-project" } as Project);
+    const imageAsset: Asset = {
+      id: "source-image",
+      projectId: "source-project",
+      name: "hero.png",
+      type: "image",
+      format: "png",
+      size: 1,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: { width: 1, height: 1 },
+    };
+    const fontAsset: Asset = {
+      id: "source-font",
+      projectId: "source-project",
+      name: "brand.woff2",
+      type: "font",
+      format: "woff2",
+      size: 1,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: { family: "Brand", style: "normal", weight: 400 },
+    };
+
+    let resolveFirstGroup!: (value: Map<URL, string>) => void;
+    const upload = vi.fn(
+      (
+        _type: Parameters<typeof uploadAssets>[0],
+        urls: URL[],
+        options: Parameters<typeof uploadAssets>[2]
+      ) => {
+        if (upload.mock.calls.length === 1) {
+          expect(options?.projectId).toBe("target-project");
+          return new Promise<Map<URL, string>>((resolve) => {
+            resolveFirstGroup = resolve;
+          });
+        }
+        return Promise.resolve(
+          new Map(urls.map((url) => [url, "should-not-run"]))
+        );
+      }
+    );
+    const waitForUpload = vi.fn();
+
+    const pendingImport = importAssets(
+      "target-project",
+      [
+        { asset: imageAsset, url: "https://source.example.com/hero.png" },
+        { asset: fontAsset, url: "https://source.example.com/brand.woff2" },
+      ],
+      { upload, waitForUpload }
+    );
+
+    await vi.waitFor(() => {
+      expect(upload).toHaveBeenCalledOnce();
+    });
+
+    // Switch project while group one is still pending.
+    $project.set({ id: "other-project" } as Project);
+    resolveFirstGroup(
+      new Map([[new URL("https://source.example.com/hero.png"), "target-img"]])
+    );
+
+    await expect(pendingImport).rejects.toThrow(
+      "Project changed while importing assets"
+    );
+    expect(upload).toHaveBeenCalledOnce();
+    expect(waitForUpload).not.toHaveBeenCalled();
+    expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
+
+    // Also verify uploadAssets refuses to upload when captured projectId differs from $project.
+    const skipped = await uploadAssets(
+      "font",
+      [new URL("https://source.example.com/brand.woff2")],
+      { preserveFilename: true, projectId: "target-project" },
+      { request }
+    );
+    expect(skipped.size).toBe(0);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  test("keeps local File uploads serial across overlapping calls", async () => {
+    $project.set({ id: "target-project" } as Project);
+    const events: string[] = [];
+    let activeRequests = 0;
+    let maxConcurrentRequests = 0;
+    request.mockImplementation(async (requestInfo, init) => {
+      activeRequests += 1;
+      maxConcurrentRequests = Math.max(maxConcurrentRequests, activeRequests);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      try {
+        if (init?.body instanceof FormData) {
+          const filename = String(init.body.get("filename"));
+          events.push(`ticket:${filename}`);
+          return Response.json({
+            assetId: `asset-${filename}`,
+            name: `upload-${filename}`,
+            deduplicated: false,
+          });
+        }
+        const uploadName = new URL(
+          String(requestInfo),
+          window.location.origin
+        ).pathname
+          .split("/")
+          .at(-1)!;
+        const filename = uploadName.replace("upload-", "");
+        events.push(`upload:${filename}`);
+        return Response.json({
+          uploadedAssets: [
+            {
+              id: `asset-${filename}`,
+              projectId: "target-project",
+              name: filename,
+              type: "image",
+              format: "png",
+              size: 4,
+              createdAt: "2026-01-01",
+              description: null,
+              meta: { width: 1, height: 1 },
+            } satisfies Asset,
+          ],
+          deduplicated: false,
+        });
+      } finally {
+        activeRequests -= 1;
+      }
+    });
+
+    const firstFile = new File(["first"], "first.png", { type: "image/png" });
+    const secondFile = new File(["second"], "second.png", {
+      type: "image/png",
+    });
+
+    const [firstResult, secondResult] = await Promise.all([
+      uploadAssets("image", [firstFile], {}, { request }),
+      uploadAssets("image", [secondFile], {}, { request }),
+    ]);
+
+    expect(firstResult.get(firstFile)).toBe("asset-first.png");
+    expect(secondResult.get(secondFile)).toBe("asset-second.png");
+    expect(maxConcurrentRequests).toBe(1);
+    expect(events).toEqual([
+      "ticket:first.png",
+      "upload:first.png",
+      "ticket:second.png",
+      "upload:second.png",
+    ]);
+  });
+
+  test("deduplicates overlapping concurrent URL uploads and keeps filenames distinct when not preserved", async () => {
+    $project.set({ id: "target-project" } as Project);
+    const ticketFilenames: string[] = [];
+    let releaseTicket!: () => void;
+    const ticketGate = new Promise<void>((resolve) => {
+      releaseTicket = resolve;
+    });
+    const assetsByUploadName = new Map<string, Asset>();
+
+    request.mockImplementation(async (requestInfo, init) => {
+      if (init?.body instanceof FormData) {
+        const filename = String(init.body.get("filename"));
+        ticketFilenames.push(filename);
+        await ticketGate;
+        const assetId = `asset-${ticketFilenames.length}-${filename}`;
+        const uploadName = `upload-${ticketFilenames.length}-${filename}`;
+        assetsByUploadName.set(uploadName, {
+          id: assetId,
+          projectId: "target-project",
+          name: filename,
+          type: "image",
+          format: "png",
+          size: 1,
+          createdAt: "2026-01-01",
+          description: null,
+          meta: { width: 1, height: 1 },
+        });
+        return Response.json({
+          assetId,
+          name: uploadName,
+          deduplicated: false,
+        });
+      }
+      const uploadName = new URL(
+        String(requestInfo),
+        window.location.origin
+      ).pathname
+        .split("/")
+        .at(-1)!;
+      const asset = assetsByUploadName.get(uploadName);
+      if (asset === undefined) {
+        throw new Error(`Unexpected upload request: ${String(requestInfo)}`);
+      }
+      return Response.json({ uploadedAssets: [asset], deduplicated: false });
+    });
+
+    const sharedUrl = new URL("https://source.example.com/photo.png");
+    const otherSameNameUrl = new URL("https://other.example.com/photo.png");
+
+    const firstCall = uploadAssets("image", [sharedUrl], {}, { request });
+    const secondCall = uploadAssets(
+      "image",
+      [new URL(sharedUrl.href), otherSameNameUrl],
+      {},
+      { request }
+    );
+
+    await vi.waitFor(() => {
+      expect(ticketFilenames).toHaveLength(2);
+    });
+    expect(ticketFilenames).toEqual(["photo.png", "photo_1.png"]);
+    releaseTicket();
+
+    const [firstResult, secondResult] = await Promise.all([
+      firstCall,
+      secondCall,
+    ]);
+    expect(firstResult.get(sharedUrl)).toBe(
+      secondResult.get([...secondResult.keys()][0]!)
+    );
+    expect(secondResult.size).toBe(2);
+  });
+
+  test("deduplicates overlapping queued URL uploads without double uploading", async () => {
+    $project.set({ id: "target-project" } as Project);
+    const ticketFilenames: string[] = [];
+    const uploadedNames: string[] = [];
+    let releaseBlockedSlots!: () => void;
+    const blockedSlotsGate = new Promise<void>((resolve) => {
+      releaseBlockedSlots = resolve;
+    });
+    const assetsByUploadName = new Map<string, Asset>();
+
+    request.mockImplementation(async (requestInfo, init) => {
+      if (init?.body instanceof FormData) {
+        const filename = String(init.body.get("filename"));
+        ticketFilenames.push(filename);
+        if (filename !== "shared.png") {
+          await blockedSlotsGate;
+        }
+        const assetId = `asset-${filename}`;
+        const uploadName = `upload-${filename}`;
+        assetsByUploadName.set(uploadName, {
+          id: assetId,
+          projectId: "target-project",
+          name: filename,
+          type: "image",
+          format: "png",
+          size: 1,
+          createdAt: "2026-01-01",
+          description: null,
+          meta: { width: 1, height: 1 },
+        });
+        return Response.json({
+          assetId,
+          name: uploadName,
+          deduplicated: false,
+        });
+      }
+      const uploadName = new URL(
+        String(requestInfo),
+        window.location.origin
+      ).pathname
+        .split("/")
+        .at(-1)!;
+      uploadedNames.push(uploadName);
+      const asset = assetsByUploadName.get(uploadName);
+      if (asset === undefined) {
+        throw new Error(`Unexpected upload request: ${String(requestInfo)}`);
+      }
+      return Response.json({ uploadedAssets: [asset], deduplicated: false });
+    });
+
+    const sharedUrl = new URL("https://source.example.com/shared.png");
+    const overlappingSharedUrl = new URL(sharedUrl.href);
+    const firstBatch = uploadAssets(
+      "image",
+      [
+        new URL("https://source.example.com/1.png"),
+        new URL("https://source.example.com/2.png"),
+        new URL("https://source.example.com/3.png"),
+        new URL("https://source.example.com/4.png"),
+        sharedUrl,
+      ],
+      {},
+      { request }
+    );
+
+    // Wait until all 4 URL semaphore slots are occupied so sharedUrl is still queued.
+    await vi.waitFor(() => {
+      expect(ticketFilenames).toHaveLength(4);
+    });
+
+    const secondCall = uploadAssets(
+      "image",
+      [overlappingSharedUrl],
+      {},
+      { request }
+    );
+
+    releaseBlockedSlots();
+
+    const [firstResult, secondResult] = await Promise.all([
+      firstBatch,
+      secondCall,
+    ]);
+
+    expect(
+      ticketFilenames.filter((name) => name === "shared.png")
+    ).toHaveLength(1);
+    expect(
+      uploadedNames.filter((name) => name === "upload-shared.png")
+    ).toHaveLength(1);
+    expect(firstResult.get(sharedUrl)).toBe("asset-shared.png");
+    expect(secondResult.get(overlappingSharedUrl)).toBe("asset-shared.png");
+  });
+
+  test("deduplicates overlapping queued File uploads without double uploading", async () => {
+    $project.set({ id: "target-project" } as Project);
+    const ticketFilenames: string[] = [];
+    const uploadedNames: string[] = [];
+    let releaseFirstFile!: () => void;
+    const firstFileGate = new Promise<void>((resolve) => {
+      releaseFirstFile = resolve;
+    });
+    const assetsByUploadName = new Map<string, Asset>();
+
+    request.mockImplementation(async (requestInfo, init) => {
+      if (init?.body instanceof FormData) {
+        const filename = String(init.body.get("filename"));
+        ticketFilenames.push(filename);
+        const assetId = `asset-${filename}`;
+        const uploadName = `upload-${filename}`;
+        assetsByUploadName.set(uploadName, {
+          id: assetId,
+          projectId: "target-project",
+          name: filename,
+          type: "image",
+          format: "png",
+          size: 4,
+          createdAt: "2026-01-01",
+          description: null,
+          meta: { width: 1, height: 1 },
+        });
+        return Response.json({
+          assetId,
+          name: uploadName,
+          deduplicated: false,
+        });
+      }
+      const uploadName = new URL(
+        String(requestInfo),
+        window.location.origin
+      ).pathname
+        .split("/")
+        .at(-1)!;
+      uploadedNames.push(uploadName);
+      if (uploadName === "upload-first.png") {
+        await firstFileGate;
+      }
+      const asset = assetsByUploadName.get(uploadName);
+      if (asset === undefined) {
+        throw new Error(`Unexpected upload request: ${String(requestInfo)}`);
+      }
+      return Response.json({ uploadedAssets: [asset], deduplicated: false });
+    });
+
+    const firstFile = new File(["one"], "first.png", { type: "image/png" });
+    const sharedFile = new File(["shared"], "shared.png", {
+      type: "image/png",
+    });
+    const overlappingSharedFile = new File(["shared"], "shared.png", {
+      type: "image/png",
+    });
+
+    const firstCall = uploadAssets(
+      "image",
+      [firstFile, sharedFile],
+      {},
+      { request }
+    );
+
+    await vi.waitFor(() => {
+      expect(uploadedNames).toContain("upload-first.png");
+    });
+
+    const secondCall = uploadAssets(
+      "image",
+      [overlappingSharedFile],
+      {},
+      { request }
+    );
+
+    // Let secondCall finish hashing overlappingSharedFile while first.png still holds the serial queue.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(ticketFilenames).toEqual(["first.png"]);
+
+    releaseFirstFile();
+
+    const [firstResult, secondResult] = await Promise.all([
+      firstCall,
+      secondCall,
+    ]);
+
+    expect(
+      ticketFilenames.filter((name) => name === "shared.png")
+    ).toHaveLength(1);
+    expect(
+      uploadedNames.filter((name) => name === "upload-shared.png")
+    ).toHaveLength(1);
+    expect(firstResult.get(sharedFile)).toBe("asset-shared.png");
+    expect(secondResult.get(overlappingSharedFile)).toBe("asset-shared.png");
+  });
+
+  test("does not return deleted asset IDs from failed uploads to caller or overlapping waiters", async () => {
+    $project.set({ id: "target-project" } as Project);
+    let releaseSubmitUpload!: () => void;
+    const submitUploadGate = new Promise<void>((resolve) => {
+      releaseSubmitUpload = resolve;
+    });
+    let submitCalls = 0;
+
+    request.mockImplementation(async (_requestInfo, init) => {
+      if (init?.body instanceof FormData) {
+        return Response.json({
+          assetId: "deleted-asset-id",
+          name: "upload-fail.png",
+          deduplicated: false,
+        });
+      }
+      submitCalls += 1;
+      await submitUploadGate;
+      return Response.json({ errors: "Storage failed" });
+    });
+
+    const firstUrl = new URL("https://source.example.com/fail.png");
+    const secondUrl = new URL(firstUrl.href);
+
+    const firstCall = uploadAssets("image", [firstUrl], {}, { request });
+    await vi.waitFor(() => {
+      expect(submitCalls).toBe(1);
+    });
+
+    // Overlapping caller arrives while first upload is in $uploadingFilesDataStore and inFlightUploadsByKey.
+    const secondCall = uploadAssets("image", [secondUrl], {}, { request });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    releaseSubmitUpload();
+
+    const [firstResult, secondResult] = await Promise.all([
+      firstCall,
+      secondCall,
+    ]);
+
+    expect(firstResult.size).toBe(0);
+    expect(secondResult.size).toBe(0);
+    expect($assets.get().has("deleted-asset-id")).toBe(false);
+  });
+
+  test("returns an empty map and fails progress when uploadedAssets response is empty", async () => {
+    $project.set({ id: "target-project" } as Project);
+    const seenValues: number[] = [];
+    const unsubscribe = globalProgress.subscribe(() => {
+      seenValues.push(globalProgress.getSnapshot().value);
+    });
+    request.mockImplementation(async (_requestInfo, init) => {
+      if (init?.body instanceof FormData) {
+        return Response.json({
+          assetId: "empty-result-id",
+          name: "upload-empty.png",
+          deduplicated: false,
+        });
+      }
+      return Response.json({ uploadedAssets: [], deduplicated: false });
+    });
+
+    try {
+      const result = await uploadAssets(
+        "image",
+        [new URL("https://source.example.com/empty.png")],
+        {},
+        { request }
+      );
+      expect(result.size).toBe(0);
+      expect(seenValues).not.toContain(100);
+      expect(globalProgress.getSnapshot()).toEqual({
+        value: 0,
+        activeCount: 0,
+      });
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  test("returns an empty map and fails progress when project switches mid-upload before completion", async () => {
+    $project.set({ id: "target-project" } as Project);
+    const seenValues: number[] = [];
+    const unsubscribe = globalProgress.subscribe(() => {
+      seenValues.push(globalProgress.getSnapshot().value);
+    });
+    let releaseSubmitUpload!: () => void;
+    const submitUploadGate = new Promise<void>((resolve) => {
+      releaseSubmitUpload = resolve;
+    });
+    let submitStarted = false;
+
+    request.mockImplementation(async (_requestInfo, init) => {
+      if (init?.body instanceof FormData) {
+        return Response.json({
+          assetId: "switched-project-asset",
+          name: "upload-switched.png",
+          deduplicated: false,
+        });
+      }
+      submitStarted = true;
+      await submitUploadGate;
+      return Response.json({
+        uploadedAssets: [
+          {
+            id: "switched-project-asset",
+            projectId: "target-project",
+            name: "switched.png",
+            type: "image",
+            format: "png",
+            size: 1,
+            createdAt: "2026-01-01",
+            description: null,
+            meta: { width: 1, height: 1 },
+          } satisfies Asset,
+        ],
+        deduplicated: false,
+      });
+    });
+
+    try {
+      const pending = uploadAssets(
+        "image",
+        [new URL("https://source.example.com/switched.png")],
+        {},
+        { request }
+      );
+      await vi.waitFor(() => {
+        expect(submitStarted).toBe(true);
+      });
+
+      $project.set({ id: "other-project" } as Project);
+      releaseSubmitUpload();
+
+      const result = await pending;
+      expect(result.size).toBe(0);
+      expect($assets.get().has("switched-project-asset")).toBe(false);
+      expect(seenValues).not.toContain(100);
+      expect(globalProgress.getSnapshot()).toEqual({
+        value: 0,
+        activeCount: 0,
+      });
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  test("scopes in-flight deduplication and filename reservations by destination project", async () => {
+    const ticketRequests: { projectId: string; filename: string }[] = [];
+    let releaseProjectATicket!: () => void;
+    const projectATicketGate = new Promise<void>((resolve) => {
+      releaseProjectATicket = resolve;
+    });
+    let releaseProjectAUpload!: () => void;
+    const projectAUploadGate = new Promise<void>((resolve) => {
+      releaseProjectAUpload = resolve;
+    });
+    let holdProjectATicket = true;
+
+    request.mockImplementation(async (requestInfo, init) => {
+      if (init?.body instanceof FormData) {
+        const projectId = String(init.body.get("projectId"));
+        const filename = String(init.body.get("filename"));
+        ticketRequests.push({ projectId, filename });
+        if (projectId === "project-a" && holdProjectATicket) {
+          await projectATicketGate;
+        }
+        return Response.json({
+          assetId: `asset-${projectId}`,
+          name: `upload-${projectId}`,
+          deduplicated: false,
+        });
+      }
+      const uploadName = new URL(
+        String(requestInfo),
+        window.location.origin
+      ).pathname
+        .split("/")
+        .at(-1)!;
+      const projectId = uploadName.replace("upload-", "");
+      if (projectId === "project-a") {
+        await projectAUploadGate;
+      }
+      return Response.json({
+        uploadedAssets: [
+          {
+            id: `asset-${projectId}`,
+            projectId,
+            name: "photo.png",
+            type: "image",
+            format: "png",
+            size: 1,
+            createdAt: "2026-01-01",
+            description: null,
+            meta: { width: 1, height: 1 },
+          } satisfies Asset,
+        ],
+        deduplicated: false,
+      });
+    });
+
+    const sharedUrl = new URL("https://source.example.com/photo.png");
+
+    // 1) Project A is awaiting createUploadTicket; switch to B and upload same URL to root.
+    $project.set({ id: "project-a" } as Project);
+    const projectATicketCall = uploadAssets(
+      "image",
+      [sharedUrl],
+      {},
+      { request }
+    );
+    await vi.waitFor(() => {
+      expect(ticketRequests).toHaveLength(1);
+    });
+
+    $project.set({ id: "project-b" } as Project);
+    const projectBCall = uploadAssets(
+      "image",
+      [new URL(sharedUrl.href)],
+      {},
+      { request }
+    );
+    const projectBResult = await projectBCall;
+    expect([...projectBResult.values()]).toEqual(["asset-project-b"]);
+    expect(ticketRequests).toEqual([
+      { projectId: "project-a", filename: "photo.png" },
+      { projectId: "project-b", filename: "photo.png" },
+    ]);
+
+    releaseProjectATicket();
+    await projectATicketCall;
+
+    // 2) Project A enters $uploadingFilesDataStore (awaiting submitAssetUpload), then switch to B.
+    holdProjectATicket = false;
+    const secondUrl = new URL("https://source.example.com/second.png");
+    $project.set({ id: "project-a" } as Project);
+    const projectAUploadCall = uploadAssets(
+      "image",
+      [secondUrl],
+      {},
+      { request }
+    );
+    await vi.waitFor(() => {
+      expect(
+        request.mock.calls.some(([info]) =>
+          String(info).includes("upload-project-a")
+        )
+      ).toBe(true);
+    });
+
+    $project.set({ id: "project-b" } as Project);
+    const projectBSecondUrl = new URL(secondUrl.href);
+    const projectBSecondResult = await uploadAssets(
+      "image",
+      [projectBSecondUrl],
+      {},
+      { request }
+    );
+    expect(projectBSecondResult.get(projectBSecondUrl)).toBe("asset-project-b");
+    expect(ticketRequests[3]).toEqual({
+      projectId: "project-b",
+      filename: "second.png",
+    });
+
+    releaseProjectAUpload();
+    await projectAUploadCall;
+  });
+
+  test("reports global progress for uploads and cleans up on error or overlapping completion", async () => {
+    $project.set({ id: "target-project" } as Project);
+    let rejectFirstUpload!: (reason: unknown) => void;
+    request.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectFirstUpload = reject;
+        })
+    );
+
+    const failedUpload = uploadAssets(
+      "image",
+      [new URL("https://source.example.com/fail.png")],
+      {},
+      { request }
+    );
+    await vi.waitFor(() => {
+      expect(globalProgress.getSnapshot().activeCount).toBe(1);
+    });
+    expect(globalProgress.getSnapshot().value).toBeGreaterThan(0);
+
+    rejectFirstUpload(new Error("Network error"));
+    await failedUpload;
+    expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
+
+    let releaseA!: () => void;
+    let releaseB!: () => void;
+    request.mockImplementation(async (requestInfo, init) => {
+      if (init?.body instanceof FormData) {
+        const filename = String(init.body.get("filename"));
+        return Response.json({
+          assetId: `asset-${filename}`,
+          name: `upload-${filename}`,
+          deduplicated: false,
+        });
+      }
+      const uploadName = new URL(
+        String(requestInfo),
+        window.location.origin
+      ).pathname
+        .split("/")
+        .at(-1)!;
+      if (uploadName === "upload-a.png") {
+        await new Promise<void>((resolve) => {
+          releaseA = resolve;
+        });
+      } else {
+        await new Promise<void>((resolve) => {
+          releaseB = resolve;
+        });
+      }
+      const filename = uploadName.replace("upload-", "");
+      return Response.json({
+        uploadedAssets: [
+          {
+            id: `asset-${filename}`,
+            projectId: "target-project",
+            name: filename,
+            type: "image",
+            format: "png",
+            size: 1,
+            createdAt: "2026-01-01",
+            description: null,
+            meta: { width: 1, height: 1 },
+          } satisfies Asset,
+        ],
+        deduplicated: false,
+      });
+    });
+
+    const uploadA = uploadAssets(
+      "image",
+      [new URL("https://source.example.com/a.png")],
+      { preserveFilename: true },
+      { request }
+    );
+    const uploadB = uploadAssets(
+      "image",
+      [new URL("https://source.example.com/b.png")],
+      { preserveFilename: true },
+      { request }
+    );
+
+    await vi.waitFor(() => {
+      expect(releaseA).toBeTypeOf("function");
+      expect(releaseB).toBeTypeOf("function");
+    });
+    expect(globalProgress.getSnapshot().activeCount).toBe(2);
+
+    releaseA();
+    await uploadA;
+    expect(globalProgress.getSnapshot().activeCount).toBe(1);
+    expect(globalProgress.getSnapshot().value).toBeGreaterThan(0);
+
+    releaseB();
+    await uploadB;
+    expect(globalProgress.getSnapshot()).toEqual({
+      value: 100,
+      activeCount: 0,
+    });
   });
 
   test("uploads cross-deployment assets when destination metadata matches", async () => {
@@ -380,9 +1362,83 @@ describe("upload-assets", () => {
 
       expect(upload).toHaveBeenCalledWith("file", [url], {
         deduplicate: false,
+        projectId: "target-project",
       });
     }
   );
+
+  test("uploads mutable sources sharing a URL as distinct destination assets when deduplicate is false", async () => {
+    $project.set({ id: "target-project" } as Project);
+    const sharedUrl = "https://source.example.com/post.md";
+    const sources: Asset[] = ["source-1", "source-2"].map((id) => ({
+      id,
+      projectId: "source-project",
+      name: "post.md",
+      type: "file",
+      format: "md",
+      size: 1,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: {},
+    }));
+    let nextAssetIndex = 0;
+    const assetsByUploadName = new Map<string, Asset>();
+    request.mockImplementation(async (requestInfo, init) => {
+      if (init?.body instanceof FormData) {
+        expect(init.body.has("sourceUrl")).toBe(false);
+        expect(init.body.has("contentHash")).toBe(false);
+        nextAssetIndex += 1;
+        const assetId = `target-asset-${nextAssetIndex}`;
+        const uploadName = `upload-${nextAssetIndex}-${String(init.body.get("filename"))}`;
+        assetsByUploadName.set(uploadName, {
+          id: assetId,
+          projectId: "target-project",
+          name: String(init.body.get("filename")),
+          type: "file",
+          format: "md",
+          size: 1,
+          createdAt: "2026-01-01",
+          description: null,
+          meta: {},
+        });
+        return Response.json({
+          assetId,
+          name: uploadName,
+          deduplicated: false,
+        });
+      }
+      const uploadName = new URL(
+        String(requestInfo),
+        window.location.origin
+      ).pathname
+        .split("/")
+        .at(-1)!;
+      const asset = assetsByUploadName.get(uploadName);
+      if (asset === undefined) {
+        throw new Error(`Unexpected upload request: ${String(requestInfo)}`);
+      }
+      return Response.json({ uploadedAssets: [asset], deduplicated: false });
+    });
+
+    const imported = await importAssets(
+      "target-project",
+      sources.map((asset) => ({ asset, url: sharedUrl })),
+      {
+        upload: (type, urls, options) =>
+          uploadAssets(type, urls, options, { request }),
+      }
+    );
+
+    expect(nextAssetIndex).toBe(2);
+    const firstImported = imported.get("source-1");
+    const secondImported = imported.get("source-2");
+    expect(firstImported?.id).toBeDefined();
+    expect(secondImported?.id).toBeDefined();
+    expect(firstImported?.id).not.toBe(secondImported?.id);
+    expect(new Set([firstImported?.id, secondImported?.id])).toEqual(
+      new Set(["target-asset-1", "target-asset-2"])
+    );
+  });
 
   test("reuses matching assets from the current deployment", async () => {
     $project.set({ id: "target-project" } as Project);
@@ -459,7 +1515,10 @@ describe("upload-assets", () => {
     const [type, [sourceUrl], options] = upload.mock.calls[0];
     expect(type).toBe("image");
     expect(sourceUrl.href).toBe(url);
-    expect(options).toEqual({ preserveFilename: true });
+    expect(options).toEqual({
+      preserveFilename: true,
+      projectId: "target-project",
+    });
   });
 
   test("passes the existing browser content hash to the shared upload ticket", async () => {

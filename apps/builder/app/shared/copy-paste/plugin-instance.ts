@@ -28,6 +28,7 @@ import {
 import { type Insertable } from "../instance-utils/insert";
 import { shallowEqual } from "shallow-equal";
 import { toast } from "@webstudio-is/design-system";
+import { startGlobalProgress } from "../global-progress";
 import {
   blockComponent,
   contentBlockSourceProp,
@@ -57,7 +58,10 @@ import { builderApi } from "../builder-api";
 import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
 import { resolveFragmentTokenConflicts } from "../resolve-token-conflicts";
 import { reportFragmentContentModelWarnings } from "./fragment-utils";
-import { transferFragmentAssets } from "./asset-transfer-utils";
+import {
+  mapImportProgress,
+  transferFragmentAssets,
+} from "./asset-transfer-utils";
 import {
   isRepeatedContentBlockOccurrence,
   parseContentBlockRenderScope,
@@ -364,77 +368,96 @@ const insertPastedFragment = async ({
     if (conflictResolution === "cancel") {
       return pasteHandled;
     }
-    const transferred = await transferFragmentAssets({
-      sourceOrigin,
-      projectId,
-      fragments: [fragment],
-      importAssets: builderApi.importAssets,
-    });
-    if (transferred.success === false) {
-      return transferred;
-    }
-    if ($project.get()?.id !== projectId) {
-      return {
-        success: false,
-        error: "Project changed while pasting.",
-      } as const;
-    }
-    if (sourceOrigin !== undefined) {
-      try {
-        const { skippedInvalidAssetIds } =
-          await rewriteTransferredDocumentAssetReferences({
-            sourceOrigin,
-            projectId,
-            sourceAssets: fragment.assets,
-            sourceAssetPaths: assetPaths,
-            importedAssets: transferred.assets,
-          });
-        if (skippedInvalidAssetIds.length > 0) {
-          toast.warn(
-            "Some invalid content files were copied unchanged. Open them to review their diagnostics."
-          );
-        }
-      } catch {
+    const progress =
+      fragment.assets.length > 0 ? startGlobalProgress(10) : undefined;
+    let completed = false;
+    try {
+      const transferred = await transferFragmentAssets({
+        sourceOrigin,
+        projectId,
+        fragments: [fragment],
+        importAssets: builderApi.importAssets,
+        onProgress:
+          progress === undefined
+            ? undefined
+            : (value) => progress.set(mapImportProgress(value, 10, 70)),
+      });
+      if (transferred.success === false) {
+        return transferred;
+      }
+      if ($project.get()?.id !== projectId) {
         return {
           success: false,
-          error:
-            "Could not update Asset references in the copied content files.",
+          error: "Project changed while pasting.",
         } as const;
       }
-    }
-    if ($project.get()?.id !== projectId) {
-      return {
-        success: false,
-        error: "Project changed while pasting.",
-      } as const;
-    }
-    const transferredFragment = transferred.fragments.get(fragment);
-    if (transferredFragment === undefined) {
+      progress?.set(70);
+      if (sourceOrigin !== undefined) {
+        try {
+          const { skippedInvalidAssetIds } =
+            await rewriteTransferredDocumentAssetReferences({
+              sourceOrigin,
+              projectId,
+              sourceAssets: fragment.assets,
+              sourceAssetPaths: assetPaths,
+              importedAssets: transferred.assets,
+            });
+          if (skippedInvalidAssetIds.length > 0) {
+            toast.warn(
+              "Some invalid content files were copied unchanged. Open them to review their diagnostics."
+            );
+          }
+        } catch {
+          return {
+            success: false,
+            error:
+              "Could not update Asset references in the copied content files.",
+          } as const;
+        }
+      }
+      if ($project.get()?.id !== projectId) {
+        return {
+          success: false,
+          error: "Project changed while pasting.",
+        } as const;
+      }
+      progress?.set(90);
+      const transferredFragment = transferred.fragments.get(fragment);
+      if (transferredFragment === undefined) {
+        return pasteHandled;
+      }
+      const result = await executeRuntimeMutationAsync({
+        id: "instances.insertFragment",
+        input: {
+          parentInstanceId: pasteTarget.parentSelector[0],
+          fragment: transferredFragment,
+          conflictResolution,
+          insertIndex:
+            typeof pasteTarget.position === "number"
+              ? pasteTarget.position
+              : undefined,
+        },
+        context: { allowLegacyContentModelWarnings: true },
+      });
+      const rootInstanceIds = result?.result.rootInstanceIds;
+      if (rootInstanceIds === undefined || rootInstanceIds.length === 0) {
+        progress?.complete();
+        completed = true;
+        return pasteHandled;
+      }
+      if (result?.result.didMergeBreakpointsDueToLimit === true) {
+        toast.warn(breakpointPasteLimitWarning);
+      }
+      reportFragmentContentModelWarnings(contentModelWarnings);
+      selectRootInstances(rootInstanceIds);
+      progress?.complete();
+      completed = true;
       return pasteHandled;
+    } finally {
+      if (completed === false) {
+        progress?.fail();
+      }
     }
-    const result = await executeRuntimeMutationAsync({
-      id: "instances.insertFragment",
-      input: {
-        parentInstanceId: pasteTarget.parentSelector[0],
-        fragment: transferredFragment,
-        conflictResolution,
-        insertIndex:
-          typeof pasteTarget.position === "number"
-            ? pasteTarget.position
-            : undefined,
-      },
-      context: { allowLegacyContentModelWarnings: true },
-    });
-    const rootInstanceIds = result?.result.rootInstanceIds;
-    if (rootInstanceIds === undefined || rootInstanceIds.length === 0) {
-      return pasteHandled;
-    }
-    if (result?.result.didMergeBreakpointsDueToLimit === true) {
-      toast.warn(breakpointPasteLimitWarning);
-    }
-    reportFragmentContentModelWarnings(contentModelWarnings);
-    selectRootInstances(rootInstanceIds);
-    return pasteHandled;
   } catch {
     return pasteHandled;
   }
