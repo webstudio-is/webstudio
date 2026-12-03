@@ -2456,11 +2456,11 @@ test("supports tree row shortcuts, JSON preview, and the expression editor docs 
       const editor = getExpressionEditor(dialog);
       const view = EditorView.findFromDOM(editor)!;
 
-      // 1. Explorer has no action row and displays the "Selected variable value" title with spacing matching "Expression result".
+      // 1. Explorer has no action row and displays the "Selected value" title with spacing matching "Expression result".
       expect(explorerPane.querySelector("[data-explorer-actions]")).toBeNull();
       const resultPane = getResultPane(dialog);
       const explorerHeading = explorerPane.firstElementChild as HTMLElement;
-      expect(explorerHeading?.textContent).toBe("Selected variable value");
+      expect(explorerHeading?.textContent).toBe("Selected value");
       const explorerStyle = getComputedStyle(explorerPane);
       const resultStyle = getComputedStyle(resultPane);
       expect(explorerStyle.paddingTop).toBe(resultStyle.paddingTop);
@@ -3070,7 +3070,7 @@ test("handles clipboard write rejection and unavailable clipboard in row copy ac
   );
 });
 
-test("uses a 50% horizontal split with 70/30 vertical proportions and Selected variable value and Expression result headings above read-only editors", async () => {
+test("uses a 50% horizontal split with 70/30 vertical proportions and Selected value and Expression result headings above read-only editors", async () => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -3130,16 +3130,14 @@ test("uses a 50% horizontal split with 70/30 vertical proportions and Selected v
       2
     );
 
-    // Exact "Selected variable value" heading above a read-only code editor in the top-right pane,
+    // Exact "Selected value" heading above a read-only code editor in the top-right pane,
     // with vertical and horizontal spacing matching the "Expression result" section.
     const explorerHeading = explorerPane.querySelector("span, p, div");
-    expect(explorerHeading?.textContent).toBe("Selected variable value");
+    expect(explorerHeading?.textContent).toBe("Selected value");
     const explorerEditor =
       explorerPane.querySelector<HTMLElement>('[role="textbox"]')!;
     expect(explorerEditor).not.toBeNull();
-    expect(explorerEditor.getAttribute("aria-label")).toBe(
-      "Selected variable value"
-    );
+    expect(explorerEditor.getAttribute("aria-label")).toBe("Selected value");
     expect(explorerEditor.getAttribute("contenteditable")).toBe("false");
 
     const explorerStyle = getComputedStyle(explorerPane);

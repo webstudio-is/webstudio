@@ -531,7 +531,7 @@ const BindingPanel = ({
             }}
           >
             <Flex align="center" gap="1">
-              <Text variant="labels">Selected variable value</Text>
+              <Text variant="labels">Selected value</Text>
             </Flex>
             {scopeEntries.length === 0 || activeVariableName === undefined ? (
               <EmptyPanelState>No variables available</EmptyPanelState>
@@ -541,7 +541,7 @@ const BindingPanel = ({
               </EmptyPanelState>
             ) : (
               <ValuePreviewFrame
-                ariaLabel="Selected variable value"
+                ariaLabel="Selected value"
                 chromeless={false}
                 value={activeVariableValue}
               />
