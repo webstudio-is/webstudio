@@ -66,6 +66,8 @@ const ITEM_PADDING_RIGHT = 10;
 const BARS_GAP = 16;
 const EXPAND_WIDTH = 24;
 
+const moveRestoreButtonByEvent = new WeakMap<Event, HTMLButtonElement>();
+
 const TreeContainer = ({ children }: { children: ReactNode }) => {
   const focusManager = useFocusManager();
   const restoreFocusRef = useRef<{
@@ -110,20 +112,25 @@ const TreeContainer = ({ children }: { children: ReactNode }) => {
         }
       }}
       onKeyDown={(event) => {
-        cancelFocusRestore();
-        if (event.defaultPrevented) {
+        if (
+          event.target instanceof Node === false ||
+          event.currentTarget.contains(event.target) === false
+        ) {
           return;
         }
+        cancelFocusRestore();
         if (event.metaKey || event.ctrlKey) {
-          if (event.key.startsWith("Arrow")) {
+          const restoreButton = moveRestoreButtonByEvent.get(event.nativeEvent);
+          if (restoreButton !== undefined) {
+            moveRestoreButtonByEvent.delete(event.nativeEvent);
             restoreFocusRef.current = {
-              button:
-                event.target instanceof HTMLElement
-                  ? event.target.closest<HTMLElement>("[data-tree-button]")
-                  : null,
+              button: restoreButton,
               timeout: window.setTimeout(cancelFocusRestore, 1000),
             };
           }
+          return;
+        }
+        if (event.defaultPrevented) {
           return;
         }
         if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
@@ -472,6 +479,25 @@ export const TreeSortableItem = <Data,>({
   );
 };
 
+export type TreeMoveDirection = "up" | "down" | "out" | "in";
+
+export type TreeMoveShortcut = {
+  direction: TreeMoveDirection;
+  key: "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
+};
+
+export const treeMoveShortcuts = [
+  { direction: "up", key: "ArrowUp" },
+  { direction: "down", key: "ArrowDown" },
+  { direction: "out", key: "ArrowLeft" },
+  { direction: "in", key: "ArrowRight" },
+] as const satisfies readonly TreeMoveShortcut[];
+
+const moveDirectionByKey: Record<string, TreeMoveDirection | undefined> =
+  Object.fromEntries(
+    treeMoveShortcuts.map(({ key, direction }) => [key, direction])
+  );
+
 export const TreeNode = ({
   level,
   tabbable,
@@ -481,6 +507,7 @@ export const TreeNode = ({
   isExpanded,
   isActionVisible,
   onExpand,
+  onMove,
   nodeProps,
   buttonProps,
   action,
@@ -495,6 +522,7 @@ export const TreeNode = ({
   isExpanded?: undefined | boolean;
   isActionVisible?: boolean;
   onExpand?: (expanded: boolean, all: boolean) => void;
+  onMove?: (direction: TreeMoveDirection) => void;
   nodeProps?: ComponentPropsWithoutRef<"div">;
   buttonProps: ComponentPropsWithoutRef<"button"> &
     Record<`data-${string}`, string | number | undefined>;
@@ -518,12 +546,32 @@ export const TreeNode = ({
     }
   }, [isSelected]);
   const handleKeydown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.target instanceof Node === false ||
+      event.currentTarget.contains(event.target) === false
+    ) {
+      return;
+    }
     nodeProps?.onKeyDown?.(event);
 
     if (event.defaultPrevented) {
       return;
     }
     if (event.metaKey || event.ctrlKey) {
+      if (
+        onMove !== undefined &&
+        event.target === buttonRef.current &&
+        buttonRef.current !== null &&
+        event.shiftKey === false &&
+        event.altKey === false
+      ) {
+        const direction = moveDirectionByKey[event.key];
+        if (direction !== undefined) {
+          event.preventDefault();
+          moveRestoreButtonByEvent.set(event.nativeEvent, buttonRef.current);
+          onMove(direction);
+        }
+      }
       return;
     }
     if (event.key === "ArrowLeft" && isExpanded === true) {
@@ -536,7 +584,11 @@ export const TreeNode = ({
       // allow to expand and then navigate to next node
       event.preventDefault();
     }
-    if (event.key === " ") {
+    if (
+      event.key === " " &&
+      (event.target instanceof Element === false ||
+        event.target.closest("[data-tree-action]") === null)
+    ) {
       onExpand?.(isExpanded === false, event.altKey);
       // prevent scrolling
       event.preventDefault();
@@ -571,6 +623,8 @@ export const TreeNode = ({
       </NodeButton>
       {isExpanded !== undefined && (
         <ExpandButton
+          type="button"
+          aria-label={isExpanded ? "Collapse" : "Expand"}
           tabIndex={-1}
           onClick={(event) => onExpand?.(isExpanded === false, event.altKey)}
         >

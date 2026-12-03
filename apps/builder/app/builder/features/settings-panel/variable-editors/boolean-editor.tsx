@@ -2,7 +2,7 @@ import { VariableEditorLayout } from "./dialog/layout";
 import type { VariableEditorProps } from "./shared/editor-types";
 
 import { Row } from "../shared";
-import { ValuePreviewFrame } from "./shared/variable-value-preview";
+import { ValuePreviewFrame } from "~/builder/shared/variable-value-preview";
 import { forwardRef, useId } from "react";
 import { Flex, Label, Switch, theme } from "@webstudio-is/design-system";
 import type { DataSource } from "@webstudio-is/sdk";

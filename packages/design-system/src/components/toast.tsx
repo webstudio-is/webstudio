@@ -16,6 +16,7 @@ import { Tooltip } from "./tooltip";
 import { Button } from "./button";
 import { CopyIcon, LargeXIcon } from "@webstudio-is/icons";
 import { cssVar, declareCssVar } from "../css-var";
+import { copyTextToClipboard } from "../utilities";
 
 const ANIMATION_SLIDE_LENGTH = 30;
 const toastSwipeEndX = declareCssVar("--radix-toast-swipe-end-x");
@@ -362,7 +363,7 @@ export const Toaster = () => {
                 hotToast.remove(toastData.id);
               }}
               onCopy={() => {
-                navigator.clipboard.writeText(copyText);
+                void copyTextToClipboard(copyText).catch(() => {});
               }}
               icon={toastData.icon}
             >

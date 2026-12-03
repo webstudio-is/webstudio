@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import {
   clampEditorSelection,
   getTemplateInsertion,
+  matchCodeEditorLanguage,
   normalizeEditorValue,
 } from "./code-editor-base";
 
@@ -73,4 +74,14 @@ test("getTemplateInsertion inserts and selects a placeholder", () => {
   expect([insertion.selection.anchor, insertion.selection.head]).toEqual([
     4, 13,
   ]);
+});
+
+test("matchCodeEditorLanguage matches supported languages with CodeMirror", () => {
+  expect(matchCodeEditorLanguage("python")?.name).toBe("Python");
+  expect(matchCodeEditorLanguage("bash")?.name).toBe("Shell");
+});
+
+test("matchCodeEditorLanguage returns undefined for unsupported or non-string languages", () => {
+  expect(matchCodeEditorLanguage("astro")).toBeUndefined();
+  expect(matchCodeEditorLanguage(undefined)).toBeUndefined();
 });

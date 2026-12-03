@@ -14,7 +14,7 @@ import type { DataSource } from "@webstudio-is/sdk";
 import { validateDataVariableNumberValue } from "@webstudio-is/project-build/runtime";
 import { useValuePanelRef } from "./shared/variable-value-save";
 import type { PanelApi } from "./shared/variable-panel-api";
-import { ValuePreviewFrame } from "./shared/variable-value-preview";
+import { ValuePreviewFrame } from "~/builder/shared/variable-value-preview";
 
 export const prepareNumberValue = (previous: unknown) =>
   typeof previous === "number" ? previous : "";

@@ -380,3 +380,50 @@ test.each(["primary", "destructive", "link"] as const)(
     expect(activated).toBe(false);
   }
 );
+
+test("truncates long dialog titles with ellipsis while keeping the draggable wrapper separate", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const longTitle =
+    "A very long dialog title that should truncate with an ellipsis instead of overflowing";
+  await act(async () => {
+    root?.render(
+      <Dialog open draggable>
+        <DialogContent width={240} aria-describedby={undefined}>
+          <DialogTitle>{longTitle}</DialogTitle>
+        </DialogContent>
+      </Dialog>
+    );
+  });
+
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const titleId = dialog.getAttribute("aria-labelledby");
+  expect(titleId).toBeTruthy();
+
+  const titleText = document.getElementById(titleId!)!;
+  expect(titleText.textContent).toBe(longTitle);
+
+  const textStyle = getComputedStyle(titleText);
+  expect(textStyle.display).toBe("block");
+  expect(textStyle.overflow).toBe("hidden");
+  expect(textStyle.textOverflow).toBe("ellipsis");
+  expect(textStyle.whiteSpace).toBe("nowrap");
+  expect(titleText.clientWidth).toBeGreaterThan(0);
+  expect(titleText.scrollWidth).toBeGreaterThan(titleText.clientWidth);
+
+  const draggableWrapper =
+    dialog.querySelector<HTMLElement>('[draggable="true"]')!;
+  expect(draggableWrapper).not.toBe(titleText);
+  expect(draggableWrapper.contains(titleText)).toBe(true);
+  expect(draggableWrapper.getBoundingClientRect().height).toBe(
+    draggableWrapper.parentElement!.getBoundingClientRect().height
+  );
+
+  const closeButton = dialog.querySelector<HTMLElement>(
+    '[aria-label="Close"]'
+  )!;
+  expect(closeButton.getBoundingClientRect().right).toBeLessThanOrEqual(
+    dialog.getBoundingClientRect().right
+  );
+});

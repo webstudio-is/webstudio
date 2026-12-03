@@ -1,10 +1,11 @@
 import { page } from "@vitest/browser/context";
 import { createElement, memo } from "react";
+import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { afterEach, expect, test, vi } from "vitest";
 import "../colors/colors.css";
-import { TreeNode, TreeRoot } from "./tree";
+import { treeMoveShortcuts, TreeNode, TreeRoot } from "./tree";
 
 let root: Root | undefined;
 
@@ -30,10 +31,12 @@ test("keeps memoized rows out of unrelated tree updates", () => {
       return undefined;
     },
   };
+  const onMove = () => {};
   const Row = memo(({ selected }: { selected: boolean }) =>
     createElement(TreeNode, {
       level: 1,
       isSelected: selected,
+      onMove,
       buttonProps,
       action: null,
       children: "Row",
@@ -81,6 +84,7 @@ test.each(
       createElement(TreeNode, {
         level: 1,
         isSelected: selected,
+        onMove: () => {},
         buttonProps: {},
         action: null,
         children: id,
@@ -134,6 +138,7 @@ test.each(["ctrlKey", "metaKey"])(
       createElement(TreeNode, {
         level: 1,
         isSelected: true,
+        onMove: () => {},
         buttonProps: {},
         action: null,
         children: id,
@@ -181,6 +186,7 @@ test("restores focus when a moved row appears after its parent expands", () => {
             ? createElement(TreeNode, {
                 level: 1,
                 isSelected: true,
+                onMove: () => {},
                 buttonProps: {},
                 action: null,
                 children: "Moved row",
@@ -228,6 +234,7 @@ test.each(["ctrlKey", "metaKey"])(
                 key: id,
                 level: 1,
                 isSelected: id === selected,
+                onMove: () => {},
                 buttonProps: {},
                 action: null,
                 children: id,
@@ -270,6 +277,7 @@ test("replaces pending focus expiry on keydown and cancels it on unmount", () =>
           createElement(TreeNode, {
             level: 1,
             isSelected: true,
+            onMove: () => {},
             buttonProps: {},
             action: null,
             children: "Row",
@@ -375,4 +383,331 @@ test("tree actions stay transparent over selected and hovered rows", async () =>
   await page.elementLocator(node).hover();
 
   expect(getComputedStyle(action).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+});
+
+test("treeMoveShortcuts defines direction and key mappings", () => {
+  expect(treeMoveShortcuts).toEqual([
+    { direction: "up", key: "ArrowUp" },
+    { direction: "down", key: "ArrowDown" },
+    { direction: "out", key: "ArrowLeft" },
+    { direction: "in", key: "ArrowRight" },
+  ]);
+});
+
+test.each(["ctrlKey", "metaKey"] as const)(
+  "TreeNode onMove maps %s+Arrow keys only when the row button has focus",
+  (modifier) => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    const onMove = vi.fn();
+
+    act(() => {
+      root?.render(
+        createElement(
+          TreeRoot,
+          null,
+          createElement(TreeNode, {
+            level: 1,
+            isSelected: true,
+            onMove,
+            buttonProps: {},
+            action: createElement("button", { type: "button" }, "Action"),
+            children: "Row",
+          }),
+          createElement(TreeNode, {
+            level: 1,
+            isSelected: false,
+            buttonProps: {},
+            action: null,
+            children: "Opt-out Row",
+          })
+        )
+      );
+    });
+
+    const [rowButton, optOutButton] = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("[data-tree-button]")
+    );
+    const actionButton = container.querySelector<HTMLButtonElement>(
+      "[data-tree-action] button"
+    )!;
+
+    // Focused row with onMove maps treeMoveShortcuts keys -> directions.
+    rowButton.focus();
+    for (const { key, direction } of treeMoveShortcuts) {
+      const event = new KeyboardEvent("keydown", {
+        key,
+        [modifier]: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      act(() => {
+        rowButton.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented).toBe(true);
+      expect(onMove).toHaveBeenLastCalledWith(direction);
+    }
+    expect(onMove).toHaveBeenCalledTimes(treeMoveShortcuts.length);
+
+    // Shift+Arrow does not trigger onMove.
+    onMove.mockClear();
+    act(() => {
+      rowButton.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowUp",
+          [modifier]: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(onMove).not.toHaveBeenCalled();
+
+    // Focused action button inside the row does not trigger onMove.
+    actionButton.focus();
+    const actionEvent = new KeyboardEvent("keydown", {
+      key: "ArrowUp",
+      [modifier]: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      actionButton.dispatchEvent(actionEvent);
+    });
+    expect(onMove).not.toHaveBeenCalled();
+    expect(actionEvent.defaultPrevented).toBe(false);
+
+    // Row without onMove does not prevent default.
+    optOutButton.focus();
+    const optOutEvent = new KeyboardEvent("keydown", {
+      key: "ArrowDown",
+      [modifier]: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      optOutButton.dispatchEvent(optOutEvent);
+    });
+    expect(optOutEvent.defaultPrevented).toBe(false);
+  }
+);
+
+test("ignores keyboard shortcuts from a portaled TreeNode action", () => {
+  const container = document.createElement("div");
+  const portalHost = document.createElement("div");
+  document.body.append(container, portalHost);
+  root = createRoot(container);
+  const onExpand = vi.fn();
+
+  act(() => {
+    root?.render(
+      createElement(
+        TreeRoot,
+        null,
+        createElement(TreeNode, {
+          level: 1,
+          isSelected: false,
+          isExpanded: false,
+          onExpand,
+          buttonProps: {},
+          action: createPortal(
+            createElement("input", { "aria-label": "Portaled action input" }),
+            portalHost
+          ),
+          children: "First",
+        }),
+        createElement(TreeNode, {
+          level: 1,
+          isSelected: false,
+          buttonProps: {},
+          action: null,
+          children: "Second",
+        })
+      )
+    );
+  });
+
+  const input = portalHost.querySelector<HTMLInputElement>("input")!;
+  input.focus();
+  expect(document.activeElement).toBe(input);
+
+  for (const key of ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", " "]) {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      input.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented, `key "${key}"`).toBe(false);
+    expect(document.activeElement, `key "${key}"`).toBe(input);
+  }
+  expect(onExpand).not.toHaveBeenCalled();
+});
+
+test("ignores keyboard shortcuts from a portaled sibling under TreeRoot", () => {
+  const container = document.createElement("div");
+  const portalHost = document.createElement("div");
+  document.body.append(container, portalHost);
+  root = createRoot(container);
+  const onExpand = vi.fn();
+
+  act(() => {
+    root?.render(
+      createElement(
+        TreeRoot,
+        null,
+        createElement(TreeNode, {
+          level: 1,
+          isSelected: false,
+          isExpanded: false,
+          onExpand,
+          buttonProps: {},
+          action: null,
+          children: "First",
+        }),
+        createElement(TreeNode, {
+          level: 1,
+          isSelected: false,
+          buttonProps: {},
+          action: null,
+          children: "Second",
+        }),
+        createPortal(
+          createElement("input", { "aria-label": "Portaled sibling input" }),
+          portalHost
+        )
+      )
+    );
+  });
+
+  const input = portalHost.querySelector<HTMLInputElement>("input")!;
+  input.focus();
+  expect(document.activeElement).toBe(input);
+
+  for (const key of ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", " "]) {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      input.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented, `key "${key}"`).toBe(false);
+    expect(document.activeElement, `key "${key}"`).toBe(input);
+  }
+  expect(onExpand).not.toHaveBeenCalled();
+});
+
+test("does not arm focus restoration from non-movable rows, action controls, or editable descendants", () => {
+  const container = document.createElement("div");
+  const outside = document.createElement("input");
+  document.body.append(container, outside);
+  root = createRoot(container);
+
+  const render = (selected: boolean) =>
+    act(() =>
+      root?.render(
+        createElement(
+          TreeRoot,
+          null,
+          createElement(TreeNode, {
+            level: 1,
+            isSelected: selected,
+            buttonProps: {},
+            action: createElement("button", { type: "button" }, "Action"),
+            children: createElement("input", {
+              "aria-label": "Editable descendant",
+            }),
+          })
+        )
+      )
+    );
+
+  render(false);
+  const rowButton =
+    container.querySelector<HTMLButtonElement>("[data-tree-button]")!;
+  const actionButton = container.querySelector<HTMLButtonElement>(
+    "[data-tree-action] button"
+  )!;
+  const editableInput = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Editable descendant"]'
+  )!;
+
+  for (const target of [rowButton, actionButton, editableInput]) {
+    target.focus();
+    act(() => {
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          ctrlKey: true,
+          bubbles: true,
+        })
+      );
+    });
+    outside.focus();
+    render(true);
+    expect(document.activeElement).toBe(outside);
+    render(false);
+  }
+});
+
+test("does not arm focus restoration when a movable row handler prevents Cmd/Ctrl+Arrow", () => {
+  const container = document.createElement("div");
+  const outside = document.createElement("input");
+  document.body.append(container, outside);
+  root = createRoot(container);
+  const onMove = vi.fn();
+
+  const render = (selected: boolean) =>
+    act(() =>
+      root?.render(
+        createElement(
+          TreeRoot,
+          null,
+          createElement(TreeNode, {
+            level: 1,
+            isSelected: selected,
+            onMove,
+            buttonProps: {
+              onKeyDown: (event) => {
+                if (
+                  event.key === "ArrowDown" &&
+                  (event.ctrlKey || event.metaKey)
+                ) {
+                  event.preventDefault();
+                }
+              },
+            },
+            action: null,
+            children: "Prevented row",
+          })
+        )
+      )
+    );
+
+  render(false);
+  const rowButton =
+    container.querySelector<HTMLButtonElement>("[data-tree-button]")!;
+  rowButton.focus();
+  act(() => {
+    rowButton.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+    );
+  });
+  expect(onMove).not.toHaveBeenCalled();
+
+  outside.focus();
+  expect(document.activeElement).toBe(outside);
+  render(true);
+  expect(document.activeElement).toBe(outside);
 });

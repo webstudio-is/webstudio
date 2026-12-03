@@ -1,6 +1,7 @@
 import {
   useEffect,
   useRef,
+  useState,
   type ReactNode,
   forwardRef,
   type ComponentProps,
@@ -29,7 +30,13 @@ import {
   historyKeymap,
   indentWithTab,
 } from "@codemirror/commands";
-import { foldGutter, syntaxHighlighting } from "@codemirror/language";
+import {
+  LanguageDescription,
+  type LanguageSupport,
+  foldGutter,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import { languages } from "@codemirror/language-data";
 import {
   theme,
   textVariants,
@@ -80,6 +87,55 @@ export const clampEditorSelection = (
 };
 
 export const normalizeEditorValue = (value: undefined | string) => value ?? "";
+
+export const matchCodeEditorLanguage = (selectedLanguage: unknown) => {
+  if (typeof selectedLanguage !== "string") {
+    return;
+  }
+
+  return (
+    LanguageDescription.matchLanguageName(languages, selectedLanguage, false) ??
+    undefined
+  );
+};
+
+export const useCodeEditorLanguageSupport = (selectedLanguage: unknown) => {
+  const [languageSupport, setLanguageSupport] = useState<
+    LanguageSupport | undefined
+  >(() => matchCodeEditorLanguage(selectedLanguage)?.support);
+
+  useEffect(() => {
+    const description = matchCodeEditorLanguage(selectedLanguage);
+    if (description === undefined) {
+      setLanguageSupport(undefined);
+      return;
+    }
+    if (description.support !== undefined) {
+      setLanguageSupport(description.support);
+      return;
+    }
+
+    let canceled = false;
+    setLanguageSupport(undefined);
+
+    void description.load().then(
+      (support) => {
+        if (canceled === false) {
+          setLanguageSupport(support);
+        }
+      },
+      () => {
+        // Keep the editor in plain-text mode when a language fails to load.
+      }
+    );
+
+    return () => {
+      canceled = true;
+    };
+  }, [selectedLanguage]);
+
+  return languageSupport;
+};
 
 export const getCodeEditorCssVars = ({
   minHeight,
@@ -347,6 +403,10 @@ export const getTemplateInsertion = ({
   };
 };
 
+export type EditorReplacement =
+  | string
+  | { from: number; to: number; insert: string };
+
 type EditorContentProps = {
   editorApiRef?: RefObject<undefined | EditorApi>;
   ariaLabel?: string;
@@ -359,6 +419,7 @@ type EditorContentProps = {
   showLineNumbers?: boolean;
   chromeless?: boolean;
   resetHistoryOnExternalChange?: boolean;
+  formatReplacement?: (state: EditorState, text: string) => EditorReplacement;
   value?: string;
   onChange: (value: string) => void;
   onChangeComplete: (value: string, event?: FocusEvent) => void;
@@ -376,6 +437,7 @@ export const EditorContent = ({
   showLineNumbers = true,
   chromeless = false,
   resetHistoryOnExternalChange = false,
+  formatReplacement,
   value,
   onChange,
   onChangeComplete,
@@ -476,10 +538,12 @@ export const EditorContent = ({
         EditorView.lineWrapping,
         // Read-only editors must keep keyboard focus instead of leaving
         // destructive Builder shortcuts active after clicking their content.
-        EditorView.contentAttributes.of({ tabindex: "0" }),
-        ...(ariaLabel === undefined
-          ? []
-          : [EditorView.contentAttributes.of({ "aria-label": ariaLabel })]),
+        EditorView.contentAttributes.of({
+          tabindex: "0",
+          ...(ariaLabel === undefined ? {} : { "aria-label": ariaLabel }),
+          ...(readOnly ? { "aria-readonly": "true" } : {}),
+          ...(invalid ? { "aria-invalid": "true" } : {}),
+        }),
         EditorView.editable.of(readOnly === false),
         EditorState.readOnly.of(readOnly === true),
         // https://github.com/uiwjs/react-codemirror/blob/5d7a37245ce70e61f215b77dc42a7eaf295c46e7/core/src/useCodeMirror.ts#L57-L70
@@ -507,7 +571,7 @@ export const EditorContent = ({
         }),
       ]),
     });
-  }, [ariaLabel, readOnly, extensions, showLineNumbers]);
+  }, [ariaLabel, invalid, readOnly, extensions, showLineNumbers]);
 
   // update editor with react value
   // https://github.com/uiwjs/react-codemirror/blob/5d7a37245ce70e61f215b77dc42a7eaf295c46e7/core/src/useCodeMirror.ts#L158-L169
@@ -562,7 +626,20 @@ export const EditorContent = ({
         return;
       }
 
-      view.dispatch(view.state.replaceSelection(string));
+      const replacement = formatReplacement
+        ? formatReplacement(view.state, string)
+        : string;
+      view.dispatch(
+        typeof replacement === "string"
+          ? view.state.replaceSelection(replacement)
+          : {
+              changes: replacement,
+              selection: {
+                anchor: replacement.from + replacement.insert.length,
+              },
+              scrollIntoView: true,
+            }
+      );
       view.focus();
     },
     insertTemplate({ prefix, suffix, placeholder }) {

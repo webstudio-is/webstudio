@@ -6,19 +6,31 @@ import {
   type RefObject,
 } from "react";
 import { matchSorter } from "match-sorter";
-import type { SyntaxNode } from "@lezer/common";
-import { Facet, RangeSetBuilder } from "@codemirror/state";
+import type { SyntaxNode, Tree } from "@lezer/common";
+import {
+  type EditorState,
+  EditorSelection,
+  Facet,
+  RangeSetBuilder,
+} from "@codemirror/state";
 import {
   type DecorationSet,
   type ViewUpdate,
   Decoration,
+  RectangleMarker,
   WidgetType,
   ViewPlugin,
+  getDrawSelectionConfig,
   keymap,
+  layer,
   EditorView,
   tooltips,
 } from "@codemirror/view";
-import { bracketMatching, syntaxTree } from "@codemirror/language";
+import {
+  bracketMatching,
+  ensureSyntaxTree,
+  syntaxTree,
+} from "@codemirror/language";
 import { linter } from "@codemirror/lint";
 import {
   type Completion,
@@ -47,6 +59,7 @@ import {
   EditorDialogButton,
   EditorDialogControl,
   type EditorApi,
+  type EditorReplacement,
   foldGutterExtension,
   getCodeEditorCssVars,
   linterTooltipTheme,
@@ -548,7 +561,9 @@ const wrapperStyle = css({
         height: "100%",
         minHeight: 0,
         overflow: "hidden",
-        "& > div, & .cm-editor, & .cm-scroller": { height: "100%" },
+        "& > div, & > div > div, & .cm-editor, & .cm-scroller": {
+          height: "100%",
+        },
       },
     },
   },
@@ -562,6 +577,76 @@ const fullSizeEditorTheme = EditorView.theme({
   },
 });
 
+const setBlurredCaretBlinkRate = (state: EditorState, dom: HTMLElement) => {
+  const blinkRate = getDrawSelectionConfig(state).cursorBlinkRate ?? 1200;
+  dom.style.animationDuration = `${blinkRate}ms`;
+};
+
+const blurredCaretLayer = layer({
+  above: true,
+  class: "cm-blurredCaretLayer",
+  mount(dom, view) {
+    setBlurredCaretBlinkRate(view.state, dom);
+  },
+  update(update, dom) {
+    if (update.view.hasFocus) {
+      dom.style.animationName = "";
+    } else if (update.selectionSet || update.focusChanged) {
+      dom.style.animationName =
+        dom.style.animationName === "cm-blink" ? "cm-blink2" : "cm-blink";
+    }
+    const blinkRateChanged =
+      getDrawSelectionConfig(update.startState).cursorBlinkRate !==
+      getDrawSelectionConfig(update.state).cursorBlinkRate;
+    if (blinkRateChanged) {
+      setBlurredCaretBlinkRate(update.state, dom);
+    }
+    return (
+      update.docChanged ||
+      update.selectionSet ||
+      update.focusChanged ||
+      update.geometryChanged ||
+      update.viewportChanged ||
+      blinkRateChanged
+    );
+  },
+  markers(view) {
+    if (view.hasFocus) {
+      return [];
+    }
+    const { head, assoc } = view.state.selection.main;
+    return RectangleMarker.forRange(
+      view,
+      "cm-blurredCaret",
+      EditorSelection.cursor(head, assoc)
+    );
+  },
+});
+
+const blurredCaretTheme = EditorView.theme({
+  ".cm-blurredCaretLayer": {
+    pointerEvents: "none",
+  },
+  "&:not(.cm-focused) > .cm-scroller > .cm-blurredCaretLayer": {
+    animation: "steps(1) cm-blink 1.2s infinite",
+  },
+  "&.cm-focused > .cm-scroller > .cm-blurredCaretLayer": {
+    display: "none",
+  },
+  "@media (prefers-reduced-motion: reduce)": {
+    ".cm-blurredCaretLayer": {
+      animation: "none !important",
+    },
+  },
+  ".cm-blurredCaret": {
+    borderLeft: "1.2px solid currentColor",
+    marginLeft: 0,
+    pointerEvents: "none",
+  },
+});
+
+const blurredCaretExtension = [blurredCaretLayer, blurredCaretTheme];
+
 const expressionLinter = linter((view) => {
   const [{ scope }] = view.state.facet(VariablesData);
   return lintExpression({
@@ -570,6 +655,275 @@ const expressionLinter = linter((view) => {
     variableValues: scope,
   });
 });
+
+const PRECEDING_IDENTIFIER_TOKENS = new Set([
+  "VariableName",
+  "PropertyName",
+  "PrivatePropertyName",
+]);
+
+const isClosedTemplateString = (state: EditorState, node: SyntaxNode) => {
+  if (node.to - node.from < 2) {
+    return false;
+  }
+  if (state.doc.sliceString(node.to - 1, node.to) !== "`") {
+    return false;
+  }
+  const lastChild = node.lastChild;
+  if (lastChild && (lastChild.type.isError || lastChild.to === node.to)) {
+    return false;
+  }
+  return true;
+};
+
+const isPositionInsideInterpolation = (
+  interpolation: SyntaxNode,
+  pos: number
+) => {
+  const start = interpolation.firstChild;
+  if (start?.name !== "InterpolationStart") {
+    return false;
+  }
+  const lastChild = interpolation.lastChild;
+  const end = lastChild?.name === "InterpolationEnd" ? lastChild : null;
+  if (end) {
+    return pos > start.from && pos < end.to;
+  }
+  return pos > start.from && pos <= interpolation.to;
+};
+
+const getEnclosingTemplateTextNode = (
+  state: EditorState,
+  tree: Tree,
+  pos: number
+): SyntaxNode | undefined => {
+  let node: SyntaxNode | null = tree.resolveInner(pos, -1);
+  while (node) {
+    if (node.name === "Interpolation") {
+      if (isPositionInsideInterpolation(node, pos)) {
+        return;
+      }
+      node = node.parent;
+      continue;
+    }
+    if (node.name === "TemplateString") {
+      const closed = isClosedTemplateString(state, node);
+      if (pos > node.from && (closed ? pos < node.to : pos <= node.to)) {
+        return node;
+      }
+      return;
+    }
+    node = node.parent;
+  }
+  return;
+};
+
+const isInsideTemplateLiteralText = (
+  state: EditorState,
+  tree: Tree,
+  from: number,
+  to: number
+): boolean => {
+  const startTemplate = getEnclosingTemplateTextNode(state, tree, from);
+  if (startTemplate === undefined) {
+    return false;
+  }
+  if (from === to) {
+    return true;
+  }
+  const endTemplate = getEnclosingTemplateTextNode(state, tree, to);
+  if (
+    endTemplate === undefined ||
+    endTemplate.from !== startTemplate.from ||
+    endTemplate.to !== startTemplate.to
+  ) {
+    return false;
+  }
+  for (
+    let child = startTemplate.firstChild;
+    child !== null;
+    child = child.nextSibling
+  ) {
+    if (child.name === "Interpolation" && from < child.to && to > child.from) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const isStaticMemberExpression = (node: SyntaxNode): boolean => {
+  if (node.name !== "MemberExpression") {
+    return false;
+  }
+  const object = node.firstChild;
+  if (object === null || object.type.isError) {
+    return false;
+  }
+  if (object.name !== "VariableName" && !isStaticMemberExpression(object)) {
+    return false;
+  }
+  const operator = object.nextSibling;
+  if (operator === null || operator.type.isError) {
+    return false;
+  }
+  if (operator.name === ".") {
+    const property = operator.nextSibling;
+    return (
+      property !== null &&
+      !property.type.isError &&
+      property.name === "PropertyName" &&
+      property.nextSibling === null
+    );
+  }
+  if (operator.name === "[") {
+    const key = operator.nextSibling;
+    const closeBracket = key?.nextSibling ?? null;
+    if (
+      key === null ||
+      key.type.isError ||
+      closeBracket === null ||
+      closeBracket.type.isError ||
+      closeBracket.name !== "]" ||
+      closeBracket.nextSibling !== null
+    ) {
+      return false;
+    }
+    if (key.name === "Number") {
+      return true;
+    }
+    if (key.name === "String") {
+      return key.to - key.from >= 2 && key.firstChild === null;
+    }
+    return false;
+  }
+  return false;
+};
+
+const isSameNode = (left: SyntaxNode | null, right: SyntaxNode) =>
+  left !== null &&
+  left.from === right.from &&
+  left.to === right.to &&
+  left.name === right.name;
+
+const getStaticDataPathRange = (
+  tree: Tree,
+  pos: number
+): { from: number; to: number } | undefined => {
+  let node: SyntaxNode | null = tree.resolveInner(pos, -1);
+  if (node.name !== "VariableName") {
+    if (node.parent?.name === "MemberExpression") {
+      node = node.parent;
+    } else {
+      return;
+    }
+  }
+  if (node.name === "MemberExpression" && !isStaticMemberExpression(node)) {
+    return;
+  }
+  while (
+    node.parent?.name === "MemberExpression" &&
+    isSameNode(node.parent.firstChild, node)
+  ) {
+    if (!isStaticMemberExpression(node.parent)) {
+      return;
+    }
+    node = node.parent;
+  }
+  let callee = node;
+  while (callee.parent?.name === "ParenthesizedExpression") {
+    callee = callee.parent;
+  }
+  const calleeParent = callee.parent;
+  if (
+    calleeParent &&
+    ((calleeParent.name === "CallExpression" &&
+      isSameNode(calleeParent.firstChild, callee)) ||
+      (calleeParent.name === "TaggedTemplateExpression" &&
+        isSameNode(calleeParent.firstChild, callee)) ||
+      (calleeParent.name === "NewExpression" &&
+        calleeParent.firstChild?.name === "new" &&
+        isSameNode(calleeParent.firstChild.nextSibling, callee)))
+  ) {
+    return;
+  }
+  if (node.from < pos && pos < node.to) {
+    return { from: node.from, to: node.to };
+  }
+  return;
+};
+
+const getTemplateEscapeNode = (
+  tree: Tree,
+  pos: number
+): SyntaxNode | undefined => {
+  const inner = tree.resolveInner(pos, -1);
+  if (
+    inner.name === "Escape" &&
+    inner.from < pos &&
+    pos < inner.to &&
+    inner.parent?.name === "TemplateString"
+  ) {
+    return inner;
+  }
+  return;
+};
+
+/**
+ * Formats an inserted binding path for template-literal text (`${path}`),
+ * replaces a complete static data path when the collapsed caret is strictly
+ * inside it, and prevents an inserted path from merging into an immediately
+ * preceding identifier token (e.g. `sanity_url` + `company$32$name`).
+ */
+export const getExpressionPathInsertion = (
+  state: EditorState,
+  path: string
+): EditorReplacement => {
+  if (state.selection.ranges.length > 1) {
+    return path;
+  }
+  const { from, to } = state.selection.main;
+  const tree =
+    ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
+
+  if (from === to) {
+    const escapeNode = getTemplateEscapeNode(tree, from);
+    if (escapeNode) {
+      const escapeText = state.doc.sliceString(escapeNode.from, escapeNode.to);
+      return {
+        from: escapeNode.from,
+        to: escapeNode.to,
+        insert: `\${${path}}${escapeText}`,
+      };
+    }
+  }
+
+  if (isInsideTemplateLiteralText(state, tree, from, to)) {
+    return `\${${path}}`;
+  }
+
+  if (from === to) {
+    const staticPathRange = getStaticDataPathRange(tree, from);
+    if (staticPathRange) {
+      return {
+        from: staticPathRange.from,
+        to: staticPathRange.to,
+        insert: path,
+      };
+    }
+  }
+
+  if (from === 0) {
+    return path;
+  }
+  const tokenBefore = tree.resolveInner(from, -1);
+  if (
+    PRECEDING_IDENTIFIER_TOKENS.has(tokenBefore.name) &&
+    tokenBefore.to === from
+  ) {
+    return ` + ${path}`;
+  }
+  return path;
+};
 
 export const ExpressionEditor = ({
   "aria-label": ariaLabel,
@@ -580,8 +934,10 @@ export const ExpressionEditor = ({
   size,
   chromeless = false,
   showLineNumbers = size === "full",
+  maximizable = true,
   autoFocus = false,
   readOnly = false,
+  showBlurredCaret = false,
   value,
   onChange,
   onChangeComplete,
@@ -600,11 +956,13 @@ export const ExpressionEditor = ({
   size?: "default" | "full";
   chromeless?: boolean;
   showLineNumbers?: boolean;
+  maximizable?: boolean;
   autoFocus?: boolean;
   readOnly?: boolean;
+  showBlurredCaret?: boolean;
   value?: string;
   onChange: (value: string) => void;
-  onChangeComplete: (value: string) => void;
+  onChangeComplete: (value: string, event?: FocusEvent) => void;
 }) => {
   const resolveCompletionScope = useContext(ExpressionCompletionScopeContext);
   const completionScope = useMemo(
@@ -687,12 +1045,14 @@ export const ExpressionEditor = ({
       expressionLinter,
       linterTooltipTheme,
       ...(size === "full" ? [fullSizeEditorTheme] : []),
+      ...(showBlurredCaret ? blurredCaretExtension : []),
     ],
     [
       scopeWithUnsetVariables,
       completionScopeWithUnsetVariables,
       aliasesWithUnsetVariables,
       size,
+      showBlurredCaret,
     ]
   );
   const dialogExtensions = useMemo(
@@ -725,16 +1085,16 @@ export const ExpressionEditor = ({
     });
     onChange(expressionWithRestoredVariables);
   };
-  const handleChangeComplete = (newValue: string) => {
+  const handleChangeComplete = (newValue: string, event?: FocusEvent) => {
     const expressionWithRestoredVariables = restoreExpressionVariables({
       expression: newValue,
       maskedIdByName: idByName,
     });
-    onChangeComplete(expressionWithRestoredVariables);
+    onChangeComplete(expressionWithRestoredVariables, event);
   };
   const content = (
     <EditorContent
-      aria-label={ariaLabel}
+      ariaLabel={ariaLabel}
       editorApiRef={editorApiRef}
       extensions={extensions}
       invalid={color === "error"}
@@ -742,13 +1102,14 @@ export const ExpressionEditor = ({
       showLineNumbers={showLineNumbers}
       readOnly={readOnly}
       autoFocus={autoFocus}
+      formatReplacement={getExpressionPathInsertion}
       value={expressionWithUnsetVariables}
       onChange={handleChange}
       onChangeComplete={handleChangeComplete}
     />
   );
 
-  if (chromeless) {
+  if (chromeless || maximizable === false) {
     return <div className={wrapperStyle({ size })}>{content}</div>;
   }
 
@@ -760,7 +1121,7 @@ export const ExpressionEditor = ({
           title="Expression editor"
           content={
             <EditorContent
-              aria-label={ariaLabel}
+              ariaLabel={ariaLabel}
               editorApiRef={editorApiRef}
               extensions={dialogExtensions}
               invalid={color === "error"}
@@ -768,6 +1129,7 @@ export const ExpressionEditor = ({
               showLineNumbers
               readOnly={readOnly}
               autoFocus={autoFocus}
+              formatReplacement={getExpressionPathInsertion}
               value={expressionWithUnsetVariables}
               onChange={handleChange}
               onChangeComplete={handleChangeComplete}

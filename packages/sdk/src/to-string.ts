@@ -1,5 +1,13 @@
 const stringifyProxyMarker = Symbol.for("webstudio.stringify-proxy");
 
+const isPromiseLikeObject = (value: object): boolean => {
+  try {
+    return typeof (value as { then?: unknown }).then === "function";
+  } catch {
+    return false;
+  }
+};
+
 export const isStringifyProxy = (value: unknown): value is object =>
   typeof value === "object" &&
   value !== null &&
@@ -52,7 +60,8 @@ export const createJsonStringifyProxy = <T extends object>(
       if (
         typeof value === "object" &&
         value !== null &&
-        !(typeof File !== "undefined" && value instanceof File)
+        !(typeof File !== "undefined" && value instanceof File) &&
+        !isPromiseLikeObject(value)
       ) {
         return createJsonStringifyProxy(value, options);
       }

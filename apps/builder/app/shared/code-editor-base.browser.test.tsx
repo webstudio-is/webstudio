@@ -14,10 +14,15 @@ import {
 } from "@webstudio-is/design-system";
 import "@webstudio-is/design-system/global.css";
 import {
+  LanguageDescription,
+  type LanguageSupport,
+} from "@codemirror/language";
+import {
   EditorContent,
   EditorDialogButton,
   EditorDialogControl,
   EditorDialog,
+  useCodeEditorLanguageSupport,
 } from "./code-editor-base";
 
 (
@@ -328,3 +333,122 @@ test.each(["light", "dark"] as const)(
     }
   }
 );
+
+test("useCodeEditorLanguageSupport handles async load, language changes, rejected loads, and post-unmount resolution", async () => {
+  const deferred = () => {
+    let resolve!: (support: LanguageSupport) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<LanguageSupport>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  const jsonDeferred = deferred();
+  const pythonDeferred = deferred();
+  const brokenDeferred = deferred();
+  const unmountDeferred = deferred();
+
+  const jsonSupport = { extension: [] } as unknown as LanguageSupport;
+  const pythonSupport = { extension: [] } as unknown as LanguageSupport;
+
+  const descriptions: Record<string, LanguageDescription> = {
+    json: LanguageDescription.of({
+      name: "JSON",
+      load: () => jsonDeferred.promise,
+    }),
+    python: LanguageDescription.of({
+      name: "Python",
+      load: () => pythonDeferred.promise,
+    }),
+    broken: LanguageDescription.of({
+      name: "Broken",
+      load: () => brokenDeferred.promise,
+    }),
+    unmount: LanguageDescription.of({
+      name: "Unmount",
+      load: () => unmountDeferred.promise,
+    }),
+  };
+
+  const matchSpy = vi
+    .spyOn(LanguageDescription, "matchLanguageName")
+    .mockImplementation((_descs, name) => descriptions[name] ?? null);
+
+  let latestSupport: LanguageSupport | undefined;
+  let renderCount = 0;
+  const Probe = ({ language }: { language: unknown }) => {
+    renderCount += 1;
+    latestSupport = useCodeEditorLanguageSupport(language);
+    return <div data-lang={latestSupport ? "loaded" : "plain"} />;
+  };
+
+  try {
+    act(() => {
+      root.render(<Probe language="json" />);
+    });
+    expect(latestSupport).toBeUndefined();
+
+    await act(async () => {
+      jsonDeferred.resolve(jsonSupport);
+      await jsonDeferred.promise;
+    });
+    expect(latestSupport).toBe(jsonSupport);
+
+    // Switching to python resets to plain text while loading, and cancelling
+    // by switching back to json uses cached json support synchronously.
+    act(() => {
+      root.render(<Probe language="python" />);
+    });
+    expect(latestSupport).toBeUndefined();
+
+    act(() => {
+      root.render(<Probe language="json" />);
+    });
+    expect(latestSupport).toBe(jsonSupport);
+
+    await act(async () => {
+      pythonDeferred.resolve(pythonSupport);
+      await pythonDeferred.promise;
+    });
+    // Stale python resolution must not overwrite json.
+    expect(latestSupport).toBe(jsonSupport);
+
+    // Unsupported language falls back to plain text.
+    act(() => {
+      root.render(<Probe language="astro" />);
+    });
+    expect(latestSupport).toBeUndefined();
+
+    // Rejected load keeps plain-text mode.
+    act(() => {
+      root.render(<Probe language="broken" />);
+    });
+    expect(latestSupport).toBeUndefined();
+    await act(async () => {
+      brokenDeferred.reject(new Error("failed"));
+      await brokenDeferred.promise.catch(() => {});
+    });
+    expect(latestSupport).toBeUndefined();
+
+    // A pending load that resolves after unmount is safe because React ignores
+    // state updates on an unmounted root.
+    act(() => {
+      root.render(<Probe language="unmount" />);
+    });
+    expect(latestSupport).toBeUndefined();
+    act(() => {
+      root.unmount();
+    });
+    const rendersAtUnmount = renderCount;
+    await act(async () => {
+      unmountDeferred.resolve(pythonSupport);
+      await unmountDeferred.promise;
+    });
+    expect(renderCount).toBe(rendersAtUnmount);
+    expect(latestSupport).toBeUndefined();
+  } finally {
+    matchSpy.mockRestore();
+  }
+});

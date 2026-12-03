@@ -1,3 +1,4 @@
+import { copyTextToClipboard } from "@webstudio-is/design-system";
 import { toastError } from "../error/toast-error";
 import {
   $authTokenPermissions,
@@ -463,7 +464,7 @@ const writeClipboardText = async (
 ) => {
   data = await data;
   if (data && validateCopyPermission()) {
-    await navigator.clipboard.writeText(data);
+    await copyTextToClipboard(data);
     return true;
   }
   return false;

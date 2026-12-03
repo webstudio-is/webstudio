@@ -9,7 +9,7 @@ import { ExpressionEditor } from "~/builder/shared/expression-editor";
 import { validateDataVariableJsonValue } from "@webstudio-is/project-build/runtime";
 import { useValuePanelRef } from "./shared/variable-value-save";
 import type { PanelApi } from "./shared/variable-panel-api";
-import { ValuePreviewFrame } from "./shared/variable-value-preview";
+import { ValuePreviewFrame } from "~/builder/shared/variable-value-preview";
 import { parseJsonExpression } from "@webstudio-is/expression";
 
 export const prepareJsonValue = (previous: unknown) => previous || "{}";

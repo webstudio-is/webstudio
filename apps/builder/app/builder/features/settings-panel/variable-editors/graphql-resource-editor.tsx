@@ -27,7 +27,6 @@ import {
 } from "@webstudio-is/design-system";
 import { $selectedInstance } from "~/shared/nano-states";
 import { $resources } from "~/shared/sync/data-stores";
-import { evaluateExpressionWithinScope } from "~/builder/shared/binding-popover";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
 import { ExpressionEditor } from "~/builder/shared/expression-editor";
 import {
@@ -37,7 +36,10 @@ import {
 } from "~/shared/code-editor-base";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { useAsyncValue } from "~/shared/use-async-value";
-import { createResourceFieldsFromFormData } from "@webstudio-is/project-build/runtime";
+import {
+  computeExpressionWithinScope,
+  createResourceFieldsFromFormData,
+} from "@webstudio-is/project-build/runtime";
 import {
   CacheMaxAge,
   Headers,
@@ -88,7 +90,7 @@ export const GraphqlResourceForm = forwardRef<
   const [variablesError, setVariablesError] = useState("");
   const variablesRef = useRef<HTMLInputElement>(null);
   const evaluatedVariables = useAsyncValue(
-    () => evaluateExpressionWithinScope(variables, scope),
+    () => computeExpressionWithinScope(variables, scope),
     [scope, variables],
     undefined
   );

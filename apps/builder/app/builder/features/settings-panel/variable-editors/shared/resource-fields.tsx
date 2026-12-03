@@ -25,11 +25,11 @@ import {
   theme,
 } from "@webstudio-is/design-system";
 import { MinusIcon, PlusIcon } from "@webstudio-is/icons";
-import { evaluateExpressionWithinScope } from "~/builder/shared/binding-popover";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
 import { ExpressionEditor } from "~/builder/shared/expression-editor";
 import { useAsyncValue } from "~/shared/use-async-value";
 import {
+  computeExpressionWithinScope,
   validateResourceBodyExpression,
   validateResourceUrlExpression,
   type ResourceBodyInputType,
@@ -80,7 +80,7 @@ export const UrlField = ({
     setError("");
   }, [value, scope]);
   const evaluatedValue = useAsyncValue(
-    () => evaluateExpressionWithinScope(value, scope),
+    () => computeExpressionWithinScope(value, scope),
     [scope, value],
     undefined
   );
@@ -235,7 +235,7 @@ const ExpressionNameValuePair = ({
   autoFocusName: boolean;
 }) => {
   const evaluatedValue = useAsyncValue(
-    () => evaluateExpressionWithinScope(value, scope),
+    () => computeExpressionWithinScope(value, scope),
     [scope, value],
     undefined
   );
@@ -552,7 +552,7 @@ export const BodyField = ({
   const [bodyError, setBodyError] = useState("");
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const evaluatedValue = useAsyncValue(
-    () => evaluateExpressionWithinScope(value, scope),
+    () => computeExpressionWithinScope(value, scope),
     [scope, value],
     parseJsonExpression(value)
   );
@@ -572,7 +572,7 @@ export const BodyField = ({
       async (error) => {
         let validationError: string = error;
         if (bodyFormat === "auto" && value !== "") {
-          const body = await evaluateExpressionWithinScope(value, scope);
+          const body = await computeExpressionWithinScope(value, scope);
           if (
             body === null ||
             typeof body === "number" ||
@@ -582,7 +582,7 @@ export const BodyField = ({
           }
         }
         if (error === "" && value !== "" && bodyFormat !== "auto") {
-          const body = await evaluateExpressionWithinScope(value, scope);
+          const body = await computeExpressionWithinScope(value, scope);
           validationError =
             getResourceBodyFormatError({
               name: "",
