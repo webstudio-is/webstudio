@@ -104,6 +104,30 @@ const runAudit = ({
     metas: componentMetas,
   });
 
+test("flags bare CSS in project custom code before publishing", () => {
+  const findings = runPrePublishAudit({
+    pages: createPages(marketEdgePage),
+    instances: new Map(),
+    props: new Map(),
+    dataSources: new Map(),
+    resources: new Map(),
+    assets: new Map(),
+    metas: componentMetas,
+    projectSettings: {
+      meta: { code: "body { color: red; }" },
+      compiler: {},
+    },
+  });
+
+  expect(findings).toContainEqual({
+    ruleId: "bare-css-in-custom-code",
+    severity: "error",
+    message:
+      "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
+    location: {},
+  });
+});
+
 test("warns without blocking legacy invalid HTML", () => {
   const { instances, props } = renderData(
     <Body ws:id="body">

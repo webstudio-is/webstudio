@@ -17,6 +17,7 @@ import {
   $assetFolders,
   $assets,
   $pages,
+  $projectSettings,
   $instances,
   $props,
   $dataSources,
@@ -186,6 +187,7 @@ export const getPublishAuditFindings = (
 const getPrePublishAudit = () =>
   runPrePublishAudit({
     pages: $pages.get(),
+    projectSettings: $projectSettings.get(),
     instances: $instances.get(),
     props: $props.get(),
     dataSources: $dataSources.get(),
