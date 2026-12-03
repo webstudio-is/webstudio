@@ -275,3 +275,20 @@ test("forwards global progress through default builderApi.uploadImages", async (
     uploadImages.mockRestore();
   }
 });
+
+test("skips uploadImages when fragment has no image URLs", async () => {
+  const data = renderTemplate(
+    <Body ws:id="boxA">
+      <Box ws:id="boxB"></Box>
+    </Body>
+  );
+  const uploadImages = vi.fn(async () => {
+    throw new Error("uploadImages should not be called");
+  });
+
+  const denormalizedData = await denormalizeSrcProps(data, uploadImages);
+
+  expect(uploadImages).not.toHaveBeenCalled();
+  expect(denormalizedData).toEqual(data);
+  expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
+});

@@ -111,20 +111,22 @@ export const denormalizeSrcProps = async (
   const { urls, applyUrlToIdChanges } = extractUrlProps(data);
 
   const uploadUrls = [...srcProps.map(([, value]) => value), ...urls];
-  const progress = uploadUrls.length > 0 ? startGlobalProgress(10) : undefined;
-  let assetUrlToIds: Map<string, string>;
-  try {
-    assetUrlToIds = await uploadImages(uploadUrls, {
-      onProgress: progress?.set,
-    });
-    if (assetUrlToIds.size === 0) {
-      progress?.fail();
-    } else {
-      progress?.complete();
+  let assetUrlToIds = new Map<string, string>();
+  if (uploadUrls.length > 0) {
+    const progress = startGlobalProgress(10);
+    try {
+      assetUrlToIds = await uploadImages(uploadUrls, {
+        onProgress: progress.set,
+      });
+      if (assetUrlToIds.size === 0) {
+        progress.fail();
+      } else {
+        progress.complete();
+      }
+    } catch (error) {
+      progress.fail();
+      throw error;
     }
-  } catch (error) {
-    progress?.fail();
-    throw error;
   }
 
   const srcPropIdToAssetId = new Map(
