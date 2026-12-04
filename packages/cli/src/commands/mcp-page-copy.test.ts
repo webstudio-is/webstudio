@@ -3,8 +3,26 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
 import { expect, test } from "vitest";
+import {
+  assetContentDescriptorHeader,
+  serializeAssetContentDescriptor,
+} from "@webstudio-is/protocol/asset-resource-api";
 import { publicApiContractVersion } from "@webstudio-is/protocol";
 import { copyMcpPage } from "./mcp-page-copy";
+
+const parseTrpcBatchInputs = (url: URL, rawBody: string | undefined) => {
+  const names = url.pathname.slice("/trpc/".length).split(",");
+  if (rawBody !== undefined && rawBody.length > 0) {
+    const parsed = JSON.parse(rawBody) as Record<string, unknown>;
+    return names.map((name, index) => [name, parsed[String(index)]] as const);
+  }
+  const inputParam = url.searchParams.get("input");
+  const parsed =
+    inputParam === null
+      ? {}
+      : (JSON.parse(inputParam) as Record<string, unknown>);
+  return names.map((name, index) => [name, parsed[String(index)]] as const);
+};
 
 test.each([
   { mode: "dry-run", dryRun: true, expected: { dryRun: true }, writes: 0 },
@@ -24,7 +42,7 @@ test.each([
     writes: 0,
   },
   { mode: "renamed-folder", dryRun: false, expected: undefined, writes: 0 },
-  { mode: "renew-asset", dryRun: false, expected: { version: 5 }, writes: 1 },
+  { mode: "upload-asset", dryRun: false, expected: { version: 5 }, writes: 1 },
   { mode: "renew-relink", dryRun: false, expected: { version: 5 }, writes: 1 },
   {
     mode: "revoked-renewal-relink",
@@ -45,19 +63,7 @@ test.each([
     writes: 0,
   },
   {
-    mode: "renew-manifest",
-    dryRun: false,
-    expected: { version: 5 },
-    writes: 1,
-  },
-  {
-    mode: "revoked-renewal",
-    dryRun: false,
-    expected: { status: "failed", code: "PAGE_COPY_RECOPY_REQUIRED" },
-    writes: 0,
-  },
-  {
-    mode: "changed-renewal-scope",
+    mode: "changed-relink-scope",
     dryRun: false,
     expected: { status: "failed", code: "PAGE_COPY_SOURCE_STALE" },
     writes: 0,
@@ -65,25 +71,17 @@ test.each([
   {
     mode: "unrelated-forbidden",
     dryRun: false,
-    expected: { status: "failed", code: "PAGE_COPY_REQUEST_FAILED" },
+    expected: { status: "failed", code: "FORBIDDEN" },
     writes: 0,
   },
 ] as const)(
-  "uses copy capabilities and resolves $mode without a blind retry",
+  "uses tRPC copy capabilities and resolves $mode without a blind retry",
   async ({ mode, dryRun, expected, writes }) => {
     let attemptedCommits = 0;
     let observedPageId: string | null = null;
-    const expiryPhase =
-      mode === "renew-asset"
-        ? "asset"
-        : mode === "renew-manifest" ||
-            mode === "revoked-renewal" ||
-            mode === "changed-renewal-scope"
-          ? "manifest"
-          : undefined;
     const transfersAsset =
-      expiryPhase !== undefined || mode === "unrelated-forbidden";
-    const relinksAsset = mode.endsWith("-relink");
+      mode === "upload-asset" || mode === "unrelated-forbidden";
+    const relinksAsset = mode.endsWith("-relink") || mode === "changed-relink-scope";
     const hasSourceAsset =
       transfersAsset ||
       relinksAsset ||
@@ -95,7 +93,7 @@ test.each([
       id: "source-asset",
       projectId: "source",
       name: "image_storage.png",
-      type: "image",
+      type: "image" as const,
       format: "png",
       size: 10,
       meta: { width: 10, height: 10 },
@@ -112,8 +110,9 @@ test.each([
     };
     let stagedAsset: typeof sourceAsset | undefined;
     let reserved: string | undefined;
+    let attemptedGrants = 0;
     let attemptedRenewals = 0;
-    const sourceReads: string[] = [];
+    let sourceCatalogReads = 0;
     const relinkGrants: string[] = [];
     let createdFolder: typeof sourceFolder | undefined;
     const server = createServer(async (request, response) => {
@@ -135,155 +134,33 @@ test.each([
         response.writeHead(status, { "content-type": "application/json" });
         response.end(JSON.stringify(body));
       };
-      const readBody = async () => JSON.parse(await text(request));
-      if (
-        url.pathname === "/rest/page-copy/grant" &&
-        request.method === "GET"
-      ) {
-        return mode === "old-source" ? json({}, 404) : json(common);
-      }
-      if (url.pathname === "/rest/page-copy/grant") {
-        const body = await readBody();
-        if (body.renewGrant !== undefined) {
-          attemptedRenewals++;
-          expect(token).toBe("source-token");
-          expect(body).toEqual({
-            projectId: "source",
-            pageId: "source-home",
-            renewGrant: "source-grant",
-          });
-          if (mode === "revoked-renewal" || mode === "revoked-renewal-relink") {
-            return json({ code: "PAGE_COPY_RECOPY_REQUIRED" }, 409);
-          }
-          return json({
-            ...common,
-            grant: "fresh-grant",
-            storageScope:
-              mode === "changed-renewal-scope"
-                ? "other-scope"
-                : common.storageScope,
-          });
-        }
-        return json({ ...common, grant: "source-grant" });
-      }
-      if (url.pathname === "/rest/page-copy/content") {
-        expect(token).toBeUndefined();
-        const { kind, grant, assetId } = await readBody();
-        sourceReads.push(`${kind}:${grant}`);
-        if (
-          grant === "source-grant" &&
-          kind === expiryPhase &&
-          (kind === "asset" || stagedAsset !== undefined)
-        ) {
-          return json({ code: "PAGE_COPY_GRANT_EXPIRED" }, 403);
-        }
-        if (kind === "asset") {
-          expect(assetId).toBe(sourceAsset.id);
-          if (mode === "unrelated-forbidden") {
-            return json({}, 403);
-          }
-          response.writeHead(200, {
-            "content-type": "application/octet-stream",
-          });
-          response.end(Buffer.alloc(sourceAsset.size));
-          return;
-        }
-        return json({
-          source: {
-            projectId: "source",
-            pageId: "source-home",
-            buildId: "source-build",
-            version: 4,
+      const trpcError = (
+        trpcCode: string,
+        httpStatus: number,
+        webstudioCode?: string
+      ) => ({
+        error: {
+          message: webstudioCode ?? trpcCode,
+          code: -32000,
+          data: {
+            code: trpcCode,
+            httpStatus,
+            ...(webstudioCode === undefined ? {} : { webstudioCode }),
           },
-          storageScope: "shared-scope",
-          assets: hasSourceAsset
-            ? [
-                {
-                  ...sourceAsset,
-                  ...(mode === "renamed-asset"
-                    ? { filename: "new-image" }
-                    : {}),
-                  ...(mode === "changed-description"
-                    ? { description: "Updated" }
-                    : {}),
-                },
-              ]
-            : [],
-          folders:
-            hasSourceAsset && !transfersAsset
-              ? [
-                  {
-                    ...sourceFolder,
-                    ...(mode === "renamed-folder"
-                      ? { name: "New images" }
-                      : {}),
-                  },
-                ]
-              : [],
-        });
-      }
-      if (url.pathname === "/rest/page-copy/destination") {
-        if (request.method === "POST") {
-          if (transfersAsset || relinksAsset) {
-            const body = await readBody();
-            if (body.kind === "relink") {
-              expect(token).toBe("destination-token");
-              expect(createdFolder).toBeDefined();
-              expect(body.assets).toEqual([
-                {
-                  sourceId: sourceAsset.id,
-                  targetId: sourceAsset.id,
-                  expectedName: sourceAsset.name,
-                  folderId: createdFolder!.id,
-                },
-              ]);
-              relinkGrants.push(body.grant);
-              if (
-                body.grant === "source-grant" ||
-                mode === "expired-again-relink"
-              ) {
-                return json({ code: "PAGE_COPY_GRANT_EXPIRED" }, 403);
-              }
-              expect(body.grant).toBe("fresh-grant");
-              if (mode === "generic-error-relink") {
-                return json({}, 500);
-              }
-              expect(stagedAsset).toBeUndefined();
-              stagedAsset = {
-                ...sourceAsset,
-                projectId: "destination",
-                folderId: createdFolder!.id,
-              };
-              return json({ created: [stagedAsset], reused: [] });
-            }
-            if (body.kind === "reserve") {
-              expect(reserved).toBeUndefined();
-              reserved = body.assetId;
-              return json({
-                assetId: reserved,
-                name: "uploaded.png",
-                deduplicated: false,
-              });
-            }
-            expect(body.kind).toBe("commit");
-            expect(body.transfer.item.page.meta.socialImageAssetId).toBe(
-              stagedAsset?.id
-            );
-            attemptedCommits++;
-            return json({ version: 5 });
-          }
-          attemptedCommits++;
-          // The request body is deliberately discarded before losing the reply.
-          for await (const _ of request) {
-            continue;
-          }
-          response.destroy();
-          return;
+        },
+      });
+      if (url.pathname === `/rest/assets/${sourceAsset.id}/content`) {
+        expect(token).toBe("source-token");
+        if (mode === "unrelated-forbidden") {
+          return json({ errors: "Forbidden" }, 403);
         }
-        observedPageId = url.searchParams.get("pageId");
-        return observedPageId === null
-          ? json(common)
-          : json({ ...common, version: 5, pageExists: mode === "committed" });
+        response.writeHead(200, {
+          "content-type": "application/octet-stream",
+          [assetContentDescriptorHeader]:
+            serializeAssetContentDescriptor(sourceAsset),
+        });
+        response.end(Buffer.alloc(sourceAsset.size));
+        return;
       }
       if (url.pathname === "/rest/assets/uploads/uploaded.png") {
         expect(token).toBe("destination-token");
@@ -300,99 +177,303 @@ test.each([
         };
         return json({ uploadedAssets: [stagedAsset] });
       }
-      if (url.pathname === "/rest/assets") {
-        return json({ assets: stagedAsset === undefined ? [] : [stagedAsset] });
-      }
-      if (url.pathname === "/rest/assets/folders") {
-        if (request.method === "POST") {
-          if (relinksAsset) {
-            expect(createdFolder).toBeUndefined();
-            expect(token).toBe("destination-token");
-            const body = await readBody();
-            expect(body.name).toBe(sourceFolder.name);
-            createdFolder = {
-              ...sourceFolder,
-              id: "destination-folder",
-              projectId: "destination",
-            };
-            return json({ folder: createdFolder });
-          }
-          attemptedCommits++;
-          return json({ code: "UNEXPECTED_FOLDER_WRITE" }, 500);
-        }
-        return json({
-          folders: createdFolder === undefined ? [] : [createdFolder],
-        });
-      }
-      if (url.pathname === "/trpc/api.projects.permissions") {
-        return json([
-          {
-            result: {
-              data: {
-                apiContract: {
-                  version: publicApiContractVersion,
-                  operationIds: [],
+      if (url.pathname.startsWith("/trpc/")) {
+        const rawBody =
+          request.method === "POST" ? await text(request) : undefined;
+        const calls = parseTrpcBatchInputs(url, rawBody);
+        const results: unknown[] = [];
+        let shouldDestroy = false;
+        for (const [name, input] of calls) {
+          const payload = (input ?? {}) as Record<string, unknown>;
+          switch (name) {
+            case "api.projects.permissions":
+              results.push({
+                result: {
+                  data: {
+                    apiContract: {
+                      version: publicApiContractVersion,
+                      operationIds: [],
+                    },
+                  },
                 },
-              },
-            },
-          },
-        ]);
-      }
-      if (url.pathname === "/trpc/api.build.get") {
-        return json([
-          {
-            result: {
-              data: {
-                version: 4,
-                projectId,
-                buildId: common.buildId,
-                homePageId: pageId,
-                rootFolderId: "root-folder",
-                pages: [
-                  {
-                    id: pageId,
-                    name: "Home",
-                    path: "",
-                    rootInstanceId: "body",
-                    title: '""',
-                    meta:
-                      hasSourceAsset && isSource
-                        ? { socialImageAssetId: sourceAsset.id }
-                        : {},
+              });
+              break;
+            case "api.build.get":
+              results.push({
+                result: {
+                  data: {
+                    version: 4,
+                    projectId,
+                    buildId: common.buildId,
+                    homePageId: pageId,
+                    rootFolderId: "root-folder",
+                    pages: [
+                      {
+                        id: pageId,
+                        name: "Home",
+                        path: "",
+                        rootInstanceId: "body",
+                        title: '""',
+                        meta:
+                          hasSourceAsset && isSource
+                            ? { socialImageAssetId: sourceAsset.id }
+                            : {},
+                      },
+                    ],
+                    folders: [
+                      {
+                        id: "root-folder",
+                        name: "Pages",
+                        slug: "",
+                        children: [pageId],
+                      },
+                    ],
+                    instances: [
+                      {
+                        id: "body",
+                        component: "Body",
+                        type: "instance",
+                        children: [],
+                      },
+                    ],
+                    props: [],
+                    breakpoints: [],
+                    styles: [],
+                    styleSources: [],
+                    styleSourceSelections: [],
+                    dataSources: [],
+                    resources: [],
+                    assets: hasSourceAsset && isSource ? [sourceAsset] : [],
+                    assetFolders:
+                      hasSourceAsset && isSource && !transfersAsset
+                        ? [sourceFolder]
+                        : [],
                   },
-                ],
-                folders: [
-                  {
-                    id: "root-folder",
-                    name: "Pages",
-                    slug: "",
-                    children: [pageId],
+                },
+              });
+              break;
+            case "build.getPageCopySource":
+              if (mode === "old-source") {
+                results.push(trpcError("NOT_FOUND", 404));
+              } else {
+                results.push({ result: { data: common } });
+              }
+              break;
+            case "build.issuePageCopySourceGrant":
+              if (payload.renewGrant !== undefined) {
+                attemptedRenewals++;
+                expect(token).toBe("source-token");
+                expect(payload).toEqual({
+                  projectId: "source",
+                  pageId: "source-home",
+                  renewGrant: "source-grant",
+                });
+                if (mode === "revoked-renewal-relink") {
+                  results.push(
+                    trpcError("CONFLICT", 409, "PAGE_COPY_RECOPY_REQUIRED")
+                  );
+                } else {
+                  results.push({
+                    result: {
+                      data: {
+                        ...common,
+                        grant: "fresh-grant",
+                      },
+                    },
+                  });
+                }
+              } else {
+                attemptedGrants++;
+                results.push({
+                  result: {
+                    data: {
+                      ...common,
+                      grant: "source-grant",
+                      storageScope:
+                        mode === "changed-relink-scope"
+                          ? "other-scope"
+                          : common.storageScope,
+                    },
                   },
-                ],
-                instances: [
-                  {
-                    id: "body",
-                    component: "Body",
-                    type: "instance",
-                    children: [],
+                });
+              }
+              break;
+            case "build.getPageCopyDestination":
+              observedPageId =
+                typeof payload.pageId === "string" ? payload.pageId : null;
+              results.push({
+                result: {
+                  data:
+                    observedPageId === null
+                      ? common
+                      : {
+                          ...common,
+                          version: 5,
+                          pageExists: mode === "committed",
+                        },
+                },
+              });
+              break;
+            case "build.listProjectAssets":
+              if (isSource) {
+                sourceCatalogReads++;
+                results.push({
+                  result: {
+                    data: {
+                      assets: hasSourceAsset
+                        ? [
+                            {
+                              ...sourceAsset,
+                              ...(mode === "renamed-asset"
+                                ? { filename: "new-image" }
+                                : {}),
+                              ...(mode === "changed-description"
+                                ? { description: "Updated" }
+                                : {}),
+                            },
+                          ]
+                        : [],
+                    },
                   },
-                ],
-                props: [],
-                breakpoints: [],
-                styles: [],
-                styleSources: [],
-                styleSourceSelections: [],
-                dataSources: [],
-                resources: [],
-                assets: hasSourceAsset && isSource ? [sourceAsset] : [],
-                assetFolders:
-                  hasSourceAsset && isSource && !transfersAsset
-                    ? [sourceFolder]
-                    : [],
-              },
-            },
-          },
-        ]);
+                });
+              } else {
+                results.push({
+                  result: {
+                    data: {
+                      assets: stagedAsset === undefined ? [] : [stagedAsset],
+                    },
+                  },
+                });
+              }
+              break;
+            case "build.listProjectAssetFolders":
+              if (isSource) {
+                results.push({
+                  result: {
+                    data: {
+                      folders:
+                        hasSourceAsset && !transfersAsset
+                          ? [
+                              {
+                                ...sourceFolder,
+                                ...(mode === "renamed-folder"
+                                  ? { name: "New images" }
+                                  : {}),
+                              },
+                            ]
+                          : [],
+                    },
+                  },
+                });
+              } else {
+                results.push({
+                  result: {
+                    data: {
+                      folders:
+                        createdFolder === undefined ? [] : [createdFolder],
+                    },
+                  },
+                });
+              }
+              break;
+            case "build.createProjectAssetFolder":
+              if (relinksAsset) {
+                expect(createdFolder).toBeUndefined();
+                expect(token).toBe("destination-token");
+                expect(payload.name).toBe(sourceFolder.name);
+                createdFolder = {
+                  ...sourceFolder,
+                  id: "destination-folder",
+                  projectId: "destination",
+                };
+                results.push({ result: { data: { folder: createdFolder } } });
+              } else {
+                attemptedCommits++;
+                results.push(
+                  trpcError(
+                    "INTERNAL_SERVER_ERROR",
+                    500,
+                    "UNEXPECTED_FOLDER_WRITE"
+                  )
+                );
+              }
+              break;
+            case "build.reservePageCopyAsset":
+              expect(reserved).toBeUndefined();
+              reserved = String(payload.assetId);
+              results.push({
+                result: {
+                  data: {
+                    assetId: reserved,
+                    name: "uploaded.png",
+                    deduplicated: false,
+                  },
+                },
+              });
+              break;
+            case "build.relinkPageCopyAssets": {
+              expect(token).toBe("destination-token");
+              expect(createdFolder).toBeDefined();
+              expect(payload.assets).toEqual([
+                {
+                  sourceId: sourceAsset.id,
+                  targetId: sourceAsset.id,
+                  expectedName: sourceAsset.name,
+                  folderId: createdFolder!.id,
+                },
+              ]);
+              const grant = String(payload.grant);
+              relinkGrants.push(grant);
+              if (
+                grant === "source-grant" ||
+                mode === "expired-again-relink"
+              ) {
+                results.push(
+                  trpcError("FORBIDDEN", 403, "PAGE_COPY_GRANT_EXPIRED")
+                );
+                break;
+              }
+              expect(grant).toBe("fresh-grant");
+              if (mode === "generic-error-relink") {
+                results.push(trpcError("INTERNAL_SERVER_ERROR", 500));
+                break;
+              }
+              expect(stagedAsset).toBeUndefined();
+              stagedAsset = {
+                ...sourceAsset,
+                projectId: "destination",
+                folderId: createdFolder!.id,
+              };
+              results.push({
+                result: { data: { created: [stagedAsset], reused: [] } },
+              });
+              break;
+            }
+            case "build.commitPageCopyPatch":
+              if (transfersAsset || relinksAsset) {
+                const transfer = payload.transfer as {
+                  item: { page: { meta: { socialImageAssetId?: string } } };
+                };
+                expect(transfer.item.page.meta.socialImageAssetId).toBe(
+                  stagedAsset?.id
+                );
+                attemptedCommits++;
+                results.push({ result: { data: { version: 5 } } });
+              } else {
+                attemptedCommits++;
+                shouldDestroy = true;
+              }
+              break;
+            default:
+              results.push(trpcError("NOT_FOUND", 404));
+              break;
+          }
+        }
+        if (shouldDestroy) {
+          response.destroy();
+          return;
+        }
+        return json(results);
       }
       return json({ path: url.pathname }, 404);
     });
@@ -419,42 +500,24 @@ test.each([
       } else {
         const result = await operation;
         expect(result).toMatchObject(expected);
-        if (transfersAsset) {
-          expect(attemptedRenewals).toBe(expiryPhase === undefined ? 0 : 1);
-          if (mode === "renew-asset") {
-            expect(sourceReads).toEqual([
-              "manifest:source-grant",
-              "asset:source-grant",
-              "asset:fresh-grant",
-              "manifest:fresh-grant",
-            ]);
-          }
-          if (mode === "renew-manifest") {
-            expect(sourceReads).toEqual([
-              "manifest:source-grant",
-              "asset:source-grant",
-              "manifest:source-grant",
-              "manifest:fresh-grant",
-            ]);
-          }
-          if (mode === "revoked-renewal" || mode === "changed-renewal-scope") {
-            expect(result).toMatchObject({
-              artifacts: { assetIds: [stagedAsset?.id] },
-            });
-            expect(sourceReads.at(-1)).toBe("manifest:source-grant");
-          }
+        if (transfersAsset || dryRun) {
+          // Cross-cloud and dry-run authorize directly via source credentials without minting a grant.
+          expect(attemptedGrants).toBe(0);
+          expect(attemptedRenewals).toBe(0);
+          expect(sourceCatalogReads).toBeGreaterThanOrEqual(1);
         } else if (relinksAsset) {
-          expect(attemptedRenewals).toBe(1);
-          expect(relinkGrants).toEqual(
-            mode === "revoked-renewal-relink"
-              ? ["source-grant"]
-              : ["source-grant", "fresh-grant"]
-          );
-          expect(sourceReads).toEqual(
-            mode === "renew-relink"
-              ? ["manifest:source-grant", "manifest:fresh-grant"]
-              : ["manifest:source-grant"]
-          );
+          if (mode === "changed-relink-scope") {
+            expect(attemptedGrants).toBe(1);
+            expect(attemptedRenewals).toBe(0);
+          } else {
+            expect(attemptedGrants).toBe(1);
+            expect(attemptedRenewals).toBe(1);
+            expect(relinkGrants).toEqual(
+              mode === "revoked-renewal-relink"
+                ? ["source-grant"]
+                : ["source-grant", "fresh-grant"]
+            );
+          }
           if (mode !== "renew-relink") {
             expect(result).toMatchObject({
               artifacts: {
@@ -530,153 +593,167 @@ const startCollidingFontCopyServer = async ({
       response.writeHead(status, { "content-type": "application/json" });
       response.end(JSON.stringify(body));
     };
-    const readBody = async () => JSON.parse(await text(request));
-    if (url.pathname === "/rest/page-copy/grant") {
-      return request.method === "GET"
-        ? json(common)
-        : json({ ...common, grant: "source-grant" });
-    }
-    if (url.pathname === "/rest/page-copy/content") {
-      return json({
-        source: {
-          projectId: sourceFont.projectId,
-          pageId: "1h20UjWZB-95RdimqhTsN",
-          buildId: `${sourceFont.projectId}-build`,
-          version: 4,
-        },
-        storageScope: common.storageScope,
-        assets: [sourceFont],
-        folders: [],
-      });
-    }
-    if (url.pathname === "/rest/page-copy/destination") {
-      if (request.method !== "POST") {
-        const observed = url.searchParams.get("pageId");
-        const capability = supportsRelinkFilename
-          ? { supportsRelinkFilename: true }
-          : {};
-        return json(
-          observed === null
-            ? { ...common, ...capability }
-            : {
-                ...common,
-                ...capability,
-                version: 5,
-                pageExists: true,
-              }
-        );
-      }
-      const body = await readBody();
-      if (body.kind === "relink") {
-        relinkCalls.push(body.assets);
-        relinkedFont = {
-          ...sourceFont,
-          id: body.assets[0].targetId,
-          projectId: destinationFont.projectId,
-          filename:
-            relinkResponseMode === "preserve"
-              ? body.assets[0].filename
-              : relinkResponseMode === "strip"
-                ? undefined
-                : `${displayBasename} wrong`,
-        };
-        return json({ created: [relinkedFont], reused: [] });
-      }
-      expect(body.kind).toBe("commit");
-      commitCount += 1;
-      return json({ version: 5 });
-    }
-    if (url.pathname === "/rest/assets") {
-      return json({
-        assets:
-          relinkedFont === undefined
-            ? [destinationFont]
-            : [destinationFont, relinkedFont],
-      });
-    }
-    if (url.pathname === "/rest/assets/folders") {
-      return json({ folders: [] });
-    }
-    if (url.pathname === "/trpc/api.projects.permissions") {
-      return json([
-        {
-          result: {
-            data: {
-              apiContract: {
-                version: publicApiContractVersion,
-                operationIds: [],
+    if (url.pathname.startsWith("/trpc/")) {
+      const rawBody = request.method === "POST" ? await text(request) : undefined;
+      const calls = parseTrpcBatchInputs(url, rawBody);
+      const results: unknown[] = [];
+      for (const [name, input] of calls) {
+        const payload = (input ?? {}) as Record<string, unknown>;
+        switch (name) {
+          case "api.projects.permissions":
+            results.push({
+              result: {
+                data: {
+                  apiContract: {
+                    version: publicApiContractVersion,
+                    operationIds: [],
+                  },
+                },
               },
-            },
-          },
-        },
-      ]);
-    }
-    if (url.pathname === "/trpc/api.build.get") {
-      return json([
-        {
-          result: {
-            data: {
-              version: 4,
-              projectId,
-              buildId: common.buildId,
-              homePageId: pageId,
-              rootFolderId: "root-folder",
-              pages: [
-                {
-                  id: pageId,
-                  name: "Home",
-                  path: "",
-                  rootInstanceId: "body",
-                  title: '""',
-                  meta: {},
-                },
-              ],
-              folders: [
-                {
-                  id: "root-folder",
-                  name: "Pages",
-                  slug: "",
-                  children: [pageId],
-                },
-              ],
-              instances: [
-                {
-                  id: "body",
-                  component: "Body",
-                  type: "instance",
-                  children: [],
-                },
-              ],
-              props: [],
-              breakpoints: [],
-              styles: isSource
-                ? [
+            });
+            break;
+          case "api.build.get":
+            results.push({
+              result: {
+                data: {
+                  version: 4,
+                  projectId,
+                  buildId: common.buildId,
+                  homePageId: pageId,
+                  rootFolderId: "root-folder",
+                  pages: [
                     {
-                      styleSourceId: "body-style",
-                      breakpointId: "base",
-                      property: "fontFamily",
-                      value: { type: "fontFamily", value: ["Manrope"] },
+                      id: pageId,
+                      name: "Home",
+                      path: "",
+                      rootInstanceId: "body",
+                      title: '""',
+                      meta: {},
                     },
-                  ]
-                : [],
-              styleSources: isSource
-                ? [{ type: "local", id: "body-style" }]
-                : [],
-              styleSourceSelections: isSource
-                ? [{ instanceId: "body", values: ["body-style"] }]
-                : [],
-              dataSources: [],
-              resources: [],
-              assets: isSource
-                ? [sourceFont]
-                : relinkedFont === undefined
-                  ? [destinationFont]
-                  : [destinationFont, relinkedFont],
-              assetFolders: [],
-            },
-          },
-        },
-      ]);
+                  ],
+                  folders: [
+                    {
+                      id: "root-folder",
+                      name: "Pages",
+                      slug: "",
+                      children: [pageId],
+                    },
+                  ],
+                  instances: [
+                    {
+                      id: "body",
+                      component: "Body",
+                      type: "instance",
+                      children: [],
+                    },
+                  ],
+                  props: [],
+                  breakpoints: [],
+                  styles: isSource
+                    ? [
+                        {
+                          styleSourceId: "body-style",
+                          breakpointId: "base",
+                          property: "fontFamily",
+                          value: { type: "fontFamily", value: ["Manrope"] },
+                        },
+                      ]
+                    : [],
+                  styleSources: isSource
+                    ? [{ type: "local", id: "body-style" }]
+                    : [],
+                  styleSourceSelections: isSource
+                    ? [{ instanceId: "body", values: ["body-style"] }]
+                    : [],
+                  dataSources: [],
+                  resources: [],
+                  assets: isSource
+                    ? [sourceFont]
+                    : relinkedFont === undefined
+                      ? [destinationFont]
+                      : [destinationFont, relinkedFont],
+                  assetFolders: [],
+                },
+              },
+            });
+            break;
+          case "build.getPageCopySource":
+            results.push({ result: { data: common } });
+            break;
+          case "build.issuePageCopySourceGrant":
+            results.push({
+              result: { data: { ...common, grant: "source-grant" } },
+            });
+            break;
+          case "build.getPageCopyDestination": {
+            const observed =
+              typeof payload.pageId === "string" ? payload.pageId : null;
+            const capability = supportsRelinkFilename
+              ? { supportsRelinkFilename: true }
+              : {};
+            results.push({
+              result: {
+                data:
+                  observed === null
+                    ? { ...common, ...capability }
+                    : {
+                        ...common,
+                        ...capability,
+                        version: 5,
+                        pageExists: true,
+                      },
+              },
+            });
+            break;
+          }
+          case "build.listProjectAssets":
+            results.push({
+              result: {
+                data: {
+                  assets: isSource
+                    ? [sourceFont]
+                    : relinkedFont === undefined
+                      ? [destinationFont]
+                      : [destinationFont, relinkedFont],
+                },
+              },
+            });
+            break;
+          case "build.listProjectAssetFolders":
+            results.push({ result: { data: { folders: [] } } });
+            break;
+          case "build.relinkPageCopyAssets": {
+            const assets = payload.assets as Array<{
+              targetId: string;
+              filename?: string;
+            }>;
+            relinkCalls.push(assets);
+            relinkedFont = {
+              ...sourceFont,
+              id: assets[0].targetId,
+              projectId: destinationFont.projectId,
+              filename:
+                relinkResponseMode === "preserve"
+                  ? assets[0].filename
+                  : relinkResponseMode === "strip"
+                    ? undefined
+                    : `${displayBasename} wrong`,
+            };
+            results.push({
+              result: { data: { created: [relinkedFont], reused: [] } },
+            });
+            break;
+          }
+          case "build.commitPageCopyPatch":
+            commitCount += 1;
+            results.push({ result: { data: { version: 5 } } });
+            break;
+          default:
+            results.push({ error: { message: "NOT_FOUND", code: -32004 } });
+            break;
+        }
+      }
+      return json(results);
     }
     return json({ path: url.pathname }, 404);
   });

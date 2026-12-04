@@ -854,12 +854,16 @@ test("a deleted staged record does not block later peer edits or lose a pending 
   $assets.set(new Map([[staleAsset.id, staleAsset]]));
   $assetFolders.set(new Map());
   const request = vi.fn<typeof fetch>(async (input) => {
-    const path = new URL(String(input)).pathname;
-    if (path === "/rest/assets") {
-      return Response.json({ assets: [survivingAsset] });
+    const path = new URL(
+      typeof input === "string" || input instanceof URL
+        ? String(input)
+        : input.url
+    ).pathname;
+    if (path === "/trpc/build.listProjectAssets") {
+      return Response.json([{ result: { data: { assets: [survivingAsset] } } }]);
     }
-    if (path === "/rest/assets/folders") {
-      return Response.json({ folders: [] });
+    if (path === "/trpc/build.listProjectAssetFolders") {
+      return Response.json([{ result: { data: { folders: [] } } }]);
     }
     throw new Error(`Unexpected catalog request ${path}`);
   });

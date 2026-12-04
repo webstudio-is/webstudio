@@ -17,14 +17,14 @@ const identifier = z.string().min(1).max(256);
 
 export const pageCopySourceInput = z.object({
   projectId: identifier,
-  pageId: identifier,
+  pageId: identifier.optional(),
   assetIds: z.array(identifier).max(500),
 });
 
 const grantSource = pageCopySourceInput.omit({ assetIds: true }).extend({
   assetRevisions: z.record(identifier, z.string().regex(/^[a-zA-Z0-9_-]{43}$/)),
   buildId: identifier,
-  version: z.number().int().nonnegative(),
+  version: z.number().int().nonnegative().optional(),
 });
 const grantClaims = grantSource.extend({
   purpose: z.literal(purpose),
@@ -194,9 +194,9 @@ export const loadPageCopyBuildIdentity = async (
 };
 
 export const isCurrentPageCopyGrant = async (
-  source: z.infer<typeof grantSource>,
+  source: Pick<z.infer<typeof grantSource>, "projectId" | "buildId">,
   client: Client
 ) => {
   const current = await loadPageCopyBuildIdentity(source.projectId, client);
-  return current?.id === source.buildId && current.version === source.version;
+  return current?.id === source.buildId;
 };

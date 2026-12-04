@@ -1,4 +1,10 @@
+import deepEqual from "fast-deep-equal";
 import * as httpClient from "@webstudio-is/http-client";
+import { parseBuilderUrl } from "@webstudio-is/protocol";
+import {
+  assetContentDescriptorHeader,
+  parseAssetContentDescriptor,
+} from "@webstudio-is/protocol/asset-resource-api";
 import type {
   ConflictResolution,
   RootStyleConflictResolution,
@@ -8,6 +14,7 @@ import {
   type BuilderRuntimeMutation,
 } from "@webstudio-is/project-build/runtime";
 import {
+  collectPageTransferItems,
   executePageTransfer,
   pageCopyError,
   pageCopyFailure,
@@ -17,26 +24,33 @@ import {
   previewPageTransfer,
   projectPageCopyAssets,
   trackPageCopyFolder,
-  type PageTransferData,
+  type PageTransferItem,
 } from "@webstudio-is/project-build/transfer";
-import { createId, hasAssetsResourceUrl, type Asset } from "@webstudio-is/sdk";
+import {
+  createAssetFolderHierarchy,
+  createId,
+  hasAssetsResourceUrl,
+  type Asset,
+} from "@webstudio-is/sdk";
 import { fetch as builderFetch } from "../fetch.client";
 import { getWebstudioData } from "../instance-utils/data";
 import {
   commitGuardedPageCopy,
   createSyncChangesFromBuilderPatchPayload,
 } from "../sync/builder-patch";
+import { $authToken } from "../nano-states";
 import { $project } from "../sync/data-stores";
 import { draftPersistence } from "../sync/draft-persistence";
 import { externalContentSyncStore } from "../sync/sync-stores";
 import { invalidateAssets } from "../resources";
 import { startGlobalProgress } from "../global-progress";
-import { includeMdxAssetDependencies } from "./content-block-fragment";
 
 const sourceFetch = globalThis.fetch;
-export const hasPageCopyAssetsQuery = (item: PageTransferData) =>
-  [item.rootFragment, item.bodyFragment].some(({ resources }) =>
-    resources.some(hasAssetsResourceUrl)
+export const hasPageCopyAssetsQuery = (item: PageTransferItem) =>
+  collectPageTransferItems(item).some((entry) =>
+    [entry.rootFragment, entry.bodyFragment].some(({ resources }) =>
+      resources.some(hasAssetsResourceUrl)
+    )
   );
 
 export const getPageClipboardGrant = async ({
@@ -46,52 +60,53 @@ export const getPageClipboardGrant = async ({
   request = builderFetch,
   expectedRevision,
   sourceCatalog,
+  origin = window.location.origin,
+  requestOrigin = origin,
+  authToken,
 }: {
   projectId: string;
-  item: PageTransferData;
+  item: PageTransferItem;
   renewGrant?: string;
   request?: typeof fetch;
-  expectedRevision?: { buildId: string; version: number };
+  expectedRevision?: { buildId: string; version?: number };
   sourceCatalog?: Pick<
     ReturnType<typeof getWebstudioData>,
     "assets" | "assetFolders"
   >;
+  origin?: string;
+  requestOrigin?: string;
+  authToken?: string;
 }) => {
-  const connection = { origin: window.location.origin, projectId, request };
-  const pageId = item.page.id;
+  const connection = { origin, requestOrigin, projectId, authToken, request };
+  const pageId = item.type === "page" ? item.page.id : undefined;
   if (renewGrant !== undefined) {
     return httpClient.issuePageCopySourceGrant(connection, {
       pageId,
       renewGrant,
     });
   }
-  const fragments = [item.rootFragment, item.bodyFragment];
+  const fragments = collectPageTransferItems(item).flatMap((entry) => [
+    entry.rootFragment,
+    entry.bodyFragment,
+  ]);
   const assetIds = new Set(
     fragments.flatMap(({ assets }) => assets.map(({ id }) => id))
   );
-  if (hasPageCopyAssetsQuery(item)) {
-    if (sourceCatalog === undefined) {
-      // The clipboard alone cannot determine the results of a source query.
-      throw pageCopyError("PAGE_COPY_RECOPY_REQUIRED");
-    }
-    const { assets, assetFolders } = sourceCatalog;
-    const queries = getStaticAssetResourceDependencies(fragments, [
-      ...assets.values(),
-    ]);
-    const dependencies = await includeMdxAssetDependencies({
-      fragment: {
-        ...item.bodyFragment,
-        assets: [...queries.values()].flatMap(({ assets }) => assets),
-      },
-      projectId,
-      assets,
-      assetFolders,
-    });
-    if (dependencies.skippedAssetIds.length > 0) {
-      throw pageCopyError("PAGE_COPY_RECOPY_REQUIRED");
-    }
-    for (const { id } of dependencies.fragment.assets) {
-      assetIds.add(id);
+  const queries = hasPageCopyAssetsQuery(item)
+    ? sourceCatalog === undefined
+      ? (() => {
+          // The clipboard alone cannot determine the results of a source query.
+          throw pageCopyError("PAGE_COPY_RECOPY_REQUIRED");
+        })()
+      : getStaticAssetResourceDependencies(fragments, [
+          ...sourceCatalog.assets.values(),
+        ])
+    : undefined;
+  if (queries !== undefined) {
+    for (const { assets } of queries.values()) {
+      for (const { id } of assets) {
+        assetIds.add(id);
+      }
     }
   }
   return httpClient.issuePageCopySourceGrant(connection, {
@@ -105,8 +120,10 @@ export const transferBuilderPage = async ({
   item,
   sourceOrigin,
   sourceGrant,
+  sourceGrantError,
   sourceProjectId,
   sourceRevision,
+  hasRenderedScope = false,
   targetFolderId,
   projectId,
   conflictResolution,
@@ -116,11 +133,13 @@ export const transferBuilderPage = async ({
   destinationOrigin = window.location.origin,
   onProgress,
 }: {
-  item: PageTransferData;
+  item: PageTransferItem;
   sourceOrigin: string | undefined;
   sourceGrant: string | undefined;
+  sourceGrantError?: string;
   sourceProjectId: string | undefined;
-  sourceRevision: { buildId: string; version: number } | undefined;
+  sourceRevision: { buildId: string; version?: number } | undefined;
+  hasRenderedScope?: boolean;
   targetFolderId: string;
   projectId: string;
   conflictResolution: ConflictResolution | undefined;
@@ -141,6 +160,9 @@ export const transferBuilderPage = async ({
   if (originUrl.protocol !== "https:" && origin !== destinationOrigin) {
     throw pageCopyError("PAGE_COPY_SOURCE_UNSUPPORTED");
   }
+  const sameDeployment =
+    parseBuilderUrl(origin).sourceOrigin ===
+    parseBuilderUrl(destinationOrigin).sourceOrigin;
   const ownedProgress =
     onProgress === undefined ? startGlobalProgress(10) : undefined;
   const progress = ownedProgress ?? {
@@ -161,30 +183,78 @@ export const transferBuilderPage = async ({
     }
   };
   try {
+    const pageItems = collectPageTransferItems(item);
     const candidateProjects = new Set(
-      [item.rootFragment, item.bodyFragment].flatMap(({ assets }) =>
-        assets.map(({ projectId }) => projectId)
+      pageItems.flatMap((entry) =>
+        [entry.rootFragment, entry.bodyFragment].flatMap(({ assets }) =>
+          assets.map(({ projectId }) => projectId)
+        )
       )
     );
     const candidate =
       sourceProjectId ??
       (candidateProjects.size === 1 ? [...candidateProjects][0] : undefined);
+    const destinationAuthToken = $authToken.get();
+    if (sourceGrantError !== undefined) {
+      throw pageCopyError(sourceGrantError);
+    }
+    const canAuthSourceDirectly =
+      sameDeployment &&
+      sourceGrant === undefined &&
+      destinationAuthToken === undefined &&
+      candidate !== undefined;
+    if (sourceGrant === undefined && sameDeployment === false) {
+      throw pageCopyError("PAGE_COPY_SOURCE_UNAUTHORIZED");
+    }
+    if (sourceGrant === undefined && canAuthSourceDirectly === false) {
+      throw pageCopyError("PAGE_COPY_RECOPY_REQUIRED");
+    }
+    if (hasPageCopyAssetsQuery(item)) {
+      getStaticAssetResourceDependencies(
+        pageItems.flatMap((entry) => [entry.rootFragment, entry.bodyFragment]),
+        []
+      );
+    }
+    let sourceBuildId = sourceRevision?.buildId;
+    let sourceStorageScope: string | undefined;
+    let loadedSourceCatalog:
+      | {
+          assets: Map<string, Asset>;
+          assetFolders: Map<string, (typeof target.folders)[number]>;
+        }
+      | undefined;
     const renewSource = async (current?: string) => {
-      if (origin !== destinationOrigin || candidate === undefined) {
+      if (
+        !sameDeployment ||
+        destinationAuthToken !== undefined ||
+        candidate === undefined
+      ) {
         throw pageCopyError("PAGE_COPY_RECOPY_REQUIRED");
       }
-      return await getPageClipboardGrant({
+      const grantInfo = await getPageClipboardGrant({
         projectId: candidate,
         item,
         renewGrant: current,
+        sourceCatalog: loadedSourceCatalog,
+        expectedRevision:
+          current === undefined && sourceBuildId !== undefined
+            ? { buildId: sourceBuildId }
+            : undefined,
         request,
+        origin,
+        requestOrigin: destinationOrigin,
       });
+      if (
+        (sourceBuildId !== undefined && grantInfo.buildId !== sourceBuildId) ||
+        (sourceStorageScope !== undefined &&
+          grantInfo.storageScope !== sourceStorageScope) ||
+        typeof grantInfo.grant !== "string" ||
+        grantInfo.grant.length === 0
+      ) {
+        throw pageCopyError("PAGE_COPY_SOURCE_STALE");
+      }
+      return grantInfo;
     };
-    if (sourceGrant === undefined) {
-      const authorized = await renewSource();
-      sourceGrant = authorized.grant;
-      sourceRevision = authorized;
-    }
     let grant = sourceGrant;
     const isExpiredGrantError = (error: unknown) =>
       httpClient.getErrorStatus(error) === 403 &&
@@ -195,6 +265,9 @@ export const transferBuilderPage = async ({
     const withSourceGrant = async <Result>(
       read: (grant: string) => Promise<Result>
     ): Promise<Result> => {
+      if (grant === undefined) {
+        grant = (await renewSource()).grant;
+      }
       try {
         return await read(grant);
       } catch (error) {
@@ -205,6 +278,15 @@ export const transferBuilderPage = async ({
         return await read(grant);
       }
     };
+    const sourceConnection =
+      canAuthSourceDirectly && candidate !== undefined
+        ? {
+            origin,
+            requestOrigin: destinationOrigin,
+            projectId: candidate,
+            request,
+          }
+        : undefined;
     const readManifest = () =>
       withSourceGrant((current) =>
         httpClient.readPageCopySourceManifest(
@@ -215,7 +297,16 @@ export const transferBuilderPage = async ({
       );
     const awaitDraft = () =>
       draftPersistence.wait(projectId, { signal: AbortSignal.timeout(30_000) });
-    await awaitDraft();
+    await Promise.all([
+      awaitDraft(),
+      sameDeployment &&
+      candidate !== undefined &&
+      draftPersistence.isActive(candidate)
+        ? draftPersistence.wait(candidate, {
+            signal: AbortSignal.timeout(30_000),
+          })
+        : Promise.resolve(),
+    ]);
     const getCatalog = async () => {
       const [{ assets }, { folders }] = await Promise.all([
         httpClient.listProjectAssets(destination),
@@ -223,24 +314,79 @@ export const transferBuilderPage = async ({
       ]);
       return { assets, folders };
     };
+    const loadSource = async () => {
+      if (sourceConnection !== undefined) {
+        try {
+          const [info, { assets }, { folders }] = await Promise.all([
+            httpClient.getPageCopySource(sourceConnection),
+            httpClient.listProjectAssets(sourceConnection),
+            httpClient.listProjectAssetFolders(sourceConnection),
+          ]);
+          return {
+            source: {
+              projectId: sourceConnection.projectId,
+              pageId: item.type === "page" ? item.page.id : undefined,
+              buildId: info.buildId,
+              version: info.version,
+            },
+            storageScope: info.storageScope,
+            assets,
+            folders,
+          };
+        } catch (error) {
+          const status = httpClient.getErrorStatus(error);
+          if (status === 401 || status === 403) {
+            throw pageCopyError("PAGE_COPY_SOURCE_UNAUTHORIZED");
+          }
+          throw error;
+        }
+      }
+      return await readManifest();
+    };
     const [source, target, initial] = await Promise.all([
-      readManifest(),
+      loadSource(),
       getCatalog(),
       httpClient.getPageCopyDestination(destination),
     ]);
+    sourceBuildId = source.source.buildId;
+    sourceStorageScope = source.storageScope;
+    loadedSourceCatalog = {
+      assets: new Map(source.assets.map((asset) => [asset.id, asset])),
+      assetFolders: new Map(
+        source.folders.map((folder) => [folder.id, folder])
+      ),
+    };
     if (
-      source.source.pageId !== item.page.id ||
+      (item.type === "page" &&
+        source.source.pageId !== undefined &&
+        source.source.pageId !== item.page.id) ||
       (sourceProjectId !== undefined &&
         source.source.projectId !== sourceProjectId) ||
       (sourceRevision !== undefined &&
-        (source.source.buildId !== sourceRevision.buildId ||
-          source.source.version !== sourceRevision.version))
+        source.source.buildId !== sourceRevision.buildId)
     ) {
       throw pageCopyError("PAGE_COPY_SOURCE_UNAUTHORIZED");
     }
     const sameStorage = source.storageScope === initial.storageScope;
-    const read = (asset: Asset) =>
-      withSourceGrant((current) =>
+    const read = async (asset: Asset) => {
+      if (sourceConnection !== undefined) {
+        const response = await httpClient.readProjectAssetContent({
+          ...sourceConnection,
+          assetId: asset.id,
+        });
+        const descriptor = parseAssetContentDescriptor(
+          response.headers.get(assetContentDescriptorHeader)
+        );
+        if (
+          descriptor?.name !== asset.name ||
+          descriptor?.id !== asset.id ||
+          descriptor.projectId !== sourceConnection.projectId
+        ) {
+          throw pageCopyError("PAGE_COPY_SOURCE_STALE");
+        }
+        return response;
+      }
+      return await withSourceGrant((current) =>
         httpClient.readPageCopySourceAsset(
           origin,
           current,
@@ -248,6 +394,7 @@ export const transferBuilderPage = async ({
           readSourceRequest
         )
       );
+    };
     const plan = await planPageTransfer({
       item,
       source,
@@ -255,13 +402,13 @@ export const transferBuilderPage = async ({
       targetProjectId: projectId,
       sameStorage,
       sameProject: sameStorage && source.source.projectId === projectId,
-      hasRenderedScope: true,
+      hasRenderedScope,
       supportsRelinkFilename: initial.supportsRelinkFilename,
       readDocument: async (asset) => await (await read(asset)).text(),
     });
     progress.set(25);
 
-    const mutate = async (item: PageTransferData, state = getWebstudioData()) =>
+    const mutate = async (item: PageTransferItem, state = getWebstudioData()) =>
       await executeBuilderRuntimeOperation<
         BuilderRuntimeMutation<{ id: string; didReachBreakpointLimit: boolean }>
       >({
@@ -295,15 +442,34 @@ export const transferBuilderPage = async ({
     };
     let didReachBreakpointLimit = false;
     const artifacts = createPageCopyArtifacts();
-    let pendingPageId: string | undefined;
+    let pendingTargetId: string | undefined;
+    const scopedSourceAssets = plan.assets.map(({ source }) => source);
+    const sourceHierarchy = createAssetFolderHierarchy(
+      new Map(source.folders.map((folder) => [folder.id, folder]))
+    );
+    const scopedSourceFolders = new Map(
+      scopedSourceAssets.flatMap(({ folderId }) =>
+        sourceHierarchy
+          .getPath(folderId)
+          .map((folder) => [folder.id, folder] as const)
+      )
+    );
     const validateSource = async () => {
-      const current = await readManifest();
-      const byId = new Map(current.assets.map((asset) => [asset.id, asset]));
+      const current = await loadSource();
+      const assetsById = new Map(
+        current.assets.map((asset) => [asset.id, asset])
+      );
+      const foldersById = new Map(
+        current.folders.map((folder) => [folder.id, folder])
+      );
       if (
         current.source.buildId !== source.source.buildId ||
-        current.source.version !== source.source.version ||
-        plan.assets.some(
-          ({ source }) => byId.get(source.id)?.name !== source.name
+        current.storageScope !== source.storageScope ||
+        scopedSourceAssets.some(
+          (asset) => !deepEqual(asset, assetsById.get(asset.id))
+        ) ||
+        [...scopedSourceFolders].some(
+          ([id, folder]) => !deepEqual(folder, foldersById.get(id))
         )
       ) {
         throw pageCopyError("PAGE_COPY_SOURCE_STALE");
@@ -339,32 +505,44 @@ export const transferBuilderPage = async ({
             sameStorage,
             relink: async (plans) => {
               const targetIds = plans.map(({ target }) => target.id);
-              const { created, reused } = await withSourceGrant(
-                async (currentGrant) => {
-                  artifacts.unconfirmedAssetIds.push(...targetIds);
-                  try {
-                    return await httpClient.relinkPageCopyAssets(destination, {
-                      grant: currentGrant,
-                      expectedVersion: initial.version,
-                      assets: plans.map(({ source, target }) => ({
-                        sourceId: source.id,
-                        targetId: target.id,
-                        expectedName: source.name,
-                        folderId: target.folderId,
-                        ...(target.filename !== undefined &&
-                        target.filename !== source.filename
-                          ? { filename: target.filename }
-                          : {}),
-                      })),
+              const relinkAssets = plans.map(({ source, target }) => ({
+                sourceId: source.id,
+                targetId: target.id,
+                expectedName: source.name,
+                folderId: target.folderId,
+                ...(target.filename !== undefined &&
+                target.filename !== source.filename
+                  ? { filename: target.filename }
+                  : {}),
+              }));
+              const { created, reused } =
+                sourceConnection !== undefined
+                  ? await (() => {
+                      artifacts.unconfirmedAssetIds.push(...targetIds);
+                      return httpClient.relinkPageCopyAssets(destination, {
+                        sourceProjectId: source.source.projectId,
+                        expectedVersion: initial.version,
+                        assets: relinkAssets,
+                      });
+                    })()
+                  : await withSourceGrant(async (currentGrant) => {
+                      artifacts.unconfirmedAssetIds.push(...targetIds);
+                      try {
+                        return await httpClient.relinkPageCopyAssets(
+                          destination,
+                          {
+                            grant: currentGrant,
+                            expectedVersion: initial.version,
+                            assets: relinkAssets,
+                          }
+                        );
+                      } catch (error) {
+                        if (isExpiredGrantError(error)) {
+                          artifacts.unconfirmedAssetIds = [];
+                        }
+                        throw error;
+                      }
                     });
-                  } catch (error) {
-                    if (isExpiredGrantError(error)) {
-                      artifacts.unconfirmedAssetIds = [];
-                    }
-                    throw error;
-                  }
-                }
-              );
               artifacts.unconfirmedAssetIds = [];
               artifacts.assetIds.push(...created.map(({ id }) => id));
               for (const asset of created) {
@@ -444,7 +622,7 @@ export const transferBuilderPage = async ({
           const mutation = await mutate(item);
           didReachBreakpointLimit = mutation.result.didReachBreakpointLimit;
           assertProject();
-          pendingPageId = mutation.result.id;
+          pendingTargetId = mutation.result.id;
           const committed = await commitGuardedPageCopy({
             data: getWebstudioData(),
             payload: mutation.payload,
@@ -460,11 +638,22 @@ export const transferBuilderPage = async ({
           });
           if (committed !== true) {
             const observed = await httpClient
-              .getPageCopyDestination(destination, mutation.result.id)
+              .getPageCopyDestination(
+                destination,
+                item.type === "page" ? mutation.result.id : undefined,
+                mutation.result.id
+              )
               .catch(() => undefined);
-            if (observed?.pageExists !== true) {
-              if (committed === false && observed?.pageExists === false) {
-                pendingPageId = undefined;
+            if (
+              observed?.targetExists !== true &&
+              observed?.pageExists !== true
+            ) {
+              if (
+                committed === false &&
+                (observed?.targetExists === false ||
+                  observed?.pageExists === false)
+              ) {
+                pendingTargetId = undefined;
               }
               throw pageCopyError("PAGE_COPY_STALE");
             }
@@ -480,7 +669,7 @@ export const transferBuilderPage = async ({
       };
     } catch (error) {
       finishProgress(false);
-      return pageCopyFailure(error, artifacts, pendingPageId);
+      return pageCopyFailure(error, artifacts, pendingTargetId);
     }
   } finally {
     finishProgress(false);

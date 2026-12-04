@@ -17,6 +17,10 @@ const isServiceRequest = (request: Request) => {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   if (isServiceRequest(request) === false) {
+    // tRPC serves programmatic API calls, never browser document navigations.
+    if (request.headers.get("sec-fetch-mode") === "navigate") {
+      throw new Response(null, { status: 403, statusText: "Forbidden" });
+    }
     preventCrossOriginCookie(request);
     await ensureApiCsrf(request);
   }

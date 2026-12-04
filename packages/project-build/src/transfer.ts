@@ -59,9 +59,13 @@ import {
   type WebstudioFragment,
 } from "@webstudio-is/sdk";
 
-import type {
-  PageCopyData,
-  PageTransferData,
+import {
+  collectPageTransferItems,
+  type FolderTransferData,
+  type PageCopyData,
+  type PageTransferData,
+  type PageTransferItem,
+  type TemplateTransferData,
 } from "./runtime/data-formats/page-transfer";
 
 export * from "./runtime/data-formats/data-envelope";
@@ -539,7 +543,12 @@ const hasAssetQueryFilter = (where: StructuredAssetQueryWhereBinding) =>
 
 const hasUnsupportedAssetQueryDataLookup = (
   fragments: readonly WebstudioFragment[],
-  page: PageTransferData["page"],
+  pages: ReadonlyArray<{
+    title: string;
+    meta:
+      | PageTransferData["page"]["meta"]
+      | TemplateTransferData["template"]["meta"];
+  }>,
   dependencies: ReturnType<typeof getStaticAssetResourceDependencies>,
   targetIds: ReadonlyMap<string, string>
 ) => {
@@ -769,19 +778,21 @@ const hasUnsupportedAssetQueryDataLookup = (
       ])
     );
   }
-  expressions.push(
-    { value: page.title },
-    ...Object.values(page.meta).flatMap((value) => {
-      if (typeof value === "string") {
-        return [{ value }];
-      }
-      return Array.isArray(value)
-        ? value.flatMap((entry) =>
-            typeof entry.content === "string" ? [{ value: entry.content }] : []
-          )
-        : [];
-    })
-  );
+  for (const page of pages) {
+    expressions.push(
+      { value: page.title },
+      ...Object.values(page.meta).flatMap((value) => {
+        if (typeof value === "string") {
+          return [{ value }];
+        }
+        return Array.isArray(value)
+          ? value.flatMap((entry) =>
+              typeof entry.content === "string" ? [{ value: entry.content }] : []
+            )
+          : [];
+      })
+    );
+  }
 
   let hasLookup = false;
   const hasChangedAssetResource = (node: unknown, key?: string): boolean => {
@@ -1278,7 +1289,7 @@ const hasChangedAssetResourceQueryOrder = async (
   return false;
 };
 
-const hasTransferableDynamicContentBlockSource = (
+export const hasTransferableDynamicContentBlockSource = (
   fragment: WebstudioFragment,
   assetResourceDependencies: ReturnType<
     typeof getStaticAssetResourceDependencies
@@ -1508,13 +1519,43 @@ const getRelativeTransferPath = (from: string, to: string) => {
   return [...fromFolder.map(() => ".."), ...toParts].join("/");
 };
 
-const remapPageTransfer = (
-  item: PageTransferData,
+const remapPageTransfer = <Item extends PageTransferItem>(
+  item: Item,
   assets: ReadonlyMap<string, Asset>,
   assetResourceSourceIds: ReadonlyMap<string, readonly string[]>
-): PageTransferData => {
+): Item => {
   const mapId = (id: string | undefined) =>
     id === undefined ? undefined : (assets.get(id)?.id ?? id);
+  if (item.type === "folder") {
+    return {
+      ...item,
+      children: item.children.map((child) =>
+        remapPageTransfer(child, assets, assetResourceSourceIds)
+      ) as FolderTransferData["children"],
+    };
+  }
+  if (item.type === "template") {
+    return {
+      ...item,
+      rootFragment: remapPageTransferFragment(
+        item.rootFragment,
+        assets,
+        assetResourceSourceIds
+      ),
+      bodyFragment: remapPageTransferFragment(
+        item.bodyFragment,
+        assets,
+        assetResourceSourceIds
+      ),
+      template: {
+        ...item.template,
+        meta: {
+          ...item.template.meta,
+          socialImageAssetId: mapId(item.template.meta.socialImageAssetId),
+        },
+      },
+    };
+  }
   return {
     ...item,
     rootFragment: remapPageTransferFragment(
@@ -1544,7 +1585,7 @@ const remapPageTransfer = (
   };
 };
 
-export const planPageTransfer = async ({
+export const planPageTransfer = async <Item extends PageTransferItem>({
   item,
   source,
   target,
@@ -1556,7 +1597,7 @@ export const planPageTransfer = async ({
   readDocument,
   createAssetId = () => createId("nano"),
 }: {
-  item: PageTransferData;
+  item: Item;
   source: PageCopyCatalog;
   target: PageCopyCatalog;
   targetProjectId: string;
@@ -1567,7 +1608,11 @@ export const planPageTransfer = async ({
   readDocument: (asset: Asset) => Promise<string>;
   createAssetId?: () => string;
 }) => {
-  const fragments = [item.rootFragment, item.bodyFragment];
+  const pageItems = collectPageTransferItems(item);
+  const fragments = pageItems.flatMap((entry) => [
+    entry.rootFragment,
+    entry.bodyFragment,
+  ]);
   const assetResourceDependencies = sameProject
     ? new Map<
         string,
@@ -1630,8 +1675,14 @@ export const planPageTransfer = async ({
       includeAsset(asset.id);
     }
   }
-  includeAsset(item.page.meta.socialImageAssetId);
-  includeAsset(item.page.marketplace?.thumbnailAssetId);
+  for (const entry of pageItems) {
+    if (entry.type === "page") {
+      includeAsset(entry.page.meta.socialImageAssetId);
+      includeAsset(entry.page.marketplace?.thumbnailAssetId);
+    } else {
+      includeAsset(entry.template.meta.socialImageAssetId);
+    }
+  }
 
   const documents = new Map<
     string,
@@ -1881,7 +1932,9 @@ export const planPageTransfer = async ({
   if (
     hasUnsupportedAssetQueryDataLookup(
       fragments,
-      item.page,
+      pageItems.map((entry) =>
+        entry.type === "page" ? entry.page : entry.template
+      ),
       assetResourceDependencies,
       targetIds
     )
@@ -1955,29 +2008,34 @@ export const planPageTransfer = async ({
   };
 };
 
-export const previewPageTransfer = (
-  plan: Awaited<ReturnType<typeof planPageTransfer>>
-) => {
+export const previewPageTransfer = <Item extends PageTransferItem>(plan: {
+  item: Item;
+  assets: PageCopyAssetPlan[];
+  assetResourceSourceIds: ReadonlyMap<string, readonly string[]>;
+}) => {
   const assets = new Map(
     plan.assets.map(({ source, target }) => [source.id, target])
   );
   return remapPageTransfer(plan.item, assets, plan.assetResourceSourceIds);
 };
 
-export const executePageTransfer = async <Result extends { pageId: string }>({
+export const executePageTransfer = async <
+  Item extends PageTransferItem,
+  Result extends { pageId: string } = { pageId: string },
+>({
   plan,
   createFolder,
   stageAssets,
   readTarget,
   commit,
 }: {
-  plan: Awaited<ReturnType<typeof planPageTransfer>>;
+  plan: Awaited<ReturnType<typeof planPageTransfer<Item>>>;
   createFolder: (folder: AssetFolder) => Promise<AssetFolder>;
   stageAssets: (
     plans: PageCopyAssetPlan[]
   ) => Promise<ReadonlyMap<string, Asset>>;
   readTarget: () => Promise<PageCopyCatalog>;
-  commit: (item: PageTransferData, revision: string) => Promise<Result>;
+  commit: (item: Item, revision: string) => Promise<Result>;
 }) => {
   const folderIds = new Map<string, string>();
   const targetFolders = new Map(

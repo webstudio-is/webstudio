@@ -92,7 +92,11 @@ export const getCsrfTokenAndCookie = async (
 };
 
 export const checkCsrf = async (request: Request) => {
+  const hasExplicitAuthToken =
+    request.headers.has("x-auth-token") ||
+    new URL(request.url).searchParams.has("authToken");
   if (
+    hasExplicitAuthToken === false &&
     request.headers.get("sec-fetch-mode") === "navigate" &&
     request.method === "GET"
   ) {

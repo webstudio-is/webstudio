@@ -462,14 +462,16 @@ const insertCopiedTemplateMutable = ({
   copied,
   target,
   createId,
+  createTemplateId = createId,
 }: {
   template: PageTemplate;
   copied: NonNullable<ReturnType<typeof copyPageFragmentsMutable>>;
   target: { data: WebstudioData };
   createId: CreateId;
+  createTemplateId?: CreateId;
 }) => {
   const newTemplate = structuredClone(unwrap(template));
-  newTemplate.id = createId();
+  newTemplate.id = createTemplateId();
   newTemplate.rootInstanceId =
     copied.newInstanceIds.get(template.rootInstanceId) ??
     template.rootInstanceId;
@@ -1393,6 +1395,7 @@ export const insertTemplateCopyFromFragmentsMutable = ({
   contentModeCopyableProp,
   onBreakpointLimitMerge,
   createId = createNanoId,
+  createTemplateId = createId,
 }: {
   source: {
     template: PageTemplate;
@@ -1406,6 +1409,7 @@ export const insertTemplateCopyFromFragmentsMutable = ({
   contentModeCopyableProp?: ContentModeCopyableProp;
   onBreakpointLimitMerge?: () => void;
   createId?: CreateId;
+  createTemplateId?: CreateId;
 }) => {
   const copied = copyPageFragmentsMutable({
     target: target.data,
@@ -1427,6 +1431,7 @@ export const insertTemplateCopyFromFragmentsMutable = ({
     copied,
     target,
     createId,
+    createTemplateId,
   });
 };
 
@@ -1572,6 +1577,7 @@ export const insertFolderCopyFromDataMutable = ({
   onBreakpointLimitMerge,
   forceFolderCopySuffix = false,
   createId = createNanoId,
+  createFolderId = createId,
 }: {
   source: FolderCopyData;
   target: { data: WebstudioData; parentFolderId: Folder["id"] };
@@ -1582,6 +1588,7 @@ export const insertFolderCopyFromDataMutable = ({
   onBreakpointLimitMerge?: () => void;
   forceFolderCopySuffix?: boolean;
   createId?: CreateId;
+  createFolderId?: CreateId;
 }) => {
   const assertFolderFragments = (folder: FolderCopyData) => {
     for (const child of folder.children) {
@@ -1608,6 +1615,7 @@ export const insertFolderCopyFromDataMutable = ({
     onBreakpointLimitMerge,
     forceFolderCopySuffix,
     createId,
+    createFolderId,
     copyContext,
   });
 };
@@ -1661,6 +1669,7 @@ export const insertPageTransferItem = (
         rootStyleConflictResolution: input.rootStyleConflictResolution,
         onBreakpointLimitMerge,
         createId: context.createId,
+        createTemplateId: context.createPageId,
       });
     } else {
       id = insertFolderCopyFromDataMutable({
@@ -1671,6 +1680,7 @@ export const insertPageTransferItem = (
         rootStyleConflictResolution: input.rootStyleConflictResolution,
         onBreakpointLimitMerge,
         createId: context.createId,
+        createFolderId: context.createPageId,
       });
     }
   });
@@ -1701,6 +1711,7 @@ const insertFolderCopyFromDataWithContextMutable = ({
   onBreakpointLimitMerge,
   forceFolderCopySuffix,
   createId,
+  createFolderId = createId,
   copyContext,
 }: {
   source: FolderCopyData;
@@ -1712,6 +1723,7 @@ const insertFolderCopyFromDataWithContextMutable = ({
   onBreakpointLimitMerge?: () => void;
   forceFolderCopySuffix?: boolean;
   createId: CreateId;
+  createFolderId?: CreateId;
   copyContext: { didCopyRootFragment: boolean };
 }) => {
   const parentFolder = target.data.pages.folders.get(target.parentFolderId);
@@ -1721,7 +1733,7 @@ const insertFolderCopyFromDataWithContextMutable = ({
 
   const newFolder: Folder = {
     ...unwrap(source.folder),
-    id: createId(),
+    id: createFolderId(),
     name: deduplicateFolderName(
       target.data.pages,
       target.parentFolderId,

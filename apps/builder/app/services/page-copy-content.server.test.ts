@@ -167,6 +167,17 @@ test.each(["manifest", "asset"] as const)(
     );
     expect(invalid.status).toBe(403);
     expect(maybeSingle).not.toHaveBeenCalled();
+
+    // Unrelated whole-build version changes must not invalidate the grant when
+    // the buildId and asset/folder revisions still match.
+    const unaffectedByVersion = await action(
+      routeArgs(request("scoped-grant")) as ActionFunctionArgs
+    );
+    expect(unaffectedByVersion.status).toBe(200);
+
+    current.id = "other-build";
+    loadAssets.mockClear();
+    readFile.mockClear();
     const response = await action(
       routeArgs(request("scoped-grant")) as ActionFunctionArgs
     );
@@ -175,6 +186,7 @@ test.each(["manifest", "asset"] as const)(
     expect(loadAssets).not.toHaveBeenCalled();
     expect(readFile).not.toHaveBeenCalled();
 
+    current.id = source.buildId;
     current.version = source.version;
     const [asset] = await loadAssets();
     loadAssets.mockResolvedValueOnce([

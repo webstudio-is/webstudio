@@ -11,6 +11,7 @@ import {
   JsonAssetReferenceError,
   rewriteJsonAssetReferences,
 } from "@webstudio-is/content-engine";
+import { readProjectAssetContent } from "@webstudio-is/http-client";
 import {
   formatAssetName,
   getAssetUrl,
@@ -37,7 +38,17 @@ export const rewriteTransferredDocumentAssetReferences = async ({
   sourceAssets,
   sourceAssetPaths = {},
   importedAssets,
-  readSource = async (asset: Asset) => {
+  readSource = async (asset: Asset, imported?: Asset) => {
+    if (imported !== undefined && typeof window !== "undefined") {
+      const response = await readProjectAssetContent({
+        origin: window.location.origin,
+        requestOrigin: window.location.origin,
+        projectId,
+        assetId: imported.id,
+        request: builderFetch,
+      });
+      return response.text();
+    }
     const response = await builderFetch(getAssetUrl(asset, sourceOrigin));
     if (response.ok === false) {
       throw new Error(
@@ -65,7 +76,7 @@ export const rewriteTransferredDocumentAssetReferences = async ({
   sourceAssets: readonly Asset[];
   sourceAssetPaths?: Readonly<Record<string, string>>;
   importedAssets: ReadonlyMap<Asset["id"], Asset>;
-  readSource?: (asset: Asset) => Promise<string>;
+  readSource?: (asset: Asset, imported?: Asset) => Promise<string>;
   writeSource?: (asset: Asset, source: string) => Promise<void>;
 }) => {
   const assetPaths = new Map(
@@ -95,7 +106,7 @@ export const rewriteTransferredDocumentAssetReferences = async ({
     ) {
       continue;
     }
-    const source = await readSource(sourceAsset);
+    const source = await readSource(sourceAsset, imported);
     let rewritten: string;
     try {
       const rewrite =

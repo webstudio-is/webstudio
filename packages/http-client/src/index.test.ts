@@ -62,6 +62,7 @@ import {
   getPage,
   getPageByPath,
   getPageCopyDestination,
+  getPageCopySource,
   getBuildPatchSummary,
   getMarketplaceProduct,
   getProjectPermissions,
@@ -2243,14 +2244,12 @@ test("deletes an asset through the unified Assets endpoint", async () => {
   );
 });
 
-test("reads asset records and ranged content through the Assets REST data plane", async () => {
+test("reads asset records via tRPC and ranged content through the Assets REST data plane", async () => {
   const asset = createImageAssetFixture({ id: "asset-id" });
   const request = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(
-      new Response(JSON.stringify({ assets: [asset] }), {
-        headers: { "content-type": "application/json" },
-      })
+      Response.json([{ result: { data: { assets: [asset] } } }])
     )
     .mockResolvedValueOnce(
       new Response(JSON.stringify({ asset }), {
@@ -2274,12 +2273,15 @@ test("reads asset records and ranged content through the Assets REST data plane"
     })
   ).resolves.toMatchObject({ status: 206 });
 
+  expect(new URL(String(request.mock.calls[0]?.[0])).pathname).toBe(
+    "/trpc/build.listProjectAssets"
+  );
   const [contentUrl, contentInit] = request.mock.calls[2] as [URL, RequestInit];
   expect(contentUrl.pathname).toBe("/rest/assets/asset%2Fid/content");
   expect(new Headers(contentInit.headers).get("range")).toBe("bytes=2-5");
 });
 
-test("manages folders through the Assets REST data plane", async () => {
+test("manages page-copy folders through tRPC and folder edits through the Assets REST data plane", async () => {
   const folder = {
     id: "folder-1",
     projectId: apiParams.projectId,
@@ -2289,9 +2291,7 @@ test("manages folders through the Assets REST data plane", async () => {
   const request = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(
-      new Response(JSON.stringify({ folders: [folder] }), {
-        headers: { "content-type": "application/json" },
-      })
+      Response.json([{ result: { data: { folders: [folder] } } }])
     )
     .mockResolvedValueOnce(
       new Response(JSON.stringify({ folder }), {
@@ -2299,10 +2299,7 @@ test("manages folders through the Assets REST data plane", async () => {
       })
     )
     .mockResolvedValueOnce(
-      new Response(JSON.stringify({ folder }), {
-        status: 201,
-        headers: { "content-type": "application/json" },
-      })
+      Response.json([{ result: { data: { folder } } }])
     )
     .mockResolvedValueOnce(
       new Response(JSON.stringify({ folder: { ...folder, name: "Posts" } }), {
@@ -2340,8 +2337,11 @@ test("manages folders through the Assets REST data plane", async () => {
     })
   ).resolves.toBeUndefined();
 
-  expect((request.mock.calls[0]?.[0] as URL).pathname).toBe(
-    "/rest/assets/folders"
+  expect(new URL(String(request.mock.calls[0]?.[0])).pathname).toBe(
+    "/trpc/build.listProjectAssetFolders"
+  );
+  expect(new URL(String(request.mock.calls[2]?.[0])).pathname).toBe(
+    "/trpc/build.createProjectAssetFolder"
   );
   expect((request.mock.calls[3]?.[0] as URL).pathname).toBe(
     "/rest/assets/folders/folder%2Fid"
@@ -2772,7 +2772,7 @@ test("rejects project bundles over the import size limit", async () => {
   expect(requestCount).toBe(0);
 });
 
-test("getPageCopyDestination normalizes supportsRelinkFilename and relinkPageCopyAssets validates requested filenames", async () => {
+test("getPageCopyDestination normalizes supportsRelinkFilename and relinkPageCopyAssets validates requested filenames over tRPC", async () => {
   const baseAsset = createImageAssetFixture({
     id: "target-id",
     projectId: "destination",
@@ -2785,7 +2785,9 @@ test("getPageCopyDestination normalizes supportsRelinkFilename and relinkPageCop
     version: 3,
   };
 
-  const oldRequest: typeof fetch = async () => Response.json(baseProbe);
+  const oldRequest = vi.fn<typeof fetch>(async () =>
+    Response.json([{ result: { data: baseProbe } }])
+  );
   await expect(
     getPageCopyDestination({
       origin: "https://destination.example",
@@ -2796,9 +2798,15 @@ test("getPageCopyDestination normalizes supportsRelinkFilename and relinkPageCop
     ...baseProbe,
     supportsRelinkFilename: false,
   });
+  expect(new URL(String(oldRequest.mock.calls[0]?.[0])).pathname).toBe(
+    "/trpc/build.getPageCopyDestination"
+  );
 
-  const newRequest: typeof fetch = async () =>
-    Response.json({ ...baseProbe, supportsRelinkFilename: true });
+  const newRequest = vi.fn<typeof fetch>(async () =>
+    Response.json([
+      { result: { data: { ...baseProbe, supportsRelinkFilename: true } } },
+    ])
+  );
   await expect(
     getPageCopyDestination({
       origin: "https://destination.example",
@@ -2810,11 +2818,18 @@ test("getPageCopyDestination normalizes supportsRelinkFilename and relinkPageCop
     supportsRelinkFilename: true,
   });
 
-  const preservedRequest: typeof fetch = async () =>
-    Response.json({
-      created: [{ ...baseAsset, filename: "manrope copy" }],
-      reused: [],
-    });
+  const preservedRequest = vi.fn<typeof fetch>(async () =>
+    Response.json([
+      {
+        result: {
+          data: {
+            created: [{ ...baseAsset, filename: "manrope copy" }],
+            reused: [],
+          },
+        },
+      },
+    ])
+  );
   await expect(
     relinkPageCopyAssets(
       {
@@ -2839,13 +2854,47 @@ test("getPageCopyDestination normalizes supportsRelinkFilename and relinkPageCop
     created: [{ ...baseAsset, filename: "manrope copy" }],
     reused: [],
   });
+  expect(new URL(String(preservedRequest.mock.calls[0]?.[0])).pathname).toBe(
+    "/trpc/build.relinkPageCopyAssets"
+  );
+
+  await expect(
+    relinkPageCopyAssets(
+      {
+        origin: "https://destination.example",
+        projectId: "destination",
+        request: preservedRequest,
+      },
+      {
+        sourceProjectId: "source",
+        expectedVersion: 3,
+        assets: [
+          {
+            sourceId: "source-id",
+            expectedName: baseAsset.name,
+            targetId: "target-id",
+            filename: "manrope copy",
+          },
+        ],
+      }
+    )
+  ).resolves.toEqual({
+    created: [{ ...baseAsset, filename: "manrope copy" }],
+    reused: [],
+  });
 
   for (const badFilename of [undefined, "manrope", "wrong copy"]) {
     const badRequest: typeof fetch = async () =>
-      Response.json({
-        created: [{ ...baseAsset, filename: badFilename }],
-        reused: [],
-      });
+      Response.json([
+        {
+          result: {
+            data: {
+              created: [{ ...baseAsset, filename: badFilename }],
+              reused: [],
+            },
+          },
+        },
+      ]);
     await expect(
       relinkPageCopyAssets(
         {
@@ -2868,4 +2917,53 @@ test("getPageCopyDestination normalizes supportsRelinkFilename and relinkPageCop
       )
     ).rejects.toMatchObject({ code: "PAGE_COPY_DESTINATION_ASSET_MISMATCH" });
   }
+});
+
+test("uses redirect: error and cache: no-store on authenticated tRPC and content requests", async () => {
+  const seenInits: Array<Pick<RequestInit, "redirect" | "cache">> = [];
+  const request: typeof fetch = async (input, init) => {
+    seenInits.push({ redirect: init?.redirect, cache: init?.cache });
+    const pathname = new URL(
+      typeof input === "string" || input instanceof URL
+        ? String(input)
+        : input.url
+    ).pathname;
+    if (pathname.startsWith("/trpc/build.getPageCopySource")) {
+      return Response.json([
+        {
+          result: {
+            data: {
+              buildId: "b1",
+              version: 1,
+              storageScope: "shared",
+              contractVersion: "1",
+            },
+          },
+        },
+      ]);
+    }
+    if (pathname.startsWith("/rest/assets/")) {
+      return new Response("body", { status: 200 });
+    }
+    throw new Error(`Unexpected path: ${pathname}`);
+  };
+
+  await getPageCopySource({
+    origin: "https://source.example",
+    projectId: "source",
+    authToken: "token",
+    request,
+  });
+  await readProjectAssetContent({
+    origin: "https://source.example",
+    projectId: "source",
+    assetId: "asset-1",
+    authToken: "token",
+    request,
+  });
+
+  expect(seenInits).toEqual([
+    { redirect: "error", cache: "no-store" },
+    { redirect: "error", cache: "no-store" },
+  ]);
 });

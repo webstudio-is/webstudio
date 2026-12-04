@@ -89,15 +89,14 @@ const pageClipboardTransferItemInput = pageTransferItemInput.and(
     sourceOrigin: z.string().url().optional(),
     sourceProjectId: z.string().optional(),
     sourceGrant: z.string().optional(),
-    sourceGrantError: z
-      .literal("PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED")
-      .optional(),
+    sourceGrantError: z.string().min(1).optional(),
     sourceRevision: z
       .object({
         buildId: z.string(),
-        version: z.number().int().nonnegative(),
+        version: z.number().int().nonnegative().optional(),
       })
       .optional(),
+    hasRenderedScope: z.boolean().optional(),
     assetPaths: z.record(z.string(), z.string()).optional(),
   })
 );

@@ -32,6 +32,7 @@ import {
   createId,
   createAssetFolderHierarchy,
   findPageByIdOrPath,
+  type Asset,
   type WebstudioData,
 } from "@webstudio-is/sdk";
 import type { ApiConnection } from "../api-connection";
@@ -134,6 +135,23 @@ export const copyMcpPage = async ({
   };
   const documents = new Map<string, string>();
   const sameStorage = sourceInfo.storageScope === destinationInfo.storageScope;
+  const readSourceContent = async (asset: Pick<Asset, "id" | "name">) => {
+    const response = await httpClient.readProjectAssetContent({
+      ...source,
+      assetId: asset.id,
+    });
+    const descriptor = parseAssetContentDescriptor(
+      response.headers.get(assetContentDescriptorHeader)
+    );
+    if (
+      descriptor?.name !== asset.name ||
+      descriptor?.id !== asset.id ||
+      descriptor.projectId !== source.projectId
+    ) {
+      throw pageCopyError("PAGE_COPY_SOURCE_STALE");
+    }
+    return response;
+  };
   const plan = await planPageTransfer({
     item,
     source: {
@@ -147,74 +165,12 @@ export const copyMcpPage = async ({
     hasRenderedScope: false,
     supportsRelinkFilename: destinationInfo.supportsRelinkFilename,
     readDocument: async (asset) => {
-      const response = await httpClient.readProjectAssetContent({
-        ...source,
-        assetId: asset.id,
-      });
-      const descriptor = parseAssetContentDescriptor(
-        response.headers.get(assetContentDescriptorHeader)
-      );
-      if (
-        descriptor?.name !== asset.name ||
-        descriptor?.id !== asset.id ||
-        descriptor.projectId !== source.projectId
-      ) {
-        throw pageCopyError("PAGE_COPY_SOURCE_STALE");
-      }
+      const response = await readSourceContent(asset);
       const contents = await response.text();
       documents.set(asset.id, contents);
       return contents;
     },
   });
-  const issueGrant = async (
-    input: Parameters<typeof httpClient.issuePageCopySourceGrant>[1]
-  ) => {
-    const grantInfo = await httpClient.issuePageCopySourceGrant(source, input);
-    if (
-      grantInfo.version !== sourceInfo.version ||
-      grantInfo.buildId !== sourceInfo.buildId ||
-      grantInfo.storageScope !== sourceInfo.storageScope ||
-      typeof grantInfo.grant !== "string" ||
-      grantInfo.grant.length === 0
-    ) {
-      throw pageCopyError("PAGE_COPY_SOURCE_STALE");
-    }
-    return grantInfo.grant;
-  };
-  let sourceGrant = await issueGrant({
-    pageId: page.id,
-    assetIds: plan.assets.map(({ source }) => source.id),
-  });
-  const withSourceGrant = <Result>(
-    request: (grant: string) => Promise<Result>,
-    onGrantExpired?: () => void
-  ) => {
-    const attempt = async (canRenew: boolean): Promise<Result> => {
-      try {
-        return await request(sourceGrant);
-      } catch (error) {
-        if (
-          httpClient.getErrorStatus(error) !== 403 ||
-          typeof error !== "object" ||
-          error === null ||
-          !("code" in error) ||
-          error.code !== "PAGE_COPY_GRANT_EXPIRED"
-        ) {
-          throw error;
-        }
-        onGrantExpired?.();
-        if (canRenew === false) {
-          throw error;
-        }
-      }
-      sourceGrant = await issueGrant({
-        pageId: page.id,
-        renewGrant: sourceGrant,
-      });
-      return attempt(false);
-    };
-    return attempt(true);
-  };
   const scopedAssets = plan.assets.map(({ source }) => source);
   const sourceHierarchy = createAssetFolderHierarchy(sourceData.assetFolders);
   const scopedFolders = new Map(
@@ -225,23 +181,19 @@ export const copyMcpPage = async ({
     )
   );
   const validateSource = async () => {
-    const current = await withSourceGrant((grant) =>
-      httpClient.readPageCopySourceManifest(source.origin, grant)
-    );
-    const assetsById = new Map(
-      current.assets.map((asset) => [asset.id, asset])
-    );
+    const [currentInfo, { assets: currentAssets }, { folders: currentFolders }] =
+      await Promise.all([
+        httpClient.getPageCopySource(source),
+        httpClient.listProjectAssets(source),
+        httpClient.listProjectAssetFolders(source),
+      ]);
+    const assetsById = new Map(currentAssets.map((asset) => [asset.id, asset]));
     const foldersById = new Map(
-      current.folders.map((folder) => [folder.id, folder])
+      currentFolders.map((folder) => [folder.id, folder])
     );
     if (
-      current.source.version !== sourceInfo.version ||
-      current.source.buildId !== sourceInfo.buildId ||
-      current.source.projectId !== source.projectId ||
-      current.source.pageId !== page.id ||
-      current.storageScope !== sourceInfo.storageScope ||
-      current.assets.length !== scopedAssets.length ||
-      current.folders.length !== scopedFolders.size ||
+      currentInfo.buildId !== sourceInfo.buildId ||
+      currentInfo.storageScope !== sourceInfo.storageScope ||
       scopedAssets.some(
         (asset) => !deepEqual(asset, assetsById.get(asset.id))
       ) ||
@@ -275,12 +227,56 @@ export const copyMcpPage = async ({
     };
   }
 
+  const issueGrant = async (
+    input: Parameters<typeof httpClient.issuePageCopySourceGrant>[1]
+  ) => {
+    const grantInfo = await httpClient.issuePageCopySourceGrant(source, input);
+    if (
+      grantInfo.buildId !== sourceInfo.buildId ||
+      grantInfo.storageScope !== sourceInfo.storageScope ||
+      typeof grantInfo.grant !== "string" ||
+      grantInfo.grant.length === 0
+    ) {
+      throw pageCopyError("PAGE_COPY_SOURCE_STALE");
+    }
+    return grantInfo.grant;
+  };
+  let sourceGrant: string | undefined;
+  const withSourceGrant = <Result>(
+    assetIds: string[],
+    request: (grant: string) => Promise<Result>,
+    onGrantExpired?: () => void
+  ) => {
+    const attempt = async (canRenew: boolean): Promise<Result> => {
+      sourceGrant ??= await issueGrant({ pageId: page.id, assetIds });
+      try {
+        return await request(sourceGrant);
+      } catch (error) {
+        if (
+          httpClient.getErrorStatus(error) !== 403 ||
+          typeof error !== "object" ||
+          error === null ||
+          !("code" in error) ||
+          error.code !== "PAGE_COPY_GRANT_EXPIRED"
+        ) {
+          throw error;
+        }
+        onGrantExpired?.();
+        if (canRenew === false) {
+          throw error;
+        }
+      }
+      sourceGrant = await issueGrant({
+        pageId: page.id,
+        renewGrant: sourceGrant,
+      });
+      return attempt(false);
+    };
+    return attempt(true);
+  };
+
   const artifacts = createPageCopyArtifacts();
   let pendingPageId: string | undefined;
-  const readAsset = (asset: (typeof plan.assets)[number]["source"]) =>
-    withSourceGrant((grant) =>
-      httpClient.readPageCopySourceAsset(source.origin, grant, asset)
-    );
   try {
     return await executePageTransfer({
       plan,
@@ -313,6 +309,7 @@ export const copyMcpPage = async ({
                 : {}),
             }));
             const { created, reused } = await withSourceGrant(
+              assets.map(({ sourceId }) => sourceId),
               (grant) => {
                 artifacts.unconfirmedAssetIds = assets.map(
                   ({ targetId }) => targetId
@@ -338,7 +335,7 @@ export const copyMcpPage = async ({
               source,
               target,
               document,
-              read: readAsset,
+              read: readSourceContent,
               onReserveStarted: () =>
                 artifacts.unconfirmedAssetIds.push(target.id),
               onReserved: (reservation) => {
