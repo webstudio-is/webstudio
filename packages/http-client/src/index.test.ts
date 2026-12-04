@@ -2298,9 +2298,7 @@ test("manages page-copy folders through tRPC and folder edits through the Assets
         headers: { "content-type": "application/json" },
       })
     )
-    .mockResolvedValueOnce(
-      Response.json([{ result: { data: { folder } } }])
-    )
+    .mockResolvedValueOnce(Response.json([{ result: { data: { folder } } }]))
     .mockResolvedValueOnce(
       new Response(JSON.stringify({ folder: { ...folder, name: "Posts" } }), {
         headers: { "content-type": "application/json" },

@@ -6,8 +6,14 @@ import { publicApiContractVersion } from "@webstudio-is/protocol";
 import { assetFolders, type Asset, type AssetFolder } from "@webstudio-is/sdk";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import { getPageCopyAssetCatalogRevision } from "@webstudio-is/project-build/transfer";
-import { loadDevBuildByProjectId, loadRawBuildById } from "@webstudio-is/project-build/server";
-import { action as trpcRouteAction, loader as trpcRouteLoader } from "~/routes/trpc.$";
+import {
+  loadDevBuildByProjectId,
+  loadRawBuildById,
+} from "@webstudio-is/project-build/server";
+import {
+  action as trpcRouteAction,
+  loader as trpcRouteLoader,
+} from "~/routes/trpc.$";
 import {
   AuthorizationError,
   authorizeProject,
@@ -163,9 +169,7 @@ const callTrpcBatch = async ({
     req: new Request(url, {
       method,
       headers:
-        method === "POST"
-          ? { "content-type": "application/json" }
-          : undefined,
+        method === "POST" ? { "content-type": "application/json" } : undefined,
       body: method === "POST" ? JSON.stringify({ "0": input }) : undefined,
     }),
     router: appRouter,

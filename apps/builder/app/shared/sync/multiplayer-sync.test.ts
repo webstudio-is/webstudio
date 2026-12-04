@@ -860,7 +860,9 @@ test("a deleted staged record does not block later peer edits or lose a pending 
         : input.url
     ).pathname;
     if (path === "/trpc/build.listProjectAssets") {
-      return Response.json([{ result: { data: { assets: [survivingAsset] } } }]);
+      return Response.json([
+        { result: { data: { assets: [survivingAsset] } } },
+      ]);
     }
     if (path === "/trpc/build.listProjectAssetFolders") {
       return Response.json([{ result: { data: { folders: [] } } }]);

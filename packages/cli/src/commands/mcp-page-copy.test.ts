@@ -81,7 +81,8 @@ test.each([
     let observedPageId: string | null = null;
     const transfersAsset =
       mode === "upload-asset" || mode === "unrelated-forbidden";
-    const relinksAsset = mode.endsWith("-relink") || mode === "changed-relink-scope";
+    const relinksAsset =
+      mode.endsWith("-relink") || mode === "changed-relink-scope";
     const hasSourceAsset =
       transfersAsset ||
       relinksAsset ||
@@ -424,10 +425,7 @@ test.each([
               ]);
               const grant = String(payload.grant);
               relinkGrants.push(grant);
-              if (
-                grant === "source-grant" ||
-                mode === "expired-again-relink"
-              ) {
+              if (grant === "source-grant" || mode === "expired-again-relink") {
                 results.push(
                   trpcError("FORBIDDEN", 403, "PAGE_COPY_GRANT_EXPIRED")
                 );
@@ -594,7 +592,8 @@ const startCollidingFontCopyServer = async ({
       response.end(JSON.stringify(body));
     };
     if (url.pathname.startsWith("/trpc/")) {
-      const rawBody = request.method === "POST" ? await text(request) : undefined;
+      const rawBody =
+        request.method === "POST" ? await text(request) : undefined;
       const calls = parseTrpcBatchInputs(url, rawBody);
       const results: unknown[] = [];
       for (const [name, input] of calls) {

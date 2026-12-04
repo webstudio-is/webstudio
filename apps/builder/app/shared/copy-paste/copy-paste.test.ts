@@ -403,7 +403,9 @@ test("preserves user gesture with ClipboardItem promise during share-link copy a
     await waitForClipboardEvent();
     const text = await (await writtenItems[0].getType("text/plain")).text();
     expect(text).toContain('"sourceGrant":"share-grant"');
-    expect(text).toContain('"sourceRevision":{"buildId":"build-1","version":1}');
+    expect(text).toContain(
+      '"sourceRevision":{"buildId":"build-1","version":1}'
+    );
   } finally {
     fetchSpy.mockRestore();
     abortController.abort();

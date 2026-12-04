@@ -181,12 +181,15 @@ export const copyMcpPage = async ({
     )
   );
   const validateSource = async () => {
-    const [currentInfo, { assets: currentAssets }, { folders: currentFolders }] =
-      await Promise.all([
-        httpClient.getPageCopySource(source),
-        httpClient.listProjectAssets(source),
-        httpClient.listProjectAssetFolders(source),
-      ]);
+    const [
+      currentInfo,
+      { assets: currentAssets },
+      { folders: currentFolders },
+    ] = await Promise.all([
+      httpClient.getPageCopySource(source),
+      httpClient.listProjectAssets(source),
+      httpClient.listProjectAssetFolders(source),
+    ]);
     const assetsById = new Map(currentAssets.map((asset) => [asset.id, asset]));
     const foldersById = new Map(
       currentFolders.map((folder) => [folder.id, folder])

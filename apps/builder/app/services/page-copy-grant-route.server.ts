@@ -188,12 +188,17 @@ export const executeIssuePageCopySourceGrant = async (
     "assetIds" in source ? [...new Set(source.assetIds)] : old!.assetIds;
   const [build, requestedAssets, folders] = await Promise.all([
     resolvedDeps.loadBuild(context, source.projectId),
-    resolvedDeps.loadAssets(source.projectId, context.postgrest.client, assetIds),
+    resolvedDeps.loadAssets(
+      source.projectId,
+      context.postgrest.client,
+      assetIds
+    ),
     resolvedDeps.loadFolders(source.projectId, context.postgrest.client),
   ]);
   const targetPageId = source.pageId ?? old?.pageId;
   if (
-    (targetPageId !== undefined && build.pages.pages.has(targetPageId) === false) ||
+    (targetPageId !== undefined &&
+      build.pages.pages.has(targetPageId) === false) ||
     requestedAssets.length !== assetIds.length
   ) {
     throw new PageCopyControlError(404, "NOT_FOUND");
@@ -245,10 +250,7 @@ export const executeIssuePageCopySourceGrant = async (
     buildId: build.id,
     version: build.version,
   });
-  if (
-    grant === undefined ||
-    grant.length > pageCopyGrantRequestBytes - 2048
-  ) {
+  if (grant === undefined || grant.length > pageCopyGrantRequestBytes - 2048) {
     throw new PageCopyControlError(413, "PAGE_COPY_SOURCE_UNSUPPORTED");
   }
   return {
@@ -259,40 +261,41 @@ export const executeIssuePageCopySourceGrant = async (
   };
 };
 
-export const createPageCopyGrantAction =
-  (deps: Partial<typeof dependencies> = {}) => {
-    const resolvedDeps = { ...dependencies, ...deps };
-    return async ({ request }: ActionFunctionArgs) => {
-      if (request.method !== "POST") {
-        return new Response(null, { status: 405 });
-      }
-      preventCrossOriginCookie(request);
-      await resolvedDeps.checkCsrf(request);
+export const createPageCopyGrantAction = (
+  deps: Partial<typeof dependencies> = {}
+) => {
+  const resolvedDeps = { ...dependencies, ...deps };
+  return async ({ request }: ActionFunctionArgs) => {
+    if (request.method !== "POST") {
+      return new Response(null, { status: 405 });
+    }
+    preventCrossOriginCookie(request);
+    await resolvedDeps.checkCsrf(request);
+    try {
+      let source;
       try {
-        let source;
-        try {
-          source = pageCopyGrantInput.parse(
-            await readAssetRestJson(request, pageCopyGrantRequestBytes)
-          );
-        } catch {
-          return json({ code: "PAGE_COPY_INVALID_INPUT" }, { status: 400 });
-        }
-        const context = await resolvedDeps.authorize(request, source.projectId);
-        const result = await executeIssuePageCopySourceGrant(
-          source,
-          context,
-          resolvedDeps
+        source = pageCopyGrantInput.parse(
+          await readAssetRestJson(request, pageCopyGrantRequestBytes)
         );
-        return json(result, { headers: privateNoStoreResponseHeaders });
-      } catch (error) {
-        if (error instanceof PageCopyControlError) {
-          return error.status === 404
-            ? new Response(null, { status: 404 })
-            : json({ code: error.code }, { status: error.status });
-        }
-        return assetRestErrorResponse(error);
+      } catch {
+        return json({ code: "PAGE_COPY_INVALID_INPUT" }, { status: 400 });
       }
-    };
+      const context = await resolvedDeps.authorize(request, source.projectId);
+      const result = await executeIssuePageCopySourceGrant(
+        source,
+        context,
+        resolvedDeps
+      );
+      return json(result, { headers: privateNoStoreResponseHeaders });
+    } catch (error) {
+      if (error instanceof PageCopyControlError) {
+        return error.status === 404
+          ? new Response(null, { status: 404 })
+          : json({ code: error.code }, { status: error.status });
+      }
+      return assetRestErrorResponse(error);
+    }
   };
+};
 
 export const handlePageCopyRoute = createPageCopyGrantAction();

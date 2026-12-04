@@ -378,12 +378,8 @@ export const executeRelinkPageCopyAssets = async ({
   if (!sourceIsCurrent || build.version !== input.expectedVersion) {
     throw new PageCopyControlError(409, "PAGE_COPY_STALE");
   }
-  const sourceAssets = new Map(
-    source.assets.map((asset) => [asset.id, asset])
-  );
-  const targetAssets = new Map(
-    target.assets.map((asset) => [asset.id, asset])
-  );
+  const sourceAssets = new Map(source.assets.map((asset) => [asset.id, asset]));
+  const targetAssets = new Map(target.assets.map((asset) => [asset.id, asset]));
   const sourceFolders = new Map(
     source.assetFolders.map((folder) => [folder.id, folder])
   );
@@ -417,7 +413,11 @@ export const executeRelinkPageCopyAssets = async ({
       sourceAsset === undefined ||
       sourceAsset.name !== item.expectedName ||
       (grant !== undefined &&
-        !matchesGrantedAssetRevisions(grant, [sourceAsset], source.assetFolders))
+        !matchesGrantedAssetRevisions(
+          grant,
+          [sourceAsset],
+          source.assetFolders
+        ))
     ) {
       throw new PageCopyControlError(409, "PAGE_COPY_STALE");
     }

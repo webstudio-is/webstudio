@@ -787,7 +787,9 @@ const hasUnsupportedAssetQueryDataLookup = (
         }
         return Array.isArray(value)
           ? value.flatMap((entry) =>
-              typeof entry.content === "string" ? [{ value: entry.content }] : []
+              typeof entry.content === "string"
+                ? [{ value: entry.content }]
+                : []
             )
           : [];
       })

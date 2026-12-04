@@ -2909,10 +2909,13 @@ export const issuePageCopySourceGrant = async (
   version: number;
 }> =>
   await callPageCopyTrpc(() =>
-    createAuthTrpcClient(connection).mutation("build.issuePageCopySourceGrant", {
-      projectId: connection.projectId,
-      ...input,
-    })
+    createAuthTrpcClient(connection).mutation(
+      "build.issuePageCopySourceGrant",
+      {
+        projectId: connection.projectId,
+        ...input,
+      }
+    )
   );
 
 export const readPageCopySourceManifest = async (

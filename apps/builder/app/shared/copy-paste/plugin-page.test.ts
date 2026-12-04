@@ -113,12 +113,11 @@ const respondTrpcBatch = async (
   const calls = parseTrpcBatchInputs(url, init);
   const results = [];
   for (const [name, input] of calls) {
-    const result = await handler(name, (input ?? {}) as Record<string, unknown>);
-    if (
-      typeof result === "object" &&
-      result !== null &&
-      "error" in result
-    ) {
+    const result = await handler(
+      name,
+      (input ?? {}) as Record<string, unknown>
+    );
+    if (typeof result === "object" && result !== null && "error" in result) {
       results.push(result);
     } else {
       results.push({ result: { data: result } });
@@ -482,7 +481,12 @@ test("copies local page data when draft persistence has failed, including asset-
       new Map([
         [
           "other-body",
-          { id: "other-body", type: "instance", component: "Body", children: [] },
+          {
+            id: "other-body",
+            type: "instance",
+            component: "Body",
+            children: [],
+          },
         ],
       ])
     );
@@ -1224,7 +1228,8 @@ test("copies the fixed Assets query results and their document dependencies", as
 
     const crossCloud = JSON.parse(String(clipboard));
     delete crossCloud["@webstudio/page/v0.1"].sourceGrant;
-    crossCloud["@webstudio/page/v0.1"].sourceOrigin = "https://other-cloud.example";
+    crossCloud["@webstudio/page/v0.1"].sourceOrigin =
+      "https://other-cloud.example";
     await expect(paste(JSON.stringify(crossCloud))).resolves.toMatchObject({
       success: false,
       error: "Could not authorize access to the source project.",
@@ -1494,10 +1499,7 @@ test("cancels page paste when global root style resolution is cancelled", async 
   }
   sourcePage.meta.socialImageAssetId = sourceAsset.id;
   $assets.set(new Map([[sourceAsset.id, sourceAsset]]));
-  const clipboardData = await copyPageData(
-    "source-page",
-    mockCopyGrantRequest
-  );
+  const clipboardData = await copyPageData("source-page", mockCopyGrantRequest);
 
   const targetPages = setupProjectWithRootStyle({
     projectId: "target-project",
@@ -2086,7 +2088,11 @@ test("renews an expired same-origin grant before pasting an unchanged assetless 
             renewGrant: "expired-grant",
           });
           order.push("renew");
-          return { grant: "fresh-grant", ...item.sourceRevision, storageScope: "shared" };
+          return {
+            grant: "fresh-grant",
+            ...item.sourceRevision,
+            storageScope: "shared",
+          };
         }
         if (name === "build.getPageCopyDestination") {
           return {
@@ -2320,7 +2326,8 @@ test("ordinary assetless Copy is synchronous and local even during pending draft
     createdAt: "2026-01-01T00:00:00.000Z",
     meta: { width: 1, height: 1 },
   };
-  sourcePages.pages.get("source-home")!.meta.socialImageAssetId = sourceAsset.id;
+  sourcePages.pages.get("source-home")!.meta.socialImageAssetId =
+    sourceAsset.id;
   $pages.set(sourcePages);
   $assets.set(new Map([[sourceAsset.id, sourceAsset]]));
   $instances.set(
@@ -2505,11 +2512,14 @@ test("ordinary assetless Copy is synchronous and local even during pending draft
     }
   });
   try {
-    const pasting = handlePastePage(grantlessAssetRaw, ROOT_FOLDER_ID, (input) =>
-      transferBuilderPage({
-        ...input,
-        request: destinationRequest,
-      })
+    const pasting = handlePastePage(
+      grantlessAssetRaw,
+      ROOT_FOLDER_ID,
+      (input) =>
+        transferBuilderPage({
+          ...input,
+          request: destinationRequest,
+        })
     );
     await Promise.resolve();
     expect(order).toEqual([]);
@@ -3645,9 +3655,7 @@ test("same-cloud folder and template pastes reuse assets and create asset folder
       expect($assetFolders.get().get("target-asset-folder")?.name).toBe(
         "Media"
       );
-      expect($assets.get().get(asset.id)?.folderId).toBe(
-        "target-asset-folder"
-      );
+      expect($assets.get().get(asset.id)?.folderId).toBe("target-asset-folder");
     } finally {
       unsubscribe();
       draftPersistence.reset();
@@ -3709,9 +3717,9 @@ test("supports same-cloud logged-in source to share-link destination via source 
     mockCopyGrantRequest
   )) as string;
   expect(typeof grantedClipboard).toBe("string");
-  expect(
-    JSON.parse(grantedClipboard)["@webstudio/page/v0.1"].sourceGrant
-  ).toBe("source-grant");
+  expect(JSON.parse(grantedClipboard)["@webstudio/page/v0.1"].sourceGrant).toBe(
+    "source-grant"
+  );
 
   const grantlessPayload = JSON.parse(grantedClipboard);
   delete grantlessPayload["@webstudio/page/v0.1"].sourceGrant;
@@ -3798,8 +3806,7 @@ test("supports same-cloud logged-in source to share-link destination via source 
         }
         if (name === "build.listProjectAssets") {
           return {
-            assets:
-              relinkedAsset === undefined ? [] : [relinkedAsset],
+            assets: relinkedAsset === undefined ? [] : [relinkedAsset],
           };
         }
         if (name === "build.listProjectAssetFolders") {
@@ -4100,7 +4107,12 @@ test.each(["page", "template", "folder"] as const)(
       new Map<Instance["id"], Instance>([
         [
           "home-body",
-          { id: "home-body", type: "instance", component: "Body", children: [] },
+          {
+            id: "home-body",
+            type: "instance",
+            component: "Body",
+            children: [],
+          },
         ],
         [
           "unrendered-body",
@@ -4165,12 +4177,15 @@ test.each(["page", "template", "folder"] as const)(
           : await copyFolderData("query-folder", copyRequest);
     expect(typeof rawClipboard).toBe("string");
     expect(copyCalls).toEqual(["build.issuePageCopySourceGrant"]);
-    expect(JSON.parse(rawClipboard as string)["@webstudio/page/v0.1"]).toMatchObject({
+    expect(
+      JSON.parse(rawClipboard as string)["@webstudio/page/v0.1"]
+    ).toMatchObject({
       hasRenderedScope: false,
       sourceGrant: "static-query-grant",
     });
     expect(
-      JSON.parse(rawClipboard as string)["@webstudio/page/v0.1"].sourceGrantError
+      JSON.parse(rawClipboard as string)["@webstudio/page/v0.1"]
+        .sourceGrantError
     ).toBeUndefined();
 
     // Verify transferBuilderPage succeeds across projects with hasRenderedScope: false.
@@ -4186,7 +4201,12 @@ test.each(["page", "template", "folder"] as const)(
       new Map([
         [
           "dest-body",
-          { id: "dest-body", type: "instance", component: "Body", children: [] },
+          {
+            id: "dest-body",
+            type: "instance",
+            component: "Body",
+            children: [],
+          },
         ],
       ])
     );
@@ -4275,7 +4295,8 @@ test.each([
     withAsset: true,
     errorResponse: trpcError("NOT_IMPLEMENTED", 501, "PAGE_COPY_UNSUPPORTED"),
     expectedCode: "PAGE_COPY_UNSUPPORTED",
-    expectedError: "Cross-project copy is not enabled on the source deployment.",
+    expectedError:
+      "Cross-project copy is not enabled on the source deployment.",
   },
   {
     name: "invalid MDX on server (409 PAGE_COPY_RECOPY_REQUIRED)",
@@ -4305,7 +4326,13 @@ test.each([
   },
 ])(
   "serializes $name as recoverable sourceGrantError: same-project succeeds while cross-project blocks clearly",
-  async ({ authToken, withAsset, errorResponse, expectedCode, expectedError }) => {
+  async ({
+    authToken,
+    withAsset,
+    errorResponse,
+    expectedCode,
+    expectedError,
+  }) => {
     resetBuildStores();
     $project.set({ id: "source-project" } as Project);
     $authToken.set(authToken);
@@ -4397,7 +4424,12 @@ test.each([
       new Map([
         [
           "dest-root",
-          { id: "dest-root", type: "instance", component: "Body", children: [] },
+          {
+            id: "dest-root",
+            type: "instance",
+            component: "Body",
+            children: [],
+          },
         ],
       ])
     );
@@ -4445,7 +4477,12 @@ test("rejects mismatched content descriptor when reading source documents via di
       ],
       [
         "block",
-        { id: "block", type: "instance", component: blockComponent, children: [] },
+        {
+          id: "block",
+          type: "instance",
+          component: blockComponent,
+          children: [],
+        },
       ],
     ])
   );
@@ -4672,7 +4709,10 @@ test("logged-in browser cross-cloud Copy mints a server-expanded transitive gran
     }
     throw new Error(`Unexpected Cloud A copy HTTP request: ${parsed.pathname}`);
   };
-  const copied = (await copyPageData("cloud-a-page", cloudACopyRequest)) as string;
+  const copied = (await copyPageData(
+    "cloud-a-page",
+    cloudACopyRequest
+  )) as string;
   expect(copyCalls).toEqual(["build.issuePageCopySourceGrant"]);
   const copiedPayload = JSON.parse(copied);
   expect(copiedPayload["@webstudio/page/v0.1"]).toMatchObject({
@@ -4699,7 +4739,12 @@ test("logged-in browser cross-cloud Copy mints a server-expanded transitive gran
     new Map<Instance["id"], Instance>([
       [
         "cloud-b-body",
-        { id: "cloud-b-body", type: "instance", component: "Body", children: [] },
+        {
+          id: "cloud-b-body",
+          type: "instance",
+          component: "Body",
+          children: [],
+        },
       ],
     ])
   );
@@ -4711,9 +4756,7 @@ test("logged-in browser cross-cloud Copy mints a server-expanded transitive gran
     const parsed = new URL(String(url));
     if (parsed.pathname === "/rest/page-copy/content") {
       const body =
-        typeof init?.body === "string"
-          ? JSON.parse(init.body)
-          : undefined;
+        typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
       expect(body?.grant).toBe("cloud-a-transitive-grant");
       if (body?.kind === "manifest") {
         cloudASourceReads.push("catalog");
@@ -5027,9 +5070,7 @@ test("logged-in browser cross-cloud Copy mints a server-expanded transitive gran
     }
     if (parsed.pathname === "/rest/page-copy/content") {
       const body =
-        typeof init?.body === "string"
-          ? JSON.parse(init.body)
-          : undefined;
+        typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
       expect(body?.grant).toBe("cloud-a-transitive-grant");
       if (body?.kind === "manifest") {
         sameCloudCalls.push("manifest");
@@ -5079,7 +5120,10 @@ test("logged-in browser cross-cloud Copy mints a server-expanded transitive gran
           meta: {},
         };
         relinkedAssets.push(uploaded);
-        return Response.json({ uploadedAssets: [uploaded], deduplicated: false });
+        return Response.json({
+          uploadedAssets: [uploaded],
+          deduplicated: false,
+        });
       }
     }
     throw new Error(`Unexpected same-cloud request: ${parsed.pathname}`);
