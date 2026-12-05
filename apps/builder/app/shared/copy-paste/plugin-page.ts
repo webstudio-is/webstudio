@@ -9,6 +9,7 @@ import {
   getWebstudioData,
 } from "../instance-utils/data";
 import {
+  type Asset,
   type WebstudioFragment,
   findPageByIdOrPath,
   findParentFolderByChildId,
@@ -817,16 +818,24 @@ export const handlePastePage = async (
     const progress = startGlobalProgress(10);
     let completed = false;
     try {
-      const transferred = await transferFragmentAssets({
-        sourceOrigin: sourceOrigin ?? window.location.origin,
-        projectId,
-        fragments: sourcePageItems.flatMap((item) => [
-          item.rootFragment,
-          item.bodyFragment,
-        ]),
-        importAssets: builderApi.importAssets,
-        onProgress: (value) => progress.set(mapImportProgress(value, 10, 70)),
-      });
+      const transferred = isSameProject
+        ? {
+            success: true as const,
+            fragments: new Map<WebstudioFragment, WebstudioFragment>(),
+            assetIds: new Map<string, string>(),
+            assets: new Map<string, Asset>(),
+          }
+        : await transferFragmentAssets({
+            sourceOrigin: sourceOrigin ?? window.location.origin,
+            projectId,
+            fragments: sourcePageItems.flatMap((item) => [
+              item.rootFragment,
+              item.bodyFragment,
+            ]),
+            importAssets: builderApi.importAssets,
+            onProgress: (value) =>
+              progress.set(mapImportProgress(value, 10, 70)),
+          });
       if (transferred.success === false) {
         return transferred;
       }

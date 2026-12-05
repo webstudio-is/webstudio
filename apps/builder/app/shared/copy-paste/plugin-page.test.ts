@@ -416,6 +416,78 @@ test("pastes a same-project page repeatedly without reusing its source grant", a
   expect(transferPage).not.toHaveBeenCalled();
 });
 
+test("reuses same-project image assets when pasting a page", async () => {
+  const projectId = "same-project-assets";
+  $project.set({ id: projectId } as Project);
+  resetBuildStores();
+  $pages.set(
+    createDefaultPages({ homePageId: "source-page", rootInstanceId: "body" })
+  );
+  $selectedPageId.set("source-page");
+  const sourceAsset = {
+    id: "same-project-image",
+    projectId,
+    name: "image.svg",
+    type: "image",
+    size: 128,
+    format: "svg",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: { width: 1200, height: 800 },
+  } satisfies Asset;
+  $assets.set(new Map([[sourceAsset.id, sourceAsset]]));
+  $instances.set(
+    new Map<Instance["id"], Instance>([
+      [
+        "body",
+        {
+          type: "instance",
+          id: "body",
+          component: "Body",
+          children: [{ type: "id", value: "image" }],
+        },
+      ],
+      [
+        "image",
+        {
+          type: "instance",
+          id: "image",
+          component: "Image",
+          children: [],
+        },
+      ],
+    ])
+  );
+  $props.set(
+    new Map([
+      [
+        "image-src",
+        {
+          id: "image-src",
+          instanceId: "image",
+          name: "src",
+          type: "asset",
+          value: sourceAsset.id,
+        },
+      ],
+    ])
+  );
+  const clipboard = await copyPageData("source-page", mockCopyGrantRequest);
+  const importAssets = vi.spyOn(builderApiTesting.api, "importAssets");
+
+  await expect(
+    handlePastePage(clipboard ?? "", ROOT_FOLDER_ID)
+  ).resolves.toEqual(pasteHandled);
+
+  expect($pages.get()?.pages.size).toBe(2);
+  expect(importAssets).not.toHaveBeenCalled();
+  expect(
+    [...$props.get().values()].filter(
+      (prop) => prop.name === "src" && prop.value === sourceAsset.id
+    )
+  ).toHaveLength(2);
+});
+
 test("copies local page data when draft persistence has failed, including asset-bearing pages", async () => {
   setupProjectWithRootStyle({
     projectId: "same-project",
