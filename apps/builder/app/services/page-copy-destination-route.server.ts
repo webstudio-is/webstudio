@@ -575,10 +575,7 @@ export const executeRelinkPageCopyAssets = async ({
             );
           }
         } catch (rollbackError) {
-          console.error(
-            "Failed to roll back relinked assets:",
-            rollbackError
-          );
+          console.error("Failed to roll back relinked assets:", rollbackError);
         }
       }
       throw error;

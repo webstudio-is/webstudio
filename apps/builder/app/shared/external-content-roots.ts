@@ -2200,9 +2200,7 @@ export const getExternalContentRootAssets = ({
   const assets = new Map<string, WebstudioFragment["assets"][number]>();
   const projectAssets = getWebstudioData().assets;
   const sourceRoots =
-    roots.size > 0
-      ? roots.values()
-      : getExternalContentRoots().values();
+    roots.size > 0 ? roots.values() : getExternalContentRoots().values();
   for (const entry of sourceRoots) {
     const renderScope =
       "sourceRenderScope" in entry

@@ -328,10 +328,7 @@ export const createPageCopyAssetFolder = async ({
   }
 };
 
-const authorizePageCopySourceProject = (
-  ctx: AppContext,
-  projectId: string
-) =>
+const authorizePageCopySourceProject = (ctx: AppContext, projectId: string) =>
   authorizePageCopyProject(ctx, projectId, "view", {
     assertApiProjectPermit,
     hasProjectPermit: authorizeProject.hasProjectPermit,

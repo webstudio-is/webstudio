@@ -5282,33 +5282,41 @@ test("handlePastePage surfaces specific error messages for PAGE_COPY_COMMIT_UNKN
     },
   });
 
-  const unknownResult = await handlePastePage(clipboard, ROOT_FOLDER_ID, async () => ({
-    status: "failed",
-    code: "PAGE_COPY_COMMIT_UNKNOWN",
-    artifacts: {
-      assetIds: [],
-      folderIds: [],
-      reservations: [],
-      unconfirmedAssetIds: [],
-      unconfirmedFolders: [],
-    },
-  }));
+  const unknownResult = await handlePastePage(
+    clipboard,
+    ROOT_FOLDER_ID,
+    async () => ({
+      status: "failed",
+      code: "PAGE_COPY_COMMIT_UNKNOWN",
+      artifacts: {
+        assetIds: [],
+        folderIds: [],
+        reservations: [],
+        unconfirmedAssetIds: [],
+        unconfirmedFolders: [],
+      },
+    })
+  );
   expect(unknownResult).toMatchObject({
     success: false,
     error: expect.stringContaining("Reload before retrying"),
   });
 
-  const conflictResult = await handlePastePage(clipboard, ROOT_FOLDER_ID, async () => ({
-    status: "failed",
-    code: "PAGE_COPY_ASSET_CONFLICT",
-    artifacts: {
-      assetIds: [],
-      folderIds: [],
-      reservations: [],
-      unconfirmedAssetIds: [],
-      unconfirmedFolders: [],
-    },
-  }));
+  const conflictResult = await handlePastePage(
+    clipboard,
+    ROOT_FOLDER_ID,
+    async () => ({
+      status: "failed",
+      code: "PAGE_COPY_ASSET_CONFLICT",
+      artifacts: {
+        assetIds: [],
+        folderIds: [],
+        reservations: [],
+        unconfirmedAssetIds: [],
+        unconfirmedFolders: [],
+      },
+    })
+  );
   expect(conflictResult).toMatchObject({
     success: false,
     error: expect.stringContaining("conflicted in the destination project"),
@@ -5396,11 +5404,15 @@ test("handlePastePage maps recognized standard tRPC error codes to safe actionab
   ] as const;
 
   for (const { code, expectedError } of cases) {
-    const result = await handlePastePage(clipboard, ROOT_FOLDER_ID, async () => {
-      throw Object.assign(new Error("unsafe internal server stack trace"), {
-        code,
-      });
-    });
+    const result = await handlePastePage(
+      clipboard,
+      ROOT_FOLDER_ID,
+      async () => {
+        throw Object.assign(new Error("unsafe internal server stack trace"), {
+          code,
+        });
+      }
+    );
     expect(result).toMatchObject({
       success: false,
       error: expectedError,

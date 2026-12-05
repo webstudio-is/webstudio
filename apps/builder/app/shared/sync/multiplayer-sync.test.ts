@@ -1092,7 +1092,11 @@ test("straddling batched ack marks confirmed local transaction durable before tr
     emitter.emit({
       type: "apply",
       clientId: "local",
-      transaction: { id: "local-before-straddle", object: "server", payload: [] },
+      transaction: {
+        id: "local-before-straddle",
+        object: "server",
+        payload: [],
+      },
     });
     relay.callbacks.onApplied("local-before-straddle", 11, "settled");
 
@@ -1172,7 +1176,10 @@ test("stops reload retries and suppresses user error toast when reload aborts", 
   });
   try {
     emitter.connect("build");
-    relay.callbacks.onReload?.({ type: "reload", reason: "version_mismatched" });
+    relay.callbacks.onReload?.({
+      type: "reload",
+      reason: "version_mismatched",
+    });
     await vi.advanceTimersByTimeAsync(2_500);
     expect(reloadCalls).toBe(1);
     expect(onUserMessage).not.toHaveBeenCalled();
@@ -1197,7 +1204,10 @@ test("transactions emitted during reload or after close fail completion and reje
   });
   try {
     emitter.connect("build");
-    relay.callbacks.onReload?.({ type: "reload", reason: "version_mismatched" });
+    relay.callbacks.onReload?.({
+      type: "reload",
+      reason: "version_mismatched",
+    });
 
     let completedDuringReload: boolean | undefined;
     const txDuringReload = new Promise<boolean>((resolve) => {
@@ -1286,7 +1296,10 @@ test("reloadAndResume restores draftPersistence tracking for remaining unacked r
         payload: [],
       },
     });
-    relay.callbacks.onReload?.({ type: "reload", reason: "version_mismatched" });
+    relay.callbacks.onReload?.({
+      type: "reload",
+      reason: "version_mismatched",
+    });
     await vi.waitFor(() => expect(reloadCompleted).toBe(true));
 
     let settled = false;
@@ -1317,7 +1330,9 @@ test("createMultiplayerSyncClient normalizes unmount string abort reason so relo
   const { toast } = await import("@webstudio-is/design-system");
   const applyBuilderData = vi.fn();
   const toastSpy = vi.spyOn(toast, "error");
-  const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const consoleErrorSpy = vi
+    .spyOn(console, "error")
+    .mockImplementation(() => {});
   const relay = createTransportFactory();
   const controller = new AbortController();
   const syncClient = createMultiplayerSyncClient({

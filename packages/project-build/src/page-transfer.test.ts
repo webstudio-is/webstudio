@@ -2538,7 +2538,10 @@ test("supports sameProject dynamic Content Block with hasRenderedScope: false, m
       sameStorage: false,
       item: {
         ...item,
-        page: { ...page, meta: { ...page.meta, socialImageAssetId: undefined } },
+        page: {
+          ...page,
+          meta: { ...page.meta, socialImageAssetId: undefined },
+        },
         rootFragment: {
           ...item.rootFragment,
           dataSources: [
@@ -2670,7 +2673,9 @@ test("createDataSourceResolver resolves encoded :root Assets query names even wh
     readDocument: async () => "",
     createAssetId: () => "remapped-png-id",
   });
-  expect(plan.assets.map((asset) => asset.target.id)).toEqual(["remapped-png-id"]);
+  expect(plan.assets.map((asset) => asset.target.id)).toEqual([
+    "remapped-png-id",
+  ]);
 });
 
 test("executePageTransfer checks target revision before interpreting post-stage query order mismatch", async () => {
@@ -2741,8 +2746,7 @@ test("executePageTransfer checks target revision before interpreting post-stage 
             source.id,
             {
               ...target,
-              id:
-                source.id === first.id ? "z-staged-first" : "a-staged-second",
+              id: source.id === first.id ? "z-staged-first" : "a-staged-second",
             },
           ])
         ),
@@ -2782,7 +2786,10 @@ test("planPageTransfer wraps raw JSON/Markdown parser errors in PAGE_COPY_DOCUME
       sameStorage: false,
       item: {
         ...item,
-        page: { ...page, meta: { ...page.meta, socialImageAssetId: undefined } },
+        page: {
+          ...page,
+          meta: { ...page.meta, socialImageAssetId: undefined },
+        },
         bodyFragment: {
           ...item.bodyFragment,
           assets: [brokenJson],

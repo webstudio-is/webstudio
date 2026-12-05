@@ -2838,7 +2838,8 @@ const recognizedPageCopyErrorMessages: Record<string, string> = {
   TOO_MANY_REQUESTS: "Too many page copy requests; retry later.",
   BAD_REQUEST: "The page copy request is invalid.",
   TIMEOUT: "The page copy request timed out.",
-  CLIENT_CLOSED_REQUEST: "The page copy request was canceled before completion.",
+  CLIENT_CLOSED_REQUEST:
+    "The page copy request was canceled before completion.",
   API_CONTRACT_MISMATCH: "The server API contract does not match this client.",
 };
 
@@ -3252,7 +3253,8 @@ export const uploadPageCopyAsset = async ({
     (dimensions === undefined ? "" : "?" + dimensions);
   const { uploadedAssets } = (await (
     await pageCopyRequest(
-      connection.requestOrigin ?? parseBuilderUrl(connection.origin).sourceOrigin,
+      connection.requestOrigin ??
+        parseBuilderUrl(connection.origin).sourceOrigin,
       path,
       request,
       {

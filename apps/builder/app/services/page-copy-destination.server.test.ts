@@ -914,12 +914,10 @@ test("relink chunks Asset rollback deletes (>100) and preserves original error i
 });
 
 test("executeReservePageCopyAsset maps deterministic duplicate Asset.id 23505 to 409 PAGE_COPY_ASSET_CONFLICT", async () => {
-  const { executeReservePageCopyAsset } = await import(
-    "./page-copy-destination-route.server"
-  );
-  const { PageCopyControlError } = await import(
-    "./page-copy-grant-route.server"
-  );
+  const { executeReservePageCopyAsset } =
+    await import("./page-copy-destination-route.server");
+  const { PageCopyControlError } =
+    await import("./page-copy-grant-route.server");
   let assetInsertAttempts = 0;
   const postgrestClient = {
     from: (table: string) => {
@@ -952,14 +950,16 @@ test("executeReservePageCopyAsset maps deterministic duplicate Asset.id 23505 to
           in: () => chain,
           is: () => chain,
           maybeSingle: async () => ({ data: null, error: null }),
-          then: (onFulfilled: (value: { count: number; error: null }) => unknown) =>
-            Promise.resolve({ count: 0, error: null }).then(onFulfilled),
+          then: (
+            onFulfilled: (value: { count: number; error: null }) => unknown
+          ) => Promise.resolve({ count: 0, error: null }).then(onFulfilled),
           insert: async () => {
             assetInsertAttempts += 1;
             return {
               error: {
                 code: "23505",
-                message: 'duplicate key value violates unique constraint "Asset_pkey"',
+                message:
+                  'duplicate key value violates unique constraint "Asset_pkey"',
               },
             };
           },
@@ -995,9 +995,8 @@ test("executeReservePageCopyAsset maps deterministic duplicate Asset.id 23505 to
     getOwnerPlanFeatures: async () => ({ maxAssetsPerProject: 100 }),
   } as unknown as AppContext;
 
-  const { authorizeProject } = await import(
-    "@webstudio-is/trpc-interface/index.server"
-  );
+  const { authorizeProject } =
+    await import("@webstudio-is/trpc-interface/index.server");
   const permitSpy = vi
     .spyOn(authorizeProject, "hasProjectPermit")
     .mockResolvedValue(true);

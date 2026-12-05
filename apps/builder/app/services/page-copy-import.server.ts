@@ -365,7 +365,12 @@ export const createImportBatchAssetsHandler =
   }): Promise<{ assets: Array<{ sourceId: string; asset: Asset }> }> => {
     const dependencies = { ...importBatchDependencies, ...overrides };
     try {
-      await authorizePageCopyProject(ctx, input.projectId, "edit", dependencies);
+      await authorizePageCopyProject(
+        ctx,
+        input.projectId,
+        "edit",
+        dependencies
+      );
       assertCliApiContractVersion(ctx);
       if (ctx.signal?.aborted) {
         throw createCancelledImportError();
@@ -393,7 +398,9 @@ export const createImportBatchAssetsHandler =
         const sanitizedFilename = sanitizeS3Key(resolvedFilename);
         const displayFilename = getFileNameParts(resolvedFilename).basename;
         const originalSanitizedFilename = sanitizeS3Key(item.filename);
-        const originalDisplayFilename = getFileNameParts(item.filename).basename;
+        const originalDisplayFilename = getFileNameParts(
+          item.filename
+        ).basename;
         if (
           isValidFilename(displayFilename) === false ||
           isAssetFileName(sanitizedFilename) === false ||

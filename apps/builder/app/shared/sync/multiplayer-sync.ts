@@ -249,9 +249,7 @@ export const createMultiplayerSyncEmitter = ({
         if (!reloadFailureReported) {
           reloadFailureReported = true;
           onUserMessage?.(
-            error instanceof Error
-              ? error.message
-              : "Multiplayer reload failed"
+            error instanceof Error ? error.message : "Multiplayer reload failed"
           );
         }
         retryReload = setTimeout(() => {
@@ -417,7 +415,10 @@ export const createMultiplayerSyncEmitter = ({
         draftPersistence.complete(projectId, message.transactionId, reverted);
       }
       updateUnsaved();
-      if (message.transaction.pageCopyGuard !== undefined && reverted === false) {
+      if (
+        message.transaction.pageCopyGuard !== undefined &&
+        reverted === false
+      ) {
         triggerReload({
           type: "reload",
           reason: "persistence_error",

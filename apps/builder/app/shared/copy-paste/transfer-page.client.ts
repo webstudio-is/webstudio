@@ -33,7 +33,10 @@ import {
   type Asset,
 } from "@webstudio-is/sdk";
 import { fetch as builderFetch } from "../fetch.client";
-import { canCommitWebstudioData, getWebstudioData } from "../instance-utils/data";
+import {
+  canCommitWebstudioData,
+  getWebstudioData,
+} from "../instance-utils/data";
 import {
   commitGuardedPageCopy,
   createSyncChangesFromBuilderPatchPayload,

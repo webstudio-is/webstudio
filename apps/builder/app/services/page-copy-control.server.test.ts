@@ -1220,9 +1220,7 @@ describe("build page-copy tRPC procedures", () => {
       })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
-    const { authorizeSource } = await import(
-      "./page-copy-grant-route.server"
-    );
+    const { authorizeSource } = await import("./page-copy-grant-route.server");
     await expect(
       authorizeSource(
         new Request(
@@ -1252,9 +1250,7 @@ describe("build page-copy tRPC procedures", () => {
         }),
       }) as unknown as AppContext["postgrest"]["client"];
 
-    const { authorizeSource } = await import(
-      "./page-copy-grant-route.server"
-    );
+    const { authorizeSource } = await import("./page-copy-grant-route.server");
 
     for (const relation of ["editors", "builders", "administrators"] as const) {
       const ctx = createTestContext({

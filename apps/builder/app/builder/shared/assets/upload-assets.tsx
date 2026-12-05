@@ -1268,7 +1268,10 @@ export const importAssets = async (
             }
           }
         }
-        if ($project.get()?.id !== projectId || abortController.signal.aborted) {
+        if (
+          $project.get()?.id !== projectId ||
+          abortController.signal.aborted
+        ) {
           throw new Error("Project changed while importing assets");
         }
         syncCommittedAssets();

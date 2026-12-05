@@ -94,7 +94,9 @@ export const createMultiplayerSyncClient = ({
   projectId: Project["id"];
   relayUrl: string;
   signal: AbortSignal;
-  createTransport?: Parameters<typeof createMultiplayerSyncEmitter>[0]["createTransport"];
+  createTransport?: Parameters<
+    typeof createMultiplayerSyncEmitter
+  >[0]["createTransport"];
 }): MultiplayerSyncClient => {
   let buildId: string | undefined;
   let activeSignal = signal;

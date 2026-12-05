@@ -696,57 +696,57 @@ const hasUnsupportedAssetQueryDataLookupForPair = (
       fragment,
       fragment === bodyFragment ? rootFragment : undefined
     );
-      const data = createWebstudioDataFromFragment(fragment);
-      const dataSources = [
-        ...data.dataSources.values(),
-        ...(fragment === bodyFragment ? rootFragment.dataSources : []),
-      ];
-      for (const dataSource of dataSources) {
-        if (dataSource.type !== "resource") {
-          continue;
-        }
-        const dependency = dependencies.get(dataSource.resourceId);
-        if (dependency === undefined) {
-          continue;
-        }
-        const assetIds = new Set(dependency.assets.map(({ id }) => id));
-        comparisonDataSourceToAssetIds.set(dataSource.id, assetIds);
-        assetIdPaths.set(dataSource.id, ["data", "id"]);
-        if (dependency.query.result !== "many") {
-          continue;
-        }
-        dataSourceToAssetIds.set(dataSource.id, assetIds);
+    const data = createWebstudioDataFromFragment(fragment);
+    const dataSources = [
+      ...data.dataSources.values(),
+      ...(fragment === bodyFragment ? rootFragment.dataSources : []),
+    ];
+    for (const dataSource of dataSources) {
+      if (dataSource.type !== "resource") {
+        continue;
       }
-      for (const instance of data.instances.values()) {
-        if (instance.component !== collectionComponent) {
-          continue;
+      const dependency = dependencies.get(dataSource.resourceId);
+      if (dependency === undefined) {
+        continue;
+      }
+      const assetIds = new Set(dependency.assets.map(({ id }) => id));
+      comparisonDataSourceToAssetIds.set(dataSource.id, assetIds);
+      assetIdPaths.set(dataSource.id, ["data", "id"]);
+      if (dependency.query.result !== "many") {
+        continue;
+      }
+      dataSourceToAssetIds.set(dataSource.id, assetIds);
+    }
+    for (const instance of data.instances.values()) {
+      if (instance.component !== collectionComponent) {
+        continue;
+      }
+      const props = [...data.props.values()].filter(
+        (prop) => prop.instanceId === instance.id
+      );
+      const collectionData = props.find((prop) => prop.name === "data");
+      if (collectionData?.type !== "expression") {
+        continue;
+      }
+      let expression: unknown;
+      try {
+        expression = parseExpressionAt(collectionData.value, 0, {
+          ecmaVersion: "latest",
+        });
+      } catch {
+        continue;
+      }
+      const collectionDataPaths = getCollectionDataPaths(expression);
+      const dependenciesForCollection = collectionDataPaths.flatMap(
+        ([dataSourceName]) => {
+          const dataSource = resolveDataSource(dataSourceName);
+          const dependency =
+            dataSource?.type === "resource"
+              ? dependencies.get(dataSource.resourceId)
+              : undefined;
+          return dependency?.query.result === "many" ? [dependency] : [];
         }
-        const props = [...data.props.values()].filter(
-          (prop) => prop.instanceId === instance.id
-        );
-        const collectionData = props.find((prop) => prop.name === "data");
-        if (collectionData?.type !== "expression") {
-          continue;
-        }
-        let expression: unknown;
-        try {
-          expression = parseExpressionAt(collectionData.value, 0, {
-            ecmaVersion: "latest",
-          });
-        } catch {
-          continue;
-        }
-        const collectionDataPaths = getCollectionDataPaths(expression);
-        const dependenciesForCollection = collectionDataPaths.flatMap(
-          ([dataSourceName]) => {
-            const dataSource = resolveDataSource(dataSourceName);
-            const dependency =
-              dataSource?.type === "resource"
-                ? dependencies.get(dataSource.resourceId)
-                : undefined;
-            return dependency?.query.result === "many" ? [dependency] : [];
-          }
-        );
+      );
       if (dependenciesForCollection.length === 0) {
         continue;
       }
@@ -773,16 +773,16 @@ const hasUnsupportedAssetQueryDataLookupForPair = (
           assetIdPaths.set(dataSource.id, ["id"]);
         }
       }
-        if (collectionItemKey?.type === "parameter") {
-          const dataSource = data.dataSources.get(collectionItemKey.value);
-          if (
-            dataSource?.type === "parameter" &&
-            dataSource.name === "collectionItemKey"
-          ) {
-            comparisonDataSourceToAssetIds.set(dataSource.id, assetIds);
-            assetIdPaths.set(dataSource.id, []);
-          }
+      if (collectionItemKey?.type === "parameter") {
+        const dataSource = data.dataSources.get(collectionItemKey.value);
+        if (
+          dataSource?.type === "parameter" &&
+          dataSource.name === "collectionItemKey"
+        ) {
+          comparisonDataSourceToAssetIds.set(dataSource.id, assetIds);
+          assetIdPaths.set(dataSource.id, []);
         }
+      }
     }
   }
   const resolvePairDataSource = createDataSourceResolver(

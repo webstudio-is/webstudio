@@ -1367,7 +1367,8 @@ describe("uploadFile", () => {
         json(
           {
             code: "23505",
-            message: 'duplicate key value violates unique constraint "Asset_pkey"',
+            message:
+              'duplicate key value violates unique constraint "Asset_pkey"',
           },
           { status: 409 }
         )

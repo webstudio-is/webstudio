@@ -2648,7 +2648,11 @@ describe("upload-assets", () => {
               assets: [
                 {
                   sourceId: "src-dup",
-                  asset: { ...dupAsset, id: "dest-dup", projectId: "target-project" },
+                  asset: {
+                    ...dupAsset,
+                    id: "dest-dup",
+                    projectId: "target-project",
+                  },
                 },
               ],
             },
@@ -2711,7 +2715,9 @@ describe("upload-assets", () => {
       .mockRejectedValueOnce(new Error("chunk 2 failed"));
 
     await expect(
-      importAssets("target-project", partialSources, { request: partialRequest })
+      importAssets("target-project", partialSources, {
+        request: partialRequest,
+      })
     ).rejects.toThrow("chunk 2 failed");
     expect($assets.get().size).toBe(500);
     expect(serverSyncStore.transactionManager.currentStack).toHaveLength(1);

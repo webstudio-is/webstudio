@@ -2995,7 +2995,10 @@ test("readPageCopySource preserves NOT_FOUND 404 when webstudioCode is NOT_FOUND
     })
   ).rejects.toSatisfy(
     (error: unknown) =>
-      !(error instanceof Error && error.message === "PAGE_COPY_SOURCE_UNSUPPORTED")
+      !(
+        error instanceof Error &&
+        error.message === "PAGE_COPY_SOURCE_UNSUPPORTED"
+      )
   );
 });
 
@@ -3047,9 +3050,9 @@ test("uploadPageCopyAsset normalizes p-<projectId> origin when requestOrigin is 
     onReserved: () => {},
   });
 
-  expect(seenUrls.every((href) => href.startsWith("https://apps.webstudio.is/"))).toBe(
-    true
-  );
+  expect(
+    seenUrls.every((href) => href.startsWith("https://apps.webstudio.is/"))
+  ).toBe(true);
 });
 
 test("toPageCopyTrpcError preserves typed PAGE_COPY codes and recognized auth/conflict/size codes with safe messages", async () => {
