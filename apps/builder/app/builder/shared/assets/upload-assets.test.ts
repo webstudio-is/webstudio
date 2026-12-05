@@ -725,7 +725,8 @@ describe("upload-assets", () => {
   });
 
   test("deduplicates overlapping queued URL uploads without double uploading", async () => {
-    $project.set({ id: "target-project" } as Project);
+    const projectId = "queued-url-dedup-project";
+    $project.set({ id: projectId } as Project);
     const ticketFilenames: string[] = [];
     const uploadedNames: string[] = [];
     let releaseBlockedSlots!: () => void;
@@ -745,7 +746,7 @@ describe("upload-assets", () => {
         const uploadName = `upload-${filename}`;
         assetsByUploadName.set(uploadName, {
           id: assetId,
-          projectId: "target-project",
+          projectId,
           name: filename,
           type: "image",
           format: "png",
