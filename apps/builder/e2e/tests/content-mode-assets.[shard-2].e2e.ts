@@ -310,6 +310,19 @@ test("Content templates, assets, and collection entries persist across Builder m
       alt: fixture.assetTemplateImageAlt,
     });
     await page.keyboard.press("ControlOrMeta+C");
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async () => {
+            try {
+              return await navigator.clipboard.readText();
+            } catch {
+              return "";
+            }
+          }),
+        { message: "Expected copied image instance on the clipboard" }
+      )
+      .toContain("@webstudio/instance/v0.1");
     const save = waitForChangeToBeSaved({ page });
     await page.keyboard.press("ControlOrMeta+V");
     await save;
