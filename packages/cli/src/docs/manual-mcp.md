@@ -43,8 +43,8 @@ The same commands transfer all three style source types. Call `copy-design-token
 
 ### Copy a page between projects
 
-Link the source project in a separate directory using a share link with view
-and API access. Use `copy-page` from the destination project with build and API
+Link the source project in a separate directory using a share link with view,
+copy, and API access. Use `copy-page` from the destination project with build and API
 access. Pass the linked `sourceProjectId` and the `sourcePage` ID or path.
 
 Use `dryRun:true` to check conflicts and compatibility before copying. The

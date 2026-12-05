@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { Instance, WebstudioData } from "@webstudio-is/sdk";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import type {
@@ -11,7 +11,11 @@ import {
   createSyncChangesFromBuilderPatchPayload,
   createTransactionFromBuilderPatchPayload,
 } from "./builder-patch";
-import { rejectGuardedPageCopy } from "./page-copy-guards";
+import {
+  guardedPageCopyRollbacks,
+  pageCopyGuards,
+  rejectGuardedPageCopy,
+} from "./page-copy-guards";
 import { reportTransactionCompletion } from "./project-queue";
 import { registerContainers, serverSyncStore } from "./sync-stores";
 import {
@@ -404,4 +408,42 @@ test("reverting a rejected optimistic copy removes the page and its undo entry",
   await expect(saving).resolves.toBe(false);
   expect($pages.get()?.pages.has("copied-page")).toBe(false);
   expect(serverSyncStore.transactionManager.currentStack).toHaveLength(0);
+});
+
+test("commitGuardedPageCopy cleans up guard and rollback maps on timeout", async () => {
+  vi.useFakeTimers();
+  try {
+    const data = createData();
+    setupStores(data);
+    const source = data.pages.pages.get(data.pages.homePageId)!;
+    const saving = commitGuardedPageCopy({
+      data,
+      transactionId: "copy-timeout",
+      guard: {
+        buildId: "build",
+        baseVersion: 1,
+        assetCatalogRevision: "0".repeat(64),
+      },
+      payload: [
+        {
+          namespace: "pages",
+          patches: [
+            {
+              op: "add",
+              path: ["pages", "copied-timeout"],
+              value: { ...source, id: "copied-timeout", path: "/timeout" },
+            },
+          ],
+        },
+      ],
+    });
+    expect(pageCopyGuards.has("copy-timeout")).toBe(true);
+    expect(guardedPageCopyRollbacks.has("copy-timeout")).toBe(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(saving).resolves.toBeUndefined();
+    expect(pageCopyGuards.has("copy-timeout")).toBe(false);
+    expect(guardedPageCopyRollbacks.has("copy-timeout")).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });

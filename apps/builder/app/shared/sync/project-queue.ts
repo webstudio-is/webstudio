@@ -1,5 +1,6 @@
 import {
   guardedPageCopyRollbacks,
+  pageCopyGuards,
   rejectGuardedPageCopy,
 } from "./page-copy-guards";
 import { draftPersistence } from "./draft-persistence";
@@ -53,9 +54,8 @@ export const $lastTransactionId = transactionCompletion.$lastTransactionId;
 export const onTransactionComplete =
   transactionCompletion.onTransactionComplete;
 export const reportTransactionCompletion = (id: string, success: boolean) => {
-  if (success) {
-    guardedPageCopyRollbacks.delete(id);
-  }
+  guardedPageCopyRollbacks.delete(id);
+  pageCopyGuards.delete(id);
   transactionCompletion.completeTransaction(id, success);
 };
 export const onNextTransactionComplete =

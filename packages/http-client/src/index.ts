@@ -216,8 +216,11 @@ const createAuthTrpcClient = (params: {
     }
   );
   return {
-    query: <Result = unknown>(path: string, input?: unknown) =>
-      client.query(path, input) as Promise<Result>,
+    query: <Result = unknown>(
+      path: string,
+      input?: unknown,
+      options?: { signal?: AbortSignal }
+    ) => client.query(path, input, options) as Promise<Result>,
     mutation: <Result = unknown>(
       path: string,
       input?: unknown,
@@ -1101,11 +1104,13 @@ export const listProjectAssets = async (
     authToken?: string;
     request?: typeof fetch;
     requestOrigin?: string;
+    signal?: AbortSignal;
   }
 ): Promise<{ assets: Asset[] }> =>
   await createAuthTrpcClient(params).query<{ assets: Asset[] }>(
     "build.listProjectAssets",
-    { projectId: params.projectId }
+    { projectId: params.projectId },
+    { signal: params.signal }
   );
 
 export const getProjectAsset = async (
@@ -1222,11 +1227,13 @@ export const listProjectAssetFolders = async (
     authToken?: string;
     request?: typeof fetch;
     requestOrigin?: string;
+    signal?: AbortSignal;
   }
 ): Promise<{ folders: AssetFolder[] }> =>
   await createAuthTrpcClient(params).query<{ folders: AssetFolder[] }>(
     "build.listProjectAssetFolders",
-    { projectId: params.projectId }
+    { projectId: params.projectId },
+    { signal: params.signal }
   );
 
 export const getProjectAssetFolder = async (
@@ -2821,7 +2828,34 @@ type PageCopyConnection = Omit<AuthProjectParams, "authToken"> & {
   requestOrigin?: string;
 };
 
-const toPageCopyTrpcError = (error: unknown) => {
+const recognizedPageCopyErrorMessages: Record<string, string> = {
+  UNAUTHORIZED: "Authentication is required for this page copy request.",
+  FORBIDDEN: "You do not have permission for this page copy request.",
+  NOT_FOUND: "The requested page copy resource was not found.",
+  CONFLICT: "The page copy request conflicted with existing project state.",
+  PAYLOAD_TOO_LARGE: "The page copy request exceeded the allowed size limit.",
+  PRECONDITION_FAILED: "A page copy precondition failed.",
+  TOO_MANY_REQUESTS: "Too many page copy requests; retry later.",
+  BAD_REQUEST: "The page copy request is invalid.",
+  TIMEOUT: "The page copy request timed out.",
+  CLIENT_CLOSED_REQUEST: "The page copy request was canceled before completion.",
+  API_CONTRACT_MISMATCH: "The server API contract does not match this client.",
+};
+
+const statusToPageCopyCode: Record<number, string> = {
+  400: "BAD_REQUEST",
+  401: "UNAUTHORIZED",
+  403: "FORBIDDEN",
+  404: "NOT_FOUND",
+  408: "TIMEOUT",
+  409: "CONFLICT",
+  412: "PRECONDITION_FAILED",
+  413: "PAYLOAD_TOO_LARGE",
+  429: "TOO_MANY_REQUESTS",
+  499: "CLIENT_CLOSED_REQUEST",
+};
+
+export const toPageCopyTrpcError = (error: unknown) => {
   const data =
     typeof error === "object" && error !== null
       ? (error as { data?: unknown }).data
@@ -2840,6 +2874,29 @@ const toPageCopyTrpcError = (error: unknown) => {
       status,
       cause: error,
     });
+  }
+  const trpcCode =
+    typeof data === "object" && data !== null
+      ? (data as { code?: unknown }).code
+      : undefined;
+  const recognizedCode =
+    (typeof webstudioCode === "string" &&
+    webstudioCode in recognizedPageCopyErrorMessages
+      ? webstudioCode
+      : undefined) ??
+    (typeof trpcCode === "string" && trpcCode in recognizedPageCopyErrorMessages
+      ? trpcCode
+      : undefined) ??
+    (status !== undefined ? statusToPageCopyCode[status] : undefined);
+  if (recognizedCode !== undefined) {
+    return Object.assign(
+      new Error(recognizedPageCopyErrorMessages[recognizedCode]),
+      {
+        code: recognizedCode,
+        status,
+        cause: error,
+      }
+    );
   }
   if (status !== undefined) {
     return Object.assign(new Error("PAGE_COPY_REQUEST_FAILED"), {
@@ -3017,8 +3074,16 @@ const readPageCopyCapability = async (
         ? (cause as { data?: unknown }).data
         : cause
     );
+    const webstudioCode =
+      typeof cause === "object" &&
+      cause !== null &&
+      "data" in cause &&
+      typeof (cause as { data?: unknown }).data === "object" &&
+      (cause as { data?: { webstudioCode?: unknown } }).data !== null
+        ? (cause as { data?: { webstudioCode?: unknown } }).data?.webstudioCode
+        : undefined;
     if (
-      status === 404 ||
+      (status === 404 && webstudioCode !== "NOT_FOUND") ||
       status === 405 ||
       status === 501 ||
       compatPayload?.reason === "apiProcedureNotFound"
@@ -3187,7 +3252,7 @@ export const uploadPageCopyAsset = async ({
     (dimensions === undefined ? "" : "?" + dimensions);
   const { uploadedAssets } = (await (
     await pageCopyRequest(
-      connection.requestOrigin ?? connection.origin,
+      connection.requestOrigin ?? parseBuilderUrl(connection.origin).sourceOrigin,
       path,
       request,
       {

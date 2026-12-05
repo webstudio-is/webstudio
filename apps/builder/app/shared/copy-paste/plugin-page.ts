@@ -1,9 +1,6 @@
 import { parseBuilderUrl } from "@webstudio-is/protocol";
-import { fetch as builderFetch } from "../fetch.client";
 import { startGlobalProgress } from "../global-progress";
-import { draftPersistence } from "../sync/draft-persistence";
 import {
-  getPageClipboardGrant,
   hasPageCopyAssetsQuery,
   transferBuilderPage,
 } from "./transfer-page.client";
@@ -11,7 +8,6 @@ import {
   executeRuntimeMutation,
   getWebstudioData,
 } from "../instance-utils/data";
-import { toast } from "@webstudio-is/design-system";
 import {
   type WebstudioFragment,
   findPageByIdOrPath,
@@ -52,7 +48,7 @@ import {
   type PageTransferItem,
   type TemplateTransferData,
 } from "@webstudio-is/project-build/transfer";
-import { $authToken, $selectedPage } from "../nano-states";
+import { $selectedPage } from "../nano-states";
 import { getPageActionTarget } from "../page-action-target";
 import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
 import { breakpointPasteLimitWarning } from "@webstudio-is/project-build/runtime";
@@ -61,7 +57,6 @@ import {
   transferFragmentAssets,
 } from "./asset-transfer-utils";
 import { builderApi } from "../builder-api";
-import { rewriteTransferredDocumentAssetReferences } from "./mdx-asset-transfer";
 import { prepareConnectedContentBlockFragment } from "./content-block-fragment";
 
 const invalidPasteDataMessage =
@@ -87,6 +82,38 @@ const getPageCopyErrorMessage = (code: string) => {
       return "The source project changed while pasting. Copy and paste again.";
     case "PAGE_COPY_STALE":
       return "The destination project changed while pasting. Try pasting again.";
+    case "PAGE_COPY_COMMIT_UNKNOWN":
+      return "Could not confirm whether the pasted page was saved. Reload before retrying to avoid duplicates.";
+    case "PAGE_COPY_ASSET_CONFLICT":
+      return "Could not paste because an asset with the same ID or name conflicted in the destination project.";
+    case "PAGE_COPY_DOCUMENT_TOO_LARGE":
+      return "The copied page or its content documents exceed the maximum transfer size.";
+    case "PAGE_COPY_GRANT_EXPIRED":
+      return "The copied page authorization expired. Copy it from the source project again.";
+    case "PAGE_COPY_DESTINATION_UNSUPPORTED":
+      return "This destination project cannot receive cross-project page pastes over this connection.";
+    case "UNAUTHORIZED":
+      return "Authentication is required for this page copy request. Sign in and try again.";
+    case "FORBIDDEN":
+      return "You do not have permission for this page copy request.";
+    case "NOT_FOUND":
+      return "The requested page copy resource was not found. Copy from the source project again.";
+    case "CONFLICT":
+      return "The page copy request conflicted with existing project state. Try pasting again.";
+    case "PAYLOAD_TOO_LARGE":
+      return "The copied page or its content documents exceed the maximum transfer size.";
+    case "PRECONDITION_FAILED":
+      return "A page copy precondition failed. Copy from the source project and try again.";
+    case "TOO_MANY_REQUESTS":
+      return "Too many page copy requests. Wait a moment and try again.";
+    case "BAD_REQUEST":
+      return "The page copy request was rejected as invalid. Copy from the source project again.";
+    case "TIMEOUT":
+      return "The page copy request timed out. Try pasting again.";
+    case "CLIENT_CLOSED_REQUEST":
+      return "The page copy request was canceled before completion. Try pasting again.";
+    case "API_CONTRACT_MISMATCH":
+      return "The server API version does not match this Builder client. Reload the page and try again.";
     default:
       return invalidPasteDataMessage;
   }
@@ -94,6 +121,9 @@ const getPageCopyErrorMessage = (code: string) => {
 
 const toGrantIssueErrorCode = (error: unknown): string => {
   const { code } = pageCopyFailure(error, createPageCopyArtifacts());
+  if (code === "UNAUTHORIZED" || code === "FORBIDDEN") {
+    return "PAGE_COPY_SOURCE_UNAUTHORIZED";
+  }
   if (code === "PAGE_COPY_REQUEST_FAILED") {
     const status =
       typeof error === "object" &&
@@ -110,21 +140,30 @@ const toGrantIssueErrorCode = (error: unknown): string => {
 };
 
 const hasUnsupportedDynamicContentSource = (
-  fragments: readonly WebstudioFragment[],
+  pageItems: readonly {
+    rootFragment: WebstudioFragment;
+    bodyFragment: WebstudioFragment;
+  }[],
   assets: ReturnType<typeof getWebstudioData>["assets"]
 ) => {
   try {
     const assetResourceDependencies = getStaticAssetResourceDependencies(
-      fragments,
+      pageItems.flatMap((entry) => [entry.rootFragment, entry.bodyFragment]),
       [...assets.values()]
     );
-    return fragments.some(
-      (fragment) =>
-        hasDynamicContentBlockSource(fragment) &&
-        hasTransferableDynamicContentBlockSource(
-          fragment,
-          assetResourceDependencies
-        ) === false
+    return pageItems.some(
+      (entry) =>
+        (hasDynamicContentBlockSource(entry.rootFragment) &&
+          hasTransferableDynamicContentBlockSource(
+            entry.rootFragment,
+            assetResourceDependencies
+          ) === false) ||
+        (hasDynamicContentBlockSource(entry.bodyFragment) &&
+          hasTransferableDynamicContentBlockSource(
+            entry.bodyFragment,
+            assetResourceDependencies,
+            entry.rootFragment
+          ) === false)
     );
   } catch (error) {
     if (
@@ -223,7 +262,7 @@ const warnDynamicContentBlockSource = (item: PageTransferItem) => {
       [rootFragment, bodyFragment].some(hasDynamicContentBlockSource)
     )
   ) {
-    toast.warn(
+    builderApi.toast.warn(
       "Dynamic MDX sources are copied from the Collection items currently rendered on the canvas."
     );
   }
@@ -410,13 +449,32 @@ const handleCopyPage = () => {
   }
 };
 
+const hasWebstudioDataChanged = (
+  before: ReturnType<typeof getWebstudioData>,
+  after: ReturnType<typeof getWebstudioData>
+) =>
+  before.pages !== after.pages ||
+  before.instances !== after.instances ||
+  before.props !== after.props ||
+  before.styles !== after.styles ||
+  before.styleSources !== after.styleSources ||
+  before.styleSourceSelections !== after.styleSourceSelections ||
+  before.dataSources !== after.dataSources ||
+  before.resources !== after.resources ||
+  before.breakpoints !== after.breakpoints ||
+  before.assets !== after.assets ||
+  before.assetFolders !== after.assetFolders;
+
 const copyTransferItem = (
   rawItem: PageTransferItem,
   data: ReturnType<typeof getWebstudioData>,
-  request = builderFetch
+  request?: typeof fetch,
+  refreshItem?: (
+    latestData: ReturnType<typeof getWebstudioData>
+  ) => PageTransferItem | undefined
 ): string | Promise<string | undefined> => {
   const projectId = $project.get()?.id;
-  const authToken = $authToken.get();
+  const hasAuthToken = Boolean(builderApi.hasPageCopyAuthToken());
   const hasRenderedScope = hasRenderedPageScope(
     rawItem,
     $selectedPage.get()?.id
@@ -438,7 +496,7 @@ const copyTransferItem = (
   );
   if (
     projectId === undefined ||
-    (authToken === undefined &&
+    (!hasAuthToken &&
       hasAssets === false &&
       hasAssetsQuery === false &&
       hasDynamicContentSource === false)
@@ -452,13 +510,7 @@ const copyTransferItem = (
   if (
     hasDynamicContentSource &&
     hasRenderedScope === false &&
-    hasUnsupportedDynamicContentSource(
-      sourcePageItems.flatMap((entry) => [
-        entry.rootFragment,
-        entry.bodyFragment,
-      ]),
-      data.assets
-    )
+    hasUnsupportedDynamicContentSource(sourcePageItems, data.assets)
   ) {
     // Unrendered dynamic Content Blocks without a transferable static Assets
     // query cannot produce a complete grant; keep same-project paste working
@@ -470,43 +522,57 @@ const copyTransferItem = (
     });
   }
   return (async () => {
+    let currentRawItem = rawItem;
+    let currentData = data;
+    let currentItem = item;
+    let currentHasRenderedScope = hasRenderedScope;
     let grantError: string | undefined;
-    if (draftPersistence.isActive(projectId)) {
-      try {
-        await draftPersistence.wait(projectId, {
-          signal: AbortSignal.timeout(30_000),
+    let authorized:
+      | Awaited<ReturnType<typeof builderApi.issuePageClipboardGrant>>
+      | undefined;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      authorized = await builderApi
+        .issuePageClipboardGrant({
+          projectId,
+          item: currentItem,
+          sourceCatalog: currentData,
+          request,
+        })
+        .catch<undefined>((error: unknown) => {
+          grantError = toGrantIssueErrorCode(error);
+          return undefined;
         });
-      } catch {
-        if ($project.get()?.id !== projectId) {
-          throw new Error("PAGE_COPY_SOURCE_STALE");
-        }
-        grantError = "PAGE_COPY_RECOPY_REQUIRED";
-      }
       if ($project.get()?.id !== projectId) {
         throw new Error("PAGE_COPY_SOURCE_STALE");
       }
+      const latestData = getWebstudioData();
+      if (hasWebstudioDataChanged(currentData, latestData) === false) {
+        break;
+      }
+      const refreshed = refreshItem?.(latestData);
+      if (refreshed === undefined || attempt === 1) {
+        authorized = undefined;
+        grantError = "PAGE_COPY_SOURCE_STALE";
+        break;
+      }
+      currentRawItem = refreshed;
+      currentData = latestData;
+      currentHasRenderedScope = hasRenderedPageScope(
+        currentRawItem,
+        $selectedPage.get()?.id
+      );
+      currentItem = preparePageTransferItemSync({
+        item: currentRawItem,
+        projectId,
+        assets: currentData.assets,
+      });
+      grantError = undefined;
     }
-    const authorized =
-      grantError !== undefined
-        ? undefined
-        : await getPageClipboardGrant({
-            projectId,
-            item,
-            request,
-            sourceCatalog: data,
-            authToken,
-          }).catch<undefined>((error: unknown) => {
-            grantError = toGrantIssueErrorCode(error);
-            return undefined;
-          });
-    if ($project.get()?.id !== projectId) {
-      throw new Error("PAGE_COPY_SOURCE_STALE");
-    }
-    return stringify(item, data.assetFolders, {
+    return stringify(currentItem, currentData.assetFolders, {
       projectId,
       grant: authorized?.grant,
       grantError,
-      hasRenderedScope,
+      hasRenderedScope: currentHasRenderedScope,
       revision:
         authorized === undefined
           ? undefined
@@ -518,18 +584,20 @@ const copyTransferItem = (
   })();
 };
 
-export const copyPageData = (pageId: Page["id"], request = builderFetch) => {
+export const copyPageData = (pageId: Page["id"], request?: typeof fetch) => {
   const data = getWebstudioData();
   const pageData = getPageCopyData(data, pageId);
   if (pageData === undefined) {
     return;
   }
-  return copyTransferItem(pageData, data, request);
+  return copyTransferItem(pageData, data, request, (latest) =>
+    getPageCopyData(latest, pageId)
+  );
 };
 
 export const copyTemplateData = (
   templateId: PageTemplate["id"],
-  request = builderFetch
+  request?: typeof fetch
 ) => {
   const data = getWebstudioData();
   const template = data.pages.pageTemplates?.get(templateId);
@@ -539,13 +607,22 @@ export const copyTemplateData = (
   return copyTransferItem(
     addTemplateType(createTemplateCopyData({ data, template }), data.assets),
     data,
-    request
+    request,
+    (latest) => {
+      const nextTemplate = latest.pages.pageTemplates?.get(templateId);
+      return nextTemplate === undefined
+        ? undefined
+        : addTemplateType(
+            createTemplateCopyData({ data: latest, template: nextTemplate }),
+            latest.assets
+          );
+    }
   );
 };
 
 export const copyFolderData = (
   folderId: Folder["id"],
-  request = builderFetch
+  request?: typeof fetch
 ) => {
   const data = getWebstudioData();
   const folderData = createFolderCopyData({ data, folderId });
@@ -555,7 +632,13 @@ export const copyFolderData = (
   return copyTransferItem(
     addFolderType(folderData, data.assets),
     data,
-    request
+    request,
+    (latest) => {
+      const nextFolder = createFolderCopyData({ data: latest, folderId });
+      return nextFolder === undefined
+        ? undefined
+        : addFolderType(nextFolder, latest.assets);
+    }
   );
 };
 
@@ -680,7 +763,11 @@ export const handlePastePage = async (
         if (sourceGrantError !== undefined) {
           throw pageCopyError(sourceGrantError);
         }
-        const result = await transferPage({
+        const executeTransfer =
+          transferPage === transferBuilderPage
+            ? builderApi.transferPage
+            : transferPage;
+        const result = await executeTransfer({
           item,
           sourceOrigin,
           sourceGrant,
@@ -702,9 +789,9 @@ export const handlePastePage = async (
           } as const;
         }
         if (result.didReachBreakpointLimit) {
-          toast.warn(breakpointPasteLimitWarning);
+          builderApi.toast.warn(breakpointPasteLimitWarning);
         }
-        toast.success(
+        builderApi.toast.success(
           item.type === "page"
             ? "Page pasted"
             : item.type === "template"
@@ -760,7 +847,7 @@ export const handlePastePage = async (
         );
         try {
           const { skippedInvalidAssetIds } =
-            await rewriteTransferredDocumentAssetReferences({
+            await builderApi.rewriteTransferredDocumentAssetReferences({
               sourceOrigin,
               projectId,
               sourceAssets: Array.from(sourceAssets.values()),
@@ -768,7 +855,7 @@ export const handlePastePage = async (
               importedAssets: transferred.assets,
             });
           if (skippedInvalidAssetIds.length > 0) {
-            toast.warn(
+            builderApi.toast.warn(
               "Some invalid content files were copied unchanged. Open them to review their diagnostics."
             );
           }
@@ -803,11 +890,11 @@ export const handlePastePage = async (
         },
       });
       if (result?.result.didReachBreakpointLimit) {
-        toast.warn(breakpointPasteLimitWarning);
+        builderApi.toast.warn(breakpointPasteLimitWarning);
       }
       const newId = result?.result.id;
       if (newId) {
-        toast.success(
+        builderApi.toast.success(
           item.type === "page"
             ? "Page pasted"
             : item.type === "template"

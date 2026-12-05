@@ -333,7 +333,7 @@ Notes:
 
 ## Copy a page from another project
 
-Link the source project in a separate directory using a share link with view and API access.
+Link the source project in a separate directory using a share link with view, copy, and API access.
 Run the copy from the destination, which needs build and API access.
 
 Commands:

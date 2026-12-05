@@ -589,20 +589,38 @@ export const supportsAssetQueryContent = ({
   return document.extension === "md" || document.extension === "mdx";
 };
 
+const getAssetQuerySortTypeRank = (value: unknown) => {
+  if (typeof value === "number") {
+    return 0;
+  }
+  if (typeof value === "boolean") {
+    return 1;
+  }
+  if (typeof value === "string") {
+    return 2;
+  }
+  return 3;
+};
+
 const compareAssetQuerySortValues = (left: unknown, right: unknown) => {
   const leftMissing = left === undefined || left === null;
   const rightMissing = right === undefined || right === null;
   if (leftMissing || rightMissing) {
     return leftMissing === rightMissing ? 0 : leftMissing ? 1 : -1;
   }
+  const leftRank = getAssetQuerySortTypeRank(left);
+  const rightRank = getAssetQuerySortTypeRank(right);
+  if (leftRank !== rightRank) {
+    return leftRank - rightRank;
+  }
   if (typeof left === "number" && typeof right === "number") {
     return left - right;
   }
-  if (
-    (typeof left === "string" || typeof left === "boolean") &&
-    (typeof right === "string" || typeof right === "boolean")
-  ) {
-    return compareStrings(String(left), String(right));
+  if (typeof left === "boolean" && typeof right === "boolean") {
+    return Number(left) - Number(right);
+  }
+  if (typeof left === "string" && typeof right === "string") {
+    return compareStrings(left, right);
   }
   return compareStrings(
     serializeJsonDeterministically(left),

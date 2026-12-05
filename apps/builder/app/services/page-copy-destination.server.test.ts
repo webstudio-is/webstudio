@@ -29,6 +29,8 @@ import { publicApiContractVersion } from "@webstudio-is/protocol";
 import {
   createPageCopyDestinationAction,
   createPageCopyDestinationLoader,
+  destinationDependencies,
+  executeRelinkPageCopyAssets,
 } from "./page-copy-destination-route.server";
 
 const timestamp = "2026-11-17T00:00:00.000Z";
@@ -731,4 +733,386 @@ test("destination GET probe advertises supportsRelinkFilename capability", async
     supportsRelinkFilename: true,
     pageExists: true,
   });
+});
+
+test("relink rolls back inserted Asset rows when File restore fails or a source file is missing", async () => {
+  const deletedAssetIds: string[][] = [];
+  const sourceAsset: Asset = {
+    id: "src-asset-1",
+    projectId: "source",
+    name: "stored-hero.png",
+    filename: "hero",
+    type: "image",
+    format: "png",
+    size: 100,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: { width: 10, height: 10 },
+  };
+  const postgrestClient = {
+    from: (table: string) => {
+      if (table === "Asset") {
+        return {
+          insert: async () => ({ error: null }),
+          delete: () => ({
+            eq: () => ({
+              in: async (_col: string, ids: string[]) => {
+                deletedAssetIds.push(ids);
+                return { error: null };
+              },
+            }),
+          }),
+        };
+      }
+      if (table === "File") {
+        return {
+          update: () => ({
+            in: () => ({
+              eq: () => ({
+                select: async () => ({ data: [], error: null }),
+              }),
+            }),
+          }),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+  const context = {
+    postgrest: { client: postgrestClient },
+    authorization: { type: "user", userId: "user-1" },
+    getOwnerPlanFeatures: async () => ({ maxAssetsPerProject: 100 }),
+  } as unknown as AppContext;
+
+  await expect(
+    executeRelinkPageCopyAssets({
+      context,
+      projectId: "destination",
+      input: {
+        sourceProjectId: "source",
+        expectedVersion: 8,
+        assets: [
+          {
+            sourceId: sourceAsset.id,
+            expectedName: sourceAsset.name,
+            targetId: "dest-asset-1",
+          },
+        ],
+      },
+      dependencies: {
+        ...destinationDependencies,
+        getStorageScope: () => "shared",
+        loadBuild: async () =>
+          ({
+            id: "destination-build",
+            projectId: "destination",
+            version: 8,
+          }) as Awaited<ReturnType<typeof loadDevBuildByProjectId>>,
+        loadAssets: async (pid) => ({
+          assets: pid === "source" ? [sourceAsset] : [],
+          assetFolders: [],
+        }),
+        assertCapacity: async () => undefined,
+        createAssetStore: () => ({}) as never,
+      },
+    })
+  ).rejects.toMatchObject({
+    status: 409,
+    code: "PAGE_COPY_SOURCE_ASSET_MISSING",
+  });
+  expect(deletedAssetIds).toEqual([["dest-asset-1"]]);
+});
+
+test("relink chunks Asset rollback deletes (>100) and preserves original error if rollback delete fails", async () => {
+  const deletedChunks: string[][] = [];
+  const sourceAssets: Asset[] = Array.from({ length: 40 }, (_, index) => ({
+    id: `src-asset-${index}`,
+    projectId: "source",
+    name: `stored-hero-${index}.png`,
+    filename: `hero-${index}`,
+    type: "image",
+    format: "png",
+    size: 100,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: { width: 10, height: 10 },
+  }));
+  const postgrestClient = {
+    from: (table: string) => {
+      if (table === "Asset") {
+        return {
+          insert: async () => ({ error: null }),
+          delete: () => ({
+            eq: () => ({
+              in: async (_col: string, ids: string[]) => {
+                deletedChunks.push(ids);
+                if (deletedChunks.length === 1) {
+                  throw new Error("network error during rollback");
+                }
+                return { error: { message: "delete failed" } };
+              },
+            }),
+          }),
+        };
+      }
+      if (table === "File") {
+        return {
+          update: () => ({
+            in: () => ({
+              eq: () => ({
+                select: async () => ({ data: [], error: null }),
+              }),
+            }),
+          }),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+  const context = {
+    postgrest: { client: postgrestClient },
+    authorization: { type: "user", userId: "user-1" },
+    getOwnerPlanFeatures: async () => ({ maxAssetsPerProject: 100 }),
+  } as unknown as AppContext;
+
+  await expect(
+    executeRelinkPageCopyAssets({
+      context,
+      projectId: "destination",
+      input: {
+        sourceProjectId: "source",
+        expectedVersion: 8,
+        assets: sourceAssets.map((asset, index) => ({
+          sourceId: asset.id,
+          expectedName: asset.name,
+          targetId: `${"t".repeat(240)}-${index}`,
+        })),
+      },
+      dependencies: {
+        ...destinationDependencies,
+        getStorageScope: () => "shared",
+        loadBuild: async () =>
+          ({
+            id: "destination-build",
+            projectId: "destination",
+            version: 8,
+          }) as Awaited<ReturnType<typeof loadDevBuildByProjectId>>,
+        loadAssets: async (pid) => ({
+          assets: pid === "source" ? sourceAssets : [],
+          assetFolders: [],
+        }),
+        assertCapacity: async () => undefined,
+        createAssetStore: () => ({}) as never,
+      },
+    })
+  ).rejects.toMatchObject({
+    status: 409,
+    code: "PAGE_COPY_SOURCE_ASSET_MISSING",
+  });
+  expect(deletedChunks.length).toBeGreaterThan(1);
+  expect(deletedChunks.flat()).toHaveLength(40);
+});
+
+test("executeReservePageCopyAsset maps deterministic duplicate Asset.id 23505 to 409 PAGE_COPY_ASSET_CONFLICT", async () => {
+  const { executeReservePageCopyAsset } = await import(
+    "./page-copy-destination-route.server"
+  );
+  const { PageCopyControlError } = await import(
+    "./page-copy-grant-route.server"
+  );
+  let assetInsertAttempts = 0;
+  const postgrestClient = {
+    from: (table: string) => {
+      if (table === "Project") {
+        const projectChain: Record<string, unknown> = {
+          select: () => projectChain,
+          eq: () => projectChain,
+          in: () => projectChain,
+          maybeSingle: async () => ({
+            data: { id: "destination", userId: "user-1" },
+            error: null,
+          }),
+          single: async () => ({
+            data: { id: "destination", userId: "user-1" },
+            error: null,
+          }),
+          then: (
+            onFulfilled: (value: { data: unknown[]; error: null }) => unknown
+          ) =>
+            Promise.resolve({
+              data: [{ id: "destination", userId: "user-1" }],
+              error: null,
+            }).then(onFulfilled),
+        };
+        return projectChain;
+      }
+      if (table === "Asset") {
+        const chain: Record<string, unknown> = {
+          eq: () => chain,
+          in: () => chain,
+          is: () => chain,
+          maybeSingle: async () => ({ data: null, error: null }),
+          then: (onFulfilled: (value: { count: number; error: null }) => unknown) =>
+            Promise.resolve({ count: 0, error: null }).then(onFulfilled),
+          insert: async () => {
+            assetInsertAttempts += 1;
+            return {
+              error: {
+                code: "23505",
+                message: 'duplicate key value violates unique constraint "Asset_pkey"',
+              },
+            };
+          },
+        };
+        return {
+          select: () => chain,
+          insert: chain.insert,
+        };
+      }
+      if (table === "File") {
+        const fileChain: Record<string, unknown> = {
+          eq: () => fileChain,
+          gt: () => fileChain,
+          in: () => fileChain,
+          then: (
+            onFulfilled: (value: { count: number; error: null }) => unknown
+          ) => Promise.resolve({ count: 0, error: null }).then(onFulfilled),
+        };
+        return {
+          select: () => fileChain,
+          insert: async () => ({ error: null }),
+          delete: () => ({
+            eq: async () => ({ error: null }),
+          }),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+  const context = {
+    postgrest: { client: postgrestClient },
+    authorization: { type: "user", userId: "user-1" },
+    getOwnerPlanFeatures: async () => ({ maxAssetsPerProject: 100 }),
+  } as unknown as AppContext;
+
+  const { authorizeProject } = await import(
+    "@webstudio-is/trpc-interface/index.server"
+  );
+  const permitSpy = vi
+    .spyOn(authorizeProject, "hasProjectPermit")
+    .mockResolvedValue(true);
+  try {
+    await expect(
+      executeReservePageCopyAsset({
+        context,
+        projectId: "destination",
+        input: {
+          assetId: "fixed-asset-id-123456",
+          filename: "hero.png",
+          type: "image",
+        },
+        dependencies: {
+          ...destinationDependencies,
+          createAssetStore: () => ({}) as never,
+        },
+      })
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof PageCopyControlError &&
+        error.status === 409 &&
+        error.code === "PAGE_COPY_ASSET_CONFLICT"
+    );
+    expect(assetInsertAttempts).toBe(1);
+  } finally {
+    permitSpy.mockRestore();
+  }
+});
+
+test("createPageCopyDestinationAction maps TRPCError from contract check or commit to 4xx instead of 500", async () => {
+  const { TRPCError } = await import("@trpc/server");
+  const action = createPageCopyDestinationAction({
+    checkCsrf: async () => undefined,
+    authorize: async () => ({
+      projectId: "destination",
+      context: {
+        apiClient: {
+          type: "cli",
+          version: "0.0.1",
+          contractVersion: "0.0.0-invalid",
+        },
+        authorization: { type: "user", userId: "user-1" },
+        postgrest: { client: {} },
+      } as unknown as AppContext,
+    }),
+  });
+
+  const contractResponse = await action({
+    params: {},
+    context: {},
+    request: new Request(
+      "https://destination.example/rest/page-copy/destination?projectId=destination",
+      {
+        method: "POST",
+        headers: {
+          "sec-fetch-site": "same-origin",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          kind: "reserve",
+          assetId: "a".repeat(21),
+          filename: "hero.png",
+          type: "image",
+        }),
+      }
+    ),
+  });
+  expect(contractResponse.status).toBe(412);
+
+  const conflictAction = createPageCopyDestinationAction({
+    checkCsrf: async () => undefined,
+    authorize: async () => ({
+      projectId: "destination",
+      context: {
+        apiClient: {
+          type: "browser",
+          version: undefined,
+          contractVersion: undefined,
+        },
+        authorization: { type: "user", userId: "user-1" },
+        postgrest: { client: {} },
+      } as unknown as AppContext,
+    }),
+    readGrant: async () =>
+      ({
+        projectId: "source",
+        buildId: "source-build",
+        version: 1,
+        assetRevisions: {},
+        storageScope: "shared",
+      }) as never,
+    loadBuild: async () => {
+      throw new TRPCError({ code: "CONFLICT", message: "Version mismatch" });
+    },
+  });
+  const conflictResponse = await conflictAction({
+    params: {},
+    context: {},
+    request: new Request(
+      "https://destination.example/rest/page-copy/destination?projectId=destination",
+      {
+        method: "POST",
+        headers: {
+          "sec-fetch-site": "same-origin",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          kind: "relink",
+          grant: "source-grant",
+          expectedVersion: 1,
+          assets: [],
+        }),
+      }
+    ),
+  });
+  expect(conflictResponse.status).toBe(409);
 });

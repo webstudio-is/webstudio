@@ -398,7 +398,13 @@ export const copyMcpPage = async ({
             return { pageId: pageId, version: observed.version };
           }
           const status = httpClient.getErrorStatus(error);
-          if (status !== undefined && status >= 400 && status < 500) {
+          if (
+            status !== undefined &&
+            status >= 400 &&
+            status < 500 &&
+            status !== 408 &&
+            status !== 499
+          ) {
             pendingPageId = undefined;
           }
           throw error;

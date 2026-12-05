@@ -32,7 +32,11 @@ import {
   executeIssuePageCopySourceGrant,
   PageCopyControlError,
 } from "./page-copy-grant-route.server";
-import { readPageCopyGrant } from "./page-copy-grant.server";
+import {
+  getGrantedAssetRevisions,
+  readPageCopyGrant,
+  signPageCopyGrant,
+} from "./page-copy-grant.server";
 import { appRouter } from "./trcp-router.server";
 import { getTrpcResponseMeta } from "./trpc-response-meta.server";
 
@@ -90,7 +94,12 @@ const createBuildIdentityPostgrest = (
       order: () => chain,
       limit: () => chain,
       maybeSingle: async () => ({
-        data: table === "Build" ? current : null,
+        data:
+          table === "Build"
+            ? current
+            : table === "AuthorizationToken"
+              ? { canCopy: true }
+              : null,
         error: null,
       }),
       then: (
@@ -1029,5 +1038,316 @@ describe("build page-copy tRPC procedures", () => {
       status: 409,
       code: "PAGE_COPY_RECOPY_REQUIRED",
     });
+  });
+
+  test("allows view token with canCopy: false for ordinary catalog reads while rejecting source-copy grant", async () => {
+    const ctx = {
+      authorization: {
+        type: "token",
+        authToken: "viewer-no-copy",
+        ownerId: "owner-1",
+      },
+      apiClient: { type: "mcp", contractVersion: publicApiContractVersion },
+      postgrest: {
+        client: {
+          from: () => ({
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { canCopy: false },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        },
+      },
+    } as unknown as AppContext;
+
+    await expect(
+      authorizePageCopyProject(ctx, "source", "view", {
+        assertApiProjectPermit: async () => undefined as never,
+        hasProjectPermit: async () => true,
+      })
+    ).resolves.toBeUndefined();
+
+    await expect(
+      authorizePageCopyProject(ctx, "source", "view", {
+        assertApiProjectPermit: async () => undefined as never,
+        hasProjectPermit: async () => true,
+        enforceCanCopy: true,
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  test("short-circuits with 413 instead of PAGE_COPY_RECOPY_REQUIRED when MDX dependency reads exceed 8 MiB", async () => {
+    const previousSecret = env.AUTH_SECRET;
+    env.AUTH_SECRET = "test-secret";
+    try {
+      const build = {
+        id: "build-1",
+        projectId: "source",
+        version: 1,
+        pages: createDefaultPages({
+          homePageId: "home",
+          rootInstanceId: "root",
+        }),
+      } as unknown as Awaited<ReturnType<typeof loadDevBuildByProjectId>>;
+      const doc1: Asset = {
+        id: "doc-1",
+        projectId: "source",
+        name: "doc-1.mdx",
+        filename: "doc-1",
+        type: "file",
+        format: "mdx",
+        size: 5 * 1024 * 1024,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        description: null,
+        meta: {},
+      };
+      const doc2: Asset = {
+        ...doc1,
+        id: "doc-2",
+        name: "doc-2.mdx",
+        filename: "doc-2",
+      };
+      const readFileText = vi.fn(async () => "x".repeat(5 * 1024 * 1024));
+      await expect(
+        executeIssuePageCopySourceGrant(
+          {
+            projectId: "source",
+            assetIds: ["doc-1", "doc-2"],
+          },
+          {
+            postgrest: { client: {} },
+            authorization: { type: "user", userId: "user-1" },
+          } as unknown as AppContext,
+          {
+            getStorageScope: () => "shared",
+            loadBuild: async () => build,
+            loadAssets: async () => [doc1, doc2],
+            loadFolders: async () => [],
+            readFileText,
+          }
+        )
+      ).rejects.toMatchObject({
+        status: 413,
+        code: "PAGE_COPY_SOURCE_UNSUPPORTED",
+      });
+      expect(readFileText).toHaveBeenCalledTimes(2);
+    } finally {
+      env.AUTH_SECRET = previousSecret;
+    }
+  });
+
+  test("returns 413 instead of RangeError when grant payload exceeds pre-base64url budget", async () => {
+    const previousSecret = env.AUTH_SECRET;
+    env.AUTH_SECRET = "test-secret";
+    try {
+      const oversizedRevisions = Object.fromEntries(
+        Array.from({ length: 1500 }, (_, index) => [
+          `asset-${"x".repeat(40)}-${index}`,
+          "a".repeat(43),
+        ])
+      );
+      await expect(
+        signPageCopyGrant({
+          projectId: "source",
+          buildId: "build-1",
+          version: 1,
+          assetRevisions: oversizedRevisions,
+        })
+      ).resolves.toBeUndefined();
+    } finally {
+      env.AUTH_SECRET = previousSecret;
+    }
+  });
+
+  test("hashes dangling asset folderId identically to normalized assets", () => {
+    const danglingAsset = {
+      id: "asset-1",
+      projectId: "source",
+      name: "hero.png",
+      filename: "hero",
+      type: "image" as const,
+      format: "png",
+      size: 100,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      description: null,
+      folderId: "deleted-folder",
+      meta: { width: 10, height: 10 },
+    };
+    const rawRevisions = getGrantedAssetRevisions([danglingAsset], []);
+    const normalizedRevisions = getGrantedAssetRevisions(
+      [{ ...danglingAsset, folderId: undefined }],
+      []
+    );
+    expect(rawRevisions).toEqual(normalizedRevisions);
+  });
+
+  test("rejects missing AuthorizationToken row with FORBIDDEN when enforceCanCopy is true and 403 in grant route", async () => {
+    vi.spyOn(authorizeProject, "hasProjectPermit").mockResolvedValue(true);
+    const missingTokenPostgrest = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: null, error: null }),
+          }),
+        }),
+      }),
+    };
+    const ctx = createTestContext({
+      authorization: {
+        type: "token",
+        authToken: "share-token",
+        ownerId: "user-1",
+      },
+      apiClient: {
+        type: "browser",
+        version: undefined,
+        contractVersion: undefined,
+      },
+      postgrest: {
+        client: missingTokenPostgrest,
+      } as unknown as AppContext["postgrest"],
+    });
+
+    await expect(
+      authorizePageCopyProject(ctx, "source", "view", {
+        assertApiProjectPermit: async () => undefined as never,
+        hasProjectPermit: async () => true,
+        enforceCanCopy: true,
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const { authorizeSource } = await import(
+      "./page-copy-grant-route.server"
+    );
+    await expect(
+      authorizeSource(
+        new Request(
+          "https://source.example/rest/page-copy/grant?projectId=source",
+          { method: "POST" }
+        ),
+        "source",
+        {
+          authorizeApiProject: async () => ctx,
+          hasProjectPermit: async () => true,
+        }
+      )
+    ).rejects.toSatisfy(
+      (error: unknown) => error instanceof Response && error.status === 403
+    );
+  });
+
+  test("allows upgraded editor/builder/administrator tokens even when stored canCopy is false while rejecting viewers with canCopy false", async () => {
+    const createTokenPostgrest = (row: Record<string, unknown>) =>
+      ({
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: row, error: null }),
+            }),
+          }),
+        }),
+      }) as unknown as AppContext["postgrest"]["client"];
+
+    const { authorizeSource } = await import(
+      "./page-copy-grant-route.server"
+    );
+
+    for (const relation of ["editors", "builders", "administrators"] as const) {
+      const ctx = createTestContext({
+        authorization: {
+          type: "token",
+          authToken: `${relation}-token`,
+          ownerId: "user-1",
+        },
+        apiClient: {
+          type: "browser",
+          version: undefined,
+          contractVersion: undefined,
+        },
+        postgrest: {
+          client: createTokenPostgrest({
+            token: `${relation}-token`,
+            projectId: "source",
+            relation,
+            canCopy: false,
+            canClone: false,
+            canPublish: false,
+          }),
+        } as unknown as AppContext["postgrest"],
+      });
+
+      await expect(
+        authorizePageCopyProject(ctx, "source", "view", {
+          assertApiProjectPermit: async () => undefined as never,
+          hasProjectPermit: async () => true,
+          enforceCanCopy: true,
+        })
+      ).resolves.toBeUndefined();
+
+      await expect(
+        authorizeSource(
+          new Request(
+            "https://source.example/rest/page-copy/grant?projectId=source",
+            { method: "POST" }
+          ),
+          "source",
+          {
+            authorizeApiProject: async () => ctx,
+            hasProjectPermit: async () => true,
+          }
+        )
+      ).resolves.toBe(ctx);
+    }
+
+    const viewerCtx = createTestContext({
+      authorization: {
+        type: "token",
+        authToken: "viewer-token",
+        ownerId: "user-1",
+      },
+      apiClient: {
+        type: "browser",
+        version: undefined,
+        contractVersion: undefined,
+      },
+      postgrest: {
+        client: createTokenPostgrest({
+          token: "viewer-token",
+          projectId: "source",
+          relation: "viewers",
+          canCopy: false,
+          canClone: false,
+          canPublish: true,
+        }),
+      } as unknown as AppContext["postgrest"],
+    });
+
+    await expect(
+      authorizePageCopyProject(viewerCtx, "source", "view", {
+        assertApiProjectPermit: async () => undefined as never,
+        hasProjectPermit: async () => true,
+        enforceCanCopy: true,
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    await expect(
+      authorizeSource(
+        new Request(
+          "https://source.example/rest/page-copy/grant?projectId=source",
+          { method: "POST" }
+        ),
+        "source",
+        {
+          authorizeApiProject: async () => viewerCtx,
+          hasProjectPermit: async () => true,
+        }
+      )
+    ).rejects.toSatisfy(
+      (error: unknown) => error instanceof Response && error.status === 403
+    );
   });
 });

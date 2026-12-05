@@ -4,6 +4,7 @@ import { assetResourceLimits } from "@webstudio-is/sdk/asset-resource-limits";
 import { createDefaultPages } from "./index";
 import {
   executePageTransfer,
+  getStaticAssetResourceDependencies,
   planPageTransfer,
   previewPageTransfer,
   projectPageCopyAssets,
@@ -1215,7 +1216,7 @@ test.each([
   },
 ] as const)(
   "cross-storage copies reject changed fixed-query order when sorted by $field",
-  async ({ field, stagedIds }) => {
+  async ({ field }) => {
     const firstFolder = {
       id: "a-source-folder",
       projectId: "source",
@@ -1261,68 +1262,35 @@ test.each([
       }),
     };
 
-    const plan = await planPageTransfer({
-      ...fixture,
-      item: {
-        ...item,
-        page: {
-          ...item.page,
-          meta: { ...item.page.meta, socialImageAssetId: undefined },
+    await expect(
+      planPageTransfer({
+        ...fixture,
+        item: {
+          ...item,
+          page: {
+            ...item.page,
+            meta: { ...item.page.meta, socialImageAssetId: undefined },
+          },
+          bodyFragment: { ...fragment, resources: [resource] },
         },
-        bodyFragment: { ...fragment, resources: [resource] },
-      },
-      sameStorage: false,
-      source: {
-        assets: [first, second],
-        folders: [firstFolder, secondFolder],
-      },
-      createAssetId: (() => {
-        const ids = [
-          "planned-first-folder",
-          "planned-first-asset",
-          "planned-second-folder",
-          "planned-second-asset",
-        ];
-        return () => ids.shift()!;
-      })(),
-    });
-    const commit = vi.fn(async (item: PageTransferData) => ({
-      pageId: item.page.id,
-    }));
-    let stagedAssets: Asset[] = [];
-    const actualFolders: AssetFolder[] = [];
-    const transfer = executePageTransfer({
-      plan,
-      createFolder: async (folder) => {
-        const created = {
-          ...folder,
-          id: folder.name === "First" ? "z-folder" : "a-folder",
-        };
-        actualFolders.push(created);
-        return created;
-      },
-      stageAssets: async (plans) => {
-        const staged = plans.map(
-          ({ source, target }) =>
-            [
-              source.id,
-              { ...target, id: stagedIds.get(source.id) ?? target.id },
-            ] as const
-        );
-        stagedAssets = staged.map(([, asset]) => asset);
-        return new Map(staged);
-      },
-      readTarget: async () => ({
-        assets: stagedAssets,
-        folders: actualFolders,
-      }),
-      commit,
-    });
-
-    await expect(transfer).rejects.toMatchObject({
+        sameStorage: false,
+        source: {
+          assets: [first, second],
+          folders: [firstFolder, secondFolder],
+        },
+        createAssetId: (() => {
+          const ids = [
+            "planned-first-folder",
+            "planned-first-asset",
+            "planned-second-folder",
+            "planned-second-asset",
+          ];
+          return () => ids.shift()!;
+        })(),
+      })
+    ).rejects.toMatchObject({
       code: "PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED",
     });
-    expect(commit).not.toHaveBeenCalled();
   }
 );
 
@@ -1442,38 +1410,25 @@ test("same-storage JSON property limits use the runtime query fallback", async (
       sort: [{ field: ["properties", "title"], direction: "asc" }],
     }),
   };
-  const plan = await planPageTransfer({
-    ...fixture,
-    item: {
-      ...item,
-      page: {
-        ...item.page,
-        meta: { ...item.page.meta, socialImageAssetId: undefined },
-      },
-      bodyFragment: { ...fragment, resources: [resource] },
-    },
-    source: { assets: [first, second], folders: [] },
-    target: { assets: targetAssets, folders: [] },
-    readDocument: async () =>
-      JSON.stringify(
-        Object.fromEntries(
-          Array.from({ length: 257 }, (_, index) => [`field${index}`, index])
-        )
-      ),
-  });
-
   await expect(
-    executePageTransfer({
-      plan,
-      createFolder: async () => {
-        throw new Error("Unexpected folder");
+    planPageTransfer({
+      ...fixture,
+      item: {
+        ...item,
+        page: {
+          ...item.page,
+          meta: { ...item.page.meta, socialImageAssetId: undefined },
+        },
+        bodyFragment: { ...fragment, resources: [resource] },
       },
-      stageAssets: async (plans) =>
-        new Map(plans.map(({ source, target }) => [source.id, target])),
-      readTarget: async () => ({ assets: targetAssets, folders: [] }),
-      commit: vi.fn(async (item: PageTransferData) => ({
-        pageId: item.page.id,
-      })),
+      source: { assets: [first, second], folders: [] },
+      target: { assets: targetAssets, folders: [] },
+      readDocument: async () =>
+        JSON.stringify(
+          Object.fromEntries(
+            Array.from({ length: 257 }, (_, index) => [`field${index}`, index])
+          )
+        ),
     })
   ).rejects.toMatchObject({
     code: "PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED",
@@ -2416,4 +2371,427 @@ test("dynamic Content Blocks only transfer direct asset ID paths from fixed quer
       readDocument: async () => "A copied document.",
     })
   ).rejects.toMatchObject({ code: "PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED" });
+});
+
+test("supports sameProject dynamic Content Block with hasRenderedScope: false, markdown-body-ref filtering, and variable asset ID remapping", async () => {
+  const configuration =
+    createDefaultStructuredAssetQueryResourceConfiguration();
+  const markdownDoc = {
+    id: "doc-md",
+    projectId: fixture.targetProjectId,
+    name: "post.md",
+    filename: "post",
+    type: "file" as const,
+    format: "md",
+    size: 20,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: {},
+  };
+  const siblingPng = {
+    id: "sibling-png",
+    projectId: fixture.targetProjectId,
+    name: "hero.png",
+    filename: "hero",
+    type: "image" as const,
+    format: "png",
+    size: 20,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: { width: 10, height: 10 },
+  };
+  const markdownBodyRefQuery = createStructuredAssetQueryResourceBody({
+    ...configuration,
+    content: { mode: "markdown-body-ref" },
+    where: {
+      field: ["id"],
+      operator: "in",
+      value: JSON.stringify(["doc-md", "sibling-png"]),
+    },
+  });
+  const deps = getStaticAssetResourceDependencies(
+    [
+      {
+        ...item.bodyFragment,
+        resources: [
+          {
+            id: "md-query",
+            name: "MD Query",
+            control: "system",
+            method: "post",
+            url: '"/$resources/assets"',
+            headers: [],
+            body: markdownBodyRefQuery,
+          },
+        ],
+      },
+    ],
+    [markdownDoc, siblingPng]
+  );
+  expect(deps.get("md-query")?.assets.map(({ id }) => id)).toEqual(["doc-md"]);
+
+  const dynamicSameProjectPlan = await planPageTransfer({
+    ...fixture,
+    sameProject: true,
+    hasRenderedScope: false,
+    item: {
+      ...item,
+      page: { ...page, meta: { ...page.meta, socialImageAssetId: undefined } },
+      bodyFragment: {
+        ...item.bodyFragment,
+        assets: [],
+        instances: [
+          {
+            type: "instance",
+            id: page.rootInstanceId,
+            component: "ws:element",
+            tag: "body",
+            children: [{ type: "id", value: "block-1" }],
+          },
+          {
+            type: "instance",
+            id: "block-1",
+            component: blockComponent,
+            children: [],
+          },
+        ],
+        props: [
+          {
+            id: "block-source",
+            instanceId: "block-1",
+            name: "source",
+            type: "expression",
+            value: "$ws$dataSource$dynamicVar",
+          },
+        ],
+        dataSources: [
+          {
+            id: "dynamicVar",
+            type: "variable",
+            name: "dynamicVar",
+            value: { type: "string", value: "doc-md" },
+          },
+        ],
+      },
+    },
+    source: { assets: [markdownDoc], folders: [] },
+    target: { assets: [markdownDoc], folders: [] },
+    readDocument: async () => "# Post",
+  });
+  expect(dynamicSameProjectPlan).toBeDefined();
+
+  const remapped = await planPageTransfer({
+    ...fixture,
+    sameStorage: false,
+    item: {
+      ...item,
+      page: { ...page, meta: { ...page.meta, socialImageAssetId: undefined } },
+      bodyFragment: {
+        ...item.bodyFragment,
+        assets: [siblingPng],
+        dataSources: [
+          {
+            id: "assetVar",
+            type: "variable",
+            name: "assetVar",
+            value: { type: "string", value: siblingPng.id },
+          },
+        ],
+      },
+    },
+    source: { assets: [siblingPng], folders: [] },
+    target: { assets: [], folders: [] },
+    readDocument: async () => "",
+    createAssetId: () => "remapped-png-id",
+  });
+  const remappedItem = previewPageTransfer(remapped);
+  expect(remappedItem.type).toBe("page");
+  if (remappedItem.type === "page") {
+    expect(remappedItem.bodyFragment.dataSources[0]).toMatchObject({
+      id: "assetVar",
+      value: { type: "string", value: "remapped-png-id" },
+    });
+  }
+
+  // :root-scoped Assets query with encoded spaces/hyphens rejects direct asset-ID lookup
+  // and keeps fragment ownership isolated per page.
+  const rootQueryResource = {
+    id: "root-query-res",
+    name: "Root Query",
+    control: "system" as const,
+    method: "post" as const,
+    url: '"/$resources/assets"',
+    headers: [],
+    body: createStructuredAssetQueryResourceBody({
+      ...configuration,
+      output: { mode: "all", includeMetadata: true },
+      where: {
+        field: ["id"],
+        operator: "in",
+        value: JSON.stringify([siblingPng.id]),
+      },
+    }),
+  };
+  await expect(
+    planPageTransfer({
+      ...fixture,
+      sameStorage: false,
+      item: {
+        ...item,
+        page: { ...page, meta: { ...page.meta, socialImageAssetId: undefined } },
+        rootFragment: {
+          ...item.rootFragment,
+          dataSources: [
+            {
+              id: "rootQueryDs",
+              type: "resource",
+              name: "Blog Posts-1",
+              resourceId: rootQueryResource.id,
+            },
+          ],
+          resources: [rootQueryResource],
+        },
+        bodyFragment: {
+          ...item.bodyFragment,
+          assets: [siblingPng],
+          instances: [
+            {
+              type: "instance",
+              id: page.rootInstanceId,
+              component: "ws:element",
+              tag: "body",
+              children: [
+                {
+                  type: "expression",
+                  value: `Blog$32$Posts$45$1.data["${siblingPng.id}"]`,
+                },
+              ],
+            },
+          ],
+        },
+      },
+      source: { assets: [siblingPng], folders: [] },
+      target: { assets: [], folders: [] },
+      readDocument: async () => "",
+      createAssetId: () => "remapped-png-id",
+    })
+  ).rejects.toMatchObject({ code: "PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED" });
+});
+
+test("createDataSourceResolver resolves encoded :root Assets query names even when bodyFragment has a same-named local variable", async () => {
+  const configuration =
+    createDefaultStructuredAssetQueryResourceConfiguration();
+  const siblingPng: Asset = {
+    id: "root-query-png",
+    projectId: "source",
+    name: "hero.png",
+    filename: "hero",
+    type: "image",
+    format: "png",
+    size: 120,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: { width: 100, height: 100 },
+  };
+  const rootQueryResource = {
+    id: "root-query-res",
+    name: "Blog Posts-1",
+    control: "system" as const,
+    method: "post" as const,
+    url: '"/$resources/assets"',
+    headers: [],
+    body: createStructuredAssetQueryResourceBody({
+      ...configuration,
+      where: {
+        field: ["id"],
+        operator: "in",
+        value: JSON.stringify([siblingPng.id]),
+      },
+    }),
+  };
+
+  const plan = await planPageTransfer({
+    ...fixture,
+    sameStorage: false,
+    item: {
+      ...item,
+      page: { ...page, meta: { ...page.meta, socialImageAssetId: undefined } },
+      rootFragment: {
+        ...item.rootFragment,
+        dataSources: [
+          {
+            id: "rootQueryDs",
+            type: "resource",
+            name: "Blog Posts-1",
+            resourceId: rootQueryResource.id,
+          },
+        ],
+        resources: [rootQueryResource],
+      },
+      bodyFragment: {
+        ...item.bodyFragment,
+        assets: [siblingPng],
+        dataSources: [
+          {
+            id: "shadowVar",
+            type: "variable",
+            name: "Blog Posts-1",
+            value: { type: "string", value: "local-only" },
+          },
+        ],
+        instances: [
+          {
+            type: "instance",
+            id: page.rootInstanceId,
+            component: "ws:element",
+            tag: "body",
+            children: [{ type: "id", value: "block-1" }],
+          },
+          {
+            type: "instance",
+            id: "block-1",
+            component: "@webstudio-is/sdk-components-react:content-block",
+            children: [],
+          },
+        ],
+        props: [
+          {
+            id: "prop-source",
+            instanceId: "block-1",
+            name: "source",
+            type: "expression",
+            value: "Blog$32$Posts$45$1.data[0].id",
+          },
+        ],
+      },
+    },
+    source: { assets: [siblingPng], folders: [] },
+    target: { assets: [], folders: [] },
+    readDocument: async () => "",
+    createAssetId: () => "remapped-png-id",
+  });
+  expect(plan.assets.map((asset) => asset.target.id)).toEqual(["remapped-png-id"]);
+});
+
+test("executePageTransfer checks target revision before interpreting post-stage query order mismatch", async () => {
+  const configuration =
+    createDefaultStructuredAssetQueryResourceConfiguration();
+  const first: Asset = {
+    id: "first-post",
+    projectId: "source",
+    name: "a.md",
+    filename: "a",
+    type: "file",
+    format: "md",
+    size: 100,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: {},
+  };
+  const second: Asset = {
+    ...first,
+    id: "second-post",
+    name: "b.md",
+    filename: "b",
+  };
+  const resource = {
+    id: "query-res",
+    name: "Posts",
+    control: "system" as const,
+    method: "post" as const,
+    url: '"/$resources/assets"',
+    headers: [],
+    body: createStructuredAssetQueryResourceBody({
+      ...configuration,
+      where: {
+        field: ["id"],
+        operator: "in",
+        value: JSON.stringify([first.id, second.id]),
+      },
+      sort: [{ field: ["id"], direction: "asc" }],
+    }),
+  };
+  const ids = ["a-planned-first", "b-planned-second"];
+  const plan = await planPageTransfer({
+    ...fixture,
+    sameStorage: false,
+    item: {
+      ...item,
+      page: { ...page, meta: { ...page.meta, socialImageAssetId: undefined } },
+      bodyFragment: {
+        ...item.bodyFragment,
+        assets: [first, second],
+        resources: [resource],
+      },
+    },
+    source: { assets: [first, second], folders: [] },
+    target: { assets: [], folders: [] },
+    readDocument: async () => "# post",
+    createAssetId: () => ids.shift()!,
+  });
+
+  // Note: if concurrent collaborator modified target catalog, readTarget fails with PAGE_COPY_STALE before order mismatch.
+  await expect(
+    executePageTransfer({
+      plan,
+      createFolder: async (folder) => folder,
+      stageAssets: async (plans) =>
+        new Map(
+          plans.map(({ source, target }) => [
+            source.id,
+            {
+              ...target,
+              id:
+                source.id === first.id ? "z-staged-first" : "a-staged-second",
+            },
+          ])
+        ),
+      readTarget: async () => ({ assets: [], folders: [] }),
+      commit: vi.fn(),
+    })
+  ).rejects.toMatchObject({ code: "PAGE_COPY_STALE" });
+});
+
+test("getRelativeTransferPath preserves asset filename when it matches an ancestor folder segment", async () => {
+  const { getRelativeTransferPath } = await import("./transfer");
+  expect(getRelativeTransferPath("docs/guide/page.md", "docs/guide")).toBe(
+    "../guide"
+  );
+  expect(getRelativeTransferPath("docs/guide/sub/page.md", "docs/guide")).toBe(
+    "../../guide"
+  );
+  expect(getRelativeTransferPath("docs/a.md", "docs/b.png")).toBe("b.png");
+});
+
+test("planPageTransfer wraps raw JSON/Markdown parser errors in PAGE_COPY_DOCUMENT_UNSUPPORTED", async () => {
+  const brokenJson: Asset = {
+    id: "broken-json",
+    projectId: "source",
+    name: "data.json",
+    filename: "data",
+    type: "file",
+    format: "json",
+    size: 10,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: {},
+  };
+  await expect(
+    planPageTransfer({
+      ...fixture,
+      sameStorage: false,
+      item: {
+        ...item,
+        page: { ...page, meta: { ...page.meta, socialImageAssetId: undefined } },
+        bodyFragment: {
+          ...item.bodyFragment,
+          assets: [brokenJson],
+        },
+      },
+      source: { assets: [brokenJson], folders: [] },
+      target: { assets: [], folders: [] },
+      readDocument: async () => "{not valid json",
+      createAssetId: () => "dest-json",
+    })
+  ).rejects.toMatchObject({ code: "PAGE_COPY_DOCUMENT_UNSUPPORTED" });
 });

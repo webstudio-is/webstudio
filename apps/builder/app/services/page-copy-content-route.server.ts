@@ -10,9 +10,15 @@ import {
   loadAssetFoldersByProjectWithClient,
 } from "@webstudio-is/asset-uploader/server";
 import { createClient } from "@webstudio-is/postgrest/index.server";
-import { createAssetFolderHierarchy } from "@webstudio-is/sdk";
+import {
+  createAssetFolderHierarchy,
+  normalizeAssetFolderData,
+} from "@webstudio-is/sdk";
 import env from "~/env/env.server";
-import { readAssetRestJson } from "~/services/asset-rest.server";
+import {
+  AssetRestPayloadTooLargeError,
+  readAssetRestJson,
+} from "~/services/asset-rest.server";
 import { privateNoStoreResponseHeaders } from "~/services/cache-control.server";
 import {
   getPageCopyStorageScope,
@@ -67,16 +73,28 @@ export const createPageCopyContentAction =
     }
 
     if (
-      request.headers.get("content-type")?.split(";", 1)[0] !==
-      "application/json"
+      request.headers
+        .get("content-type")
+        ?.split(";", 1)[0]
+        ?.trim()
+        .toLowerCase() !== "application/json"
     ) {
       return new Response(null, { status: 415, headers: corsHeaders });
     }
 
+    let data: z.infer<typeof input>;
     try {
-      const data = input.parse(
+      data = input.parse(
         await readAssetRestJson(request, pageCopyGrantRequestBytes)
       );
+    } catch (error) {
+      if (error instanceof AssetRestPayloadTooLargeError) {
+        return new Response(null, { status: 413, headers: corsHeaders });
+      }
+      return new Response(null, { status: 400, headers: corsHeaders });
+    }
+
+    try {
       const source = await dependencies.readGrant(data.grant);
       if (source === undefined) {
         const assetIds = data.kind === "asset" ? [data.assetId] : [];
@@ -109,13 +127,20 @@ export const createPageCopyContentAction =
           assets.length !== source.assetIds.length ||
           !matchesGrantedAssetRevisions(source, assets, folders)
         ) {
-          return new Response(null, { status: 409, headers: corsHeaders });
+          return json(
+            { code: "PAGE_COPY_SOURCE_STALE" },
+            { status: 409, headers: corsHeaders }
+          );
         }
+        const normalizedAssets = normalizeAssetFolderData({
+          assets,
+          folders,
+        }).assets;
         const hierarchy = createAssetFolderHierarchy(
           new Map(folders.map((folder) => [folder.id, folder]))
         );
         const folderIds = new Set(
-          assets.flatMap((asset) =>
+          normalizedAssets.flatMap((asset) =>
             hierarchy.getPath(asset.folderId).map(({ id }) => id)
           )
         );
@@ -128,7 +153,7 @@ export const createPageCopyContentAction =
               version: source.version,
             },
             storageScope: dependencies.getStorageScope(),
-            assets,
+            assets: normalizedAssets,
             folders: folders.filter(({ id }) => folderIds.has(id)),
           },
           { headers: corsHeaders }
@@ -166,8 +191,9 @@ export const createPageCopyContentAction =
           },
         }
       );
-    } catch {
-      return new Response(null, { status: 400, headers: corsHeaders });
+    } catch (error) {
+      console.error(error);
+      return new Response(null, { status: 500, headers: corsHeaders });
     }
   };
 

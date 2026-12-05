@@ -880,3 +880,186 @@ test.each(["strip", "wrong"] as const)(
     }
   }
 );
+
+test("shouldRefreshFailedPageCopyArtifacts includes unconfirmed folders/assets and reservations", async () => {
+  const { shouldRefreshFailedPageCopyArtifacts } = await import("./mcp");
+  const emptyArtifacts = {
+    assetIds: [],
+    folderIds: [],
+    unconfirmedAssetIds: [],
+    unconfirmedFolders: [],
+    reservations: [],
+  };
+  expect(shouldRefreshFailedPageCopyArtifacts(emptyArtifacts)).toBe(false);
+  expect(
+    shouldRefreshFailedPageCopyArtifacts({
+      ...emptyArtifacts,
+      unconfirmedAssetIds: ["asset-1"],
+    })
+  ).toBe(true);
+  expect(
+    shouldRefreshFailedPageCopyArtifacts({
+      ...emptyArtifacts,
+      unconfirmedFolders: [{ id: "folder-1" }],
+    })
+  ).toBe(true);
+  expect(
+    shouldRefreshFailedPageCopyArtifacts({
+      ...emptyArtifacts,
+      reservations: [{ assetId: "asset-1", name: "hero.png" }],
+    })
+  ).toBe(true);
+});
+
+test.each([408, 499] as const)(
+  "copyMcpPage preserves indeterminate status and pageId when commit fails with HTTP %i",
+  async (status) => {
+    const server = createServer(async (request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname.startsWith("/trpc/")) {
+        const rawBody =
+          request.method === "POST" ? await text(request) : undefined;
+        const calls = parseTrpcBatchInputs(url, rawBody);
+        const results = calls.map(([name, input]) => {
+          const payload = (input ?? {}) as Record<string, unknown>;
+          const projectId =
+            typeof payload.projectId === "string"
+              ? payload.projectId
+              : "destination";
+          const isSource = projectId === "source";
+          const buildId = isSource ? "src-build" : "dst-build";
+          switch (name) {
+            case "api.projects.permissions":
+              return {
+                result: {
+                  data: {
+                    apiContract: {
+                      version: publicApiContractVersion,
+                      operationIds: [],
+                    },
+                  },
+                },
+              };
+            case "api.build.get":
+              return {
+                result: {
+                  data: {
+                    version: 1,
+                    projectId,
+                    buildId,
+                    homePageId: "home",
+                    rootFolderId: "root-folder",
+                    pages: [
+                      {
+                        id: "home",
+                        name: "Home",
+                        path: "",
+                        rootInstanceId: "root-inst",
+                        title: '""',
+                        meta: {},
+                      },
+                    ],
+                    folders: [
+                      {
+                        id: "root-folder",
+                        name: "Pages",
+                        slug: "",
+                        children: ["home"],
+                      },
+                    ],
+                    instances: [
+                      {
+                        id: "root-inst",
+                        component: "Body",
+                        type: "instance",
+                        children: [],
+                      },
+                    ],
+                    props: [],
+                    breakpoints: [],
+                    styles: [],
+                    styleSources: [],
+                    styleSourceSelections: [],
+                    dataSources: [],
+                    resources: [],
+                    assets: [],
+                    assetFolders: [],
+                  },
+                },
+              };
+            case "build.getPageCopySource":
+              return {
+                result: {
+                  data: {
+                    buildId: "src-build",
+                    version: 1,
+                    storageScope: "shared",
+                    contractVersion: publicApiContractVersion,
+                  },
+                },
+              };
+            case "build.getPageCopyDestination":
+              return {
+                result: {
+                  data: {
+                    buildId: "dst-build",
+                    version: 1,
+                    storageScope: "shared",
+                    contractVersion: publicApiContractVersion,
+                    pageExists: false,
+                  },
+                },
+              };
+            case "build.listProjectAssets":
+              return { result: { data: { assets: [] } } };
+            case "build.listProjectAssetFolders":
+              return { result: { data: { folders: [] } } };
+            case "build.commitPageCopyPatch":
+              return {
+                error: {
+                  message: "Request interrupted",
+                  code: -32000,
+                  data: {
+                    httpStatus: status,
+                    code: status === 408 ? "TIMEOUT" : "CLIENT_CLOSED_REQUEST",
+                  },
+                },
+              };
+            default:
+              return {
+                error: {
+                  message: "Not found",
+                  code: -32000,
+                  data: { httpStatus: 404 },
+                },
+              };
+          }
+        });
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify(results));
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const result = await copyMcpPage({
+        args: { sourceProjectId: "source", sourcePage: "/" },
+        dryRun: false,
+        source: { origin, projectId: "source", authToken: "src-tok" },
+        destination: { origin, projectId: "destination", authToken: "dst-tok" },
+      });
+      expect(result).toMatchObject({
+        status: "indeterminate",
+        code: "PAGE_COPY_COMMIT_UNKNOWN",
+        pageId: expect.any(String),
+      });
+    } finally {
+      server.close();
+      await once(server, "close");
+    }
+  }
+);

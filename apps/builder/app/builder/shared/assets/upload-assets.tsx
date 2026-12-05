@@ -1016,6 +1016,23 @@ export const uploadAssets = async <T extends File | URL>(
 
   const res = new Map();
 
+  const awaitedUploadIds = new Set<string>();
+  if (matchedExistingUploadsByKey.size > 0) {
+    await Promise.all(
+      [...matchedExistingUploadsByKey.values()].map(async (existing) => {
+        if (existing.assetId === "") {
+          return;
+        }
+        try {
+          await waitForAssetUpload(existing.assetId);
+          awaitedUploadIds.add(existing.assetId);
+        } catch {
+          // If the in-flight upload failed, do not return its dangling ID.
+        }
+      })
+    );
+  }
+
   for (let i = 0; i < filesData.length; ++i) {
     const fileOrUrl = filesOrUrls[i];
     const fileData = filesData[i];
@@ -1036,11 +1053,15 @@ export const uploadAssets = async <T extends File | URL>(
     const uploadKey = getUploadDeduplicationKey(filesData[i], projectId);
     const existingUploadAssetId =
       matchedExistingUploadsByKey.get(uploadKey)?.assetId;
+    const settledExistingUploadAssetId =
+      existingUploadAssetId !== undefined &&
+      awaitedUploadIds.has(existingUploadAssetId)
+        ? existingUploadAssetId
+        : undefined;
     const uploadedAssetId =
       assetIdsByFileData.get(fileData) ??
       (shouldDeduplicate
-        ? (assetIdsByUploadKey.get(uploadKey) ??
-          (existingUploadAssetId === "" ? undefined : existingUploadAssetId))
+        ? (assetIdsByUploadKey.get(uploadKey) ?? settledExistingUploadAssetId)
         : undefined);
     if (uploadedAssetId !== undefined) {
       res.set(filesOrUrls[i], uploadedAssetId);
@@ -1073,10 +1094,15 @@ export const importAssets = async (
     options: UploadAssetsOptions;
   }[] = [];
 
+  const seenSourceIds = new Set<string>();
   for (const source of sources) {
     if ($project.get()?.id !== projectId) {
       throw new Error("Project changed while importing assets");
     }
+    if (seenSourceIds.has(source.asset.id)) {
+      continue;
+    }
+    seenSourceIds.add(source.asset.id);
     const url = source.url === undefined ? undefined : new URL(source.url);
     const existingAsset = $assets.get().get(source.asset.id);
     if (
@@ -1149,82 +1175,11 @@ export const importAssets = async (
       }
       const returnedBySourceId = new Map<string, Asset>();
 
-      for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
-        if (
-          $project.get()?.id !== projectId ||
-          abortController.signal.aborted
-        ) {
-          throw new Error("Project changed while importing assets");
-        }
-        const chunk = chunks[chunkIndex]!;
-        reportProgress?.(25 + Math.round((chunkIndex / chunks.length) * 70));
-        const result = await trpcClient.build.importAssets.mutate(
-          {
-            projectId,
-            assets: chunk.map(({ asset, url, options }) => ({
-              sourceId: asset.id,
-              url: url.href,
-              type: asset.type,
-              filename: getFileName(url),
-              deduplicate: options.deduplicate !== false,
-              preserveFilename: options.preserveFilename === true,
-              ...(options.dimensions === undefined
-                ? {}
-                : { dimensions: options.dimensions }),
-            })),
-          },
-          { signal: abortController.signal }
-        );
-        if (
-          $project.get()?.id !== projectId ||
-          abortController.signal.aborted
-        ) {
-          throw new Error("Project changed while importing assets");
-        }
-        if (!isRecord(result) || !Array.isArray(result.assets)) {
-          throw new Error("Invalid batch asset import response");
-        }
-        const chunkSourceIds = new Set<string>();
-        for (const entry of result.assets) {
-          if (!isRecord(entry) || typeof entry.sourceId !== "string") {
-            throw new Error("Invalid batch asset import response");
-          }
-          const parsedAsset = assetSchema.safeParse(entry.asset);
-          if (parsedAsset.success === false) {
-            throw new Error("Invalid batch asset import response");
-          }
-          if (returnedBySourceId.has(entry.sourceId)) {
-            throw new Error("Duplicate asset in batch import response");
-          }
-          returnedBySourceId.set(entry.sourceId, parsedAsset.data);
-          chunkSourceIds.add(entry.sourceId);
-        }
-        for (const { asset: sourceAsset } of chunk) {
-          if (chunkSourceIds.has(sourceAsset.id) === false) {
-            throw new Error("Failed to import asset");
-          }
-          const importedAsset = returnedBySourceId.get(sourceAsset.id)!;
-          if (importedAsset.projectId !== projectId) {
-            throw new Error("Imported asset project does not match target");
-          }
-          if (importedAsset.type !== sourceAsset.type) {
-            throw new Error("Imported asset type does not match its source");
-          }
-          importedAssets.set(sourceAsset.id, importedAsset);
-        }
-      }
-      if ($project.get()?.id !== projectId || abortController.signal.aborted) {
-        throw new Error("Project changed while importing assets");
-      }
-      const existingAssets = $assets.get();
       const assetsToSync = new Map<Asset["id"], Asset>();
-      for (const { asset: sourceAsset } of pendingSources) {
-        const importedAsset = importedAssets.get(sourceAsset.id)!;
-        if (existingAssets.has(importedAsset.id) === false) {
-          assetsToSync.set(importedAsset.id, importedAsset);
+      const syncCommittedAssets = () => {
+        if (assetsToSync.size === 0) {
+          return;
         }
-      }
-      if (assetsToSync.size > 0) {
         createTransactionFromBuilderPatchPayload({
           data: getWebstudioData(),
           payload: [
@@ -1241,10 +1196,94 @@ export const importAssets = async (
         onNextTransactionComplete(() => {
           invalidateAssets();
         });
+        assetsToSync.clear();
+      };
+
+      try {
+        for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
+          if (
+            $project.get()?.id !== projectId ||
+            abortController.signal.aborted
+          ) {
+            throw new Error("Project changed while importing assets");
+          }
+          const chunk = chunks[chunkIndex]!;
+          reportProgress?.(25 + Math.round((chunkIndex / chunks.length) * 70));
+          const result = await trpcClient.build.importAssets.mutate(
+            {
+              projectId,
+              assets: chunk.map(({ asset, url, options }) => ({
+                sourceId: asset.id,
+                url: url.href,
+                type: asset.type,
+                filename: getFileName(url),
+                deduplicate: options.deduplicate !== false,
+                preserveFilename: options.preserveFilename === true,
+                ...(options.dimensions === undefined
+                  ? {}
+                  : { dimensions: options.dimensions }),
+              })),
+            },
+            { signal: abortController.signal }
+          );
+          if (
+            $project.get()?.id !== projectId ||
+            abortController.signal.aborted
+          ) {
+            throw new Error("Project changed while importing assets");
+          }
+          if (!isRecord(result) || !Array.isArray(result.assets)) {
+            throw new Error("Invalid batch asset import response");
+          }
+          const chunkSourceIds = new Set<string>();
+          for (const entry of result.assets) {
+            if (!isRecord(entry) || typeof entry.sourceId !== "string") {
+              throw new Error("Invalid batch asset import response");
+            }
+            const parsedAsset = assetSchema.safeParse(entry.asset);
+            if (parsedAsset.success === false) {
+              throw new Error("Invalid batch asset import response");
+            }
+            if (returnedBySourceId.has(entry.sourceId)) {
+              throw new Error("Duplicate asset in batch import response");
+            }
+            returnedBySourceId.set(entry.sourceId, parsedAsset.data);
+            chunkSourceIds.add(entry.sourceId);
+          }
+          const existingAssets = $assets.get();
+          for (const { asset: sourceAsset } of chunk) {
+            if (chunkSourceIds.has(sourceAsset.id) === false) {
+              throw new Error("Failed to import asset");
+            }
+            const importedAsset = returnedBySourceId.get(sourceAsset.id)!;
+            if (importedAsset.projectId !== projectId) {
+              throw new Error("Imported asset project does not match target");
+            }
+            if (importedAsset.type !== sourceAsset.type) {
+              throw new Error("Imported asset type does not match its source");
+            }
+            importedAssets.set(sourceAsset.id, importedAsset);
+            if (existingAssets.has(importedAsset.id) === false) {
+              assetsToSync.set(importedAsset.id, importedAsset);
+            }
+          }
+        }
+        if ($project.get()?.id !== projectId || abortController.signal.aborted) {
+          throw new Error("Project changed while importing assets");
+        }
+        syncCommittedAssets();
+        reportProgress?.(95);
+        ownedProgress?.complete();
+        return importedAssets;
+      } catch (error) {
+        if (
+          $project.get()?.id === projectId &&
+          abortController.signal.aborted === false
+        ) {
+          syncCommittedAssets();
+        }
+        throw error;
       }
-      reportProgress?.(95);
-      ownedProgress?.complete();
-      return importedAssets;
     } catch (error) {
       ownedProgress?.fail();
       if ($project.get()?.id !== projectId || abortController.signal.aborted) {

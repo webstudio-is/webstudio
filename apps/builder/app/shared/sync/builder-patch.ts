@@ -169,11 +169,17 @@ export const commitGuardedPageCopy = ({
 }) => {
   const changes = createSyncChangesFromBuilderPatchPayload({ data, payload });
   return new Promise<boolean | undefined>((resolve) => {
+    const cleanup = () => {
+      guardedPageCopyRollbacks.delete(transactionId);
+      pageCopyGuards.delete(transactionId);
+    };
     const timeout = setTimeout(() => {
+      cleanup();
       resolve(undefined);
     }, 30_000);
     onTransactionComplete(transactionId, (success) => {
       clearTimeout(timeout);
+      cleanup();
       resolve(success);
     });
     guardedPageCopyRollbacks.set(transactionId, () => {
@@ -189,6 +195,12 @@ export const commitGuardedPageCopy = ({
       return true;
     });
     pageCopyGuards.set(transactionId, guard);
-    serverSyncStore.addTransaction(transactionId, changes);
+    try {
+      serverSyncStore.addTransaction(transactionId, changes);
+    } catch {
+      clearTimeout(timeout);
+      cleanup();
+      resolve(false);
+    }
   });
 };

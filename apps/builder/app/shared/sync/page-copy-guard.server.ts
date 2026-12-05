@@ -9,7 +9,7 @@ const copyGuard = z.object({
   assetCatalogRevision: z.string().regex(/^[0-9a-f]{64}$/),
 });
 
-export const validatePageCopyGuard = async ({
+export const validatePageCopyGuardWithAssets = async ({
   guard,
   context,
   projectId,
@@ -30,7 +30,7 @@ export const validatePageCopyGuard = async ({
     parsed.data.buildId !== buildId ||
     parsed.data.baseVersion !== version
   ) {
-    return false;
+    return { valid: false as const };
   }
   const { assets, assetFolders } = await loadAssets(projectId, context, {
     skipPermissionsCheck: true,
@@ -39,5 +39,15 @@ export const validatePageCopyGuard = async ({
     assets,
     new Map(assetFolders.map((folder) => [folder.id, folder]))
   );
-  return revision === parsed.data.assetCatalogRevision;
+  if (revision !== parsed.data.assetCatalogRevision) {
+    return { valid: false as const };
+  }
+  return { valid: true as const, assets, assetFolders };
+};
+
+export const validatePageCopyGuard = async (
+  params: Parameters<typeof validatePageCopyGuardWithAssets>[0]
+) => {
+  const result = await validatePageCopyGuardWithAssets(params);
+  return result.valid;
 };

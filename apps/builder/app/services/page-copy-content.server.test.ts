@@ -366,3 +366,73 @@ test("renewal derives all 500 Asset IDs from the verified old grant", async () =
     assets.map(({ id }) => id)
   );
 });
+
+test("accepts mixed-case Content-Type, returns PAGE_COPY_SOURCE_STALE on manifest 409, and returns 500 on unexpected DB error", async () => {
+  const action = createPageCopyContentAction({
+    readGrant: async () => ({
+      projectId: "source",
+      buildId: "build-1",
+      version: 1,
+      assetIds: ["asset-1"],
+      assetRevisions: { "asset-1": "a".repeat(43) },
+      purpose: "webstudio.page-copy.read.v2",
+      exp: Math.floor(Date.now() / 1000) + 60,
+    }),
+    getClient: () => ({}) as never,
+    isCurrent: async () => true,
+    loadAssets: async () => [],
+    loadFolders: async () => [],
+    getStorageScope: () => "scope",
+    isGrantExpired: async () => false,
+    readFile: async () => {
+      throw new Error("unused");
+    },
+  });
+
+  const staleResponse = await action({
+    params: {},
+    context: {},
+    request: new Request("https://source.example/rest/page-copy/content", {
+      method: "POST",
+      headers: { "content-type": "Application/JSON; charset=utf-8" },
+      body: JSON.stringify({ kind: "manifest", grant: "valid-grant" }),
+    }),
+  } as ActionFunctionArgs);
+  expect(staleResponse.status).toBe(409);
+  expect(await staleResponse.json()).toEqual({
+    code: "PAGE_COPY_SOURCE_STALE",
+  });
+
+  const dbErrorAction = createPageCopyContentAction({
+    readGrant: async () => ({
+      projectId: "source",
+      buildId: "build-1",
+      version: 1,
+      assetIds: ["asset-1"],
+      assetRevisions: { "asset-1": "a".repeat(43) },
+      purpose: "webstudio.page-copy.read.v2",
+      exp: Math.floor(Date.now() / 1000) + 60,
+    }),
+    getClient: () => ({}) as never,
+    isCurrent: async () => {
+      throw new Error("DB down");
+    },
+    loadAssets: async () => [],
+    loadFolders: async () => [],
+    getStorageScope: () => "scope",
+    isGrantExpired: async () => false,
+    readFile: async () => {
+      throw new Error("unused");
+    },
+  });
+  const errorResponse = await dbErrorAction({
+    params: {},
+    context: {},
+    request: new Request("https://source.example/rest/page-copy/content", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "manifest", grant: "valid-grant" }),
+    }),
+  } as ActionFunctionArgs);
+  expect(errorResponse.status).toBe(500);
+});

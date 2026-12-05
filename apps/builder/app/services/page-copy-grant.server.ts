@@ -8,7 +8,7 @@ import {
 import type { Client } from "@webstudio-is/postgrest/index.server";
 import { z } from "zod";
 import env from "~/env/env.server";
-import { fileUploadPath } from "~/shared/asset-client";
+import { fileUploadPath, isS3Configured } from "~/shared/asset-client";
 
 const purpose = "webstudio.page-copy.read.v2";
 const grantLifetimeSeconds = 5 * 60;
@@ -37,14 +37,9 @@ const signingKey = () => {
   }
   // Bind grants to the catalog and object store as well as this purpose.
   // Distinct catalogs using the same session secret cannot share grants.
-  const storageConfig =
-    env.S3_ENDPOINT &&
-    env.S3_REGION &&
-    env.S3_BUCKET &&
-    env.S3_ACCESS_KEY_ID &&
-    env.S3_SECRET_ACCESS_KEY
-      ? [env.S3_ENDPOINT, env.S3_REGION, env.S3_BUCKET]
-      : [process.cwd(), fileUploadPath];
+  const storageConfig = isS3Configured()
+    ? [env.S3_ENDPOINT, env.S3_REGION, env.S3_BUCKET]
+    : [process.cwd(), fileUploadPath];
   return createHmac("sha256", env.AUTH_SECRET)
     .update(
       JSON.stringify([
@@ -71,14 +66,20 @@ export const signPageCopyGrant = async (
   if (key === undefined) {
     return;
   }
-  return jwt.sign(
-    {
-      ...source,
-      purpose,
-      exp: Math.floor(Date.now() / 1000) + grantLifetimeSeconds,
-    },
-    key
+  const claims = {
+    ...source,
+    purpose,
+    exp: Math.floor(Date.now() / 1000) + grantLifetimeSeconds,
+  };
+  // @tsndr/cloudflare-worker-jwt spreads char codes into String.fromCharCode;
+  // reject oversized payloads before signing to avoid RangeError (HTTP 500).
+  const maxPreBase64Bytes = Math.floor(
+    ((pageCopyGrantRequestBytes - 2048) * 3) / 4
   );
+  if (Buffer.byteLength(JSON.stringify(claims)) > maxPreBase64Bytes) {
+    return;
+  }
+  return jwt.sign(claims, key);
 };
 
 const verifyPageCopyGrant = async (
@@ -153,9 +154,9 @@ export const getGrantedAssetRevisions = (
             asset.format,
             asset.size,
             asset.meta,
-            asset.folderId,
+            hierarchy.resolveFolderId(asset.folderId),
             hierarchy
-              .getPath(asset.folderId)
+              .getPath(hierarchy.resolveFolderId(asset.folderId))
               .map(({ id, name, parentId }) => [id, name, parentId]),
           ])
         )

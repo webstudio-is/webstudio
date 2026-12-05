@@ -33,12 +33,12 @@ import {
   type Asset,
 } from "@webstudio-is/sdk";
 import { fetch as builderFetch } from "../fetch.client";
-import { getWebstudioData } from "../instance-utils/data";
+import { canCommitWebstudioData, getWebstudioData } from "../instance-utils/data";
 import {
   commitGuardedPageCopy,
   createSyncChangesFromBuilderPatchPayload,
 } from "../sync/builder-patch";
-import { $authToken } from "../nano-states";
+import { $authPermit, $authToken } from "../nano-states";
 import { $project } from "../sync/data-stores";
 import { draftPersistence } from "../sync/draft-persistence";
 import { externalContentSyncStore } from "../sync/sync-stores";
@@ -46,6 +46,7 @@ import { invalidateAssets } from "../resources";
 import { startGlobalProgress } from "../global-progress";
 
 const sourceFetch = globalThis.fetch;
+const activeTransfers = new Map<string, Promise<unknown>>();
 export const hasPageCopyAssetsQuery = (item: PageTransferItem) =>
   collectPageTransferItems(item).some((entry) =>
     [entry.rootFragment, entry.bodyFragment].some(({ resources }) =>
@@ -116,7 +117,24 @@ export const getPageClipboardGrant = async ({
   });
 };
 
-export const transferBuilderPage = async ({
+export const transferBuilderPage = async (
+  params: Parameters<typeof transferBuilderPageImpl>[0]
+) => {
+  const previous = activeTransfers.get(params.projectId) ?? Promise.resolve();
+  const next = previous
+    .catch(() => undefined)
+    .then(() => transferBuilderPageImpl(params));
+  activeTransfers.set(params.projectId, next);
+  try {
+    return await next;
+  } finally {
+    if (activeTransfers.get(params.projectId) === next) {
+      activeTransfers.delete(params.projectId);
+    }
+  }
+};
+
+const transferBuilderPageImpl = async ({
   item,
   sourceOrigin,
   sourceGrant,
@@ -149,17 +167,37 @@ export const transferBuilderPage = async ({
   destinationOrigin?: string;
   onProgress?: (value: number) => void;
 }) => {
-  const origin = new URL(sourceOrigin ?? destinationOrigin).origin;
+  if ($authPermit.get() === "view" || canCommitWebstudioData() === false) {
+    return pageCopyFailure(
+      pageCopyError("PAGE_COPY_REQUEST_FAILED"),
+      createPageCopyArtifacts()
+    );
+  }
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(sourceOrigin ?? destinationOrigin);
+  } catch {
+    return pageCopyFailure(
+      pageCopyError("PAGE_COPY_SOURCE_UNSUPPORTED"),
+      createPageCopyArtifacts()
+    );
+  }
+  if (
+    parsedOrigin.protocol !== "https:" &&
+    parsedOrigin.origin !== destinationOrigin
+  ) {
+    return pageCopyFailure(
+      pageCopyError("PAGE_COPY_SOURCE_UNSUPPORTED"),
+      createPageCopyArtifacts()
+    );
+  }
+  const origin = parsedOrigin.origin;
   const destination = {
     origin: destinationOrigin,
     requestOrigin: destinationOrigin,
     projectId,
     request,
   };
-  const originUrl = new URL(origin);
-  if (originUrl.protocol !== "https:" && origin !== destinationOrigin) {
-    throw pageCopyError("PAGE_COPY_SOURCE_UNSUPPORTED");
-  }
   const sameDeployment =
     parseBuilderUrl(origin).sourceOrigin ===
     parseBuilderUrl(destinationOrigin).sourceOrigin;
@@ -231,19 +269,28 @@ export const transferBuilderPage = async ({
       ) {
         throw pageCopyError("PAGE_COPY_RECOPY_REQUIRED");
       }
-      const grantInfo = await getPageClipboardGrant({
-        projectId: candidate,
-        item,
-        renewGrant: current,
-        sourceCatalog: loadedSourceCatalog,
-        expectedRevision:
-          current === undefined && sourceBuildId !== undefined
-            ? { buildId: sourceBuildId }
-            : undefined,
-        request,
-        origin,
-        requestOrigin: destinationOrigin,
-      });
+      let grantInfo;
+      try {
+        grantInfo = await getPageClipboardGrant({
+          projectId: candidate,
+          item,
+          renewGrant: current,
+          sourceCatalog: loadedSourceCatalog,
+          expectedRevision:
+            current === undefined && sourceBuildId !== undefined
+              ? { buildId: sourceBuildId }
+              : undefined,
+          request,
+          origin,
+          requestOrigin: destinationOrigin,
+        });
+      } catch (error) {
+        const status = httpClient.getErrorStatus(error);
+        if (status === 401 || status === 403) {
+          throw pageCopyError("PAGE_COPY_SOURCE_UNAUTHORIZED");
+        }
+        throw error;
+      }
       if (
         (sourceBuildId !== undefined && grantInfo.buildId !== sourceBuildId) ||
         (sourceStorageScope !== undefined &&
@@ -545,7 +592,7 @@ export const transferBuilderPage = async ({
                     });
               artifacts.unconfirmedAssetIds = [];
               artifacts.assetIds.push(...created.map(({ id }) => id));
-              for (const asset of created) {
+              for (const asset of [...created, ...reused]) {
                 persisted.assets.set(asset.id, asset);
               }
               progress.set(80);
@@ -596,7 +643,9 @@ export const transferBuilderPage = async ({
           }
           const previousState = getWebstudioData();
           const assetPatches = [...persisted.assets.values()].map((asset) => ({
-            op: "add" as const,
+            op: previousState.assets.has(asset.id)
+              ? ("replace" as const)
+              : ("add" as const),
             path: [asset.id],
             value: asset,
           }));
@@ -623,6 +672,15 @@ export const transferBuilderPage = async ({
           didReachBreakpointLimit = mutation.result.didReachBreakpointLimit;
           assertProject();
           pendingTargetId = mutation.result.id;
+          const stagedAssetIds = [...persisted.assets.keys()];
+          const stagedFolderIds = [...persisted.folders.keys()];
+          const stagedCatalog =
+            stagedAssetIds.length === 0 && stagedFolderIds.length === 0
+              ? undefined
+              : {
+                  assetIds: stagedAssetIds,
+                  folderIds: stagedFolderIds,
+                };
           const committed = await commitGuardedPageCopy({
             data: getWebstudioData(),
             payload: mutation.payload,
@@ -630,10 +688,7 @@ export const transferBuilderPage = async ({
               buildId: initial.buildId,
               baseVersion: initial.version,
               assetCatalogRevision: revision,
-              stagedCatalog: {
-                assetIds: [...persisted.assets.keys()],
-                folderIds: [...persisted.folders.keys()],
-              },
+              ...(stagedCatalog === undefined ? {} : { stagedCatalog }),
             },
           });
           if (committed !== true) {

@@ -10612,3 +10612,44 @@ test("copy-page dispatches a serializable source and dry-run to the host", async
     },
   });
 });
+
+test("meta.get-more-tools discovers copy-page for copy page searches and pages area listing", async () => {
+  const adapter = createProjectSessionMcpCore({
+    operations: publicMcpOperations,
+    createProjectSession: createSessionFactory(),
+    executeOperation: createExecuteOperation(),
+    copyPage: vi.fn(),
+  });
+  const searchResult = await adapter.callTool({
+    name: "meta.get-more-tools",
+    input: { brief: "copy page" },
+  });
+  expect(searchResult.structuredContent.data).toMatchObject({
+    tools: expect.arrayContaining([
+      expect.objectContaining({ name: "copy-page" }),
+    ]),
+  });
+
+  const pagesIndex = await adapter.callTool({
+    name: "meta.index",
+    input: {},
+  });
+  expect(pagesIndex.structuredContent.data).toMatchObject({
+    capabilities: expect.arrayContaining([
+      expect.objectContaining({
+        area: "pages",
+        tools: expect.arrayContaining(["copy-page"]),
+      }),
+    ]),
+  });
+
+  const pagesResult = await adapter.callTool({
+    name: "meta.get-more-tools",
+    input: { brief: "pages" },
+  });
+  expect(pagesResult.structuredContent.data).toMatchObject({
+    tools: expect.arrayContaining([
+      expect.objectContaining({ name: "copy-page" }),
+    ]),
+  });
+});

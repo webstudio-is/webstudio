@@ -966,3 +966,76 @@ test("a guarded copy replay acknowledges the persisted version so the next edit 
     entries: [{ transactionId: "tx-2", status: "accepted" }],
   });
 });
+
+test("guarded page copy replay uses fresh selectBuildColumns version when Build advances concurrently", async () => {
+  patchLoadedBuild.mockReset();
+  const context = createContext({
+    ...buildRow,
+    version: 3,
+    lastTransactionId: null,
+  });
+  const copyEntry = {
+    ...patch.entries[0],
+    transaction: {
+      ...transaction("copy-transaction"),
+      pageCopyGuard: {
+        buildId: "build-1",
+        baseVersion: 3,
+        assetCatalogRevision: "0".repeat(64),
+      },
+    } as never,
+  };
+  authorizePatchEntries.mockResolvedValueOnce({
+    authorized: [{ entry: copyEntry, context }],
+    rejected: [],
+  });
+  // First Build select (loadBuildState) returns version 3; second select
+  // (selectBuildColumns inside loadBuildForPatch) returns version 4 after a
+  // concurrent commit already applied "copy-transaction".
+  let buildSelectCount = 0;
+  const originalFrom = context.postgrest.client.from;
+  (context.postgrest.client as unknown as { from: unknown }).from = (
+    table: string
+  ) => {
+    if (table === "Build") {
+      buildSelectCount += 1;
+      const version = buildSelectCount === 1 ? 3 : 4;
+      const lastTransactionId =
+        buildSelectCount === 1 ? null : "copy-transaction";
+      return {
+        select: () => ({
+          eq: () => ({
+            single: async () => ({
+              data: { projectId: "project-1", version },
+              error: null,
+            }),
+            then: (resolve: (value: unknown) => void) =>
+              resolve({
+                data: [
+                  {
+                    ...buildRow,
+                    version,
+                    lastTransactionId,
+                  },
+                ],
+                error: null,
+              }),
+          }),
+        }),
+      };
+    }
+    return originalFrom(table as never);
+  };
+
+  const replay = await applyPatchRequest(context, {
+    ...patch,
+    clientVersion: 3,
+    entries: [copyEntry],
+  });
+  expect(patchLoadedBuild).not.toHaveBeenCalled();
+  expect(replay).toMatchObject({
+    status: "ok",
+    version: 4,
+    entries: [{ transactionId: "copy-transaction", status: "accepted" }],
+  });
+});

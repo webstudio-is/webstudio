@@ -1,5 +1,4 @@
 import { Readable } from "node:stream";
-import { text } from "node:stream/consumers";
 import {
   json,
   type ActionFunctionArgs,
@@ -9,15 +8,26 @@ import {
   loadAssetsByProjectWithClient,
   loadAssetFoldersByProjectWithClient,
 } from "@webstudio-is/asset-uploader/server";
+import { contentEngineLimits } from "@webstudio-is/content-engine";
+import {
+  ByteLimitExceededError,
+  decodeUtf8,
+  readBoundedBytes,
+} from "@webstudio-is/content-engine/compiler";
 import { loadDevBuildByProjectId } from "@webstudio-is/project-build/server";
 import { includeMdxAssetDependencies } from "@webstudio-is/project-build/transfer";
 import { isMdxFileAsset, type Asset } from "@webstudio-is/sdk";
 import { z } from "zod";
 import { publicApiContractVersion } from "@webstudio-is/protocol";
-import { authorizeProject } from "@webstudio-is/trpc-interface/index.server";
+import { db as authDb } from "@webstudio-is/authorization-token/index.server";
+import {
+  AuthorizationError,
+  authorizeProject,
+} from "@webstudio-is/trpc-interface/index.server";
 import { createAssetClient } from "~/shared/asset-client";
 import { authorizeApiProject, ensureApiCsrf } from "~/services/api-auth.server";
 import {
+  AssetRestPayloadTooLargeError,
   assetRestErrorResponse,
   parseAssetRestIdentifier,
   readAssetRestJson,
@@ -35,15 +45,36 @@ import {
   signPageCopyGrant,
 } from "~/services/page-copy-grant.server";
 
-const authorizeSource = async (request: Request, projectId: string) => {
-  const context = await authorizeApiProject(request, projectId, "view");
-  if (
-    !(await authorizeProject.hasProjectPermit(
-      { projectId, permit: "view" },
-      context
-    ))
-  ) {
+export const authorizeSource = async (
+  request: Request,
+  projectId: string,
+  {
+    authorizeApiProject: authorizeProjectApi = authorizeApiProject,
+    hasProjectPermit = authorizeProject.hasProjectPermit,
+  }: {
+    authorizeApiProject?: typeof authorizeApiProject;
+    hasProjectPermit?: typeof authorizeProject.hasProjectPermit;
+  } = {}
+) => {
+  const context = await authorizeProjectApi(request, projectId, "view");
+  if (!(await hasProjectPermit({ projectId, permit: "view" }, context))) {
     throw new Response(null, { status: 403, statusText: "Forbidden" });
+  }
+  if (context.authorization.type === "token") {
+    try {
+      const permissions = await authDb.getTokenPermissions(
+        { projectId, token: context.authorization.authToken },
+        context
+      );
+      if (permissions.canCopy !== true) {
+        throw new Response(null, { status: 403, statusText: "Forbidden" });
+      }
+    } catch (error) {
+      if (error instanceof AuthorizationError) {
+        throw new Response(null, { status: 403, statusText: "Forbidden" });
+      }
+      throw error;
+    }
   }
   return context;
 };
@@ -118,7 +149,7 @@ export const pageCopyGrantInput = z.union([
     .strict(),
   pageCopySourceInput
     .pick({ projectId: true, pageId: true })
-    .extend({ renewGrant: z.string().min(1) })
+    .extend({ renewGrant: z.string().min(1).max(pageCopyGrantRequestBytes) })
     .strict(),
 ]);
 
@@ -140,6 +171,8 @@ const emptyGrantFragment = {
   styles: [],
 };
 
+const maxGrantTotalReadBytes = 8 * 1024 * 1024;
+
 const dependencies = {
   authorize: authorizeSource,
   checkCsrf: ensureApiCsrf,
@@ -150,7 +183,11 @@ const dependencies = {
   loadFolders: loadAssetFoldersByProjectWithClient,
   readFileText: async (name: string) => {
     const content = await createAssetClient().readFile(name);
-    return await text(Readable.from(content.data));
+    const bytes = await readBoundedBytes(
+      Readable.toWeb(Readable.from(content.data)) as ReadableStream<Uint8Array>,
+      contentEngineLimits.hydratedFileBytes
+    );
+    return decodeUtf8(bytes);
   },
   signGrant: signPageCopyGrant,
 };
@@ -226,16 +263,30 @@ export const executeIssuePageCopySourceGrant = async (
       context.postgrest.client
     );
     const allAssetsById = new Map(allAssets.map((asset) => [asset.id, asset]));
+    let totalBytesRead = 0;
     const discovered = await includeMdxAssetDependencies({
       fragment: { ...emptyGrantFragment, assets: requestedAssets },
       assets: allAssetsById,
       assetFolders: new Map(folders.map((folder) => [folder.id, folder])),
+      shouldAbortReadError: (error) => error instanceof PageCopyControlError,
       readSource: async (assetId) => {
         const asset = allAssetsById.get(assetId);
         if (asset === undefined) {
           throw new PageCopyControlError(404, "NOT_FOUND");
         }
-        return await resolvedDeps.readFileText(asset.name);
+        try {
+          const sourceText = await resolvedDeps.readFileText(asset.name);
+          totalBytesRead += Buffer.byteLength(sourceText);
+          if (totalBytesRead > maxGrantTotalReadBytes) {
+            throw new PageCopyControlError(413, "PAGE_COPY_SOURCE_UNSUPPORTED");
+          }
+          return sourceText;
+        } catch (error) {
+          if (error instanceof ByteLimitExceededError) {
+            throw new PageCopyControlError(413, "PAGE_COPY_SOURCE_UNSUPPORTED");
+          }
+          throw error;
+        }
       },
     });
     if (discovered.skippedAssetIds.length > 0) {
@@ -277,7 +328,10 @@ export const createPageCopyGrantAction = (
         source = pageCopyGrantInput.parse(
           await readAssetRestJson(request, pageCopyGrantRequestBytes)
         );
-      } catch {
+      } catch (error) {
+        if (error instanceof AssetRestPayloadTooLargeError) {
+          throw error;
+        }
         return json({ code: "PAGE_COPY_INVALID_INPUT" }, { status: 400 });
       }
       const context = await resolvedDeps.authorize(request, source.projectId);

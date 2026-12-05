@@ -1423,4 +1423,41 @@ describe("structured asset query", () => {
       })
     ).rejects.toThrow("Asset URL is unavailable for alpha");
   });
+
+  test("maintains strict weak ordering when sorting mixed number, boolean, and string property values", async () => {
+    const mixedDocs = [
+      document({ id: "str-false", properties: { mixed: "false" } }),
+      document({ id: "num-one", properties: { mixed: 1 } }),
+      document({ id: "bool-false", properties: { mixed: false } }),
+    ];
+    const asc = await executeAssetQuery({
+      catalog: undefined,
+      documents: mixedDocs,
+      query: {
+        sort: [{ field: ["properties", "mixed"], direction: "asc" }],
+        output: { mode: "fields", fields: [["id"]] },
+        content: { mode: "none" },
+      },
+    });
+    const desc = await executeAssetQuery({
+      catalog: undefined,
+      documents: mixedDocs,
+      query: {
+        sort: [{ field: ["properties", "mixed"], direction: "desc" }],
+        output: { mode: "fields", fields: [["id"]] },
+        content: { mode: "none" },
+      },
+    });
+
+    expect(asc.items.map(({ id }) => id)).toEqual([
+      "num-one",
+      "bool-false",
+      "str-false",
+    ]);
+    expect(desc.items.map(({ id }) => id)).toEqual([
+      "str-false",
+      "bool-false",
+      "num-one",
+    ]);
+  });
 });

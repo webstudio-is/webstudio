@@ -177,7 +177,6 @@ const loadBuildForContentMode = async (
 const loadBuildForPatch = async ({
   authorized,
   context,
-  state,
   buildId,
 }: {
   authorized: AuthorizedPatchEntry[];
@@ -193,8 +192,8 @@ const loadBuildForPatch = async ({
 
   return {
     ...build,
-    projectId: state.projectId,
-    version: state.version,
+    projectId: String(build.projectId),
+    version: Number(build.version),
   } as BuildRow;
 };
 

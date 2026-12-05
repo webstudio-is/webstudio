@@ -329,4 +329,35 @@ describe("AssetsShell", () => {
 
     expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
   });
+
+  test("ignores synthetic directory File in externalFiles when droppedItems has directories", async () => {
+    const syntheticDirFile = new File([], "docs", { type: "" });
+    const folderFile = new File(["doc"], "guide.pdf", {
+      type: "application/pdf",
+    });
+    const uploaded: File[] = [];
+
+    await handleExternalAssetDrop(
+      {
+        droppedItemsPromise: Promise.resolve({
+          files: [],
+          directories: [{ name: "docs", files: [folderFile], directories: [] }],
+        }),
+        droppedUrlsPromise: Promise.resolve([]),
+        externalFiles: [syntheticDirFile],
+        type: "file",
+        allowFolderDrop: true,
+      },
+      {
+        upload: async (_type, files) => {
+          uploaded.push(...(files as File[]));
+          return new Map();
+        },
+        createFolder: () => "folder-docs",
+        waitForNextTransaction: async () => {},
+      }
+    );
+
+    expect(uploaded).toEqual([folderFile]);
+  });
 });

@@ -48,6 +48,7 @@ type SyncModeClient = {
   storages: SyncStorage[];
   destroy(): void;
   onDataLoaded(data: LoadedBuilderData): void;
+  setSignal?: (signal: AbortSignal) => void;
 };
 
 const resolveMultiplayerRelayUrl = (
@@ -233,6 +234,7 @@ export const initializeClientSync = ({
     return;
   }
 
+  modeClient?.setSignal?.(signal);
   client.connect({
     signal,
     onReady() {

@@ -2619,4 +2619,101 @@ describe("upload-assets", () => {
     expect($assets.get().size).toBe(0);
     expect(serverSyncStore.transactionManager.currentStack).toHaveLength(0);
   });
+
+  test("deduplicates duplicate source.asset.id in batch import and syncs committed chunks on partial failure", async () => {
+    $project.set({ id: "target-project" } as Project);
+    $assets.set(new Map());
+    serverSyncStore.transactionManager.currentStack = [];
+
+    const dupAsset = {
+      id: "src-dup",
+      projectId: "source-project",
+      name: "dup.png",
+      type: "image",
+      format: "png",
+      size: 10,
+      createdAt: "2026-01-01",
+      description: null,
+      meta: { width: 10, height: 10 },
+    } satisfies Asset;
+    const dupSources = [
+      { asset: dupAsset, url: "https://cdn.example/dup.png" },
+      { asset: dupAsset, url: "https://cdn.example/dup.png" },
+    ];
+    const dupRequest = vi.fn(async () =>
+      Response.json([
+        {
+          result: {
+            data: {
+              assets: [
+                {
+                  sourceId: "src-dup",
+                  asset: { ...dupAsset, id: "dest-dup", projectId: "target-project" },
+                },
+              ],
+            },
+          },
+        },
+      ])
+    );
+    const dupResult = await importAssets("target-project", dupSources, {
+      request: dupRequest,
+    });
+    expect(dupResult.get("src-dup")?.id).toBe("dest-dup");
+
+    $assets.set(new Map());
+    serverSyncStore.transactionManager.currentStack = [];
+    const partialSources = Array.from({ length: 501 }, (_, index) => ({
+      asset: {
+        id: `part-${index}`,
+        projectId: "source-project",
+        name: `part-${index}.png`,
+        type: "image",
+        format: "png",
+        size: 10,
+        createdAt: "2026-01-01",
+        description: null,
+        meta: { width: 10, height: 10 },
+      } satisfies Asset,
+      url: `https://cdn.example/part-${index}.png`,
+    }));
+    const partialRequest = vi
+      .fn()
+      .mockImplementationOnce(async (_url, init) => {
+        const payload = (
+          JSON.parse(String(init?.body)) as {
+            "0": { assets: Array<{ sourceId: string }> };
+          }
+        )["0"];
+        return Response.json([
+          {
+            result: {
+              data: {
+                assets: payload.assets.map(({ sourceId }) => ({
+                  sourceId,
+                  asset: {
+                    id: `dest-${sourceId}`,
+                    projectId: "target-project",
+                    name: `${sourceId}.png`,
+                    type: "image",
+                    format: "png",
+                    size: 10,
+                    createdAt: "2026-01-01",
+                    description: null,
+                    meta: { width: 10, height: 10 },
+                  } satisfies Asset,
+                })),
+              },
+            },
+          },
+        ]);
+      })
+      .mockRejectedValueOnce(new Error("chunk 2 failed"));
+
+    await expect(
+      importAssets("target-project", partialSources, { request: partialRequest })
+    ).rejects.toThrow("chunk 2 failed");
+    expect($assets.get().size).toBe(500);
+    expect(serverSyncStore.transactionManager.currentStack).toHaveLength(1);
+  });
 });

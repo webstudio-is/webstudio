@@ -19,6 +19,7 @@ import { pageTransferInsertInput } from "@webstudio-is/project-build/runtime";
 import { pageTransferItemInput } from "@webstudio-is/project-build/transfer";
 import { assetFolderCreateRequest } from "@webstudio-is/protocol/asset-resource-api";
 import { InvalidAssetFileNameError } from "@webstudio-is/sdk";
+import { db as authDb } from "@webstudio-is/authorization-token/index.server";
 import {
   AuthorizationError,
   authorizeProject,
@@ -43,6 +44,7 @@ import {
   PageCopyControlError,
   pageCopyGrantInput,
 } from "~/services/page-copy-grant-route.server";
+import { pageCopyGrantRequestBytes } from "~/services/page-copy-grant.server";
 import { createAssetClient } from "~/shared/asset-client";
 import { parseError } from "~/shared/error/error-parse";
 
@@ -66,18 +68,32 @@ export const reservePageCopyAssetInput = pageCopyReserveInput.extend({
   projectId: identifier,
 });
 
+const hasUniqueRelinkTargetIds = (
+  assets: readonly z.infer<typeof relinkAssetItemInput>[]
+) => new Set(assets.map(({ targetId }) => targetId)).size === assets.length;
+
 export const relinkPageCopyAssetsInput = z.union([
   z.strictObject({
     projectId: identifier,
-    grant: z.string().min(1),
+    grant: z.string().min(1).max(pageCopyGrantRequestBytes),
     expectedVersion: z.number().int().nonnegative(),
-    assets: z.array(relinkAssetItemInput).max(500),
+    assets: z
+      .array(relinkAssetItemInput)
+      .max(500)
+      .refine(hasUniqueRelinkTargetIds, {
+        message: "Duplicate relink targetId",
+      }),
   }),
   z.strictObject({
     projectId: identifier,
     sourceProjectId: identifier,
     expectedVersion: z.number().int().nonnegative(),
-    assets: z.array(relinkAssetItemInput).max(500),
+    assets: z
+      .array(relinkAssetItemInput)
+      .max(500)
+      .refine(hasUniqueRelinkTargetIds, {
+        message: "Duplicate relink targetId",
+      }),
   }),
 ]);
 
@@ -97,11 +113,44 @@ export const authorizePageCopyProject = async (
   ctx: AppContext,
   projectId: string,
   permit: Extract<ProjectPermit, "view" | "edit" | "build">,
-  dependencies = {
+  dependencies: {
+    assertApiProjectPermit: typeof assertApiProjectPermit;
+    hasProjectPermit: typeof authorizeProject.hasProjectPermit;
+    enforceCanCopy?: boolean;
+  } = {
     assertApiProjectPermit,
     hasProjectPermit: authorizeProject.hasProjectPermit,
   }
 ) => {
+  const assertTokenCanCopy = async () => {
+    if (
+      dependencies.enforceCanCopy !== true ||
+      permit !== "view" ||
+      ctx.authorization.type !== "token"
+    ) {
+      return;
+    }
+    try {
+      const permissions = await authDb.getTokenPermissions(
+        { projectId, token: ctx.authorization.authToken },
+        ctx
+      );
+      if (permissions.canCopy !== true) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "You don't have access to this project",
+        });
+      }
+    } catch (error) {
+      if (error instanceof AuthorizationError) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "You don't have access to this project",
+        });
+      }
+      throw error;
+    }
+  };
   if (ctx.authorization.type === "token" && ctx.apiClient.type === "browser") {
     if (
       (await dependencies.hasProjectPermit({ projectId, permit }, ctx)) ===
@@ -112,10 +161,12 @@ export const authorizePageCopyProject = async (
         message: "You don't have access to this project",
       });
     }
+    await assertTokenCanCopy();
     return;
   }
   if (ctx.authorization.type === "token" || ctx.authorization.type === "user") {
     await dependencies.assertApiProjectPermit(ctx, projectId, permit);
+    await assertTokenCanCopy();
     return;
   }
   throw new TRPCError({
@@ -277,6 +328,16 @@ export const createPageCopyAssetFolder = async ({
   }
 };
 
+const authorizePageCopySourceProject = (
+  ctx: AppContext,
+  projectId: string
+) =>
+  authorizePageCopyProject(ctx, projectId, "view", {
+    assertApiProjectPermit,
+    hasProjectPermit: authorizeProject.hasProjectPermit,
+    enforceCanCopy: true,
+  });
+
 export const getPageCopySource = async ({
   ctx,
   input,
@@ -285,7 +346,7 @@ export const getPageCopySource = async ({
   input: z.infer<typeof projectScopeInput>;
 }) => {
   try {
-    await authorizePageCopyProject(ctx, input.projectId, "view");
+    await authorizePageCopySourceProject(ctx, input.projectId);
     return await executeGetPageCopySource({
       context: ctx,
       projectId: input.projectId,
@@ -303,7 +364,7 @@ export const issuePageCopySourceGrant = async ({
   input: z.infer<typeof pageCopyGrantInput>;
 }) => {
   try {
-    await authorizePageCopyProject(ctx, input.projectId, "view");
+    await authorizePageCopySourceProject(ctx, input.projectId);
     return await executeIssuePageCopySourceGrant(input, ctx);
   } catch (error) {
     throw toPageCopyTrpcError(error);
@@ -362,7 +423,7 @@ export const relinkPageCopyAssets = async ({
     await authorizePageCopyProject(ctx, input.projectId, "build");
     assertCliApiContractVersion(ctx);
     if ("sourceProjectId" in input) {
-      await authorizePageCopyProject(ctx, input.sourceProjectId, "view");
+      await authorizePageCopySourceProject(ctx, input.sourceProjectId);
     }
     const { projectId, ...relinkInput } = input;
     return await executeRelinkPageCopyAssets({

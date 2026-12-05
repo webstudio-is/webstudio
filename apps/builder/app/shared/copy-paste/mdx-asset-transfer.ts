@@ -19,6 +19,7 @@ import {
   type Asset,
 } from "@webstudio-is/sdk";
 import { fetch as builderFetch } from "../fetch.client";
+import { $authToken } from "../nano-states";
 import {
   flushExternalContentAsset,
   openExternalContentAsset,
@@ -45,6 +46,7 @@ export const rewriteTransferredDocumentAssetReferences = async ({
         requestOrigin: window.location.origin,
         projectId,
         assetId: imported.id,
+        authToken: $authToken.get(),
         request: builderFetch,
       });
       return response.text();

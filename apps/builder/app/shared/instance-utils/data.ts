@@ -127,7 +127,7 @@ export type WebstudioInstanceData = Pick<
   | "resources"
 >;
 
-const canCommitWebstudioData = () => {
+export const canCommitWebstudioData = () => {
   const selectedPage = $selectedPage.get();
   return (
     isPageTemplate(selectedPage) === false ||

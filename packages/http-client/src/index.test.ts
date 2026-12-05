@@ -13,6 +13,7 @@ import {
 } from "@webstudio-is/protocol/fixtures";
 import {
   applyBuildPatch,
+  uploadPageCopyAsset,
   applyRestorePointPatch,
   attachDesignToken,
   bindProps,
@@ -2964,4 +2965,140 @@ test("uses redirect: error and cache: no-store on authenticated tRPC and content
     { redirect: "error", cache: "no-store" },
     { redirect: "error", cache: "no-store" },
   ]);
+});
+
+test("readPageCopySource preserves NOT_FOUND 404 when webstudioCode is NOT_FOUND", async () => {
+  const request: typeof fetch = async () =>
+    Response.json(
+      [
+        {
+          error: {
+            message: "NOT_FOUND",
+            code: -32004,
+            data: {
+              code: "NOT_FOUND",
+              httpStatus: 404,
+              webstudioCode: "NOT_FOUND",
+            },
+          },
+        },
+      ],
+      { status: 404 }
+    );
+
+  await expect(
+    getPageCopySource({
+      origin: "https://source.example",
+      projectId: "missing",
+      authToken: "token",
+      request,
+    })
+  ).rejects.toSatisfy(
+    (error: unknown) =>
+      !(error instanceof Error && error.message === "PAGE_COPY_SOURCE_UNSUPPORTED")
+  );
+});
+
+test("uploadPageCopyAsset normalizes p-<projectId> origin when requestOrigin is omitted", async () => {
+  const seenUrls: string[] = [];
+  const asset = createImageAssetFixture({
+    id: "dest-asset",
+    projectId: "dest",
+    name: "dest-hero.png",
+  });
+  const request: typeof fetch = async (input) => {
+    const url = new URL(
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    );
+    seenUrls.push(url.href);
+    if (url.pathname.startsWith("/trpc/build.reservePageCopyAsset")) {
+      return Response.json([
+        {
+          result: {
+            data: {
+              assetId: asset.id,
+              name: asset.name,
+            },
+          },
+        },
+      ]);
+    }
+    if (url.pathname.startsWith("/rest/assets/uploads/")) {
+      return Response.json({ uploadedAssets: [asset] });
+    }
+    throw new Error(`Unexpected URL: ${url.href}`);
+  };
+
+  await uploadPageCopyAsset({
+    connection: {
+      origin:
+        "https://p-11111111-1111-4111-8111-111111111111.apps.webstudio.is",
+      projectId: "dest",
+      authToken: "token",
+      request,
+    },
+    source: { ...asset, id: "src-asset", projectId: "src" },
+    target: asset,
+    read: async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }),
+    onReserved: () => {},
+  });
+
+  expect(seenUrls.every((href) => href.startsWith("https://apps.webstudio.is/"))).toBe(
+    true
+  );
+});
+
+test("toPageCopyTrpcError preserves typed PAGE_COPY codes and recognized auth/conflict/size codes with safe messages", async () => {
+  const { toPageCopyTrpcError } = await import("./index");
+
+  const typed = toPageCopyTrpcError({
+    message: "raw untrusted message",
+    data: { httpStatus: 409, webstudioCode: "PAGE_COPY_ASSET_CONFLICT" },
+  });
+  expect(typed).toMatchObject({
+    code: "PAGE_COPY_ASSET_CONFLICT",
+    message: "PAGE_COPY_ASSET_CONFLICT",
+    status: 409,
+  });
+
+  const forbidden = toPageCopyTrpcError({
+    message: "untrusted internal stack detail",
+    data: { httpStatus: 403, code: "FORBIDDEN" },
+  });
+  expect(forbidden).toMatchObject({
+    code: "FORBIDDEN",
+    status: 403,
+  });
+  expect(forbidden.message).not.toContain("untrusted internal stack detail");
+
+  const tooLarge = toPageCopyTrpcError({
+    message: "untrusted body",
+    data: { httpStatus: 413, code: "PAYLOAD_TOO_LARGE" },
+  });
+  expect(tooLarge).toMatchObject({
+    code: "PAYLOAD_TOO_LARGE",
+    status: 413,
+  });
+
+  const notFound = toPageCopyTrpcError({
+    message: "untrusted body",
+    data: { httpStatus: 404 },
+  });
+  expect(notFound).toMatchObject({
+    code: "NOT_FOUND",
+    status: 404,
+  });
+
+  const conflict = toPageCopyTrpcError({
+    message: "untrusted body",
+    data: { httpStatus: 409, code: "CONFLICT" },
+  });
+  expect(conflict).toMatchObject({
+    code: "CONFLICT",
+    status: 409,
+  });
 });

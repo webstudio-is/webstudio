@@ -27,7 +27,6 @@ import {
 } from "../instance-utils/data";
 import { type Insertable } from "../instance-utils/insert";
 import { shallowEqual } from "shallow-equal";
-import { toast } from "@webstudio-is/design-system";
 import { startGlobalProgress } from "../global-progress";
 import {
   blockComponent,
@@ -67,7 +66,6 @@ import {
   parseContentBlockRenderScope,
   resolveContentBlockOccurrenceAssetId,
 } from "../content-block-source-utils";
-import { rewriteTransferredDocumentAssetReferences } from "./mdx-asset-transfer";
 import {
   prepareConnectedContentBlockFragment,
   resolveRepeatedContentBlockSourcesForCopy,
@@ -89,7 +87,7 @@ const getTreeData = async (
   const instance = instances.get(targetInstanceId);
   if (instance && !isComponentDetachable(instance.component)) {
     if (showToast) {
-      toast.error(
+      builderApi.toast.error(
         "This instance can not be moved outside of its parent component."
       );
     }
@@ -188,7 +186,7 @@ const getTreeData = async (
     instance?.component !== blockComponent &&
     hasDynamicContentSource
   ) {
-    toast.warn(
+    builderApi.toast.warn(
       "Dynamic MDX sources are copied from the Collection items currently rendered on the canvas."
     );
   }
@@ -395,7 +393,7 @@ const insertPastedFragment = async ({
       if (sourceOrigin !== undefined) {
         try {
           const { skippedInvalidAssetIds } =
-            await rewriteTransferredDocumentAssetReferences({
+            await builderApi.rewriteTransferredDocumentAssetReferences({
               sourceOrigin,
               projectId,
               sourceAssets: fragment.assets,
@@ -403,7 +401,7 @@ const insertPastedFragment = async ({
               importedAssets: transferred.assets,
             });
           if (skippedInvalidAssetIds.length > 0) {
-            toast.warn(
+            builderApi.toast.warn(
               "Some invalid content files were copied unchanged. Open them to review their diagnostics."
             );
           }
@@ -446,7 +444,7 @@ const insertPastedFragment = async ({
         return pasteHandled;
       }
       if (result?.result.didMergeBreakpointsDueToLimit === true) {
-        toast.warn(breakpointPasteLimitWarning);
+        builderApi.toast.warn(breakpointPasteLimitWarning);
       }
       reportFragmentContentModelWarnings(contentModelWarnings);
       selectRootInstances(rootInstanceIds);

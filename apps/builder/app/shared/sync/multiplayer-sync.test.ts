@@ -1,4 +1,10 @@
 import { draftPersistence } from "./draft-persistence";
+import { guardedPageCopyRollbacks } from "./page-copy-guards";
+import {
+  $lastTransactionId,
+  onNextTransactionComplete,
+  onTransactionComplete,
+} from "./project-queue";
 import type { Asset } from "@webstudio-is/sdk";
 import { $assets, $assetFolders } from "./data-stores";
 import { refreshPageCopyCatalog } from "./page-copy-catalog.client";
@@ -941,5 +947,403 @@ test("a deleted staged record does not block later peer edits or lose a pending 
     emitter.close();
     $assets.set(previousAssets);
     $assetFolders.set(previousFolders);
+  }
+});
+
+test("reload resumes tracker, resets draftPersistence, and fails cleared pending transactions", async () => {
+  const relay = createTransportFactory();
+  let finishReload: ((version: number) => void) | undefined;
+  const reloadCompletion = new Promise<number>((resolve) => {
+    finishReload = resolve;
+  });
+  draftPersistence.reset("project");
+  const emitter = createMultiplayerSyncEmitter({
+    projectId: "project",
+    clientId: "local",
+    url: "localhost:1999",
+    createTransport: relay.createTransport,
+    onReload: () => reloadCompletion,
+  });
+  try {
+    emitter.connect("build");
+    const pendingOutcome = new Promise<boolean>((resolve) => {
+      onTransactionComplete("pending-before-reload", resolve);
+    });
+    emitter.emit({
+      type: "apply",
+      clientId: "local",
+      transaction: {
+        id: "pending-before-reload",
+        object: "server",
+        payload: [],
+      },
+    });
+    expect(relay.sendToRelay).toHaveBeenCalledTimes(1);
+
+    relay.callbacks.onReload?.({
+      type: "reload",
+      reason: "version_mismatched",
+    });
+    await expect(pendingOutcome).resolves.toBe(false);
+    await expect(
+      draftPersistence.wait("project", {
+        signal: new AbortController().signal,
+      })
+    ).rejects.toThrow("Draft persistence changed");
+
+    finishReload?.(5);
+    await vi.waitFor(async () => {
+      await draftPersistence.wait("project", {
+        signal: new AbortController().signal,
+      });
+    });
+
+    const afterReloadCompleted = new Promise<void>((resolve, reject) => {
+      onNextTransactionComplete(resolve, () =>
+        reject(new Error("Expected transaction after reload to succeed"))
+      );
+    });
+    emitter.emit({
+      type: "apply",
+      clientId: "local",
+      transaction: { id: "after-reload", object: "server", payload: [] },
+    });
+    expect($lastTransactionId.get()).toBe("after-reload");
+    expect(relay.sendToRelay).toHaveBeenCalledTimes(2);
+    expect($syncStatus.get()).toEqual({ status: "syncing" });
+
+    relay.callbacks.onApplied("after-reload", 2, "settled");
+    relay.callbacks.onAck(2, 6);
+    await afterReloadCompleted;
+    expect($syncStatus.get()).toEqual({ status: "idle" });
+  } finally {
+    emitter.close();
+    draftPersistence.reset();
+  }
+});
+
+test("batched ack straddling installedSnapshotVersion triggers reload instead of double-applying broadcast", async () => {
+  const relay = createTransportFactory();
+  const received: string[] = [];
+  let reloadCount = 0;
+  const emitter = createMultiplayerSyncEmitter({
+    clientId: "local",
+    url: "localhost:1999",
+    createTransport: relay.createTransport,
+    onReload: async () => {
+      reloadCount += 1;
+      return reloadCount === 1 ? 7 : 8;
+    },
+  });
+  try {
+    emitter.connect("build");
+    emitter.on((message) => {
+      if (message.type === "apply" && message.clientId === "remote") {
+        received.push(message.transaction.id);
+      }
+    });
+    relay.callbacks.onReload?.({
+      type: "reload",
+      reason: "version_mismatched",
+    });
+    await vi.waitFor(() => expect(reloadCount).toBe(1));
+
+    relay.callbacks.onBroadcast({
+      type: "broadcast",
+      seq: 10,
+      originClientId: "remote",
+      actorId: "remote",
+      clientSeq: 1,
+      relayTs: 1,
+      transaction: { id: "already-in-v7", object: "server", payload: [] },
+    });
+    relay.callbacks.onAck(11, 8);
+    await vi.waitFor(() => expect(reloadCount).toBe(2));
+    expect(received).toEqual([]);
+  } finally {
+    emitter.close();
+  }
+});
+
+test("straddling batched ack marks confirmed local transaction durable before triggering reload", async () => {
+  const relay = createTransportFactory();
+  let reloadCount = 0;
+  const emitter = createMultiplayerSyncEmitter({
+    projectId: "project",
+    clientId: "local",
+    url: "localhost:1999",
+    createTransport: relay.createTransport,
+    onReload: async () => {
+      reloadCount += 1;
+      return reloadCount === 1 ? 7 : 8;
+    },
+  });
+  try {
+    emitter.connect("build");
+    relay.callbacks.onReload?.({
+      type: "reload",
+      reason: "version_mismatched",
+    });
+    await vi.waitFor(() => expect(reloadCount).toBe(1));
+
+    const localOutcome = new Promise<boolean>((resolve) => {
+      onTransactionComplete("local-before-straddle", resolve);
+    });
+    emitter.emit({
+      type: "apply",
+      clientId: "local",
+      transaction: { id: "local-before-straddle", object: "server", payload: [] },
+    });
+    relay.callbacks.onApplied("local-before-straddle", 11, "settled");
+
+    relay.callbacks.onBroadcast({
+      type: "broadcast",
+      seq: 10,
+      originClientId: "remote",
+      actorId: "remote",
+      clientSeq: 1,
+      relayTs: 1,
+      transaction: { id: "already-in-v7", object: "server", payload: [] },
+    });
+    relay.callbacks.onAck(11, 8);
+    await expect(localOutcome).resolves.toBe(true);
+    await vi.waitFor(() => expect(reloadCount).toBe(2));
+  } finally {
+    emitter.close();
+  }
+});
+
+test("un-revertible dropped guarded page copy triggers reload", async () => {
+  const relay = createTransportFactory();
+  let reloadCount = 0;
+  const emitter = createMultiplayerSyncEmitter({
+    projectId: "project",
+    clientId: "local",
+    url: "localhost:1999",
+    createTransport: relay.createTransport,
+    onReload: async () => {
+      reloadCount += 1;
+      return 5;
+    },
+  });
+  try {
+    emitter.connect("build");
+    emitter.emit({
+      type: "apply",
+      clientId: "local",
+      transaction: {
+        id: "unrevertible-copy",
+        object: "server",
+        payload: [],
+        pageCopyGuard: {
+          buildId: "build",
+          baseVersion: 4,
+          assetCatalogRevision: "0".repeat(64),
+        },
+      },
+    });
+    relay.callbacks.onApplied(
+      "unrevertible-copy",
+      1,
+      "failed",
+      "VERSION_CONFLICT"
+    );
+    await vi.waitFor(() => expect(reloadCount).toBe(1));
+  } finally {
+    emitter.close();
+  }
+});
+
+test("stops reload retries and suppresses user error toast when reload aborts", async () => {
+  vi.useFakeTimers();
+  const relay = createTransportFactory();
+  const onUserMessage = vi.fn();
+  let reloadCalls = 0;
+  const emitter = createMultiplayerSyncEmitter({
+    projectId: "project",
+    clientId: "local",
+    url: "localhost:1999",
+    createTransport: relay.createTransport,
+    onUserMessage,
+    onReload: async () => {
+      reloadCalls += 1;
+      throw new DOMException("Aborted", "AbortError");
+    },
+  });
+  try {
+    emitter.connect("build");
+    relay.callbacks.onReload?.({ type: "reload", reason: "version_mismatched" });
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(reloadCalls).toBe(1);
+    expect(onUserMessage).not.toHaveBeenCalled();
+  } finally {
+    emitter.close();
+    vi.useRealTimers();
+  }
+});
+
+test("transactions emitted during reload or after close fail completion and reject guarded copy promptly", async () => {
+  const relay = createTransportFactory();
+  let resolveReload!: (version: number) => void;
+  const emitter = createMultiplayerSyncEmitter({
+    projectId: "project",
+    clientId: "local",
+    url: "localhost:1999",
+    createTransport: relay.createTransport,
+    onReload: () =>
+      new Promise<number>((resolve) => {
+        resolveReload = resolve;
+      }),
+  });
+  try {
+    emitter.connect("build");
+    relay.callbacks.onReload?.({ type: "reload", reason: "version_mismatched" });
+
+    let completedDuringReload: boolean | undefined;
+    const txDuringReload = new Promise<boolean>((resolve) => {
+      onTransactionComplete("tx-during-reload", (ok) => {
+        completedDuringReload = ok;
+        resolve(ok);
+      });
+    });
+    const guardDuringReload = vi.fn(() => true);
+    guardedPageCopyRollbacks.set("tx-during-reload", guardDuringReload);
+
+    emitter.emit({
+      type: "apply",
+      clientId: "local",
+      transaction: {
+        id: "tx-during-reload",
+        object: "server",
+        payload: [],
+        pageCopyGuard: {
+          buildId: "build",
+          baseVersion: 1,
+          assetCatalogRevision: "0".repeat(64),
+        },
+      },
+    });
+    await expect(txDuringReload).resolves.toBe(false);
+    expect(completedDuringReload).toBe(false);
+    expect(guardDuringReload).toHaveBeenCalledTimes(1);
+
+    resolveReload(2);
+    await Promise.resolve();
+    emitter.close();
+
+    const txAfterClose = new Promise<boolean>((resolve) => {
+      onTransactionComplete("tx-after-close", resolve);
+    });
+    const guardAfterClose = vi.fn(() => true);
+    guardedPageCopyRollbacks.set("tx-after-close", guardAfterClose);
+    emitter.emit({
+      type: "apply",
+      clientId: "local",
+      transaction: {
+        id: "tx-after-close",
+        object: "server",
+        payload: [],
+        pageCopyGuard: {
+          buildId: "build",
+          baseVersion: 2,
+          assetCatalogRevision: "0".repeat(64),
+        },
+      },
+    });
+    await expect(txAfterClose).resolves.toBe(false);
+    expect(guardAfterClose).toHaveBeenCalledTimes(1);
+  } finally {
+    emitter.close();
+  }
+});
+
+test("reloadAndResume restores draftPersistence tracking for remaining unacked remote broadcasts", async () => {
+  const relay = createTransportFactory();
+  let reloadCompleted = false;
+  const emitter = createMultiplayerSyncEmitter({
+    projectId: "project-reload-remote",
+    clientId: "local",
+    url: "localhost:1999",
+    createTransport: relay.createTransport,
+    onReload: async () => {
+      reloadCompleted = true;
+      return 5;
+    },
+  });
+  try {
+    draftPersistence.reset("project-reload-remote");
+    emitter.connect("build");
+    relay.callbacks.onBroadcast?.({
+      type: "broadcast",
+      actorId: "remote",
+      originClientId: "remote",
+      clientSeq: 1,
+      relayTs: 1,
+      seq: 10,
+      transaction: {
+        id: "remote-unacked-10",
+        object: "server",
+        payload: [],
+      },
+    });
+    relay.callbacks.onReload?.({ type: "reload", reason: "version_mismatched" });
+    await vi.waitFor(() => expect(reloadCompleted).toBe(true));
+
+    let settled = false;
+    const waitController = new AbortController();
+    const waitPromise = draftPersistence
+      .wait("project-reload-remote", {
+        signal: waitController.signal,
+        timeoutMs: 2_000,
+      })
+      .then(() => {
+        settled = true;
+      });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    // When ack arrives for seq 10, remoteTransactions has remote-unacked-10 and completes it.
+    relay.callbacks.onAck?.(10, 6);
+    await expect(waitPromise).resolves.toBeUndefined();
+    expect(settled).toBe(true);
+  } finally {
+    draftPersistence.reset("project-reload-remote");
+    emitter.close();
+  }
+});
+
+test("createMultiplayerSyncClient normalizes unmount string abort reason so reload does not retry forever or toast", async () => {
+  vi.useFakeTimers();
+  const { createMultiplayerSyncClient } = await import("./multiplayer-client");
+  const { toast } = await import("@webstudio-is/design-system");
+  const applyBuilderData = vi.fn();
+  const toastSpy = vi.spyOn(toast, "error");
+  const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const relay = createTransportFactory();
+  const controller = new AbortController();
+  const syncClient = createMultiplayerSyncClient({
+    applyBuilderData,
+    authPermit: "edit",
+    authToken: "tok",
+    projectId: "project-unmount",
+    relayUrl: "ws://localhost:1999",
+    signal: controller.signal,
+    createTransport: relay.createTransport,
+  });
+  try {
+    syncClient.onDataLoaded({ id: "build-1" } as never);
+    controller.abort("unmount");
+    relay.callbacks.onReload?.({
+      type: "reload",
+      reason: "version_mismatched",
+    });
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(applyBuilderData).not.toHaveBeenCalled();
+    expect(toastSpy).not.toHaveBeenCalled();
+    expect(consoleErrorSpy).not.toHaveBeenCalled();
+  } finally {
+    syncClient.destroy();
+    toastSpy.mockRestore();
+    consoleErrorSpy.mockRestore();
+    vi.useRealTimers();
   }
 });

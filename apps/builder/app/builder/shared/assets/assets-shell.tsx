@@ -211,9 +211,10 @@ const handleExternalAssetDrop = async (
       droppedItemsPromise,
       droppedUrlsPromise,
     ]);
-    const droppedFiles = [...externalFiles, ...droppedItems.files].filter(
-      (file, index, files) => files.indexOf(file) === index
-    );
+    const droppedFiles =
+      droppedItems.files.length === 0 && droppedItems.directories.length === 0
+        ? externalFiles
+        : droppedItems.files;
     let didCreateFolder = false;
     const rawFolderGroups = allowFolderDrop
       ? await createDroppedAssetFolderStructure({
@@ -444,11 +445,16 @@ export const AssetsShell = ({
           const droppedItemsPromise = readDroppedAssetItems(
             Array.from(source.items)
           );
-          const droppedUrlsPromise = readDroppedUrls(source.items);
+          const droppedUrlsPromise =
+            type === "image"
+              ? readDroppedUrls(source.items)
+              : Promise.resolve([]);
+          const externalFiles = externalFilesRef.current;
+          externalFilesRef.current = [];
           await handleExternalAssetDrop({
             droppedItemsPromise,
             droppedUrlsPromise,
-            externalFiles: externalFilesRef.current,
+            externalFiles,
             type,
             accept,
             folderId,

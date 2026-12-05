@@ -1,5 +1,6 @@
 import {
   builderNamespaces,
+  pageCopyNamespaces,
   restorePointNamespaces,
   type BuilderNamespace,
 } from "./contracts/namespaces";
@@ -4057,8 +4058,8 @@ const copyPageTool = createProjectSessionMcpTool({
     localCapable: false,
     serverOnly: true,
     readNamespaces: [],
-    writeNamespaces: ["pages", "assets", "assetFolders"],
-    invalidatesNamespaces: ["pages", "assets", "assetFolders"],
+    writeNamespaces: [...pageCopyNamespaces, "assetFolders"],
+    invalidatesNamespaces: [...pageCopyNamespaces, "assetFolders"],
     retryOnConflict: false,
   },
 });
@@ -4609,6 +4610,7 @@ const capabilityAreas = [
       "update-redirect",
       "delete-redirect",
       "duplicate-page",
+      "copy-page",
       "delete-page",
       "list-page-templates",
       "create-page-template",
@@ -5037,7 +5039,6 @@ const deprecatedWebhookFormCopyCommands = new Set([
   "duplicate-page",
   "duplicate-page-template",
   "duplicate-folder",
-  "copy-page",
   "insert-page-transfer-item",
 ]);
 
@@ -5299,7 +5300,7 @@ const mutationToolSearchRules = [
   { tokens: moveDiscoveryTokens, toolNamePrefixes: ["move-"] },
   {
     tokens: cloneDiscoveryTokens,
-    toolNamePrefixes: ["clone-", "duplicate-"],
+    toolNamePrefixes: ["clone-", "copy-", "duplicate-"],
   },
 ] as const;
 

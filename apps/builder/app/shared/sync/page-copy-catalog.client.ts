@@ -11,9 +11,16 @@ export const refreshPageCopyCatalog = async (
   { assetIds, folderIds }: { assetIds: string[]; folderIds: string[] },
   signal: AbortSignal
 ) => {
+  if (assetIds.length === 0 && folderIds.length === 0) {
+    return;
+  }
   const [{ assets }, { folders }] = await Promise.all([
-    listProjectAssets(connection),
-    listProjectAssetFolders(connection),
+    assetIds.length > 0
+      ? listProjectAssets({ ...connection, signal })
+      : Promise.resolve({ assets: [] }),
+    folderIds.length > 0
+      ? listProjectAssetFolders({ ...connection, signal })
+      : Promise.resolve({ folders: [] }),
   ]);
   signal.throwIfAborted();
   const refresh = <Item extends { id: string }>(

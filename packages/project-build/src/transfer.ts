@@ -24,6 +24,7 @@ import {
   parseJsonExpression,
 } from "@webstudio-is/expression";
 import { assetResourceLimits } from "@webstudio-is/sdk/asset-resource-limits";
+import { decodeDataVariableName } from "./runtime/data";
 import {
   createWebstudioDataFromFragment,
   extractWebstudioFragment,
@@ -205,12 +206,14 @@ export const includeMdxAssetDependencies = async ({
   assets,
   assetFolders,
   discoveryCache = new Map(),
+  shouldAbortReadError,
   readSource,
 }: {
   fragment: WebstudioFragment;
   assets: ReadonlyMap<Asset["id"], Asset>;
   assetFolders: AssetFolders;
   discoveryCache?: Map<string, Promise<readonly string[] | undefined>>;
+  shouldAbortReadError?: (error: unknown) => boolean;
   readSource: (assetId: string) => Promise<string>;
 }) => {
   const isContentDocument = (asset: Asset) =>
@@ -268,7 +271,10 @@ export const includeMdxAssetDependencies = async ({
             source: getNamedAsset(sourceAsset),
             assets: namedAssets,
           }).map(({ assetId }) => assetId);
-        } catch {
+        } catch (error) {
+          if (shouldAbortReadError?.(error)) {
+            throw error;
+          }
           return;
         }
       })();
@@ -541,8 +547,33 @@ const hasAssetQueryFilter = (where: StructuredAssetQueryWhereBinding) =>
     ? where.all.some(hasAssetQueryFilter)
     : where.any.some(hasAssetQueryFilter));
 
+const createDataSourceResolver = (
+  fragment: WebstudioFragment,
+  rootFragment?: WebstudioFragment
+) => {
+  const localById = new Map(fragment.dataSources.map((ds) => [ds.id, ds]));
+  const localByName = new Map(fragment.dataSources.map((ds) => [ds.name, ds]));
+  const rootById = new Map(
+    (rootFragment?.dataSources ?? []).map((ds) => [ds.id, ds])
+  );
+  const rootByName = new Map(
+    (rootFragment?.dataSources ?? []).map((ds) => [ds.name, ds])
+  );
+  return (identifier: string) => {
+    const id = decodeDataVariableId(identifier);
+    if (id !== undefined) {
+      return localById.get(id) ?? rootById.get(id);
+    }
+    const decodedName = decodeDataVariableName(identifier);
+    return rootByName.get(decodedName) ?? localByName.get(decodedName);
+  };
+};
+
 const hasUnsupportedAssetQueryDataLookup = (
-  fragments: readonly WebstudioFragment[],
+  fragmentPairs: ReadonlyArray<{
+    rootFragment: WebstudioFragment;
+    bodyFragment: WebstudioFragment;
+  }>,
   pages: ReadonlyArray<{
     title: string;
     meta:
@@ -551,7 +582,36 @@ const hasUnsupportedAssetQueryDataLookup = (
   }>,
   dependencies: ReturnType<typeof getStaticAssetResourceDependencies>,
   targetIds: ReadonlyMap<string, string>
+) =>
+  fragmentPairs.some((pair, index) =>
+    hasUnsupportedAssetQueryDataLookupForPair(
+      pair,
+      pages[index],
+      dependencies,
+      targetIds
+    )
+  );
+
+const hasUnsupportedAssetQueryDataLookupForPair = (
+  {
+    rootFragment,
+    bodyFragment,
+  }: {
+    rootFragment: WebstudioFragment;
+    bodyFragment: WebstudioFragment;
+  },
+  page:
+    | {
+        title: string;
+        meta:
+          | PageTransferData["page"]["meta"]
+          | TemplateTransferData["template"]["meta"];
+      }
+    | undefined,
+  dependencies: ReturnType<typeof getStaticAssetResourceDependencies>,
+  targetIds: ReadonlyMap<string, string>
 ) => {
+  const fragments = [rootFragment, bodyFragment];
   const dataSourceToAssetIds = new Map<string, Set<string>>();
   const comparisonDataSourceToAssetIds = new Map<string, Set<string>>();
   const assetIdPaths = new Map<string, string[]>();
@@ -632,58 +692,61 @@ const hasUnsupportedAssetQueryDataLookup = (
     );
   };
   for (const fragment of fragments) {
-    const data = createWebstudioDataFromFragment(fragment);
-    const dataSources = [...data.dataSources.values()];
-    for (const dataSource of dataSources) {
-      if (dataSource.type !== "resource") {
-        continue;
-      }
-      const dependency = dependencies.get(dataSource.resourceId);
-      if (dependency === undefined) {
-        continue;
-      }
-      const assetIds = new Set(dependency.assets.map(({ id }) => id));
-      comparisonDataSourceToAssetIds.set(dataSource.id, assetIds);
-      assetIdPaths.set(dataSource.id, ["data", "id"]);
-      if (dependency.query.result !== "many") {
-        continue;
-      }
-      dataSourceToAssetIds.set(dataSource.id, assetIds);
-    }
-    for (const instance of data.instances.values()) {
-      if (instance.component !== collectionComponent) {
-        continue;
-      }
-      const props = [...data.props.values()].filter(
-        (prop) => prop.instanceId === instance.id
-      );
-      const collectionData = props.find((prop) => prop.name === "data");
-      if (collectionData?.type !== "expression") {
-        continue;
-      }
-      let expression: unknown;
-      try {
-        expression = parseExpressionAt(collectionData.value, 0, {
-          ecmaVersion: "latest",
-        });
-      } catch {
-        continue;
-      }
-      const collectionDataPaths = getCollectionDataPaths(expression);
-      const dependenciesForCollection = collectionDataPaths.flatMap(
-        ([dataSourceName]) => {
-          const dataSourceId = decodeDataVariableId(dataSourceName);
-          const dataSource =
-            dataSourceId === undefined
-              ? undefined
-              : data.dataSources.get(dataSourceId);
-          const dependency =
-            dataSource?.type === "resource"
-              ? dependencies.get(dataSource.resourceId)
-              : undefined;
-          return dependency?.query.result === "many" ? [dependency] : [];
+    const resolveDataSource = createDataSourceResolver(
+      fragment,
+      fragment === bodyFragment ? rootFragment : undefined
+    );
+      const data = createWebstudioDataFromFragment(fragment);
+      const dataSources = [
+        ...data.dataSources.values(),
+        ...(fragment === bodyFragment ? rootFragment.dataSources : []),
+      ];
+      for (const dataSource of dataSources) {
+        if (dataSource.type !== "resource") {
+          continue;
         }
-      );
+        const dependency = dependencies.get(dataSource.resourceId);
+        if (dependency === undefined) {
+          continue;
+        }
+        const assetIds = new Set(dependency.assets.map(({ id }) => id));
+        comparisonDataSourceToAssetIds.set(dataSource.id, assetIds);
+        assetIdPaths.set(dataSource.id, ["data", "id"]);
+        if (dependency.query.result !== "many") {
+          continue;
+        }
+        dataSourceToAssetIds.set(dataSource.id, assetIds);
+      }
+      for (const instance of data.instances.values()) {
+        if (instance.component !== collectionComponent) {
+          continue;
+        }
+        const props = [...data.props.values()].filter(
+          (prop) => prop.instanceId === instance.id
+        );
+        const collectionData = props.find((prop) => prop.name === "data");
+        if (collectionData?.type !== "expression") {
+          continue;
+        }
+        let expression: unknown;
+        try {
+          expression = parseExpressionAt(collectionData.value, 0, {
+            ecmaVersion: "latest",
+          });
+        } catch {
+          continue;
+        }
+        const collectionDataPaths = getCollectionDataPaths(expression);
+        const dependenciesForCollection = collectionDataPaths.flatMap(
+          ([dataSourceName]) => {
+            const dataSource = resolveDataSource(dataSourceName);
+            const dependency =
+              dataSource?.type === "resource"
+                ? dependencies.get(dataSource.resourceId)
+                : undefined;
+            return dependency?.query.result === "many" ? [dependency] : [];
+          }
+        );
       if (dependenciesForCollection.length === 0) {
         continue;
       }
@@ -710,24 +773,30 @@ const hasUnsupportedAssetQueryDataLookup = (
           assetIdPaths.set(dataSource.id, ["id"]);
         }
       }
-      if (collectionItemKey?.type === "parameter") {
-        const dataSource = data.dataSources.get(collectionItemKey.value);
-        if (
-          dataSource?.type === "parameter" &&
-          dataSource.name === "collectionItemKey"
-        ) {
-          comparisonDataSourceToAssetIds.set(dataSource.id, assetIds);
-          assetIdPaths.set(dataSource.id, []);
+        if (collectionItemKey?.type === "parameter") {
+          const dataSource = data.dataSources.get(collectionItemKey.value);
+          if (
+            dataSource?.type === "parameter" &&
+            dataSource.name === "collectionItemKey"
+          ) {
+            comparisonDataSourceToAssetIds.set(dataSource.id, assetIds);
+            assetIdPaths.set(dataSource.id, []);
+          }
         }
-      }
     }
   }
+  const resolvePairDataSource = createDataSourceResolver(
+    bodyFragment,
+    rootFragment
+  );
+  const resolveDataSourceId = (identifier: string) =>
+    resolvePairDataSource(identifier)?.id;
   const referencesChangedAssetId = (node: unknown, key: string) => {
     const path = getStaticPath(node);
     if (path === undefined) {
       return false;
     }
-    const dataSourceId = decodeDataVariableId(path[0]);
+    const dataSourceId = resolveDataSourceId(path[0]);
     const assetIds =
       dataSourceId === undefined
         ? undefined
@@ -778,7 +847,7 @@ const hasUnsupportedAssetQueryDataLookup = (
       ])
     );
   }
-  for (const page of pages) {
+  if (page !== undefined) {
     expressions.push(
       { value: page.title },
       ...Object.values(page.meta).flatMap((value) => {
@@ -802,7 +871,7 @@ const hasUnsupportedAssetQueryDataLookup = (
       return false;
     }
     const path = getStaticPath(node);
-    const dataSourceId = path && decodeDataVariableId(path[0]);
+    const dataSourceId = path && resolveDataSourceId(path[0]);
     const assetIds =
       dataSourceId === undefined
         ? undefined
@@ -832,7 +901,7 @@ const hasUnsupportedAssetQueryDataLookup = (
       return false;
     }
     const path = getStaticPath(node);
-    const dataSourceId = path && decodeDataVariableId(path[0]);
+    const dataSourceId = path && resolveDataSourceId(path[0]);
     const assetIds =
       dataSourceId === undefined
         ? undefined
@@ -883,7 +952,7 @@ const hasUnsupportedAssetQueryDataLookup = (
     }
     const value = node as Record<string, unknown>;
     const path = getStaticPath(node);
-    const dataSourceId = path && decodeDataVariableId(path[0]);
+    const dataSourceId = path && resolveDataSourceId(path[0]);
     const assetIds =
       dataSourceId === undefined
         ? undefined
@@ -1094,8 +1163,12 @@ export const getStaticAssetResourceDependencies = (
     ) {
       throw pageCopyError("PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED");
     }
-    const matches = assets.filter((asset) =>
-      matchesStaticAssetWhere(parsed.value.where, asset)
+    const matches = assets.filter(
+      (asset) =>
+        (parsed.value.content.mode !== "markdown-body-ref" ||
+          (asset.type === "file" &&
+            ["md", "mdx"].includes(asset.format.toLowerCase()))) &&
+        matchesStaticAssetWhere(parsed.value.where, asset)
     );
     if (
       matches.length > Number(limit) ||
@@ -1295,8 +1368,10 @@ export const hasTransferableDynamicContentBlockSource = (
   fragment: WebstudioFragment,
   assetResourceDependencies: ReturnType<
     typeof getStaticAssetResourceDependencies
-  >
+  >,
+  rootFragment?: WebstudioFragment
 ) => {
+  const resolveDataSource = createDataSourceResolver(fragment, rootFragment);
   const data = createWebstudioDataFromFragment(fragment);
   const dynamicSources = [...data.instances.values()]
     .filter((instance) => instance.component === blockComponent)
@@ -1313,12 +1388,8 @@ export const hasTransferableDynamicContentBlockSource = (
     );
   const getAssetResourceDataSource = (expression: string) => {
     const path = parseDirectPathExpression(expression)?.path;
-    const dataSourceId =
-      path === undefined ? undefined : decodeDataVariableId(path[0]);
     const dataSource =
-      dataSourceId === undefined
-        ? undefined
-        : data.dataSources.get(dataSourceId);
+      path === undefined ? undefined : resolveDataSource(path[0]);
     const dependency =
       dataSource?.type === "resource"
         ? assetResourceDependencies.get(dataSource.resourceId)
@@ -1337,11 +1408,7 @@ export const hasTransferableDynamicContentBlockSource = (
       if (sourcePath === undefined) {
         return false;
       }
-      const dataSourceId = decodeDataVariableId(sourcePath[0]);
-      const dataSource =
-        dataSourceId === undefined
-          ? undefined
-          : data.dataSources.get(dataSourceId);
+      const dataSource = resolveDataSource(sourcePath[0]);
       if (dataSource?.type === "resource") {
         const dependency = assetResourceDependencies.get(dataSource.resourceId);
         return (
@@ -1415,6 +1482,27 @@ export const hasTransferableDynamicContentBlockSource = (
   );
 };
 
+const remapVariableJsonValue = (
+  value: unknown,
+  assets: ReadonlyMap<string, Asset>
+): unknown => {
+  if (typeof value === "string") {
+    return assets.get(value)?.id ?? value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => remapVariableJsonValue(item, assets));
+  }
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        remapVariableJsonValue(item, assets),
+      ])
+    );
+  }
+  return value;
+};
+
 const remapPageTransferFragment = (
   fragment: WebstudioFragment,
   assets: ReadonlyMap<string, Asset>,
@@ -1424,6 +1512,30 @@ const remapPageTransferFragment = (
   const blockSources = getContentBlockSources(fragment);
   return {
     ...remapped,
+    dataSources: remapped.dataSources.map((dataSource) => {
+      if (dataSource.type !== "variable") {
+        return dataSource;
+      }
+      if (dataSource.value.type === "string") {
+        const target = assets.get(dataSource.value.value);
+        return target === undefined || target.id === dataSource.value.value
+          ? dataSource
+          : {
+              ...dataSource,
+              value: { ...dataSource.value, value: target.id },
+            };
+      }
+      if (dataSource.value.type === "json") {
+        return {
+          ...dataSource,
+          value: {
+            ...dataSource.value,
+            value: remapVariableJsonValue(dataSource.value.value, assets),
+          },
+        };
+      }
+      return dataSource;
+    }),
     props: remapped.props.map((prop) => {
       if (prop.name !== contentBlockSourceProp || prop.type !== "expression") {
         return prop;
@@ -1486,35 +1598,51 @@ const findTransferDocumentReferences = async (
   if (named === undefined) {
     throw pageCopyError("PAGE_COPY_SOURCE_ASSET_MISSING");
   }
-  if (isMdxFileAsset(asset)) {
-    const parsed = await parseMdxDocumentRecovering({ source });
-    if (parsed.status === "unrecoverable") {
-      throw pageCopyError("PAGE_COPY_DOCUMENT_UNSUPPORTED");
+  try {
+    if (isMdxFileAsset(asset)) {
+      const parsed = await parseMdxDocumentRecovering({ source });
+      if (parsed.status === "unrecoverable") {
+        throw pageCopyError("PAGE_COPY_DOCUMENT_UNSUPPORTED");
+      }
+      return discoverNamedMdxAssetReferences({
+        document: parsed.document,
+        source: named,
+        assets,
+      });
     }
-    return discoverNamedMdxAssetReferences({
-      document: parsed.document,
+    if (asset.format.toLowerCase() === "json") {
+      return await discoverNamedJsonAssetReferences({
+        source,
+        asset: named,
+        assets,
+      });
+    }
+    return await discoverNamedMarkdownDocumentAssetReferences({
+      markdown: source,
       source: named,
       assets,
     });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      typeof error.code === "string" &&
+      error.code.startsWith("PAGE_COPY_")
+    ) {
+      throw error;
+    }
+    throw pageCopyError("PAGE_COPY_DOCUMENT_UNSUPPORTED");
   }
-  if (asset.format.toLowerCase() === "json") {
-    return await discoverNamedJsonAssetReferences({
-      source,
-      asset: named,
-      assets,
-    });
-  }
-  return await discoverNamedMarkdownDocumentAssetReferences({
-    markdown: source,
-    source: named,
-    assets,
-  });
 };
 
-const getRelativeTransferPath = (from: string, to: string) => {
+export const getRelativeTransferPath = (from: string, to: string) => {
   const fromFolder = from.split("/").slice(0, -1);
   const toParts = to.split("/");
-  while (fromFolder.length > 0 && fromFolder[0] === toParts[0]) {
+  while (
+    fromFolder.length > 0 &&
+    toParts.length > 1 &&
+    fromFolder[0] === toParts[0]
+  ) {
     fromFolder.shift();
     toParts.shift();
   }
@@ -1633,14 +1761,22 @@ export const planPageTransfer = async <Item extends PageTransferItem>({
   ) {
     throw pageCopyError("PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED");
   }
-  const hasUnsupportedDynamicContentBlockSource = fragments.some(
-    (fragment) =>
-      hasDynamicContentBlockSource(fragment) &&
-      hasTransferableDynamicContentBlockSource(
-        fragment,
-        assetResourceDependencies
-      ) === false
-  );
+  const hasUnsupportedDynamicContentBlockSource =
+    sameProject === false &&
+    pageItems.some(
+      (entry) =>
+        (hasDynamicContentBlockSource(entry.rootFragment) &&
+          hasTransferableDynamicContentBlockSource(
+            entry.rootFragment,
+            assetResourceDependencies
+          ) === false) ||
+        (hasDynamicContentBlockSource(entry.bodyFragment) &&
+          hasTransferableDynamicContentBlockSource(
+            entry.bodyFragment,
+            assetResourceDependencies,
+            entry.rootFragment
+          ) === false)
+    );
   if (
     hasUnsupportedDynamicContentBlockSource &&
     (!sameStorage || !hasRenderedScope)
@@ -1933,7 +2069,7 @@ export const planPageTransfer = async <Item extends PageTransferItem>({
   }
   if (
     hasUnsupportedAssetQueryDataLookup(
-      fragments,
+      pageItems,
       pageItems.map((entry) =>
         entry.type === "page" ? entry.page : entry.template
       ),
@@ -1987,15 +2123,39 @@ export const planPageTransfer = async <Item extends PageTransferItem>({
       : asset.source.format.toLowerCase() === "json"
         ? rewriteJsonAssetReferences
         : rewriteMarkdownAssetReferences;
-    asset.document = await rewrite({
-      source: document.source,
-      sourcePath: sourcePaths[asset.source.id],
-      assetPaths: new Map(Object.entries(sourcePaths)),
-      replacementPaths,
-    });
+    try {
+      asset.document = await rewrite({
+        source: document.source,
+        sourcePath: sourcePaths[asset.source.id],
+        assetPaths: new Map(Object.entries(sourcePaths)),
+        replacementPaths,
+      });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        typeof error.code === "string" &&
+        error.code.startsWith("PAGE_COPY_")
+      ) {
+        throw error;
+      }
+      throw pageCopyError("PAGE_COPY_DOCUMENT_UNSUPPORTED");
+    }
     if (!(await matches(asset.document))) {
       throw pageCopyError("PAGE_COPY_ASSET_CONFLICT");
     }
+  }
+  if (
+    await hasChangedAssetResourceQueryOrder(
+      assetResourceDependencies,
+      new Map(assets.map(({ source, target }) => [source.id, target])),
+      sourcePaths,
+      afterPaths,
+      sameStorage,
+      documents
+    )
+  ) {
+    throw pageCopyError("PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED");
   }
   return {
     item,
@@ -2084,6 +2244,16 @@ export const executePageTransfer = async <
   }
 
   const current = await readTarget();
+  const [expectedRevision, revision] = await Promise.all([
+    getPageCopyAssetCatalogRevision([...expected.values()], targetFolders),
+    getPageCopyAssetCatalogRevision(
+      current.assets,
+      new Map(current.folders.map((folder) => [folder.id, folder]))
+    ),
+  ]);
+  if (revision !== expectedRevision) {
+    throw pageCopyError("PAGE_COPY_STALE");
+  }
   if (
     await hasChangedAssetResourceQueryOrder(
       plan.assetResourceDependencies,
@@ -2095,16 +2265,6 @@ export const executePageTransfer = async <
     )
   ) {
     throw pageCopyError("PAGE_COPY_DYNAMIC_DEPENDENCY_UNSUPPORTED");
-  }
-  const [expectedRevision, revision] = await Promise.all([
-    getPageCopyAssetCatalogRevision([...expected.values()], targetFolders),
-    getPageCopyAssetCatalogRevision(
-      current.assets,
-      new Map(current.folders.map((folder) => [folder.id, folder]))
-    ),
-  ]);
-  if (revision !== expectedRevision) {
-    throw pageCopyError("PAGE_COPY_STALE");
   }
 
   const named = getTransferNamedAssets(current);

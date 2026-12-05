@@ -1502,3 +1502,228 @@ test("validates CLI API contract, batch input bounds, tRPC CSRF/CORS protection,
   );
   expect(trpcRouteConfig.maxDuration).toBe(150);
 });
+
+test("reuses original filename for content-hash deduplication when preserveFilename is false and rejects mismatched types upfront", async () => {
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  const contentHash = await getAssetContentHash(bytes);
+  const existingVideo: Asset = {
+    id: "existing-video",
+    projectId: "dest",
+    name: "clip.mp4",
+    filename: "clip",
+    type: "video",
+    format: "mp4",
+    size: bytes.byteLength,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: { width: 100, height: 100 },
+  };
+  const { callImport, createUploadTicket, contentHashToAssetId } =
+    createImportFixture({
+      preExistingAssets: [existingVideo],
+      fetchResource: vi.fn(
+        async () => new Response(bytes, { status: 200 })
+      ) as unknown as typeof import("./safe-resource-fetch.server").safeResourceFetch,
+    });
+  contentHashToAssetId.set(contentHash, existingVideo.id);
+
+  const reused = await callImport([
+    {
+      sourceId: "src-video",
+      url: "https://source.example/clip.mp4",
+      type: "video",
+      filename: "clip.mp4",
+      deduplicate: true,
+      preserveFilename: false,
+    },
+  ]);
+  expect(reused.assets[0]?.asset.id).toBe("existing-video");
+  expect(createUploadTicket.mock.calls[0]?.[0]).toMatchObject({
+    filename: "clip.mp4",
+  });
+
+  await expect(
+    callImport([
+      {
+        sourceId: "src-bad",
+        url: "https://source.example/image.png",
+        type: "file",
+        filename: "image.png",
+        deduplicate: true,
+        preserveFilename: false,
+      },
+    ])
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+});
+
+test("canReuseOriginalName matches createUploadTicket root identity (ignores subfolder, non-null description, and matches renamed storage keys)", async () => {
+  const bytes = new Uint8Array([9, 8, 7, 6]);
+  const conflictingRootImage: Asset = {
+    id: "root-conflict-image",
+    projectId: "dest",
+    name: "hero.png",
+    filename: "hero",
+    type: "image",
+    format: "png",
+    size: bytes.byteLength + 100,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: { width: 100, height: 100 },
+  };
+  const subfolderImage: Asset = {
+    id: "subfolder-image",
+    projectId: "dest",
+    folderId: "folder-1",
+    name: "hero.png",
+    filename: "hero",
+    type: "image",
+    format: "png",
+    size: bytes.byteLength,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: { width: 100, height: 100 },
+  };
+  const describedRootImage: Asset = {
+    id: "described-root-image",
+    projectId: "dest",
+    name: "hero.png",
+    filename: "hero",
+    type: "image",
+    format: "png",
+    size: bytes.byteLength,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: "custom description",
+    meta: { width: 100, height: 100 },
+  };
+
+  // Subfolder match + conflicting root asset must NOT reuse "hero.png" -> deduplicates to "hero_1.png".
+  const subfolderCase = createImportFixture({
+    preExistingAssets: [conflictingRootImage, subfolderImage],
+    fetchResource: vi.fn(
+      async () => new Response(bytes, { status: 200 })
+    ) as unknown as typeof import("./safe-resource-fetch.server").safeResourceFetch,
+  });
+  await subfolderCase.callImport([
+    {
+      sourceId: "src-image",
+      url: "https://source.example/hero.png",
+      type: "image",
+      filename: "hero.png",
+      deduplicate: true,
+      preserveFilename: false,
+    },
+  ]);
+  expect(subfolderCase.createUploadTicket.mock.calls[0]?.[0]).toMatchObject({
+    filename: "hero_1.png",
+  });
+
+  // Root asset with non-null description must NOT reuse "hero.png".
+  const descriptionCase = createImportFixture({
+    preExistingAssets: [describedRootImage],
+    fetchResource: vi.fn(
+      async () => new Response(bytes, { status: 200 })
+    ) as unknown as typeof import("./safe-resource-fetch.server").safeResourceFetch,
+  });
+  await descriptionCase.callImport([
+    {
+      sourceId: "src-image",
+      url: "https://source.example/hero.png",
+      type: "image",
+      filename: "hero.png",
+      deduplicate: true,
+      preserveFilename: false,
+    },
+  ]);
+  expect(descriptionCase.createUploadTicket.mock.calls[0]?.[0]).toMatchObject({
+    filename: "hero_1.png",
+  });
+
+  // Root asset with renamed storage key but matching display identity DOES reuse "hero.png".
+  const renamedStorageImage: Asset = {
+    id: "renamed-storage-image",
+    projectId: "dest",
+    name: "stored-1-hero.png",
+    filename: "hero",
+    type: "image",
+    format: "png",
+    size: bytes.byteLength,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: { width: 100, height: 100 },
+  };
+  const renamedCase = createImportFixture({
+    preExistingAssets: [renamedStorageImage],
+    fetchResource: vi.fn(
+      async () => new Response(bytes, { status: 200 })
+    ) as unknown as typeof import("./safe-resource-fetch.server").safeResourceFetch,
+  });
+  await renamedCase.callImport([
+    {
+      sourceId: "src-image",
+      url: "https://source.example/hero.png",
+      type: "image",
+      filename: "hero.png",
+      deduplicate: true,
+      preserveFilename: false,
+    },
+  ]);
+  expect(renamedCase.createUploadTicket.mock.calls[0]?.[0]).toMatchObject({
+    filename: "hero.png",
+  });
+});
+
+test("importBatchAssets chunks rollback deletes and logs per-chunk failures without masking original error", async () => {
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  const deletedChunks: string[][] = [];
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  let importedCount = 0;
+  const longPrefix = "a".repeat(240);
+  const items = Array.from({ length: 40 }, (_, index) => ({
+    sourceId: `src-${index}`,
+    url: `https://source.example/file-${index}.png`,
+    type: "image" as const,
+    filename: `file-${index}.png`,
+    deduplicate: false,
+    preserveFilename: false,
+  }));
+
+  const fixture = createImportFixture({
+    fetchResource: vi.fn(async (url) => {
+      if (String(url).endsWith("file-39.png")) {
+        // Ensure earlier uploads complete and register rollback IDs before failing the last item.
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return new Response(null, { status: 500 });
+      }
+      return new Response(bytes, { status: 200 });
+    }) as unknown as typeof import("./safe-resource-fetch.server").safeResourceFetch,
+  });
+  fixture.uploadFile.mockImplementation(async (name) => {
+    const index = importedCount++;
+    return {
+      id: `${longPrefix}-${index}`,
+      projectId: "destination",
+      name,
+      filename: `file-${index}`,
+      type: "image",
+      format: "png",
+      size: bytes.byteLength,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      description: null,
+      meta: { width: 10, height: 10 },
+    };
+  });
+  fixture.deleteAssetsWithClient.mockImplementation(async ({ ids }) => {
+    deletedChunks.push(ids);
+    if (deletedChunks.length === 1) {
+      throw new Error("chunk 1 delete failed");
+    }
+  });
+
+  await expect(fixture.callImport(items)).rejects.toMatchObject({
+    code: "INTERNAL_SERVER_ERROR",
+  });
+  expect(deletedChunks.length).toBeGreaterThan(1);
+  expect(deletedChunks.flat()).toHaveLength(39);
+  expect(consoleError).toHaveBeenCalled();
+  consoleError.mockRestore();
+});

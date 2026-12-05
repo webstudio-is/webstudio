@@ -1,35 +1,27 @@
 import { TRPCError } from "@trpc/server";
 import { arrayBuffer } from "node:stream/consumers";
 import isValidFilename from "valid-filename";
-import { z, ZodError } from "zod";
+import { z } from "zod";
 import {
-  AssetRepositoryConflictError,
-  AssetRevisionConflictError,
-  AssetUploadCountLimitError,
   AssetUploadSizeLimitError,
+  chunkPostgrestFileNames,
   createSizeLimiter,
   loadAssetDataByProject,
   PostgresAssetRepository,
 } from "@webstudio-is/asset-uploader/server";
 import { sanitizeS3Key } from "@webstudio-is/asset-uploader";
-import {
-  ContentCollectionError,
-  MarkdownMetadataError,
-} from "@webstudio-is/content-engine";
-import { ByteLimitExceededError } from "@webstudio-is/content-engine/compiler";
 import { getBrowserAssetFormat } from "@webstudio-is/project-build/runtime";
 import { isAssetFileName } from "@webstudio-is/protocol";
 import { assetResourceLimits } from "@webstudio-is/sdk/asset-resource-limits";
 import {
+  detectAssetType,
   formatAssetName,
   getAssetContentHash,
   getFileNameParts,
-  InvalidAssetFileNameError,
   validateFileName,
   type Asset,
 } from "@webstudio-is/sdk";
 import {
-  AuthorizationError,
   authorizeProject,
   type AppContext,
 } from "@webstudio-is/trpc-interface/index.server";
@@ -42,7 +34,10 @@ import {
   createAssetClient,
   getMaxAssetUploadSize,
 } from "~/shared/asset-client";
-import { parseError } from "~/shared/error/error-parse";
+import {
+  authorizePageCopyProject,
+  toPageCopyTrpcError,
+} from "~/services/page-copy-control.server";
 
 const sourceFetchTimeoutMs = 30_000;
 const batchImportTimeoutMs = 120_000;
@@ -334,91 +329,6 @@ const fetchSourceAssetBytes = async ({
   }
 };
 
-const toImportTrpcError = (error: unknown): TRPCError => {
-  if (error instanceof TRPCError) {
-    return error;
-  }
-  if (error instanceof AuthorizationError) {
-    return new TRPCError({
-      code: "FORBIDDEN",
-      message: error.message,
-      cause: error,
-    });
-  }
-  if (
-    error instanceof AssetRepositoryConflictError ||
-    error instanceof ContentCollectionError ||
-    error instanceof MarkdownMetadataError ||
-    error instanceof AssetRevisionConflictError ||
-    error instanceof AssetUploadCountLimitError
-  ) {
-    return new TRPCError({
-      code: "CONFLICT",
-      message: parseError(error).message,
-      cause: error,
-    });
-  }
-  if (
-    error instanceof ByteLimitExceededError ||
-    error instanceof AssetUploadSizeLimitError
-  ) {
-    return new TRPCError({
-      code: "PAYLOAD_TOO_LARGE",
-      message: parseError(error).message,
-      cause: error,
-    });
-  }
-  if (
-    error instanceof AssetRestRequestError ||
-    error instanceof InvalidAssetFileNameError ||
-    error instanceof ZodError
-  ) {
-    return new TRPCError({
-      code: "BAD_REQUEST",
-      message: parseError(error).message,
-      cause: error,
-    });
-  }
-  console.error(error);
-  return new TRPCError({
-    code: "INTERNAL_SERVER_ERROR",
-    message: "Internal Assets API error",
-    cause: error,
-  });
-};
-
-const authorizeBatchAssetImport = async (
-  ctx: AppContext,
-  projectId: string,
-  dependencies: {
-    assertApiProjectPermit: typeof assertApiProjectPermit;
-    hasProjectPermit: typeof authorizeProject.hasProjectPermit;
-  }
-) => {
-  if (ctx.authorization.type === "token" && ctx.apiClient.type === "browser") {
-    if (
-      (await dependencies.hasProjectPermit(
-        { projectId, permit: "edit" },
-        ctx
-      )) === false
-    ) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "You don't have access to this project",
-      });
-    }
-    return;
-  }
-  if (ctx.authorization.type === "token" || ctx.authorization.type === "user") {
-    await dependencies.assertApiProjectPermit(ctx, projectId, "edit");
-    return;
-  }
-  throw new TRPCError({
-    code: "FORBIDDEN",
-    message: "You don't have access to this project",
-  });
-};
-
 const importBatchDependencies = {
   assertApiProjectPermit,
   hasProjectPermit: authorizeProject.hasProjectPermit,
@@ -455,7 +365,7 @@ export const createImportBatchAssetsHandler =
   }): Promise<{ assets: Array<{ sourceId: string; asset: Asset }> }> => {
     const dependencies = { ...importBatchDependencies, ...overrides };
     try {
-      await authorizeBatchAssetImport(ctx, input.projectId, dependencies);
+      await authorizePageCopyProject(ctx, input.projectId, "edit", dependencies);
       assertCliApiContractVersion(ctx);
       if (ctx.signal?.aborted) {
         throw createCancelledImportError();
@@ -479,20 +389,28 @@ export const createImportBatchAssetsHandler =
         const resolvedFilename = item.preserveFilename
           ? item.filename
           : deduplicateAssetName(item.filename, existingRootNames);
-        if (item.preserveFilename === false) {
-          existingRootNames.add(resolvedFilename);
-        }
+        existingRootNames.add(resolvedFilename);
         const sanitizedFilename = sanitizeS3Key(resolvedFilename);
         const displayFilename = getFileNameParts(resolvedFilename).basename;
+        const originalSanitizedFilename = sanitizeS3Key(item.filename);
+        const originalDisplayFilename = getFileNameParts(item.filename).basename;
         if (
           isValidFilename(displayFilename) === false ||
-          isAssetFileName(sanitizedFilename) === false
+          isAssetFileName(sanitizedFilename) === false ||
+          isValidFilename(originalDisplayFilename) === false ||
+          isAssetFileName(originalSanitizedFilename) === false
         ) {
           throw new AssetRestRequestError(
             "Project id, type or filename are invalid"
           );
         }
         validateFileName(sanitizedFilename);
+        validateFileName(originalSanitizedFilename);
+        if (detectAssetType(sanitizedFilename) !== item.type) {
+          throw new AssetRestRequestError(
+            "Imported asset type does not match its source"
+          );
+        }
         const videoFormat =
           item.type === "video"
             ? getBrowserAssetFormat({
@@ -510,6 +428,8 @@ export const createImportBatchAssetsHandler =
           resolvedFilename,
           sanitizedFilename,
           displayFilename,
+          originalSanitizedFilename,
+          originalDisplayFilename,
           videoFormat,
         };
       });
@@ -598,10 +518,51 @@ export const createImportBatchAssetsHandler =
                   const contentHash = item.deduplicate
                     ? groupContentHash
                     : undefined;
+                  let canReuseOriginalName = false;
+                  if (
+                    item.deduplicate &&
+                    item.preserveFilename === false &&
+                    groupContentHash !== undefined
+                  ) {
+                    const rootCandidates = existingAssets.filter(
+                      (existing) =>
+                        existing.folderId === undefined &&
+                        (existing.description ?? null) === null &&
+                        existing.type === item.type &&
+                        existing.filename === item.originalDisplayFilename &&
+                        formatAssetName(existing) === item.filename
+                    );
+                    if (rootCandidates.length > 0) {
+                      if (typeof ctx.postgrest?.client?.from === "function") {
+                        const fileRows = await ctx.postgrest.client
+                          .from("File")
+                          .select("name")
+                          .in(
+                            "name",
+                            rootCandidates.map((candidate) => candidate.name)
+                          )
+                          .eq("uploaderProjectId", input.projectId)
+                          .eq("contentHash", groupContentHash)
+                          .eq("status", "UPLOADED");
+                        if (fileRows.error) {
+                          throw fileRows.error;
+                        }
+                        canReuseOriginalName = (fileRows.data?.length ?? 0) > 0;
+                      } else {
+                        canReuseOriginalName = rootCandidates.some(
+                          (candidate) => candidate.size === bytes.byteLength
+                        );
+                      }
+                    }
+                  }
                   const ticket = await repository.createUploadTicket({
                     type: item.type,
-                    filename: item.sanitizedFilename,
-                    displayFilename: item.displayFilename,
+                    filename: canReuseOriginalName
+                      ? item.originalSanitizedFilename
+                      : item.sanitizedFilename,
+                    displayFilename: canReuseOriginalName
+                      ? item.originalDisplayFilename
+                      : item.displayFilename,
                     contentHash,
                   });
                   if (ticket.deduplicated) {
@@ -629,7 +590,7 @@ export const createImportBatchAssetsHandler =
                     assetInfoFallback,
                     assetId: ticket.assetId,
                   });
-                  if (item.deduplicate === false) {
+                  if (item.deduplicate === false || asset.type !== item.type) {
                     rollbackAssetIds.add(asset.id);
                   }
                   if (asset.type !== item.type) {
@@ -662,12 +623,14 @@ export const createImportBatchAssetsHandler =
         };
       } catch (error) {
         if (rollbackAssetIds.size > 0) {
-          try {
-            await repository.delete([...rollbackAssetIds]);
-          } catch {
-            console.error(
-              "Failed to clean up partially imported page-copy assets"
-            );
+          for (const chunk of chunkPostgrestFileNames(rollbackAssetIds)) {
+            try {
+              await repository.delete(chunk);
+            } catch {
+              console.error(
+                "Failed to clean up partially imported page-copy assets"
+              );
+            }
           }
         }
         throw error;
@@ -675,7 +638,7 @@ export const createImportBatchAssetsHandler =
         batchScope.cleanup();
       }
     } catch (error) {
-      throw toImportTrpcError(error);
+      throw toPageCopyTrpcError(error);
     }
   };
 

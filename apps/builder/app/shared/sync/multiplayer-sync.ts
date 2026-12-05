@@ -1,5 +1,8 @@
 import { rejectGuardedPageCopy } from "./page-copy-guards";
-import { reportTransactionCompletion } from "./project-queue";
+import {
+  $lastTransactionId,
+  reportTransactionCompletion,
+} from "./project-queue";
 import { draftPersistence } from "./draft-persistence";
 import { createNanoEvents } from "nanoevents";
 import {
@@ -96,6 +99,7 @@ export const createMultiplayerSyncEmitter = ({
   let broadcastGeneration = 0;
   let broadcastGenerationController = new AbortController();
   let isReloading = false;
+  let closed = false;
   let flushingBroadcasts = false;
   let retryBroadcasts: ReturnType<typeof setTimeout> | undefined;
   let retryReload: ReturnType<typeof setTimeout> | undefined;
@@ -155,7 +159,11 @@ export const createMultiplayerSyncEmitter = ({
         });
       }
     } catch {
-      if (generation === broadcastGeneration) {
+      if (
+        generation === broadcastGeneration &&
+        !closed &&
+        !broadcastGenerationController.signal.aborted
+      ) {
         // Catalog refresh is a read. Preserve relay ordering and retry it
         // independently of pending saves or later local edits.
         retryBroadcasts = setTimeout(() => void flushBroadcasts(), 1_000);
@@ -200,26 +208,73 @@ export const createMultiplayerSyncEmitter = ({
         } else {
           installedSnapshotVersion = undefined;
         }
+        remoteTransactions.clear();
+        if (projectId) {
+          draftPersistence.reset(projectId);
+          for (const pending of pendingBroadcasts) {
+            if (pending.message.seq > durableSeq) {
+              draftPersistence.begin(projectId, pending.message.transaction.id);
+              remoteTransactions.set(
+                pending.message.transaction.id,
+                pending.message.seq
+              );
+            }
+          }
+        }
+        tracker.resume();
         isReloading = false;
         void flushBroadcasts();
       })
       .catch((error) => {
-        if (generation === broadcastGeneration && !signal.aborted) {
-          console.error("[builder-sync] multiplayer reload failed:", error);
-          if (!reloadFailureReported) {
-            reloadFailureReported = true;
-            onUserMessage?.(
-              error instanceof Error
-                ? error.message
-                : "Multiplayer reload failed"
-            );
+        const isAbortError =
+          error instanceof Error
+            ? error.name === "AbortError"
+            : typeof error === "object" &&
+              error !== null &&
+              "name" in error &&
+              error.name === "AbortError";
+        if (
+          closed ||
+          signal.aborted ||
+          generation !== broadcastGeneration ||
+          isAbortError
+        ) {
+          if (!closed && generation === broadcastGeneration) {
+            isReloading = false;
+            tracker.resume();
           }
-          retryReload = setTimeout(() => {
-            retryReload = undefined;
-            reloadAndResume(message, generation, signal);
-          }, 1_000);
+          return;
         }
+        console.error("[builder-sync] multiplayer reload failed:", error);
+        if (!reloadFailureReported) {
+          reloadFailureReported = true;
+          onUserMessage?.(
+            error instanceof Error
+              ? error.message
+              : "Multiplayer reload failed"
+          );
+        }
+        retryReload = setTimeout(() => {
+          retryReload = undefined;
+          reloadAndResume(message, generation, signal);
+        }, 1_000);
       });
+  };
+
+  const triggerReload = (message: ReloadMessage) => {
+    broadcastGeneration += 1;
+    isReloading = true;
+    reloadFailureReported = false;
+    clearTimeout(retryReload);
+    retryReload = undefined;
+    broadcastGenerationController.abort();
+    broadcastGenerationController = new AbortController();
+    clearBroadcastRetry();
+    const cleared = tracker.handleReload(message);
+    for (const clearedMessage of cleared) {
+      reportTransactionCompletion(clearedMessage.transactionId, false);
+    }
+    updateUnsaved();
   };
 
   const sendApply = (message: ApplyMessage) => {
@@ -239,8 +294,29 @@ export const createMultiplayerSyncEmitter = ({
       getAuthToken,
       url,
       onAck: (seq, version) => {
+        const hasStraddlingBroadcast =
+          installedSnapshotVersion !== undefined &&
+          version > installedSnapshotVersion &&
+          pendingBroadcasts.some(
+            (pending) =>
+              pending.ackVersion === undefined && pending.message.seq < seq
+          );
         durableSeq = Math.max(durableSeq, seq);
         durableVersion = Math.max(durableVersion, version);
+        for (const [id, transactionSeq] of remoteTransactions) {
+          if (transactionSeq <= durableSeq) {
+            if (projectId) {
+              draftPersistence.complete(projectId, id, true);
+            }
+            remoteTransactions.delete(id);
+          }
+        }
+        tracker.handleAck({ type: "ack", seq, version });
+        if (hasStraddlingBroadcast) {
+          pendingBroadcasts.length = 0;
+          triggerReload({ type: "reload", reason: "version_mismatched" });
+          return;
+        }
         for (const pending of pendingBroadcasts) {
           if (pending.ackVersion === undefined && pending.message.seq <= seq) {
             pending.ackVersion = version;
@@ -260,15 +336,6 @@ export const createMultiplayerSyncEmitter = ({
             installedSnapshotVersion = undefined;
           }
         }
-        for (const [id, transactionSeq] of remoteTransactions) {
-          if (transactionSeq <= durableSeq) {
-            if (projectId) {
-              draftPersistence.complete(projectId, id, true);
-            }
-            remoteTransactions.delete(id);
-          }
-        }
-        tracker.handleAck({ type: "ack", seq, version });
         void flushBroadcasts();
         updateUnsaved();
       },
@@ -316,16 +383,7 @@ export const createMultiplayerSyncEmitter = ({
         updateCollaborator(presenceClientId, payload);
       },
       onReload: (message) => {
-        broadcastGeneration += 1;
-        isReloading = true;
-        reloadFailureReported = false;
-        clearTimeout(retryReload);
-        retryReload = undefined;
-        broadcastGenerationController.abort();
-        broadcastGenerationController = new AbortController();
-        clearBroadcastRetry();
-        tracker.handleReload(message);
-        updateUnsaved();
+        triggerReload(message);
       },
     });
     unsubscribeReverts = ws.on((message) => {
@@ -350,7 +408,7 @@ export const createMultiplayerSyncEmitter = ({
   };
 
   tracker = createMultiplayerRetryTracker({
-    onDropped: ({ message }) => {
+    onDropped: ({ message, errors }) => {
       const reverted =
         message.transaction.pageCopyGuard !== undefined &&
         rejectGuardedPageCopy(message.transactionId);
@@ -359,6 +417,13 @@ export const createMultiplayerSyncEmitter = ({
         draftPersistence.complete(projectId, message.transactionId, reverted);
       }
       updateUnsaved();
+      if (message.transaction.pageCopyGuard !== undefined && reverted === false) {
+        triggerReload({
+          type: "reload",
+          reason: "persistence_error",
+          errors,
+        });
+      }
     },
     onDurable: ({ message }) => {
       reportTransactionCompletion(message.transactionId, true);
@@ -368,6 +433,7 @@ export const createMultiplayerSyncEmitter = ({
       updateUnsaved();
     },
     onReload: (message) => {
+      remoteTransactions.clear();
       if (projectId) {
         draftPersistence.invalidate(projectId);
       }
@@ -383,13 +449,20 @@ export const createMultiplayerSyncEmitter = ({
 
   return {
     close() {
+      closed = true;
       broadcastGeneration += 1;
       broadcastGenerationController.abort();
       clearBroadcastRetry();
       clearTimeout(retryReload);
       retryReload = undefined;
       pendingBroadcasts.length = 0;
-      tracker.destroy();
+      const cleared = tracker.destroy();
+      for (const clearedMessage of cleared) {
+        if (clearedMessage.transaction.pageCopyGuard !== undefined) {
+          rejectGuardedPageCopy(clearedMessage.transactionId);
+        }
+        reportTransactionCompletion(clearedMessage.transactionId, false);
+      }
       updateUnsaved();
       unsubscribeReverts?.();
       unsubscribeReverts = undefined;
@@ -422,7 +495,20 @@ export const createMultiplayerSyncEmitter = ({
       if (projectId) {
         draftPersistence.begin(projectId, applyMessage.transactionId);
       }
-      tracker.track(applyMessage);
+      $lastTransactionId.set(applyMessage.transactionId);
+      if (tracker.track(applyMessage) === false) {
+        const reverted =
+          applyMessage.transaction.pageCopyGuard !== undefined &&
+          rejectGuardedPageCopy(applyMessage.transactionId);
+        reportTransactionCompletion(applyMessage.transactionId, false);
+        if (projectId) {
+          draftPersistence.complete(
+            projectId,
+            applyMessage.transactionId,
+            reverted
+          );
+        }
+      }
       updateUnsaved();
     },
     on(handler) {

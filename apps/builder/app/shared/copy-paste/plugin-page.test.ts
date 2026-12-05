@@ -42,12 +42,14 @@ import {
   $styles,
 } from "../sync/data-stores";
 import {
+  $authPermit,
   $authToken,
   $editingPageId,
   $editingTemplateId,
   selectInstance,
   $selectedPageId,
 } from "../nano-states";
+import { $externalContentRoots } from "../external-content-mutations";
 import {
   copyFolderData,
   copyPageData,
@@ -64,10 +66,18 @@ import {
 
 enableMapSet();
 registerContainers();
-afterAll(builderApiTesting.useLocalApi());
+const previousAuthPermit = $authPermit.get();
+$authPermit.set("own");
+const restoreLocalApi = builderApiTesting.useLocalApi();
+afterAll(() => {
+  restoreLocalApi();
+  $authPermit.set(previousAuthPermit);
+});
 
 afterEach(() => {
+  $authPermit.set("own");
   $authToken.set(undefined);
+  $externalContentRoots.set(new Map());
   globalProgress.reset();
   vi.restoreAllMocks();
 });
@@ -4324,6 +4334,14 @@ test.each([
     expectedCode: "PAGE_COPY_SOURCE_UNAUTHORIZED",
     expectedError: "Could not authorize access to the source project.",
   },
+  {
+    name: "forbidden grant failure on assetful copy (403 PAGE_COPY_SOURCE_UNAUTHORIZED)",
+    authToken: "bad-share-token",
+    withAsset: true,
+    errorResponse: trpcError("FORBIDDEN", 403),
+    expectedCode: "PAGE_COPY_SOURCE_UNAUTHORIZED",
+    expectedError: "Could not authorize access to the source project.",
+  },
 ])(
   "serializes $name as recoverable sourceGrantError: same-project succeeds while cross-project blocks clearly",
   async ({
@@ -5149,5 +5167,602 @@ test("logged-in browser cross-cloud Copy mints a server-expanded transitive gran
   } finally {
     unsubscribeSameCloud();
     draftPersistence.reset();
+  }
+});
+
+test("transferBuilderPage blocks view-only sessions and non-HTTP sourceOrigin without throwing TypeError", async () => {
+  setupProjectWithRootStyle({
+    projectId: "dest-project",
+    pageId: "dest-page",
+    rootInstanceId: "dest-root",
+    styleSourceId: "dest-style",
+    color: "black",
+  });
+  const baseInput = {
+    item: {
+      type: "page" as const,
+      page: $pages.get()!.pages.get("dest-page")!,
+      rootFragment: {
+        children: [],
+        instances: [],
+        props: [],
+        styles: [],
+        styleSources: [],
+        styleSourceSelections: [],
+        dataSources: [],
+        resources: [],
+        breakpoints: [],
+        assets: [],
+      },
+      bodyFragment: {
+        children: [],
+        instances: [],
+        props: [],
+        styles: [],
+        styleSources: [],
+        styleSourceSelections: [],
+        dataSources: [],
+        resources: [],
+        breakpoints: [],
+        assets: [],
+      },
+    },
+    sourceOrigin: "javascript:alert(1)",
+    sourceGrant: "grant",
+    sourceProjectId: "src-project",
+    sourceRevision: undefined,
+    targetFolderId: ROOT_FOLDER_ID,
+    projectId: "dest-project",
+    conflictResolution: undefined,
+    rootStyleConflictResolution: undefined,
+  };
+  await expect(transferBuilderPage(baseInput)).resolves.toMatchObject({
+    status: "failed",
+    code: "PAGE_COPY_SOURCE_UNSUPPORTED",
+  });
+
+  $authPermit.set("view");
+  await expect(
+    transferBuilderPage({
+      ...baseInput,
+      sourceOrigin: window.location.origin,
+    })
+  ).resolves.toMatchObject({
+    status: "failed",
+    code: "PAGE_COPY_REQUEST_FAILED",
+  });
+});
+
+test("handlePastePage surfaces specific error messages for PAGE_COPY_COMMIT_UNKNOWN and PAGE_COPY_ASSET_CONFLICT", async () => {
+  setupProjectWithRootStyle({
+    projectId: "dest-project",
+    pageId: "dest-page",
+    rootInstanceId: "dest-root",
+    styleSourceId: "dest-style",
+    color: "black",
+  });
+  const clipboard = JSON.stringify({
+    "@webstudio/page/v0.1": {
+      type: "page",
+      page: {
+        id: "src-page",
+        name: "Source",
+        path: "/source",
+        title: "Source",
+        meta: {},
+        rootInstanceId: "body",
+      },
+      rootFragment: {
+        children: [],
+        instances: [],
+        props: [],
+        styles: [],
+        styleSources: [],
+        styleSourceSelections: [],
+        dataSources: [],
+        resources: [],
+        breakpoints: [],
+        assets: [],
+      },
+      bodyFragment: {
+        children: [],
+        instances: [],
+        props: [],
+        styles: [],
+        styleSources: [],
+        styleSourceSelections: [],
+        dataSources: [],
+        resources: [],
+        breakpoints: [],
+        assets: [],
+      },
+      sourceOrigin: "https://other.example.com",
+      sourceProjectId: "src-project",
+      sourceGrant: "grant",
+    },
+  });
+
+  const unknownResult = await handlePastePage(clipboard, ROOT_FOLDER_ID, async () => ({
+    status: "failed",
+    code: "PAGE_COPY_COMMIT_UNKNOWN",
+    artifacts: {
+      assetIds: [],
+      folderIds: [],
+      reservations: [],
+      unconfirmedAssetIds: [],
+      unconfirmedFolders: [],
+    },
+  }));
+  expect(unknownResult).toMatchObject({
+    success: false,
+    error: expect.stringContaining("Reload before retrying"),
+  });
+
+  const conflictResult = await handlePastePage(clipboard, ROOT_FOLDER_ID, async () => ({
+    status: "failed",
+    code: "PAGE_COPY_ASSET_CONFLICT",
+    artifacts: {
+      assetIds: [],
+      folderIds: [],
+      reservations: [],
+      unconfirmedAssetIds: [],
+      unconfirmedFolders: [],
+    },
+  }));
+  expect(conflictResult).toMatchObject({
+    success: false,
+    error: expect.stringContaining("conflicted in the destination project"),
+  });
+});
+
+test("handlePastePage maps recognized standard tRPC error codes to safe actionable messages without exposing server text", async () => {
+  setupProjectWithRootStyle({
+    projectId: "dest-project",
+    pageId: "dest-page",
+    rootInstanceId: "dest-root",
+    styleSourceId: "dest-style",
+    color: "black",
+  });
+  const clipboard = JSON.stringify({
+    "@webstudio/page/v0.1": {
+      type: "page",
+      page: {
+        id: "src-page",
+        name: "Source",
+        path: "/source",
+        title: "Source",
+        meta: {},
+        rootInstanceId: "body",
+      },
+      rootFragment: {
+        children: [],
+        instances: [],
+        props: [],
+        styles: [],
+        styleSources: [],
+        styleSourceSelections: [],
+        dataSources: [],
+        resources: [],
+        breakpoints: [],
+        assets: [],
+      },
+      bodyFragment: {
+        children: [],
+        instances: [],
+        props: [],
+        styles: [],
+        styleSources: [],
+        styleSourceSelections: [],
+        dataSources: [],
+        resources: [],
+        breakpoints: [],
+        assets: [],
+      },
+      sourceOrigin: "https://other.example.com",
+      sourceProjectId: "src-project",
+      sourceGrant: "grant",
+    },
+  });
+
+  const cases = [
+    {
+      code: "UNAUTHORIZED",
+      expectedError:
+        "Authentication is required for this page copy request. Sign in and try again.",
+    },
+    {
+      code: "FORBIDDEN",
+      expectedError: "You do not have permission for this page copy request.",
+    },
+    {
+      code: "TIMEOUT",
+      expectedError: "The page copy request timed out. Try pasting again.",
+    },
+    {
+      code: "TOO_MANY_REQUESTS",
+      expectedError:
+        "Too many page copy requests. Wait a moment and try again.",
+    },
+    {
+      code: "PAYLOAD_TOO_LARGE",
+      expectedError:
+        "The copied page or its content documents exceed the maximum transfer size.",
+    },
+    {
+      code: "API_CONTRACT_MISMATCH",
+      expectedError:
+        "The server API version does not match this Builder client. Reload the page and try again.",
+    },
+  ] as const;
+
+  for (const { code, expectedError } of cases) {
+    const result = await handlePastePage(clipboard, ROOT_FOLDER_ID, async () => {
+      throw Object.assign(new Error("unsafe internal server stack trace"), {
+        code,
+      });
+    });
+    expect(result).toMatchObject({
+      success: false,
+      error: expectedError,
+      transfer: { code },
+    });
+  }
+});
+
+test("copyPageData preserves rendered dynamic Content Block assets from synced $externalContentRoots", async () => {
+  setupProjectWithRootStyle({
+    projectId: "top-window-project",
+    pageId: "page-1",
+    rootInstanceId: "root-1",
+    styleSourceId: "style-1",
+    color: "black",
+  });
+  const blockAsset: Asset = {
+    id: "mdx-asset-1",
+    projectId: "top-window-project",
+    name: "post.mdx",
+    format: "mdx",
+    size: 100,
+    type: "file",
+    createdAt: new Date().toISOString(),
+    meta: {},
+  };
+  const depAsset: Asset = {
+    id: "dep-image-1",
+    projectId: "top-window-project",
+    name: "cover.png",
+    format: "png",
+    size: 200,
+    type: "image",
+    createdAt: new Date().toISOString(),
+    meta: { width: 100, height: 100 },
+  };
+  $assets.set(
+    new Map<string, Asset>([
+      [blockAsset.id, blockAsset],
+      [depAsset.id, depAsset],
+    ])
+  );
+  const blockInstance: Instance = {
+    type: "instance",
+    id: "block-1",
+    component: blockComponent,
+    children: [],
+  };
+  const rootInstance: Instance = {
+    type: "instance",
+    id: "root-1",
+    component: "ws:element",
+    tag: "body",
+    children: [{ type: "id", value: "block-1" }],
+  };
+  $instances.set(
+    new Map([
+      [rootInstance.id, rootInstance],
+      [blockInstance.id, blockInstance],
+    ])
+  );
+  $selectedPageId.set("page-1");
+  $externalContentRoots.set(
+    new Map([
+      [
+        "top-window-project:block-1:scope",
+        {
+          projectId: "top-window-project",
+          sourceBlockInstanceId: "block-1",
+          sourceRenderScope: "scope",
+          blockInstanceId: "block-1",
+          instanceIds: new Set(["block-1"]),
+          mutationRevision: 0,
+          assetId: blockAsset.id,
+          dependencyAssetIds: new Set([blockAsset.id, depAsset.id]),
+        },
+      ],
+    ])
+  );
+
+  const request = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url,
+      window.location.origin
+    );
+    if (url.pathname.startsWith("/trpc/")) {
+      return new Response(
+        JSON.stringify([
+          {
+            result: {
+              data: {
+                grant: "top-window-grant",
+                buildId: "build-1",
+                version: 1,
+                storageScope: "s1",
+              },
+            },
+          },
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  }) as typeof fetch;
+
+  const copied = await copyPageData("page-1", request);
+  const parsed = parsePageTransferData(copied ?? "");
+  expect(parsed.valid).toBe(true);
+  if (parsed.valid && parsed.data.type === "page") {
+    const assetIds = parsed.data.bodyFragment.assets.map((asset) => asset.id);
+    expect(assetIds).toContain("mdx-asset-1");
+    expect(assetIds).toContain("dep-image-1");
+  }
+});
+
+test("copyPageData omits request default so builderApi uses top-window fetch and normalizes timeout DOMException to PAGE_COPY_RECOPY_REQUIRED", async () => {
+  setupProjectWithRootStyle({
+    projectId: "top-window-project",
+    pageId: "page-1",
+    rootInstanceId: "root-1",
+    styleSourceId: "style-1",
+    color: "black",
+  });
+  const docAsset: Asset = {
+    id: "doc-1",
+    projectId: "top-window-project",
+    name: "doc.mdx",
+    format: "mdx",
+    size: 10,
+    type: "file",
+    createdAt: new Date().toISOString(),
+    meta: {},
+  };
+  $assets.set(new Map([[docAsset.id, docAsset]]));
+  $instances.set(
+    new Map([
+      [
+        "root-1",
+        {
+          type: "instance",
+          id: "root-1",
+          component: "ws:element",
+          tag: "body",
+          children: [{ type: "id", value: "block-1" }],
+        },
+      ],
+      [
+        "block-1",
+        {
+          type: "instance",
+          id: "block-1",
+          component: blockComponent,
+          children: [],
+        },
+      ],
+    ])
+  );
+  $props.set(
+    new Map([
+      [
+        "prop-1",
+        {
+          id: "prop-1",
+          instanceId: "block-1",
+          name: "source",
+          type: "asset",
+          value: docAsset.id,
+        },
+      ],
+    ])
+  );
+
+  vi.spyOn(draftPersistence, "isActive").mockReturnValue(true);
+  vi.spyOn(draftPersistence, "wait").mockRejectedValueOnce(
+    new DOMException("Timed out", "TimeoutError")
+  );
+  const issueSpy = vi.spyOn(builderApiTesting.api, "issuePageClipboardGrant");
+
+  const copied = await copyPageData("page-1");
+  expect(issueSpy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectId: "top-window-project",
+      request: undefined,
+    })
+  );
+  const parsed = parsePageTransferData(copied ?? "");
+  expect(parsed.valid).toBe(true);
+  if (parsed.valid) {
+    expect(parsed.data.sourceGrantError).toBe("PAGE_COPY_RECOPY_REQUIRED");
+  }
+});
+
+test("copyPageData supports unrendered page with a root-scoped fixed Assets query in a Content Block", async () => {
+  setupProjectWithRootStyle({
+    projectId: "top-window-project",
+    pageId: "page-1",
+    rootInstanceId: "root-1",
+    styleSourceId: "style-1",
+    color: "black",
+  });
+  const docAsset: Asset = {
+    id: "doc-1",
+    projectId: "top-window-project",
+    name: "post.mdx",
+    format: "mdx",
+    size: 10,
+    type: "file",
+    createdAt: new Date().toISOString(),
+    meta: {},
+  };
+  $assets.set(new Map([[docAsset.id, docAsset]]));
+  const configuration =
+    createDefaultStructuredAssetQueryResourceConfiguration();
+  $resources.set(
+    new Map([
+      [
+        "root-query-res",
+        {
+          id: "root-query-res",
+          name: "Root Query",
+          control: "system",
+          method: "post",
+          url: '"/$resources/assets"',
+          headers: [],
+          body: createStructuredAssetQueryResourceBody({
+            ...configuration,
+            result: "one",
+            where: {
+              field: ["id"],
+              operator: "eq",
+              value: JSON.stringify(docAsset.id),
+            },
+          }),
+        },
+      ],
+    ])
+  );
+  $dataSources.set(
+    new Map([
+      [
+        "rootQueryDs",
+        {
+          id: "rootQueryDs",
+          scopeInstanceId: ROOT_INSTANCE_ID,
+          type: "resource",
+          name: "Root Posts",
+          resourceId: "root-query-res",
+        },
+      ],
+    ])
+  );
+  $instances.set(
+    new Map([
+      [
+        ROOT_INSTANCE_ID,
+        {
+          type: "instance",
+          id: ROOT_INSTANCE_ID,
+          component: "ws:element",
+          tag: "div",
+          children: [],
+        },
+      ],
+      [
+        "root-1",
+        {
+          type: "instance",
+          id: "root-1",
+          component: "ws:element",
+          tag: "body",
+          children: [{ type: "id", value: "block-1" }],
+        },
+      ],
+      [
+        "block-1",
+        {
+          type: "instance",
+          id: "block-1",
+          component: blockComponent,
+          children: [],
+        },
+      ],
+    ])
+  );
+  $props.set(
+    new Map([
+      [
+        "prop-1",
+        {
+          id: "prop-1",
+          instanceId: "block-1",
+          name: "source",
+          type: "expression",
+          value: "$ws$dataSource$rootQueryDs.data.id",
+        },
+      ],
+    ])
+  );
+  // Copy while a different page is selected (unrendered page copy: hasRenderedScope === false).
+  $selectedPageId.set("other-page");
+
+  const request = vi.fn(async () =>
+    Response.json([
+      {
+        result: {
+          data: {
+            grant: "root-query-grant",
+            buildId: "build-1",
+            version: 1,
+            storageScope: "s1",
+          },
+        },
+      },
+    ])
+  ) as unknown as typeof fetch;
+
+  const copied = await copyPageData("page-1", request);
+  const parsed = parsePageTransferData(copied ?? "");
+  expect(parsed.valid).toBe(true);
+  if (parsed.valid) {
+    expect(parsed.data.sourceGrant).toBe("root-query-grant");
+    expect(parsed.data.sourceGrantError).toBeUndefined();
+  }
+});
+
+test("copyPageData queries builderApi.hasPageCopyAuthToken so assetless share-link copies in iframe issue source grant", async () => {
+  const hasAuthSpy = vi
+    .spyOn(builderApiTesting.api, "hasPageCopyAuthToken")
+    .mockReturnValue(true);
+  const grantSpy = vi
+    .spyOn(builderApiTesting.api, "issuePageClipboardGrant")
+    .mockResolvedValue({
+      grant: "iframe-share-grant",
+      buildId: "build-1",
+      version: 1,
+      storageScope: "s1",
+    });
+  try {
+    setupProjectWithRootStyle({
+      projectId: "source-project",
+      pageId: "page-1",
+      rootInstanceId: "root",
+      styleSourceId: "style-1",
+      color: "black",
+    });
+    $authToken.set(undefined);
+    $props.set(new Map());
+
+    const copied = await copyPageData("page-1");
+    expect(hasAuthSpy).toHaveBeenCalled();
+    expect(grantSpy).toHaveBeenCalled();
+    const parsed = parsePageTransferData(copied ?? "");
+    expect(parsed.valid).toBe(true);
+    if (parsed.valid) {
+      expect(parsed.data.sourceGrant).toBe("iframe-share-grant");
+    }
+  } finally {
+    hasAuthSpy.mockRestore();
+    grantSpy.mockRestore();
   }
 });

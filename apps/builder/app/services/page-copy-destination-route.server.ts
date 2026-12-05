@@ -6,6 +6,7 @@ import {
 import isValidFilename from "valid-filename";
 import {
   assertAssetCapacity,
+  chunkPostgrestFileNames,
   createAssetRows,
   getCollectionFolderIds,
   loadAssetDataByProject,
@@ -15,6 +16,7 @@ import {
 } from "@webstudio-is/asset-uploader/server";
 import {
   collectionConfigFilename,
+  RequestByteLimitError,
   readBoundedRequestBytes,
 } from "@webstudio-is/content-engine";
 import {
@@ -42,9 +44,10 @@ import { z } from "zod";
 import { createAssetClient } from "~/shared/asset-client";
 import { patchLoadedBuild } from "@webstudio-is/project/index.server";
 import { assertCliApiContractVersion } from "~/services/api-compatibility.server";
-import { validatePageCopyGuard } from "~/shared/sync/page-copy-guard.server";
+import { validatePageCopyGuardWithAssets } from "~/shared/sync/page-copy-guard.server";
 import { authorizeApiProject, ensureApiCsrf } from "~/services/api-auth.server";
 import {
+  AssetRestPayloadTooLargeError,
   assetRestErrorResponse,
   parseAssetRestIdentifier,
 } from "~/services/asset-rest.server";
@@ -55,6 +58,7 @@ import {
   isCurrentPageCopyGrant,
   isPageCopyGrantExpired,
   matchesGrantedAssetRevisions,
+  pageCopyGrantRequestBytes,
   readPageCopyGrant,
 } from "~/services/page-copy-grant.server";
 import { PageCopyControlError } from "~/services/page-copy-grant-route.server";
@@ -74,14 +78,25 @@ export const relinkAssetItemInput = z.object({
 
 const relinkInput = z.object({
   kind: z.literal("relink"),
-  grant: z.string().min(1),
+  grant: z.string().min(1).max(pageCopyGrantRequestBytes),
   expectedVersion: z.number().int().nonnegative(),
-  assets: z.array(relinkAssetItemInput).max(500),
+  assets: z
+    .array(relinkAssetItemInput)
+    .max(500)
+    .refine(
+      (assets) =>
+        new Set(assets.map(({ targetId }) => targetId)).size === assets.length,
+      { message: "Duplicate relink targetId" }
+    ),
 });
 
 export const pageCopyReserveInput = z.object({
   assetId: z.string().min(1).max(256),
-  filename: z.string().refine(isAssetFileName),
+  filename: z
+    .string()
+    .min(1)
+    .max(assetResourceLimits.assetFilenameCharacters)
+    .refine(isAssetFileName),
   type: z.enum(["image", "font", "file", "video"]),
   folderId: z.string().min(1).max(256).optional(),
   description: z.string().max(4096).optional(),
@@ -130,7 +145,7 @@ const authorizeDestination = async (
   return { projectId, context };
 };
 
-const destinationDependencies = {
+export const destinationDependencies = {
   authorizeApiProject,
   hasProjectPermit: authorizeProject.hasProjectPermit,
   authorize: authorizeDestination,
@@ -226,15 +241,27 @@ export const executeReservePageCopyAsset = async ({
     context,
     assetStore: dependencies.createAssetStore(),
   });
-  return await repository.createUploadTicket(
-    {
-      type: input.type,
-      filename: input.filename,
-      folderId: input.folderId,
-      description: input.description,
-    },
-    () => input.assetId
-  );
+  try {
+    return await repository.createUploadTicket(
+      {
+        type: input.type,
+        filename: input.filename,
+        folderId: input.folderId,
+        description: input.description,
+      },
+      () => input.assetId
+    );
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "23505"
+    ) {
+      throw new PageCopyControlError(409, "PAGE_COPY_ASSET_CONFLICT");
+    }
+    throw error;
+  }
 };
 
 export type PageCopyCommitInput = {
@@ -272,29 +299,24 @@ export const executeCommitPageCopyPatch = async ({
   if (build.lastTransactionId === input.transactionId && hasInsertedTarget) {
     return { version: build.version, pageId: input.pageId };
   }
+  const guardResult = await validatePageCopyGuardWithAssets({
+    guard: input.guard,
+    context,
+    projectId,
+    buildId: input.guard.buildId,
+    version: build.version,
+    loadAssets: dependencies.loadAssets,
+  });
   if (
     current.pages.pages.has(input.pageId) ||
     current.pages.folders.has(input.pageId) ||
     current.pages.pageTemplates?.has(input.pageId) === true ||
     current.version !== build.version ||
-    !(await validatePageCopyGuard({
-      guard: input.guard,
-      context,
-      projectId,
-      buildId: input.guard.buildId,
-      version: build.version,
-      loadAssets: dependencies.loadAssets,
-    }))
+    guardResult.valid === false
   ) {
     throw new PageCopyControlError(409, "PAGE_COPY_STALE");
   }
-  const { assets, assetFolders } = await dependencies.loadAssets(
-    projectId,
-    context,
-    {
-      skipPermissionsCheck: true,
-    }
-  );
+  const { assets, assetFolders } = guardResult;
   const mutation = await executeApiRuntimeMutation<{ id: string }>({
     id: "pageTransfer.insert",
     build: current,
@@ -321,8 +343,11 @@ export const executeCommitPageCopyPatch = async ({
     },
     context
   );
-  if (result.status !== "ok") {
+  if (result.status === "version_mismatched") {
     throw new PageCopyControlError(409, "PAGE_COPY_STALE");
+  }
+  if (result.status !== "ok") {
+    throw new Error(result.errors);
   }
   return { version: result.version, pageId: mutation.result.id };
 };
@@ -505,28 +530,58 @@ export const executeRelinkPageCopyAssets = async ({
       .from("Asset")
       .insert(createAssetRows(created, projectId));
     if (result.error) {
+      if (result.error.code === "23505") {
+        throw new PageCopyControlError(409, "PAGE_COPY_ASSET_CONFLICT");
+      }
       throw result.error;
     }
-    // The source may have been deleted after the grant was checked. Its
-    // deletion can mark the shared File row as deleted, so restore files
-    // after the destination Asset references have been inserted.
-    const restoredFiles = await context.postgrest.client
-      .from("File")
-      .update({ isDeleted: false })
-      .in(
-        "name",
+    try {
+      // The source may have been deleted after the grant was checked. Its
+      // deletion can mark the shared File row as deleted, so restore files
+      // after the destination Asset references have been inserted.
+      const restoredNames = new Set<string>();
+      for (const names of chunkPostgrestFileNames(
         created.map(({ name }) => name)
-      )
-      .eq("status", "UPLOADED")
-      .select("name");
-    if (restoredFiles.error) {
-      throw restoredFiles.error;
-    }
-    const restoredNames = new Set(
-      (restoredFiles.data ?? []).map(({ name }) => name)
-    );
-    if (created.some(({ name }) => !restoredNames.has(name))) {
-      throw new PageCopyControlError(409, "PAGE_COPY_SOURCE_ASSET_MISSING");
+      )) {
+        const restoredFiles = await context.postgrest.client
+          .from("File")
+          .update({ isDeleted: false })
+          .in("name", names)
+          .eq("status", "UPLOADED")
+          .select("name");
+        if (restoredFiles.error) {
+          throw restoredFiles.error;
+        }
+        for (const { name } of restoredFiles.data ?? []) {
+          restoredNames.add(name);
+        }
+      }
+      if (created.some(({ name }) => !restoredNames.has(name))) {
+        throw new PageCopyControlError(409, "PAGE_COPY_SOURCE_ASSET_MISSING");
+      }
+    } catch (error) {
+      const createdIds = created.map(({ id }) => id);
+      for (const chunk of chunkPostgrestFileNames(createdIds)) {
+        try {
+          const rollbackResult = await context.postgrest.client
+            .from("Asset")
+            .delete()
+            .eq("projectId", projectId)
+            .in("id", chunk);
+          if (rollbackResult.error) {
+            console.error(
+              "Failed to roll back relinked assets:",
+              rollbackResult.error
+            );
+          }
+        } catch (rollbackError) {
+          console.error(
+            "Failed to roll back relinked assets:",
+            rollbackError
+          );
+        }
+      }
+      throw error;
     }
   }
   return { created, reused };
@@ -602,7 +657,13 @@ export const createPageCopyDestinationAction =
           return requestInput.safeParse(
             JSON.parse(new TextDecoder().decode(body))
           );
-        } catch {
+        } catch (error) {
+          if (error instanceof RequestByteLimitError) {
+            throw new AssetRestPayloadTooLargeError(
+              "Page copy request exceeds the byte limit",
+              { cause: error }
+            );
+          }
           // JSON parser errors may contain fragments of the request body.
           return;
         }
