@@ -141,3 +141,43 @@ test.each(["ResourceForm", "WebhookForm", "NativeForm"])(
     ).toMatchObject({ owned: true, valid: true });
   }
 );
+
+test("parses sourceRevision with or without version and carries hasRenderedScope", () => {
+  expect(
+    parsePageTransferData(
+      JSON.stringify({
+        "@webstudio/page/v0.1": {
+          ...pageTransferItem,
+          hasRenderedScope: true,
+          sourceRevision: { buildId: "build-1", version: 3 },
+        },
+      })
+    )
+  ).toMatchObject({
+    owned: true,
+    valid: true,
+    data: {
+      hasRenderedScope: true,
+      sourceRevision: { buildId: "build-1", version: 3 },
+    },
+  });
+
+  expect(
+    parsePageTransferData(
+      JSON.stringify({
+        "@webstudio/page/v0.1": {
+          ...pageTransferItem,
+          hasRenderedScope: false,
+          sourceRevision: { buildId: "build-1" },
+        },
+      })
+    )
+  ).toMatchObject({
+    owned: true,
+    valid: true,
+    data: {
+      hasRenderedScope: false,
+      sourceRevision: { buildId: "build-1" },
+    },
+  });
+});

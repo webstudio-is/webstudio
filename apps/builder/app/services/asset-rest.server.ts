@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { json } from "@remix-run/server-runtime";
 import {
   ContentCollectionError,
@@ -209,10 +210,28 @@ export const createAssetRestRepository = async (
     permit
   );
 
+const trpcErrorStatusByCode: Partial<Record<TRPCError["code"], number>> = {
+  BAD_REQUEST: 400,
+  UNAUTHORIZED: 401,
+  FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  METHOD_NOT_SUPPORTED: 405,
+  TIMEOUT: 408,
+  CONFLICT: 409,
+  PRECONDITION_FAILED: 412,
+  PAYLOAD_TOO_LARGE: 413,
+  UNPROCESSABLE_CONTENT: 422,
+  TOO_MANY_REQUESTS: 429,
+  CLIENT_CLOSED_REQUEST: 499,
+};
+
 const getAssetRestErrorStatus = (error: unknown) => {
   const authorizationFailure = getApiAuthorizationFailure(error);
   if (authorizationFailure !== undefined) {
     return authorizationFailure.status;
+  }
+  if (error instanceof TRPCError) {
+    return trpcErrorStatusByCode[error.code] ?? 500;
   }
   if (error instanceof AssetRepositoryNotFoundError) {
     return 404;

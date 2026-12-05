@@ -126,6 +126,7 @@ export type UploadingFileData = Simplify<
   {
     // common props
     assetId: string;
+    projectId?: string;
     fingerprintId: string;
     uploadName: string;
     type: AssetType;

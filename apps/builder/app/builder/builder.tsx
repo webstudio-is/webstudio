@@ -4,6 +4,7 @@ import { TooltipProvider } from "@radix-ui/react-tooltip";
 import {
   theme,
   Box,
+  GlobalProgress,
   Toaster,
   type CSS,
   Flex,
@@ -415,6 +416,7 @@ export const Builder = (props: BuilderProps) => {
   if (!project || dataLoadingState !== "loaded") {
     return (
       <TooltipProvider>
+        <GlobalProgress />
         <Loading state={loadingState} />
       </TooltipProvider>
     );
@@ -540,6 +542,7 @@ export const Builder = (props: BuilderProps) => {
         <TemplateNameConfirmationDialog />
         <RemoteDialog />
         <Toaster />
+        <GlobalProgress />
       </div>
     </TooltipProvider>
   );

@@ -1,4 +1,5 @@
 import { copyTextToClipboard } from "@webstudio-is/design-system";
+import type { pageCopyFailure } from "@webstudio-is/project-build/transfer";
 import { toastError } from "../error/toast-error";
 import {
   $authTokenPermissions,
@@ -84,8 +85,10 @@ const validateClipboardEvent = (event: ClipboardEvent) => {
   return validateCopyPermission();
 };
 
+const isCopyAllowed = () => $authTokenPermissions.get().canCopy !== false;
+
 const validateCopyPermission = () => {
-  if ($authTokenPermissions.get().canCopy === false) {
+  if (isCopyAllowed() === false) {
     toastError("Copying has been disabled by the project owner");
     return false;
   }
@@ -106,7 +109,11 @@ export type Plugin = {
 export type PasteResult =
   | { success: true; data: { handled: false } }
   | { success: true; data: { handled: true } }
-  | { success: false; error: string };
+  | {
+      success: false;
+      error: string;
+      transfer?: ReturnType<typeof pageCopyFailure>;
+    };
 
 export const pasteIgnored: PasteResult = {
   success: true,
@@ -122,9 +129,16 @@ const isPasteHandled = (result: PasteResult) =>
   result.success === false || result.data.handled;
 
 const reportPasteResult = (result: PasteResult) => {
-  if (result.success === false) {
-    builderApi.toast.error(result.error);
+  if (result.success) {
+    return;
   }
+  if (result.transfer === undefined) {
+    builderApi.toast.error(result.error);
+    return;
+  }
+  builderApi.toast.error(result.error, {
+    copyText: JSON.stringify(result.transfer),
+  });
 };
 
 const textMimeType = "text/plain";
@@ -247,18 +261,11 @@ const initPlugins = ({
 
       if (data instanceof Promise) {
         event.preventDefault();
-        void data
-          .then((value) => {
-            if (value !== undefined) {
-              event.clipboardData?.setData(mimeType, value);
-            }
-            return writeClipboardText(value);
-          })
-          .catch(() =>
-            builderApi.toast.error(
-              "Could not prepare the selected content for copying."
-            )
-          );
+        void writeClipboardText(data).catch(() =>
+          builderApi.toast.error(
+            "Could not prepare the selected content for copying."
+          )
+        );
         break;
       }
       if (data) {
@@ -373,14 +380,7 @@ export const initCopyPasteForContentEditMode = ({
     const data = instanceText.onCopy?.();
     if (data instanceof Promise) {
       event.preventDefault();
-      void data
-        .then((value) => {
-          if (value !== undefined) {
-            event.clipboardData?.setData(instanceText.mimeType, value);
-          }
-          return writeClipboardText(value);
-        })
-        .catch(() => undefined);
+      void writeClipboardText(data).catch(() => undefined);
       return;
     }
     if (data) {
@@ -459,29 +459,115 @@ export const initCopyPasteForContentEditMode = ({
   registerPasteClipboardText(handlePasteText, signal);
 };
 
-const writeClipboardText = async (
-  data: string | undefined | Promise<string | undefined>
-) => {
-  data = await data;
-  if (data && validateCopyPermission()) {
-    await copyTextToClipboard(data);
-    return true;
+class EmptyClipboardWriteError extends Error {}
+
+const writeAsyncClipboardText = (
+  dataPromise: Promise<string | undefined>
+): Promise<boolean> => {
+  if (
+    typeof navigator.clipboard?.write === "function" &&
+    typeof ClipboardItem === "function"
+  ) {
+    let resolvedValue: string | undefined;
+    let sourceError: unknown;
+    let hasSourceError = false;
+    const blobPromise = dataPromise.then(
+      (value) => {
+        if (!value || isCopyAllowed() === false) {
+          throw new EmptyClipboardWriteError();
+        }
+        resolvedValue = value;
+        return new Blob([value], { type: textMimeType });
+      },
+      (error) => {
+        hasSourceError = true;
+        sourceError = error;
+        throw error;
+      }
+    );
+    // Avoid unhandled rejection noise if clipboard.write settles without consuming the Blob promise.
+    void blobPromise.catch(() => {});
+    let writePromise: Promise<void>;
+    try {
+      writePromise = Promise.resolve(
+        navigator.clipboard.write([
+          new ClipboardItem({ [textMimeType]: blobPromise }),
+        ])
+      );
+    } catch (error) {
+      writePromise = Promise.reject(error);
+    }
+    return writePromise.then(
+      () => true,
+      async (writeError) => {
+        if (hasSourceError) {
+          throw sourceError;
+        }
+        if (writeError instanceof EmptyClipboardWriteError) {
+          return false;
+        }
+        if (resolvedValue === undefined) {
+          const value = await dataPromise;
+          if (!value || isCopyAllowed() === false) {
+            return false;
+          }
+          resolvedValue = value;
+        }
+        if (typeof navigator.clipboard?.writeText === "function") {
+          await copyTextToClipboard(resolvedValue);
+          return true;
+        }
+        throw writeError;
+      }
+    );
   }
-  return false;
+  return dataPromise.then(async (value) => {
+    if (value && isCopyAllowed()) {
+      await copyTextToClipboard(value);
+      return true;
+    }
+    return false;
+  });
+};
+
+const writeClipboardText = (
+  data: string | undefined | Promise<string | undefined>
+): Promise<boolean> => {
+  if (data instanceof Promise) {
+    return writeAsyncClipboardText(data);
+  }
+  if (data && isCopyAllowed()) {
+    return copyTextToClipboard(data).then(() => true);
+  }
+  return Promise.resolve(false);
 };
 
 // Public API for programmatic copy/paste/cut operations
 export const copyInstance = () => {
+  if (validateCopyPermission() === false) {
+    return Promise.resolve(false);
+  }
   return writeClipboardText(instanceText.onCopy?.());
 };
 
-export const copyToken = async (tokenId: string) =>
-  writeClipboardText(copyTokenData(tokenId));
+export const copyToken = async (tokenId: string) => {
+  if (validateCopyPermission() === false) {
+    return false;
+  }
+  return writeClipboardText(copyTokenData(tokenId));
+};
 
 export const copyReusableStyleSource = async (
   styleSourceId: string,
   sourceType: "tag" | "local"
-) => writeClipboardText(copyReusableStyleSourceData(styleSourceId, sourceType));
+) => {
+  if (validateCopyPermission() === false) {
+    return false;
+  }
+  return writeClipboardText(
+    copyReusableStyleSourceData(styleSourceId, sourceType)
+  );
+};
 
 export const pasteStyleSource = async (data: string) => {
   const result = await styleSource.onPaste?.(data);
@@ -491,15 +577,60 @@ export const pasteStyleSource = async (data: string) => {
 };
 
 export const copyPage = (pageId: string) => {
-  return writeClipboardText(copyPageData(pageId));
+  if (validateCopyPermission() === false) {
+    return Promise.resolve(false);
+  }
+  try {
+    return writeClipboardText(copyPageData(pageId)).catch(() => {
+      builderApi.toast.error(
+        "Could not prepare the selected content for copying."
+      );
+      return false;
+    });
+  } catch {
+    builderApi.toast.error(
+      "Could not prepare the selected content for copying."
+    );
+    return Promise.resolve(false);
+  }
 };
 
 export const copyFolder = (folderId: string) => {
-  return writeClipboardText(copyFolderData(folderId));
+  if (validateCopyPermission() === false) {
+    return Promise.resolve(false);
+  }
+  try {
+    return writeClipboardText(copyFolderData(folderId)).catch(() => {
+      builderApi.toast.error(
+        "Could not prepare the selected content for copying."
+      );
+      return false;
+    });
+  } catch {
+    builderApi.toast.error(
+      "Could not prepare the selected content for copying."
+    );
+    return Promise.resolve(false);
+  }
 };
 
 export const copyTemplate = (templateId: string) => {
-  return writeClipboardText(copyTemplateData(templateId));
+  if (validateCopyPermission() === false) {
+    return Promise.resolve(false);
+  }
+  try {
+    return writeClipboardText(copyTemplateData(templateId)).catch(() => {
+      builderApi.toast.error(
+        "Could not prepare the selected content for copying."
+      );
+      return false;
+    });
+  } catch {
+    builderApi.toast.error(
+      "Could not prepare the selected content for copying."
+    );
+    return Promise.resolve(false);
+  }
 };
 
 export const pastePage = async (targetFolderId?: string) => {
@@ -521,5 +652,8 @@ export const emitPaste = async () => {
 };
 
 export const cutInstance = async () => {
+  if (validateCopyPermission() === false) {
+    return;
+  }
   await instanceText.onCut?.(writeClipboardText);
 };

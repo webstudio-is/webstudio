@@ -1,3 +1,18 @@
+import { pageCopyNamespaces } from "@webstudio-is/project-build/contracts";
+import { copyMcpPage } from "./mcp-page-copy";
+
+export const shouldRefreshFailedPageCopyArtifacts = (artifacts: {
+  assetIds: readonly unknown[];
+  folderIds: readonly unknown[];
+  unconfirmedAssetIds: readonly unknown[];
+  unconfirmedFolders: readonly unknown[];
+  reservations: readonly unknown[];
+}) =>
+  artifacts.assetIds.length > 0 ||
+  artifacts.folderIds.length > 0 ||
+  artifacts.unconfirmedAssetIds.length > 0 ||
+  artifacts.unconfirmedFolders.length > 0 ||
+  artifacts.reservations.length > 0;
 import { cwd, stdin, stdout, stderr } from "node:process";
 import { randomUUID } from "node:crypto";
 import {
@@ -1604,7 +1619,33 @@ const createMcpRunCheckpointStopPayload = ({
   };
 };
 
-const getMcpRunError = (error: unknown) => {
+const isPageCopyFailureDetails = (
+  details: unknown
+): details is Record<string, unknown> => {
+  if (isPlainRecord(details) === false) {
+    return false;
+  }
+  if (details.status !== "failed" && details.status !== "indeterminate") {
+    return false;
+  }
+  if (typeof details.code !== "string") {
+    return false;
+  }
+  if (details.pageId !== undefined && typeof details.pageId !== "string") {
+    return false;
+  }
+  const artifacts = details.artifacts;
+  return (
+    isPlainRecord(artifacts) &&
+    Array.isArray(artifacts.assetIds) &&
+    Array.isArray(artifacts.folderIds) &&
+    Array.isArray(artifacts.unconfirmedAssetIds) &&
+    Array.isArray(artifacts.unconfirmedFolders) &&
+    Array.isArray(artifacts.reservations)
+  );
+};
+
+export const getMcpRunError = (error: unknown) => {
   const issues = getCliErrorIssues(error);
   const isValidationError =
     error instanceof Error && error.name === "ZodError" && issues !== undefined;
@@ -1626,6 +1667,9 @@ const getMcpRunError = (error: unknown) => {
         : (getStableErrorCode(error) ?? "MCP_TOOL_FAILED"),
       message: getCliErrorMessage(error),
       ...(issues === undefined ? {} : { issues }),
+      ...(isPageCopyFailureDetails(error.details)
+        ? { details: error.details }
+        : {}),
     };
   }
   const code = isMissingApiAccessError(error)
@@ -2431,6 +2475,44 @@ const createCliMcpHost = async ({
         return result;
       },
     },
+    async copyPage(args, { dryRun }) {
+      const result = await copyMcpPage({
+        args,
+        dryRun,
+        destination: apiConnection,
+        source: {
+          ...(await resolveApiConnection(
+            undefined,
+            projectRoot,
+            args.sourceProjectId
+          )),
+          headers: apiCompatibilityHeaders,
+        },
+      });
+      if (dryRun !== true) {
+        if ("pageId" in result && !("status" in result)) {
+          previewFreshness.markStale();
+          await session
+            .refresh([...pageCopyNamespaces, "assetFolders"])
+            .catch(() => undefined);
+        } else if ("status" in result && result.status === "indeterminate") {
+          previewFreshness.markStale();
+          await session
+            .refresh([...pageCopyNamespaces, "assetFolders"])
+            .catch(() => undefined);
+        } else if (
+          "status" in result &&
+          result.status === "failed" &&
+          shouldRefreshFailedPageCopyArtifacts(result.artifacts)
+        ) {
+          previewFreshness.markStale();
+          await session
+            .refresh(["assets", "assetFolders"])
+            .catch(() => undefined);
+        }
+      }
+      return result;
+    },
     async importProject(input) {
       importErrorMessage = "Project import failed.";
       try {
@@ -2698,6 +2780,10 @@ const assertMcpToolServerSupport = (
   contract: CliServerApiContract,
   dryRun = false
 ) => {
+  if (tool === "copy-page") {
+    // This name is a host workflow. Its handler preflights both connections.
+    return;
+  }
   const operation = publicApiOperationByCommand.get(tool as PublicApiCommand);
   if (operation === undefined) {
     return;

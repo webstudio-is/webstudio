@@ -149,13 +149,13 @@ export const createMultiplayerRetryTracker = ({
 
   const track = (message: ApplyMessage) => {
     if (stopped) {
-      return;
+      return false;
     }
 
     const existing = pendingByTransactionId.get(message.transactionId);
     if (existing !== undefined) {
       sendApply(existing.message);
-      return;
+      return true;
     }
 
     const entry: PendingApply = {
@@ -168,6 +168,7 @@ export const createMultiplayerRetryTracker = ({
     pendingByTransactionId.set(message.transactionId, entry);
     pendingByOperationKey.set(operationKey(message), entry);
     sendApply(message);
+    return true;
   };
 
   const handleBroadcast = (message: BroadcastMessage) => {
@@ -257,12 +258,19 @@ export const createMultiplayerRetryTracker = ({
 
   const handleReload = (message: ReloadMessage) => {
     stopped = true;
+    const cleared: ApplyMessage[] = [];
     for (const entry of pendingByTransactionId.values()) {
       clearRetryTimer(entry);
+      cleared.push(entry.message);
     }
     pendingByTransactionId.clear();
     pendingByOperationKey.clear();
     onReload?.(message);
+    return cleared;
+  };
+
+  const resume = () => {
+    stopped = false;
   };
 
   const handleReconnect = () => {
@@ -277,11 +285,14 @@ export const createMultiplayerRetryTracker = ({
 
   const destroy = () => {
     stopped = true;
+    const cleared: ApplyMessage[] = [];
     for (const entry of pendingByTransactionId.values()) {
       clearRetryTimer(entry);
+      cleared.push(entry.message);
     }
     pendingByTransactionId.clear();
     pendingByOperationKey.clear();
+    return cleared;
   };
 
   return {
@@ -293,6 +304,7 @@ export const createMultiplayerRetryTracker = ({
     handleErrorMessage,
     handleReconnect,
     handleReload,
+    resume,
     track,
   };
 };
