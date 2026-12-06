@@ -1153,6 +1153,74 @@ describe("builder runtime read families", () => {
     );
   });
 
+  test("keeps temporary text-tree ids scoped to the edited subtree", () => {
+    const body = state.instances.get("body") as Instance;
+    const collisionState = {
+      ...state,
+      instances: new Map<string, Instance>(state.instances)
+        .set("body", {
+          ...body,
+          children: [
+            { type: "id" as const, value: "heading" },
+            { type: "id" as const, value: "collision" },
+          ],
+        })
+        .set("collision", {
+          type: "instance" as const,
+          id: "collision",
+          component: "Text",
+          children: [{ type: "text" as const, value: "Outside" }],
+        }),
+    };
+
+    const result = executeBuilderRuntimeOperation({
+      id: "instances.updateTextTree",
+      state: collisionState,
+      input: {
+        rootInstanceId: "heading",
+        instances: [
+          {
+            type: "instance",
+            id: "heading",
+            component: "Text",
+            tag: "h1",
+            children: [{ type: "id", value: "collision" }],
+          },
+          {
+            type: "instance",
+            id: "collision",
+            component: "Text",
+            children: [{ type: "expression", value: "Title" }],
+          },
+        ],
+      },
+      context: { ...context, createId: () => "new-child" },
+    });
+
+    expect(result).toMatchObject({
+      payload: [
+        {
+          namespace: "instances",
+          patches: expect.arrayContaining([
+            expect.objectContaining({
+              op: "add",
+              path: ["new-child"],
+              value: expect.objectContaining({
+                id: "new-child",
+                children: [
+                  {
+                    type: "expression",
+                    value: encodeDataVariableId("variable"),
+                  },
+                ],
+              }),
+            }),
+          ]),
+        },
+      ],
+    });
+  });
+
   test("preserves missing-root errors before binding text-tree expressions", () => {
     expect(() =>
       executeBuilderRuntimeOperation({

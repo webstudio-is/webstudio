@@ -12,6 +12,7 @@ import {
 import {
   assetType,
   contentBlockSource as contentBlockSourceSchema,
+  findTreeInstanceIds,
   instanceFilterInput,
   type InputJsonSchema,
 } from "@webstudio-is/sdk";
@@ -1761,6 +1762,10 @@ export const builderRuntimeOperations = [
       ) {
         return instances.updateTextTree(state, input, context);
       }
+      const existingTreeIds = findTreeInstanceIds(
+        currentInstances,
+        input.rootInstanceId
+      );
       const parentByChildId = new Map<string, string>();
       for (const instance of input.instances) {
         for (const { type, value } of instance.children) {
@@ -1772,7 +1777,7 @@ export const builderRuntimeOperations = [
       const getScopeInstanceId = (instanceId: string) => {
         let currentId = instanceId;
         for (let depth = 0; depth < input.instances.length; depth += 1) {
-          if (currentInstances.has(currentId)) {
+          if (existingTreeIds.has(currentId)) {
             return currentId;
           }
           currentId = parentByChildId.get(currentId) ?? input.rootInstanceId;
