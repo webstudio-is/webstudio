@@ -48,7 +48,7 @@ import { DomainStatusButton } from "./domain-status-button";
 
 export type Domain = Project["domainsVirtual"][number];
 
-type DomainStatus = Domain["status"];
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 const InputEllipsis = styled(InputField, {
   "&>input": {
@@ -60,6 +60,32 @@ export const getStatus = (projectDomain: Domain) =>
   projectDomain.verified
     ? (`VERIFIED_${projectDomain.status}` as const)
     : `UNVERIFIED`;
+
+const shouldRefreshStatusOnOpen = ({
+  initiallyOpen,
+  projectDomain,
+}: {
+  initiallyOpen: boolean;
+  projectDomain: Domain;
+}) => {
+  if (initiallyOpen) {
+    return false;
+  }
+
+  const status = getStatus(projectDomain);
+
+  if (status === "VERIFIED_ACTIVE") {
+    return false;
+  }
+
+  if (status === "UNVERIFIED") {
+    const timeSinceLastUpdateMs =
+      Date.now() - new Date(projectDomain.updatedAt).getTime();
+    return !(timeSinceLastUpdateMs > DAY_IN_MS);
+  }
+
+  return true;
+};
 
 const getStatusText = (props: {
   projectDomain: Domain;
@@ -149,21 +175,10 @@ const DomainItem = ({
   onOpenReport?: (domain: string) => void;
   latestPublish?: SessionPublish;
 }) => {
-  const timeSinceLastUpdateMs =
-    Date.now() - new Date(projectDomain.updatedAt).getTime();
+  const status = getStatus(projectDomain);
 
-  const DAY_IN_MS = 24 * 60 * 60 * 1000;
-
-  const status = projectDomain.verified
-    ? (`VERIFIED_${projectDomain.status}` as `VERIFIED_${DomainStatus}`)
-    : `UNVERIFIED`;
-
-  const [isStatusLoading, setIsStatusLoading] = useState(
-    initiallyOpen ||
-      status === "VERIFIED_ACTIVE" ||
-      timeSinceLastUpdateMs > DAY_IN_MS
-      ? false
-      : true
+  const [isStatusLoading, setIsStatusLoading] = useState(() =>
+    shouldRefreshStatusOnOpen({ initiallyOpen, projectDomain })
   );
 
   const [isCheckStateInProgress, setIsCheckStateInProgress] =

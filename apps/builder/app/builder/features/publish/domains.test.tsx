@@ -1,24 +1,75 @@
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
-import { __testing__, type Domain } from "./domains";
+import type { Project } from "@webstudio-is/project";
+import { createTrpcInterceptor } from "~/shared/trpc/trpc-test-utils";
+import type { Domain } from "./domains";
 import { PENDING_TIMEOUT } from "./publish-status";
 import type { SessionPublish } from "./session-publishes";
 
-const { StatusIcon } = __testing__;
+let Domains: typeof import("./domains").Domains;
+let StatusIcon: typeof import("./domains").__testing__.StatusIcon;
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
+let interceptor: ReturnType<typeof createTrpcInterceptor>;
+const requests: Array<{ route: string; input: unknown }> = [];
+
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeAll(async () => {
+  vi.resetModules();
+  interceptor = createTrpcInterceptor(
+    {
+      POST: {
+        "domain.updateStatus": (input) => ({
+          success: true,
+          domain: {
+            id: "domain-id-1",
+            domain: (input as { domain: string }).domain,
+            status: "ACTIVE",
+            error: null,
+          },
+        }),
+        "domain.verify": () => ({ success: true }),
+      },
+    },
+    (route, input) => requests.push({ route, input })
+  );
+  interceptor.start();
+  const domainsModule = await import("./domains");
+  Domains = domainsModule.Domains;
+  StatusIcon = domainsModule.__testing__.StatusIcon;
+  (await import("~/shared/csrf.client")).updateCsrfToken("test-token");
+  (await import("~/shared/sync/data-stores")).$publisherHost.set("wstd.io");
+});
+
+beforeEach(() => {
+  requests.length = 0;
+});
 
 afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
   container?.remove();
   container = undefined;
+});
+
+afterAll(() => {
+  interceptor.stop();
 });
 
 const renderStatus = (
@@ -152,4 +203,113 @@ test("opening a domain report does not toggle the surrounding section", () => {
   expect(onOpenReport).toHaveBeenCalledExactlyOnceWith("example.com");
   expect(onSectionClick).not.toHaveBeenCalled();
   expect(event.defaultPrevented).toBe(true);
+});
+
+const createDomain = (overrides: Partial<Domain> = {}): Domain =>
+  ({
+    projectId: "project-1",
+    domainId: overrides.domain ?? "domain-id-1",
+    domain: "example.com",
+    status: "PENDING",
+    verified: true,
+    cname: "cname-1",
+    expectedTxtRecord: "txt-1",
+    domainTxtRecord: "txt-1",
+    error: null,
+    createdAt: new Date(Date.now() - 10 * DAY_IN_MS).toISOString(),
+    updatedAt: new Date(Date.now() - 7 * DAY_IN_MS).toISOString(),
+    latestBuildVirtual: null,
+    ...overrides,
+  }) as Domain;
+
+const renderDomains = (domains: Domain[], newDomains = new Set<string>()) => {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  const refresh = vi.fn(async () => {});
+  const project = {
+    id: "project-1",
+    domain: "project-1",
+    latestBuildVirtual: null,
+    domainsVirtual: domains,
+  } as unknown as Project;
+  act(() => {
+    root?.render(
+      <TooltipProvider>
+        <Domains
+          newDomains={newDomains}
+          domains={domains}
+          refresh={refresh}
+          project={project}
+        />
+      </TooltipProvider>
+    );
+  });
+  return { refresh };
+};
+
+describe("Domains status refresh on dialog open", () => {
+  test("refreshes stale verified PENDING domain and excludes ACTIVE, newly added, and stale UNVERIFIED", async () => {
+    const freshUpdatedAt = new Date(Date.now() - 60_000).toISOString();
+    const { refresh } = renderDomains(
+      [
+        createDomain({ domain: "stale-pending.example.com" }),
+        createDomain({ domain: "active.example.com", status: "ACTIVE" }),
+        createDomain({
+          domain: "just-added.example.com",
+          updatedAt: freshUpdatedAt,
+        }),
+        createDomain({
+          domain: "stale-unverified.example.com",
+          status: "INITIALIZING",
+          verified: false,
+        }),
+      ],
+      new Set(["just-added.example.com"])
+    );
+
+    await vi.waitFor(() => {
+      expect(refresh).toHaveBeenCalledTimes(1);
+    });
+    await act(async () => {});
+
+    expect(requests).toEqual([
+      {
+        route: "domain.updateStatus",
+        input: { projectId: "project-1", domain: "stale-pending.example.com" },
+      },
+    ]);
+  });
+
+  test("verifies then updates status for fresh UNVERIFIED domains", async () => {
+    const { refresh } = renderDomains([
+      createDomain({
+        domain: "unverified.example.com",
+        status: "INITIALIZING",
+        verified: false,
+        updatedAt: new Date(Date.now() - 60_000).toISOString(),
+      }),
+    ]);
+
+    await vi.waitFor(() => {
+      expect(refresh).toHaveBeenCalledTimes(2);
+    });
+
+    expect(requests).toEqual([
+      {
+        route: "domain.verify",
+        input: {
+          projectId: "project-1",
+          domainId: "unverified.example.com",
+        },
+      },
+      {
+        route: "domain.updateStatus",
+        input: {
+          projectId: "project-1",
+          domain: "unverified.example.com",
+        },
+      },
+    ]);
+  });
 });
