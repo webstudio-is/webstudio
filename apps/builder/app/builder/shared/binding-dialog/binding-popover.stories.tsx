@@ -48,6 +48,14 @@ const BindingStory = ({
     containerRef.current
       ?.querySelector<HTMLButtonElement>("button[data-variant]")
       ?.click();
+    requestAnimationFrame(() => {
+      const editor = document.querySelector<HTMLElement>(
+        '[aria-label="Expression editor"]'
+      );
+      if (editor?.contains(document.activeElement)) {
+        (document.activeElement as HTMLElement).blur();
+      }
+    });
     if (expandLabels === undefined || expandLabels.length === 0) {
       return;
     }
