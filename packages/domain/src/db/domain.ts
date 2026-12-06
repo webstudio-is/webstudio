@@ -148,15 +148,15 @@ export const verify = async (
     return createErrorResponse(projectDomain.error);
   }
 
-  const domain = projectDomain.data.domain?.domain;
+  const domainRow = projectDomain.data.domain;
 
-  if (domain == null) {
+  if (domainRow == null) {
     return createErrorResponse("Domain not found");
   }
 
   // @todo: TXT verification and domain initialization should be implemented in the future as queue service
   const createDomainResult = await context.domain.domainTrpc.create.mutate({
-    domain,
+    domain: domainRow.domain,
     txtRecord: projectDomain.data.txtRecord,
   });
 
@@ -167,7 +167,7 @@ export const verify = async (
   const domainUpdateResult = await context.postgrest.client
     .from("Domain")
     .update({
-      status: "PENDING",
+      ...(domainRow.status === "ACTIVE" ? {} : { status: "PENDING" as const }),
       txtRecord: projectDomain.data.txtRecord,
     })
     .eq("id", props.domainId);

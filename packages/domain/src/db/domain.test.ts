@@ -7,7 +7,13 @@ import {
   testContext,
 } from "@webstudio-is/postgrest/testing";
 import type { AppContext } from "@webstudio-is/trpc-interface/index.server";
-import { countTotalDomains, create, remove, updateStatus } from "./domain";
+import {
+  countTotalDomains,
+  create,
+  remove,
+  updateStatus,
+  verify,
+} from "./domain";
 
 const server = createTestServer();
 
@@ -355,4 +361,115 @@ describe("updateStatus (msw)", () => {
     expect(result.success).toBe(true);
     expect(checked).toBe(true);
   });
+});
+
+describe("verify (msw)", () => {
+  test("does not downgrade an already ACTIVE domain to PENDING", async () => {
+    const createCalls: Array<{ domain: string; txtRecord: string }> = [];
+    let patchBody: unknown;
+
+    server.use(
+      projectHandler,
+      db.get("ProjectDomain", () =>
+        json({
+          txtRecord: "txt-1",
+          cname: "example.wstd.io",
+          domain: {
+            id: "domain-id-1",
+            domain: "example.com",
+            status: "ACTIVE",
+            txtRecord: "txt-1",
+          },
+        })
+      ),
+      db.patch("Domain", async ({ request }) => {
+        expect(new URL(request.url).searchParams.get("id")).toBe(
+          "eq.domain-id-1"
+        );
+        patchBody = await request.json();
+        return empty({ status: 204 });
+      })
+    );
+
+    const result = await verify(
+      { projectId: "proj-1", domainId: "domain-id-1" },
+      createContext({
+        domain: {
+          domainTrpc: {
+            create: {
+              mutate: async (input: { domain: string; txtRecord: string }) => {
+                createCalls.push(input);
+                return { success: true };
+              },
+            },
+          },
+        },
+      } as unknown as Partial<AppContext>)
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(createCalls).toEqual([
+      { domain: "example.com", txtRecord: "txt-1" },
+    ]);
+    expect(patchBody).toEqual({ txtRecord: "txt-1" });
+  });
+
+  test.each(["INITIALIZING", "PENDING", "ERROR"] as const)(
+    "sets status to PENDING when verifying a %s domain",
+    async (initialStatus) => {
+      const createCalls: Array<{ domain: string; txtRecord: string }> = [];
+      let patchBody: unknown;
+
+      server.use(
+        projectHandler,
+        db.get("ProjectDomain", () =>
+          json({
+            txtRecord: "txt-1",
+            cname: "example.wstd.io",
+            domain: {
+              id: "domain-id-1",
+              domain: "example.com",
+              status: initialStatus,
+              txtRecord: initialStatus === "PENDING" ? "txt-1" : null,
+            },
+          })
+        ),
+        db.patch("Domain", async ({ request }) => {
+          expect(new URL(request.url).searchParams.get("id")).toBe(
+            "eq.domain-id-1"
+          );
+          patchBody = await request.json();
+          return empty({ status: 204 });
+        })
+      );
+
+      const result = await verify(
+        { projectId: "proj-1", domainId: "domain-id-1" },
+        createContext({
+          domain: {
+            domainTrpc: {
+              create: {
+                mutate: async (input: {
+                  domain: string;
+                  txtRecord: string;
+                }) => {
+                  createCalls.push(input);
+                  return { success: true };
+                },
+              },
+            },
+          },
+        } as unknown as Partial<AppContext>)
+      );
+
+      expect(result).toEqual({ success: true });
+      expect(createCalls).toEqual([
+        { domain: "example.com", txtRecord: "txt-1" },
+      ]);
+      expect(patchBody).toEqual({
+        status: "PENDING",
+        txtRecord: "txt-1",
+      });
+    }
+  );
 });
