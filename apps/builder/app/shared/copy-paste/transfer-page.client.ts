@@ -204,58 +204,55 @@ const transferBuilderPageImpl = async ({
   const sameDeployment =
     parseBuilderUrl(origin).sourceOrigin ===
     parseBuilderUrl(destinationOrigin).sourceOrigin;
-  const ownedProgress =
-    onProgress === undefined ? startGlobalProgress(10) : undefined;
-  const progress = ownedProgress ?? {
-    set: onProgress!,
-    complete: () => {},
-    fail: () => {},
-  };
-  let didCompleteProgress = false;
-  const finishProgress = (succeeded: boolean) => {
-    if (didCompleteProgress) {
-      return;
-    }
-    didCompleteProgress = true;
-    if (succeeded) {
-      progress.complete();
-    } else {
-      progress.fail();
-    }
-  };
-  try {
-    const pageItems = collectPageTransferItems(item);
-    const candidateProjects = new Set(
-      pageItems.flatMap((entry) =>
-        [entry.rootFragment, entry.bodyFragment].flatMap(({ assets }) =>
-          assets.map(({ projectId }) => projectId)
-        )
+  const pageItems = collectPageTransferItems(item);
+  const candidateProjects = new Set(
+    pageItems.flatMap((entry) =>
+      [entry.rootFragment, entry.bodyFragment].flatMap(({ assets }) =>
+        assets.map(({ projectId }) => projectId)
       )
+    )
+  );
+  const candidate =
+    sourceProjectId ??
+    (candidateProjects.size === 1 ? [...candidateProjects][0] : undefined);
+  const destinationAuthToken = $authToken.get();
+  if (sourceGrantError !== undefined) {
+    return pageCopyFailure(
+      pageCopyError(sourceGrantError),
+      createPageCopyArtifacts()
     );
-    const candidate =
-      sourceProjectId ??
-      (candidateProjects.size === 1 ? [...candidateProjects][0] : undefined);
-    const destinationAuthToken = $authToken.get();
-    if (sourceGrantError !== undefined) {
-      throw pageCopyError(sourceGrantError);
-    }
-    const canAuthSourceDirectly =
-      sameDeployment &&
-      sourceGrant === undefined &&
-      destinationAuthToken === undefined &&
-      candidate !== undefined;
-    if (sourceGrant === undefined && sameDeployment === false) {
-      throw pageCopyError("PAGE_COPY_SOURCE_UNAUTHORIZED");
-    }
-    if (sourceGrant === undefined && canAuthSourceDirectly === false) {
-      throw pageCopyError("PAGE_COPY_RECOPY_REQUIRED");
-    }
-    if (hasPageCopyAssetsQuery(item)) {
+  }
+  const canAuthSourceDirectly =
+    sameDeployment &&
+    sourceGrant === undefined &&
+    destinationAuthToken === undefined &&
+    candidate !== undefined;
+  if (sourceGrant === undefined && sameDeployment === false) {
+    return pageCopyFailure(
+      pageCopyError("PAGE_COPY_SOURCE_UNAUTHORIZED"),
+      createPageCopyArtifacts()
+    );
+  }
+  if (sourceGrant === undefined && canAuthSourceDirectly === false) {
+    return pageCopyFailure(
+      pageCopyError("PAGE_COPY_RECOPY_REQUIRED"),
+      createPageCopyArtifacts()
+    );
+  }
+  if (hasPageCopyAssetsQuery(item)) {
+    try {
       getStaticAssetResourceDependencies(
         pageItems.flatMap((entry) => [entry.rootFragment, entry.bodyFragment]),
         []
       );
+    } catch (error) {
+      return pageCopyFailure(error, createPageCopyArtifacts());
     }
+  }
+  const ownedProgress =
+    onProgress === undefined ? startGlobalProgress(10) : undefined;
+  const reportProgress = onProgress ?? ownedProgress?.set;
+  try {
     let sourceBuildId = sourceRevision?.buildId;
     let sourceStorageScope: string | undefined;
     let loadedSourceCatalog:
@@ -456,7 +453,7 @@ const transferBuilderPageImpl = async ({
       supportsRelinkFilename: initial.supportsRelinkFilename,
       readDocument: async (asset) => await (await read(asset)).text(),
     });
-    progress.set(25);
+    reportProgress?.(25);
 
     const mutate = async (item: PageTransferItem, state = getWebstudioData()) =>
       await executeBuilderRuntimeOperation<
@@ -598,7 +595,7 @@ const transferBuilderPageImpl = async ({
               for (const asset of [...created, ...reused]) {
                 persisted.assets.set(asset.id, asset);
               }
-              progress.set(80);
+              reportProgress?.(80);
               return [...created, ...reused];
             },
             upload: async ({ source, target, document }) => {
@@ -620,19 +617,19 @@ const transferBuilderPageImpl = async ({
               artifacts.assetIds.push(asset.id);
               stagedCount += 1;
               if (remainingCount > 0) {
-                progress.set(
+                reportProgress?.(
                   30 + Math.round((stagedCount / remainingCount) * 55)
                 );
               }
               return asset;
             },
           });
-          progress.set(85);
+          reportProgress?.(85);
           return stagedAssets;
         },
         readTarget: getCatalog,
         commit: async (item, revision) => {
-          progress.set(90);
+          reportProgress?.(90);
           assertProject();
           await awaitDraft();
           await validateSource();
@@ -719,17 +716,16 @@ const transferBuilderPageImpl = async ({
           return { pageId: mutation.result.id };
         },
       });
-      finishProgress(true);
+      ownedProgress?.complete();
       return {
         ...result,
         status: "committed" as const,
         didReachBreakpointLimit,
       };
     } catch (error) {
-      finishProgress(false);
       return pageCopyFailure(error, artifacts, pendingTargetId);
     }
   } finally {
-    finishProgress(false);
+    ownedProgress?.fail();
   }
 };

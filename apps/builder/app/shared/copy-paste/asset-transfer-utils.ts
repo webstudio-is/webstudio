@@ -5,15 +5,6 @@ import type { builderApi } from "../builder-api";
 const assetTransferError =
   "Could not transfer assets from the source Webstudio deployment. Make sure it is reachable and try again.";
 
-export const mapImportProgress = (
-  value: number,
-  phaseStart: number,
-  phaseEnd: number
-) => {
-  const normalized = Math.max(0, Math.min(1, (value - 10) / 85));
-  return Math.round(phaseStart + normalized * (phaseEnd - phaseStart));
-};
-
 export const transferFragmentAssets = async ({
   sourceOrigin,
   projectId,

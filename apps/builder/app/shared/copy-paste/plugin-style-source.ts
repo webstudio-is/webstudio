@@ -6,7 +6,7 @@ import {
   parseReusableStyleSourceTransferData,
   parseTokenTransferData,
 } from "@webstudio-is/project-build/transfer";
-import { $project } from "~/shared/sync/data-stores";
+import { $assets, $project } from "~/shared/sync/data-stores";
 import { $selectedInstance } from "~/shared/nano-states";
 import {
   executeRuntimeMutation,
@@ -15,10 +15,9 @@ import {
 import { builderApi } from "../builder-api";
 import { startGlobalProgress } from "../global-progress";
 import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
-import {
-  mapImportProgress,
-  transferFragmentAssets,
-} from "./asset-transfer-utils";
+import { transferFragmentAssets } from "./asset-transfer-utils";
+import { hasNonReusableAssets } from "~/shared/asset-reuse";
+import { mapUploadProgress } from "~/shared/upload-progress";
 
 export const copyTokenData = (tokenId: string) =>
   copyDesignToken(getWebstudioData(), {
@@ -70,11 +69,14 @@ export const styleSource: Plugin = {
     if (sourceType !== "tag" && instanceId === undefined) {
       return { success: false, error: cannotPaste };
     }
-    const progress =
-      parsed.data.fragment.assets.length > 0
-        ? startGlobalProgress(10)
-        : undefined;
-    let completed = false;
+    const progress = hasNonReusableAssets({
+      assets: parsed.data.fragment.assets,
+      existingAssets: $assets.get(),
+      projectId,
+      sourceOrigin: parsed.data.sourceOrigin,
+    })
+      ? startGlobalProgress(10)
+      : undefined;
     try {
       const transfer = await transferFragmentAssets({
         sourceOrigin: parsed.data.sourceOrigin,
@@ -84,7 +86,7 @@ export const styleSource: Plugin = {
         onProgress:
           progress === undefined
             ? undefined
-            : (value) => progress.set(mapImportProgress(value, 10, 95)),
+            : (value) => progress.set(mapUploadProgress(value, 10, 95)),
       });
       if (transfer.success === false) {
         return { success: false, error: transfer.error };
@@ -103,14 +105,11 @@ export const styleSource: Plugin = {
         return { success: false, error: cannotPaste };
       }
       progress?.complete();
-      completed = true;
       return pasteHandled;
     } catch {
       return { success: false, error: cannotPaste };
     } finally {
-      if (completed === false) {
-        progress?.fail();
-      }
+      progress?.fail();
     }
   },
 };

@@ -28,6 +28,11 @@ import {
 } from "~/shared/nano-states";
 import { $assets } from "~/shared/sync/data-stores";
 import { $project } from "~/shared/sync/data-stores";
+import { isLocallyReusableAsset } from "~/shared/asset-reuse";
+import {
+  encodeUploadProgress,
+  mapUploadProgress,
+} from "~/shared/upload-progress";
 import { onNextTransactionComplete } from "~/shared/sync/project-queue";
 import { invalidateAssets } from "~/shared/resources";
 import {
@@ -907,7 +912,7 @@ export const uploadAssets = async <T extends File | URL>(
     completedCount += 1;
     if (reportProgress !== undefined && uniqueFilesData.length > 0) {
       reportProgress(
-        10 + Math.round((completedCount / uniqueFilesData.length) * 85)
+        encodeUploadProgress(completedCount / uniqueFilesData.length)
       );
     }
   };
@@ -1106,10 +1111,13 @@ export const importAssets = async (
     const url = source.url === undefined ? undefined : new URL(source.url);
     const existingAsset = $assets.get().get(source.asset.id);
     if (
-      (url === undefined || url.origin === window.location.origin) &&
-      existingAsset?.projectId === projectId &&
-      existingAsset.name === source.asset.name &&
-      existingAsset.type === source.asset.type
+      existingAsset !== undefined &&
+      isLocallyReusableAsset({
+        asset: source.asset,
+        existingAsset,
+        projectId,
+        sourceOrigin: url?.origin,
+      })
     ) {
       importedAssets.set(source.asset.id, existingAsset);
       continue;
@@ -1288,12 +1296,12 @@ export const importAssets = async (
         throw error;
       }
     } catch (error) {
-      ownedProgress?.fail();
       if ($project.get()?.id !== projectId || abortController.signal.aborted) {
         throw new Error("Project changed while importing assets");
       }
       throw error;
     } finally {
+      ownedProgress?.fail();
       unsubscribeProject();
     }
   }
@@ -1336,8 +1344,10 @@ export const importAssets = async (
       if ($project.get()?.id !== projectId) {
         throw new Error("Project changed while importing assets");
       }
-      const groupBase = 10 + Math.round((completedAssets / totalAssets) * 85);
-      const groupSpan = Math.round((groupSources.length / totalAssets) * 85);
+      const groupStart = encodeUploadProgress(completedAssets / totalAssets);
+      const groupEnd = encodeUploadProgress(
+        (completedAssets + groupSources.length) / totalAssets
+      );
       const urls = groupSources.map(({ url }) => url);
       const uploadedAssetIds =
         dependencies.upload === undefined
@@ -1348,9 +1358,10 @@ export const importAssets = async (
               {
                 onProgress: (groupValue) => {
                   reportProgress?.(
-                    groupBase + Math.round((groupValue / 100) * groupSpan)
+                    mapUploadProgress(groupValue, groupStart, groupEnd)
                   );
                 },
+                request: dependencies.request,
               }
             )
           : await upload(type, urls, { ...options, projectId });
@@ -1373,17 +1384,14 @@ export const importAssets = async (
           importedAssets.set(asset.id, importedAsset);
           completedAssets += 1;
           if (reportProgress !== undefined && totalAssets > 0) {
-            reportProgress(
-              10 + Math.round((completedAssets / totalAssets) * 85)
-            );
+            reportProgress(encodeUploadProgress(completedAssets / totalAssets));
           }
         })
       );
     }
     ownedProgress?.complete();
-  } catch (error) {
+  } finally {
     ownedProgress?.fail();
-    throw error;
   }
 
   return importedAssets;

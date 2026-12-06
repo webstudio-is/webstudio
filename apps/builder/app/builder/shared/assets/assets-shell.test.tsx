@@ -330,6 +330,64 @@ describe("AssetsShell", () => {
     expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
   });
 
+  test("does not start progress or upload when every dropped file is rejected", async () => {
+    const uploaded: (File | URL)[] = [];
+    let uploadCalls = 0;
+    const upload: typeof uploadAssets = async <T extends File | URL>(
+      _type: AssetType,
+      filesOrUrls: T[]
+    ) => {
+      uploadCalls += 1;
+      uploaded.push(...filesOrUrls);
+      return new Map<T, string>();
+    };
+
+    await handleExternalAssetDrop(
+      {
+        droppedItemsPromise: Promise.resolve({
+          files: [new File(["doc"], "guide.pdf", { type: "application/pdf" })],
+          directories: [],
+        }),
+        droppedUrlsPromise: Promise.resolve([]),
+        externalFiles: [],
+        type: "image",
+        allowFolderDrop: true,
+      },
+      { upload }
+    );
+
+    expect(uploadCalls).toBe(0);
+    expect(uploaded).toEqual([]);
+    expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
+  });
+
+  test("does not submit an empty URL upload batch alongside valid files", async () => {
+    const batches: { type: AssetType; count: number }[] = [];
+    const upload: typeof uploadAssets = async <T extends File | URL>(
+      type: AssetType,
+      filesOrUrls: T[]
+    ) => {
+      batches.push({ type, count: filesOrUrls.length });
+      return new Map<T, string>();
+    };
+
+    await handleExternalAssetDrop(
+      {
+        droppedItemsPromise: Promise.resolve({
+          files: [new File(["image"], "hero.png", { type: "image/png" })],
+          directories: [],
+        }),
+        droppedUrlsPromise: Promise.resolve([]),
+        externalFiles: [],
+        type: "image",
+        allowFolderDrop: true,
+      },
+      { upload }
+    );
+
+    expect(batches).toEqual([{ type: "image", count: 1 }]);
+  });
+
   test("ignores synthetic directory File in externalFiles when droppedItems has directories", async () => {
     const syntheticDirFile = new File([], "docs", { type: "" });
     const folderFile = new File(["doc"], "guide.pdf", {

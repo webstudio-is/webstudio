@@ -17,6 +17,7 @@ import {
   theme,
   toast,
   cssVar,
+  globalProgress,
 } from "@webstudio-is/design-system";
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element";
 import {
@@ -32,13 +33,16 @@ import { dropTargetForExternal } from "@atlaskit/pragmatic-drag-and-drop/externa
 import invariant from "tiny-invariant";
 import type { ContainsSource } from "@atlaskit/pragmatic-drag-and-drop/dist/types/public-utils/external/native-types";
 import { uploadAssets } from "./upload-assets";
-import { startGlobalProgress } from "~/shared/global-progress";
 import {
   createDroppedAssetFolderStructure,
   readDroppedAssetItems,
   type DroppedAssetItems,
 } from "./directory-drop";
 import { $assetFolders } from "~/shared/sync/data-stores";
+import {
+  encodeUploadProgress,
+  normalizeUploadProgress,
+} from "~/shared/upload-progress";
 import { createAssetFolderHierarchy, type AssetType } from "@webstudio-is/sdk";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { onNextTransactionComplete } from "~/shared/sync/project-queue";
@@ -85,9 +89,6 @@ const containsFilesOrUri = (parameter: ContainsSource) => {
 const OVER = 2;
 type DropTargetState = typeof IDLE | typeof OVER;
 
-const normalizeUploadProgress = (value: number) =>
-  Math.max(0, Math.min(1, (value - 10) / 85));
-
 const filterValidDropFiles = (
   files: File[],
   type: AssetType,
@@ -116,7 +117,7 @@ const uploadDroppedFiles = async ({
   upload?: typeof uploadAssets;
 }) => {
   if (validFiles.length === 0) {
-    return { attempted: 0, uploaded: 0 };
+    return 0;
   }
   const groups = Array.from(groupFilesByAssetType(validFiles));
   const progressByGroup = new Map<AssetType, number>();
@@ -138,17 +139,14 @@ const uploadDroppedFiles = async ({
                   progressByGroup.values()
                 ).reduce((sum, current) => sum + current, 0);
                 onProgress(
-                  10 + Math.round((completedWeight / validFiles.length) * 85)
+                  encodeUploadProgress(completedWeight / validFiles.length)
                 );
               },
       }
     )
   );
   const results = await Promise.all(uploads);
-  return {
-    attempted: validFiles.length,
-    uploaded: results.reduce((sum, result) => sum + result.size, 0),
-  };
+  return results.reduce((sum, result) => sum + result.size, 0);
 };
 
 const readDroppedUrls = (items: readonly DataTransferItem[]) =>
@@ -204,8 +202,7 @@ const handleExternalAssetDrop = async (
           )
         );
       }));
-  const progress = startGlobalProgress(10);
-  let completed = false;
+  let progress: ReturnType<typeof globalProgress.start> | undefined;
   try {
     const [droppedItems, droppedUrls] = await Promise.all([
       droppedItemsPromise,
@@ -258,6 +255,11 @@ const handleExternalAssetDrop = async (
       (rootFiles.length > 0 ? 1 : 0) +
       (droppedUrls.length > 0 ? 1 : 0) +
       folderGroups.length;
+    if (totalBatches === 0) {
+      return;
+    }
+    const uploadProgress = globalProgress.start(10);
+    progress = uploadProgress;
     const uploadBatchProgress = new Map<string, number>();
     const reportBatchProgress = (key: string, value: number) => {
       uploadBatchProgress.set(key, normalizeUploadProgress(value));
@@ -265,9 +267,7 @@ const handleExternalAssetDrop = async (
         (sum, current) => sum + current,
         0
       );
-      progress.set(
-        10 + Math.round((totalFraction / Math.max(1, totalBatches)) * 85)
-      );
+      uploadProgress.set(encodeUploadProgress(totalFraction / totalBatches));
     };
     const uploadFolderFiles = () =>
       Promise.all(
@@ -281,52 +281,44 @@ const handleExternalAssetDrop = async (
           })
         )
       );
-    const pendingUploads: Promise<
-      | { attempted: number; uploaded: number }
-      | { attempted: number; uploaded: number }[]
-    >[] = [
-      uploadDroppedFiles({
-        validFiles: rootFiles,
-        folderId,
-        onProgress: (value) => reportBatchProgress("root", value),
-        upload,
-      }),
-      upload(
-        type,
-        droppedUrls,
-        { folderId },
-        {
-          onProgress: (value) => reportBatchProgress("urls", value),
-        }
-      ).then((result) => ({
-        attempted: droppedUrls.length,
-        uploaded: result.size,
-      })),
-    ];
+    const pendingUploads: Promise<number | number[]>[] = [];
+    if (rootFiles.length > 0) {
+      pendingUploads.push(
+        uploadDroppedFiles({
+          validFiles: rootFiles,
+          folderId,
+          onProgress: (value) => reportBatchProgress("root", value),
+          upload,
+        })
+      );
+    }
+    if (droppedUrls.length > 0) {
+      pendingUploads.push(
+        upload(
+          type,
+          droppedUrls,
+          { folderId },
+          {
+            onProgress: (value) => reportBatchProgress("urls", value),
+          }
+        ).then((result) => result.size)
+      );
+    }
     if (didCreateFolder && folderGroups.length > 0) {
       pendingUploads.push(waitForNextTransaction().then(uploadFolderFiles));
-    } else {
+    } else if (folderGroups.length > 0) {
       pendingUploads.push(uploadFolderFiles());
     }
-    const outcomes = (await Promise.all(pendingUploads)).flat();
-    const attempted = outcomes.reduce(
-      (sum, outcome) => sum + outcome.attempted,
-      0
-    );
-    const uploaded = outcomes.reduce(
-      (sum, outcome) => sum + outcome.uploaded,
-      0
-    );
-    if (attempted === 0 || uploaded > 0) {
-      progress.complete();
-      completed = true;
+    const uploaded = (await Promise.all(pendingUploads))
+      .flat()
+      .reduce((sum, count) => sum + count, 0);
+    if (uploaded > 0) {
+      uploadProgress.complete();
     }
   } catch (error) {
     toast.error(error instanceof Error ? error.message : String(error));
   } finally {
-    if (completed === false) {
-      progress.fail();
-    }
+    progress?.fail();
   }
 };
 

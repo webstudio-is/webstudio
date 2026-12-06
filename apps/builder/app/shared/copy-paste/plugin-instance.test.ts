@@ -703,6 +703,76 @@ describe("copy and cut guards", () => {
     }
   });
 
+  test("does not start global progress for same-project instance pastes when all assets are locally reusable", async () => {
+    globalProgress.reset();
+    $instances.set(
+      toMap([createInstance("body0", "Body", [])] satisfies Instance[])
+    );
+    const localAsset = {
+      id: "local-asset",
+      projectId: "my-project",
+      name: "hero.png",
+      type: "image",
+      size: 128,
+      format: "png",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      description: null,
+      meta: { width: 1200, height: 800 },
+    } satisfies Asset;
+    $assets.set(new Map([[localAsset.id, localAsset]]));
+    selectInstance(["body0"]);
+    const clipboardData = JSON.stringify({
+      "@webstudio/instance/v0.1": {
+        sourceOrigin: window.location.origin,
+        instanceSelector: ["image", "source-body"],
+        children: [{ type: "id", value: "image" }],
+        instances: [createInstance("image", "Image", [])],
+        assets: [localAsset],
+        dataSources: [],
+        resources: [],
+        props: [
+          {
+            id: "image-src",
+            instanceId: "image",
+            name: "src",
+            type: "asset",
+            value: localAsset.id,
+          },
+        ],
+        breakpoints: [],
+        styleSourceSelections: [],
+        styleSources: [],
+        styles: [],
+      },
+    });
+    const importAssets = vi.spyOn(builderApiTesting.api, "importAssets");
+    const finishedProgress = globalProgress.start(10);
+    finishedProgress.complete();
+    const seenValues: number[] = [];
+    const unsubscribe = globalProgress.subscribe(() => {
+      seenValues.push(globalProgress.getSnapshot().value);
+    });
+
+    try {
+      expect(await instanceText.onPaste?.(clipboardData)).toEqual(pasteHandled);
+      expect(importAssets).toHaveBeenCalledWith("my-project", [
+        {
+          asset: localAsset,
+          url: `${window.location.origin}/cgi/image/hero.png?format=raw`,
+        },
+      ]);
+      expect(seenValues).toEqual([]);
+      expect(globalProgress.getSnapshot()).toEqual({
+        value: 100,
+        activeCount: 0,
+      });
+    } finally {
+      unsubscribe();
+      importAssets.mockRestore();
+      globalProgress.reset();
+    }
+  });
+
   test("pastes a legacy invalid subtree with a warning", async () => {
     $instances.set(
       toMap([

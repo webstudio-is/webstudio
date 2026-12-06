@@ -118,14 +118,11 @@ export const denormalizeSrcProps = async (
       assetUrlToIds = await uploadImages(uploadUrls, {
         onProgress: progress.set,
       });
-      if (assetUrlToIds.size === 0) {
-        progress.fail();
-      } else {
+      if (assetUrlToIds.size > 0) {
         progress.complete();
       }
-    } catch (error) {
+    } finally {
       progress.fail();
-      throw error;
     }
   }
 

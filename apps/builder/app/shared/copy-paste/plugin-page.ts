@@ -37,7 +37,6 @@ import {
   createPageCopyArtifacts,
   getStaticAssetResourceDependencies,
   hasTransferableDynamicContentBlockSource,
-  pageCopyError,
   pageCopyFailure,
   includePageTransferMetaAssets,
   hasDynamicContentBlockSource,
@@ -53,10 +52,8 @@ import { $selectedPage } from "../nano-states";
 import { getPageActionTarget } from "../page-action-target";
 import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
 import { breakpointPasteLimitWarning } from "@webstudio-is/project-build/runtime";
-import {
-  mapImportProgress,
-  transferFragmentAssets,
-} from "./asset-transfer-utils";
+import { transferFragmentAssets } from "./asset-transfer-utils";
+import { mapUploadProgress } from "~/shared/upload-progress";
 import { builderApi } from "../builder-api";
 import { prepareConnectedContentBlockFragment } from "./content-block-fragment";
 
@@ -758,12 +755,19 @@ export const handlePastePage = async (
         hasDynamicContentSource ||
         (hasAssets && isSameCloud && sourceProjectId !== undefined))
     ) {
-      const progress = startGlobalProgress(10);
-      let completed = false;
+      const failTransfer = (failure: ReturnType<typeof pageCopyFailure>) =>
+        ({
+          success: false,
+          error: getPageCopyErrorMessage(failure.code),
+          transfer: failure,
+        }) as const;
+      // Production whole-page transfer owns global progress after preflight checks;
+      // injected test callbacks keep plugin-level progress tracking.
+      const progress =
+        transferPage === transferBuilderPage
+          ? undefined
+          : startGlobalProgress(10);
       try {
-        if (sourceGrantError !== undefined) {
-          throw pageCopyError(sourceGrantError);
-        }
         const executeTransfer =
           transferPage === transferBuilderPage
             ? builderApi.transferPage
@@ -780,14 +784,10 @@ export const handlePastePage = async (
           targetFolderId: folderId,
           conflictResolution,
           rootStyleConflictResolution,
-          onProgress: progress.set,
+          ...(progress === undefined ? {} : { onProgress: progress.set }),
         });
         if (result.status !== "committed") {
-          return {
-            success: false,
-            error: getPageCopyErrorMessage(result.code),
-            transfer: result,
-          } as const;
+          return failTransfer(result);
         }
         if (result.didReachBreakpointLimit) {
           builderApi.toast.warn(breakpointPasteLimitWarning);
@@ -799,24 +799,18 @@ export const handlePastePage = async (
               ? "Template pasted"
               : "Folder pasted"
         );
-        progress.complete();
-        completed = true;
+        progress?.complete();
         return pasteHandled;
       } catch (error) {
-        const failure = pageCopyFailure(error, createPageCopyArtifacts());
-        return {
-          success: false,
-          error: getPageCopyErrorMessage(failure.code),
-          transfer: failure,
-        } as const;
+        return failTransfer(pageCopyFailure(error, createPageCopyArtifacts()));
       } finally {
-        if (completed === false) {
-          progress.fail();
-        }
+        progress?.fail();
       }
     }
-    const progress = startGlobalProgress(10);
-    let completed = false;
+    const progress =
+      isSameProject === false && hasAssets
+        ? startGlobalProgress(10)
+        : undefined;
     try {
       const transferred = isSameProject
         ? {
@@ -834,7 +828,7 @@ export const handlePastePage = async (
             ]),
             importAssets: builderApi.importAssets,
             onProgress: (value) =>
-              progress.set(mapImportProgress(value, 10, 70)),
+              progress?.set(mapUploadProgress(value, 10, 70)),
           });
       if (transferred.success === false) {
         return transferred;
@@ -845,7 +839,7 @@ export const handlePastePage = async (
           error: "Project changed while pasting.",
         } as const;
       }
-      progress.set(70);
+      progress?.set(70);
       if (sourceOrigin !== undefined) {
         const sourceAssets = new Map(
           sourcePageItems.flatMap((item) =>
@@ -882,7 +876,7 @@ export const handlePastePage = async (
           error: "Project changed while pasting.",
         } as const;
       }
-      progress.set(90);
+      progress?.set(90);
       item = remapPageTransferAssets(
         item,
         transferred.fragments,
@@ -910,18 +904,14 @@ export const handlePastePage = async (
               ? "Template pasted"
               : "Folder pasted"
         );
-        progress.complete();
-        completed = true;
+        progress?.complete();
         return pasteHandled;
       }
 
-      progress.complete();
-      completed = true;
+      progress?.complete();
       return pasteHandled;
     } finally {
-      if (completed === false) {
-        progress.fail();
-      }
+      progress?.fail();
     }
   } catch {
     return pasteHandled;

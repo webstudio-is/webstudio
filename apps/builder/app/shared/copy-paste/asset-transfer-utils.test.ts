@@ -1,9 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { Asset, WebstudioFragment } from "@webstudio-is/sdk";
-import {
-  mapImportProgress,
-  transferFragmentAssets,
-} from "./asset-transfer-utils";
+import { transferFragmentAssets } from "./asset-transfer-utils";
+import { mapUploadProgress } from "~/shared/upload-progress";
 
 const imageAsset = {
   id: "source-image",
@@ -345,8 +343,8 @@ test("forwards onProgress to importAssets and maps import progress into caller p
     { onProgress }
   );
   expect(onProgress).toHaveBeenCalledWith(52.5);
-  expect(mapImportProgress(10, 10, 70)).toBe(10);
-  expect(mapImportProgress(52.5, 10, 70)).toBe(40);
-  expect(mapImportProgress(95, 10, 70)).toBe(70);
-  expect(mapImportProgress(52.5, 10, 95)).toBe(53);
+  expect(mapUploadProgress(10, 10, 70)).toBe(10);
+  expect(mapUploadProgress(52.5, 10, 70)).toBe(40);
+  expect(mapUploadProgress(95, 10, 70)).toBe(70);
+  expect(mapUploadProgress(52.5, 10, 95)).toBe(53);
 });

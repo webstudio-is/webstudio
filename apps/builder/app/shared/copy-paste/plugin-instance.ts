@@ -39,6 +39,7 @@ import {
 } from "@webstudio-is/sdk";
 import {
   $assetFolders,
+  $assets,
   $instances,
   $project,
   readBuilderStateStores,
@@ -57,10 +58,9 @@ import { builderApi } from "../builder-api";
 import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
 import { resolveFragmentTokenConflicts } from "../resolve-token-conflicts";
 import { reportFragmentContentModelWarnings } from "./fragment-utils";
-import {
-  mapImportProgress,
-  transferFragmentAssets,
-} from "./asset-transfer-utils";
+import { transferFragmentAssets } from "./asset-transfer-utils";
+import { hasNonReusableAssets } from "~/shared/asset-reuse";
+import { mapUploadProgress } from "~/shared/upload-progress";
 import {
   isRepeatedContentBlockOccurrence,
   parseContentBlockRenderScope,
@@ -366,9 +366,14 @@ const insertPastedFragment = async ({
     if (conflictResolution === "cancel") {
       return pasteHandled;
     }
-    const progress =
-      fragment.assets.length > 0 ? startGlobalProgress(10) : undefined;
-    let completed = false;
+    const progress = hasNonReusableAssets({
+      assets: fragment.assets,
+      existingAssets: $assets.get(),
+      projectId,
+      sourceOrigin,
+    })
+      ? startGlobalProgress(10)
+      : undefined;
     try {
       const transferred = await transferFragmentAssets({
         sourceOrigin,
@@ -378,7 +383,7 @@ const insertPastedFragment = async ({
         onProgress:
           progress === undefined
             ? undefined
-            : (value) => progress.set(mapImportProgress(value, 10, 70)),
+            : (value) => progress.set(mapUploadProgress(value, 10, 70)),
       });
       if (transferred.success === false) {
         return transferred;
@@ -440,7 +445,6 @@ const insertPastedFragment = async ({
       const rootInstanceIds = result?.result.rootInstanceIds;
       if (rootInstanceIds === undefined || rootInstanceIds.length === 0) {
         progress?.complete();
-        completed = true;
         return pasteHandled;
       }
       if (result?.result.didMergeBreakpointsDueToLimit === true) {
@@ -449,12 +453,9 @@ const insertPastedFragment = async ({
       reportFragmentContentModelWarnings(contentModelWarnings);
       selectRootInstances(rootInstanceIds);
       progress?.complete();
-      completed = true;
       return pasteHandled;
     } finally {
-      if (completed === false) {
-        progress?.fail();
-      }
+      progress?.fail();
     }
   } catch {
     return pasteHandled;

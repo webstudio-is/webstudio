@@ -11,7 +11,7 @@ let root: Root | undefined;
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 const waitForTransition = () =>
-  new Promise((resolve) => setTimeout(resolve, 200));
+  act(() => new Promise((resolve) => setTimeout(resolve, 200)));
 
 const mountGlobalProgress = async () => {
   const container = document.createElement("div");
@@ -21,20 +21,18 @@ const mountGlobalProgress = async () => {
     root?.render(<GlobalProgress />);
   });
   const strip = container.querySelector<HTMLElement>("[data-global-progress]")!;
-  const bar = container.querySelector<HTMLElement>(
-    "[data-global-progress-bar]"
-  )!;
+  const bar = strip.firstElementChild as HTMLElement;
   return { strip, bar };
 };
 
 describe("GlobalProgress", () => {
   beforeEach(() => {
-    globalProgress.reset();
+    act(() => globalProgress.reset());
   });
 
   afterEach(() => {
     vi.useRealTimers();
-    globalProgress.reset();
+    act(() => globalProgress.reset());
     act(() => root?.unmount());
     root = undefined;
     document.body.innerHTML = "";
@@ -42,24 +40,37 @@ describe("GlobalProgress", () => {
 
   test("is hidden at 0%, renders a 2px glowing gradient strip, and fills viewport width at 100%", async () => {
     const { strip, bar } = await mountGlobalProgress();
+    let task!: ReturnType<typeof globalProgress.start>;
 
-    expect(strip.dataset.state).toBe("hidden");
+    expect(strip.dataset.visibility).toBe("hidden");
     expect(getComputedStyle(strip).visibility).toBe("hidden");
     expect(getComputedStyle(strip).opacity).toBe("0");
+    expect(bar.getBoundingClientRect().left).toBe(0);
     expect(bar.getBoundingClientRect().width).toBe(0);
 
     await act(async () => {
-      globalProgress.set(50);
+      task = globalProgress.start(50);
     });
-    expect(strip.dataset.state).toBe("active");
+    await waitForTransition();
+    expect(strip.dataset.visibility).toBe("visible");
     expect(getComputedStyle(strip).visibility).toBe("visible");
     expect(getComputedStyle(strip).opacity).toBe("1");
     expect(getComputedStyle(strip).position).toBe("fixed");
     expect(getComputedStyle(strip).top).toBe("0px");
+    expect(getComputedStyle(strip).overflowX).toBe("clip");
+    expect(getComputedStyle(strip).overflowY).toBe("visible");
+    expect(getComputedStyle(strip).borderRadius).toBe("0px");
     expect(strip.getBoundingClientRect().height).toBe(2);
-    expect(bar.style.width).toBe("50%");
+    expect(strip.getAttribute("aria-valuenow")).toBe("50");
+    const halfwayRect = bar.getBoundingClientRect();
+    expect(halfwayRect.left).toBe(0);
+    expect(halfwayRect.width).toBeCloseTo(window.innerWidth * 0.5, 1);
+    expect(halfwayRect.right).toBeCloseTo(window.innerWidth * 0.5, 1);
     expect(getComputedStyle(bar).backgroundImage).toContain(
       "linear-gradient(90deg, rgb(74, 78, 250) 0%, rgb(189, 47, 219) 100%)"
+    );
+    expect(getComputedStyle(bar).backgroundSize).toBe(
+      `${window.innerWidth}px 100%`
     );
     expect(webstudioBrand.cascadeGradient).toBe(
       "linear-gradient(90deg, #4a4efa 0%, #bd2fdb 100%)"
@@ -67,17 +78,21 @@ describe("GlobalProgress", () => {
     expect(getComputedStyle(bar).boxShadow).not.toBe("none");
 
     await act(async () => {
-      globalProgress.set(100);
+      task.set(100);
     });
     await waitForTransition();
-    expect(strip.dataset.state).toBe("active");
-    expect(bar.style.width).toBe("100%");
-    expect(bar.getBoundingClientRect().width).toBe(window.innerWidth);
+    expect(strip.dataset.visibility).toBe("visible");
+    expect(strip.getAttribute("aria-valuenow")).toBe("100");
+    const fullRect = bar.getBoundingClientRect();
+    expect(fullRect.left).toBe(0);
+    expect(fullRect.width).toBe(window.innerWidth);
+    expect(fullRect.right).toBe(window.innerWidth);
+    expect(strip.getBoundingClientRect().width).toBe(window.innerWidth);
 
     await act(async () => {
-      globalProgress.set(0);
+      task.fail();
     });
-    expect(strip.dataset.state).toBe("hidden");
+    expect(strip.dataset.visibility).toBe("hidden");
     expect(getComputedStyle(strip).visibility).toBe("hidden");
   });
 
@@ -92,14 +107,14 @@ describe("GlobalProgress", () => {
       second = globalProgress.start(10);
     });
     expect(globalProgress.getSnapshot()).toEqual({ value: 20, activeCount: 2 });
-    expect(strip.dataset.state).toBe("active");
+    expect(strip.dataset.visibility).toBe("visible");
 
     await act(async () => {
       first.set(80);
       first.complete();
     });
     expect(globalProgress.getSnapshot()).toEqual({ value: 55, activeCount: 1 });
-    expect(strip.dataset.state).toBe("active");
+    expect(strip.dataset.visibility).toBe("visible");
 
     await act(async () => {
       second.set(60);
@@ -109,13 +124,13 @@ describe("GlobalProgress", () => {
       value: 100,
       activeCount: 0,
     });
-    expect(strip.dataset.state).toBe("active");
+    expect(strip.dataset.visibility).toBe("visible");
 
     await act(async () => {
       vi.advanceTimersByTime(250);
     });
     expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
-    expect(strip.dataset.state).toBe("hidden");
+    expect(strip.dataset.visibility).toBe("hidden");
 
     // Failing the sole active task hides immediately; failing one of two keeps the other active.
     let failing!: ReturnType<typeof globalProgress.start>;
@@ -130,13 +145,13 @@ describe("GlobalProgress", () => {
       failing.fail();
     });
     expect(globalProgress.getSnapshot()).toEqual({ value: 50, activeCount: 1 });
-    expect(strip.dataset.state).toBe("active");
+    expect(strip.dataset.visibility).toBe("visible");
 
     await act(async () => {
       remaining.fail();
     });
     expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
-    expect(strip.dataset.state).toBe("hidden");
+    expect(strip.dataset.visibility).toBe("hidden");
   });
 
   test("cancels completion hide timer if a new operation starts during settle", async () => {
@@ -164,7 +179,7 @@ describe("GlobalProgress", () => {
       vi.advanceTimersByTime(200);
     });
     expect(globalProgress.getSnapshot()).toEqual({ value: 15, activeCount: 1 });
-    expect(strip.dataset.state).toBe("active");
+    expect(strip.dataset.visibility).toBe("visible");
 
     await act(async () => {
       next.fail();
@@ -189,7 +204,7 @@ describe("GlobalProgress", () => {
         child.complete();
       });
       expect(globalProgress.getSnapshot().activeCount).toBe(1);
-      expect(strip.dataset.state).toBe("active");
+      expect(strip.dataset.visibility).toBe("visible");
 
       await act(async () => {
         outer.fail();
@@ -198,7 +213,7 @@ describe("GlobalProgress", () => {
         value: 0,
         activeCount: 0,
       });
-      expect(strip.dataset.state).toBe("hidden");
+      expect(strip.dataset.visibility).toBe("hidden");
       expect(seenValues).not.toContain(100);
     } finally {
       unsubscribe();

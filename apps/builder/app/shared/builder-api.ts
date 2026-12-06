@@ -93,8 +93,6 @@ const _builderApi = {
   },
   globalProgress: {
     start: globalProgress.start,
-    set: globalProgress.set,
-    reset: globalProgress.reset,
   },
   uploadImages: async (
     srcs: string[],

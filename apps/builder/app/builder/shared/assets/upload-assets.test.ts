@@ -2723,4 +2723,114 @@ describe("upload-assets", () => {
     expect($assets.get().size).toBe(500);
     expect(serverSyncStore.transactionManager.currentStack).toHaveLength(1);
   });
+
+  test("caps grouped import progress at 95 when individual group spans would round above 95", async () => {
+    $project.set({ id: "target-project" } as Project);
+    // 10 assets across 3 upload groups of sizes [3, 4, 3]:
+    // previously groupBase (10 + Math.round(7/10 * 85) = 70) + groupSpan (Math.round(3/10 * 85) = 26)
+    // summed to 96, exceeding the 10..95 upload phase cap.
+    const makeSource = (
+      id: string,
+      type: Asset["type"],
+      format: string
+    ): { asset: Asset; url: string } => ({
+      asset:
+        type === "video"
+          ? {
+              id,
+              projectId: "source-project",
+              name: `${id}.${format}`,
+              type: "video",
+              format,
+              size: 10,
+              createdAt: "2026-01-01",
+              description: null,
+              meta: { width: 100, height: 100 },
+            }
+          : type === "image"
+            ? {
+                id,
+                projectId: "source-project",
+                name: `${id}.${format}`,
+                type: "image",
+                format,
+                size: 10,
+                createdAt: "2026-01-01",
+                description: null,
+                meta: { width: 100, height: 100 },
+              }
+            : {
+                id,
+                projectId: "source-project",
+                name: `${id}.${format}`,
+                type: "file",
+                format,
+                size: 10,
+                createdAt: "2026-01-01",
+                description: null,
+                meta: {},
+              },
+      url: `https://source.example.com/${id}.${format}`,
+    });
+    const sources = [
+      makeSource("img-1", "image", "png"),
+      makeSource("img-2", "image", "png"),
+      makeSource("img-3", "image", "png"),
+      makeSource("vid-1", "video", "mp4"),
+      makeSource("vid-2", "video", "mp4"),
+      makeSource("vid-3", "video", "mp4"),
+      makeSource("vid-4", "video", "mp4"),
+      makeSource("doc-1", "file", "md"),
+      makeSource("doc-2", "file", "md"),
+      makeSource("doc-3", "file", "md"),
+    ];
+    const assetsById = new Map<string, Asset>();
+    let ticketIndex = 0;
+    request.mockImplementation(async (requestInfo, init) => {
+      const url = String(requestInfo);
+      if (init?.body instanceof FormData) {
+        ticketIndex += 1;
+        const source = sources[ticketIndex - 1]!.asset;
+        const assetId = `dest-${source.id}`;
+        const uploadName = `upload-${ticketIndex}-${source.name}`;
+        assetsById.set(assetId, {
+          ...source,
+          id: assetId,
+          projectId: "target-project",
+        });
+        return Response.json({
+          assetId,
+          name: uploadName,
+          deduplicated: false,
+        });
+      }
+      const uploadName = new URL(url, window.location.origin).pathname
+        .split("/")
+        .at(-1)!;
+      const matched = [...assetsById.values()].find((asset) =>
+        uploadName.endsWith(asset.name)
+      );
+      if (matched === undefined) {
+        throw new Error(`Unexpected upload request: ${url}`);
+      }
+      return Response.json({ uploadedAssets: [matched], deduplicated: false });
+    });
+
+    const waitForUpload = vi.fn(
+      async (assetId: string) => assetsById.get(assetId)!
+    );
+    const seenProgress: number[] = [];
+
+    const imported = await importAssets("target-project", sources, {
+      waitForUpload,
+      onProgress: (value) => seenProgress.push(value),
+      request,
+    });
+
+    expect(imported.size).toBe(10);
+    expect(Math.max(...seenProgress)).toBe(95);
+    expect(seenProgress.every((value) => value >= 10 && value <= 95)).toBe(
+      true
+    );
+  });
 });

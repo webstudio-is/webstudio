@@ -416,7 +416,6 @@ export const Builder = (props: BuilderProps) => {
   if (!project || dataLoadingState !== "loaded") {
     return (
       <TooltipProvider>
-        <GlobalProgress />
         <Loading state={loadingState} />
       </TooltipProvider>
     );

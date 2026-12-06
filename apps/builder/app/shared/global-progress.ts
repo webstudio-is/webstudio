@@ -1,7 +1,4 @@
-import {
-  globalProgress,
-  type GlobalProgressTask,
-} from "@webstudio-is/design-system";
+import { type GlobalProgressTask } from "@webstudio-is/design-system";
 import { builderApi } from "./builder-api";
 
 const noopTask: GlobalProgressTask = {
@@ -14,7 +11,7 @@ export const startGlobalProgress = (
   initialValue?: number
 ): GlobalProgressTask => {
   if (typeof window === "undefined" || builderApi.isInitialized() === false) {
-    return globalProgress.start(initialValue);
+    return noopTask;
   }
   return builderApi.globalProgress.start(initialValue) ?? noopTask;
 };

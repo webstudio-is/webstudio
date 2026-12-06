@@ -414,6 +414,7 @@ test("pastes a same-project page repeatedly without reusing its source grant", a
 
   expect($pages.get()?.pages.size).toBe(initialPageCount + 2);
   expect(transferPage).not.toHaveBeenCalled();
+  expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
 });
 
 test("reuses same-project image assets when pasting a page", async () => {
@@ -572,6 +573,8 @@ test("copies local page data when draft persistence has failed, including asset-
         ],
       ])
     );
+    const finishedProgress = globalProgress.start(10);
+    finishedProgress.complete();
     await expect(
       handlePastePage(assetClipboard as string, ROOT_FOLDER_ID)
     ).resolves.toMatchObject({
@@ -579,6 +582,10 @@ test("copies local page data when draft persistence has failed, including asset-
       error:
         "The copied page authorization expired or is missing. Copy it from the source project again.",
       transfer: { code: "PAGE_COPY_RECOPY_REQUIRED" },
+    });
+    expect(globalProgress.getSnapshot()).toEqual({
+      value: 100,
+      activeCount: 0,
     });
 
     // If the active project changes while waiting on draft persistence, reject as stale.
@@ -734,6 +741,7 @@ test("copies page data across projects", async () => {
   });
   expect($instances.get().has(pastedPage?.rootInstanceId ?? "")).toBe(true);
   expect($dataSources.get().has("source-variable")).toBe(false);
+  expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
 });
 
 const checkCrossOriginPageAssets = async (targetProjectId: string) => {
@@ -5303,6 +5311,216 @@ test("transferBuilderPage blocks view-only sessions and non-HTTP sourceOrigin wi
     status: "failed",
     code: "PAGE_COPY_REQUEST_FAILED",
   });
+});
+
+test("source preflight failures preserve a settling global progress bar across handlePastePage and transferBuilderPage", async () => {
+  const previousPermit = $authPermit.get();
+  const previousToken = $authToken.get();
+  setupProjectWithRootStyle({
+    projectId: "dest-project",
+    pageId: "dest-page",
+    rootInstanceId: "dest-root",
+    styleSourceId: "dest-style",
+    color: "black",
+  });
+
+  const makeClipboard = (overrides: Record<string, unknown>) =>
+    JSON.stringify({
+      "@webstudio/page/v0.1": {
+        type: "page",
+        page: {
+          id: "src-page",
+          name: "Source",
+          path: "/source",
+          title: "Source",
+          meta: {},
+          rootInstanceId: "body",
+        },
+        rootFragment: {
+          children: [],
+          instances: [],
+          props: [],
+          styles: [],
+          styleSources: [],
+          styleSourceSelections: [],
+          dataSources: [],
+          resources: [],
+          breakpoints: [],
+          assets: [],
+        },
+        bodyFragment: {
+          children: [],
+          instances: [],
+          props: [],
+          styles: [],
+          styleSources: [],
+          styleSourceSelections: [],
+          dataSources: [],
+          resources: [],
+          breakpoints: [],
+          assets: [
+            {
+              id: "src-asset",
+              projectId: "src-project",
+              name: "hero.png",
+              type: "image",
+              format: "png",
+              size: 10,
+              createdAt: "2026-01-01",
+              meta: { width: 10, height: 10 },
+            },
+          ],
+        },
+        sourceProjectId: "src-project",
+        ...overrides,
+      },
+    });
+
+  const settling = globalProgress.start(10);
+  settling.complete();
+  const seenValues: number[] = [];
+  const unsubscribe = globalProgress.subscribe(() => {
+    seenValues.push(globalProgress.getSnapshot().value);
+  });
+
+  try {
+    // 1. View-only preflight failure
+    $authPermit.set("view");
+    await expect(
+      handlePastePage(
+        makeClipboard({
+          sourceOrigin: "https://other.example.com",
+          sourceGrant: "grant-1",
+        }),
+        ROOT_FOLDER_ID
+      )
+    ).resolves.toMatchObject({
+      success: false,
+      transfer: { code: "PAGE_COPY_REQUEST_FAILED" },
+    });
+    $authPermit.set(previousPermit);
+
+    // 2. Invalid sourceOrigin preflight failure
+    await expect(
+      handlePastePage(
+        makeClipboard({
+          sourceOrigin: "javascript:alert(1)",
+          sourceGrant: "grant-1",
+        }),
+        ROOT_FOLDER_ID
+      )
+    ).resolves.toMatchObject({
+      success: false,
+      transfer: { code: "PAGE_COPY_SOURCE_UNSUPPORTED" },
+    });
+
+    // 3. Missing grant cross-deployment preflight failure
+    await expect(
+      handlePastePage(
+        makeClipboard({
+          sourceOrigin: "https://other.example.com",
+          rootFragment: {
+            children: [],
+            instances: [],
+            props: [],
+            styles: [],
+            styleSources: [],
+            styleSourceSelections: [],
+            dataSources: [],
+            resources: [
+              {
+                id: "query-1",
+                name: "Query",
+                method: "post",
+                url: '"/$resources/assets"',
+                control: "system",
+                headers: [],
+                body: createStructuredAssetQueryResourceBody({
+                  ...createDefaultStructuredAssetQueryResourceConfiguration(),
+                  result: "one",
+                  where: {
+                    field: ["name"],
+                    operator: "eq",
+                    value: '"hero.png"',
+                  },
+                }),
+              },
+            ],
+            breakpoints: [],
+            assets: [],
+          },
+        }),
+        ROOT_FOLDER_ID
+      )
+    ).resolves.toMatchObject({
+      success: false,
+      transfer: { code: "PAGE_COPY_SOURCE_UNAUTHORIZED" },
+    });
+
+    // 4. Missing grant same-deployment with auth token preflight failure
+    $authToken.set("token-1");
+    await expect(
+      handlePastePage(
+        makeClipboard({
+          sourceOrigin: window.location.origin,
+        }),
+        ROOT_FOLDER_ID
+      )
+    ).resolves.toMatchObject({
+      success: false,
+      transfer: { code: "PAGE_COPY_RECOPY_REQUIRED" },
+    });
+    $authToken.set(previousToken);
+
+    // 5. sourceGrantError preflight failure
+    await expect(
+      handlePastePage(
+        makeClipboard({
+          sourceOrigin: window.location.origin,
+          sourceGrantError: "PAGE_COPY_RECOPY_REQUIRED",
+        }),
+        ROOT_FOLDER_ID
+      )
+    ).resolves.toMatchObject({
+      success: false,
+      transfer: { code: "PAGE_COPY_RECOPY_REQUIRED" },
+    });
+
+    // 6. Direct transferBuilderPage with injected onProgress is a no-op on globalProgress
+    const onProgress = vi.fn();
+    await expect(
+      transferBuilderPage({
+        item: JSON.parse(
+          makeClipboard({
+            sourceOrigin: "https://other.example.com",
+          })
+        )["@webstudio/page/v0.1"],
+        sourceOrigin: "https://other.example.com",
+        sourceGrant: undefined,
+        sourceProjectId: "src-project",
+        sourceRevision: undefined,
+        targetFolderId: ROOT_FOLDER_ID,
+        projectId: "dest-project",
+        conflictResolution: undefined,
+        rootStyleConflictResolution: undefined,
+        onProgress,
+      })
+    ).resolves.toMatchObject({
+      status: "failed",
+      code: "PAGE_COPY_SOURCE_UNAUTHORIZED",
+    });
+    expect(onProgress).not.toHaveBeenCalled();
+
+    expect(seenValues).toEqual([]);
+    expect(globalProgress.getSnapshot()).toEqual({
+      value: 100,
+      activeCount: 0,
+    });
+  } finally {
+    unsubscribe();
+    $authPermit.set(previousPermit);
+    $authToken.set(previousToken);
+  }
 });
 
 test("handlePastePage surfaces specific error messages for PAGE_COPY_COMMIT_UNKNOWN and PAGE_COPY_ASSET_CONFLICT", async () => {

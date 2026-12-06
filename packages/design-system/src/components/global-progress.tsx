@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { webstudioBrand } from "../brand";
-import { css, theme } from "../stitches.config";
+import { Progress } from "./progress";
+import { theme, type CSS } from "../stitches.config";
 
 export type GlobalProgressSnapshot = {
   value: number;
@@ -142,28 +143,6 @@ const createGlobalProgressStore = () => {
     };
   };
 
-  const track = async <T,>(
-    run: (task: GlobalProgressTask) => Promise<T>,
-    initialValue?: number
-  ): Promise<T> => {
-    const task = start(initialValue);
-    try {
-      const result = await run(task);
-      task.complete();
-      return result;
-    } catch (error) {
-      task.fail();
-      throw error;
-    }
-  };
-
-  const set = (value: number) => {
-    clearSettleTimer();
-    tasks.clear();
-    highestBatchValue = 0;
-    setSnapshot({ value: clampProgress(value), activeCount: 0 });
-  };
-
   const reset = () => {
     clearSettleTimer();
     tasks.clear();
@@ -182,8 +161,6 @@ const createGlobalProgressStore = () => {
 
   return {
     start,
-    track,
-    set,
     reset,
     subscribe,
     getSnapshot,
@@ -196,37 +173,39 @@ export const globalProgress = createGlobalProgressStore();
 const serverSnapshot: GlobalProgressSnapshot = { value: 0, activeCount: 0 };
 const getServerSnapshot = () => serverSnapshot;
 
-const stripStyle = css({
+const stripStyle: CSS = {
   position: "fixed",
   top: 0,
   left: 0,
-  right: 0,
   width: "100%",
-  height: 2,
+  overflowX: "clip",
+  overflowY: "visible",
+  borderRadius: 0,
+  background: "transparent",
   pointerEvents: "none",
   zIndex: theme.zIndices.max,
-  '&[data-state="hidden"]': {
+  '&[data-visibility="hidden"]': {
     opacity: 0,
     visibility: "hidden",
   },
-  '&[data-state="active"]': {
+  '&[data-visibility="visible"]': {
     opacity: 1,
     visibility: "visible",
   },
-});
+};
 
-const barStyle = css({
-  height: "100%",
+const barStyle: CSS = {
   background: webstudioBrand.cascadeGradient,
+  backgroundSize: "100vw 100%",
+  backgroundRepeat: "no-repeat",
   boxShadow:
     "0 0 8px rgba(189, 47, 219, 0.45), 0 0 3px rgba(74, 78, 250, 0.35)",
-  transitionProperty: "width, opacity",
-  transitionDuration: "150ms",
+  transitionProperty: "width",
   transitionTimingFunction: "ease-out",
   "@media (prefers-reduced-motion: reduce)": {
     transition: "none",
   },
-});
+};
 
 /** Top-of-viewport 2px global progress bar backed by `globalProgress`. */
 export const GlobalProgress = ({ value }: { value?: number }) => {
@@ -237,26 +216,18 @@ export const GlobalProgress = ({ value }: { value?: number }) => {
   );
   const resolvedValue = clampProgress(value ?? snapshot.value);
   const isVisible = resolvedValue > 0;
-  const state = isVisible ? "active" : "hidden";
 
   return (
-    <div
-      role="progressbar"
+    <Progress
+      value={resolvedValue}
+      fill="width"
+      transitionDuration="150ms"
       aria-label="Global progress"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={resolvedValue}
       aria-hidden={isVisible ? undefined : true}
       data-global-progress=""
-      data-state={state}
-      className={stripStyle()}
-    >
-      <div
-        data-global-progress-bar=""
-        data-state={state}
-        className={barStyle()}
-        style={{ width: `${resolvedValue}%` }}
-      />
-    </div>
+      data-visibility={isVisible ? "visible" : "hidden"}
+      css={stripStyle}
+      indicatorCss={barStyle}
+    />
   );
 };
