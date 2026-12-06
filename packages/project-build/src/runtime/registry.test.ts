@@ -5,6 +5,7 @@ import {
   getTagStyleId,
   getInputJsonSchemaMetadata,
   ROOT_INSTANCE_ID,
+  encodeDataVariableId,
   rootComponent,
   toInputJsonSchemaObject,
   type Assets,
@@ -36,7 +37,7 @@ import {
   listTextInstances,
   updateTextInstance,
 } from "./instances";
-import { listDataVariables, listResources } from "./data";
+import { computeExpression, listDataVariables, listResources } from "./data";
 import { listFonts } from "./fonts";
 import { listAssets } from "./assets";
 import { bindProps, deleteProps, updateProps } from "./props";
@@ -1052,6 +1053,131 @@ describe("builder runtime read families", () => {
         context,
       })
     ).toThrow(/data source "stale".*not available/);
+  });
+
+  test("binds expressions in rich-text tree updates to scoped data sources", async () => {
+    const existingHeading = state.instances.get("heading") as Instance;
+    const scopedState = {
+      ...state,
+      instances: new Map<string, Instance>(state.instances)
+        .set("heading", {
+          ...existingHeading,
+          children: [{ type: "id" as const, value: "scoped" }],
+        })
+        .set("scoped", {
+          type: "instance",
+          id: "scoped",
+          component: "Text",
+          tag: "span",
+          children: [{ type: "text" as const, value: "Nested" }],
+        }),
+      dataSources: new Map(state.dataSources).set("scopedVariable", {
+        id: "scopedVariable",
+        type: "variable" as const,
+        name: "Scoped",
+        scopeInstanceId: "scoped",
+        value: { type: "string" as const, value: "Nested" },
+      }),
+    };
+    const result = executeBuilderRuntimeOperation({
+      id: "instances.updateTextTree",
+      state: scopedState,
+      input: {
+        rootInstanceId: "heading",
+        instances: [
+          {
+            type: "instance",
+            id: "heading",
+            component: "Text",
+            tag: "h1",
+            children: [
+              {
+                type: "expression",
+                value: 'Posts.data[0].attributes.Field ?? "fallback"',
+              },
+              {
+                type: "expression",
+                value: `${encodeDataVariableId("variable")}.toUpperCase()`,
+              },
+              { type: "id", value: "scoped" },
+            ],
+          },
+          {
+            type: "instance",
+            id: "scoped",
+            component: "Text",
+            tag: "span",
+            children: [{ type: "id", value: "new-text" }],
+          },
+          {
+            type: "instance",
+            id: "new-text",
+            component: "Text",
+            tag: "span",
+            children: [{ type: "expression", value: "Scoped.toUpperCase()" }],
+          },
+        ],
+      },
+      context,
+    });
+    const patch = (result as BuilderRuntimeMutation).payload[0]?.patches[0];
+    if (patch === undefined || !("value" in patch)) {
+      throw new Error("Expected update-text-tree to replace the heading");
+    }
+    const heading = patch.value as Instance;
+    const [resourceExpression, existingExpression] = heading.children;
+
+    await expect(
+      computeExpression(
+        resourceExpression.type === "expression"
+          ? resourceExpression.value
+          : "",
+        new Map([
+          [
+            "resourceDataSource",
+            { data: [{ attributes: { Field: "Fetched title" } }] },
+          ],
+        ])
+      )
+    ).resolves.toBe("Fetched title");
+    expect(resourceExpression).toEqual({
+      type: "expression",
+      value: `${encodeDataVariableId("resourceDataSource")}.data[0].attributes.Field ?? "fallback"`,
+    });
+    expect(existingExpression).toEqual({
+      type: "expression",
+      value: `${encodeDataVariableId("variable")}.toUpperCase()`,
+    });
+    expect(JSON.stringify(result)).toContain(
+      `${encodeDataVariableId("scopedVariable")}.toUpperCase()`
+    );
+  });
+
+  test("preserves missing-root errors before binding text-tree expressions", () => {
+    expect(() =>
+      executeBuilderRuntimeOperation({
+        id: "instances.updateTextTree",
+        state,
+        input: {
+          rootInstanceId: "missing",
+          instances: [
+            {
+              type: "instance",
+              id: "missing",
+              component: "Text",
+              tag: "h1",
+              children: [
+                {
+                  type: "expression",
+                  value: `${encodeDataVariableId("stale")}.name`,
+                },
+              ],
+            },
+          ],
+        },
+        context,
+      })
+    ).toThrow(/Root instance not found/);
   });
 
   test("returns non-blocking expression warnings with actionable locations", () => {

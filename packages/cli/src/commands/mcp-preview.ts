@@ -325,44 +325,65 @@ export const createMcpPreviewHandlers = ({
         >)
     | undefined;
   let captureSessionConfig: CaptureSessionConfig | undefined;
+  let captureSessionClose: Promise<void> | undefined;
   let activeSource: PreviewSource | undefined;
   const runPreviewLifecycle = createExclusiveAsyncRunner();
   const closeCaptureSession = async () => {
-    try {
-      await captureSession?.close();
-    } finally {
-      captureSession = undefined;
-      captureSessionConfig = undefined;
+    const session = captureSession;
+    captureSession = undefined;
+    captureSessionConfig = undefined;
+    if (session !== undefined) {
+      const closePromise = session.close().finally(() => {
+        if (captureSessionClose === closePromise) {
+          captureSessionClose = undefined;
+        }
+      });
+      captureSessionClose = closePromise;
     }
+    await captureSessionClose;
   };
   const captureWithTimeout = async <Result>(
-    operation: () => Promise<Result>,
+    operation: (signal: AbortSignal) => Promise<Result>,
     timeout: number,
     resetSession?: () => Promise<void>
   ) => {
+    const controller = new AbortController();
     try {
       return await withTimeout(
-        operation(),
+        operation(controller.signal),
         timeout + screenshotTimeoutGraceMs,
-        () => createScreenshotTimeoutError(timeout)
+        () => {
+          const error = createScreenshotTimeoutError(timeout);
+          controller.abort(error);
+          return error;
+        }
       );
     } catch (error) {
       if (resetSession !== undefined) {
-        await resetSession().catch(() => undefined);
+        const resetPromise = resetSession().catch(() => undefined);
+        if (getStableErrorCode(error) !== "SCREENSHOT_TIMEOUT") {
+          await resetPromise;
+        }
       }
       throw error;
     }
   };
-  const getCaptureSession = async (input: McpScreenshotInput) => {
+  const getCaptureSession = async (
+    input: McpScreenshotInput,
+    signal?: AbortSignal
+  ) => {
     if (createCaptureSession === undefined) {
       throw new Error("Reusable screenshot capture is unavailable.");
     }
+    await captureSessionClose?.catch(() => undefined);
+    signal?.throwIfAborted();
     const nextConfig = getCaptureSessionConfig(input);
     if (
       captureSessionConfig !== undefined &&
       isSameCaptureSessionConfig(captureSessionConfig, nextConfig) === false
     ) {
       await closeCaptureSession();
+      signal?.throwIfAborted();
     }
     captureSession ??= createCaptureSession();
     captureSessionConfig = nextConfig;
@@ -373,17 +394,19 @@ export const createMcpPreviewHandlers = ({
     progress: McpToolProgress | undefined,
     capture: (
       session: Awaited<ReturnType<typeof getCaptureSession>>
-    ) => Promise<Result>
+    ) => Promise<Result>,
+    signal: AbortSignal
   ) => {
     try {
-      return await capture(await getCaptureSession(input));
+      return await capture(await getCaptureSession(input, signal));
     } catch (error) {
-      if (isBrowserSessionClosedError(error) === false) {
+      if (isBrowserSessionClosedError(error) === false || signal.aborted) {
         throw error;
       }
       progress?.report("tool screenshot reconnecting browser session");
       await closeCaptureSession().catch(() => undefined);
-      return await capture(await getCaptureSession(input));
+      signal.throwIfAborted();
+      return await capture(await getCaptureSession(input, signal));
     }
   };
   const isPreviewTargetCompatible = (
@@ -521,12 +544,14 @@ export const createMcpPreviewHandlers = ({
   const captureWhileRouteSettles = async <Result>(
     capture: () => Promise<Result>,
     isGeneratedSite: (result: Result) => boolean,
-    progress?: McpToolProgress
+    progress: McpToolProgress | undefined,
+    signal: AbortSignal
   ) => {
     let result = await capture();
     for (let retry = 0; retry < 2 && !isGeneratedSite(result); retry += 1) {
       progress?.report("tool screenshot waiting for refreshed generated route");
       await sleep(1000);
+      signal.throwIfAborted();
       result = await capture();
     }
     return result;
@@ -754,7 +779,7 @@ export const createMcpPreviewHandlers = ({
         const managedCapture = isManagedSessionPreviewCapture(input);
         const timeout = input.timeout ?? defaultScreenshotTimeout;
         const result = await captureWithTimeout(
-          async () => {
+          async (signal) => {
             if (managedCapture && createCaptureSession !== undefined) {
               return await captureWithSessionReconnect(
                 input,
@@ -764,8 +789,10 @@ export const createMcpPreviewHandlers = ({
                     () => captureSession.capture(captureOptions),
                     (result) =>
                       result.navigation?.generatedSiteRootPresent !== false,
-                    progress
-                  )
+                    progress,
+                    signal
+                  ),
+                signal
               );
             }
             return await captureScreenshot({
@@ -829,7 +856,7 @@ export const createMcpPreviewHandlers = ({
           0
         );
         const results = await captureWithTimeout(
-          async () => {
+          async (signal) => {
             return await captureWithSessionReconnect(
               firstInput,
               progress,
@@ -853,9 +880,11 @@ export const createMcpPreviewHandlers = ({
                       (result) =>
                         result.navigation?.generatedSiteRootPresent !== false
                     ),
-                  progress
+                  progress,
+                  signal
                 );
-              }
+              },
+              signal
             );
           },
           timeout,

@@ -1344,6 +1344,218 @@ test("times out a stalled responsive capture and releases its session", async ()
   expect(close).toHaveBeenCalledOnce();
 });
 
+test("does not delay SCREENSHOT_TIMEOUT while a slow capture session closes", async () => {
+  vi.useFakeTimers();
+  try {
+    let releaseClose: () => void = () => undefined;
+    let rejectCapture: (error: unknown) => void = () => undefined;
+    const interruptedCapture = new Promise<never>((_, reject) => {
+      rejectCapture = reject;
+    });
+    const slowClose = vi.fn(() => {
+      rejectCapture(
+        new BrowserSessionClosedError("Browser DevTools connection closed.")
+      );
+      return new Promise<void>((resolve) => {
+        releaseClose = resolve;
+      });
+    });
+    const healthyClose = vi.fn(async () => undefined);
+    const healthyCapture = createCaptureScreenshotMock([]);
+    let sessionCount = 0;
+    let running = true;
+    const stop = vi.fn(async () => {
+      running = false;
+      return { running: false as const };
+    });
+    const preview = {
+      status: vi.fn(() =>
+        running
+          ? {
+              url: "http://127.0.0.1:3000/",
+              running: true as const,
+              mode: "iterative" as const,
+            }
+          : { running: false as const }
+      ),
+      startAndWait: vi.fn(),
+      resolveUrl: vi.fn((path: string) => `http://127.0.0.1:3000${path}`),
+      stop,
+    };
+    const handlers = createMcpPreviewHandlers({
+      preview,
+      isStale: () => false,
+      createCaptureSession: vi.fn(() => {
+        sessionCount += 1;
+        if (sessionCount === 1) {
+          return {
+            capture: vi.fn(() => interruptedCapture),
+            capturePage: vi.fn(() => interruptedCapture),
+            close: slowClose,
+          };
+        }
+        return {
+          capture: healthyCapture,
+          capturePage: vi.fn(
+            async (optionsList) =>
+              await Promise.all(optionsList.map(healthyCapture))
+          ),
+          close: healthyClose,
+        };
+      }) as never,
+    });
+
+    let settled:
+      | { status: "resolved" | "rejected"; value: unknown }
+      | undefined;
+    const timedOut = handlers
+      .capturePageScreenshots([
+        {
+          path: "/article#heading",
+          source: "session",
+          mode: "iterative",
+          viewport: { width: 1440, height: 900 },
+          timeout: 50,
+        },
+      ])
+      .then(
+        (value) => {
+          settled = { status: "resolved", value };
+        },
+        (value: unknown) => {
+          settled = { status: "rejected", value };
+        }
+      );
+
+    // Capture timeout returns without waiting for the browser to close.
+    await vi.advanceTimersByTimeAsync(1_050);
+    expect(settled).toEqual({
+      status: "rejected",
+      value: expect.objectContaining({ code: "SCREENSHOT_TIMEOUT" }),
+    });
+    await timedOut;
+    expect(slowClose).toHaveBeenCalledOnce();
+
+    let recoveredSettlement:
+      | { status: "resolved" | "rejected"; value: unknown }
+      | undefined;
+    const recovered = handlers
+      .capturePageScreenshots([
+        {
+          path: "/article#heading",
+          source: "session",
+          mode: "iterative",
+          viewport: { width: 1440, height: 900 },
+          timeout: 50,
+        },
+      ])
+      .then(
+        (value) => {
+          recoveredSettlement = { status: "resolved", value };
+        },
+        (value: unknown) => {
+          recoveredSettlement = { status: "rejected", value };
+        }
+      );
+    await vi.advanceTimersByTimeAsync(1_050);
+    expect(sessionCount).toBe(1);
+    expect(recoveredSettlement).toEqual({
+      status: "rejected",
+      value: expect.objectContaining({ code: "SCREENSHOT_TIMEOUT" }),
+    });
+    await recovered;
+
+    releaseClose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sessionCount).toBe(1);
+
+    const healthyResult = handlers.capturePageScreenshots([
+      {
+        path: "/article#heading",
+        source: "session",
+        mode: "iterative",
+        viewport: { width: 1440, height: 900 },
+        timeout: 50,
+      },
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(healthyResult).resolves.toHaveLength(1);
+    expect(sessionCount).toBe(2);
+    expect(healthyCapture).toHaveBeenCalledOnce();
+
+    await expect(handlers.stopPreview()).resolves.toEqual({ running: false });
+    expect(healthyClose).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("does not retry route capture after its timeout while waiting", async () => {
+  vi.useFakeTimers();
+  try {
+    let releaseSleep: () => void = () => undefined;
+    const baseCapture = createCaptureScreenshotMock([]);
+    const capture = vi.fn(async (options) => ({
+      ...(await baseCapture(options)),
+      navigation: { generatedSiteRootPresent: false },
+    }));
+    const close = vi.fn(async () => undefined);
+    const preview = {
+      status: vi.fn(() => ({
+        url: "http://127.0.0.1:3000/",
+        running: true as const,
+        mode: "iterative" as const,
+      })),
+      startAndWait: vi.fn(),
+      resolveUrl: vi.fn((path: string) => `http://127.0.0.1:3000${path}`),
+    };
+    const handlers = createMcpPreviewHandlers({
+      preview,
+      isStale: () => false,
+      createCaptureSession: vi.fn(() => ({
+        capture,
+        capturePage: vi.fn(),
+        close,
+      })) as never,
+      sleep: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseSleep = resolve;
+          })
+      ),
+    });
+
+    const timedOut = handlers
+      .captureScreenshot({
+        path: "/article#heading",
+        source: "session",
+        mode: "iterative",
+        viewport: { width: 1440, height: 900 },
+        timeout: 50,
+      })
+      .then(
+        () => ({ status: "resolved" as const }),
+        (value: unknown) => ({ status: "rejected" as const, value })
+      );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(capture).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(1_050);
+    await expect(timedOut).resolves.toEqual({
+      status: "rejected",
+      value: expect.objectContaining({ code: "SCREENSHOT_TIMEOUT" }),
+    });
+    expect(close).toHaveBeenCalledOnce();
+
+    releaseSleep();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(capture).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test.each([
   ["browser", { browser: "chromium" as const }, { browser: "chrome" as const }],
   ["mode", { mode: "iterative" as const }, { mode: "production" as const }],
