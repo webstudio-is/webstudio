@@ -566,6 +566,36 @@ const waitForSelector = async (
   throw createTimeoutError(`Selector ${selector} was not found`, timeout);
 };
 
+const scrollToUrlFragment = async (
+  cdp: CdpSession,
+  url: string,
+  timeout: number
+) => {
+  if (new URL(url).hash === "") {
+    return;
+  }
+  await withDeadline(
+    cdp.send("Runtime.evaluate", {
+      expression: `(() => {
+        const encodedId = location.hash.slice(1);
+        let id;
+        try {
+          id = decodeURIComponent(encodedId);
+        } catch {
+          id = encodedId;
+        }
+        const target = document.getElementById(id) ??
+          Array.from(document.getElementsByName(id)).find((element) => element.localName === "a");
+        target?.scrollIntoView({ behavior: "instant" });
+        return target !== undefined;
+      })()`,
+      returnByValue: true,
+    }),
+    "Page fragment target could not be scrolled into view",
+    timeout
+  );
+};
+
 const getSelectorText = async (cdp: CdpSession, selector: string) => {
   const result = await cdp.send<{ result?: { value?: unknown } }>(
     "Runtime.evaluate",
@@ -2034,6 +2064,7 @@ const capturePageWithBrowserRuntime = async (
               );
             }
           }
+          await scrollToUrlFragment(cdp, options.url, options.timeout);
           const readinessMs = Date.now() - readinessStartedAt;
           const locationPromise = send<{
             result?: { value?: unknown };

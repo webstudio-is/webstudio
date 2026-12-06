@@ -707,6 +707,40 @@ test("captures through DevTools with lifecycle and selector waits", async () => 
   });
 });
 
+test("scrolls to the URL fragment after the page settles", async () => {
+  const socket = new FakeWebSocket();
+  const dependencies = createDependencies({ socket });
+
+  await captureBrowserScreenshot(
+    {
+      url: "https://example.com/article#section-2",
+      output: "/tmp/current.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle",
+      waitForTimeout: 0,
+      timeout: 1000,
+    },
+    dependencies
+  );
+
+  const scrollIndex = socket.sentMessages.findIndex(
+    (message) =>
+      message.method === "Runtime.evaluate" &&
+      String(message.params?.expression).includes("location.hash.slice(1)")
+  );
+  const screenshotIndex = socket.sentMessages.findIndex(
+    (message) => message.method === "Page.captureScreenshot"
+  );
+
+  expect(scrollIndex).toBeGreaterThan(-1);
+  expect(scrollIndex).toBeLessThan(screenshotIndex);
+  expect(socket.sentMessages[scrollIndex]?.params?.expression).toContain(
+    'scrollIntoView({ behavior: "instant" })'
+  );
+});
+
 test("preserves a successful capture when Windows profile cleanup stays busy", async () => {
   const browserProcess = new FakeBrowserProcess();
   const socket = new FakeWebSocket();
