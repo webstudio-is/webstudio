@@ -361,6 +361,7 @@ export const updateStatus = async (
     .update({
       status: statusToStatusEnum(data.status),
       error: data.status === "error" ? data.error : null,
+      updatedAt: new Date().toISOString(),
     })
     .eq("id", domainRow.id)
     .select("*")

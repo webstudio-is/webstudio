@@ -55,7 +55,7 @@ beforeAll(async () => {
   StatusIcon = domainsModule.__testing__.StatusIcon;
   (await import("~/shared/csrf.client")).updateCsrfToken("test-token");
   (await import("~/shared/sync/data-stores")).$publisherHost.set("wstd.io");
-});
+}, 60_000);
 
 beforeEach(() => {
   requests.length = 0;
@@ -249,15 +249,38 @@ const renderDomains = (domains: Domain[], newDomains = new Set<string>()) => {
 };
 
 describe("Domains status refresh on dialog open", () => {
-  test("refreshes stale verified PENDING domain and excludes ACTIVE, newly added, and stale UNVERIFIED", async () => {
+  test("refreshes stale verified non-ACTIVE domains and excludes fresh verified, ACTIVE, newly added, and stale UNVERIFIED", async () => {
     const freshUpdatedAt = new Date(Date.now() - 60_000).toISOString();
     const { refresh } = renderDomains(
       [
-        createDomain({ domain: "stale-pending.example.com" }),
+        createDomain({
+          domain: "stale-pending.example.com",
+          status: "PENDING",
+        }),
+        createDomain({
+          domain: "stale-initializing.example.com",
+          status: "INITIALIZING",
+        }),
+        createDomain({
+          domain: "stale-error.example.com",
+          status: "ERROR",
+          error: "Provider error",
+        }),
+        createDomain({
+          domain: "fresh-pending.example.com",
+          status: "PENDING",
+          updatedAt: freshUpdatedAt,
+        }),
+        createDomain({
+          domain: "fresh-error.example.com",
+          status: "ERROR",
+          error: "Provider error",
+          updatedAt: freshUpdatedAt,
+        }),
         createDomain({ domain: "active.example.com", status: "ACTIVE" }),
         createDomain({
           domain: "just-added.example.com",
-          updatedAt: freshUpdatedAt,
+          status: "PENDING",
         }),
         createDomain({
           domain: "stale-unverified.example.com",
@@ -269,7 +292,7 @@ describe("Domains status refresh on dialog open", () => {
     );
 
     await vi.waitFor(() => {
-      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(refresh).toHaveBeenCalledTimes(3);
     });
     await act(async () => {});
 
@@ -278,7 +301,61 @@ describe("Domains status refresh on dialog open", () => {
         route: "domain.updateStatus",
         input: { projectId: "project-1", domain: "stale-pending.example.com" },
       },
+      {
+        route: "domain.updateStatus",
+        input: {
+          projectId: "project-1",
+          domain: "stale-initializing.example.com",
+        },
+      },
+      {
+        route: "domain.updateStatus",
+        input: { projectId: "project-1", domain: "stale-error.example.com" },
+      },
     ]);
+  });
+
+  test("does not recheck on repeated opens within 24 hours after refresh advances updatedAt", async () => {
+    const staleDomain = createDomain({
+      domain: "retry-throttled.example.com",
+      status: "PENDING",
+    });
+
+    const firstOpen = renderDomains([staleDomain]);
+    await vi.waitFor(() => {
+      expect(firstOpen.refresh).toHaveBeenCalledTimes(1);
+    });
+    await act(async () => {});
+
+    expect(requests).toEqual([
+      {
+        route: "domain.updateStatus",
+        input: {
+          projectId: "project-1",
+          domain: "retry-throttled.example.com",
+        },
+      },
+    ]);
+
+    act(() => root?.unmount());
+    root = undefined;
+    container?.remove();
+    container = undefined;
+    requests.length = 0;
+
+    // Reopen dialog after updateStatus advanced updatedAt while status remained PENDING
+    const refreshedDomain = createDomain({
+      domain: "retry-throttled.example.com",
+      status: "PENDING",
+      updatedAt: new Date().toISOString(),
+    });
+    const secondOpen = renderDomains([refreshedDomain]);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(requests).toEqual([]);
+    expect(secondOpen.refresh).not.toHaveBeenCalled();
   });
 
   test("verifies then updates status for fresh UNVERIFIED domains", async () => {

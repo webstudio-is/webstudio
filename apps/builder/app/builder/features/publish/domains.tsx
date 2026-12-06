@@ -78,13 +78,14 @@ const shouldRefreshStatusOnOpen = ({
     return false;
   }
 
+  const timeSinceLastUpdateMs =
+    Date.now() - new Date(projectDomain.updatedAt).getTime();
+
   if (status === "UNVERIFIED") {
-    const timeSinceLastUpdateMs =
-      Date.now() - new Date(projectDomain.updatedAt).getTime();
     return !(timeSinceLastUpdateMs > DAY_IN_MS);
   }
 
-  return true;
+  return timeSinceLastUpdateMs > DAY_IN_MS;
 };
 
 const getStatusText = (props: {

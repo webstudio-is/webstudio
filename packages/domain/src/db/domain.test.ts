@@ -327,16 +327,28 @@ describe("updateStatus (msw)", () => {
     expect(checked).toBe(false);
   });
 
-  test("checks a hostname still linked to the project", async () => {
+  test("checks a hostname still linked to the project and advances updatedAt", async () => {
     let checked = false;
+    let patchBody: Record<string, unknown> | undefined;
+    const before = Date.now();
     server.use(
       projectHandler,
       db.get("ProjectDomain", () =>
         json([{ domain: { id: "domain-id-1", domain: "example.com" } }])
       ),
-      db.patch("Domain", () =>
-        json({ id: "domain-id-1", domain: "example.com", status: "ACTIVE" })
-      )
+      db.patch("Domain", async ({ request }) => {
+        expect(new URL(request.url).searchParams.get("id")).toBe(
+          "eq.domain-id-1"
+        );
+        patchBody = (await request.json()) as Record<string, unknown>;
+        return json({
+          id: "domain-id-1",
+          domain: "example.com",
+          status: patchBody.status,
+          error: patchBody.error,
+          updatedAt: patchBody.updatedAt,
+        });
+      })
     );
 
     const result = await updateStatus(
@@ -349,7 +361,7 @@ describe("updateStatus (msw)", () => {
                 checked = true;
                 return Promise.resolve({
                   success: true,
-                  data: { status: "active" },
+                  data: { status: "pending" },
                 });
               },
             },
@@ -357,9 +369,55 @@ describe("updateStatus (msw)", () => {
         },
       } as unknown as Partial<AppContext>)
     );
+    const after = Date.now();
 
     expect(result.success).toBe(true);
     expect(checked).toBe(true);
+    expect(patchBody).toMatchObject({
+      status: "PENDING",
+      error: null,
+    });
+    expect(typeof patchBody?.updatedAt).toBe("string");
+    const updatedAtMs = Date.parse(patchBody?.updatedAt as string);
+    expect(updatedAtMs).toBeGreaterThanOrEqual(before);
+    expect(updatedAtMs).toBeLessThanOrEqual(after);
+  });
+
+  test("does not update Domain when provider status read fails", async () => {
+    let patched = false;
+    server.use(
+      projectHandler,
+      db.get("ProjectDomain", () =>
+        json([{ domain: { id: "domain-id-1", domain: "example.com" } }])
+      ),
+      db.patch("Domain", () => {
+        patched = true;
+        return json({ id: "domain-id-1" });
+      })
+    );
+
+    const result = await updateStatus(
+      { projectId: "proj-1", domain: "example.com" },
+      createContext({
+        domain: {
+          domainTrpc: {
+            getStatus: {
+              query: () =>
+                Promise.resolve({
+                  success: false,
+                  error: "Provider unavailable",
+                }),
+            },
+          },
+        },
+      } as unknown as Partial<AppContext>)
+    );
+
+    expect(result).toEqual({
+      success: false,
+      error: "Provider unavailable",
+    });
+    expect(patched).toBe(false);
   });
 });
 
