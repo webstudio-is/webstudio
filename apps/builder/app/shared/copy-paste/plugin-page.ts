@@ -466,7 +466,6 @@ const hasWebstudioDataChanged = (
 const copyTransferItem = (
   rawItem: PageTransferItem,
   data: ReturnType<typeof getWebstudioData>,
-  request?: typeof fetch,
   refreshItem?: (
     latestData: ReturnType<typeof getWebstudioData>
   ) => PageTransferItem | undefined
@@ -534,7 +533,6 @@ const copyTransferItem = (
           projectId,
           item: currentItem,
           sourceCatalog: currentData,
-          request,
         })
         .catch<undefined>((error: unknown) => {
           grantError = toGrantIssueErrorCode(error);
@@ -582,21 +580,18 @@ const copyTransferItem = (
   })();
 };
 
-export const copyPageData = (pageId: Page["id"], request?: typeof fetch) => {
+export const copyPageData = (pageId: Page["id"]) => {
   const data = getWebstudioData();
   const pageData = getPageCopyData(data, pageId);
   if (pageData === undefined) {
     return;
   }
-  return copyTransferItem(pageData, data, request, (latest) =>
+  return copyTransferItem(pageData, data, (latest) =>
     getPageCopyData(latest, pageId)
   );
 };
 
-export const copyTemplateData = (
-  templateId: PageTemplate["id"],
-  request?: typeof fetch
-) => {
+export const copyTemplateData = (templateId: PageTemplate["id"]) => {
   const data = getWebstudioData();
   const template = data.pages.pageTemplates?.get(templateId);
   if (template === undefined) {
@@ -605,7 +600,6 @@ export const copyTemplateData = (
   return copyTransferItem(
     addTemplateType(createTemplateCopyData({ data, template }), data.assets),
     data,
-    request,
     (latest) => {
       const nextTemplate = latest.pages.pageTemplates?.get(templateId);
       return nextTemplate === undefined
@@ -618,10 +612,7 @@ export const copyTemplateData = (
   );
 };
 
-export const copyFolderData = (
-  folderId: Folder["id"],
-  request?: typeof fetch
-) => {
+export const copyFolderData = (folderId: Folder["id"]) => {
   const data = getWebstudioData();
   const folderData = createFolderCopyData({ data, folderId });
   if (folderData === undefined) {
@@ -630,7 +621,6 @@ export const copyFolderData = (
   return copyTransferItem(
     addFolderType(folderData, data.assets),
     data,
-    request,
     (latest) => {
       const nextFolder = createFolderCopyData({ data: latest, folderId });
       return nextFolder === undefined

@@ -112,12 +112,10 @@ const _builderApi = {
     projectId,
     item,
     sourceCatalog,
-    request = builderFetch,
   }: {
     projectId: string;
     item: Parameters<typeof getPageClipboardGrant>[0]["item"];
     sourceCatalog: Parameters<typeof getPageClipboardGrant>[0]["sourceCatalog"];
-    request?: typeof fetch;
   }) => {
     if (draftPersistence.isActive(projectId)) {
       try {
@@ -132,7 +130,7 @@ const _builderApi = {
       projectId,
       item,
       sourceCatalog,
-      request,
+      request: builderFetch,
       authToken: $authToken.get(),
     });
   },

@@ -7,7 +7,10 @@ import {
   assetContentDescriptorHeader,
   serializeAssetContentDescriptor,
 } from "@webstudio-is/protocol/asset-resource-api";
-import { parsePageTransferData } from "@webstudio-is/project-build/transfer";
+import {
+  pageCopyError,
+  parsePageTransferData,
+} from "@webstudio-is/project-build/transfer";
 import {
   blockComponent,
   blockTemplateComponent,
@@ -26,7 +29,10 @@ import type { Project } from "@webstudio-is/project";
 import { registerContainers, serverSyncStore } from "../sync/sync-stores";
 import { reportTransactionCompletion } from "../sync/project-queue";
 import { draftPersistence } from "../sync/draft-persistence";
-import { transferBuilderPage } from "./transfer-page.client";
+import {
+  getPageClipboardGrant,
+  transferBuilderPage,
+} from "./transfer-page.client";
 import {
   $assetFolders,
   $assets,
@@ -51,9 +57,9 @@ import {
 } from "../nano-states";
 import { $externalContentRoots } from "../external-content-mutations";
 import {
-  copyFolderData,
-  copyPageData,
-  copyTemplateData,
+  copyFolderData as copyFolderDataImpl,
+  copyPageData as copyPageDataImpl,
+  copyTemplateData as copyTemplateDataImpl,
   handlePastePage,
   pageText,
 } from "./plugin-page";
@@ -81,6 +87,62 @@ afterEach(() => {
   globalProgress.reset();
   vi.restoreAllMocks();
 });
+
+const withGrantRequest = async <T>(
+  request: typeof fetch,
+  copy: () => T | Promise<T>
+): Promise<T> => {
+  const issueGrant = vi
+    .spyOn(builderApiTesting.api, "issuePageClipboardGrant")
+    .mockImplementation((input) => {
+      expect(input).not.toHaveProperty("request");
+      return (async () => {
+        if (draftPersistence.isActive(input.projectId)) {
+          try {
+            await draftPersistence.wait(input.projectId, {
+              signal: AbortSignal.timeout(30_000),
+            });
+          } catch {
+            throw pageCopyError("PAGE_COPY_RECOPY_REQUIRED");
+          }
+        }
+        return getPageClipboardGrant({
+          ...input,
+          request,
+          authToken: $authToken.get(),
+        });
+      })();
+    });
+  try {
+    return await copy();
+  } finally {
+    issueGrant.mockRestore();
+  }
+};
+
+const copyPageData = (
+  pageId: Parameters<typeof copyPageDataImpl>[0],
+  request?: typeof fetch
+) =>
+  request === undefined
+    ? copyPageDataImpl(pageId)
+    : withGrantRequest(request, () => copyPageDataImpl(pageId));
+
+const copyTemplateData = (
+  templateId: Parameters<typeof copyTemplateDataImpl>[0],
+  request?: typeof fetch
+) =>
+  request === undefined
+    ? copyTemplateDataImpl(templateId)
+    : withGrantRequest(request, () => copyTemplateDataImpl(templateId));
+
+const copyFolderData = (
+  folderId: Parameters<typeof copyFolderDataImpl>[0],
+  request?: typeof fetch
+) =>
+  request === undefined
+    ? copyFolderDataImpl(folderId)
+    : withGrantRequest(request, () => copyFolderDataImpl(folderId));
 
 const parseTrpcBatchInputs = (url: URL, init?: RequestInit) => {
   const names = url.pathname.slice("/trpc/".length).split(",");
@@ -2480,7 +2542,7 @@ test("ordinary assetless Copy is synchronous and local even during pending draft
   draftPersistence.begin("source", "pending-edit");
 
   // Ordinary assetless logged-in Copy returns synchronously with zero network calls.
-  const ordinary = copyPageData("source-empty", sourceRequest);
+  const ordinary = copyPageData("source-empty");
   expect(typeof ordinary).toBe("string");
   expect(order).toEqual([]);
   const ordinaryData = JSON.parse(ordinary as string)["@webstudio/page/v0.1"];
@@ -5822,7 +5884,7 @@ test("copyPageData preserves rendered dynamic Content Block assets from synced $
   }
 });
 
-test("copyPageData omits request default so builderApi uses top-window fetch and normalizes timeout DOMException to PAGE_COPY_RECOPY_REQUIRED", async () => {
+test("copyPageData uses top-window fetch and normalizes timeout DOMException to PAGE_COPY_RECOPY_REQUIRED", async () => {
   setupProjectWithRootStyle({
     projectId: "top-window-project",
     pageId: "page-1",
@@ -5889,9 +5951,9 @@ test("copyPageData omits request default so builderApi uses top-window fetch and
   expect(issueSpy).toHaveBeenCalledWith(
     expect.objectContaining({
       projectId: "top-window-project",
-      request: undefined,
     })
   );
+  expect(issueSpy.mock.calls[0]?.[0]).not.toHaveProperty("request");
   const parsed = parsePageTransferData(copied ?? "");
   expect(parsed.valid).toBe(true);
   if (parsed.valid) {
