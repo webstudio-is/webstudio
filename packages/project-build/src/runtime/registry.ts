@@ -12,7 +12,6 @@ import {
 import {
   assetType,
   contentBlockSource as contentBlockSourceSchema,
-  findTreeInstanceIds,
   instanceFilterInput,
   type InputJsonSchema,
 } from "@webstudio-is/sdk";
@@ -1754,59 +1753,8 @@ export const builderRuntimeOperations = [
       retryOnConflict: true,
     }),
     instances.updateTextTreeInput,
-    ({ state, input, context }) => {
-      const currentInstances = state.instances;
-      if (
-        currentInstances === undefined ||
-        currentInstances.has(input.rootInstanceId) === false
-      ) {
-        return instances.updateTextTree(state, input, context);
-      }
-      const existingTreeIds = findTreeInstanceIds(
-        currentInstances,
-        input.rootInstanceId
-      );
-      const parentByChildId = new Map<string, string>();
-      for (const instance of input.instances) {
-        for (const { type, value } of instance.children) {
-          if (type === "id") {
-            parentByChildId.set(value, instance.id);
-          }
-        }
-      }
-      const getScopeInstanceId = (instanceId: string) => {
-        let currentId = instanceId;
-        for (let depth = 0; depth < input.instances.length; depth += 1) {
-          if (existingTreeIds.has(currentId)) {
-            return currentId;
-          }
-          currentId = parentByChildId.get(currentId) ?? input.rootInstanceId;
-        }
-        return input.rootInstanceId;
-      };
-      return instances.updateTextTree(
-        state,
-        {
-          ...input,
-          instances: input.instances.map((instance) => ({
-            ...instance,
-            children: instance.children.map((child) =>
-              child.type === "expression"
-                ? {
-                    ...child,
-                    value: bindExpressionInput(
-                      state,
-                      getScopeInstanceId(instance.id),
-                      child.value
-                    ),
-                  }
-                : child
-            ),
-          })),
-        },
-        context
-      );
-    }
+    ({ state, input, context }) =>
+      instances.updateTextTree(state, input, context)
   ),
   runtimeOperation(
     "instances.setTag",

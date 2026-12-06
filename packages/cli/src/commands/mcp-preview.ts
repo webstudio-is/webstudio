@@ -228,7 +228,6 @@ const createScreenshotTimeoutError = (timeout: number) =>
     new Error(`Screenshot capture did not finish within ${timeout}ms.`),
     { code: "SCREENSHOT_TIMEOUT" }
   );
-const screenshotTimeoutGraceMs = 1_000;
 const getPreviewSource = (source: PreviewSource | undefined): PreviewSource =>
   source ?? defaultPreviewSource;
 
@@ -343,15 +342,28 @@ export const createMcpPreviewHandlers = ({
     await captureSessionClose;
   };
   const captureWithTimeout = async <Result>(
-    operation: (signal: AbortSignal) => Promise<Result>,
+    operation: (
+      signal: AbortSignal,
+      getRemainingTimeout: (configuredTimeout?: number) => number
+    ) => Promise<Result>,
     timeout: number,
     resetSession?: () => Promise<void>
   ) => {
     const controller = new AbortController();
+    const deadline = Date.now() + timeout;
+    const getRemainingTimeout = (configuredTimeout?: number): number => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw createScreenshotTimeoutError(timeout);
+      }
+      return configuredTimeout === undefined
+        ? remaining
+        : Math.min(configuredTimeout, remaining);
+    };
     try {
       return await withTimeout(
-        operation(controller.signal),
-        timeout + screenshotTimeoutGraceMs,
+        operation(controller.signal, getRemainingTimeout),
+        timeout,
         () => {
           const error = createScreenshotTimeoutError(timeout);
           controller.abort(error);
@@ -548,11 +560,13 @@ export const createMcpPreviewHandlers = ({
     signal: AbortSignal
   ) => {
     let result = await capture();
+    signal.throwIfAborted();
     for (let retry = 0; retry < 2 && !isGeneratedSite(result); retry += 1) {
       progress?.report("tool screenshot waiting for refreshed generated route");
       await sleep(1000);
       signal.throwIfAborted();
       result = await capture();
+      signal.throwIfAborted();
     }
     return result;
   };
@@ -779,14 +793,18 @@ export const createMcpPreviewHandlers = ({
         const managedCapture = isManagedSessionPreviewCapture(input);
         const timeout = input.timeout ?? defaultScreenshotTimeout;
         const result = await captureWithTimeout(
-          async (signal) => {
+          async (signal, getRemainingTimeout) => {
             if (managedCapture && createCaptureSession !== undefined) {
               return await captureWithSessionReconnect(
                 input,
                 progress,
                 async (captureSession) =>
                   await captureWhileRouteSettles(
-                    () => captureSession.capture(captureOptions),
+                    () =>
+                      captureSession.capture({
+                        ...captureOptions,
+                        timeout: getRemainingTimeout(captureOptions.timeout),
+                      }),
                     (result) =>
                       result.navigation?.generatedSiteRootPresent !== false,
                     progress,
@@ -797,6 +815,7 @@ export const createMcpPreviewHandlers = ({
             }
             return await captureScreenshot({
               ...captureOptions,
+              timeout: getRemainingTimeout(captureOptions.timeout),
               isJson: false,
               isMcp: true,
               isInteractive: false,
@@ -844,37 +863,62 @@ export const createMcpPreviewHandlers = ({
             "Resized screenshot capture requires one generated preview target and browser configuration."
           );
         }
+        const startedAt = Date.now();
         const urls: string[] = [];
         for (const input of inputs) {
           urls.push(await resolveScreenshotUrl(input, progress));
         }
+        const previewReadyAt = Date.now();
         progress?.report(
           `tool screenshot capturing ${new Set(urls).size} pages across ${inputs.length} viewport widths`
         );
-        const timeout = inputs.reduce(
-          (total, input) => total + (input.timeout ?? defaultScreenshotTimeout),
+        const pageTimeouts = new Map<string, number>();
+        for (const [index, input] of inputs.entries()) {
+          const url = urls[index];
+          if (url === undefined) {
+            throw new Error("Screenshot URL resolution was incomplete.");
+          }
+          const inputTimeout = input.timeout ?? defaultScreenshotTimeout;
+          pageTimeouts.set(
+            url,
+            Math.max(pageTimeouts.get(url) ?? 0, inputTimeout)
+          );
+        }
+        const timeout = Array.from(pageTimeouts.values()).reduce(
+          (total, pageTimeout) => total + pageTimeout,
           0
         );
         const results = await captureWithTimeout(
-          async (signal) => {
+          async (signal, getRemainingTimeout) => {
             return await captureWithSessionReconnect(
               firstInput,
               progress,
               async (captureSession) => {
-                const captureOptions = inputs.map((input, index) => {
-                  const url = urls[index];
-                  if (url === undefined) {
-                    throw new Error(
-                      "Screenshot URL resolution was incomplete."
-                    );
-                  }
-                  return getCaptureOptions(input, url);
-                });
+                const buildCaptureOptions = () => {
+                  const remainingTimeout = getRemainingTimeout(timeout);
+                  return inputs.map((input, index) => {
+                    const url = urls[index];
+                    if (url === undefined) {
+                      throw new Error(
+                        "Screenshot URL resolution was incomplete."
+                      );
+                    }
+                    const options = getCaptureOptions(input, url);
+                    const pageTimeout =
+                      pageTimeouts.get(url) ?? defaultScreenshotTimeout;
+                    return {
+                      ...options,
+                      timeout: Math.min(pageTimeout, remainingTimeout),
+                    };
+                  });
+                };
                 if (isManagedSessionPreviewCapture(firstInput) === false) {
-                  return await captureSession.capturePage(captureOptions);
+                  return await captureSession.capturePage(
+                    buildCaptureOptions()
+                  );
                 }
                 return await captureWhileRouteSettles(
-                  () => captureSession.capturePage(captureOptions),
+                  () => captureSession.capturePage(buildCaptureOptions()),
                   (results) =>
                     results.every(
                       (result) =>
@@ -890,6 +934,12 @@ export const createMcpPreviewHandlers = ({
           timeout,
           closeCaptureSession
         );
+        const completedAt = Date.now();
+        const lifecycleTimings = {
+          previewRefreshMs: previewReadyAt - startedAt,
+          captureMs: completedAt - previewReadyAt,
+          totalMs: completedAt - startedAt,
+        };
         return results.map((result, index) => {
           const input = inputs[index];
           if (input === undefined) {
@@ -898,6 +948,7 @@ export const createMcpPreviewHandlers = ({
           return {
             ...assertGeneratedSiteCapture(input, result),
             ...getManagedPreviewMetadata(input),
+            lifecycleTimings,
           };
         });
       });
