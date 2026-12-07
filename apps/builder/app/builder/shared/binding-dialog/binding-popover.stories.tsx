@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { StoryObj } from "@storybook/react";
 import {
   Box,
   InputField,
@@ -136,6 +137,7 @@ const BindingStory = ({
               ])
             }
             variant={variant}
+            autoFocus={false}
             value={value}
             validate={
               error
@@ -151,7 +153,9 @@ const BindingStory = ({
   );
 };
 
-export const Default = () => <BindingStory variant="default" />;
+export const Default: StoryObj = {
+  render: () => <BindingStory variant="default" />,
+};
 export const Bound = () => (
   <BindingStory
     variant="bound"
