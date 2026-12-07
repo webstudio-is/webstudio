@@ -257,7 +257,7 @@ const renderDomains = (domains: Domain[], newDomains = new Set<string>()) => {
 describe("Domains status refresh on dialog open", () => {
   test("checks verified non-ACTIVE domains and excludes ACTIVE, new, and stale UNVERIFIED domains", async () => {
     const freshUpdatedAt = new Date(Date.now() - 60_000).toISOString();
-    const { refresh } = renderDomains(
+    renderDomains(
       [
         createDomain({
           domain: "stale-pending.example.com",
@@ -299,7 +299,7 @@ describe("Domains status refresh on dialog open", () => {
 
     await vi.waitFor(
       () => {
-        expect(refresh).toHaveBeenCalledTimes(5);
+        expect(requests).toHaveLength(5);
       },
       { timeout: 10_000 }
     );
@@ -355,10 +355,10 @@ describe("Domains status refresh on dialog open", () => {
       status: "PENDING",
     });
 
-    const firstOpen = renderDomains([staleDomain]);
+    renderDomains([staleDomain]);
     await vi.waitFor(
       () => {
-        expect(firstOpen.refresh).toHaveBeenCalledTimes(1);
+        expect(requests).toHaveLength(1);
       },
       { timeout: 10_000 }
     );
@@ -387,10 +387,10 @@ describe("Domains status refresh on dialog open", () => {
       status: "PENDING",
       updatedAt: new Date().toISOString(),
     });
-    const secondOpen = renderDomains([refreshedDomain]);
+    renderDomains([refreshedDomain]);
     await vi.waitFor(
       () => {
-        expect(secondOpen.refresh).toHaveBeenCalledTimes(1);
+        expect(requests).toHaveLength(1);
       },
       { timeout: 10_000 }
     );
@@ -406,11 +406,10 @@ describe("Domains status refresh on dialog open", () => {
         },
       },
     ]);
-    expect(secondOpen.refresh).toHaveBeenCalledTimes(1);
   });
 
   test("verifies then updates status for fresh UNVERIFIED domains", async () => {
-    const { refresh } = renderDomains([
+    renderDomains([
       createDomain({
         domain: "unverified.example.com",
         status: "INITIALIZING",
@@ -425,12 +424,6 @@ describe("Domains status refresh on dialog open", () => {
           "domain.verify",
           "domain.updateStatus",
         ]);
-      },
-      { timeout: 10_000 }
-    );
-    await vi.waitFor(
-      () => {
-        expect(refresh).toHaveBeenCalledTimes(2);
       },
       { timeout: 10_000 }
     );
