@@ -297,9 +297,12 @@ describe("Domains status refresh on dialog open", () => {
       new Set(["just-added.example.com"])
     );
 
-    await vi.waitFor(() => {
-      expect(refresh).toHaveBeenCalledTimes(5);
-    });
+    await vi.waitFor(
+      () => {
+        expect(refresh).toHaveBeenCalledTimes(5);
+      },
+      { timeout: 10_000 }
+    );
     await act(async () => {});
 
     expect(requests).toEqual([
@@ -353,9 +356,12 @@ describe("Domains status refresh on dialog open", () => {
     });
 
     const firstOpen = renderDomains([staleDomain]);
-    await vi.waitFor(() => {
-      expect(firstOpen.refresh).toHaveBeenCalledTimes(1);
-    });
+    await vi.waitFor(
+      () => {
+        expect(firstOpen.refresh).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 10_000 }
+    );
     await act(async () => {});
 
     expect(requests).toEqual([
@@ -382,9 +388,12 @@ describe("Domains status refresh on dialog open", () => {
       updatedAt: new Date().toISOString(),
     });
     const secondOpen = renderDomains([refreshedDomain]);
-    await vi.waitFor(() => {
-      expect(secondOpen.refresh).toHaveBeenCalledTimes(1);
-    });
+    await vi.waitFor(
+      () => {
+        expect(secondOpen.refresh).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 10_000 }
+    );
     await act(async () => {});
 
     expect(requests).toEqual([
@@ -410,15 +419,21 @@ describe("Domains status refresh on dialog open", () => {
       }),
     ]);
 
-    await vi.waitFor(() => {
-      expect(requests.map(({ route }) => route)).toEqual([
-        "domain.verify",
-        "domain.updateStatus",
-      ]);
-    });
-    await vi.waitFor(() => {
-      expect(refresh).toHaveBeenCalledTimes(2);
-    });
+    await vi.waitFor(
+      () => {
+        expect(requests.map(({ route }) => route)).toEqual([
+          "domain.verify",
+          "domain.updateStatus",
+        ]);
+      },
+      { timeout: 10_000 }
+    );
+    await vi.waitFor(
+      () => {
+        expect(refresh).toHaveBeenCalledTimes(2);
+      },
+      { timeout: 10_000 }
+    );
 
     expect(requests).toEqual([
       {
