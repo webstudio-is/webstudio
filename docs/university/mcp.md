@@ -9,7 +9,7 @@ icon: robot
 
 # Webstudio MCP
 
-**Webstudio MCP v0.315.0**
+**Webstudio MCP v0.316.0**
 
 ## Introduction
 
