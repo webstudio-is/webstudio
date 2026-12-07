@@ -129,6 +129,7 @@ const BindingStory = ({
               ])
             }
             variant={variant}
+            autoFocus={false}
             value={value}
             validate={
               error
@@ -145,9 +146,6 @@ const BindingStory = ({
 };
 
 export const Default: StoryObj = {
-  parameters: {
-    visualRegression: { settleTime: 250 },
-  },
   render: () => <BindingStory variant="default" />,
 };
 export const Bound = () => (
