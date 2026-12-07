@@ -227,7 +227,11 @@ const createDomain = (overrides: Partial<Domain> = {}): Domain =>
     ...overrides,
   }) as Domain;
 
-const renderDomains = (domains: Domain[], newDomains = new Set<string>()) => {
+const renderDomains = (
+  domains: Domain[],
+  newDomains = new Set<string>(),
+  permit: "admin" | "view" = "admin"
+) => {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -239,7 +243,7 @@ const renderDomains = (domains: Domain[], newDomains = new Set<string>()) => {
     domainsVirtual: domains,
   } as unknown as Project;
   act(() => {
-    authPermitStore.set("admin");
+    authPermitStore.set(permit);
     root?.render(
       <TooltipProvider>
         <Domains
@@ -255,9 +259,22 @@ const renderDomains = (domains: Domain[], newDomains = new Set<string>()) => {
 };
 
 describe("Domains status refresh on dialog open", () => {
+  test("does not refresh domains from a read-only Publish view", async () => {
+    const { refresh } = renderDomains(
+      [createDomain({ domain: "read-only.example.com", status: "PENDING" })],
+      new Set(),
+      "view"
+    );
+
+    await act(async () => {});
+
+    expect(requests).toEqual([]);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   test("checks verified non-ACTIVE domains and excludes ACTIVE, new, and stale UNVERIFIED domains", async () => {
     const freshUpdatedAt = new Date(Date.now() - 60_000).toISOString();
-    renderDomains(
+    const { refresh } = renderDomains(
       [
         createDomain({
           domain: "stale-pending.example.com",
@@ -297,13 +314,11 @@ describe("Domains status refresh on dialog open", () => {
       new Set(["just-added.example.com"])
     );
 
-    await vi.waitFor(
-      () => {
-        expect(requests).toHaveLength(5);
-      },
-      { timeout: 10_000 }
-    );
-    await act(async () => {});
+    await act(async () => {
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(5), {
+        timeout: 10_000,
+      });
+    });
 
     expect(requests).toEqual([
       {
@@ -355,14 +370,13 @@ describe("Domains status refresh on dialog open", () => {
       status: "PENDING",
     });
 
-    renderDomains([staleDomain]);
-    await vi.waitFor(
-      () => {
-        expect(requests).toHaveLength(1);
-      },
-      { timeout: 10_000 }
-    );
-    await act(async () => {});
+    const firstOpen = renderDomains([staleDomain]);
+    await act(async () => {
+      await vi.waitFor(
+        () => expect(firstOpen.refresh).toHaveBeenCalledTimes(1),
+        { timeout: 10_000 }
+      );
+    });
 
     expect(requests).toEqual([
       {
@@ -387,14 +401,13 @@ describe("Domains status refresh on dialog open", () => {
       status: "PENDING",
       updatedAt: new Date().toISOString(),
     });
-    renderDomains([refreshedDomain]);
-    await vi.waitFor(
-      () => {
-        expect(requests).toHaveLength(1);
-      },
-      { timeout: 10_000 }
-    );
-    await act(async () => {});
+    const secondOpen = renderDomains([refreshedDomain]);
+    await act(async () => {
+      await vi.waitFor(
+        () => expect(secondOpen.refresh).toHaveBeenCalledTimes(1),
+        { timeout: 10_000 }
+      );
+    });
 
     expect(requests).toEqual([
       {
@@ -409,7 +422,7 @@ describe("Domains status refresh on dialog open", () => {
   });
 
   test("verifies then updates status for fresh UNVERIFIED domains", async () => {
-    renderDomains([
+    const { refresh } = renderDomains([
       createDomain({
         domain: "unverified.example.com",
         status: "INITIALIZING",
@@ -425,6 +438,7 @@ describe("Domains status refresh on dialog open", () => {
             "domain.verify",
             "domain.updateStatus",
           ]);
+          expect(refresh).toHaveBeenCalledTimes(2);
         },
         { timeout: 10_000 }
       );
