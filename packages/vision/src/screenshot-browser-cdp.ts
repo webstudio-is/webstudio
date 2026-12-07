@@ -177,10 +177,11 @@ const createTimeoutError = (message: string, timeout: number) =>
 const withDeadline = async <Result>(
   promise: Promise<Result>,
   message: string,
-  timeout: number
+  timeout: number,
+  reportedTimeout = timeout
 ): Promise<Result> =>
   await withTimeout(promise, timeout, () =>
-    createTimeoutError(message, timeout)
+    createTimeoutError(message, reportedTimeout)
   );
 
 const measureDuration = async <Result>(operation: () => Promise<Result>) => {
@@ -296,7 +297,8 @@ class CdpSession {
   static connect = async (
     url: string,
     dependencies: BrowserScreenshotDependencies,
-    timeout: number
+    timeout: number,
+    reportedTimeout = timeout
   ) => {
     const socket = dependencies.createWebSocket(url);
     try {
@@ -312,7 +314,8 @@ class CdpSession {
           );
         }),
         "Browser DevTools connection did not open",
-        timeout
+        timeout,
+        reportedTimeout
       );
     } catch (error) {
       try {
@@ -405,10 +408,12 @@ const getPageWebSocketUrl = async ({
   port,
   dependencies,
   timeout,
+  reportedTimeout = timeout,
 }: {
   port: string;
   dependencies: BrowserScreenshotDependencies;
   timeout: number;
+  reportedTimeout?: number;
 }) => {
   const target = (await withDeadline(
     dependencies
@@ -417,7 +422,8 @@ const getPageWebSocketUrl = async ({
       })
       .then((response) => response.json()),
     "Browser page target could not be created",
-    timeout
+    timeout,
+    reportedTimeout
   )) as { id?: string; webSocketDebuggerUrl?: string };
   if (target?.webSocketDebuggerUrl === undefined) {
     throw new Error("Browser did not expose the created page target.");
@@ -487,8 +493,10 @@ const navigateAndWaitForLifecycle = async (
   cdp: CdpSession,
   waitUntil: ScreenshotWaitUntil,
   timeout: number,
-  navigate: () => Promise<NavigationResult>
+  navigate: () => Promise<NavigationResult>,
+  reportedTimeout = timeout
 ) => {
+  const lifecycleDeadline = Date.now() + timeout;
   const expected = lifecycleEventByWaitUntil[waitUntil];
   let navigation: NavigationResult | undefined;
   const pendingEvents: unknown[] = [];
@@ -534,7 +542,19 @@ const navigateAndWaitForLifecycle = async (
     if (pendingEvents.some(matchesNavigation)) {
       resolveLifecycle();
     }
-    await withDeadline(lifecycle, `Page did not reach ${waitUntil}`, timeout);
+    const remaining = lifecycleDeadline - Date.now();
+    if (remaining <= 0) {
+      throw createTimeoutError(
+        `Page did not reach ${waitUntil}`,
+        reportedTimeout
+      );
+    }
+    await withDeadline(
+      lifecycle,
+      `Page did not reach ${waitUntil}`,
+      remaining,
+      reportedTimeout
+    );
     return navigation;
   } finally {
     dispose();
@@ -544,7 +564,8 @@ const navigateAndWaitForLifecycle = async (
 const waitForSelector = async (
   cdp: CdpSession,
   selector: string,
-  timeout: number
+  timeout: number,
+  reportedTimeout = timeout
 ) => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
@@ -556,18 +577,62 @@ const waitForSelector = async (
         returnByValue: true,
       }),
       `Selector ${selector} was not found`,
-      Math.max(1, deadline - Date.now())
+      Math.max(1, deadline - Date.now()),
+      reportedTimeout
     );
     if (result.result?.value === true) {
       return;
     }
     await delay(Math.min(100, Math.max(0, deadline - Date.now())));
   }
-  throw createTimeoutError(`Selector ${selector} was not found`, timeout);
+  throw createTimeoutError(
+    `Selector ${selector} was not found`,
+    reportedTimeout
+  );
 };
 
-const getSelectorText = async (cdp: CdpSession, selector: string) => {
-  const result = await cdp.send<{ result?: { value?: unknown } }>(
+const scrollToUrlFragment = async (
+  cdp: CdpSession,
+  url: string,
+  timeout: number,
+  reportedTimeout = timeout
+) => {
+  if (new URL(url).hash === "") {
+    return;
+  }
+  await withDeadline(
+    cdp.send("Runtime.evaluate", {
+      expression: `(() => {
+        const encodedId = location.hash.slice(1);
+        if (encodedId === "") {
+          return false;
+        }
+        let id;
+        try {
+          id = decodeURIComponent(encodedId);
+        } catch {
+          id = encodedId;
+        }
+        const target = document.getElementById(id) ??
+          Array.from(document.getElementsByName(id)).find((element) => element.localName === "a");
+        target?.scrollIntoView({ behavior: "instant" });
+        return target !== undefined;
+      })()`,
+      returnByValue: true,
+    }),
+    "Page fragment target could not be scrolled into view",
+    timeout,
+    reportedTimeout
+  );
+};
+
+const getSelectorText = async (
+  cdp: CdpSession,
+  selector: string,
+  timeout?: number,
+  reportedTimeout = timeout
+) => {
+  const evaluate = cdp.send<{ result?: { value?: unknown } }>(
     "Runtime.evaluate",
     {
       expression: `document.querySelector(${JSON.stringify(
@@ -576,6 +641,15 @@ const getSelectorText = async (cdp: CdpSession, selector: string) => {
       returnByValue: true,
     }
   );
+  const result =
+    timeout === undefined
+      ? await evaluate
+      : await withDeadline(
+          evaluate,
+          "Browser command Runtime.evaluate did not finish",
+          timeout,
+          reportedTimeout
+        );
   return typeof result.result?.value === "string"
     ? result.result.value.trim()
     : undefined;
@@ -593,9 +667,22 @@ const waitForFontsAndFrames = async (
   {
     pageMetadata,
     waitForFonts = true,
-  }: Pick<BrowserScreenshotOptions, "pageMetadata" | "waitForFonts">
+  }: Pick<BrowserScreenshotOptions, "pageMetadata" | "waitForFonts">,
+  reportedTimeout = timeout
 ): Promise<BrowserReadiness> => {
+  const deadline = Date.now() + timeout;
+  const fontDiagnosticTimeout = waitForFonts ? Math.min(500, timeout / 10) : 0;
+  const readinessDeadline = deadline - fontDiagnosticTimeout;
   const measure = async () => {
+    const remaining = readinessDeadline - Date.now();
+    if (remaining <= 0) {
+      throw createTimeoutError(
+        waitForFonts
+          ? "Page fonts and layout sample were not ready"
+          : "Page layout sample was not ready",
+        reportedTimeout
+      );
+    }
     let response: { result?: { value?: unknown } };
     try {
       response = await withDeadline(
@@ -633,7 +720,8 @@ const waitForFontsAndFrames = async (
         waitForFonts
           ? "Page fonts and layout sample were not ready"
           : "Page layout sample was not ready",
-        timeout
+        remaining,
+        reportedTimeout
       );
     } catch (error) {
       if (
@@ -647,16 +735,20 @@ const waitForFontsAndFrames = async (
       }
       let loadingFonts: unknown;
       try {
-        const diagnostic = await withDeadline(
-          cdp.send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
-            expression:
-              'Array.from(document.fonts).filter((font) => font.status === "loading").map((font) => font.family).slice(0, 5)',
-            returnByValue: true,
-          }),
-          "Font diagnostic was not ready",
-          Math.min(timeout, 500)
-        );
-        loadingFonts = diagnostic.result?.value;
+        const remaining = deadline - Date.now();
+        if (remaining > 0) {
+          const diagnostic = await withDeadline(
+            cdp.send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
+              expression:
+                'Array.from(document.fonts).filter((font) => font.status === "loading").map((font) => font.family).slice(0, 5)',
+              returnByValue: true,
+            }),
+            "Font diagnostic was not ready",
+            Math.min(remaining, 500),
+            reportedTimeout
+          );
+          loadingFonts = diagnostic.result?.value;
+        }
       } catch {
         // Preserve the original timeout when diagnostics are unavailable.
       }
@@ -669,7 +761,7 @@ const waitForFontsAndFrames = async (
         `Page fonts and layout sample were not ready${
           names.length > 0 ? `; loading fonts: ${names.join(", ")}` : ""
         }`,
-        timeout
+        reportedTimeout
       );
     }
     return response.result?.value;
@@ -707,9 +799,11 @@ const waitForFontsAndFrames = async (
     throw new Error("Browser did not report page readiness evidence.");
   }
   let before = initial;
-  const deadline = Date.now() + timeout;
-  while (true) {
-    await delay(32);
+  while (Date.now() < readinessDeadline) {
+    await delay(Math.min(32, readinessDeadline - Date.now()));
+    if (Date.now() >= readinessDeadline) {
+      break;
+    }
     const value = await measure();
     if (isLayoutSample(value) === false) {
       throw new Error("Browser did not report page readiness evidence.");
@@ -723,17 +817,15 @@ const waitForFontsAndFrames = async (
         layoutStable: true,
       };
     }
-    if (Date.now() >= deadline) {
-      return {
-        documentReadyState: value.documentReadyState,
-        ...(value.pageMetadata === undefined
-          ? {}
-          : { pageMetadata: value.pageMetadata }),
-        layoutStable: false,
-      };
-    }
     before = value;
   }
+  return {
+    documentReadyState: before.documentReadyState,
+    ...(before.pageMetadata === undefined
+      ? {}
+      : { pageMetadata: before.pageMetadata }),
+    layoutStable: false,
+  };
 };
 
 const createBrowserLaunchArgs = ({
@@ -1729,28 +1821,44 @@ const capturePageWithBrowserRuntime = async (
       }),
       (async () => {
         const setupStartedAt = Date.now();
+        let budgetTimeout = firstOptions.timeout;
+        let deadline = setupStartedAt + budgetTimeout;
+        const getRemainingTimeout = (message: string) => {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) {
+            throw createTimeoutError(message, budgetTimeout);
+          }
+          return remaining;
+        };
         const target = await getPageWebSocketUrl({
           port: runtime.port,
           dependencies,
-          timeout: firstOptions.timeout,
+          timeout: getRemainingTimeout(
+            "Browser page target could not be created"
+          ),
+          reportedTimeout: budgetTimeout,
         });
         targetId = target.id;
         cdp = await CdpSession.connect(
           target.webSocketDebuggerUrl,
           dependencies,
-          firstOptions.timeout
+          getRemainingTimeout("Browser DevTools connection did not open"),
+          budgetTimeout
         );
         const send = async <Result = unknown>(
           method: string,
           params: Record<string, unknown> = {},
-          timeout = firstOptions.timeout
-        ) =>
-          await withDeadline(
+          timeout?: number
+        ) => {
+          const message = `Browser command ${method} did not finish`;
+          return await withDeadline(
             cdp?.send<Result>(method, params) ??
               Promise.reject(new Error("Browser DevTools session is closed.")),
-            `Browser command ${method} did not finish`,
-            timeout
+            message,
+            timeout ?? getRemainingTimeout(message),
+            budgetTimeout
           );
+        };
         const redirectsByFrame = new Map<string, string[]>();
         const documentResponsesByFrame = new Map<
           string,
@@ -1887,16 +1995,16 @@ const capturePageWithBrowserRuntime = async (
         let previousUrl: string | undefined;
         for (const [index, options] of optionsList.entries()) {
           const viewportStartedAt = Date.now();
-          await send(
-            "Emulation.setDeviceMetricsOverride",
-            {
-              width: options.width,
-              height: options.height,
-              deviceScaleFactor: 1,
-              mobile: false,
-            },
-            options.timeout
-          );
+          if (index > 0 && options.url !== previousUrl) {
+            budgetTimeout = options.timeout;
+            deadline = viewportStartedAt + budgetTimeout;
+          }
+          await send("Emulation.setDeviceMetricsOverride", {
+            width: options.width,
+            height: options.height,
+            deviceScaleFactor: 1,
+            mobile: false,
+          });
           let navigationMs = 0;
           if (options.url !== previousUrl) {
             const previousNavigationFrameId = navigationFrameId;
@@ -1914,13 +2022,12 @@ const capturePageWithBrowserRuntime = async (
             const navigation = await navigateAndWaitForLifecycle(
               cdp,
               options.waitUntil,
-              options.timeout,
+              getRemainingTimeout(`Page did not reach ${options.waitUntil}`),
               async () =>
-                await send<NavigationResult>(
-                  "Page.navigate",
-                  { url: getNavigationUrl(options) },
-                  options.timeout
-                )
+                await send<NavigationResult>("Page.navigate", {
+                  url: getNavigationUrl(options),
+                }),
+              budgetTimeout
             );
             if (navigation.errorText !== undefined) {
               throw new Error(
@@ -1959,26 +2066,18 @@ const capturePageWithBrowserRuntime = async (
             navigationMs = Date.now() - navigationStartedAt;
             previousUrl = options.url;
           } else {
-            await send(
-              "Runtime.evaluate",
-              {
-                expression:
-                  "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
-                awaitPromise: true,
-              },
-              options.timeout
-            );
+            await send("Runtime.evaluate", {
+              expression:
+                "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+              awaitPromise: true,
+            });
           }
           if (options.prepareExpression !== undefined) {
             try {
-              await send(
-                "Runtime.evaluate",
-                {
-                  expression: options.prepareExpression,
-                  awaitPromise: true,
-                },
-                options.timeout
-              );
+              await send("Runtime.evaluate", {
+                expression: options.prepareExpression,
+                awaitPromise: true,
+              });
             } catch (cause) {
               throw new Error(
                 `Screenshot target preparation failed: ${options.url}\nOutput: ${options.output}`,
@@ -1992,7 +2091,10 @@ const capturePageWithBrowserRuntime = async (
               await waitForSelector(
                 cdp,
                 options.waitForSelector,
-                options.timeout
+                getRemainingTimeout(
+                  `Selector ${options.waitForSelector} was not found`
+                ),
+                budgetTimeout
               );
             } catch (cause) {
               throw new Error(
@@ -2002,7 +2104,14 @@ const capturePageWithBrowserRuntime = async (
             }
           }
           if (options.failForSelector !== undefined) {
-            const failure = await getSelectorText(cdp, options.failForSelector);
+            const failure = await getSelectorText(
+              cdp,
+              options.failForSelector,
+              getRemainingTimeout(
+                "Browser command Runtime.evaluate did not finish"
+              ),
+              budgetTimeout
+            );
             if (failure !== undefined) {
               throw new Error(
                 `Screenshot target reported an error: ${failure}\nTarget: ${options.url}`
@@ -2011,22 +2120,28 @@ const capturePageWithBrowserRuntime = async (
           }
           const readiness = await waitForFontsAndFrames(
             cdp,
-            options.timeout,
-            options
+            getRemainingTimeout(
+              options.waitForFonts === false
+                ? "Page layout sample was not ready"
+                : "Page fonts and layout sample were not ready"
+            ),
+            options,
+            budgetTimeout
           );
           if (options.waitForTimeout > 0) {
-            await delay(options.waitForTimeout);
+            await withDeadline(
+              delay(options.waitForTimeout),
+              "Page post-load wait did not finish",
+              getRemainingTimeout("Page post-load wait did not finish"),
+              budgetTimeout
+            );
           }
           if (options.finalizeExpression !== undefined) {
             try {
-              await send(
-                "Runtime.evaluate",
-                {
-                  expression: options.finalizeExpression,
-                  awaitPromise: true,
-                },
-                options.timeout
-              );
+              await send("Runtime.evaluate", {
+                expression: options.finalizeExpression,
+                awaitPromise: true,
+              });
             } catch (cause) {
               throw new Error(
                 `Screenshot target finalization failed: ${options.url}\nOutput: ${options.output}`,
@@ -2034,21 +2149,26 @@ const capturePageWithBrowserRuntime = async (
               );
             }
           }
+          if (options.fullPage !== true) {
+            await scrollToUrlFragment(
+              cdp,
+              options.url,
+              getRemainingTimeout(
+                "Page fragment target could not be scrolled into view"
+              ),
+              budgetTimeout
+            );
+          }
           const readinessMs = Date.now() - readinessStartedAt;
           const locationPromise = send<{
             result?: { value?: unknown };
-          }>(
-            "Runtime.evaluate",
-            {
-              expression: "window.location.href",
-              returnByValue: true,
-            },
-            options.timeout
-          );
+          }>("Runtime.evaluate", {
+            expression: "window.location.href",
+            returnByValue: true,
+          });
           const metricsPromise = send<BrowserLayoutMetricsResponse>(
             "Page.getLayoutMetrics",
-            {},
-            options.timeout
+            {}
           );
           const documentMetricsPromise = getBrowserDocumentMetrics(send);
           const elementGeometryPromise =
@@ -2094,11 +2214,7 @@ const capturePageWithBrowserRuntime = async (
               scale: options.scale,
             });
             const screenshot = await measureDuration(async () =>
-              send<{ data: string }>(
-                "Page.captureScreenshot",
-                captureParams,
-                options.timeout
-              )
+              send<{ data: string }>("Page.captureScreenshot", captureParams)
             );
             const artifactWrite = await measureDuration(async () =>
               dependencies.writeFile(

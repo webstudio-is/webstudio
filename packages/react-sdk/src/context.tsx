@@ -34,17 +34,15 @@ export type Params = {
   assetUrlsByPath?: Readonly<Record<string, string>>;
 };
 
-export const ReactSdkContext = createContext<
-  Params & {
-    imageLoader: ImageLoader;
-    videoLoader?: VideoLoader;
-    // resources need to be any to support accessing unknown fields without extra checks
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    resources: Record<string, any>;
-    breakpoints: { id: string; minWidth?: number; maxWidth?: number }[];
-    onError: (error: unknown) => void;
-  }
->({
+export const defaultReactSdkContext: Params & {
+  imageLoader: ImageLoader;
+  videoLoader?: VideoLoader;
+  // resources need to be any to support accessing unknown fields without extra checks
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  resources: Record<string, any>;
+  breakpoints: { id: string; minWidth?: number; maxWidth?: number }[];
+  onError: (error: unknown) => void;
+} = {
   assetBaseUrl: "/",
   imageLoader: ({ src }) => src,
   videoLoader: ({ src }) => src,
@@ -53,7 +51,9 @@ export const ReactSdkContext = createContext<
   onError: (error) => {
     console.error(error);
   },
-});
+};
+
+export const ReactSdkContext = createContext(defaultReactSdkContext);
 
 export const useResource = (name: string) => {
   const { resources } = useContext(ReactSdkContext);
