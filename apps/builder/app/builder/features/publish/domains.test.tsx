@@ -24,6 +24,7 @@ let root: Root | undefined;
 let container: HTMLDivElement | undefined;
 let interceptor: ReturnType<typeof createTrpcInterceptor>;
 const requests: Array<{ route: string; input: unknown }> = [];
+let verifyHandler: () => unknown = () => ({ success: true });
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
@@ -45,7 +46,7 @@ beforeAll(async () => {
             error: null,
           },
         }),
-        "domain.verify": () => ({ success: true }),
+        "domain.verify": () => verifyHandler(),
       },
     },
     (route, input) => requests.push({ route, input })
@@ -61,6 +62,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   requests.length = 0;
+  verifyHandler = () => ({ success: true });
 });
 
 afterEach(() => {
@@ -233,6 +235,8 @@ const renderDomains = (
   permit: "admin" | "view" = "admin"
 ) => {
   container = document.createElement("div");
+  container.style.setProperty("--foreground-negative", "rgb(200, 0, 0)");
+  container.style.setProperty("--foreground-secondary", "rgb(100, 100, 100)");
   document.body.appendChild(container);
   root = createRoot(container);
   const refresh = vi.fn(async () => {});
@@ -314,11 +318,14 @@ describe("Domains status refresh on dialog open", () => {
       new Set(["just-added.example.com"])
     );
 
-    await act(async () => {
-      await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(5), {
-        timeout: 10_000,
-      });
-    });
+    await vi.waitFor(
+      () => {
+        expect(requests).toHaveLength(5);
+        expect(refresh).toHaveBeenCalledTimes(5);
+      },
+      { timeout: 10_000 }
+    );
+    await act(async () => {});
 
     expect(requests).toEqual([
       {
@@ -371,12 +378,14 @@ describe("Domains status refresh on dialog open", () => {
     });
 
     const firstOpen = renderDomains([staleDomain]);
-    await act(async () => {
-      await vi.waitFor(
-        () => expect(firstOpen.refresh).toHaveBeenCalledTimes(1),
-        { timeout: 10_000 }
-      );
-    });
+    await vi.waitFor(
+      () => {
+        expect(requests).toHaveLength(1);
+        expect(firstOpen.refresh).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 10_000 }
+    );
+    await act(async () => {});
 
     expect(requests).toEqual([
       {
@@ -402,12 +411,14 @@ describe("Domains status refresh on dialog open", () => {
       updatedAt: new Date().toISOString(),
     });
     const secondOpen = renderDomains([refreshedDomain]);
-    await act(async () => {
-      await vi.waitFor(
-        () => expect(secondOpen.refresh).toHaveBeenCalledTimes(1),
-        { timeout: 10_000 }
-      );
-    });
+    await vi.waitFor(
+      () => {
+        expect(requests).toHaveLength(1);
+        expect(secondOpen.refresh).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 10_000 }
+    );
+    await act(async () => {});
 
     expect(requests).toEqual([
       {
@@ -457,6 +468,41 @@ describe("Domains status refresh on dialog open", () => {
           projectId: "project-1",
           domain: "unverified.example.com",
           mode: "automatic",
+        },
+      },
+    ]);
+  });
+
+  test("clears the loading state when automatic verification rejects", async () => {
+    verifyHandler = () => Promise.reject(new Error("request failed"));
+    renderDomains([
+      createDomain({
+        domain: "unverified.example.com",
+        status: "INITIALIZING",
+        verified: false,
+        updatedAt: new Date(Date.now() - 60_000).toISOString(),
+      }),
+    ]);
+    const statusIcon = container?.querySelector(
+      'button[aria-label="Publish log: unverified.example.com"] svg'
+    );
+    expect(statusIcon).not.toBeNull();
+
+    await vi.waitFor(
+      () => {
+        expect(requests).toHaveLength(1);
+        expect(getComputedStyle(statusIcon!).color).toBe("rgb(200, 0, 0)");
+      },
+      { timeout: 10_000 }
+    );
+    await act(async () => {});
+
+    expect(requests).toEqual([
+      {
+        route: "domain.verify",
+        input: {
+          projectId: "project-1",
+          domainId: "unverified.example.com",
         },
       },
     ]);

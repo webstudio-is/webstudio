@@ -236,20 +236,30 @@ const DomainItem = ({
     setVerifyError(undefined);
     setIsCheckStateInProgress(true);
 
-    const verifyResult = await nativeClient.domain.verify.mutate({
-      projectId: projectDomain.projectId,
-      domainId: projectDomain.domainId,
-    });
+    let verified = false;
 
-    if (verifyResult.success === false) {
-      setVerifyError(verifyResult.error);
-      setIsStatusLoading(false);
-      setIsCheckStateInProgress(false);
+    try {
+      const verifyResult = await nativeClient.domain.verify.mutate({
+        projectId: projectDomain.projectId,
+        domainId: projectDomain.domainId,
+      });
+
+      if (verifyResult.success === false) {
+        setVerifyError(verifyResult.error);
+        return false;
+      }
+
+      await refresh();
+      verified = true;
+      return true;
+    } catch {
       return false;
+    } finally {
+      if (verified === false) {
+        setIsStatusLoading(false);
+        setIsCheckStateInProgress(false);
+      }
     }
-
-    await refresh();
-    return true;
   });
 
   const [updateStatusError, setUpdateStatusError] = useState<
