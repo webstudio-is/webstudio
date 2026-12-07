@@ -56,6 +56,28 @@ import {
   publishValidationInput,
   validatePublish,
 } from "./publish-validation.server";
+import {
+  importBatchAssets,
+  importBatchAssetsInput,
+} from "./page-copy-import.server";
+import {
+  commitPageCopyPatch,
+  commitPageCopyPatchInput,
+  createPageCopyAssetFolder,
+  createProjectAssetFolderInput,
+  getPageCopyDestination,
+  getPageCopyDestinationInput,
+  getPageCopySource,
+  issuePageCopySourceGrant,
+  listPageCopyAssetFolders,
+  listPageCopyAssets,
+  projectScopeInput,
+  relinkPageCopyAssets,
+  relinkPageCopyAssetsInput,
+  reservePageCopyAsset,
+  reservePageCopyAssetInput,
+} from "./page-copy-control.server";
+import { pageCopyGrantInput } from "./page-copy-grant-route.server";
 
 const projectBundleInput = z.object({
   projectId: z.string(),
@@ -360,6 +382,45 @@ export const buildRouter = router({
       removeStagedUpload,
     })
   ),
+  importAssets: procedure
+    .input(importBatchAssetsInput)
+    .mutation(importBatchAssets),
+
+  listProjectAssets: procedure
+    .input(projectScopeInput)
+    .query(listPageCopyAssets),
+
+  listProjectAssetFolders: procedure
+    .input(projectScopeInput)
+    .query(listPageCopyAssetFolders),
+
+  createProjectAssetFolder: procedure
+    .input(createProjectAssetFolderInput)
+    .mutation(createPageCopyAssetFolder),
+
+  getPageCopySource: procedure
+    .input(projectScopeInput)
+    .query(getPageCopySource),
+
+  issuePageCopySourceGrant: procedure
+    .input(pageCopyGrantInput)
+    .mutation(issuePageCopySourceGrant),
+
+  getPageCopyDestination: procedure
+    .input(getPageCopyDestinationInput)
+    .query(getPageCopyDestination),
+
+  reservePageCopyAsset: procedure
+    .input(reservePageCopyAssetInput)
+    .mutation(reservePageCopyAsset),
+
+  relinkPageCopyAssets: procedure
+    .input(relinkPageCopyAssetsInput)
+    .mutation(relinkPageCopyAssets),
+
+  commitPageCopyPatch: procedure
+    .input(commitPageCopyPatchInput)
+    .mutation(commitPageCopyPatch),
 
   restorePoint: procedure
     .input(buildRestorePointInput)

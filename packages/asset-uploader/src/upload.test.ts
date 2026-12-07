@@ -1352,4 +1352,54 @@ describe("uploadFile", () => {
     expect(assetDeleted).toBe(true);
     expect(fileDeleted).toBe(true);
   });
+
+  test("createUploadTicket preserves Postgres code and cause on 23505 and avoids retrying deterministic IDs", async () => {
+    let fileInserts = 0;
+    let fileDeletes = 0;
+    server.use(
+      ownershipHandler,
+      ...availableAssetCapacityHandlers(),
+      db.post("File", () => {
+        fileInserts += 1;
+        return empty({ status: 201 });
+      }),
+      db.post("Asset", () =>
+        json(
+          {
+            code: "23505",
+            message:
+              'duplicate key value violates unique constraint "Asset_pkey"',
+          },
+          { status: 409 }
+        )
+      ),
+      db.delete("File", () => {
+        fileDeletes += 1;
+        return empty({ status: 204 });
+      })
+    );
+
+    let capturedError: unknown;
+    try {
+      await createUploadTicket(
+        {
+          projectId: "project-1",
+          type: "image/png",
+          filename: "hero.png",
+        },
+        createContext(),
+        () => "fixed-asset-id"
+      );
+    } catch (error) {
+      capturedError = error;
+    }
+
+    expect(capturedError).toBeInstanceOf(Error);
+    expect(capturedError).toMatchObject({
+      code: "23505",
+      cause: expect.objectContaining({ code: "23505" }),
+    });
+    expect(fileInserts).toBe(1);
+    expect(fileDeletes).toBe(1);
+  });
 });

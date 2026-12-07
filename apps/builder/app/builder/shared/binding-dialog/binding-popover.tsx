@@ -194,6 +194,7 @@ const BindingPanel = ({
   valueError,
   value,
   savePendingChangesRef,
+  autoFocus,
   onChange,
   onSave,
 }: {
@@ -202,6 +203,7 @@ const BindingPanel = ({
   valueError?: string;
   value?: string;
   savePendingChangesRef?: MutableRefObject<(() => void) | undefined>;
+  autoFocus: boolean;
   onChange: () => void;
   onSave: (value: string, invalid: boolean) => void;
 }) => {
@@ -492,7 +494,7 @@ const BindingPanel = ({
                     ? "error"
                     : undefined
                 }
-                autoFocus={true}
+                autoFocus={autoFocus}
                 value={expression}
                 onChange={(value) => {
                   updateExpression(value);
@@ -720,6 +722,7 @@ export const BindingPopover = ({
   variant,
   validate,
   value,
+  autoFocus = true,
   onChange,
   onRemove,
 }: {
@@ -728,6 +731,7 @@ export const BindingPopover = ({
   variant: BindingVariant;
   validate?: (value: unknown) => undefined | string;
   value?: string;
+  autoFocus?: boolean;
   onChange: (newValue: string) => void;
   onRemove?: (evaluatedValue: unknown) => void;
 }) => {
@@ -813,6 +817,7 @@ export const BindingPopover = ({
           valueError={valueError}
           value={normalizedValue}
           savePendingChangesRef={savePendingChangesRef}
+          autoFocus={autoFocus}
           onChange={() => {
             hasUnsavedChange.current = true;
           }}

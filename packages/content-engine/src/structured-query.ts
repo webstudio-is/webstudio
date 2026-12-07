@@ -40,6 +40,8 @@ import { getDocumentFormatByContentType } from "./document-graph/document-format
 import { appendAssetFieldPath } from "./canonical";
 import { selectAssetDocumentFields, selectAssetProperties } from "./projection";
 import { getUtf8ByteLength } from "./byte-stream";
+import { extractJsonProperties } from "./json";
+import { extractMarkdownFrontmatter } from "./frontmatter";
 import type { MarkdownAssetReferences } from "./markdown-references";
 import {
   getRuntimeAssetUrls,
@@ -587,20 +589,38 @@ export const supportsAssetQueryContent = ({
   return document.extension === "md" || document.extension === "mdx";
 };
 
+const getAssetQuerySortTypeRank = (value: unknown) => {
+  if (typeof value === "number") {
+    return 0;
+  }
+  if (typeof value === "boolean") {
+    return 1;
+  }
+  if (typeof value === "string") {
+    return 2;
+  }
+  return 3;
+};
+
 const compareAssetQuerySortValues = (left: unknown, right: unknown) => {
   const leftMissing = left === undefined || left === null;
   const rightMissing = right === undefined || right === null;
   if (leftMissing || rightMissing) {
     return leftMissing === rightMissing ? 0 : leftMissing ? 1 : -1;
   }
+  const leftRank = getAssetQuerySortTypeRank(left);
+  const rightRank = getAssetQuerySortTypeRank(right);
+  if (leftRank !== rightRank) {
+    return leftRank - rightRank;
+  }
   if (typeof left === "number" && typeof right === "number") {
     return left - right;
   }
-  if (
-    (typeof left === "string" || typeof left === "boolean") &&
-    (typeof right === "string" || typeof right === "boolean")
-  ) {
-    return compareStrings(String(left), String(right));
+  if (typeof left === "boolean" && typeof right === "boolean") {
+    return Number(left) - Number(right);
+  }
+  if (typeof left === "string" && typeof right === "string") {
+    return compareStrings(left, right);
   }
   return compareStrings(
     serializeJsonDeterministically(left),
@@ -634,8 +654,36 @@ const compareAssetQueryDocumentsWithRuntime = ({
 export const compareAssetQueryDocuments = (
   left: ContentDatabaseDocument,
   right: ContentDatabaseDocument,
-  sort: AssetQuery["sort"]
-) => compareAssetQueryDocumentsWithRuntime({ left, right, sort });
+  sort: AssetQuery["sort"],
+  runtimeAssets?: Readonly<Record<string, AssetRuntimeData>>
+) =>
+  compareAssetQueryDocumentsWithRuntime({ left, right, sort, runtimeAssets });
+
+export const extractAssetQueryProperties = async (
+  format: string,
+  source: string
+): Promise<{
+  properties: NonNullable<ContentDatabaseDocument["properties"]>;
+}> => {
+  const normalizedFormat = format.toLowerCase();
+  if (normalizedFormat === "md" || normalizedFormat === "mdx") {
+    const { properties } = await extractMarkdownFrontmatter(source);
+    return {
+      properties: properties as NonNullable<
+        ContentDatabaseDocument["properties"]
+      >,
+    };
+  }
+  if (normalizedFormat === "json") {
+    const { properties } = await extractJsonProperties(source);
+    return {
+      properties: properties as NonNullable<
+        ContentDatabaseDocument["properties"]
+      >,
+    };
+  }
+  return { properties: {} };
+};
 
 const selectProperties = (
   document: ContentDatabaseDocument,

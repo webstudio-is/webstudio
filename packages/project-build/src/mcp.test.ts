@@ -10568,3 +10568,88 @@ describe("project session mcp adapter", () => {
     }
   });
 });
+
+test("copy-page dispatches a serializable source and dry-run to the host", async () => {
+  const copyPage = vi.fn(async () => ({
+    status: "indeterminate",
+    code: "PAGE_COPY_COMMIT_UNKNOWN",
+    pageId: "unconfirmed-page",
+    artifacts: { assetIds: ["staged-asset"] },
+  }));
+  const adapter = createProjectSessionMcpCore({
+    operations: publicMcpOperations,
+    createProjectSession: createSessionFactory(),
+    executeOperation: createExecuteOperation(async () => {
+      throw new Error("Map-backed runtime operation must stay private");
+    }),
+    copyPage,
+  });
+  const input = {
+    sourceProjectId: "source",
+    sourcePage: "/",
+    targetFolderId: "folder",
+  };
+  expect(
+    adapter.listTools().filter(({ name }) => name === "copy-page")
+  ).toHaveLength(1);
+  const result = await adapter.callTool({
+    name: "copy-page",
+    input: { ...input, dryRun: true },
+  });
+  expect(copyPage).toHaveBeenCalledWith(input, { dryRun: true });
+  expect(result.isError).toBe(true);
+  expect(result.structuredContent).toMatchObject({
+    ok: false,
+    error: {
+      code: "PAGE_COPY_COMMIT_UNKNOWN",
+      details: { pageId: "unconfirmed-page" },
+    },
+    data: {
+      status: "indeterminate",
+      code: "PAGE_COPY_COMMIT_UNKNOWN",
+      pageId: "unconfirmed-page",
+      artifacts: { assetIds: ["staged-asset"] },
+    },
+  });
+});
+
+test("meta.get-more-tools discovers copy-page for copy page searches and pages area listing", async () => {
+  const adapter = createProjectSessionMcpCore({
+    operations: publicMcpOperations,
+    createProjectSession: createSessionFactory(),
+    executeOperation: createExecuteOperation(),
+    copyPage: vi.fn(),
+  });
+  const searchResult = await adapter.callTool({
+    name: "meta.get-more-tools",
+    input: { brief: "copy page" },
+  });
+  expect(searchResult.structuredContent.data).toMatchObject({
+    tools: expect.arrayContaining([
+      expect.objectContaining({ name: "copy-page" }),
+    ]),
+  });
+
+  const pagesIndex = await adapter.callTool({
+    name: "meta.index",
+    input: {},
+  });
+  expect(pagesIndex.structuredContent.data).toMatchObject({
+    capabilities: expect.arrayContaining([
+      expect.objectContaining({
+        area: "pages",
+        tools: expect.arrayContaining(["copy-page"]),
+      }),
+    ]),
+  });
+
+  const pagesResult = await adapter.callTool({
+    name: "meta.get-more-tools",
+    input: { brief: "pages" },
+  });
+  expect(pagesResult.structuredContent.data).toMatchObject({
+    tools: expect.arrayContaining([
+      expect.objectContaining({ name: "copy-page" }),
+    ]),
+  });
+});

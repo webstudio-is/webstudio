@@ -1,4 +1,7 @@
 import {
+  folder,
+  page,
+  pageTemplate,
   type Folder,
   type Page,
   type PageTemplate,
@@ -54,7 +57,7 @@ export const collectPageTransferItems = (
 
 export const pageTransferPageInput: z.ZodType<PageTransferData> = z.object({
   type: z.literal("page"),
-  page: z.custom<Page>(),
+  page,
   rootFragment: webstudioFragment,
   bodyFragment: webstudioFragment,
 });
@@ -62,7 +65,7 @@ export const pageTransferPageInput: z.ZodType<PageTransferData> = z.object({
 export const pageTransferTemplateInput: z.ZodType<TemplateTransferData> =
   z.object({
     type: z.literal("template"),
-    template: z.custom<PageTemplate>(),
+    template: pageTemplate,
     rootFragment: webstudioFragment,
     bodyFragment: webstudioFragment,
   });
@@ -71,7 +74,7 @@ export const pageTransferFolderInput: z.ZodType<FolderTransferData> = z.lazy(
   () =>
     z.object({
       type: z.literal("folder"),
-      folder: z.custom<Folder>(),
+      folder,
       children: z.array(
         z.union([pageTransferPageInput, pageTransferFolderInput])
       ),
@@ -87,6 +90,16 @@ export const pageTransferItemInput = z.union([
 const pageClipboardTransferItemInput = pageTransferItemInput.and(
   z.object({
     sourceOrigin: z.string().url().optional(),
+    sourceProjectId: z.string().optional(),
+    sourceGrant: z.string().optional(),
+    sourceGrantError: z.string().min(1).optional(),
+    sourceRevision: z
+      .object({
+        buildId: z.string(),
+        version: z.number().int().nonnegative().optional(),
+      })
+      .optional(),
+    hasRenderedScope: z.boolean().optional(),
     assetPaths: z.record(z.string(), z.string()).optional(),
   })
 );

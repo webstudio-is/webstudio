@@ -280,6 +280,7 @@ export const createContext = async (request: Request): Promise<AppContext> => {
       apiClient,
       trpcCache,
       postgrest,
+      signal: request.signal,
       createTokenContext,
       getOwnerPlanFeatures,
     };
@@ -295,6 +296,7 @@ export const createContext = async (request: Request): Promise<AppContext> => {
     apiClient,
     trpcCache,
     postgrest,
+    signal: request.signal,
     createTokenContext,
     getOwnerPlanFeatures,
   };

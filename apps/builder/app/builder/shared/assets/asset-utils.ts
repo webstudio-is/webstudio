@@ -8,6 +8,7 @@ import type {
 import {
   createId,
   formatAssetName,
+  getFileNameParts,
   getMimeTypeByExtension,
   getFileExtension,
   IMAGE_EXTENSIONS,
@@ -17,6 +18,22 @@ import {
   validateFileName,
 } from "@webstudio-is/sdk";
 import type { UploadingFileData } from "~/shared/nano-states";
+
+export const deduplicateAssetName = (
+  name: string,
+  existingNames: ReadonlySet<string>
+) => {
+  const { basename, extension } = getFileNameParts(name);
+  const extensionWithDot = extension === "" ? "" : `.${extension}`;
+  // eslint-disable-next-line no-constant-condition
+  for (let index = 0; true; index += 1) {
+    const suffix = index === 0 ? "" : `_${index}`;
+    const nameWithSuffix = basename + suffix + extensionWithDot;
+    if (!existingNames.has(nameWithSuffix)) {
+      return nameWithSuffix;
+    }
+  }
+};
 
 export const isAssetFilenameUsed = ({
   assets,
