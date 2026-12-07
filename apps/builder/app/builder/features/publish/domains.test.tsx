@@ -418,15 +418,17 @@ describe("Domains status refresh on dialog open", () => {
       }),
     ]);
 
-    await vi.waitFor(
-      () => {
-        expect(requests.map(({ route }) => route)).toEqual([
-          "domain.verify",
-          "domain.updateStatus",
-        ]);
-      },
-      { timeout: 10_000 }
-    );
+    await act(async () => {
+      await vi.waitFor(
+        () => {
+          expect(requests.map(({ route }) => route)).toEqual([
+            "domain.verify",
+            "domain.updateStatus",
+          ]);
+        },
+        { timeout: 10_000 }
+      );
+    });
 
     expect(requests).toEqual([
       {
