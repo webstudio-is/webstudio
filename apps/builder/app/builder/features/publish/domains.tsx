@@ -398,7 +398,7 @@ const DomainItem = ({
           )}
           <Button
             // oxlint-disable-next-line react-hooks/rules-of-hooks -- our useEffectEvent is a stable callback
-            formAction={handleUpdateStatus}
+            formAction={() => handleUpdateStatus("manual")}
             state={isCheckStateInProgress ? "pending" : undefined}
             css={{ width: "100%", flexShrink: 0, mt: theme.spacing[3] }}
           >
