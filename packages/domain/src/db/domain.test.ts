@@ -345,17 +345,32 @@ describe("updateStatus (msw)", () => {
     let checked = false;
     let attemptPatch: Record<string, unknown> | undefined;
     let statePatch: Record<string, unknown> | undefined;
+    const claimFilters: string[] = [];
     const before = Date.now();
     server.use(
       projectHandler,
-      db.get("ProjectDomain", () => json([projectDomain()])),
+      db.get("ProjectDomain", () =>
+        json([
+          projectDomain({
+            updatedAt: new Date(
+              Date.now() - 2 * 24 * 60 * 60 * 1000
+            ).toISOString(),
+            lastStatusCheckAttemptAt: new Date(
+              Date.now() - 20 * 60 * 1000
+            ).toISOString(),
+          }),
+        ])
+      ),
       db.patch("Domain", async ({ request }) => {
-        expect(new URL(request.url).searchParams.get("id")).toBe(
-          "eq.domain-id-1"
-        );
+        const url = new URL(request.url);
+        expect(url.searchParams.get("id")).toBe("eq.domain-id-1");
         const patch = (await request.json()) as Record<string, unknown>;
         if ("lastStatusCheckAttemptAt" in patch) {
           attemptPatch = patch;
+          const claimFilter = url.searchParams.get("or");
+          if (claimFilter !== null) {
+            claimFilters.push(claimFilter);
+          }
         } else {
           statePatch = patch;
         }
@@ -373,7 +388,7 @@ describe("updateStatus (msw)", () => {
     );
 
     const result = await updateStatus(
-      { projectId: "proj-1", domain: "example.com" },
+      { projectId: "proj-1", domain: "example.com", mode: "automatic" },
       createContext({
         domain: {
           domainTrpc: {
@@ -395,6 +410,12 @@ describe("updateStatus (msw)", () => {
     expect(result.success).toBe(true);
     expect(checked).toBe(true);
     expect(typeof attemptPatch?.lastStatusCheckAttemptAt).toBe("string");
+    const cutoffTimestamp = claimFilters[0]
+      ?.split("lastStatusCheckAttemptAt.lte.")[1]
+      ?.slice(0, -1);
+    const cutoffMs = Date.parse(cutoffTimestamp ?? "");
+    expect(cutoffMs).toBeGreaterThanOrEqual(before - 15 * 60 * 1000);
+    expect(cutoffMs).toBeLessThanOrEqual(after - 15 * 60 * 1000);
     expect(statePatch).toMatchObject({
       status: "PENDING",
       error: null,
@@ -405,63 +426,101 @@ describe("updateStatus (msw)", () => {
     expect(updatedAtMs).toBeLessThanOrEqual(after);
   });
 
-  test("skips a verified automatic check within the per-domain cooldown", async () => {
-    let checked = false;
-    let patched = false;
-    server.use(
-      projectHandler,
-      db.get("ProjectDomain", () =>
-        json([
-          projectDomain({
-            status: "PENDING",
-            updatedAt: new Date().toISOString(),
-            lastStatusCheckAttemptAt: new Date(
-              Date.now() - 60_000
-            ).toISOString(),
-          }),
-        ])
-      ),
-      db.patch("Domain", async ({ request }) => {
-        const patch = (await request.json()) as Record<string, unknown>;
-        if ("lastStatusCheckAttemptAt" in patch) {
-          return json(
-            {
-              code: "PGRST116",
-              details: "The result contains 0 rows",
-              hint: null,
-              message: "JSON object requested, no rows returned",
-            },
-            { status: 406 }
-          );
-        }
-        patched = true;
-        return json(projectDomain().domain);
-      })
-    );
+  test.each([
+    {
+      statusAgeMs: 12 * 60 * 60 * 1000,
+      attemptAgeMs: 60 * 1000,
+      cooldownMs: 2 * 60 * 1000,
+    },
+    {
+      statusAgeMs: 2 * 24 * 60 * 60 * 1000,
+      attemptAgeMs: 3 * 60 * 1000,
+      cooldownMs: 15 * 60 * 1000,
+    },
+    {
+      statusAgeMs: 8 * 24 * 60 * 60 * 1000,
+      attemptAgeMs: 60 * 1000,
+      cooldownMs: 60 * 60 * 1000,
+    },
+  ])(
+    "skips a verified domain within its $cooldownMs ms cooldown",
+    async ({ statusAgeMs, attemptAgeMs, cooldownMs }) => {
+      let checked = false;
+      let attemptClaimed = false;
+      let statePatched = false;
+      const claimFilters: string[] = [];
+      const before = Date.now();
+      server.use(
+        projectHandler,
+        db.get("ProjectDomain", () =>
+          json([
+            projectDomain({
+              updatedAt: new Date(Date.now() - statusAgeMs).toISOString(),
+              lastStatusCheckAttemptAt: new Date(
+                Date.now() - attemptAgeMs
+              ).toISOString(),
+            }),
+          ])
+        ),
+        db.patch("Domain", async ({ request }) => {
+          const url = new URL(request.url);
+          const patch = (await request.json()) as Record<string, unknown>;
+          if ("lastStatusCheckAttemptAt" in patch) {
+            attemptClaimed = true;
+            const claimFilter = url.searchParams.get("or");
+            if (claimFilter !== null) {
+              claimFilters.push(claimFilter);
+            }
+            expect(url.searchParams.get("id")).toBe("eq.domain-id-1");
+            return json(
+              {
+                code: "PGRST116",
+                details: "The result contains 0 rows",
+                hint: null,
+                message: "JSON object requested, no rows returned",
+              },
+              { status: 406 }
+            );
+          }
+          statePatched = true;
+          return json(projectDomain().domain);
+        })
+      );
 
-    const result = await updateStatus(
-      { projectId: "proj-1", domain: "example.com", mode: "automatic" },
-      createContext({
-        domain: {
-          domainTrpc: {
-            getStatus: {
-              query: () => {
-                checked = true;
-                return Promise.resolve({
-                  success: true,
-                  data: { status: "active" },
-                });
+      const result = await updateStatus(
+        { projectId: "proj-1", domain: "example.com", mode: "automatic" },
+        createContext({
+          domain: {
+            domainTrpc: {
+              getStatus: {
+                query: () => {
+                  checked = true;
+                  return Promise.resolve({
+                    success: true,
+                    data: { status: "active" },
+                  });
+                },
               },
             },
           },
-        },
-      } as unknown as Partial<AppContext>)
-    );
+        } as unknown as Partial<AppContext>)
+      );
+      const after = Date.now();
+      const cutoffTimestamp = claimFilters[0]
+        ?.split("lastStatusCheckAttemptAt.lte.")[1]
+        ?.slice(0, -1);
+      const cutoffMs = Date.parse(cutoffTimestamp ?? "");
 
-    expect(result.success).toBe(true);
-    expect(checked).toBe(false);
-    expect(patched).toBe(false);
-  });
+      expect(result.success).toBe(true);
+      expect(checked).toBe(false);
+      expect(attemptClaimed).toBe(true);
+      expect(claimFilters[0]).toContain("lastStatusCheckAttemptAt.is.null");
+      expect(claimFilters[0]).toContain("lastStatusCheckAttemptAt.lte.");
+      expect(cutoffMs).toBeGreaterThanOrEqual(before - cooldownMs);
+      expect(cutoffMs).toBeLessThanOrEqual(after - cooldownMs);
+      expect(statePatched).toBe(false);
+    }
+  );
 
   test("does not check a domain until its TXT record is verified", async () => {
     let checked = false;
@@ -662,6 +721,8 @@ describe("verify (msw)", () => {
       });
       if (initialStatus === "ERROR") {
         expect(patchBody).toMatchObject({ error: null });
+      } else {
+        expect(patchBody).not.toHaveProperty("error");
       }
       expect(typeof (patchBody as { updatedAt?: unknown }).updatedAt).toBe(
         "string"

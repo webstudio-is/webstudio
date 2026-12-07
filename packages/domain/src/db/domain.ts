@@ -320,8 +320,10 @@ type RefreshResult =
   | { success: true; domain: Domain };
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
+const WEEK_IN_MS = 7 * DAY_IN_MS;
 const AUTO_STATUS_CHECK_INTERVAL_MS = 2 * 60 * 1000;
-const STALE_STATUS_CHECK_INTERVAL_MS = DAY_IN_MS;
+const AGED_AUTO_STATUS_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+const STALE_AUTO_STATUS_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const MANUAL_STATUS_CHECK_INTERVAL_MS = 30 * 1000;
 
 const statusToStatusEnum = (status: Status): StatusEnum =>
@@ -378,14 +380,16 @@ export const updateStatus = async (
   }
 
   const now = new Date();
-  const isStale =
-    now.getTime() - new Date(domainRow.updatedAt).getTime() >= DAY_IN_MS;
+  const statusAgeMs = now.getTime() - new Date(domainRow.updatedAt).getTime();
   const mode = props.mode ?? "manual";
   let cooldownMs = MANUAL_STATUS_CHECK_INTERVAL_MS;
   if (mode === "automatic") {
-    cooldownMs = isStale
-      ? STALE_STATUS_CHECK_INTERVAL_MS
-      : AUTO_STATUS_CHECK_INTERVAL_MS;
+    cooldownMs =
+      statusAgeMs >= WEEK_IN_MS
+        ? STALE_AUTO_STATUS_CHECK_INTERVAL_MS
+        : statusAgeMs >= DAY_IN_MS
+          ? AGED_AUTO_STATUS_CHECK_INTERVAL_MS
+          : AUTO_STATUS_CHECK_INTERVAL_MS;
   }
   const cutoff = new Date(now.getTime() - cooldownMs).toISOString();
 
