@@ -19,6 +19,7 @@ import type { SessionPublish } from "./session-publishes";
 
 let Domains: typeof import("./domains").Domains;
 let StatusIcon: typeof import("./domains").__testing__.StatusIcon;
+let authPermitStore: typeof import("~/shared/nano-states").$authPermit;
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
 let interceptor: ReturnType<typeof createTrpcInterceptor>;
@@ -50,6 +51,7 @@ beforeAll(async () => {
     (route, input) => requests.push({ route, input })
   );
   interceptor.start();
+  ({ $authPermit: authPermitStore } = await import("~/shared/nano-states"));
   const domainsModule = await import("./domains");
   Domains = domainsModule.Domains;
   StatusIcon = domainsModule.__testing__.StatusIcon;
@@ -223,6 +225,7 @@ const createDomain = (overrides: Partial<Domain> = {}): Domain =>
   }) as Domain;
 
 const renderDomains = (domains: Domain[], newDomains = new Set<string>()) => {
+  authPermitStore.set("admin");
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -358,6 +361,7 @@ describe("Domains status refresh on dialog open", () => {
         input: {
           projectId: "project-1",
           domain: "retry-throttled.example.com",
+          mode: "automatic",
         },
       },
     ]);
@@ -375,9 +379,10 @@ describe("Domains status refresh on dialog open", () => {
       updatedAt: new Date().toISOString(),
     });
     const secondOpen = renderDomains([refreshedDomain]);
-    await act(async () => {
-      await Promise.resolve();
+    await vi.waitFor(() => {
+      expect(secondOpen.refresh).toHaveBeenCalledTimes(1);
     });
+    await act(async () => {});
 
     expect(requests).toEqual([
       {

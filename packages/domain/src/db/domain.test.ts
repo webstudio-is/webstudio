@@ -424,7 +424,15 @@ describe("updateStatus (msw)", () => {
       db.patch("Domain", async ({ request }) => {
         const patch = (await request.json()) as Record<string, unknown>;
         if ("lastStatusCheckAttemptAt" in patch) {
-          return json([]);
+          return json(
+            {
+              code: "PGRST116",
+              details: "The result contains 0 rows",
+              hint: null,
+              message: "JSON object requested, no rows returned",
+            },
+            { status: 406 }
+          );
         }
         patched = true;
         return json(projectDomain().domain);
