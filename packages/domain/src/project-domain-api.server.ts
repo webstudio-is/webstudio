@@ -563,6 +563,8 @@ export const updateProjectDomain = async (
         status: "INITIALIZING",
         error: null,
         txtRecord: null,
+        updatedAt: new Date().toISOString(),
+        lastStatusCheckAttemptAt: null,
       })
       .eq("id", input.domainId);
     if (result.error) {

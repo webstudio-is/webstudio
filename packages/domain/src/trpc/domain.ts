@@ -154,6 +154,7 @@ export const domainRouter = router({
       z.object({
         projectId: z.string(),
         domain: z.string(),
+        mode: z.enum(["automatic", "manual"]).optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -317,7 +318,11 @@ export const domainRouter = router({
     .mutation(async ({ input, ctx }) => {
       try {
         return await db.updateStatus(
-          { projectId: input.projectId, domain: input.domain },
+          {
+            projectId: input.projectId,
+            domain: input.domain,
+            mode: input.mode,
+          },
           ctx
         );
       } catch (error) {

@@ -297,6 +297,20 @@ describe("remove (msw)", () => {
 });
 
 describe("updateStatus (msw)", () => {
+  const projectDomain = (overrides: Record<string, unknown> = {}) => ({
+    txtRecord: "txt-1",
+    domain: {
+      id: "domain-id-1",
+      domain: "example.com",
+      txtRecord: "txt-1",
+      status: "INITIALIZING",
+      error: null,
+      updatedAt: new Date().toISOString(),
+      lastStatusCheckAttemptAt: null,
+      ...overrides,
+    },
+  });
+
   test("does not check a hostname removed from the project", async () => {
     let checked = false;
     server.use(
@@ -327,26 +341,33 @@ describe("updateStatus (msw)", () => {
     expect(checked).toBe(false);
   });
 
-  test("checks a hostname still linked to the project and advances updatedAt", async () => {
+  test("checks verified domains and updates timestamps for separate purposes", async () => {
     let checked = false;
-    let patchBody: Record<string, unknown> | undefined;
+    let attemptPatch: Record<string, unknown> | undefined;
+    let statePatch: Record<string, unknown> | undefined;
     const before = Date.now();
     server.use(
       projectHandler,
-      db.get("ProjectDomain", () =>
-        json([{ domain: { id: "domain-id-1", domain: "example.com" } }])
-      ),
+      db.get("ProjectDomain", () => json([projectDomain()])),
       db.patch("Domain", async ({ request }) => {
         expect(new URL(request.url).searchParams.get("id")).toBe(
           "eq.domain-id-1"
         );
-        patchBody = (await request.json()) as Record<string, unknown>;
+        const patch = (await request.json()) as Record<string, unknown>;
+        if ("lastStatusCheckAttemptAt" in patch) {
+          attemptPatch = patch;
+        } else {
+          statePatch = patch;
+        }
         return json({
           id: "domain-id-1",
           domain: "example.com",
-          status: patchBody.status,
-          error: patchBody.error,
-          updatedAt: patchBody.updatedAt,
+          txtRecord: "txt-1",
+          status: "PENDING",
+          error: null,
+          updatedAt: statePatch?.updatedAt ?? new Date().toISOString(),
+          lastStatusCheckAttemptAt:
+            attemptPatch?.lastStatusCheckAttemptAt ?? null,
         });
       })
     );
@@ -373,26 +394,120 @@ describe("updateStatus (msw)", () => {
 
     expect(result.success).toBe(true);
     expect(checked).toBe(true);
-    expect(patchBody).toMatchObject({
+    expect(typeof attemptPatch?.lastStatusCheckAttemptAt).toBe("string");
+    expect(statePatch).toMatchObject({
       status: "PENDING",
       error: null,
     });
-    expect(typeof patchBody?.updatedAt).toBe("string");
-    const updatedAtMs = Date.parse(patchBody?.updatedAt as string);
+    expect(typeof statePatch?.updatedAt).toBe("string");
+    const updatedAtMs = Date.parse(statePatch?.updatedAt as string);
     expect(updatedAtMs).toBeGreaterThanOrEqual(before);
     expect(updatedAtMs).toBeLessThanOrEqual(after);
   });
 
-  test("does not update Domain when provider status read fails", async () => {
+  test("skips a verified automatic check within the per-domain cooldown", async () => {
+    let checked = false;
     let patched = false;
     server.use(
       projectHandler,
       db.get("ProjectDomain", () =>
-        json([{ domain: { id: "domain-id-1", domain: "example.com" } }])
+        json([
+          projectDomain({
+            status: "PENDING",
+            updatedAt: new Date().toISOString(),
+            lastStatusCheckAttemptAt: new Date(
+              Date.now() - 60_000
+            ).toISOString(),
+          }),
+        ])
       ),
       db.patch("Domain", () => {
         patched = true;
-        return json({ id: "domain-id-1" });
+        return json(projectDomain().domain);
+      })
+    );
+
+    const result = await updateStatus(
+      { projectId: "proj-1", domain: "example.com", mode: "automatic" },
+      createContext({
+        domain: {
+          domainTrpc: {
+            getStatus: {
+              query: () => {
+                checked = true;
+                return Promise.resolve({
+                  success: true,
+                  data: { status: "active" },
+                });
+              },
+            },
+          },
+        },
+      } as unknown as Partial<AppContext>)
+    );
+
+    expect(result.success).toBe(true);
+    expect(checked).toBe(false);
+    expect(patched).toBe(false);
+  });
+
+  test("does not check a domain until its TXT record is verified", async () => {
+    let checked = false;
+    let patched = false;
+    server.use(
+      projectHandler,
+      db.get("ProjectDomain", () =>
+        json([
+          {
+            ...projectDomain(),
+            domain: { ...projectDomain().domain, txtRecord: null },
+          },
+        ])
+      ),
+      db.patch("Domain", () => {
+        patched = true;
+        return json({});
+      })
+    );
+
+    const result = await updateStatus(
+      { projectId: "proj-1", domain: "example.com" },
+      createContext({
+        domain: {
+          domainTrpc: {
+            getStatus: {
+              query: () => {
+                checked = true;
+                return Promise.resolve({
+                  success: true,
+                  data: { status: "active" },
+                });
+              },
+            },
+          },
+        },
+      } as unknown as Partial<AppContext>)
+    );
+
+    expect(result.success).toBe(false);
+    expect(checked).toBe(false);
+    expect(patched).toBe(false);
+  });
+
+  test("does not update Domain when provider status read fails", async () => {
+    let attemptRecorded = false;
+    let stateChanged = false;
+    server.use(
+      projectHandler,
+      db.get("ProjectDomain", () => json([projectDomain()])),
+      db.patch("Domain", async ({ request }) => {
+        const patch = (await request.json()) as Record<string, unknown>;
+        if ("lastStatusCheckAttemptAt" in patch) {
+          attemptRecorded = true;
+        } else {
+          stateChanged = true;
+        }
+        return json({ ...projectDomain().domain, ...patch });
       })
     );
 
@@ -417,7 +532,8 @@ describe("updateStatus (msw)", () => {
       success: false,
       error: "Provider unavailable",
     });
-    expect(patched).toBe(false);
+    expect(attemptRecorded).toBe(true);
+    expect(stateChanged).toBe(false);
   });
 });
 
@@ -437,6 +553,8 @@ describe("verify (msw)", () => {
             domain: "example.com",
             status: "ACTIVE",
             txtRecord: "txt-1",
+            error: null,
+            lastStatusCheckAttemptAt: new Date().toISOString(),
           },
         })
       ),
@@ -488,7 +606,9 @@ describe("verify (msw)", () => {
               id: "domain-id-1",
               domain: "example.com",
               status: initialStatus,
-              txtRecord: initialStatus === "PENDING" ? "txt-1" : null,
+              txtRecord: null,
+              error: initialStatus === "ERROR" ? "old error" : null,
+              lastStatusCheckAttemptAt: new Date().toISOString(),
             },
           })
         ),
@@ -524,10 +644,19 @@ describe("verify (msw)", () => {
       expect(createCalls).toEqual([
         { domain: "example.com", txtRecord: "txt-1" },
       ]);
-      expect(patchBody).toEqual({
-        status: "PENDING",
+      expect(patchBody).toMatchObject({
         txtRecord: "txt-1",
+        error: null,
+        lastStatusCheckAttemptAt: null,
       });
+      expect(typeof (patchBody as { updatedAt?: unknown }).updatedAt).toBe(
+        "string"
+      );
+      if (initialStatus === "PENDING") {
+        expect(patchBody).not.toHaveProperty("status");
+      } else {
+        expect(patchBody).toMatchObject({ status: "PENDING" });
+      }
     }
   );
 });

@@ -249,7 +249,7 @@ const renderDomains = (domains: Domain[], newDomains = new Set<string>()) => {
 };
 
 describe("Domains status refresh on dialog open", () => {
-  test("refreshes stale verified non-ACTIVE domains and excludes fresh verified, ACTIVE, newly added, and stale UNVERIFIED", async () => {
+  test("checks verified non-ACTIVE domains and excludes ACTIVE, new, and stale UNVERIFIED domains", async () => {
     const freshUpdatedAt = new Date(Date.now() - 60_000).toISOString();
     const { refresh } = renderDomains(
       [
@@ -292,30 +292,55 @@ describe("Domains status refresh on dialog open", () => {
     );
 
     await vi.waitFor(() => {
-      expect(refresh).toHaveBeenCalledTimes(3);
+      expect(refresh).toHaveBeenCalledTimes(5);
     });
     await act(async () => {});
 
     expect(requests).toEqual([
       {
         route: "domain.updateStatus",
-        input: { projectId: "project-1", domain: "stale-pending.example.com" },
+        input: {
+          projectId: "project-1",
+          domain: "stale-pending.example.com",
+          mode: "automatic",
+        },
       },
       {
         route: "domain.updateStatus",
         input: {
           projectId: "project-1",
           domain: "stale-initializing.example.com",
+          mode: "automatic",
         },
       },
       {
         route: "domain.updateStatus",
-        input: { projectId: "project-1", domain: "stale-error.example.com" },
+        input: {
+          projectId: "project-1",
+          domain: "stale-error.example.com",
+          mode: "automatic",
+        },
+      },
+      {
+        route: "domain.updateStatus",
+        input: {
+          projectId: "project-1",
+          domain: "fresh-pending.example.com",
+          mode: "automatic",
+        },
+      },
+      {
+        route: "domain.updateStatus",
+        input: {
+          projectId: "project-1",
+          domain: "fresh-error.example.com",
+          mode: "automatic",
+        },
       },
     ]);
   });
 
-  test("does not recheck on repeated opens within 24 hours after refresh advances updatedAt", async () => {
+  test("asks the server to check a fresh pending domain when Publish opens", async () => {
     const staleDomain = createDomain({
       domain: "retry-throttled.example.com",
       status: "PENDING",
@@ -343,7 +368,7 @@ describe("Domains status refresh on dialog open", () => {
     container = undefined;
     requests.length = 0;
 
-    // Reopen dialog after updateStatus advanced updatedAt while status remained PENDING
+    // The server owns the cooldown, not the UI's state-change timestamp.
     const refreshedDomain = createDomain({
       domain: "retry-throttled.example.com",
       status: "PENDING",
@@ -354,8 +379,17 @@ describe("Domains status refresh on dialog open", () => {
       await Promise.resolve();
     });
 
-    expect(requests).toEqual([]);
-    expect(secondOpen.refresh).not.toHaveBeenCalled();
+    expect(requests).toEqual([
+      {
+        route: "domain.updateStatus",
+        input: {
+          projectId: "project-1",
+          domain: "retry-throttled.example.com",
+          mode: "automatic",
+        },
+      },
+    ]);
+    expect(secondOpen.refresh).toHaveBeenCalledTimes(1);
   });
 
   test("verifies then updates status for fresh UNVERIFIED domains", async () => {
@@ -385,6 +419,7 @@ describe("Domains status refresh on dialog open", () => {
         input: {
           projectId: "project-1",
           domain: "unverified.example.com",
+          mode: "automatic",
         },
       },
     ]);

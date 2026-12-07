@@ -36,6 +36,7 @@ import { Entri } from "./entri";
 import { nativeClient } from "~/shared/trpc/trpc-client";
 import { useStore } from "@nanostores/react";
 import { $publisherHost } from "~/shared/sync/data-stores";
+import { $authPermit } from "~/shared/nano-states";
 import { extractCname } from "./cname";
 import { useEffectEvent } from "~/shared/hook-utils/effect-event";
 import { DomainCheckbox } from "./domain-checkbox";
@@ -64,11 +65,13 @@ export const getStatus = (projectDomain: Domain) =>
 const shouldRefreshStatusOnOpen = ({
   initiallyOpen,
   projectDomain,
+  canRefreshStatus,
 }: {
   initiallyOpen: boolean;
   projectDomain: Domain;
+  canRefreshStatus: boolean;
 }) => {
-  if (initiallyOpen) {
+  if (initiallyOpen || canRefreshStatus === false) {
     return false;
   }
 
@@ -85,7 +88,7 @@ const shouldRefreshStatusOnOpen = ({
     return !(timeSinceLastUpdateMs > DAY_IN_MS);
   }
 
-  return timeSinceLastUpdateMs > DAY_IN_MS;
+  return true;
 };
 
 const getStatusText = (props: {
@@ -177,9 +180,15 @@ const DomainItem = ({
   latestPublish?: SessionPublish;
 }) => {
   const status = getStatus(projectDomain);
+  const authPermit = useStore($authPermit);
+  const canRefreshStatus = authPermit === "own" || authPermit === "admin";
 
   const [isStatusLoading, setIsStatusLoading] = useState(() =>
-    shouldRefreshStatusOnOpen({ initiallyOpen, projectDomain })
+    shouldRefreshStatusOnOpen({
+      initiallyOpen,
+      projectDomain,
+      canRefreshStatus,
+    })
   );
 
   const [isCheckStateInProgress, setIsCheckStateInProgress] =
@@ -234,34 +243,44 @@ const DomainItem = ({
 
     if (verifyResult.success === false) {
       setVerifyError(verifyResult.error);
-      return;
+      setIsStatusLoading(false);
+      setIsCheckStateInProgress(false);
+      return false;
     }
 
     await refresh();
+    return true;
   });
 
   const [updateStatusError, setUpdateStatusError] = useState<
     string | undefined
   >(undefined);
 
-  const handleUpdateStatus = useEffectEvent(async () => {
-    setUpdateStatusError(undefined);
-    setIsCheckStateInProgress(true);
+  const handleUpdateStatus = useEffectEvent(
+    async (mode: "automatic" | "manual" = "manual") => {
+      setUpdateStatusError(undefined);
+      setIsCheckStateInProgress(true);
 
-    const updateStatusResult = await nativeClient.domain.updateStatus.mutate({
-      projectId: projectDomain.projectId,
-      domain: projectDomain.domain,
-    });
+      try {
+        const updateStatusResult =
+          await nativeClient.domain.updateStatus.mutate({
+            projectId: projectDomain.projectId,
+            domain: projectDomain.domain,
+            mode,
+          });
 
-    setIsStatusLoading(false);
+        if (updateStatusResult.success === false) {
+          setUpdateStatusError(updateStatusResult.error);
+          return;
+        }
 
-    if (updateStatusResult.success === false) {
-      setUpdateStatusError(updateStatusResult.error);
-      return;
+        await refresh();
+      } finally {
+        setIsStatusLoading(false);
+        setIsCheckStateInProgress(false);
+      }
     }
-
-    await refresh();
-  });
+  );
 
   const onceRef = useRef(false);
   useEffect(() => {
@@ -276,13 +295,15 @@ const DomainItem = ({
 
     if (status === "UNVERIFIED") {
       startTransition(async () => {
-        await handleVerify();
-        await handleUpdateStatus();
+        const verified = await handleVerify();
+        if (verified) {
+          await handleUpdateStatus("automatic");
+        }
       });
       return;
     }
     startTransition(async () => {
-      await handleUpdateStatus();
+      await handleUpdateStatus("automatic");
     });
   }, [status, isStatusLoading]);
 
@@ -529,7 +550,10 @@ const DomainItem = ({
             if (status === "UNVERIFIED") {
               startTransition(async () => {
                 // oxlint-disable-next-line react-hooks/rules-of-hooks -- our useEffectEvent is a stable callback
-                await handleVerify();
+                const verified = await handleVerify();
+                if (verified === false) {
+                  return;
+                }
                 // oxlint-disable-next-line react-hooks/rules-of-hooks -- our useEffectEvent is a stable callback
                 await handleUpdateStatus();
               });
