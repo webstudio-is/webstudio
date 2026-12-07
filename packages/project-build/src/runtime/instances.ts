@@ -48,6 +48,7 @@ import {
   throwBuilderValidationError,
 } from "./errors";
 import { replaceTextValue } from "./text-replacement";
+import { bindExpressionInput } from "./expression-scope";
 import {
   getExpressionErrors,
   unsupportedReadwriteExpressionError,
@@ -1411,7 +1412,7 @@ type TextTreeUpdateError =
       childId: Instance["id"];
     };
 
-export const createTextTreeUpdatePayload = ({
+const validateTextTreeUpdates = ({
   instances,
   rootInstanceId,
   updates,
@@ -1421,12 +1422,14 @@ export const createTextTreeUpdatePayload = ({
   updates: Instance[];
 }): {
   errors: TextTreeUpdateError[];
-  payload: BuilderPatchChange[];
+  oldTreeIds: Set<Instance["id"]>;
+  updateIds: Set<Instance["id"]>;
 } => {
   if (instances.has(rootInstanceId) === false) {
     return {
       errors: [{ type: "root-not-found", rootInstanceId }],
-      payload: [],
+      oldTreeIds: new Set(),
+      updateIds: new Set(),
     };
   }
   const oldTreeIds = findTreeInstanceIds(instances, rootInstanceId);
@@ -1456,10 +1459,52 @@ export const createTextTreeUpdatePayload = ({
       }
     }
   }
+  return { errors, oldTreeIds, updateIds };
+};
+
+export const createTextTreeUpdatePayload = ({
+  instances,
+  rootInstanceId,
+  updates,
+}: {
+  instances: Instances;
+  rootInstanceId: Instance["id"];
+  updates: Instance[];
+}): {
+  errors: TextTreeUpdateError[];
+  payload: BuilderPatchChange[];
+} => {
+  const { errors, oldTreeIds, updateIds } = validateTextTreeUpdates({
+    instances,
+    rootInstanceId,
+    updates,
+  });
   if (errors.length > 0) {
     return { errors, payload: [] };
   }
 
+  return {
+    errors: [],
+    payload: createValidatedTextTreeUpdatePayload({
+      instances,
+      updates,
+      oldTreeIds,
+      updateIds,
+    }),
+  };
+};
+
+const createValidatedTextTreeUpdatePayload = ({
+  instances,
+  updates,
+  oldTreeIds,
+  updateIds,
+}: {
+  instances: Instances;
+  updates: Instance[];
+  oldTreeIds: Set<Instance["id"]>;
+  updateIds: Set<Instance["id"]>;
+}): BuilderPatchChange[] => {
   const patches: BuilderPatchChange["patches"] = [];
   for (const instance of updates) {
     patches.push({
@@ -1473,10 +1518,7 @@ export const createTextTreeUpdatePayload = ({
       patches.push({ op: "remove", path: [instanceId] });
     }
   }
-  return {
-    errors: [],
-    payload: compactBuilderPatchPayload([{ namespace: "instances", patches }]),
-  };
+  return compactBuilderPatchPayload([{ namespace: "instances", patches }]);
 };
 
 const createUniqueTextTreeInstanceId = ({
@@ -3383,13 +3425,16 @@ export const updateTextTree = (
   context: BuilderRuntimeContext
 ) => {
   const instances = getRequiredInstances(state);
+  if (instances.has(input.rootInstanceId) === false) {
+    return throwBuilderRuntimeError("NOT_FOUND", "Root instance not found");
+  }
   const remapped = remapTextTreeTemporaryIds({
     instances,
     rootInstanceId: input.rootInstanceId,
     updates: input.instances,
     createId: context.createId,
   });
-  const { errors, payload } = createTextTreeUpdatePayload({
+  const { errors, oldTreeIds, updateIds } = validateTextTreeUpdates({
     instances,
     rootInstanceId: input.rootInstanceId,
     updates: remapped.updates,
@@ -3423,12 +3468,47 @@ export const updateTextTree = (
     );
   }
   const removedInstanceIds = new Set(
-    Array.from(findTreeInstanceIds(instances, input.rootInstanceId)).filter(
-      (instanceId) =>
-        remapped.updates.some((instance) => instance.id === instanceId) ===
-        false
+    Array.from(oldTreeIds).filter(
+      (instanceId) => updateIds.has(instanceId) === false
     )
   );
+  const boundUpdates =
+    state.dataSources === undefined
+      ? remapped.updates
+      : (() => {
+          const nextInstances = new Map(instances);
+          for (const instanceId of removedInstanceIds) {
+            nextInstances.delete(instanceId);
+          }
+          for (const instance of remapped.updates) {
+            nextInstances.set(instance.id, instance);
+          }
+          const nextState = {
+            instances: nextInstances,
+            dataSources: state.dataSources,
+          };
+          return remapped.updates.map((instance) => ({
+            ...instance,
+            children: instance.children.map((child) =>
+              child.type === "expression"
+                ? {
+                    ...child,
+                    value: bindExpressionInput(
+                      nextState,
+                      instance.id,
+                      child.value
+                    ),
+                  }
+                : child
+            ),
+          }));
+        })();
+  const payload = createValidatedTextTreeUpdatePayload({
+    instances,
+    updates: boundUpdates,
+    oldTreeIds,
+    updateIds,
+  });
   const instancePatches = payload.flatMap((change) =>
     change.namespace === "instances"
       ? change.patches.filter(
@@ -3451,7 +3531,7 @@ export const updateTextTree = (
     ]),
     result: {
       rootInstanceId: input.rootInstanceId,
-      instanceIds: remapped.updates.map((instance) => instance.id),
+      instanceIds: boundUpdates.map((instance) => instance.id),
       idMap: Object.fromEntries(remapped.idMap),
     },
     invalidatesNamespaces: treeInvalidates,

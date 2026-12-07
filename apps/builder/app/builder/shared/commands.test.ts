@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { treeMoveShortcuts } from "@webstudio-is/design-system";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import {
   blockComponent,
@@ -47,7 +48,14 @@ import {
   getPageActionTarget,
 } from "~/shared/page-action-target";
 import { expectSlotsShareFragment } from "~/shared/slot-test-utils";
-import { __testing__, emitCommand, subscribeCommands } from "./commands";
+import { $commandMetas } from "~/shared/commands-emitter";
+import {
+  __testing__,
+  emitCommand,
+  getInstanceMoveCommandName,
+  instanceMoveCommandMetas,
+  subscribeCommands,
+} from "./commands";
 import { $activeInspectorPanel } from "./nano-states";
 
 const {
@@ -2630,5 +2638,46 @@ describe("getDeletablePageActionTarget", () => {
     selectPage("home-page");
 
     expect(getDeletablePageActionTarget()).toBeUndefined();
+  });
+});
+
+describe("instanceMoveCommandMetas", () => {
+  test("derives Builder move command hotkeys from design-system treeMoveShortcuts with canvas scope", () => {
+    const unsubscribe = subscribeCommands();
+    try {
+      const expectedCommandByDirection = {
+        up: "moveInstanceUp",
+        down: "moveInstanceDown",
+        out: "moveInstanceOut",
+        in: "moveInstanceIntoPreviousSibling",
+      } as const;
+
+      expect(
+        instanceMoveCommandMetas.map(({ name, shortcut }) => ({
+          name,
+          shortcut,
+        }))
+      ).toEqual(
+        treeMoveShortcuts.map(({ direction, key }) => ({
+          name: expectedCommandByDirection[direction],
+          shortcut: key.toLowerCase(),
+        }))
+      );
+
+      const commandMetas = $commandMetas.get();
+      for (const { direction, key } of treeMoveShortcuts) {
+        const hotkey = key.toLowerCase();
+        const commandName = expectedCommandByDirection[direction];
+        expect(getInstanceMoveCommandName(direction)).toBe(commandName);
+        const commandMeta = commandMetas.get(commandName);
+        expect(commandMeta).toMatchObject({
+          name: commandName,
+          defaultHotkeys: [`meta+${hotkey}`, `ctrl+${hotkey}`],
+          hotkeyScopes: ["canvas"],
+        });
+      }
+    } finally {
+      unsubscribe();
+    }
   });
 });

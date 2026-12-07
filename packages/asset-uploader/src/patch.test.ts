@@ -1017,6 +1017,84 @@ describe("asset patch persistence", () => {
       )
     ).rejects.toBeInstanceOf(AssetRepositoryNotFoundError);
   });
+
+  test("chunks Asset name lookups and File isDeleted updates in deleteAssetsWithClient", async () => {
+    const projectId = uid();
+    const longPrefix = "f".repeat(240);
+    const assetRows = Array.from({ length: 40 }, (_, index) => ({
+      id: `asset-${index}`,
+      projectId,
+      name: `${longPrefix}-${index}.png`,
+      file: { name: `${longPrefix}-${index}.png` },
+    }));
+    const assetSelectChunks: string[][] = [];
+    const fileUpdateChunks: string[][] = [];
+    const fakeClient = {
+      from: (table: string) => {
+        if (table === "Asset") {
+          return {
+            select: (columns: string) => {
+              if (columns === "name") {
+                return {
+                  in: async (_col: string, names: string[]) => {
+                    assetSelectChunks.push(names);
+                    // Mark first file as still used by another asset.
+                    return {
+                      data: names.includes(assetRows[0].name)
+                        ? [{ name: assetRows[0].name }]
+                        : [],
+                      error: null,
+                    };
+                  },
+                };
+              }
+              return {
+                in: () => ({
+                  eq: async () => ({ data: assetRows, error: null }),
+                }),
+              };
+            },
+            delete: () => ({
+              in: () => ({
+                eq: async () => ({ error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === "Project") {
+          return {
+            update: () => ({
+              eq: () => ({
+                in: async () => ({ error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === "File") {
+          return {
+            update: () => ({
+              in: async (_col: string, names: string[]) => {
+                fileUpdateChunks.push(names);
+                return { error: null };
+              },
+            }),
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      },
+    };
+
+    await deleteAssetsWithClient(
+      { projectId, ids: assetRows.map(({ id }) => id) },
+      fakeClient as never
+    );
+
+    expect(assetSelectChunks.length).toBeGreaterThan(1);
+    expect(assetSelectChunks.flat()).toHaveLength(40);
+    expect(fileUpdateChunks.length).toBeGreaterThan(1);
+    expect(fileUpdateChunks.flat()).toHaveLength(39);
+    expect(fileUpdateChunks.flat()).not.toContain(assetRows[0].name);
+  });
 });
 
 describe("patchAssets (msw)", () => {

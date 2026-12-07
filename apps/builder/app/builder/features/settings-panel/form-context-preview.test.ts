@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { DataSource, Instances, Props } from "@webstudio-is/sdk";
 import { encodeDataVariableId } from "@webstudio-is/sdk";
 import { getCompletionTarget } from "~/builder/shared/expression-editor";
-import { evaluateExpressionWithinScope } from "~/builder/shared/binding-popover";
+import { computeExpressionWithinScope } from "@webstudio-is/project-build/runtime";
 import { getResourceScopeForInstance } from "./resource-scope";
 import {
   getFormDataPreview,
@@ -91,9 +91,9 @@ test("Form file metadata is suggested only for its bound output variable", async
     })
   ).toBeUndefined();
   expect(scope[key].files).toEqual([]);
-  expect(
-    await evaluateExpressionWithinScope(`${key}.files.length`, scope)
-  ).toBe(0);
+  expect(await computeExpressionWithinScope(`${key}.files.length`, scope)).toBe(
+    0
+  );
   expect(completionScope[key]).not.toBe(scope[key]);
   expect(
     getFormProgressCompletionScope({ ...args, scope: { [otherKey]: actual } })

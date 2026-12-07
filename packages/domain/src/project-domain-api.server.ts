@@ -19,12 +19,17 @@ import {
   getProjectPlanFeatures,
   type AppContext,
 } from "@webstudio-is/trpc-interface/index.server";
+import type { Database } from "@webstudio-is/postgrest/index.server";
 import { PrePublishAuditError } from "@webstudio-is/project-build/runtime";
 import { db } from "./db";
 import { validateDomain } from "./db/validate";
 
 type LoadedProject = Awaited<ReturnType<typeof projectApi.loadById>>;
 type ProjectDomain = LoadedProject["domainsVirtual"][number];
+type DomainStatusCheckAttemptUpdate =
+  Database["public"]["Tables"]["Domain"]["Update"] & {
+    lastStatusCheckAttemptAt: string | null;
+  };
 export const getVisiblePublishFindings = (
   findings: PrePublishAuditError["findings"],
   allowPublishLogs: boolean | undefined
@@ -563,7 +568,9 @@ export const updateProjectDomain = async (
         status: "INITIALIZING",
         error: null,
         txtRecord: null,
-      })
+        updatedAt: new Date().toISOString(),
+        lastStatusCheckAttemptAt: null,
+      } as DomainStatusCheckAttemptUpdate)
       .eq("id", input.domainId);
     if (result.error) {
       throw result.error;

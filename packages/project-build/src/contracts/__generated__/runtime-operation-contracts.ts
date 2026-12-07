@@ -8037,7 +8037,156 @@ export const runtimeOperationContractData = [
                   type: "string",
                   const: "page",
                 },
-                page: {},
+                page: {
+                  type: "object",
+                  properties: {
+                    id: {
+                      type: "string",
+                    },
+                    name: {
+                      type: "string",
+                    },
+                    title: {
+                      type: "string",
+                    },
+                    history: {
+                      type: "array",
+                      items: {
+                        type: "string",
+                      },
+                    },
+                    rootInstanceId: {
+                      type: "string",
+                    },
+                    systemDataSourceId: {
+                      type: "string",
+                    },
+                    meta: {
+                      type: "object",
+                      properties: {
+                        description: {
+                          type: "string",
+                        },
+                        title: {
+                          type: "string",
+                        },
+                        excludePageFromSearch: {
+                          type: "string",
+                        },
+                        language: {
+                          type: "string",
+                        },
+                        socialImageAssetId: {
+                          type: "string",
+                        },
+                        socialImageUrl: {
+                          type: "string",
+                        },
+                        status: {
+                          type: "string",
+                        },
+                        redirect: {
+                          type: "string",
+                        },
+                        documentType: {
+                          type: "string",
+                          enum: ["html", "xml", "text"],
+                        },
+                        content: {
+                          type: "string",
+                        },
+                        auth: {
+                          anyOf: [
+                            {
+                              type: "object",
+                              properties: {
+                                method: {
+                                  type: "string",
+                                  const: "basic",
+                                },
+                                login: {
+                                  type: "string",
+                                },
+                                password: {
+                                  type: "string",
+                                },
+                              },
+                              required: ["method", "login", "password"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "basic",
+                                },
+                                login: {
+                                  type: "string",
+                                },
+                                password: {
+                                  type: "string",
+                                },
+                              },
+                              required: ["type", "login", "password"],
+                            },
+                          ],
+                        },
+                        custom: {
+                          type: "array",
+                          items: {
+                            type: "object",
+                            properties: {
+                              property: {
+                                type: "string",
+                              },
+                              content: {
+                                type: "string",
+                              },
+                            },
+                            required: ["property", "content"],
+                          },
+                        },
+                      },
+                      required: [],
+                    },
+                    marketplace: {
+                      type: "object",
+                      properties: {
+                        include: {
+                          type: "boolean",
+                        },
+                        category: {
+                          type: "string",
+                        },
+                        thumbnailAssetId: {
+                          type: "string",
+                        },
+                      },
+                      required: [],
+                    },
+                    path: {
+                      anyOf: [
+                        {
+                          type: "string",
+                        },
+                        {
+                          type: "string",
+                        },
+                      ],
+                    },
+                    isDraft: {
+                      type: "boolean",
+                    },
+                  },
+                  required: [
+                    "id",
+                    "name",
+                    "title",
+                    "rootInstanceId",
+                    "meta",
+                    "path",
+                  ],
+                },
                 rootFragment: {
                   type: "object",
                   properties: {
@@ -14603,7 +14752,7 @@ export const runtimeOperationContractData = [
                   ],
                 },
               },
-              required: ["type", "rootFragment", "bodyFragment"],
+              required: ["type", "page", "rootFragment", "bodyFragment"],
             },
             {
               type: "object",
@@ -14612,7 +14761,115 @@ export const runtimeOperationContractData = [
                   type: "string",
                   const: "template",
                 },
-                template: {},
+                template: {
+                  type: "object",
+                  properties: {
+                    id: {
+                      type: "string",
+                    },
+                    name: {
+                      type: "string",
+                    },
+                    title: {
+                      type: "string",
+                    },
+                    rootInstanceId: {
+                      type: "string",
+                    },
+                    systemDataSourceId: {
+                      type: "string",
+                    },
+                    meta: {
+                      type: "object",
+                      properties: {
+                        description: {
+                          type: "string",
+                        },
+                        title: {
+                          type: "string",
+                        },
+                        excludePageFromSearch: {
+                          type: "string",
+                        },
+                        language: {
+                          type: "string",
+                        },
+                        socialImageAssetId: {
+                          type: "string",
+                        },
+                        socialImageUrl: {
+                          type: "string",
+                        },
+                        status: {
+                          type: "string",
+                        },
+                        redirect: {
+                          type: "string",
+                        },
+                        documentType: {
+                          type: "string",
+                          enum: ["html", "xml", "text"],
+                        },
+                        content: {
+                          type: "string",
+                        },
+                        auth: {
+                          anyOf: [
+                            {
+                              type: "object",
+                              properties: {
+                                method: {
+                                  type: "string",
+                                  const: "basic",
+                                },
+                                login: {
+                                  type: "string",
+                                },
+                                password: {
+                                  type: "string",
+                                },
+                              },
+                              required: ["method", "login", "password"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "basic",
+                                },
+                                login: {
+                                  type: "string",
+                                },
+                                password: {
+                                  type: "string",
+                                },
+                              },
+                              required: ["type", "login", "password"],
+                            },
+                          ],
+                        },
+                        custom: {
+                          type: "array",
+                          items: {
+                            type: "object",
+                            properties: {
+                              property: {
+                                type: "string",
+                              },
+                              content: {
+                                type: "string",
+                              },
+                            },
+                            required: ["property", "content"],
+                          },
+                        },
+                      },
+                      required: [],
+                    },
+                  },
+                  required: ["id", "name", "title", "rootInstanceId", "meta"],
+                },
                 rootFragment: {
                   type: "object",
                   properties: {
@@ -21178,7 +21435,7 @@ export const runtimeOperationContractData = [
                   ],
                 },
               },
-              required: ["type", "rootFragment", "bodyFragment"],
+              required: ["type", "template", "rootFragment", "bodyFragment"],
             },
             {
               $ref: "#/$defs/__schema2",
@@ -23865,7 +24122,34 @@ export const runtimeOperationContractData = [
               type: "string",
               const: "folder",
             },
-            folder: {},
+            folder: {
+              type: "object",
+              properties: {
+                id: {
+                  type: "string",
+                },
+                name: {
+                  type: "string",
+                },
+                slug: {
+                  type: "string",
+                },
+                children: {
+                  type: "array",
+                  items: {
+                    anyOf: [
+                      {
+                        type: "string",
+                      },
+                      {
+                        type: "string",
+                      },
+                    ],
+                  },
+                },
+              },
+              required: ["id", "name", "slug", "children"],
+            },
             children: {
               type: "array",
               items: {
@@ -23877,7 +24161,156 @@ export const runtimeOperationContractData = [
                         type: "string",
                         const: "page",
                       },
-                      page: {},
+                      page: {
+                        type: "object",
+                        properties: {
+                          id: {
+                            type: "string",
+                          },
+                          name: {
+                            type: "string",
+                          },
+                          title: {
+                            type: "string",
+                          },
+                          history: {
+                            type: "array",
+                            items: {
+                              type: "string",
+                            },
+                          },
+                          rootInstanceId: {
+                            type: "string",
+                          },
+                          systemDataSourceId: {
+                            type: "string",
+                          },
+                          meta: {
+                            type: "object",
+                            properties: {
+                              description: {
+                                type: "string",
+                              },
+                              title: {
+                                type: "string",
+                              },
+                              excludePageFromSearch: {
+                                type: "string",
+                              },
+                              language: {
+                                type: "string",
+                              },
+                              socialImageAssetId: {
+                                type: "string",
+                              },
+                              socialImageUrl: {
+                                type: "string",
+                              },
+                              status: {
+                                type: "string",
+                              },
+                              redirect: {
+                                type: "string",
+                              },
+                              documentType: {
+                                type: "string",
+                                enum: ["html", "xml", "text"],
+                              },
+                              content: {
+                                type: "string",
+                              },
+                              auth: {
+                                anyOf: [
+                                  {
+                                    type: "object",
+                                    properties: {
+                                      method: {
+                                        type: "string",
+                                        const: "basic",
+                                      },
+                                      login: {
+                                        type: "string",
+                                      },
+                                      password: {
+                                        type: "string",
+                                      },
+                                    },
+                                    required: ["method", "login", "password"],
+                                  },
+                                  {
+                                    type: "object",
+                                    properties: {
+                                      type: {
+                                        type: "string",
+                                        const: "basic",
+                                      },
+                                      login: {
+                                        type: "string",
+                                      },
+                                      password: {
+                                        type: "string",
+                                      },
+                                    },
+                                    required: ["type", "login", "password"],
+                                  },
+                                ],
+                              },
+                              custom: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    property: {
+                                      type: "string",
+                                    },
+                                    content: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["property", "content"],
+                                },
+                              },
+                            },
+                            required: [],
+                          },
+                          marketplace: {
+                            type: "object",
+                            properties: {
+                              include: {
+                                type: "boolean",
+                              },
+                              category: {
+                                type: "string",
+                              },
+                              thumbnailAssetId: {
+                                type: "string",
+                              },
+                            },
+                            required: [],
+                          },
+                          path: {
+                            anyOf: [
+                              {
+                                type: "string",
+                              },
+                              {
+                                type: "string",
+                              },
+                            ],
+                          },
+                          isDraft: {
+                            type: "boolean",
+                          },
+                        },
+                        required: [
+                          "id",
+                          "name",
+                          "title",
+                          "rootInstanceId",
+                          "meta",
+                          "path",
+                        ],
+                      },
                       rootFragment: {
                         type: "object",
                         properties: {
@@ -30859,7 +31292,7 @@ export const runtimeOperationContractData = [
                         ],
                       },
                     },
-                    required: ["type", "rootFragment", "bodyFragment"],
+                    required: ["type", "page", "rootFragment", "bodyFragment"],
                   },
                   {
                     $ref: "#/$defs/__schema2",
@@ -30868,7 +31301,7 @@ export const runtimeOperationContractData = [
               },
             },
           },
-          required: ["type", "children"],
+          required: ["type", "folder", "children"],
         },
       },
     },

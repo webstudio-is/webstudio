@@ -856,13 +856,13 @@ test("times out a stalled screenshot after preview start and releases its sessio
   expect(stop).toHaveBeenCalledOnce();
 });
 
-test("preserves browser phase timeout details instead of the outer watchdog", async () => {
+test("preserves browser phase timeout details reported within the deadline", async () => {
   const phaseError = Object.assign(
     new Error("Page did not reach load within 5ms."),
     { code: "SCREENSHOT_TIMEOUT" }
   );
   const captureScreenshot = vi.fn(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 1));
     throw phaseError;
   });
   const handlers = createMcpPreviewHandlers({
@@ -1206,46 +1206,175 @@ test("captures one session page across multiple viewports through resize", async
   expect(preview.startAndWait).not.toHaveBeenCalled();
 });
 
-test("allows each resized capture its configured timeout", async () => {
+test("reports lifecycleTimings for responsive captures and reuses one iterative preview across repeats", async () => {
   vi.useFakeTimers();
   try {
+    let running = false;
+    let stale = true;
+    const preview = {
+      status: vi.fn(() =>
+        running
+          ? {
+              url: "http://127.0.0.1:3000/",
+              running: true as const,
+              mode: "iterative" as const,
+            }
+          : { running: false as const }
+      ),
+      startAndWait: vi.fn(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 120));
+        running = true;
+        return {
+          url: "http://127.0.0.1:3000/",
+          running: true as const,
+          mode: "iterative" as const,
+        };
+      }),
+      resolveUrl: vi.fn((path: string) => `http://127.0.0.1:3000${path}`),
+    };
+    const capture = createCaptureScreenshotMock([]);
+    let captureDurationMs = 350;
+    const capturePage = vi.fn(
+      async (optionsList: Array<Parameters<typeof capture>[0]>) => {
+        await new Promise<void>((resolve) =>
+          setTimeout(resolve, captureDurationMs)
+        );
+        return await Promise.all(optionsList.map(capture));
+      }
+    );
+    const createCaptureSession = vi.fn(() => ({
+      capture,
+      capturePage,
+      close: vi.fn(async () => undefined),
+    }));
+    const handlers = createMcpPreviewHandlers({
+      preview,
+      isStale: () => stale,
+      markFresh: () => {
+        stale = false;
+      },
+      preparePreview: vi.fn(async () => ({ cwd: "/tmp/generated-preview" })),
+      createCaptureSession,
+    });
+
+    const firstPending = handlers.capturePageScreenshots([
+      {
+        path: "/responsive",
+        source: "session",
+        viewport: { width: 1440, height: 900 },
+      },
+      {
+        path: "/responsive",
+        source: "session",
+        viewport: { width: 390, height: 844 },
+      },
+    ]);
+    await vi.advanceTimersByTimeAsync(470);
+    const firstResults = await firstPending;
+
+    expect(firstResults).toHaveLength(2);
+    for (const result of firstResults) {
+      expect(result.lifecycleTimings).toEqual({
+        previewRefreshMs: 120,
+        captureMs: 350,
+        totalMs: 470,
+      });
+    }
+
+    captureDurationMs = 180;
+    const secondPending = handlers.capturePageScreenshots([
+      {
+        path: "/responsive",
+        source: "session",
+        viewport: { width: 1440, height: 900 },
+      },
+      {
+        path: "/responsive",
+        source: "session",
+        viewport: { width: 390, height: 844 },
+      },
+    ]);
+    await vi.advanceTimersByTimeAsync(180);
+    const secondResults = await secondPending;
+
+    expect(secondResults).toHaveLength(2);
+    for (const result of secondResults) {
+      expect(result.lifecycleTimings).toEqual({
+        previewRefreshMs: 0,
+        captureMs: 180,
+        totalMs: 180,
+      });
+    }
+    expect(preview.startAndWait).toHaveBeenCalledOnce();
+    expect(createCaptureSession).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("shares one configured timeout across viewports of one page without summing per viewport", async () => {
+  vi.useFakeTimers();
+  try {
+    const close = vi.fn(async () => undefined);
     const preview = {
       status: vi.fn(() => ({
         url: "http://127.0.0.1:3000/",
-        running: true,
+        running: true as const,
         mode: "iterative" as const,
       })),
       startAndWait: vi.fn(),
       resolveUrl: vi.fn((path: string) => `http://127.0.0.1:3000${path}`),
     };
-    const capture = createCaptureScreenshotMock([]);
     const capturePage = vi.fn(
-      async (optionsList: Array<Parameters<typeof capture>[0]>) => {
-        await new Promise<void>((resolve) => setTimeout(resolve, 6));
-        return await Promise.all(optionsList.map(capture));
-      }
+      (_options: Array<{ timeout?: number }>) =>
+        new Promise<never>(() => undefined)
     );
     const handlers = createMcpPreviewHandlers({
       preview,
       isStale: () => false,
-      createCaptureSession: () => ({
-        capture,
+      createCaptureSession: vi.fn(() => ({
+        capture: vi.fn(),
         capturePage,
-        close: vi.fn(async () => undefined),
-      }),
+        close,
+      })) as never,
     });
 
-    const captures = handlers.capturePageScreenshots(
-      [375, 1440].map((width) => ({
-        path: "/responsive",
-        source: "session" as const,
-        viewport: { width, height: 900 },
-        timeout: 5,
-      }))
-    );
-    await vi.advanceTimersByTimeAsync(6);
+    let settled:
+      | { status: "resolved" | "rejected"; value: unknown }
+      | undefined;
+    const captures = handlers
+      .capturePageScreenshots(
+        [375, 1440].map((width) => ({
+          path: "/responsive",
+          source: "session" as const,
+          viewport: { width, height: 900 },
+          timeout: width === 375 ? 50 : 80,
+        }))
+      )
+      .then(
+        (value) => {
+          settled = { status: "resolved", value };
+        },
+        (value: unknown) => {
+          settled = { status: "rejected", value };
+        }
+      );
 
-    await expect(captures).resolves.toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(
+      capturePage.mock.calls[0]?.[0].map(({ timeout }) => timeout)
+    ).toEqual([80, 80]);
+    // One page across two viewports must share a single 80ms budget, not 130ms.
+    await vi.advanceTimersByTimeAsync(80);
+    expect(settled).toEqual({
+      status: "rejected",
+      value: expect.objectContaining({
+        code: "SCREENSHOT_TIMEOUT",
+        message: "Screenshot capture did not finish within 80ms.",
+      }),
+    });
+    await captures;
+    expect(close).toHaveBeenCalledOnce();
   } finally {
     vi.useRealTimers();
   }
@@ -1342,6 +1471,298 @@ test("times out a stalled responsive capture and releases its session", async ()
     )
   ).rejects.toMatchObject({ code: "SCREENSHOT_TIMEOUT" });
   expect(close).toHaveBeenCalledOnce();
+});
+
+test("does not delay SCREENSHOT_TIMEOUT while a slow capture session closes", async () => {
+  vi.useFakeTimers();
+  try {
+    let releaseClose: () => void = () => undefined;
+    let rejectCapture: (error: unknown) => void = () => undefined;
+    const interruptedCapture = new Promise<never>((_, reject) => {
+      rejectCapture = reject;
+    });
+    const slowClose = vi.fn(() => {
+      rejectCapture(
+        new BrowserSessionClosedError("Browser DevTools connection closed.")
+      );
+      return new Promise<void>((resolve) => {
+        releaseClose = resolve;
+      });
+    });
+    const healthyClose = vi.fn(async () => undefined);
+    const healthyCapture = createCaptureScreenshotMock([]);
+    let sessionCount = 0;
+    let running = true;
+    const stop = vi.fn(async () => {
+      running = false;
+      return { running: false as const };
+    });
+    const preview = {
+      status: vi.fn(() =>
+        running
+          ? {
+              url: "http://127.0.0.1:3000/",
+              running: true as const,
+              mode: "iterative" as const,
+            }
+          : { running: false as const }
+      ),
+      startAndWait: vi.fn(),
+      resolveUrl: vi.fn((path: string) => `http://127.0.0.1:3000${path}`),
+      stop,
+    };
+    const handlers = createMcpPreviewHandlers({
+      preview,
+      isStale: () => false,
+      createCaptureSession: vi.fn(() => {
+        sessionCount += 1;
+        if (sessionCount === 1) {
+          return {
+            capture: vi.fn(() => interruptedCapture),
+            capturePage: vi.fn(() => interruptedCapture),
+            close: slowClose,
+          };
+        }
+        return {
+          capture: healthyCapture,
+          capturePage: vi.fn(
+            async (optionsList) =>
+              await Promise.all(optionsList.map(healthyCapture))
+          ),
+          close: healthyClose,
+        };
+      }) as never,
+    });
+
+    let settled:
+      | { status: "resolved" | "rejected"; value: unknown }
+      | undefined;
+    const timedOut = handlers
+      .capturePageScreenshots([
+        {
+          path: "/article#heading",
+          source: "session",
+          mode: "iterative",
+          viewport: { width: 1440, height: 900 },
+          timeout: 50,
+        },
+      ])
+      .then(
+        (value) => {
+          settled = { status: "resolved", value };
+        },
+        (value: unknown) => {
+          settled = { status: "rejected", value };
+        }
+      );
+
+    // Capture timeout returns without waiting for the browser to close.
+    await vi.advanceTimersByTimeAsync(50);
+    expect(settled).toEqual({
+      status: "rejected",
+      value: expect.objectContaining({ code: "SCREENSHOT_TIMEOUT" }),
+    });
+    await timedOut;
+    expect(slowClose).toHaveBeenCalledOnce();
+
+    let recoveredSettlement:
+      | { status: "resolved" | "rejected"; value: unknown }
+      | undefined;
+    const recovered = handlers
+      .capturePageScreenshots([
+        {
+          path: "/article#heading",
+          source: "session",
+          mode: "iterative",
+          viewport: { width: 1440, height: 900 },
+          timeout: 50,
+        },
+      ])
+      .then(
+        (value) => {
+          recoveredSettlement = { status: "resolved", value };
+        },
+        (value: unknown) => {
+          recoveredSettlement = { status: "rejected", value };
+        }
+      );
+    await vi.advanceTimersByTimeAsync(50);
+    expect(sessionCount).toBe(1);
+    expect(recoveredSettlement).toEqual({
+      status: "rejected",
+      value: expect.objectContaining({ code: "SCREENSHOT_TIMEOUT" }),
+    });
+    await recovered;
+
+    releaseClose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sessionCount).toBe(1);
+
+    const healthyResult = handlers.capturePageScreenshots([
+      {
+        path: "/article#heading",
+        source: "session",
+        mode: "iterative",
+        viewport: { width: 1440, height: 900 },
+        timeout: 50,
+      },
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(healthyResult).resolves.toHaveLength(1);
+    expect(sessionCount).toBe(2);
+    expect(healthyCapture).toHaveBeenCalledOnce();
+
+    await expect(handlers.stopPreview()).resolves.toEqual({ running: false });
+    expect(healthyClose).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("does not retry route capture after its timeout while waiting", async () => {
+  vi.useFakeTimers();
+  try {
+    let releaseSleep: () => void = () => undefined;
+    const baseCapture = createCaptureScreenshotMock([]);
+    const capture = vi.fn(async (options) => ({
+      ...(await baseCapture(options)),
+      navigation: { generatedSiteRootPresent: false },
+    }));
+    const close = vi.fn(async () => undefined);
+    const preview = {
+      status: vi.fn(() => ({
+        url: "http://127.0.0.1:3000/",
+        running: true as const,
+        mode: "iterative" as const,
+      })),
+      startAndWait: vi.fn(),
+      resolveUrl: vi.fn((path: string) => `http://127.0.0.1:3000${path}`),
+    };
+    const handlers = createMcpPreviewHandlers({
+      preview,
+      isStale: () => false,
+      createCaptureSession: vi.fn(() => ({
+        capture,
+        capturePage: vi.fn(),
+        close,
+      })) as never,
+      sleep: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseSleep = resolve;
+          })
+      ),
+    });
+
+    const timedOut = handlers
+      .captureScreenshot({
+        path: "/article#heading",
+        source: "session",
+        mode: "iterative",
+        viewport: { width: 1440, height: 900 },
+        timeout: 50,
+      })
+      .then(
+        () => ({ status: "resolved" as const }),
+        (value: unknown) => ({ status: "rejected" as const, value })
+      );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(capture).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(50);
+    await expect(timedOut).resolves.toEqual({
+      status: "rejected",
+      value: expect.objectContaining({ code: "SCREENSHOT_TIMEOUT" }),
+    });
+    expect(close).toHaveBeenCalledOnce();
+
+    releaseSleep();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(capture).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("does not report retry progress, sleep, or retry when capture resolves after timeout", async () => {
+  vi.useFakeTimers();
+  try {
+    type MockCaptureResult = Awaited<
+      ReturnType<ReturnType<typeof createCaptureScreenshotMock>>
+    > & {
+      navigation?: { generatedSiteRootPresent: boolean };
+    };
+    let resolveCapture: (value: MockCaptureResult) => void = () => undefined;
+    const baseCapture = createCaptureScreenshotMock([]);
+    const capture = vi.fn(
+      () =>
+        new Promise<MockCaptureResult>((resolve) => {
+          resolveCapture = resolve;
+        })
+    );
+    const close = vi.fn(async () => undefined);
+    const sleep = vi.fn(async () => undefined);
+    const progress = { report: vi.fn() };
+    const preview = {
+      status: vi.fn(() => ({
+        url: "http://127.0.0.1:3000/",
+        running: true as const,
+        mode: "iterative" as const,
+      })),
+      startAndWait: vi.fn(),
+      resolveUrl: vi.fn((path: string) => `http://127.0.0.1:3000${path}`),
+    };
+    const handlers = createMcpPreviewHandlers({
+      preview,
+      isStale: () => false,
+      createCaptureSession: vi.fn(() => ({
+        capture,
+        capturePage: vi.fn(),
+        close,
+      })) as never,
+      sleep,
+    });
+
+    const timedOut = handlers
+      .captureScreenshot(
+        {
+          path: "/article",
+          source: "session",
+          mode: "iterative",
+          viewport: { width: 1440, height: 900 },
+          timeout: 50,
+        },
+        progress
+      )
+      .then(
+        () => ({ status: "resolved" as const }),
+        (value: unknown) => ({ status: "rejected" as const, value })
+      );
+
+    await vi.advanceTimersByTimeAsync(50);
+    await expect(timedOut).resolves.toEqual({
+      status: "rejected",
+      value: expect.objectContaining({ code: "SCREENSHOT_TIMEOUT" }),
+    });
+
+    progress.report.mockClear();
+    resolveCapture({
+      ...(await baseCapture({
+        url: "http://127.0.0.1:3000/article",
+        width: 1440,
+        height: 900,
+      })),
+      navigation: { generatedSiteRootPresent: false },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(progress.report).not.toHaveBeenCalled();
+    expect(sleep).not.toHaveBeenCalled();
+    expect(capture).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test.each([

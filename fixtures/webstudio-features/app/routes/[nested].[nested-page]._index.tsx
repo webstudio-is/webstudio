@@ -374,6 +374,7 @@ const PageBoundary = memo(
 const Outlet = () => {
   const { system, resources, url, pageMeta, host } =
     useLoaderData<typeof loader>();
+  const canonicalUrl = `${system.origin}${system.pathname}`;
   const sdkContext = useMemo(
     () => ({
       ...constants,
@@ -389,7 +390,7 @@ const Outlet = () => {
     <ReactSdkContext.Provider value={sdkContext}>
       <PageBoundary url={url} system={system} />
       <PageSettingsMeta
-        url={url}
+        url={canonicalUrl}
         pageMeta={pageMeta}
         host={host}
         siteName={siteName}

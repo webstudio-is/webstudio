@@ -10,25 +10,28 @@ export const transferFragmentAssets = async ({
   projectId,
   fragments,
   importAssets,
+  onProgress,
 }: {
   sourceOrigin: string | undefined;
   projectId: string;
   fragments: WebstudioFragment[];
   importAssets: typeof builderApi.importAssets;
+  onProgress?: (value: number) => void;
 }) => {
   try {
-    const result = await importFragmentAssets(fragments, (assets) =>
-      importAssets(
-        projectId,
-        assets.map((asset) => ({
-          asset,
-          url:
-            sourceOrigin === undefined
-              ? undefined
-              : getAssetUrl(asset, sourceOrigin).href,
-        }))
-      )
-    );
+    const result = await importFragmentAssets(fragments, (assets) => {
+      const sources = assets.map((asset) => ({
+        asset,
+        url:
+          sourceOrigin === undefined
+            ? undefined
+            : getAssetUrl(asset, sourceOrigin).href,
+      }));
+      if (onProgress === undefined) {
+        return importAssets(projectId, sources);
+      }
+      return importAssets(projectId, sources, { onProgress });
+    });
     return { success: true, ...result } as const;
   } catch {
     return { success: false, error: assetTransferError } as const;

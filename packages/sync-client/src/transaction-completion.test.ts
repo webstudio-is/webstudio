@@ -59,4 +59,30 @@ describe("createTransactionCompletionStore", () => {
 
     vi.useRealTimers();
   });
+
+  test("invokes onFailure on transaction failure or timeout", () => {
+    vi.useFakeTimers();
+    try {
+      const store = createTransactionCompletionStore();
+      const onSuccess = vi.fn();
+      const onFailure = vi.fn();
+
+      store.onNextTransactionComplete(onSuccess, onFailure);
+      store.$lastTransactionId.set("tx-fail");
+      store.completeTransaction("tx-fail", false);
+
+      expect(onSuccess).not.toHaveBeenCalled();
+      expect(onFailure).toHaveBeenCalledOnce();
+
+      const onTimeoutSuccess = vi.fn();
+      const onTimeoutFailure = vi.fn();
+      store.onNextTransactionComplete(onTimeoutSuccess, onTimeoutFailure);
+      vi.advanceTimersByTime(60_000);
+
+      expect(onTimeoutSuccess).not.toHaveBeenCalled();
+      expect(onTimeoutFailure).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

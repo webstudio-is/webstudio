@@ -446,6 +446,7 @@ const registerMutationRoot = (
     mutationRevision: 0,
     projectId: entry.projectId,
     assetId: entry.assetId,
+    dependencyAssetIds: new Set(entry.dependencyAssetIds),
     identity: entry.root.identity,
     diagnostics: entry.diagnostics,
     document: entry.root.document,
@@ -2198,27 +2199,38 @@ export const getExternalContentRootAssets = ({
 }) => {
   const assets = new Map<string, WebstudioFragment["assets"][number]>();
   const projectAssets = getWebstudioData().assets;
-  for (const entry of roots.values()) {
+  const sourceRoots =
+    roots.size > 0 ? roots.values() : getExternalContentRoots().values();
+  for (const entry of sourceRoots) {
+    const renderScope =
+      "sourceRenderScope" in entry
+        ? entry.sourceRenderScope
+        : entry.renderScope;
     if (
       entry.projectId !== projectId ||
+      entry.sourceBlockInstanceId === undefined ||
       blockInstanceIds.has(entry.sourceBlockInstanceId) === false ||
       (renderScopes !== undefined &&
-        renderScopes.has(entry.renderScope) === false)
+        (renderScope === undefined || renderScopes.has(renderScope) === false))
     ) {
       continue;
     }
-    const sourceAsset = projectAssets.get(entry.assetId);
-    if (sourceAsset !== undefined) {
-      assets.set(sourceAsset.id, sourceAsset);
+    if (entry.assetId !== undefined) {
+      const sourceAsset = projectAssets.get(entry.assetId);
+      if (sourceAsset !== undefined) {
+        assets.set(sourceAsset.id, sourceAsset);
+      }
     }
-    for (const assetId of entry.dependencyAssetIds) {
+    for (const assetId of entry.dependencyAssetIds ?? []) {
       const asset = projectAssets.get(assetId);
       if (asset !== undefined) {
         assets.set(asset.id, asset);
       }
     }
-    for (const asset of entry.root.fragment.assets) {
-      assets.set(asset.id, asset);
+    if ("root" in entry) {
+      for (const asset of entry.root.fragment.assets) {
+        assets.set(asset.id, asset);
+      }
     }
   }
   return Array.from(assets.values());

@@ -1,6 +1,6 @@
 import { createRecursiveProxy } from "@trpc/server/shared";
 import invariant from "tiny-invariant";
-import { toast } from "@webstudio-is/design-system";
+import { globalProgress, toast } from "@webstudio-is/design-system";
 import {
   importAssets,
   uploadAssets,
@@ -22,6 +22,13 @@ import { $authToken } from "./nano-states";
 import { asset, type Asset } from "@webstudio-is/sdk";
 import { commitAssetContentUpdate } from "~/builder/shared/assets/update-asset-content";
 import { disposeExternalContentProject } from "./external-content-roots";
+import { draftPersistence } from "./sync/draft-persistence";
+import {
+  getPageClipboardGrant,
+  transferBuilderPage,
+} from "./copy-paste/transfer-page.client";
+import { pageCopyError } from "@webstudio-is/project-build/transfer";
+import { rewriteTransferredDocumentAssetReferences } from "./copy-paste/mdx-asset-transfer";
 
 const apiWindowNamespace = "__webstudio__$__builderApi";
 
@@ -44,7 +51,7 @@ const canAccessAssetContent = ({
       asset.type === "file" &&
       ["md", "mdx"].includes(asset.format.toLowerCase());
 
-type ToastHandler = (message: string) => void;
+type ToastHandler = (message: string, options?: { copyText?: string }) => void;
 
 const isSafeMode = (() => {
   if (typeof window === "undefined") {
@@ -84,15 +91,57 @@ const _builderApi = {
     error: toast.error as ToastHandler,
     success: toast.success as ToastHandler,
   },
-  uploadImages: async (srcs: string[]) => {
+  globalProgress: {
+    start: globalProgress.start,
+  },
+  uploadImages: async (
+    srcs: string[],
+    options?: { onProgress?: (value: number) => void }
+  ) => {
     const urlToIds = await uploadAssets(
       "image",
-      srcs.map((src) => new URL(src))
+      srcs.map((src) => new URL(src)),
+      {},
+      { onProgress: options?.onProgress }
     );
 
     return new Map([...urlToIds.entries()].map(([url, id]) => [url.href, id]));
   },
   importAssets,
+  issuePageClipboardGrant: async ({
+    projectId,
+    item,
+    sourceCatalog,
+  }: {
+    projectId: string;
+    item: Parameters<typeof getPageClipboardGrant>[0]["item"];
+    sourceCatalog: Parameters<typeof getPageClipboardGrant>[0]["sourceCatalog"];
+  }) => {
+    if (draftPersistence.isActive(projectId)) {
+      try {
+        await draftPersistence.wait(projectId, {
+          signal: AbortSignal.timeout(30_000),
+        });
+      } catch {
+        throw pageCopyError("PAGE_COPY_RECOPY_REQUIRED");
+      }
+    }
+    return getPageClipboardGrant({
+      projectId,
+      item,
+      sourceCatalog,
+      request: builderFetch,
+      authToken: $authToken.get(),
+    });
+  },
+  transferPage: (
+    ...args: Parameters<typeof transferBuilderPage>
+  ): ReturnType<typeof transferBuilderPage> => transferBuilderPage(...args),
+  rewriteTransferredDocumentAssetReferences: (
+    ...args: Parameters<typeof rewriteTransferredDocumentAssetReferences>
+  ): ReturnType<typeof rewriteTransferredDocumentAssetReferences> =>
+    rewriteTransferredDocumentAssetReferences(...args),
+  hasPageCopyAuthToken: () => $authToken.get() !== undefined,
   showDesignTokenImportDialog,
   showTokenConflictDialog,
   showRootStyleConflictDialog,

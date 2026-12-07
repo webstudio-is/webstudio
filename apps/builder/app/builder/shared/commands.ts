@@ -10,7 +10,12 @@ import {
 } from "@webstudio-is/project-build/runtime";
 import { toggleInstanceShow } from "~/shared/instance-utils/mutation";
 import { insertWebstudioFragmentAt } from "~/shared/instance-utils/insert";
-import { toast } from "@webstudio-is/design-system";
+import {
+  copyTextToClipboard,
+  toast,
+  treeMoveShortcuts,
+  type TreeMoveDirection,
+} from "@webstudio-is/design-system";
 import {
   ROOT_INSTANCE_ID,
   isComponentDetachable,
@@ -105,6 +110,7 @@ import {
   emitPaste,
   cutInstance,
 } from "~/shared/copy-paste/copy-paste";
+import { getInstanceLink } from "~/shared/instance-utils/link";
 import {
   getDeletablePageActionTarget,
   getPageActionTarget,
@@ -291,42 +297,50 @@ const requestSelectedPageItemDelete = () => {
 
 type InstanceMoveDirection = "up" | "down" | "intoPreviousSibling" | "out";
 
-export const instanceMoveCommandMetas = [
-  {
+const instanceMoveMetaByTreeDirection = {
+  up: {
     name: "moveInstanceUp",
     label: "Move up",
     description: "Move selected instance above the previous sibling",
     direction: "up",
-    shortcut: "arrowup",
   },
-  {
+  down: {
     name: "moveInstanceDown",
     label: "Move down",
     description: "Move selected instance below the next sibling",
     direction: "down",
-    shortcut: "arrowdown",
   },
-  {
+  out: {
     name: "moveInstanceOut",
     label: "Move out",
     description: "Move selected instance out of its parent",
     direction: "out",
-    shortcut: "arrowleft",
   },
-  {
+  in: {
     name: "moveInstanceIntoPreviousSibling",
     label: "Move in",
     description: "Move selected instance into the previous sibling",
     direction: "intoPreviousSibling",
-    shortcut: "arrowright",
   },
-] as const satisfies readonly {
-  name: string;
-  label: string;
-  description: string;
-  direction: InstanceMoveDirection;
-  shortcut: string;
-}[];
+} as const satisfies Record<
+  TreeMoveDirection,
+  {
+    name: string;
+    label: string;
+    description: string;
+    direction: InstanceMoveDirection;
+  }
+>;
+
+export const getInstanceMoveCommandName = (direction: TreeMoveDirection) =>
+  instanceMoveMetaByTreeDirection[direction].name;
+
+export const instanceMoveCommandMetas = treeMoveShortcuts.map(
+  ({ direction, key }) => ({
+    ...instanceMoveMetaByTreeDirection[direction],
+    shortcut: key.toLowerCase() as Lowercase<typeof key>,
+  })
+);
 
 type SelectedInstancePath = {
   index: number;
@@ -936,6 +950,26 @@ export const { emitCommand, subscribeCommands } = createCommandsEmitter({
       },
     },
     {
+      name: "copyInstanceLink",
+      hidden: true,
+      category: "Navigator",
+      defaultHotkeys: ["meta+l", "ctrl+l"],
+      disableOnInputLikeControls: true,
+      handler: async () => {
+        const link = getInstanceLink(
+          $selectedInstancePath.get()?.[0]?.instanceSelector
+        );
+        if (link === undefined) {
+          return;
+        }
+        try {
+          await copyTextToClipboard(link);
+        } catch {
+          toast.error("Could not copy link");
+        }
+      },
+    },
+    {
       name: "paste",
       description: "Paste copied instance(s)",
       category: "Navigator",
@@ -993,6 +1027,7 @@ export const { emitCommand, subscribeCommands } = createCommandsEmitter({
         ...commandMeta,
         category: "Navigator" as const,
         defaultHotkeys: [`meta+${shortcut}`, `ctrl+${shortcut}`],
+        hotkeyScopes: ["canvas"],
         disableOnInputLikeControls: true,
         handler: () => moveSelectedInstance(direction),
       })

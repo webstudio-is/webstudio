@@ -2785,3 +2785,41 @@ test("exposes a client-valid update-props schema", () => {
   expect(tool).toBeDefined();
   expect(getArraySchemasWithoutItems(tool?.inputSchema)).toEqual([]);
 });
+
+test("getMcpRunError preserves validated page-copy failure details for non-PAGE_COPY codes and drops unrelated details", async () => {
+  const { getMcpRunError } = await import("./mcp");
+  const validDetails = {
+    status: "indeterminate",
+    code: "CONFLICT",
+    pageId: "pending-page",
+    artifacts: {
+      assetIds: ["asset-1"],
+      folderIds: [],
+      unconfirmedAssetIds: [],
+      unconfirmedFolders: [],
+      reservations: [],
+    },
+  };
+  expect(
+    getMcpRunError({
+      code: "CONFLICT",
+      message: "Page copy failed",
+      details: validDetails,
+    })
+  ).toEqual({
+    code: "CONFLICT",
+    message: "Page copy failed",
+    details: validDetails,
+  });
+
+  expect(
+    getMcpRunError({
+      code: "GENERIC_ERROR",
+      message: "Something failed",
+      details: { unrelated: true, secret: "stack" },
+    })
+  ).toEqual({
+    code: "GENERIC_ERROR",
+    message: "Something failed",
+  });
+});

@@ -14,6 +14,10 @@ const start = async () => {
   // Resource E2E fixtures use loopback URLs. Keep this exception limited to
   // the dedicated test server; production uses the public-address guard.
   process.env.E2E_ALLOW_LOCAL_RESOURCE_URLS = "true";
+  // Allow the dedicated E2E server's local HTTPS certificate for loopback
+  // service-to-service fetches such as oauth.ws.token, matching vite.config.ts
+  // and e2e/setup.ts.
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED ??= "0";
   const serverDirectory = path.resolve("build/server");
   const builds = await Promise.all(
     readdirSync(serverDirectory, { withFileTypes: true })

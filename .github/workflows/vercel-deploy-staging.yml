@@ -2,6 +2,10 @@ name: Vercel Deploy Staging
 
 on:
   push:
+    branches:
+      - main
+      - "*.staging"
+  pull_request:
   workflow_call:
 
 # cancel in-progress runs on new commits to same PR (gitub.event.number)
@@ -19,6 +23,7 @@ jobs:
   deployment:
     # Execute development and staging on staging branches
     # Execute only development on all other branches
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
     strategy:
       matrix:
         environment:
@@ -40,7 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'safe-to-deploy' }}
 
       - uses: ./.github/actions/submodules-checkout
@@ -61,8 +66,8 @@ jobs:
           vercel-token: ${{ secrets.VERCEL_TOKEN }}
           vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
           vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
-          ref-name: ${{ github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}
-          sha: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.sha }}
+          ref-name: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.fork != false && format('pr-{0}', github.event.pull_request.number) || github.event.pull_request.head.ref || github.ref_name }}
+          sha: ${{ github.event.pull_request.head.sha || github.sha }}
           environment: ${{ matrix.environment }}
           production-staged: ${{ github.event_name == 'push' && matrix.environment == 'staging' && startsWith(github.ref_name, 'release-') && endsWith(github.ref_name, '.staging') }}
           PUBLIC_COLLAB_RELAY_URL: ${{ vars.PUBLIC_COLLAB_RELAY_URL }}
@@ -102,19 +107,20 @@ jobs:
       builder-host: "${{ steps.vercel.outputs.alias }}.${{ matrix.environment }}.webstudio.is"
 
   deployment-host:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
     runs-on: ubuntu-latest
     outputs:
       development-builder-host: ${{ steps.host.outputs.value }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'safe-to-deploy' }}
 
       - id: host
         shell: bash
         env:
-          REF_NAME: ${{ github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}
+          REF_NAME: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.fork != false && format('pr-{0}', github.event.pull_request.number) || github.event.pull_request.head.ref || github.ref_name }}
         run: |
           clean_name=$(.github/actions/vercel/deployment-alias.sh "${REF_NAME}")
           echo "value=${clean_name}.development.webstudio.is" >> "$GITHUB_OUTPUT"
@@ -136,4 +142,4 @@ jobs:
     needs: fixtures-test
     uses: ./.github/workflows/delete-github-deployments.yml
     with:
-      ref: ${{ github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}
+      ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.fork != false && format('pr-{0}', github.event.pull_request.number) || github.event.pull_request.head.ref || github.ref_name }}

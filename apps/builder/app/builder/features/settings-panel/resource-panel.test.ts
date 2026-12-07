@@ -1,6 +1,7 @@
 import { createElement, createRef, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
+import { EditorView } from "@codemirror/view";
 import { page, userEvent } from "@vitest/browser/context";
 import { afterEach, expect, test, vi } from "vitest";
 import {
@@ -48,16 +49,18 @@ import type { PanelApi } from "./variable-editors/shared/variable-panel-api";
 const { expressionEvaluations } = vi.hoisted(() => ({
   expressionEvaluations: vi.fn(),
 }));
-vi.mock("~/builder/shared/binding-popover", async (importOriginal) => {
+vi.mock("@webstudio-is/project-build/runtime", async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import("~/builder/shared/binding-popover")>();
+    await importOriginal<
+      typeof import("@webstudio-is/project-build/runtime")
+    >();
   return {
     ...actual,
-    evaluateExpressionWithinScope: (
-      ...args: Parameters<typeof actual.evaluateExpressionWithinScope>
+    computeExpressionWithinScope: (
+      ...args: Parameters<typeof actual.computeExpressionWithinScope>
     ) => {
       expressionEvaluations(...args);
-      return actual.evaluateExpressionWithinScope(...args);
+      return actual.computeExpressionWithinScope(...args);
     },
   };
 });
@@ -272,7 +275,8 @@ test("changing another Email field does not reevaluate custom recipients", async
     expressionEvaluations.mock.calls.filter(
       ([expression]) => expression === recipientExpression
     ).length;
-  await expect.poll(recipientEvaluations).toBe(1);
+  // Both EmailField and its nested BindingPopover evaluate the initial expression once.
+  await expect.poll(recipientEvaluations).toBe(2);
 
   const sender = container.querySelector<HTMLInputElement>(
     'input[placeholder="John <john@example.com>"]'
@@ -281,7 +285,7 @@ test("changing another Email field does not reevaluate custom recipients", async
     userEvent.fill(sender, "Support <support@example.com>")
   );
   await expect.poll(() => sender.value).toBe("Support <support@example.com>");
-  expect(recipientEvaluations()).toBe(1);
+  expect(recipientEvaluations()).toBe(2);
 });
 
 test("Email Resource uses Subject and Body inputs with a separate binding editor", async () => {
@@ -782,11 +786,17 @@ test.each(["sender", "recipients"] as const)(
             ref: (element: HTMLFormElement | null) => {
               formElement = element;
             },
+            "data-ws-managed-form-id": "form",
           },
           createElement("input", {
             type: "hidden",
             name: "name",
             value: "Notify",
+          }),
+          createElement("input", {
+            type: "hidden",
+            name: "contact",
+            value: "contact@example.com",
           }),
           createElement(EmailResourceForm, {
             ref: emailFormRef,
@@ -840,7 +850,9 @@ test.each(["sender", "recipients"] as const)(
       .poll(() => bindingButton.getAttribute("aria-expanded"))
       .toBe("true");
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-    const expressionEditor = dialog.querySelector<HTMLElement>(".cm-content")!;
+    const expressionEditor = dialog.querySelector<HTMLElement>(
+      '.cm-content[contenteditable="true"]'
+    )!;
     const formDataVariable = Array.from(
       dialog.querySelectorAll<HTMLElement>("[data-list-item]")
     ).find((item) => item.textContent?.startsWith("formData"))!;
@@ -850,14 +862,17 @@ test.each(["sender", "recipients"] as const)(
         (item) => item.textContent?.startsWith("Lookup")
       )
     ).toBe(false);
-    await act(async () => userEvent.click(expressionEditor));
+    const view = EditorView.findFromDOM(expressionEditor)!;
+    expect(view).not.toBeNull();
+    act(() => {
+      view.focus();
+    });
     const expression = `${encodeDataVariableName("formData")}.contact`;
     const savedExpression = `${encodeDataVariableId("form-data")}.contact`;
     const modKey = getCodeMirrorModKey();
-    // Replace the default quoted empty string with the Form-scoped variable.
+    // The variable list selects a preview; enter the expression in the editor.
     await act(async () => userEvent.keyboard(`{${modKey}>}a{/${modKey}}`));
-    await act(async () => userEvent.click(formDataVariable));
-    await act(async () => userEvent.keyboard(".contact"));
+    await act(async () => userEvent.keyboard(expression));
     expect(expressionEditor.textContent).toContain(expression);
     const emailSettings = () =>
       JSON.parse(
@@ -929,8 +944,9 @@ test.each(["sender", "recipients"] as const)(
     await expect
       .poll(
         () =>
-          document.querySelector<HTMLElement>('[role="dialog"] .cm-content')
-            ?.textContent
+          document.querySelector<HTMLElement>(
+            '[role="dialog"] .cm-content[contenteditable="true"]'
+          )?.textContent
       )
       .toContain(expression);
   }
@@ -2357,7 +2373,11 @@ test.each([
       )!;
       expect(expressionEditor).not.toBeNull();
       const modKey = getCodeMirrorModKey();
-      await act(async () => userEvent.click(expressionEditor));
+      const view = EditorView.findFromDOM(expressionEditor)!;
+      expect(view).not.toBeNull();
+      act(() => {
+        view.focus();
+      });
       await act(
         async () => await userEvent.keyboard(`{${modKey}>}a{/${modKey}}`)
       );

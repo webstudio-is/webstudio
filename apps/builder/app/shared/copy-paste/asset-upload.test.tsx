@@ -1,12 +1,20 @@
-import { expect, test, vi } from "vitest";
+import { afterAll, afterEach, expect, test, vi } from "vitest";
+import { globalProgress } from "@webstudio-is/design-system";
 import {
   createTemplateComponentFixture,
   AssetValue,
   renderTemplate,
 } from "@webstudio-is/template";
 import type { StyleDecl, WebstudioFragment } from "@webstudio-is/sdk";
+import { __testing__ as builderApiTesting } from "../builder-api";
 import { denormalizeSrcProps } from "./asset-upload";
 import { builderRuntimeContext } from "@webstudio-is/project-build/runtime";
+
+afterAll(builderApiTesting.useLocalApi());
+
+afterEach(() => {
+  globalProgress.reset();
+});
 
 const Body = createTemplateComponentFixture("Body");
 const Box = createTemplateComponentFixture("Box");
@@ -150,9 +158,12 @@ test("upload raw inception images", async () => {
     uploadImages,
     (instanceId, propName) => `${instanceId}:${propName}`
   );
-  expect(uploadImages).toBeCalledWith([
-    "https://preview.webstudio.ai/cgi/image/dev/5036ed5c3dfce99eaac566a06bc3729620354a364357907a523f1feb2d6fb819.png?format=raw",
-  ]);
+  expect(uploadImages).toBeCalledWith(
+    [
+      "https://preview.webstudio.ai/cgi/image/dev/5036ed5c3dfce99eaac566a06bc3729620354a364357907a523f1feb2d6fb819.png?format=raw",
+    ],
+    { onProgress: expect.any(Function) }
+  );
 });
 
 test("uses runtime id generator for generated asset size props by default", async () => {
@@ -185,4 +196,99 @@ test("uses runtime id generator for generated asset size props by default", asyn
   } finally {
     createId.mockRestore();
   }
+});
+
+test("reports global progress while uploading pasted image URLs and resets on failure", async () => {
+  const data = renderTemplate(
+    <Body ws:id="boxA">
+      <Image ws:id="imageA" src="https://src-a/hero.png"></Image>
+    </Body>
+  );
+  let rejectUpload!: (error: Error) => void;
+  const uploadImages = vi.fn(
+    () =>
+      new Promise<Map<string, string>>((_resolve, reject) => {
+        rejectUpload = reject;
+      })
+  );
+
+  const pending = denormalizeSrcProps(data, uploadImages);
+  await vi.waitFor(() => {
+    expect(uploadImages).toHaveBeenCalledOnce();
+  });
+  expect(globalProgress.getSnapshot().activeCount).toBe(1);
+  expect(globalProgress.getSnapshot().value).toBeGreaterThan(0);
+
+  rejectUpload(new Error("Upload failed"));
+  await expect(pending).rejects.toThrow("Upload failed");
+  expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
+});
+
+test("marks global progress as failed when all pasted image URL uploads fail and return an empty map", async () => {
+  const data = renderTemplate(
+    <Body ws:id="boxA">
+      <Image ws:id="imageA" src="https://src-a/missing.png"></Image>
+    </Body>
+  );
+  const seenValues: number[] = [];
+  const unsubscribe = globalProgress.subscribe(() => {
+    seenValues.push(globalProgress.getSnapshot().value);
+  });
+  const uploadImages = vi.fn(async () => new Map<string, string>());
+
+  try {
+    await denormalizeSrcProps(data, uploadImages);
+    expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
+    expect(seenValues).not.toContain(100);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("forwards global progress through default builderApi.uploadImages", async () => {
+  const data = renderTemplate(
+    <Body ws:id="boxA">
+      <Image ws:id="imageA" src="https://src-a/hero.png"></Image>
+    </Body>
+  );
+  const uploadImages = vi
+    .spyOn(builderApiTesting.api, "uploadImages")
+    .mockImplementation(async (srcs, options) => {
+      options?.onProgress?.(65);
+      expect(globalProgress.getSnapshot()).toEqual({
+        value: 65,
+        activeCount: 1,
+      });
+      return new Map(srcs.map((src) => [src, "uploaded-id"]));
+    });
+
+  try {
+    await denormalizeSrcProps(data);
+    expect(uploadImages).toHaveBeenCalledWith(["https://src-a/hero.png"], {
+      onProgress: expect.any(Function),
+    });
+    expect(globalProgress.getSnapshot()).toEqual({
+      value: 100,
+      activeCount: 0,
+    });
+  } finally {
+    uploadImages.mockRestore();
+  }
+});
+
+test("skips uploadImages when fragment has no image URLs", async () => {
+  const data = renderTemplate(
+    <Body ws:id="boxA">
+      <Box ws:id="boxB"></Box>
+    </Body>
+  );
+  const uploadImages = vi.fn(async () => {
+    throw new Error("uploadImages should not be called");
+  });
+
+  const denormalizedData = await denormalizeSrcProps(data, uploadImages);
+
+  expect(uploadImages).not.toHaveBeenCalled();
+  expect(denormalizedData).toEqual(data);
+  expect(globalProgress.getSnapshot()).toEqual({ value: 0, activeCount: 0 });
 });

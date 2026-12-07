@@ -26,6 +26,7 @@ import {
   ContextMenuTrigger,
   ContextMenuContent,
   ContextMenuItem,
+  copyTextToClipboard,
   toast,
 } from "@webstudio-is/design-system";
 import {
@@ -110,11 +111,11 @@ const AnimationContextMenu = ({
     const index = lastClickedAnimationIndex.current;
     const animations =
       index === -1 ? action.animations : [action.animations[index]];
-    navigator.clipboard.writeText(serialize(animations));
+    void copyTextToClipboard(serialize(animations)).catch(() => {});
   };
 
   const copyAllAnimations = () => {
-    navigator.clipboard.writeText(serialize(action.animations));
+    void copyTextToClipboard(serialize(action.animations)).catch(() => {});
   };
 
   const pasteAnimations = () => {

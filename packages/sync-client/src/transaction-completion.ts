@@ -42,17 +42,26 @@ export const createTransactionCompletionStore = ({
     });
   };
 
-  const onNextTransactionComplete = (callback: () => void) => {
+  const onNextTransactionComplete = (
+    callback: () => void,
+    onFailure?: () => void
+  ) => {
     let settled = false;
     let unsubscribe = () => {};
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
     const settle = (success: boolean) => {
       if (settled) {
         return;
       }
       settled = true;
+      if (setTimer === undefined && timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+      }
       unsubscribe();
       if (success) {
         callback();
+      } else {
+        onFailure?.();
       }
     };
     const register = (transactionId: string) => {
@@ -71,11 +80,14 @@ export const createTransactionCompletionStore = ({
       });
     }
 
-    scheduleTimeout(() => {
+    timeoutId = scheduleTimeout(() => {
       settle(false);
     });
     return () => {
       settled = true;
+      if (setTimer === undefined && timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+      }
       unsubscribe();
     };
   };

@@ -700,6 +700,7 @@ const titleStyle = css({
   flexGrow: 1,
   height: "100%",
   alignItems: "center",
+  minWidth: 0,
 });
 
 export const DialogTitle = ({
@@ -732,16 +733,13 @@ export const DialogTitle = ({
       }}
     >
       <PanelTitle {...rest} suffix={suffix ?? <DialogClose />}>
-        <Primitive.Title asChild>
-          <Text
-            draggable={draggable}
-            className={titleStyle()}
-            variant="titles"
-            truncate
-          >
-            {children}
-          </Text>
-        </Primitive.Title>
+        <div draggable={draggable} className={titleStyle()}>
+          <Primitive.Title asChild>
+            <Text variant="titles" truncate>
+              {children}
+            </Text>
+          </Primitive.Title>
+        </div>
       </PanelTitle>
       <Separator />
     </div>

@@ -13,6 +13,7 @@ import {
 } from "@webstudio-is/protocol/fixtures";
 import {
   applyBuildPatch,
+  uploadPageCopyAsset,
   applyRestorePointPatch,
   attachDesignToken,
   bindProps,
@@ -61,6 +62,8 @@ import {
   getBuildSnapshot,
   getPage,
   getPageByPath,
+  getPageCopyDestination,
+  getPageCopySource,
   getBuildPatchSummary,
   getMarketplaceProduct,
   getProjectPermissions,
@@ -99,6 +102,7 @@ import {
   publish,
   validatePublish,
   readProjectAssetContent,
+  relinkPageCopyAssets,
   parseBuildPatchTransactions,
   parseBuilderUrl,
   pasteDesignToken,
@@ -2241,14 +2245,12 @@ test("deletes an asset through the unified Assets endpoint", async () => {
   );
 });
 
-test("reads asset records and ranged content through the Assets REST data plane", async () => {
+test("reads asset records via tRPC and ranged content through the Assets REST data plane", async () => {
   const asset = createImageAssetFixture({ id: "asset-id" });
   const request = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(
-      new Response(JSON.stringify({ assets: [asset] }), {
-        headers: { "content-type": "application/json" },
-      })
+      Response.json([{ result: { data: { assets: [asset] } } }])
     )
     .mockResolvedValueOnce(
       new Response(JSON.stringify({ asset }), {
@@ -2272,12 +2274,15 @@ test("reads asset records and ranged content through the Assets REST data plane"
     })
   ).resolves.toMatchObject({ status: 206 });
 
+  expect(new URL(String(request.mock.calls[0]?.[0])).pathname).toBe(
+    "/trpc/build.listProjectAssets"
+  );
   const [contentUrl, contentInit] = request.mock.calls[2] as [URL, RequestInit];
   expect(contentUrl.pathname).toBe("/rest/assets/asset%2Fid/content");
   expect(new Headers(contentInit.headers).get("range")).toBe("bytes=2-5");
 });
 
-test("manages folders through the Assets REST data plane", async () => {
+test("manages page-copy folders through tRPC and folder edits through the Assets REST data plane", async () => {
   const folder = {
     id: "folder-1",
     projectId: apiParams.projectId,
@@ -2287,21 +2292,14 @@ test("manages folders through the Assets REST data plane", async () => {
   const request = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(
-      new Response(JSON.stringify({ folders: [folder] }), {
-        headers: { "content-type": "application/json" },
-      })
+      Response.json([{ result: { data: { folders: [folder] } } }])
     )
     .mockResolvedValueOnce(
       new Response(JSON.stringify({ folder }), {
         headers: { "content-type": "application/json" },
       })
     )
-    .mockResolvedValueOnce(
-      new Response(JSON.stringify({ folder }), {
-        status: 201,
-        headers: { "content-type": "application/json" },
-      })
-    )
+    .mockResolvedValueOnce(Response.json([{ result: { data: { folder } } }]))
     .mockResolvedValueOnce(
       new Response(JSON.stringify({ folder: { ...folder, name: "Posts" } }), {
         headers: { "content-type": "application/json" },
@@ -2338,8 +2336,11 @@ test("manages folders through the Assets REST data plane", async () => {
     })
   ).resolves.toBeUndefined();
 
-  expect((request.mock.calls[0]?.[0] as URL).pathname).toBe(
-    "/rest/assets/folders"
+  expect(new URL(String(request.mock.calls[0]?.[0])).pathname).toBe(
+    "/trpc/build.listProjectAssetFolders"
+  );
+  expect(new URL(String(request.mock.calls[2]?.[0])).pathname).toBe(
+    "/trpc/build.createProjectAssetFolder"
   );
   expect((request.mock.calls[3]?.[0] as URL).pathname).toBe(
     "/rest/assets/folders/folder%2Fid"
@@ -2768,4 +2769,339 @@ test("rejects project bundles over the import size limit", async () => {
   }
 
   expect(requestCount).toBe(0);
+});
+
+test("getPageCopyDestination normalizes supportsRelinkFilename and relinkPageCopyAssets validates requested filenames over tRPC", async () => {
+  const baseAsset = createImageAssetFixture({
+    id: "target-id",
+    projectId: "destination",
+    name: "manrope_source.woff2",
+  });
+  const baseProbe = {
+    storageScope: "shared",
+    contractVersion: "copy",
+    buildId: "build-1",
+    version: 3,
+  };
+
+  const oldRequest = vi.fn<typeof fetch>(async () =>
+    Response.json([{ result: { data: baseProbe } }])
+  );
+  await expect(
+    getPageCopyDestination({
+      origin: "https://destination.example",
+      projectId: "destination",
+      request: oldRequest,
+    })
+  ).resolves.toEqual({
+    ...baseProbe,
+    supportsRelinkFilename: false,
+  });
+  expect(new URL(String(oldRequest.mock.calls[0]?.[0])).pathname).toBe(
+    "/trpc/build.getPageCopyDestination"
+  );
+
+  const newRequest = vi.fn<typeof fetch>(async () =>
+    Response.json([
+      { result: { data: { ...baseProbe, supportsRelinkFilename: true } } },
+    ])
+  );
+  await expect(
+    getPageCopyDestination({
+      origin: "https://destination.example",
+      projectId: "destination",
+      request: newRequest,
+    })
+  ).resolves.toEqual({
+    ...baseProbe,
+    supportsRelinkFilename: true,
+  });
+
+  const preservedRequest = vi.fn<typeof fetch>(async () =>
+    Response.json([
+      {
+        result: {
+          data: {
+            created: [{ ...baseAsset, filename: "manrope copy" }],
+            reused: [],
+          },
+        },
+      },
+    ])
+  );
+  await expect(
+    relinkPageCopyAssets(
+      {
+        origin: "https://destination.example",
+        projectId: "destination",
+        request: preservedRequest,
+      },
+      {
+        grant: "grant-1",
+        expectedVersion: 3,
+        assets: [
+          {
+            sourceId: "source-id",
+            expectedName: baseAsset.name,
+            targetId: "target-id",
+            filename: "manrope copy",
+          },
+        ],
+      }
+    )
+  ).resolves.toEqual({
+    created: [{ ...baseAsset, filename: "manrope copy" }],
+    reused: [],
+  });
+  expect(new URL(String(preservedRequest.mock.calls[0]?.[0])).pathname).toBe(
+    "/trpc/build.relinkPageCopyAssets"
+  );
+
+  await expect(
+    relinkPageCopyAssets(
+      {
+        origin: "https://destination.example",
+        projectId: "destination",
+        request: preservedRequest,
+      },
+      {
+        sourceProjectId: "source",
+        expectedVersion: 3,
+        assets: [
+          {
+            sourceId: "source-id",
+            expectedName: baseAsset.name,
+            targetId: "target-id",
+            filename: "manrope copy",
+          },
+        ],
+      }
+    )
+  ).resolves.toEqual({
+    created: [{ ...baseAsset, filename: "manrope copy" }],
+    reused: [],
+  });
+
+  for (const badFilename of [undefined, "manrope", "wrong copy"]) {
+    const badRequest: typeof fetch = async () =>
+      Response.json([
+        {
+          result: {
+            data: {
+              created: [{ ...baseAsset, filename: badFilename }],
+              reused: [],
+            },
+          },
+        },
+      ]);
+    await expect(
+      relinkPageCopyAssets(
+        {
+          origin: "https://destination.example",
+          projectId: "destination",
+          request: badRequest,
+        },
+        {
+          grant: "grant-1",
+          expectedVersion: 3,
+          assets: [
+            {
+              sourceId: "source-id",
+              expectedName: baseAsset.name,
+              targetId: "target-id",
+              filename: "manrope copy",
+            },
+          ],
+        }
+      )
+    ).rejects.toMatchObject({ code: "PAGE_COPY_DESTINATION_ASSET_MISMATCH" });
+  }
+});
+
+test("uses redirect: error and cache: no-store on authenticated tRPC and content requests", async () => {
+  const seenInits: Array<Pick<RequestInit, "redirect" | "cache">> = [];
+  const request: typeof fetch = async (input, init) => {
+    seenInits.push({ redirect: init?.redirect, cache: init?.cache });
+    const pathname = new URL(
+      typeof input === "string" || input instanceof URL
+        ? String(input)
+        : input.url
+    ).pathname;
+    if (pathname.startsWith("/trpc/build.getPageCopySource")) {
+      return Response.json([
+        {
+          result: {
+            data: {
+              buildId: "b1",
+              version: 1,
+              storageScope: "shared",
+              contractVersion: "1",
+            },
+          },
+        },
+      ]);
+    }
+    if (pathname.startsWith("/rest/assets/")) {
+      return new Response("body", { status: 200 });
+    }
+    throw new Error(`Unexpected path: ${pathname}`);
+  };
+
+  await getPageCopySource({
+    origin: "https://source.example",
+    projectId: "source",
+    authToken: "token",
+    request,
+  });
+  await readProjectAssetContent({
+    origin: "https://source.example",
+    projectId: "source",
+    assetId: "asset-1",
+    authToken: "token",
+    request,
+  });
+
+  expect(seenInits).toEqual([
+    { redirect: "error", cache: "no-store" },
+    { redirect: "error", cache: "no-store" },
+  ]);
+});
+
+test("readPageCopySource preserves NOT_FOUND 404 when webstudioCode is NOT_FOUND", async () => {
+  const request: typeof fetch = async () =>
+    Response.json(
+      [
+        {
+          error: {
+            message: "NOT_FOUND",
+            code: -32004,
+            data: {
+              code: "NOT_FOUND",
+              httpStatus: 404,
+              webstudioCode: "NOT_FOUND",
+            },
+          },
+        },
+      ],
+      { status: 404 }
+    );
+
+  await expect(
+    getPageCopySource({
+      origin: "https://source.example",
+      projectId: "missing",
+      authToken: "token",
+      request,
+    })
+  ).rejects.toSatisfy(
+    (error: unknown) =>
+      !(
+        error instanceof Error &&
+        error.message === "PAGE_COPY_SOURCE_UNSUPPORTED"
+      )
+  );
+});
+
+test("uploadPageCopyAsset normalizes p-<projectId> origin when requestOrigin is omitted", async () => {
+  const seenUrls: string[] = [];
+  const asset = createImageAssetFixture({
+    id: "dest-asset",
+    projectId: "dest",
+    name: "dest-hero.png",
+  });
+  const request: typeof fetch = async (input) => {
+    const url = new URL(
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    );
+    seenUrls.push(url.href);
+    if (url.pathname.startsWith("/trpc/build.reservePageCopyAsset")) {
+      return Response.json([
+        {
+          result: {
+            data: {
+              assetId: asset.id,
+              name: asset.name,
+            },
+          },
+        },
+      ]);
+    }
+    if (url.pathname.startsWith("/rest/assets/uploads/")) {
+      return Response.json({ uploadedAssets: [asset] });
+    }
+    throw new Error(`Unexpected URL: ${url.href}`);
+  };
+
+  await uploadPageCopyAsset({
+    connection: {
+      origin:
+        "https://p-11111111-1111-4111-8111-111111111111.apps.webstudio.is",
+      projectId: "dest",
+      authToken: "token",
+      request,
+    },
+    source: { ...asset, id: "src-asset", projectId: "src" },
+    target: asset,
+    read: async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }),
+    onReserved: () => {},
+  });
+
+  expect(
+    seenUrls.every((href) => href.startsWith("https://apps.webstudio.is/"))
+  ).toBe(true);
+});
+
+test("toPageCopyTrpcError preserves typed PAGE_COPY codes and recognized auth/conflict/size codes with safe messages", async () => {
+  const { toPageCopyTrpcError } = await import("./index");
+
+  const typed = toPageCopyTrpcError({
+    message: "raw untrusted message",
+    data: { httpStatus: 409, webstudioCode: "PAGE_COPY_ASSET_CONFLICT" },
+  });
+  expect(typed).toMatchObject({
+    code: "PAGE_COPY_ASSET_CONFLICT",
+    message: "PAGE_COPY_ASSET_CONFLICT",
+    status: 409,
+  });
+
+  const forbidden = toPageCopyTrpcError({
+    message: "untrusted internal stack detail",
+    data: { httpStatus: 403, code: "FORBIDDEN" },
+  });
+  expect(forbidden).toMatchObject({
+    code: "FORBIDDEN",
+    status: 403,
+  });
+  expect(forbidden.message).not.toContain("untrusted internal stack detail");
+
+  const tooLarge = toPageCopyTrpcError({
+    message: "untrusted body",
+    data: { httpStatus: 413, code: "PAYLOAD_TOO_LARGE" },
+  });
+  expect(tooLarge).toMatchObject({
+    code: "PAYLOAD_TOO_LARGE",
+    status: 413,
+  });
+
+  const notFound = toPageCopyTrpcError({
+    message: "untrusted body",
+    data: { httpStatus: 404 },
+  });
+  expect(notFound).toMatchObject({
+    code: "NOT_FOUND",
+    status: 404,
+  });
+
+  const conflict = toPageCopyTrpcError({
+    message: "untrusted body",
+    data: { httpStatus: 409, code: "CONFLICT" },
+  });
+  expect(conflict).toMatchObject({
+    code: "CONFLICT",
+    status: 409,
+  });
 });

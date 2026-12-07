@@ -707,6 +707,255 @@ test("captures through DevTools with lifecycle and selector waits", async () => 
   });
 });
 
+test("scrolls to the URL fragment after the page settles", async () => {
+  const socket = new FakeWebSocket();
+  const dependencies = createDependencies({ socket });
+
+  await captureBrowserScreenshot(
+    {
+      url: "https://example.com/article#section-2",
+      output: "/tmp/current.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle",
+      waitForTimeout: 0,
+      timeout: 1000,
+    },
+    dependencies
+  );
+
+  const scrollIndex = socket.sentMessages.findIndex(
+    (message) =>
+      message.method === "Runtime.evaluate" &&
+      String(message.params?.expression).includes("location.hash.slice(1)")
+  );
+  const screenshotIndex = socket.sentMessages.findIndex(
+    (message) => message.method === "Page.captureScreenshot"
+  );
+
+  expect(scrollIndex).toBeGreaterThan(-1);
+  expect(scrollIndex).toBeLessThan(screenshotIndex);
+  const expression = String(
+    socket.sentMessages[scrollIndex]?.params?.expression
+  );
+  expect(expression).toContain('scrollIntoView({ behavior: "instant" })');
+
+  // Verify empty runtime location.hash returns false without querying or scrolling.
+  const runScrollExpression = new Function(
+    "location",
+    "document",
+    `return ${expression};`
+  ) as (
+    location: { hash: string },
+    document: {
+      getElementById: (id: string) => unknown;
+      getElementsByName: (name: string) => unknown[];
+    }
+  ) => boolean;
+  const scrollIntoView = vi.fn();
+  const getElementById = vi.fn(() => ({ scrollIntoView }));
+  const getElementsByName = vi.fn(() => [{ localName: "a", scrollIntoView }]);
+  expect(
+    runScrollExpression({ hash: "" }, { getElementById, getElementsByName })
+  ).toBe(false);
+  expect(
+    runScrollExpression({ hash: "#" }, { getElementById, getElementsByName })
+  ).toBe(false);
+  expect(getElementById).not.toHaveBeenCalled();
+  expect(getElementsByName).not.toHaveBeenCalled();
+  expect(scrollIntoView).not.toHaveBeenCalled();
+
+  expect(
+    runScrollExpression(
+      { hash: "#section-2" },
+      { getElementById, getElementsByName }
+    )
+  ).toBe(true);
+  expect(getElementById).toHaveBeenCalledWith("section-2");
+  expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "instant" });
+});
+
+test("skips URL fragment scrolling for full-page captures and URLs without a fragment", async () => {
+  for (const options of [
+    {
+      url: "https://example.com/article#section-2",
+      fullPage: true,
+    },
+    {
+      url: "https://example.com/article",
+      fullPage: false,
+    },
+    {
+      url: "https://example.com/article#",
+      fullPage: false,
+    },
+  ]) {
+    const socket = new FakeWebSocket();
+    const dependencies = createDependencies({ socket });
+
+    await captureBrowserScreenshot(
+      {
+        ...options,
+        output: "/tmp/current.png",
+        width: 800,
+        height: 600,
+        browserPath: "/usr/bin/chromium",
+        waitUntil: "networkidle",
+        waitForTimeout: 0,
+        timeout: 1000,
+      },
+      dependencies
+    );
+
+    const scrollMessage = socket.sentMessages.find(
+      (message) =>
+        message.method === "Runtime.evaluate" &&
+        String(message.params?.expression).includes("location.hash.slice(1)")
+    );
+    expect(scrollMessage).toBeUndefined();
+  }
+});
+
+test("enforces one shared timeout budget across navigation, readiness, and screenshot stages", async () => {
+  vi.useFakeTimers();
+  try {
+    const dependencies = createDependencies();
+    dependencies.createWebSocket = vi.fn(() => {
+      const socket = new FakeWebSocket();
+      const originalSend = socket.send;
+      socket.send = (data: string) => {
+        const message = JSON.parse(data) as { id: number; method: string };
+        if (message.method === "Page.navigate") {
+          setTimeout(() => originalSend(data), 120);
+          return;
+        }
+        if (message.method === "Page.captureScreenshot") {
+          setTimeout(() => originalSend(data), 150);
+          return;
+        }
+        originalSend(data);
+      };
+      return socket as unknown as WebSocket;
+    });
+
+    let settled:
+      | { status: "resolved" | "rejected"; value: unknown }
+      | undefined;
+    const capturePromise = captureBrowserScreenshot(
+      {
+        url: "https://example.com/long-article",
+        output: "/tmp/current.png",
+        width: 1440,
+        height: 900,
+        fullPage: true,
+        browserPath: "/usr/bin/chromium",
+        waitUntil: "networkidle",
+        waitForTimeout: 0,
+        timeout: 200,
+      },
+      dependencies
+    ).then(
+      (value) => {
+        settled = { status: "resolved", value };
+      },
+      (value: unknown) => {
+        settled = { status: "rejected", value };
+      }
+    );
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(settled).toEqual({
+      status: "rejected",
+      value: expect.objectContaining({
+        code: "SCREENSHOT_TIMEOUT",
+        message:
+          "Browser command Page.captureScreenshot did not finish within 200ms.",
+      }),
+    });
+    await capturePromise;
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("shares one timeout budget across resized viewports of the same page", async () => {
+  vi.useFakeTimers();
+  try {
+    const dependencies = createDependencies();
+    let captureCount = 0;
+    dependencies.createWebSocket = vi.fn(() => {
+      const socket = new FakeWebSocket();
+      const originalSend = socket.send;
+      socket.send = (data: string) => {
+        const message = JSON.parse(data) as { id: number; method: string };
+        if (message.method === "Page.captureScreenshot") {
+          captureCount += 1;
+          setTimeout(() => originalSend(data), captureCount === 1 ? 110 : 120);
+          return;
+        }
+        originalSend(data);
+      };
+      return socket as unknown as WebSocket;
+    });
+    const baseOptions = {
+      url: "https://example.com/responsive",
+      output: "/tmp/desktop.png",
+      width: 1440,
+      height: 900,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle" as const,
+      waitForTimeout: 0,
+      timeout: 200,
+    };
+
+    const sessionPromise = createBrowserScreenshotSession(
+      baseOptions,
+      dependencies
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    const session = await sessionPromise;
+    try {
+      let settled:
+        | { status: "resolved" | "rejected"; value: unknown }
+        | undefined;
+      const pending = session
+        .capturePage([
+          baseOptions,
+          {
+            ...baseOptions,
+            output: "/tmp/mobile.png",
+            width: 390,
+            height: 844,
+          },
+        ])
+        .then(
+          (value) => {
+            settled = { status: "resolved", value };
+          },
+          (value: unknown) => {
+            settled = { status: "rejected", value };
+          }
+        );
+
+      await vi.advanceTimersByTimeAsync(200);
+      expect(settled).toEqual({
+        status: "rejected",
+        value: expect.objectContaining({
+          code: "SCREENSHOT_TIMEOUT",
+          message:
+            "Browser command Page.captureScreenshot did not finish within 200ms.",
+        }),
+      });
+      await pending;
+    } finally {
+      await session.close();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("preserves a successful capture when Windows profile cleanup stays busy", async () => {
   const browserProcess = new FakeBrowserProcess();
   const socket = new FakeWebSocket();

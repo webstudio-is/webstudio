@@ -89,7 +89,9 @@ export const bindSelectedTextContentToExpression = async ({
   const bindingDialog = page.getByRole("dialog", { name: "Binding" });
   await bindingDialog.waitFor();
 
-  const expressionEditor = bindingDialog.locator(".cm-content").last();
+  const expressionEditor = bindingDialog.getByRole("textbox", {
+    name: "Expression editor",
+  });
   await expressionEditor.click();
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.insertText(expression);

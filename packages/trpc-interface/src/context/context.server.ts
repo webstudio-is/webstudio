@@ -102,6 +102,7 @@ export type AppContext = {
   apiClient: ApiClientContext;
   trpcCache: TrpcCache;
   postgrest: PostgrestContext;
+  signal?: AbortSignal;
   createTokenContext: (token: string) => Promise<AppContext>;
   /**
    * Resolves plan features for a given user ID.

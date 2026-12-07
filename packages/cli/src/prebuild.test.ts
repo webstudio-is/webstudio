@@ -3064,6 +3064,322 @@ sitemap.map((page) => page.path);`
     expect(canonicals.map((links) => links.length)).toEqual([1, 0, 0]);
   }, 60_000);
 
+  test.each(["defaults", "react-router"] as const)(
+    "strips query parameters from canonical and og:url while preserving query data (%s)",
+    async (template) => {
+      const system = encodeDataSourceVariable(SYSTEM_VARIABLE_ID);
+      await writeSiteData(
+        createSiteData({
+          pages: [
+            {
+              id: "home",
+              name: "Home",
+              title: "Home",
+              path: "",
+              rootInstanceId: "root",
+              meta: {},
+            },
+          ],
+          instances: [
+            [
+              "root",
+              {
+                id: "root",
+                component: elementComponent,
+                tag: "body",
+                children: [{ type: "id", value: "home-copy" }],
+              },
+            ],
+            [
+              "home-copy",
+              {
+                id: "home-copy",
+                component: elementComponent,
+                tag: "p",
+                children: [
+                  {
+                    type: "expression",
+                    value: `"search:" + ${system}.search.q`,
+                  },
+                ],
+              },
+            ],
+          ],
+          dataSources: [
+            [
+              SYSTEM_VARIABLE_ID,
+              { id: SYSTEM_VARIABLE_ID, name: "system", type: "parameter" },
+            ],
+          ],
+        })
+      );
+      await prebuild({ assets: false, template: [template] });
+      if (template === "react-router") {
+        await linkPackagedPreviewDependencies();
+        await runGeneratedCommand("react-router", ["build"]);
+      } else {
+        await symlink(join(originalCwd, "node_modules"), "node_modules", "dir");
+        const viteConfig = await readFile("vite.config.ts", "utf8");
+        await writeFile(
+          "vite.config.ts",
+          viteConfig
+            .replaceAll(
+              'conditions: ["browser", "development|production"]',
+              'conditions: ["webstudio", "browser", "development|production"]'
+            )
+            .replaceAll(
+              'conditions: ["node", "development|production"]',
+              'conditions: ["webstudio", "node", "development|production"]'
+            )
+        );
+        await runGeneratedCommand("remix", ["vite:build"]);
+      }
+
+      const serverEntry = pathToFileURL(
+        join(tempDir, "build/server/index.js")
+      ).href;
+      const handlerPackage =
+        template === "react-router"
+          ? "react-router"
+          : "@remix-run/server-runtime";
+      const runner = `
+          import { createRequestHandler } from ${JSON.stringify(handlerPackage)};
+          const serverBuild = await import(${JSON.stringify(serverEntry)});
+          const handleRequest = createRequestHandler(serverBuild, "production");
+          const responses = [];
+          for (const path of ["/?gclid=test&q=home"]) {
+            const response = await handleRequest(
+              new Request(
+                new URL(path, "https://example.com"),
+                { headers: { host: "example.com" } }
+              ),
+              { EXCLUDE_FROM_SEARCH: false }
+            );
+            responses.push({ status: response.status, html: await response.text() });
+          }
+          process.stdout.write(JSON.stringify(responses));
+        `;
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        [
+          "--import",
+          pathToFileURL(
+            join(originalCwd, "../../node_modules/tsx/dist/loader.mjs")
+          ).href,
+          "--import",
+          pathToFileURL(
+            join(originalCwd, "../../scripts/register-react-global.ts")
+          ).href,
+          "--input-type=module",
+          "-e",
+          runner,
+        ],
+        {
+          cwd: tempDir,
+          env: { ...process.env, NODE_OPTIONS: "--conditions=webstudio" },
+        }
+      );
+      const responses = JSON.parse(stdout) as {
+        status: number;
+        html: string;
+      }[];
+      const parsed = responses.map(({ html }) => parseHtml(html));
+      const ogUrls = parsed.map((document) =>
+        findElementsByTagName(document, "meta")
+          .filter((meta) =>
+            meta.attrs.some(
+              ({ name, value }) => name === "property" && value === "og:url"
+            )
+          )
+          .map(
+            (meta) => meta.attrs.find(({ name }) => name === "content")?.value
+          )
+      );
+      const canonicalHrefs = parsed.map((document) =>
+        findElementsByTagName(document, "link")
+          .filter((link) =>
+            link.attrs.some(
+              ({ name, value }) => name === "rel" && value === "canonical"
+            )
+          )
+          .map((link) => link.attrs.find(({ name }) => name === "href")?.value)
+      );
+      const bodyTexts = parsed.map((document) =>
+        findElementsByTagName(document, "p").map(getTextContent).join("")
+      );
+
+      expect(responses.map(({ status }) => status)).toEqual([200]);
+      expect(ogUrls).toEqual([["https://example.com/"]]);
+      if (template === "defaults") {
+        expect(canonicalHrefs).toEqual([["https://example.com/"]]);
+      }
+      expect(bodyTexts).toEqual(["search:home"]);
+    },
+    60_000
+  );
+
+  test("replaces the default canonical link when a Head Slot defines one", async () => {
+    await writeSiteData(
+      createSiteData({
+        pages: [
+          {
+            id: "home",
+            name: "Home",
+            title: "Home",
+            path: "",
+            rootInstanceId: "home-root",
+            meta: {},
+          },
+          {
+            id: "custom",
+            name: "Custom",
+            title: "Custom",
+            path: "/custom",
+            rootInstanceId: "custom-root",
+            meta: {},
+          },
+        ],
+        instances: [
+          [
+            "home-root",
+            {
+              id: "home-root",
+              component: elementComponent,
+              tag: "body",
+              children: [{ type: "text", value: "Home" }],
+            },
+          ],
+          [
+            "custom-root",
+            {
+              id: "custom-root",
+              component: elementComponent,
+              tag: "body",
+              children: [
+                { type: "id", value: "head-slot" },
+                { type: "text", value: "Custom" },
+              ],
+            },
+          ],
+          [
+            "head-slot",
+            {
+              id: "head-slot",
+              component: "HeadSlot",
+              children: [{ type: "id", value: "head-canonical" }],
+            },
+          ],
+          [
+            "head-canonical",
+            {
+              id: "head-canonical",
+              component: "HeadLink",
+              children: [],
+            },
+          ],
+        ],
+        props: [
+          [
+            "head-canonical-rel",
+            {
+              id: "head-canonical-rel",
+              instanceId: "head-canonical",
+              name: "rel",
+              type: "string",
+              value: "canonical",
+            },
+          ],
+          [
+            "head-canonical-href",
+            {
+              id: "head-canonical-href",
+              instanceId: "head-canonical",
+              name: "href",
+              type: "string",
+              value: "https://custom.example/canonical",
+            },
+          ],
+        ],
+      })
+    );
+    await prebuild({ assets: false, template: ["defaults"] });
+    await symlink(join(originalCwd, "node_modules"), "node_modules", "dir");
+    const viteConfig = await readFile("vite.config.ts", "utf8");
+    await writeFile(
+      "vite.config.ts",
+      viteConfig
+        .replaceAll(
+          'conditions: ["browser", "development|production"]',
+          'conditions: ["webstudio", "browser", "development|production"]'
+        )
+        .replaceAll(
+          'conditions: ["node", "development|production"]',
+          'conditions: ["webstudio", "node", "development|production"]'
+        )
+    );
+    await runGeneratedCommand("remix", ["vite:build"]);
+
+    const serverEntry = pathToFileURL(
+      join(tempDir, "build/server/index.js")
+    ).href;
+    const runner = `
+      import { createRequestHandler } from "@remix-run/server-runtime";
+      const serverBuild = await import(${JSON.stringify(serverEntry)});
+      const handleRequest = createRequestHandler(serverBuild, "production");
+      const responses = [];
+      for (const path of ["/custom?gclid=test", "/?gclid=test"]) {
+        const response = await handleRequest(
+          new Request(
+            new URL(path, "https://example.com"),
+            { headers: { host: "example.com" } }
+          ),
+          { EXCLUDE_FROM_SEARCH: false }
+        );
+        responses.push({ status: response.status, html: await response.text() });
+      }
+      process.stdout.write(JSON.stringify(responses));
+    `;
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [
+        "--import",
+        pathToFileURL(
+          join(originalCwd, "../../node_modules/tsx/dist/loader.mjs")
+        ).href,
+        "--import",
+        pathToFileURL(
+          join(originalCwd, "../../scripts/register-react-global.ts")
+        ).href,
+        "--input-type=module",
+        "-e",
+        runner,
+      ],
+      {
+        cwd: tempDir,
+        env: { ...process.env, NODE_OPTIONS: "--conditions=webstudio" },
+      }
+    );
+    const responses = JSON.parse(stdout) as {
+      status: number;
+      html: string;
+    }[];
+    const canonicalHrefs = responses.map(({ html }) =>
+      findElementsByTagName(parseHtml(html), "link")
+        .filter((link) =>
+          link.attrs.some(
+            ({ name, value }) => name === "rel" && value === "canonical"
+          )
+        )
+        .map((link) => link.attrs.find(({ name }) => name === "href")?.value)
+    );
+
+    expect(responses.map(({ status }) => status)).toEqual([200, 200]);
+    expect(canonicalHrefs).toEqual([
+      ["https://custom.example/canonical"],
+      ["https://example.com/"],
+    ]);
+  }, 60_000);
+
   test("builds a generated dynamic route with the packaged React Router SDK", async () => {
     await writeSiteData(
       createSiteData({

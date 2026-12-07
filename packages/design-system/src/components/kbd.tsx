@@ -4,6 +4,7 @@ const isMac =
   typeof navigator === "object" ? /mac/i.test(navigator.platform) : false;
 
 const shortcutSymbolMap: Record<string, string> = {
+  // Cross-platform primary modifier: ⌘ on macOS, Ctrl elsewhere.
   meta: isMac ? "⌘" : "Ctrl",
   shift: "⇧",
   alt: isMac ? "⌥" : "Alt",
