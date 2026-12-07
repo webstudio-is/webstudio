@@ -76,3 +76,4 @@ packages/prisma-client/src/__generated__
 # local agent instructions
 AGENTS.md
 agents.md
+!/AGENTS.md

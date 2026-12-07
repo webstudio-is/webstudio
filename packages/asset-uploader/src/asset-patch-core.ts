@@ -454,20 +454,22 @@ export const deleteAssetsWithClient = async (
   assertPostgrestSuccess(deletedAssets);
 
   const unusedFileNames = new Set(assets.data?.map((asset) => asset.name));
-  const assetsByStillUsedFileName = await client
-    .from("Asset")
-    .select("name")
-    .in("name", Array.from(unusedFileNames));
-  assertPostgrestSuccess(assetsByStillUsedFileName);
-  for (const asset of assetsByStillUsedFileName.data ?? []) {
-    unusedFileNames.delete(asset.name);
+  for (const names of chunkPostgrestFileNames(unusedFileNames)) {
+    const assetsByStillUsedFileName = await client
+      .from("Asset")
+      .select("name")
+      .in("name", names);
+    assertPostgrestSuccess(assetsByStillUsedFileName);
+    for (const asset of assetsByStillUsedFileName.data ?? []) {
+      unusedFileNames.delete(asset.name);
+    }
   }
 
-  if (unusedFileNames.size > 0) {
+  for (const names of chunkPostgrestFileNames(unusedFileNames)) {
     const deletedFiles = await client
       .from("File")
       .update({ isDeleted: true })
-      .in("name", Array.from(unusedFileNames));
+      .in("name", names);
     assertPostgrestSuccess(deletedFiles);
   }
 };

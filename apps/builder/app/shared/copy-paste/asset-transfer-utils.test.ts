@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { Asset, WebstudioFragment } from "@webstudio-is/sdk";
 import { transferFragmentAssets } from "./asset-transfer-utils";
+import { mapUploadProgress } from "~/shared/upload-progress";
 
 const imageAsset = {
   id: "source-image",
@@ -313,4 +314,37 @@ test("preserves sequential remapping when an imported ID matches another source 
   expect(result.fragments.get(chainedFragment)?.props[0]).toMatchObject({
     value: "target-c",
   });
+});
+
+test("forwards onProgress to importAssets and maps import progress into caller phases", async () => {
+  const onProgress = vi.fn();
+  const importAssets = vi.fn(
+    async (
+      _projectId: string,
+      inputs: { asset: Asset; url?: string }[],
+      dependencies?: { onProgress?: (value: number) => void }
+    ) => {
+      dependencies?.onProgress?.(52.5);
+      return new Map(inputs.map(({ asset }) => [asset.id, asset]));
+    }
+  );
+
+  await transferFragmentAssets({
+    sourceOrigin: "https://source.example.com",
+    projectId: "target-project",
+    fragments: [fragment],
+    importAssets,
+    onProgress,
+  });
+
+  expect(importAssets).toHaveBeenCalledWith(
+    "target-project",
+    expect.any(Array),
+    { onProgress }
+  );
+  expect(onProgress).toHaveBeenCalledWith(52.5);
+  expect(mapUploadProgress(10, 10, 70)).toBe(10);
+  expect(mapUploadProgress(52.5, 10, 70)).toBe(40);
+  expect(mapUploadProgress(95, 10, 70)).toBe(70);
+  expect(mapUploadProgress(52.5, 10, 95)).toBe(53);
 });

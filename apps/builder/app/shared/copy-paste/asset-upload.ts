@@ -1,5 +1,6 @@
 import type { WebstudioFragment } from "@webstudio-is/sdk";
 import { builderApi } from "../builder-api";
+import { startGlobalProgress } from "../global-progress";
 import { builderRuntimeContext } from "@webstudio-is/project-build/runtime";
 import { produce, enablePatches, type Patch, applyPatches } from "immer";
 
@@ -109,10 +110,21 @@ export const denormalizeSrcProps = async (
   const srcProps = extractSrcProps(data);
   const { urls, applyUrlToIdChanges } = extractUrlProps(data);
 
-  const assetUrlToIds = await uploadImages([
-    ...srcProps.map(([, value]) => value),
-    ...urls,
-  ]);
+  const uploadUrls = [...srcProps.map(([, value]) => value), ...urls];
+  let assetUrlToIds = new Map<string, string>();
+  if (uploadUrls.length > 0) {
+    const progress = startGlobalProgress(10);
+    try {
+      assetUrlToIds = await uploadImages(uploadUrls, {
+        onProgress: progress.set,
+      });
+      if (assetUrlToIds.size > 0) {
+        progress.complete();
+      }
+    } finally {
+      progress.fail();
+    }
+  }
 
   const srcPropIdToAssetId = new Map(
     srcProps.map(([id, url]) => [id, assetUrlToIds.get(url)] as const)

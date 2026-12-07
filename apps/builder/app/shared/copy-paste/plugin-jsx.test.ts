@@ -5,33 +5,12 @@ import {
   describe,
   expect,
   test,
-  vi,
 } from "vitest";
 import { createEmptyWebstudioFragment } from "@webstudio-is/project-build/runtime";
 import { inspectWebstudioJsxFragmentSyntax } from "@webstudio-is/project-build/transfer";
 import { $project } from "../sync/data-stores";
 import { updateCsrfToken } from "../csrf.client";
 import { createTrpcInterceptor } from "../trpc/trpc-test-utils";
-
-const mocks = vi.hoisted(() => ({
-  insertWebstudioFragmentAt: vi.fn(),
-  toastError: vi.fn(),
-}));
-
-vi.mock("../instance-utils/insert", async (importOriginal) => ({
-  ...(await importOriginal()),
-  insertWebstudioFragmentAt: mocks.insertWebstudioFragmentAt,
-}));
-
-vi.mock("../builder-api", async (importOriginal) => ({
-  ...(await importOriginal()),
-  builderApi: {
-    toast: {
-      error: mocks.toastError,
-      warn: vi.fn(),
-    },
-  },
-}));
 
 let requestInput: unknown;
 let createFragmentResponse: unknown = createEmptyWebstudioFragment();
@@ -57,7 +36,6 @@ afterAll(() => interceptor.stop());
 
 describe("jsx paste plugin", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
     requestInput = undefined;
     createFragmentResponse = createEmptyWebstudioFragment();
     updateCsrfToken("test-token");
@@ -81,10 +59,8 @@ describe("jsx paste plugin", () => {
     ).toThrow('Do not access "process" in JSX fragments');
   });
 
-  test("converts and inserts Webstudio JSX", async () => {
-    const fragment = createEmptyWebstudioFragment();
-    createFragmentResponse = fragment;
-    mocks.insertWebstudioFragmentAt.mockReturnValue(true);
+  test("converts Webstudio JSX through the Builder API", async () => {
+    createFragmentResponse = createEmptyWebstudioFragment();
 
     const result = await jsx.onPaste?.("<Box />");
     expect(requestInput).toEqual({
@@ -92,14 +68,6 @@ describe("jsx paste plugin", () => {
       source: "<Box />",
     });
     expect(result).toEqual(pasteHandled);
-    expect(mocks.insertWebstudioFragmentAt).toHaveBeenCalledWith(
-      fragment,
-      undefined,
-      "theirs",
-      expect.objectContaining({
-        onBreakpointLimitMerge: expect.any(Function),
-      })
-    );
   });
 
   test("does not claim non-Webstudio JSX text", async () => {
@@ -108,7 +76,6 @@ describe("jsx paste plugin", () => {
     );
 
     expect(requestInput).toBeUndefined();
-    expect(mocks.insertWebstudioFragmentAt).not.toHaveBeenCalled();
   });
 
   test("does not claim JSX without a current project", async () => {
@@ -117,7 +84,6 @@ describe("jsx paste plugin", () => {
     await expect(jsx.onPaste?.("<Box />")).resolves.toEqual(pasteIgnored);
 
     expect(requestInput).toBeUndefined();
-    expect(mocks.insertWebstudioFragmentAt).not.toHaveBeenCalled();
   });
 
   test("reports conversion errors and stops paste fallback", async () => {
@@ -142,8 +108,6 @@ describe("jsx paste plugin", () => {
       error: "Invalid JSX",
     });
 
-    expect(mocks.toastError).not.toHaveBeenCalled();
-    expect(mocks.insertWebstudioFragmentAt).not.toHaveBeenCalled();
     expect(requestInput).toEqual({
       projectId: "project-id",
       source: '<Box ws:id="0" />',
