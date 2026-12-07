@@ -154,7 +154,6 @@ export const domainRouter = router({
       z.object({
         projectId: z.string(),
         domain: z.string(),
-        mode: z.enum(["automatic", "manual"]).optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -313,6 +312,7 @@ export const domainRouter = router({
       z.object({
         projectId: z.string(),
         domain: z.string(),
+        mode: z.enum(["automatic", "manual"]).optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {

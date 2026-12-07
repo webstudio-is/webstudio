@@ -182,7 +182,7 @@ export const verify = async (
             lastStatusCheckAttemptAt: null,
           }
         : {}),
-    })
+    } as DomainStatusCheckAttemptUpdate)
     .eq("id", props.domainId);
 
   if (domainUpdateResult.error) {
@@ -292,7 +292,7 @@ export const remove = async (
         txtRecord: null,
         updatedAt: new Date().toISOString(),
         lastStatusCheckAttemptAt: null,
-      })
+      } as DomainStatusCheckAttemptUpdate)
       .eq("id", props.domainId);
 
     if (updateResult.error) {
@@ -393,7 +393,7 @@ export const updateStatus = async (
     .from("Domain")
     .update({
       lastStatusCheckAttemptAt: now.toISOString(),
-    } satisfies DomainStatusCheckAttemptUpdate)
+    } as DomainStatusCheckAttemptUpdate)
     .eq("id", domainRow.id)
     .or(
       `lastStatusCheckAttemptAt.is.null,lastStatusCheckAttemptAt.lte.${cutoff}`
