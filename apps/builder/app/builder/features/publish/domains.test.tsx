@@ -64,7 +64,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  act(() => root?.unmount());
+  act(() => {
+    root?.unmount();
+    authPermitStore.set("view");
+  });
   root = undefined;
   container?.remove();
   container = undefined;
@@ -407,6 +410,12 @@ describe("Domains status refresh on dialog open", () => {
       }),
     ]);
 
+    await vi.waitFor(() => {
+      expect(requests.map(({ route }) => route)).toEqual([
+        "domain.verify",
+        "domain.updateStatus",
+      ]);
+    });
     await vi.waitFor(() => {
       expect(refresh).toHaveBeenCalledTimes(2);
     });
