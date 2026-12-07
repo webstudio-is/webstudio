@@ -12,6 +12,8 @@ import {
   sortInstancePathsForChildMutation,
 } from "@webstudio-is/project-build/runtime";
 import {
+  createClipboardAssetPaths,
+  hasDynamicContentBlockSource,
   instanceTransferDataVersion,
   instancesTransferDataVersion,
   parseInstanceTransferData,
@@ -25,7 +27,7 @@ import {
 } from "../instance-utils/data";
 import { type Insertable } from "../instance-utils/insert";
 import { shallowEqual } from "shallow-equal";
-import { toast } from "@webstudio-is/design-system";
+import { startGlobalProgress } from "../global-progress";
 import {
   blockComponent,
   contentBlockSourceProp,
@@ -37,6 +39,7 @@ import {
 } from "@webstudio-is/sdk";
 import {
   $assetFolders,
+  $assets,
   $instances,
   $project,
   readBuilderStateStores,
@@ -56,15 +59,14 @@ import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
 import { resolveFragmentTokenConflicts } from "../resolve-token-conflicts";
 import { reportFragmentContentModelWarnings } from "./fragment-utils";
 import { transferFragmentAssets } from "./asset-transfer-utils";
+import { hasNonReusableAssets } from "~/shared/asset-reuse";
+import { mapUploadProgress } from "~/shared/upload-progress";
 import {
   isRepeatedContentBlockOccurrence,
   parseContentBlockRenderScope,
   resolveContentBlockOccurrenceAssetId,
 } from "../content-block-source-utils";
-import { rewriteTransferredDocumentAssetReferences } from "./mdx-asset-transfer";
 import {
-  createClipboardAssetPaths,
-  hasDynamicContentBlockSource,
   prepareConnectedContentBlockFragment,
   resolveRepeatedContentBlockSourcesForCopy,
 } from "./content-block-fragment";
@@ -85,7 +87,7 @@ const getTreeData = async (
   const instance = instances.get(targetInstanceId);
   if (instance && !isComponentDetachable(instance.component)) {
     if (showToast) {
-      toast.error(
+      builderApi.toast.error(
         "This instance can not be moved outside of its parent component."
       );
     }
@@ -184,7 +186,7 @@ const getTreeData = async (
     instance?.component !== blockComponent &&
     hasDynamicContentSource
   ) {
-    toast.warn(
+    builderApi.toast.warn(
       "Dynamic MDX sources are copied from the Collection items currently rendered on the canvas."
     );
   }
@@ -364,77 +366,97 @@ const insertPastedFragment = async ({
     if (conflictResolution === "cancel") {
       return pasteHandled;
     }
-    const transferred = await transferFragmentAssets({
-      sourceOrigin,
+    const progress = hasNonReusableAssets({
+      assets: fragment.assets,
+      existingAssets: $assets.get(),
       projectId,
-      fragments: [fragment],
-      importAssets: builderApi.importAssets,
-    });
-    if (transferred.success === false) {
-      return transferred;
-    }
-    if ($project.get()?.id !== projectId) {
-      return {
-        success: false,
-        error: "Project changed while pasting.",
-      } as const;
-    }
-    if (sourceOrigin !== undefined) {
-      try {
-        const { skippedInvalidAssetIds } =
-          await rewriteTransferredDocumentAssetReferences({
-            sourceOrigin,
-            projectId,
-            sourceAssets: fragment.assets,
-            sourceAssetPaths: assetPaths,
-            importedAssets: transferred.assets,
-          });
-        if (skippedInvalidAssetIds.length > 0) {
-          toast.warn(
-            "Some invalid content files were copied unchanged. Open them to review their diagnostics."
-          );
-        }
-      } catch {
+      sourceOrigin,
+    })
+      ? startGlobalProgress(10)
+      : undefined;
+    try {
+      const transferred = await transferFragmentAssets({
+        sourceOrigin,
+        projectId,
+        fragments: [fragment],
+        importAssets: builderApi.importAssets,
+        onProgress:
+          progress === undefined
+            ? undefined
+            : (value) => progress.set(mapUploadProgress(value, 10, 70)),
+      });
+      if (transferred.success === false) {
+        return transferred;
+      }
+      if ($project.get()?.id !== projectId) {
         return {
           success: false,
-          error:
-            "Could not update Asset references in the copied content files.",
+          error: "Project changed while pasting.",
         } as const;
       }
-    }
-    if ($project.get()?.id !== projectId) {
-      return {
-        success: false,
-        error: "Project changed while pasting.",
-      } as const;
-    }
-    const transferredFragment = transferred.fragments.get(fragment);
-    if (transferredFragment === undefined) {
+      progress?.set(70);
+      if (sourceOrigin !== undefined) {
+        try {
+          const { skippedInvalidAssetIds } =
+            await builderApi.rewriteTransferredDocumentAssetReferences({
+              sourceOrigin,
+              projectId,
+              sourceAssets: fragment.assets,
+              sourceAssetPaths: assetPaths,
+              importedAssets: transferred.assets,
+            });
+          if (skippedInvalidAssetIds.length > 0) {
+            builderApi.toast.warn(
+              "Some invalid content files were copied unchanged. Open them to review their diagnostics."
+            );
+          }
+        } catch {
+          return {
+            success: false,
+            error:
+              "Could not update Asset references in the copied content files.",
+          } as const;
+        }
+      }
+      if ($project.get()?.id !== projectId) {
+        return {
+          success: false,
+          error: "Project changed while pasting.",
+        } as const;
+      }
+      progress?.set(90);
+      const transferredFragment = transferred.fragments.get(fragment);
+      if (transferredFragment === undefined) {
+        return pasteHandled;
+      }
+      const result = await executeRuntimeMutationAsync({
+        id: "instances.insertFragment",
+        input: {
+          parentInstanceId: pasteTarget.parentSelector[0],
+          fragment: transferredFragment,
+          conflictResolution,
+          insertIndex:
+            typeof pasteTarget.position === "number"
+              ? pasteTarget.position
+              : undefined,
+        },
+        context: { allowLegacyContentModelWarnings: true },
+      });
+      const rootInstanceIds = result?.result.rootInstanceIds;
+      if (rootInstanceIds === undefined || rootInstanceIds.length === 0) {
+        progress?.complete();
+        return pasteHandled;
+      }
+      if (result?.result.didMergeBreakpointsDueToLimit === true) {
+        builderApi.toast.warn(breakpointPasteLimitWarning);
+      }
+      reportFragmentContentModelWarnings(contentModelWarnings);
+      selectRootInstances(rootInstanceIds);
+      progress?.complete();
       return pasteHandled;
+    } finally {
+      progress?.fail();
     }
-    const result = await executeRuntimeMutationAsync({
-      id: "instances.insertFragment",
-      input: {
-        parentInstanceId: pasteTarget.parentSelector[0],
-        fragment: transferredFragment,
-        conflictResolution,
-        insertIndex:
-          typeof pasteTarget.position === "number"
-            ? pasteTarget.position
-            : undefined,
-      },
-      context: { allowLegacyContentModelWarnings: true },
-    });
-    const rootInstanceIds = result?.result.rootInstanceIds;
-    if (rootInstanceIds === undefined || rootInstanceIds.length === 0) {
-      return pasteHandled;
-    }
-    if (result?.result.didMergeBreakpointsDueToLimit === true) {
-      toast.warn(breakpointPasteLimitWarning);
-    }
-    reportFragmentContentModelWarnings(contentModelWarnings);
-    selectRootInstances(rootInstanceIds);
-    return pasteHandled;
   } catch {
     return pasteHandled;
   }

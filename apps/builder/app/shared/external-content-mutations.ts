@@ -52,6 +52,7 @@ export type ExternalContentRoot = {
   templateMutationRevision?: number;
   projectId?: string;
   assetId?: string;
+  dependencyAssetIds?: ReadonlySet<string>;
   /** User-visible failure from the latest template rematerialization attempt. */
   templateMaterializationError?: string;
   /** Save preparation failure shared with controls in the Builder frame. */

@@ -67,7 +67,11 @@ const getDeduplicatedAssetId = (
     .digest("base64url")
     .slice(0, 21);
 
-const assertAssetCapacity = async (projectId: string, context: AppContext) => {
+export const assertAssetCapacity = async (
+  projectId: string,
+  context: AppContext,
+  additionalAssets = 1
+) => {
   const { maxAssetsPerProject } = await getProjectPlanFeatures(
     projectId,
     context
@@ -87,8 +91,11 @@ const assertAssetCapacity = async (projectId: string, context: AppContext) => {
       "createdAt",
       new Date(Date.now() - UPLOADING_STALE_TIMEOUT).toISOString()
     );
+  if (assetCount.error || uploadingCount.error) {
+    throw assetCount.error ?? uploadingCount.error;
+  }
   const count = (assetCount.count ?? 0) + (uploadingCount.count ?? 0);
-  if (count >= maxAssetsPerProject) {
+  if (count + additionalAssets > maxAssetsPerProject) {
     throw new AssetUploadCountLimitError(maxAssetsPerProject);
   }
 };
@@ -351,12 +358,21 @@ export const createUploadTicket = async (
    * Also no locking exists in Prisma, and no raw query locking like
    * "SELECT id FROM "Project" where id=? FOR UPDATE;" is shareable between sqlite and postgres.
    **/
+  let lastAssetId: Asset["id"] | undefined;
+  let lastAssetInsertError: { message: string; code?: string } | undefined;
   for (
     let attempt = 1;
     attempt <= maxCreateUploadTicketAttempts;
     attempt += 1
   ) {
     const assetId = createId();
+    if (assetId === lastAssetId && lastAssetInsertError !== undefined) {
+      throw Object.assign(new Error(lastAssetInsertError.message), {
+        code: lastAssetInsertError.code,
+        cause: lastAssetInsertError,
+      });
+    }
+    lastAssetId = assetId;
     const name = createUniqueAssetFilename(sanitizedFilename);
 
     const fileInsert = await context.postgrest.client.from("File").insert({
@@ -378,7 +394,10 @@ export const createUploadTicket = async (
           return existing;
         }
       }
-      throw new Error(fileInsert.error.message);
+      throw Object.assign(new Error(fileInsert.error.message), {
+        code: fileInsert.error.code,
+        cause: fileInsert.error,
+      });
     }
 
     const assetInsert = await context.postgrest.client.from("Asset").insert({
@@ -395,9 +414,13 @@ export const createUploadTicket = async (
         assetInsert.error.code === "23505" &&
         attempt < maxCreateUploadTicketAttempts
       ) {
+        lastAssetInsertError = assetInsert.error;
         continue;
       }
-      throw new Error(assetInsert.error.message);
+      throw Object.assign(new Error(assetInsert.error.message), {
+        code: assetInsert.error.code,
+        cause: assetInsert.error,
+      });
     }
 
     return { assetId, name, deduplicated: false };

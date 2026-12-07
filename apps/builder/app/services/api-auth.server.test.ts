@@ -7,6 +7,7 @@ import {
   getApiAuthorizationFailure,
   requiresApiCsrf,
 } from "./api-auth.server";
+import { checkCsrf } from "./csrf-session.server";
 
 test.each([
   [
@@ -192,4 +193,35 @@ test("validates CSRF only once for one request", async () => {
   await ensureApiCsrf(request, validate);
 
   expect(validate).toHaveBeenCalledOnce();
+});
+
+test("does not bypass CSRF on GET navigation requests when an explicit auth token is present", async () => {
+  await expect(
+    checkCsrf(
+      new Request("https://example.com/rest/assets", {
+        method: "GET",
+        headers: {
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-dest": "document",
+          "x-auth-token": "share-token",
+        },
+      })
+    )
+  ).rejects.toSatisfy(
+    (error: unknown) => error instanceof Response && error.status === 403
+  );
+
+  await expect(
+    checkCsrf(
+      new Request("https://example.com/rest/assets?authToken=share-token", {
+        method: "GET",
+        headers: {
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-dest": "document",
+        },
+      })
+    )
+  ).rejects.toSatisfy(
+    (error: unknown) => error instanceof Response && error.status === 403
+  );
 });

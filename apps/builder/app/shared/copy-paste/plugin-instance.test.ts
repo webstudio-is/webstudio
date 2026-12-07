@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, test, expect, vi } from "vitest";
 import { enableMapSet } from "immer";
-import { toast } from "@webstudio-is/design-system";
+import { globalProgress, toast } from "@webstudio-is/design-system";
 import type {
   Asset,
   Instance,
@@ -609,15 +609,168 @@ describe("copy and cut guards", () => {
     expect($instances.get().get("body0")?.children).toEqual([
       { type: "id", value: expect.any(String) },
     ]);
-    expect(importAssets).toHaveBeenLastCalledWith("my-project", [
-      {
-        asset: sourceAsset,
-        url: "https://source.example.com/cgi/image/hero.png?format=raw",
-      },
-    ]);
+    expect(importAssets).toHaveBeenLastCalledWith(
+      "my-project",
+      [
+        {
+          asset: sourceAsset,
+          url: "https://source.example.com/cgi/image/hero.png?format=raw",
+        },
+      ],
+      { onProgress: expect.any(Function) }
+    );
     expect(Array.from($props.get().values())).toEqual([
       expect.objectContaining({ type: "asset", value: importedAsset.id }),
     ]);
+  });
+
+  test("uses a single forward-moving global progress owner when pasting instances with assets", async () => {
+    globalProgress.reset();
+    $instances.set(
+      toMap([createInstance("body0", "Body", [])] satisfies Instance[])
+    );
+    $assets.set(new Map());
+    selectInstance(["body0"]);
+    const sourceAsset = {
+      id: "source-asset",
+      projectId: "source-project",
+      name: "hero.png",
+      type: "image",
+      size: 128,
+      format: "png",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      description: null,
+      meta: { width: 1200, height: 800 },
+    } satisfies Asset;
+    const importedAsset = {
+      ...sourceAsset,
+      id: "imported-asset",
+      projectId: "my-project",
+    } satisfies Asset;
+    const importAssets = vi
+      .spyOn(builderApiTesting.api, "importAssets")
+      .mockImplementation(async (_projectId, _inputs, dependencies) => {
+        dependencies?.onProgress?.(52.5);
+        return new Map([[sourceAsset.id, importedAsset]]);
+      });
+    const clipboardData = JSON.stringify({
+      "@webstudio/instance/v0.1": {
+        sourceOrigin: "https://source.example.com",
+        instanceSelector: ["image", "source-body"],
+        children: [{ type: "id", value: "image" }],
+        instances: [createInstance("image", "Image", [])],
+        assets: [sourceAsset],
+        dataSources: [],
+        resources: [],
+        props: [
+          {
+            id: "image-src",
+            instanceId: "image",
+            name: "src",
+            type: "asset",
+            value: sourceAsset.id,
+          },
+        ],
+        breakpoints: [],
+        styleSourceSelections: [],
+        styleSources: [],
+        styles: [],
+      },
+    });
+
+    let maxActiveCount = 0;
+    const seenValues: number[] = [];
+    const unsubscribe = globalProgress.subscribe(() => {
+      const snapshot = globalProgress.getSnapshot();
+      maxActiveCount = Math.max(maxActiveCount, snapshot.activeCount);
+      seenValues.push(snapshot.value);
+    });
+
+    try {
+      expect(await instanceText.onPaste?.(clipboardData)).toEqual(pasteHandled);
+      expect(importAssets).toHaveBeenCalledWith(
+        "my-project",
+        expect.any(Array),
+        { onProgress: expect.any(Function) }
+      );
+      expect(maxActiveCount).toBe(1);
+      expect(seenValues).toEqual([10, 40, 70, 90, 100]);
+      expect(globalProgress.getSnapshot().activeCount).toBe(0);
+    } finally {
+      unsubscribe();
+      importAssets.mockRestore();
+      globalProgress.reset();
+    }
+  });
+
+  test("does not start global progress for same-project instance pastes when all assets are locally reusable", async () => {
+    globalProgress.reset();
+    $instances.set(
+      toMap([createInstance("body0", "Body", [])] satisfies Instance[])
+    );
+    const localAsset = {
+      id: "local-asset",
+      projectId: "my-project",
+      name: "hero.png",
+      type: "image",
+      size: 128,
+      format: "png",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      description: null,
+      meta: { width: 1200, height: 800 },
+    } satisfies Asset;
+    $assets.set(new Map([[localAsset.id, localAsset]]));
+    selectInstance(["body0"]);
+    const clipboardData = JSON.stringify({
+      "@webstudio/instance/v0.1": {
+        sourceOrigin: window.location.origin,
+        instanceSelector: ["image", "source-body"],
+        children: [{ type: "id", value: "image" }],
+        instances: [createInstance("image", "Image", [])],
+        assets: [localAsset],
+        dataSources: [],
+        resources: [],
+        props: [
+          {
+            id: "image-src",
+            instanceId: "image",
+            name: "src",
+            type: "asset",
+            value: localAsset.id,
+          },
+        ],
+        breakpoints: [],
+        styleSourceSelections: [],
+        styleSources: [],
+        styles: [],
+      },
+    });
+    const importAssets = vi.spyOn(builderApiTesting.api, "importAssets");
+    const finishedProgress = globalProgress.start(10);
+    finishedProgress.complete();
+    const seenValues: number[] = [];
+    const unsubscribe = globalProgress.subscribe(() => {
+      seenValues.push(globalProgress.getSnapshot().value);
+    });
+
+    try {
+      expect(await instanceText.onPaste?.(clipboardData)).toEqual(pasteHandled);
+      expect(importAssets).toHaveBeenCalledWith("my-project", [
+        {
+          asset: localAsset,
+          url: `${window.location.origin}/cgi/image/hero.png?format=raw`,
+        },
+      ]);
+      expect(seenValues).toEqual([]);
+      expect(globalProgress.getSnapshot()).toEqual({
+        value: 100,
+        activeCount: 0,
+      });
+    } finally {
+      unsubscribe();
+      importAssets.mockRestore();
+      globalProgress.reset();
+    }
   });
 
   test("pastes a legacy invalid subtree with a warning", async () => {

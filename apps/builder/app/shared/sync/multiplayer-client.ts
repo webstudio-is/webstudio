@@ -1,3 +1,5 @@
+import { fetch as builderFetch } from "../fetch.client";
+import { refreshPageCopyCatalog } from "./page-copy-catalog.client";
 import type { Project } from "@webstudio-is/project";
 import { createId } from "@webstudio-is/sdk";
 import type { AuthPermit } from "@webstudio-is/trpc-interface/index.server";
@@ -16,6 +18,35 @@ export type MultiplayerSyncClient = {
   storages: SyncStorage[];
   destroy(): void;
   onDataLoaded(data: LoadedBuilderData): void;
+  setSignal(signal: AbortSignal): void;
+};
+
+const combineAbortSignals = (first: AbortSignal, second: AbortSignal) => {
+  const controller = new AbortController();
+  const abort = (reason: unknown) => {
+    if (controller.signal.aborted === false) {
+      controller.abort(reason);
+    }
+  };
+  if (first.aborted) {
+    abort(first.reason);
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  if (second.aborted) {
+    abort(second.reason);
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  const onFirstAbort = () => abort(first.reason);
+  const onSecondAbort = () => abort(second.reason);
+  first.addEventListener("abort", onFirstAbort, { once: true });
+  second.addEventListener("abort", onSecondAbort, { once: true });
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      first.removeEventListener("abort", onFirstAbort);
+      second.removeEventListener("abort", onSecondAbort);
+    },
+  };
 };
 
 const createCollabAuthTokenLoader = ({
@@ -55,6 +86,7 @@ export const createMultiplayerSyncClient = ({
   projectId,
   relayUrl,
   signal,
+  createTransport,
 }: {
   applyBuilderData: (data: LoadedBuilderData) => void;
   authPermit: AuthPermit;
@@ -62,8 +94,12 @@ export const createMultiplayerSyncClient = ({
   projectId: Project["id"];
   relayUrl: string;
   signal: AbortSignal;
+  createTransport?: Parameters<
+    typeof createMultiplayerSyncEmitter
+  >[0]["createTransport"];
 }): MultiplayerSyncClient => {
   let buildId: string | undefined;
+  let activeSignal = signal;
   let unsubscribePresence: (() => void) | undefined;
   const clientId = createId();
   const emitter = createMultiplayerSyncEmitter({
@@ -76,15 +112,49 @@ export const createMultiplayerSyncClient = ({
     }),
     clientId,
     url: relayUrl,
-    onReload: async () => {
+    createTransport,
+    refreshPageCopyCatalog: (catalog, refreshSignal) => {
+      const origin = window.location.origin;
+      return refreshPageCopyCatalog(
+        {
+          origin,
+          requestOrigin: origin,
+          projectId,
+          authToken,
+          request: builderFetch,
+        },
+        catalog,
+        refreshSignal
+      );
+    },
+    onReload: async (_message, reloadSignal) => {
+      const { signal: combinedSignal, cleanup } = combineAbortSignals(
+        activeSignal,
+        reloadSignal
+      );
       try {
-        const reloaded = await loadBuilderData({ projectId, signal });
+        combinedSignal.throwIfAborted();
+        const reloaded = await loadBuilderData({
+          projectId,
+          signal: combinedSignal,
+          silent: true,
+        });
+        combinedSignal.throwIfAborted();
         applyBuilderData(reloaded);
+        return reloaded.version;
       } catch (error) {
-        console.error("[builder-sync] multiplayer reload failed:", error);
+        if (combinedSignal.aborted) {
+          throw new DOMException("Aborted", "AbortError");
+        }
+        throw error;
+      } finally {
+        cleanup();
       }
     },
     onUserMessage: (message) => {
+      if (activeSignal.aborted) {
+        return;
+      }
       toast.error(message, { id: "multiplayer-sync-message" });
     },
   });
@@ -103,6 +173,9 @@ export const createMultiplayerSyncClient = ({
       emitter.connect(data.id);
       unsubscribePresence?.();
       unsubscribePresence = startMultiplayerPresenceSync(emitter);
+    },
+    setSignal(nextSignal) {
+      activeSignal = nextSignal;
     },
   };
 };
