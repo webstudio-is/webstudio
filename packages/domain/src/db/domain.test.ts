@@ -363,8 +363,8 @@ describe("updateStatus (msw)", () => {
           id: "domain-id-1",
           domain: "example.com",
           txtRecord: "txt-1",
-          status: "PENDING",
-          error: null,
+          status: statePatch?.status ?? "INITIALIZING",
+          error: statePatch?.error ?? null,
           updatedAt: statePatch?.updatedAt ?? new Date().toISOString(),
           lastStatusCheckAttemptAt:
             attemptPatch?.lastStatusCheckAttemptAt ?? null,
@@ -421,7 +421,11 @@ describe("updateStatus (msw)", () => {
           }),
         ])
       ),
-      db.patch("Domain", () => {
+      db.patch("Domain", async ({ request }) => {
+        const patch = (await request.json()) as Record<string, unknown>;
+        if ("lastStatusCheckAttemptAt" in patch) {
+          return json([]);
+        }
         patched = true;
         return json(projectDomain().domain);
       })
@@ -646,9 +650,11 @@ describe("verify (msw)", () => {
       ]);
       expect(patchBody).toMatchObject({
         txtRecord: "txt-1",
-        error: null,
         lastStatusCheckAttemptAt: null,
       });
+      if (initialStatus === "ERROR") {
+        expect(patchBody).toMatchObject({ error: null });
+      }
       expect(typeof (patchBody as { updatedAt?: unknown }).updatedAt).toBe(
         "string"
       );
