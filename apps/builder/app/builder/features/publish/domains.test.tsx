@@ -228,7 +228,6 @@ const createDomain = (overrides: Partial<Domain> = {}): Domain =>
   }) as Domain;
 
 const renderDomains = (domains: Domain[], newDomains = new Set<string>()) => {
-  authPermitStore.set("admin");
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -240,6 +239,7 @@ const renderDomains = (domains: Domain[], newDomains = new Set<string>()) => {
     domainsVirtual: domains,
   } as unknown as Project;
   act(() => {
+    authPermitStore.set("admin");
     root?.render(
       <TooltipProvider>
         <Domains
