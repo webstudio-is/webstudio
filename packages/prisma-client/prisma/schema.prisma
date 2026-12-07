@@ -282,6 +282,8 @@ model Domain {
   domain    String   @unique
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+  /// Last provider status-check attempt; independent of state-change updatedAt.
+  lastStatusCheckAttemptAt DateTime? @db.Timestamptz(3)
 
   ProjectDomain ProjectDomain[]
   // Last known txtRecord of the domain (to check domain ownership)
