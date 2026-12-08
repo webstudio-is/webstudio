@@ -363,6 +363,7 @@ export type Database = {
           domain: string;
           error: string | null;
           id: string;
+          lastStatusCheckAttemptAt: string | null;
           status: Database["public"]["Enums"]["DomainStatus"];
           txtRecord: string | null;
           updatedAt: string;
@@ -372,6 +373,7 @@ export type Database = {
           domain: string;
           error?: string | null;
           id: string;
+          lastStatusCheckAttemptAt?: string | null;
           status?: Database["public"]["Enums"]["DomainStatus"];
           txtRecord?: string | null;
           updatedAt?: string;
@@ -381,6 +383,7 @@ export type Database = {
           domain?: string;
           error?: string | null;
           id?: string;
+          lastStatusCheckAttemptAt?: string | null;
           status?: Database["public"]["Enums"]["DomainStatus"];
           txtRecord?: string | null;
           updatedAt?: string;

@@ -14,9 +14,9 @@ import type { Breakpoints } from "./schema/breakpoints";
 import type { Styles } from "./schema/styles";
 import {
   getThemeAttributeSelector,
-  isSafeThemeAttributeValue,
   type StyleManagerData,
 } from "./schema/style-manager";
+import { isSafeThemeAttributeValue } from "./theme-runtime";
 import type { StyleSourceSelections } from "./schema/style-source-selections";
 import type { StyleSources } from "./schema/style-sources";
 import type { WsComponentMeta } from "./schema/component-meta";

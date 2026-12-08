@@ -648,6 +648,32 @@ export const subscribeStyles = () => {
     renderUserSheetInTheNextFrame();
   });
 
+  let prevThemeSelectors = new Set<string>();
+  let orderedThemeSelectors: string[] = [];
+  let appliedDocumentTheme = false;
+  const syncThemeRuleOrder = () => {
+    const entries = Array.from(userSheet.nestingRules.entries());
+    userSheet.nestingRules.clear();
+    const rootRule = entries.find(([key]) => key === ":root");
+    if (rootRule !== undefined) {
+      userSheet.nestingRules.set(rootRule[0], rootRule[1]);
+    }
+    const themeSelectorSet = new Set(orderedThemeSelectors);
+    const byKey = new Map(entries);
+    for (const selector of orderedThemeSelectors) {
+      const rule = byKey.get(selector);
+      if (rule !== undefined) {
+        userSheet.nestingRules.set(selector, rule);
+      }
+    }
+    for (const [key, rule] of entries) {
+      if (key === ":root" || themeSelectorSet.has(key)) {
+        continue;
+      }
+      userSheet.nestingRules.set(key, rule);
+    }
+  };
+
   // apply mixins to nesting rules
   let prevSelectionsSet = new Set<StyleSourceSelection>();
   const unsubscribeStyleSourceSelections = $styleSourceSelections.subscribe(
@@ -674,31 +700,6 @@ export const subscribeStyles = () => {
     registerThemeRuntimeApi();
   }
 
-  let prevThemeSelectors = new Set<string>();
-  let orderedThemeSelectors: string[] = [];
-  let appliedDocumentTheme = false;
-  const syncThemeRuleOrder = () => {
-    const entries = Array.from(userSheet.nestingRules.entries());
-    userSheet.nestingRules.clear();
-    const rootRule = entries.find(([key]) => key === ":root");
-    if (rootRule !== undefined) {
-      userSheet.nestingRules.set(rootRule[0], rootRule[1]);
-    }
-    const themeSelectorSet = new Set(orderedThemeSelectors);
-    const byKey = new Map(entries);
-    for (const selector of orderedThemeSelectors) {
-      const rule = byKey.get(selector);
-      if (rule !== undefined) {
-        userSheet.nestingRules.set(selector, rule);
-      }
-    }
-    for (const [key, rule] of entries) {
-      if (key === ":root" || themeSelectorSet.has(key)) {
-        continue;
-      }
-      userSheet.nestingRules.set(key, rule);
-    }
-  };
   const unsubscribeStyleManager = $styleManager.subscribe((styleManager) => {
     const nextOrderedThemeSelectors: string[] = [];
     const nextThemeSelectors = new Set<string>();

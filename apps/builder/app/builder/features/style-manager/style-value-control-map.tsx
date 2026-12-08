@@ -235,6 +235,8 @@ export const ColorValueControl = ({
   value,
   computedValue,
   disabled,
+  id,
+  "aria-label": ariaLabel,
   getOptions,
   onPreview,
   onChangeComplete,
@@ -244,6 +246,8 @@ export const ColorValueControl = ({
   const currentColor = resolveCurrentColor(value, computedValue);
   return (
     <ColorPickerControl
+      id={id}
+      aria-label={ariaLabel}
       disabled={disabled}
       property="color"
       value={value ?? emptyStyleValue}
@@ -372,7 +376,15 @@ const matchFontFamily = (
 };
 
 export const FontFamilyValueControl = (props: StyleValueControlProps) => {
-  const { value, disabled, onPreview, onChangeComplete, onAbort } = props;
+  const {
+    value,
+    disabled,
+    id,
+    "aria-label": ariaLabel,
+    onPreview,
+    onChangeComplete,
+    onAbort,
+  } = props;
   const [intermediateValue, setIntermediateValue] = useState<
     string | undefined
   >();
@@ -398,6 +410,8 @@ export const FontFamilyValueControl = (props: StyleValueControlProps) => {
 
   return (
     <Combobox<FontFamilyItem>
+      id={id}
+      aria-label={ariaLabel}
       disabled={disabled}
       getItems={() => items}
       itemToString={(item) => item?.label ?? item?.value ?? ""}
@@ -438,7 +452,15 @@ const fontWeightLabels = new Map(
 );
 
 export const FontWeightValueControl = (props: StyleValueControlProps) => {
-  const { value, disabled, onPreview, onChangeComplete, onAbort } = props;
+  const {
+    value,
+    disabled,
+    id,
+    "aria-label": ariaLabel,
+    onPreview,
+    onChangeComplete,
+    onAbort,
+  } = props;
   if (value?.type === "var") {
     return <GenericStyleValueControl {...props} />;
   }
@@ -451,6 +473,8 @@ export const FontWeightValueControl = (props: StyleValueControlProps) => {
 
   return (
     <Select
+      id={id}
+      aria-label={ariaLabel}
       disabled={disabled}
       placeholder=""
       options={allFontWeights}

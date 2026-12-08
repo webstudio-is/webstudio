@@ -592,11 +592,11 @@ export type DtcgExportDialogProps = {
   initialScope?: DtcgExportScope;
 };
 
-export const DtcgExportDialog = ({
-  open,
-  onOpenChange,
-  initialScope = "project",
-}: DtcgExportDialogProps) => {
+const DtcgExportDialogContent = ({
+  initialScope,
+}: {
+  initialScope: DtcgExportScope;
+}) => {
   const styles = useStore($styles);
   const styleSources = useStore($styleSources);
   const styleSourceSelections = useStore($styleSourceSelections);
@@ -611,18 +611,6 @@ export const DtcgExportDialog = ({
     styleManager.themes.map((themeItem) => themeItem.id)
   );
   const [copied, setCopied] = useState(false);
-
-  // Sync scope/group/theme selections when reopening so newly created or deleted groups/themes stay accurate.
-  const prevExportOpenRef = useRef(open);
-  useEffect(() => {
-    if (prevExportOpenRef.current === false && open) {
-      setScope(initialScope);
-      setSelectedGroupIds(styleManager.groups.map((group) => group.id));
-      setSelectedThemeIds(styleManager.themes.map((themeItem) => themeItem.id));
-      setCopied(false);
-    }
-    prevExportOpenRef.current = open;
-  }, [open, initialScope, styleManager.groups, styleManager.themes]);
 
   const exportResult = useMemo(
     () =>
@@ -670,135 +658,144 @@ export const DtcgExportDialog = ({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent width={460}>
-        <DialogTitle>{STYLE_MANAGER_COPY.dtcg.exportTitle}</DialogTitle>
-        <ScrollAreaNative css={{ maxHeight: "70vh" }}>
-          <PanelContent as={Flex} direction="column" gap="3">
+    <DialogContent width={460}>
+      <DialogTitle>{STYLE_MANAGER_COPY.dtcg.exportTitle}</DialogTitle>
+      <ScrollAreaNative css={{ maxHeight: "70vh" }}>
+        <PanelContent as={Flex} direction="column" gap="3">
+          <Flex direction="column" gap="2">
+            <Label>{STYLE_MANAGER_COPY.dtcg.exportScopeLabel}</Label>
+            <RadioGroup
+              value={scope}
+              onValueChange={(value) => setScope(value as DtcgExportScope)}
+            >
+              <Flex gap="4" wrap="wrap">
+                {(["project", "groups", "themes"] as const).map((item) => (
+                  <RadioAndLabel key={item}>
+                    <Radio id={`dtcg-export-${item}`} value={item} />
+                    <Label htmlFor={`dtcg-export-${item}`}>
+                      {STYLE_MANAGER_COPY.dtcg.exportScopes[item]}
+                    </Label>
+                  </RadioAndLabel>
+                ))}
+              </Flex>
+            </RadioGroup>
+          </Flex>
+
+          {scope === "groups" && (
             <Flex direction="column" gap="2">
-              <Label>{STYLE_MANAGER_COPY.dtcg.exportScopeLabel}</Label>
-              <RadioGroup
-                value={scope}
-                onValueChange={(value) => setScope(value as DtcgExportScope)}
-              >
-                <Flex gap="4" wrap="wrap">
-                  {(["project", "groups", "themes"] as const).map((item) => (
-                    <RadioAndLabel key={item}>
-                      <Radio id={`dtcg-export-${item}`} value={item} />
-                      <Label htmlFor={`dtcg-export-${item}`}>
-                        {STYLE_MANAGER_COPY.dtcg.exportScopes[item]}
-                      </Label>
-                    </RadioAndLabel>
-                  ))}
+              {styleManager.groups.length === 0 ? (
+                <Text color="subtle">{STYLE_MANAGER_COPY.empty.groups}</Text>
+              ) : (
+                <Flex gap="3" wrap="wrap">
+                  {styleManager.groups.map((group) => {
+                    const checked = selectedGroupIds.includes(group.id);
+                    const id = `dtcg-exp-group-${group.id}`;
+                    return (
+                      <CheckboxAndLabel key={group.id}>
+                        <Checkbox
+                          id={id}
+                          checked={checked}
+                          onCheckedChange={() =>
+                            setSelectedGroupIds((prev) =>
+                              checked
+                                ? prev.filter((item) => item !== group.id)
+                                : [...prev, group.id]
+                            )
+                          }
+                        />
+                        <Label htmlFor={id}>{group.name}</Label>
+                      </CheckboxAndLabel>
+                    );
+                  })}
                 </Flex>
-              </RadioGroup>
-            </Flex>
-
-            {scope === "groups" && (
-              <Flex direction="column" gap="2">
-                {styleManager.groups.length === 0 ? (
-                  <Text color="subtle">{STYLE_MANAGER_COPY.empty.groups}</Text>
-                ) : (
-                  <Flex gap="3" wrap="wrap">
-                    {styleManager.groups.map((group) => {
-                      const checked = selectedGroupIds.includes(group.id);
-                      const id = `dtcg-exp-group-${group.id}`;
-                      return (
-                        <CheckboxAndLabel key={group.id}>
-                          <Checkbox
-                            id={id}
-                            checked={checked}
-                            onCheckedChange={() =>
-                              setSelectedGroupIds((prev) =>
-                                checked
-                                  ? prev.filter((item) => item !== group.id)
-                                  : [...prev, group.id]
-                              )
-                            }
-                          />
-                          <Label htmlFor={id}>{group.name}</Label>
-                        </CheckboxAndLabel>
-                      );
-                    })}
-                  </Flex>
-                )}
-              </Flex>
-            )}
-
-            {scope === "themes" && (
-              <Flex direction="column" gap="2">
-                {styleManager.themes.length === 0 ? (
-                  <Text color="subtle">{STYLE_MANAGER_COPY.empty.themes}</Text>
-                ) : (
-                  <Flex gap="3" wrap="wrap">
-                    {styleManager.themes.map((themeItem) => {
-                      const checked = selectedThemeIds.includes(themeItem.id);
-                      const id = `dtcg-exp-theme-${themeItem.id}`;
-                      return (
-                        <CheckboxAndLabel key={themeItem.id}>
-                          <Checkbox
-                            id={id}
-                            checked={checked}
-                            onCheckedChange={() =>
-                              setSelectedThemeIds((prev) =>
-                                checked
-                                  ? prev.filter((item) => item !== themeItem.id)
-                                  : [...prev, themeItem.id]
-                              )
-                            }
-                          />
-                          <Label htmlFor={id}>{themeItem.name}</Label>
-                        </CheckboxAndLabel>
-                      );
-                    })}
-                  </Flex>
-                )}
-              </Flex>
-            )}
-
-            <Flex direction="column" gap="1">
-              <Text variant="mono" color="subtle">
-                {exportResult.filename} · {exportResult.exportedVariableCount}{" "}
-                CSS{" "}
-                {exportResult.exportedVariableCount === 1
-                  ? "variable"
-                  : "variables"}
-                {exportResult.exportedThemeCount > 0
-                  ? ` · ${exportResult.exportedThemeCount} ${
-                      exportResult.exportedThemeCount === 1 ? "theme" : "themes"
-                    }`
-                  : ""}
-                {exportResult.skippedNonVariableCount > 0
-                  ? ` · ${exportResult.skippedNonVariableCount} non-variable omitted`
-                  : ""}
-              </Text>
-              {exportResult.validationError && (
-                <PanelBanner variant="warning">
-                  <Text>{exportResult.validationError}</Text>
-                </PanelBanner>
               )}
             </Flex>
+          )}
 
-            <pre className={codePreviewStyle()}>{exportResult.json}</pre>
-          </PanelContent>
-        </ScrollAreaNative>
-        <DialogActions>
-          <Button color="primary" onClick={handleDownload}>
-            {STYLE_MANAGER_COPY.actions.download}
-          </Button>
-          <Button
-            color="neutral"
-            onClick={() => {
-              void handleCopy();
-            }}
-          >
-            {copied ? "Copied" : STYLE_MANAGER_COPY.actions.copy}
-          </Button>
-          <DialogClose>
-            <Button color="ghost">{STYLE_MANAGER_COPY.actions.close}</Button>
-          </DialogClose>
-        </DialogActions>
-      </DialogContent>
+          {scope === "themes" && (
+            <Flex direction="column" gap="2">
+              {styleManager.themes.length === 0 ? (
+                <Text color="subtle">{STYLE_MANAGER_COPY.empty.themes}</Text>
+              ) : (
+                <Flex gap="3" wrap="wrap">
+                  {styleManager.themes.map((themeItem) => {
+                    const checked = selectedThemeIds.includes(themeItem.id);
+                    const id = `dtcg-exp-theme-${themeItem.id}`;
+                    return (
+                      <CheckboxAndLabel key={themeItem.id}>
+                        <Checkbox
+                          id={id}
+                          checked={checked}
+                          onCheckedChange={() =>
+                            setSelectedThemeIds((prev) =>
+                              checked
+                                ? prev.filter((item) => item !== themeItem.id)
+                                : [...prev, themeItem.id]
+                            )
+                          }
+                        />
+                        <Label htmlFor={id}>{themeItem.name}</Label>
+                      </CheckboxAndLabel>
+                    );
+                  })}
+                </Flex>
+              )}
+            </Flex>
+          )}
+
+          <Flex direction="column" gap="1">
+            <Text variant="mono" color="subtle">
+              {exportResult.filename} · {exportResult.exportedVariableCount} CSS{" "}
+              {exportResult.exportedVariableCount === 1
+                ? "variable"
+                : "variables"}
+              {exportResult.exportedThemeCount > 0
+                ? ` · ${exportResult.exportedThemeCount} ${
+                    exportResult.exportedThemeCount === 1 ? "theme" : "themes"
+                  }`
+                : ""}
+              {exportResult.skippedNonVariableCount > 0
+                ? ` · ${exportResult.skippedNonVariableCount} non-variable omitted`
+                : ""}
+            </Text>
+            {exportResult.validationError && (
+              <PanelBanner variant="warning">
+                <Text>{exportResult.validationError}</Text>
+              </PanelBanner>
+            )}
+          </Flex>
+
+          <pre className={codePreviewStyle()}>{exportResult.json}</pre>
+        </PanelContent>
+      </ScrollAreaNative>
+      <DialogActions>
+        <Button color="primary" onClick={handleDownload}>
+          {STYLE_MANAGER_COPY.actions.download}
+        </Button>
+        <Button
+          color="neutral"
+          onClick={() => {
+            void handleCopy();
+          }}
+        >
+          {copied ? "Copied" : STYLE_MANAGER_COPY.actions.copy}
+        </Button>
+        <DialogClose>
+          <Button color="ghost">{STYLE_MANAGER_COPY.actions.close}</Button>
+        </DialogClose>
+      </DialogActions>
+    </DialogContent>
+  );
+};
+
+export const DtcgExportDialog = ({
+  open,
+  onOpenChange,
+  initialScope = "project",
+}: DtcgExportDialogProps) => {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {open && <DtcgExportDialogContent initialScope={initialScope} />}
     </Dialog>
   );
 };

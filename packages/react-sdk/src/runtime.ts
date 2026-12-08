@@ -16,7 +16,7 @@ export {
   type ThemeTarget,
   type ThemeTargetResolver,
   type WebstudioThemeApi,
-} from "@webstudio-is/sdk/runtime";
+} from "@webstudio-is/sdk/theme-runtime";
 
 /**
  * React has issues rendering certain elements, such as errors when a <link> element has children.

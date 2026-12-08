@@ -1,32 +1,8 @@
 import { z } from "zod";
-
-/**
- * Fixed HTML attribute used for Webstudio theme activation (site-wide on
- * document root `<html>` or scoped to a selected section element). Its
- * validated value derives directly from the unique theme name and updates on
- * rename.
- */
-export const THEME_ATTRIBUTE_NAME = "data-theme" as const;
-
-const disallowedThemeValueChars = new Set([`"`, `'`, "\\", "[", "]"]);
-
-export const isSafeThemeAttributeValue = (value: string): boolean => {
-  const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed !== value) {
-    return false;
-  }
-  for (let index = 0; index < trimmed.length; index += 1) {
-    const code = trimmed.charCodeAt(index);
-    if (code <= 0x1f || code === 0x7f) {
-      return false;
-    }
-    const char = trimmed[index];
-    if (char !== undefined && disallowedThemeValueChars.has(char)) {
-      return false;
-    }
-  }
-  return true;
-};
+import {
+  THEME_ATTRIBUTE_NAME,
+  isSafeThemeAttributeValue,
+} from "../theme-runtime";
 
 export const styleManagerGroupId = z.string().min(1);
 export const styleManagerThemeId = z.string().min(1);

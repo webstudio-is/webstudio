@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -168,4 +168,35 @@ test("migration bootstrap requires the Builder schema", async () => {
       { cwd: root }
     )
   ).rejects.toThrow("Migrations completed without creating the Builder schema");
+});
+
+test("schema snapshot writer drops trailing blank lines at EOF while preserving internal blank lines", async () => {
+  const root = await createRepositoryFixture();
+  const snapshotPath = join(root, "apps/builder/e2e/schema/schema-test.sql");
+  const rawDump = "SELECT '%s';\n\n\\unrestrict token\n\n";
+
+  await execFileAsync(
+    "bash",
+    [
+      "-c",
+      [
+        'source "$1"',
+        'ROOT_DIR="$2"',
+        'SCHEMA_SNAPSHOT="$3"',
+        'RAW_DUMP="$4"',
+        'builder_compose() { printf "%s" "$RAW_DUMP"; }',
+        "builder_backend_write_schema_snapshot",
+      ].join("; "),
+      "bash",
+      backendLibrary,
+      root,
+      snapshotPath,
+      rawDump,
+    ],
+    { cwd: root }
+  );
+
+  expect(await readFile(snapshotPath, "utf8")).toBe(
+    "SELECT '%s';\n\n\\unrestrict token\n"
+  );
 });

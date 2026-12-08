@@ -1373,13 +1373,14 @@ describe("design token import", () => {
     ).toBeDefined();
   });
 
-  test("distinguishes matching values from conflicts during preflight", () => {
+  test("distinguishes matching values and types from conflicts during preflight", () => {
     const state = createState();
     setupRootStyleSource(state);
     state.styles?.set("root-local:base:--color:", {
       styleSourceId: "root-local",
       breakpointId: "base",
       property: "--color",
+      type: "color",
       value: { type: "unparsed", value: "#123456" },
     });
     const plan = planDesignTokenImport(state, {
@@ -1397,6 +1398,90 @@ describe("design token import", () => {
         conflict: false,
       }),
     ]);
+
+    // Untyped 12px over typed 12px ("dimension") is a conflict and clears stale type on overwrite
+    state.styles?.set("root-local:base:--gap:", {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "--gap",
+      type: "dimension",
+      value: { type: "unparsed", value: "12px" },
+    });
+    const untypedOverTypedPlan = planDesignTokenImport(state, {
+      source: {
+        format: "dtcg",
+        document: { gap: { $value: "12px" } },
+      },
+      collision: "overwrite",
+    });
+    expect(untypedOverTypedPlan).toEqual([
+      expect.objectContaining({
+        outputName: "--gap",
+        action: "overwrite",
+        conflict: true,
+      }),
+    ]);
+
+    const untypedMutation = importDesignTokens(
+      state,
+      {
+        source: {
+          format: "dtcg",
+          document: { gap: { $value: "12px" } },
+        },
+        collision: "overwrite",
+      },
+      { createId: createId() }
+    );
+    const afterUntyped = applyBuilderPatchTransactions(state, [
+      { id: "overwrite-untyped", payload: untypedMutation.payload },
+    ]).state;
+    expect(
+      afterUntyped.styles?.get("root-local:base:--gap:")?.type
+    ).toBeUndefined();
+
+    // Typed 12px over untyped 12px is also a conflict and sets type on overwrite
+    const typedOverUntypedMutation = importDesignTokens(
+      afterUntyped,
+      {
+        source: {
+          format: "dtcg",
+          document: {
+            gap: { $type: "dimension", $value: { value: 12, unit: "px" } },
+          },
+        },
+        collision: "overwrite",
+      },
+      { createId: createId() }
+    );
+    expect(typedOverUntypedMutation.result.plan).toEqual([
+      expect.objectContaining({
+        outputName: "--gap",
+        action: "overwrite",
+        conflict: true,
+      }),
+    ]);
+    const afterTyped = applyBuilderPatchTransactions(afterUntyped, [
+      { id: "overwrite-typed", payload: typedOverUntypedMutation.payload },
+    ]).state;
+    expect(afterTyped.styles?.get("root-local:base:--gap:")?.type).toBe(
+      "dimension"
+    );
+  });
+
+  test("rejects DTCG paths that collide after CSS variable normalization", () => {
+    expect(() =>
+      normalizeDesignTokenImport({
+        source: {
+          format: "dtcg",
+          document: {
+            brand: { accent: { $type: "color", $value: "#111111" } },
+            "brand-accent": { $type: "color", $value: "#222222" },
+          },
+        },
+        collision: "skip",
+      })
+    ).toThrow("Multiple source tokens map to --brand-accent");
   });
 
   test("treats extra design token declarations as a conflict", () => {

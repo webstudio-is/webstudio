@@ -2082,6 +2082,22 @@ const toImportedTokenName = (name: string) => {
 
 const toCssVariableName = (name: string) => `--${toImportedTokenName(name)}`;
 
+const assertUniqueNormalizedImportEntries = (
+  normalized: readonly NormalizedImportEntry[]
+) => {
+  const seen = new Set<string>();
+  for (const token of normalized) {
+    const key = `${token.target}:${token.outputName}`;
+    if (seen.has(key)) {
+      return throwBuilderRuntimeError(
+        "INVALID_INPUT",
+        `Multiple source tokens map to ${token.outputName}`
+      );
+    }
+    seen.add(key);
+  }
+};
+
 export const normalizeDesignTokenImport = (
   input: z.infer<typeof designTokenImportInput>,
   options?: { requireDtcgType?: boolean }
@@ -2098,7 +2114,7 @@ export const normalizeDesignTokenImport = (
           input.source.allModes
         );
   const prefix = input.prefix?.trim();
-  return tokens.flatMap<NormalizedImportEntry>((token) => {
+  const normalized = tokens.flatMap<NormalizedImportEntry>((token) => {
     const target =
       input.mapping?.[token.type] ??
       input.defaultTarget ??
@@ -2141,6 +2157,8 @@ export const normalizeDesignTokenImport = (
       }),
     ];
   });
+  assertUniqueNormalizedImportEntries(normalized);
+  return normalized;
 };
 
 const getImportState = (state: ImportState, breakpoint: string | undefined) => {
@@ -2209,6 +2227,11 @@ const isMatchingImportEntry = ({
   if (styleSourceId === undefined) {
     return false;
   }
+  const effectiveCssVariableType =
+    entry.target === "css-variable" &&
+    (cssVariableTypes as readonly string[]).includes(entry.type)
+      ? (entry.type as CssVariableType)
+      : undefined;
   const declarationsMatch = entry.declarations.every((declaration) => {
     const style = state.styles?.get(
       getStyleDeclKey({
@@ -2218,7 +2241,13 @@ const isMatchingImportEntry = ({
         state: undefined,
       })
     );
-    return style !== undefined && toValue(style.value) === declaration.cssValue;
+    if (style === undefined || toValue(style.value) !== declaration.cssValue) {
+      return false;
+    }
+    if (entry.target === "css-variable") {
+      return style.type === effectiveCssVariableType;
+    }
+    return true;
   });
   if (entry.target === "css-variable") {
     return declarationsMatch;
@@ -2254,20 +2283,11 @@ const createImportPlan = (
 ): ImportPlanEntry[] => {
   const { existingCssVariables, existingTokens } = importState;
   const normalized = normalizeDesignTokenImport(input);
-  const seen = new Set<string>();
   const occupiedNames = {
     "css-variable": new Set(existingCssVariables),
     "design-token": new Set(existingTokens.keys()),
   };
   for (const token of normalized) {
-    const key = `${token.target}:${token.outputName}`;
-    if (seen.has(key)) {
-      return throwBuilderRuntimeError(
-        "INVALID_INPUT",
-        `Multiple source tokens map to ${token.outputName}`
-      );
-    }
-    seen.add(key);
     occupiedNames[token.target].add(token.outputName);
   }
   return normalized.map((token) => {
