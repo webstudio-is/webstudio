@@ -31,9 +31,9 @@ import type { Breakpoint, Breakpoints } from "./schema/breakpoints";
 import { getStyleDeclKey, type StyleDecl, type Styles } from "./schema/styles";
 import {
   getThemeAttributeSelector,
-  isSafeThemeAttributeValue,
   type StyleManagerData,
 } from "./schema/style-manager";
+import { isSafeThemeAttributeValue } from "./theme-runtime";
 import type {
   StyleSourceSelection,
   StyleSourceSelections,

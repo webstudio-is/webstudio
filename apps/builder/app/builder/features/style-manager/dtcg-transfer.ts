@@ -1633,25 +1633,49 @@ export const executeDtcgStyleManagerImport = (
       themePlan.action === "overwrite" &&
       themePlan.existingThemeId !== undefined
     ) {
-      const existingTheme = $styleManager
-        .get()
-        .themes.find((candidate) => candidate.id === themePlan.existingThemeId);
-      const existingTokenId = existingTheme?.tokenIds[0];
-      if (existingTokenId !== undefined) {
+      const currentStyleManager = $styleManager.get();
+      const existingTheme = currentStyleManager.themes.find(
+        (candidate) => candidate.id === themePlan.existingThemeId
+      );
+      const lastTokenId = existingTheme?.tokenIds.at(-1);
+      const isLastTokenShared =
+        lastTokenId !== undefined &&
+        (currentStyleManager.themes.some(
+          (other) =>
+            other.id !== existingTheme?.id &&
+            other.tokenIds.includes(lastTokenId)
+        ) ||
+          Array.from($styleSourceSelections.get().values()).some((selection) =>
+            selection.values.includes(lastTokenId)
+          ));
+      if (lastTokenId !== undefined && isLastTokenShared === false) {
         if (declarations.length > 0) {
           executeRuntimeMutation({
             id: "designTokens.updateStyles",
             input: {
-              designTokenId: existingTokenId,
+              designTokenId: lastTokenId,
               updates: declarations,
             },
           });
         }
       } else if (declarations.length > 0) {
+        const currentOccupiedTokenNames = new Set(
+          Array.from($styleSources.get().values())
+            .filter((source) => source.type === "token")
+            .map((source) => source.name.trim().toLowerCase())
+        );
+        const overrideTokenName = currentOccupiedTokenNames.has(
+          themePlan.tokenName.toLowerCase()
+        )
+          ? getCaseInsensitiveUniqueName(
+              themePlan.tokenName,
+              currentOccupiedTokenNames
+            )
+          : themePlan.tokenName;
         const tokenMutation = executeRuntimeMutation({
           id: "designTokens.create",
           input: {
-            tokens: [{ name: themePlan.tokenName, declarations }],
+            tokens: [{ name: overrideTokenName, declarations }],
           },
         });
         const newTokenId = tokenMutation?.result.tokenIds[0];

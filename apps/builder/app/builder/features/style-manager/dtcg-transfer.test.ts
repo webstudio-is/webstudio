@@ -1381,4 +1381,212 @@ describe("DTCG 2025.10 Style Manager import and export", () => {
     expect(nightCustomRadius?.type).toBeUndefined();
     expect(toValue(nightCustomRadius!.value)).toBe("12px");
   });
+
+  test("rejects colliding normalized DTCG CSS variable names atomically before conflict dialog or store mutation", async () => {
+    seedStores();
+    const collidingFormatDoc = {
+      brand: { accent: { $type: "color", $value: "#111111" } },
+      "brand-accent": { $type: "color", $value: "#222222" },
+    };
+
+    const formatInspection = inspectDtcgImportSource({
+      document: collidingFormatDoc,
+    });
+    expect(formatInspection.kind).toBe("invalid");
+    if (formatInspection.kind === "invalid") {
+      expect(formatInspection.error).toContain(
+        "Multiple source tokens map to --brand-accent"
+      );
+    }
+
+    const stylesBefore = $styles.get().size;
+    const conflictDialog = vi.spyOn(
+      builderApiTesting.api,
+      "showTokenConflictDialog"
+    );
+    const formatPlan = planDtcgStyleManagerImport({
+      document: collidingFormatDoc,
+      selection: createDefaultDtcgImportSelection(formatInspection),
+      styles: $styles.get(),
+      styleSources: $styleSources.get(),
+      styleSourceSelections: $styleSourceSelections.get(),
+      styleManager: $styleManager.get(),
+      breakpointId: "base",
+      conflictResolution: "merge",
+    });
+    expect(formatPlan.errors).toEqual([
+      expect.stringContaining("Multiple source tokens map to --brand-accent"),
+    ]);
+
+    const formatResult = await importDtcgStyleManager({
+      document: collidingFormatDoc,
+      selection: createDefaultDtcgImportSelection(formatInspection),
+      breakpointId: "base",
+    });
+    expect(formatResult).toEqual({
+      cancelled: true,
+      appliedBaseVars: 0,
+      appliedThemes: 0,
+    });
+    expect(conflictDialog).not.toHaveBeenCalled();
+    expect($styles.get().size).toBe(stylesBefore);
+
+    // Cross-set collision in Resolver (base defines brand.accent, theme defines brand-accent)
+    const collidingResolver = {
+      version: "2025.10",
+      sets: {
+        base: {
+          sources: [
+            { brand: { accent: { $type: "color", $value: "#111111" } } },
+          ],
+        },
+      },
+      modifiers: {
+        theme: {
+          default: "dark",
+          contexts: {
+            light: [{}],
+            dark: [{ "brand-accent": { $type: "color", $value: "#222222" } }],
+          },
+        },
+      },
+      resolutionOrder: [{ $ref: "#/sets/base" }, { $ref: "#/modifiers/theme" }],
+    };
+    const resolverInspection = inspectDtcgImportSource({
+      document: collidingResolver,
+    });
+    const resolverResult = await importDtcgStyleManager({
+      document: collidingResolver,
+      selection: createDefaultDtcgImportSelection(resolverInspection),
+      breakpointId: "base",
+    });
+    expect(resolverResult).toEqual({
+      cancelled: true,
+      appliedBaseVars: 0,
+      appliedThemes: 0,
+    });
+    expect($styles.get().size).toBe(stylesBefore);
+  });
+
+  test("theme merge updates final token in multi-token themes and isolates shared tokens without mutating other themes", async () => {
+    seedStores();
+    const sources = new Map($styleSources.get());
+    sources.set("tok-first", {
+      id: "tok-first",
+      type: "token",
+      name: "Multi First",
+    });
+    sources.set("tok-last", {
+      id: "tok-last",
+      type: "token",
+      name: "Multi Last",
+    });
+    sources.set("tok-shared", {
+      id: "tok-shared",
+      type: "token",
+      name: "Shared Theme Token",
+    });
+    $styleSources.set(sources);
+
+    const styles = new Map($styles.get());
+    const setDecl = (
+      styleSourceId: string,
+      property: `--${string}`,
+      value: string
+    ) => {
+      const decl: StyleDecl = {
+        styleSourceId,
+        breakpointId: "base",
+        property,
+        type: "color",
+        value: { type: "unparsed", value },
+      };
+      styles.set(getStyleDeclKey(decl), decl);
+    };
+    setDecl("tok-first", "--surface", "rgb(1 1 1 / 1)");
+    setDecl("tok-last", "--surface", "rgb(2 2 2 / 1)");
+    setDecl("tok-shared", "--surface", "rgb(3 3 3 / 1)");
+    $styles.set(styles);
+
+    $styleManager.set({
+      groups: [],
+      themes: [
+        {
+          id: "theme-multi",
+          name: "multi",
+          tokenIds: ["tok-first", "tok-last"],
+        },
+        { id: "theme-shared-a", name: "shared-a", tokenIds: ["tok-shared"] },
+        { id: "theme-shared-b", name: "shared-b", tokenIds: ["tok-shared"] },
+      ],
+      activeThemeId: "theme-multi",
+    });
+
+    const mergeResolver = {
+      version: "2025.10",
+      modifiers: {
+        theme: {
+          default: "multi",
+          contexts: {
+            multi: [
+              {
+                surface: {
+                  $type: "color",
+                  $value: { colorSpace: "srgb", components: [0.5, 0.5, 0.5] },
+                },
+              },
+            ],
+            "shared-a": [
+              {
+                surface: {
+                  $type: "color",
+                  $value: { colorSpace: "srgb", components: [0.9, 0.1, 0.1] },
+                },
+              },
+            ],
+          },
+        },
+      },
+      resolutionOrder: [{ $ref: "#/modifiers/theme" }],
+    };
+
+    vi.spyOn(
+      builderApiTesting.api,
+      "showTokenConflictDialog"
+    ).mockResolvedValue("merge");
+
+    const inspection = inspectDtcgImportSource({ document: mergeResolver });
+    const result = await importDtcgStyleManager({
+      document: mergeResolver,
+      selection: createDefaultDtcgImportSelection(inspection),
+      breakpointId: "base",
+    });
+    expect(result.cancelled).toBe(false);
+
+    // 1. Multi-token theme updated its final unshared token ("tok-last"), leaving "tok-first" untouched
+    expect(toValue($styles.get().get("tok-first:base:--surface:")!.value)).toBe(
+      "rgb(1 1 1 / 1)"
+    );
+    expect(toValue($styles.get().get("tok-last:base:--surface:")!.value)).toBe(
+      "rgb(128 128 128 / 1)"
+    );
+
+    // 2. Shared token ("tok-shared") was NOT mutated; "shared-b" keeps its original value
+    expect(
+      toValue($styles.get().get("tok-shared:base:--surface:")!.value)
+    ).toBe("rgb(3 3 3 / 1)");
+    const sharedATheme = $styleManager
+      .get()
+      .themes.find((theme) => theme.name === "shared-a");
+    const sharedBTheme = $styleManager
+      .get()
+      .themes.find((theme) => theme.name === "shared-b");
+    expect(sharedBTheme?.tokenIds).toEqual(["tok-shared"]);
+    expect(sharedATheme?.tokenIds.length).toBe(2);
+    expect(sharedATheme?.tokenIds[0]).toBe("tok-shared");
+    const overrideTokenId = sharedATheme!.tokenIds[1]!;
+    expect(
+      toValue($styles.get().get(`${overrideTokenId}:base:--surface:`)!.value)
+    ).toBe("rgb(230 26 26 / 1)");
+  });
 });

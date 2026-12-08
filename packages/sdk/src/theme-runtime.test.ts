@@ -1,10 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { generateCss } from "./css";
+import { parseStyleManagerData } from "./schema/style-manager";
 import {
   THEME_ATTRIBUTE_NAME,
-  parseStyleManagerData,
-} from "./schema/style-manager";
-import {
   clearTheme,
   createThemeAction,
   getTheme,
@@ -74,6 +72,38 @@ describe("theme-runtime", () => {
     );
     expect(api).toBe(themeRuntimeApi);
     expect(host.WebstudioTheme).toBe(themeRuntimeApi);
+  });
+
+  test("createThemeAction only falls back to document root when target argument is omitted", () => {
+    const rootEl = createFakeElement();
+    const globalWithDocument = globalThis as unknown as {
+      document?: { documentElement: Element };
+    };
+    const previousDocument = globalWithDocument.document;
+    globalWithDocument.document = { documentElement: rootEl };
+    try {
+      // Explicit target resolver returning undefined must NOT target document root
+      createThemeAction("dark", () => undefined)();
+      expect(rootEl.getAttribute(THEME_ATTRIBUTE_NAME)).toBeNull();
+
+      // Explicit undefined target argument must NOT target document root
+      createThemeAction("dark", undefined)();
+      expect(rootEl.getAttribute(THEME_ATTRIBUTE_NAME)).toBeNull();
+
+      // Omitted target argument DOES target document root
+      createThemeAction("dark")();
+      expect(rootEl.getAttribute(THEME_ATTRIBUTE_NAME)).toBe("dark");
+
+      // Explicit target resolver returning undefined must NOT clear document root
+      createThemeAction(null, () => undefined)();
+      expect(rootEl.getAttribute(THEME_ATTRIBUTE_NAME)).toBe("dark");
+    } finally {
+      if (previousDocument === undefined) {
+        delete globalWithDocument.document;
+      } else {
+        globalWithDocument.document = previousDocument;
+      }
+    }
   });
 });
 

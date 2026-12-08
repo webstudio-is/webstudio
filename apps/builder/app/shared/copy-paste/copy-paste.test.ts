@@ -2,7 +2,12 @@ import { afterAll, afterEach, expect, test, vi } from "vitest";
 import { enableMapSet } from "immer";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import { createEmptyWebstudioFragment } from "@webstudio-is/project-build/runtime";
-import { coreMetas, ROOT_INSTANCE_ID, type Instance } from "@webstudio-is/sdk";
+import {
+  coreMetas,
+  ROOT_INSTANCE_ID,
+  type Instance,
+  type StyleDecl,
+} from "@webstudio-is/sdk";
 import * as baseComponentMetas from "@webstudio-is/sdk-components-react/metas";
 import type { Project } from "@webstudio-is/project";
 import { __testing__ as builderApiTesting } from "../builder-api";
@@ -104,7 +109,11 @@ const setupPage = () => {
   );
 };
 
-const setupRootCssVariable = (property: `--${string}`, value: string) => {
+const setupRootCssVariable = (
+  property: `--${string}`,
+  value: string,
+  type?: StyleDecl["type"]
+) => {
   $styleSources.set(
     new Map([["root-local", { id: "root-local", type: "local" }]])
   );
@@ -124,6 +133,7 @@ const setupRootCssVariable = (property: `--${string}`, value: string) => {
           styleSourceId: "root-local",
           breakpointId: "base",
           property,
+          ...(type !== undefined ? { type } : {}),
           value: { type: "unparsed", value },
         },
       ],
@@ -1286,7 +1296,7 @@ test.each([
 test("silently reuses an identical pasted design value", async () => {
   resetStores();
   setupPage();
-  setupRootCssVariable("--color", "#123456");
+  setupRootCssVariable("--color", "#123456", "color");
   setupToastError();
   const toastSuccess = setupToastSuccess();
   const conflictDialog = vi.spyOn(

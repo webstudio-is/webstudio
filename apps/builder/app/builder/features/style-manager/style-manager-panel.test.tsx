@@ -1,6 +1,6 @@
 import { act } from "react-dom/test-utils";
 import { createRoot } from "react-dom/client";
-import { afterAll, afterEach, describe, expect, test } from "vitest";
+import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
 import { userEvent } from "@vitest/browser/context";
 import { toValue } from "@webstudio-is/css-engine";
 import { createDefaultPages } from "@webstudio-is/project-build";
@@ -808,5 +808,135 @@ describe("StyleManagerPanel", () => {
     );
     expect(spacingValueInput).not.toBeNull();
     expect(spacingValueInput?.value).toBe("12px");
+  });
+
+  test("DtcgExportDialog skips export serialization while closed and computes only when opened", async () => {
+    seedPopulatedState();
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+    mountPanel({ defaultTab: "tokens" });
+
+    // Mutate styles while export dialog is closed
+    await act(async () => {
+      const nextStyles = new Map($styles.get());
+      nextStyles.set("root-local:base:--closed-export-sentinel:", {
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "--closed-export-sentinel",
+        type: "color",
+        value: { type: "rgb", r: 10, g: 20, b: 30, alpha: 1 },
+      });
+      $styles.set(nextStyles);
+    });
+
+    const serializedClosedSentinel = stringifySpy.mock.calls.some(
+      ([arg]: [unknown, ...unknown[]]) =>
+        typeof arg === "object" &&
+        arg !== null &&
+        Object.prototype.hasOwnProperty.call(arg, "closed-export-sentinel")
+    );
+    expect(serializedClosedSentinel).toBe(false);
+    stringifySpy.mockRestore();
+
+    // Open Export DTCG dialog via More actions menu
+    const moreBtn = container?.querySelector<HTMLButtonElement>(
+      'button[aria-label="More actions"]'
+    );
+    expect(moreBtn).not.toBeNull();
+    await act(async () => {
+      await userEvent.click(moreBtn!);
+    });
+    const exportItem = Array.from(
+      document.querySelectorAll('[role="menuitem"]')
+    ).find((el) => el.textContent?.includes("Export DTCG"));
+    expect(exportItem).toBeDefined();
+    await act(async () => {
+      await userEvent.click(exportItem!);
+    });
+
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain("closed-export-sentinel");
+  });
+
+  test("color, fontFamily, and fontWeight CSS variable controls expose distinct definition-specific aria-labels", () => {
+    seedPopulatedState();
+    const nextStyles = new Map($styles.get());
+    const addDecl = (
+      styleSourceId: string,
+      property: `--${string}`,
+      type: StyleDecl["type"],
+      value: StyleDecl["value"]
+    ) => {
+      nextStyles.set(`${styleSourceId}:base:${property}:`, {
+        styleSourceId,
+        breakpointId: "base",
+        property,
+        type,
+        value,
+      });
+    };
+    addDecl("root-local", "--brand-color", "color", {
+      type: "rgb",
+      r: 10,
+      g: 20,
+      b: 30,
+      alpha: 1,
+    });
+    addDecl("tok-dark", "--brand-color", "color", {
+      type: "rgb",
+      r: 200,
+      g: 210,
+      b: 220,
+      alpha: 1,
+    });
+    addDecl("root-local", "--brand-font", "fontFamily", {
+      type: "fontFamily",
+      value: ["Inter"],
+    });
+    addDecl("tok-dark", "--brand-font", "fontFamily", {
+      type: "fontFamily",
+      value: ["Georgia"],
+    });
+    addDecl("root-local", "--brand-weight", "fontWeight", {
+      type: "keyword",
+      value: "400",
+    });
+    addDecl("tok-dark", "--brand-weight", "fontWeight", {
+      type: "keyword",
+      value: "700",
+    });
+    $styles.set(nextStyles);
+
+    mountPanel({ defaultTab: "cssVariables" });
+
+    expect(
+      container?.querySelector(
+        'input[aria-label="--brand-color (:root · base) value"]'
+      )
+    ).not.toBeNull();
+    expect(
+      container?.querySelector(
+        'input[aria-label="--brand-color (Dark Palette · base) value"]'
+      )
+    ).not.toBeNull();
+    expect(
+      container?.querySelector(
+        'input[aria-label="--brand-font (:root · base) value"]'
+      )
+    ).not.toBeNull();
+    expect(
+      container?.querySelector(
+        'input[aria-label="--brand-font (Dark Palette · base) value"]'
+      )
+    ).not.toBeNull();
+    expect(
+      container?.querySelector(
+        'button[aria-label="--brand-weight (:root · base) value"]'
+      )
+    ).not.toBeNull();
+    expect(
+      container?.querySelector(
+        'button[aria-label="--brand-weight (Dark Palette · base) value"]'
+      )
+    ).not.toBeNull();
   });
 });

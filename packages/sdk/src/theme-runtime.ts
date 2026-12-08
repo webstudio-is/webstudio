@@ -1,7 +1,30 @@
-import {
-  THEME_ATTRIBUTE_NAME,
-  isSafeThemeAttributeValue,
-} from "./schema/style-manager";
+/**
+ * Fixed HTML attribute used for Webstudio theme activation (site-wide on
+ * document root `<html>` or scoped to a selected section element). Its
+ * validated value derives directly from the unique theme name and updates on
+ * rename.
+ */
+export const THEME_ATTRIBUTE_NAME = "data-theme" as const;
+
+const disallowedThemeValueChars = new Set([`"`, `'`, "\\", "[", "]"]);
+
+export const isSafeThemeAttributeValue = (value: string): boolean => {
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed !== value) {
+    return false;
+  }
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const code = trimmed.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) {
+      return false;
+    }
+    const char = trimmed[index];
+    if (char !== undefined && disallowedThemeValueChars.has(char)) {
+      return false;
+    }
+  }
+  return true;
+};
 
 export type ThemeTarget = Element | null | undefined;
 export type ThemeTargetResolver = ThemeTarget | (() => ThemeTarget);
@@ -69,7 +92,7 @@ export const clearTheme = (target?: ThemeTarget): void => {
  */
 export const createThemeAction = (
   themeName: string | null | undefined,
-  target?: ThemeTargetResolver
+  ...targetArgs: [] | [target: ThemeTargetResolver]
 ): (() => string | undefined) => {
   if (
     themeName !== null &&
@@ -80,9 +103,14 @@ export const createThemeAction = (
       `Invalid "${THEME_ATTRIBUTE_NAME}" value: ${JSON.stringify(themeName)}`
     );
   }
+  const hasExplicitTarget = targetArgs.length > 0;
+  const target = targetArgs[0];
   return () => {
+    if (hasExplicitTarget === false) {
+      return setTheme(themeName);
+    }
     const resolvedTarget = typeof target === "function" ? target() : target;
-    return setTheme(themeName, resolvedTarget);
+    return setTheme(themeName, resolvedTarget ?? null);
   };
 };
 

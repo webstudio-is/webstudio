@@ -28,6 +28,7 @@ import { $allSelectedInstanceSelectors } from "~/shared/nano-states/instance-sel
 import {
   $breakpoints,
   $instances,
+  $styleManager,
   $styles,
   $styleSources,
   $styleSourceSelections,
@@ -8003,5 +8004,99 @@ test("distinguishes empty live reset from final unsubscribe when no user or stat
     }
     cardEl.remove();
     restoreStores();
+  }
+});
+
+test("subscribeStyles initializes cleanly with a prepopulated root style selection and orders :root before theme rules", async () => {
+  const previous = {
+    breakpoints: $breakpoints.get(),
+    styles: $styles.get(),
+    styleSources: $styleSources.get(),
+    styleSourceSelections: $styleSourceSelections.get(),
+    styleManager: $styleManager.get(),
+  };
+  mountStyles();
+  $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+  $styleSources.set(
+    new Map([
+      ["root-local", { id: "root-local", type: "local" }],
+      [
+        "theme-dark-token",
+        { id: "theme-dark-token", type: "token", name: "Dark" },
+      ],
+      ["box-local", { id: "box-local", type: "local" }],
+    ])
+  );
+  $styles.set(
+    new Map([
+      [
+        "root-local:base:--surface:",
+        createStyleDecl({
+          styleSourceId: "root-local",
+          property: "--surface",
+          value: { type: "unparsed", value: "white" },
+        }),
+      ],
+      [
+        "theme-dark-token:base:--surface:",
+        createStyleDecl({
+          styleSourceId: "theme-dark-token",
+          property: "--surface",
+          value: { type: "unparsed", value: "black" },
+        }),
+      ],
+      [
+        "box-local:base:color:",
+        createStyleDecl({
+          styleSourceId: "box-local",
+          property: "color",
+          value: { type: "keyword", value: "blue" },
+        }),
+      ],
+    ])
+  );
+  $styleSourceSelections.set(
+    new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      ["box-1", { instanceId: "box-1", values: ["box-local"] }],
+    ])
+  );
+  $styleManager.set({
+    groups: [],
+    themes: [
+      { id: "theme-dark", name: "dark", tokenIds: ["theme-dark-token"] },
+    ],
+    activeThemeId: "theme-dark",
+  });
+
+  let unsubscribe: (() => void) | undefined;
+  try {
+    expect(() => {
+      unsubscribe = subscribeStyles();
+    }).not.toThrow();
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const cssText =
+      document.querySelector('style[data-webstudio="user-styles"]')
+        ?.textContent ?? "";
+    const rootIndex = cssText.indexOf(":root");
+    const themeIndex = cssText.indexOf('[data-theme="dark"]');
+    const boxIndex = cssText.indexOf('[data-ws-id="box-1"]');
+    expect(rootIndex).toBeGreaterThanOrEqual(0);
+    expect(themeIndex).toBeGreaterThan(rootIndex);
+    expect(boxIndex).toBeGreaterThan(themeIndex);
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+  } finally {
+    unsubscribe?.();
+    $styleManager.set(previous.styleManager);
+    $styleSourceSelections.set(previous.styleSourceSelections);
+    $styleSources.set(previous.styleSources);
+    $styles.set(previous.styles);
+    $breakpoints.set(previous.breakpoints);
   }
 });

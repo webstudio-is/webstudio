@@ -9,7 +9,7 @@ import {
   Outlet,
   useMatches,
 } from "react-router";
-import { registerThemeRuntimeApi } from "@webstudio-is/sdk/runtime";
+import { registerThemeRuntimeApi } from "@webstudio-is/sdk/theme-runtime";
 import { redirectRequest, shouldCheckRedirectsOnNavigation } from "./redirect-url";
 // @todo think about how to make __generated__ typeable
 // @ts-ignore
