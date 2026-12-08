@@ -1,6 +1,7 @@
 import { toast } from "@webstudio-is/design-system";
 import type { Project } from "@webstudio-is/project";
-import { $project } from "~/shared/sync/data-stores";
+import { $project, $publisherHost } from "~/shared/sync/data-stores";
+import { $currentSystem } from "~/shared/system";
 import { $publishDialog } from "~/builder/shared/nano-states";
 import { nativeClient } from "~/shared/trpc/trpc-client";
 import {
@@ -8,6 +9,7 @@ import {
   getPublishStatusDisplay,
   getStaticPublishStatusDisplay,
 } from "./publish-status";
+import { getPublishUrl } from "./publish-url";
 
 const STATUS_REFRESH_RETRY_DELAY = 5_000;
 
@@ -18,6 +20,7 @@ export type PublishExecution = {
   buildId: string;
   logHandle?: string;
   target?: "site" | "static";
+  domains?: readonly string[];
 };
 
 export const waitForPublishStatus = async (
@@ -159,9 +162,69 @@ export const refreshProjectWithRetry = async (
   }
 };
 
+const getPublishedPageUrl = ({
+  project,
+  domains,
+  buildId,
+}: {
+  project: Project | undefined;
+  domains?: readonly string[];
+  buildId?: string;
+}) => {
+  if (project === undefined) {
+    return;
+  }
+  const pathname = $currentSystem.get().pathname;
+  const publisherHost = $publisherHost.get();
+  if (domains !== undefined) {
+    const customDomain = domains.find(
+      (domain) => domain.length > 0 && domain !== project.domain
+    );
+    if (customDomain !== undefined) {
+      return getPublishUrl({ domain: customDomain, pathname }).toString();
+    }
+    if (project.domain && publisherHost && domains.includes(project.domain)) {
+      return getPublishUrl({
+        domain: `${project.domain}.${publisherHost}`,
+        pathname,
+      }).toString();
+    }
+    return;
+  }
+
+  const matchingBuildId = buildId ?? project.latestBuildVirtual?.buildId;
+  if (matchingBuildId === undefined) {
+    return;
+  }
+  const publishedCustomDomain = project.domainsVirtual?.find(
+    (domain) =>
+      domain.verified &&
+      domain.status === "ACTIVE" &&
+      domain.latestBuildVirtual?.buildId === matchingBuildId
+  )?.domain;
+  if (publishedCustomDomain !== undefined) {
+    return getPublishUrl({
+      domain: publishedCustomDomain,
+      pathname,
+    }).toString();
+  }
+  if (
+    project.domain &&
+    publisherHost &&
+    project.latestBuildVirtual?.buildId === matchingBuildId &&
+    project.latestBuildVirtual.domain === project.domain
+  ) {
+    return getPublishUrl({
+      domain: `${project.domain}.${publisherHost}`,
+      pathname,
+    }).toString();
+  }
+};
+
 export const reportPublishResult = ({
   result,
   buildId,
+  domains,
   timesLeft,
   maxDailyPublishesPerUser,
   setPublishError,
@@ -169,6 +232,7 @@ export const reportPublishResult = ({
 }: {
   result: Awaited<ReturnType<typeof waitForPublishStatus>>;
   buildId?: string;
+  domains?: readonly string[];
   timesLeft?: number;
   maxDailyPublishesPerUser?: number;
   setPublishError: (error: string | JSX.Element, buildId?: string) => void;
@@ -179,6 +243,11 @@ export const reportPublishResult = ({
   }
   if (result?.status === "PUBLISHED") {
     if ($publishDialog.get() === "none") {
+      const publishedUrl = getPublishedPageUrl({
+        project: $project.get(),
+        domains,
+        buildId,
+      });
       toast.success(
         <>
           The project has been successfully published.{" "}
@@ -192,7 +261,10 @@ export const reportPublishResult = ({
               </div>
             )}
         </>,
-        { duration: 10000 }
+        {
+          duration: 10000,
+          ...(publishedUrl === undefined ? {} : { copyText: publishedUrl }),
+        }
       );
     }
     return;

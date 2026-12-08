@@ -176,6 +176,8 @@ export const Toast = ({
     <Flex css={css} wrap="wrapReverse">
       <Tooltip content={"Copy to clipboard"}>
         <Button
+          type="button"
+          aria-label="Copy to clipboard"
           css={{
             "&[data-state=auto]:hover": {
               background: cssVar("--overlay-interaction-hover"),
@@ -193,6 +195,8 @@ export const Toast = ({
       </Tooltip>
       <Tooltip content={"Close"}>
         <Button
+          type="button"
+          aria-label="Close"
           css={{
             "&[data-state=auto]:hover": {
               background: cssVar("--overlay-interaction-hover"),
@@ -230,6 +234,7 @@ export const Toast = ({
     >
       {/* Toast with a horizontal layout for side buttons */}
       <Box
+        aria-hidden={true}
         css={{
           gridColumn: "1",
           gridRow: "1",
@@ -251,6 +256,7 @@ export const Toast = ({
 
       {/* Toast with a vertical layout for side buttons. */}
       <Box
+        aria-hidden={true}
         css={{
           gridColumn: "1",
           gridRow: "1",
@@ -336,6 +342,14 @@ const getTextContent = (node: React.ReactNode): string => {
   return Children.toArray(node).map(getTextContent).join("");
 };
 
+const getCopyText = (
+  toastData: HotToast & { copyText?: unknown },
+  children: React.ReactNode
+): string =>
+  typeof toastData.copyText === "string" && toastData.copyText.length > 0
+    ? toastData.copyText
+    : getTextContent(children);
+
 export const Toaster = () => {
   const { toasts, handlers } = useToaster();
   const { startPause, endPause } = handlers;
@@ -345,10 +359,7 @@ export const Toaster = () => {
       {toasts.map((toastData) => {
         const toastVariant = mapToVariant[toastData.type];
         const children = resolveValue(toastData.message, toastData);
-        const copyText =
-          "copyText" in toastData && typeof toastData.copyText === "string"
-            ? toastData.copyText
-            : getTextContent(children);
+        const copyText = getCopyText(toastData, children);
 
         return (
           <AnimatedToast
@@ -389,18 +400,24 @@ type Options = Pick<ToastOptions, "duration" | "id" | "icon"> & {
   copyText?: string;
 };
 
+const withCopyTextOption = (options?: Options): Options => ({
+  ...options,
+  copyText: options?.copyText,
+});
+
 export const toast = {
   info: (value: JSX.Element | string, options?: Options) =>
-    hotToast(value, options),
+    hotToast(value, withCopyTextOption(options)),
   error: (value: JSX.Element | string, options?: Options) =>
-    hotToast.error(value, options),
+    hotToast.error(value, withCopyTextOption(options)),
   warn: (value: JSX.Element | string, options?: Options) =>
-    hotToast.custom(value, options),
+    hotToast.custom(value, withCopyTextOption(options)),
   success: (value: JSX.Element | string, options?: Options) =>
-    hotToast.success(value, options),
+    hotToast.success(value, withCopyTextOption(options)),
   dismiss: hotToast.dismiss,
 };
 
 export const __testingToast__ = {
+  getCopyText,
   getTextContent,
 };

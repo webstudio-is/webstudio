@@ -1,9 +1,15 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { TRPCClientError } from "@trpc/client";
+import { toast } from "@webstudio-is/design-system";
 import {
   getPublishValidationErrorMessage,
   publishValidationTimeoutMessage,
 } from "./publish-error";
+import { reportPublishValidationFailure } from "./publish-validation";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("getPublishValidationErrorMessage", () => {
   test("describes a gateway timeout in terms of the publish flow", () => {
@@ -120,4 +126,31 @@ describe("getPublishValidationErrorMessage", () => {
 test("does not infer a document id from error prose", () => {
   const message = "Document asset-id could not be loaded";
   expect(getPublishValidationErrorMessage(new Error(message))).toBe(message);
+});
+
+describe("reportPublishValidationFailure", () => {
+  test("truncates long error toasts to 200 chars while copying the full visible message", () => {
+    const errorToast = vi.spyOn(toast, "error").mockImplementation(() => "");
+    const longMessage = `${"A".repeat(210)} trailing details`;
+
+    reportPublishValidationFailure(new Error(longMessage), vi.fn());
+
+    expect(errorToast).toHaveBeenCalledExactlyOnceWith(
+      longMessage.slice(0, 200),
+      { copyText: longMessage }
+    );
+  });
+
+  test("omits toast options when the validation error fits within 200 chars", () => {
+    const errorToast = vi.spyOn(toast, "error").mockImplementation(() => "");
+
+    reportPublishValidationFailure(
+      new Error("Short validation error"),
+      vi.fn()
+    );
+
+    expect(errorToast).toHaveBeenCalledExactlyOnceWith(
+      "Short validation error"
+    );
+  });
 });
