@@ -41,6 +41,7 @@ import * as projectSearch from "./project-search";
 import * as slot from "./slot";
 import * as designTokenImport from "./design-token-import";
 import * as audit from "./audit";
+import * as styleManager from "./style-manager";
 import * as styles from "./styles";
 import * as tokenTransfer from "./token-transfer";
 import {
@@ -1988,11 +1989,95 @@ export const builderRuntimeOperations = [
     "styleSources.delete",
     api("delete-style-source", "deleteStyleSources"),
     mutationContract({
-      readNamespaces: styleNamespaces,
-      writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
+      readNamespaces: [...styleNamespaces, "styleManager"],
+      writeNamespaces: [
+        "styles",
+        "styleManager",
+        "styleSources",
+        "styleSourceSelections",
+      ],
     }),
     styles.styleSourceDeleteInput,
     ({ state, input }) => styles.deleteStyleSources(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.createGroup",
+    api("create-style-manager-group", "createStyleManagerGroup"),
+    mutationContract({
+      readNamespaces: ["styleManager", "styleSources"],
+      writeNamespaces: ["styleManager"],
+    }),
+    styleManager.styleManagerGroupCreateInput,
+    ({ state, input, context }) =>
+      styleManager.createStyleManagerGroup(state, input, context)
+  ),
+  runtimeOperation(
+    "styleManager.updateGroup",
+    api("update-style-manager-group", "updateStyleManagerGroup"),
+    mutationContract({
+      readNamespaces: ["styleManager", "styleSources"],
+      writeNamespaces: ["styleManager"],
+    }),
+    styleManager.styleManagerGroupUpdateInput,
+    ({ state, input }) => styleManager.updateStyleManagerGroup(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.deleteGroup",
+    api("delete-style-manager-group", "deleteStyleManagerGroup"),
+    mutationContract({
+      readNamespaces: ["styleManager"],
+      writeNamespaces: ["styleManager"],
+    }),
+    styleManager.styleManagerGroupDeleteInput,
+    ({ state, input }) => styleManager.deleteStyleManagerGroup(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.createTheme",
+    api("create-style-manager-theme", "createStyleManagerTheme"),
+    mutationContract({
+      readNamespaces: ["styleManager", "styleSources"],
+      writeNamespaces: ["styleManager"],
+    }),
+    styleManager.styleManagerThemeCreateInput,
+    ({ state, input, context }) =>
+      styleManager.createStyleManagerTheme(state, input, context)
+  ),
+  runtimeOperation(
+    "styleManager.updateTheme",
+    api("update-style-manager-theme", "updateStyleManagerTheme"),
+    mutationContract({
+      readNamespaces: ["styleManager", "styleSources", "props"],
+      writeNamespaces: ["styleManager", "props"],
+    }),
+    styleManager.styleManagerThemeUpdateInput,
+    ({ state, input }) => styleManager.updateStyleManagerTheme(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.deleteTheme",
+    api("delete-style-manager-theme", "deleteStyleManagerTheme"),
+    mutationContract({
+      readNamespaces: ["styleManager", ...styleNamespaces, "props"],
+      writeNamespaces: [
+        "styleManager",
+        "props",
+        "styles",
+        "styleSources",
+        "styleSourceSelections",
+      ],
+    }),
+    styleManager.styleManagerThemeDeleteInput,
+    ({ state, input }) => styleManager.deleteStyleManagerTheme(state, input)
+  ),
+  runtimeOperation(
+    "styleManager.setActiveTheme",
+    api("set-style-manager-active-theme", "setStyleManagerActiveTheme"),
+    mutationContract({
+      readNamespaces: ["styleManager", "instances", "props"],
+      writeNamespaces: ["styleManager", "props"],
+    }),
+    styleManager.styleManagerSetActiveThemeInput,
+    ({ state, input, context }) =>
+      styleManager.setStyleManagerActiveTheme(state, input, context)
   ),
   runtimeOperation(
     "styleSources.setLock",

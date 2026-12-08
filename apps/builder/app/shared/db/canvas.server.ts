@@ -88,6 +88,7 @@ const serializeProjectBundle = ({
       pages: serializePages(build.pages),
       breakpoints: build.breakpoints.map(getPair),
       styles: build.styles.map((item) => [getStyleDeclKey(item), item]),
+      styleManager: build.styleManager,
       styleSources: build.styleSources.map(getPair),
       styleSourceSelections: build.styleSourceSelections.map((item) => [
         item.instanceId,

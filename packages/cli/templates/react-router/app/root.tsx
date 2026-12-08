@@ -9,14 +9,19 @@ import {
   Outlet,
   useMatches,
 } from "react-router";
+import { registerThemeRuntimeApi } from "@webstudio-is/sdk/runtime";
 import { redirectRequest, shouldCheckRedirectsOnNavigation } from "./redirect-url";
 // @todo think about how to make __generated__ typeable
 // @ts-ignore
-import { CustomCode, projectId, projectVersion, lastPublished } from "./__generated__/_index";
+import { CustomCode, activeTheme, projectId, projectVersion, lastPublished } from "./__generated__/_index";
 // @ts-ignore
 import { redirects } from "./__generated__/$resources.redirects";
 // @ts-ignore
 import { hasRedirects } from "./__generated__/$resources.has-redirects";
+
+if (typeof window !== "undefined") {
+  registerThemeRuntimeApi();
+}
 
 export const loader = ({ request }: LoaderFunctionArgs) => {
   const redirectResponse = redirectRequest(request, redirects);
@@ -59,6 +64,7 @@ const Root = () => {
   return (
     <html
       lang={lang}
+      data-theme={activeTheme}
       data-ws-project={projectId}
       data-ws-version={projectVersion}
       data-ws-last-published={lastPublished}

@@ -225,6 +225,7 @@ model Build {
 
   breakpoints           String @default("[]")
   styles                String @default("[]")
+  styleManager          String @default("{\"groups\":[],\"themes\":[]}")
   styleSources          String @default("[]")
   styleSourceSelections String @default("[]")
   props                 String @default("[]")

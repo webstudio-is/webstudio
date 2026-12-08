@@ -89,6 +89,7 @@ const canPublishBuildCss = async (build: CompactBuild, assets: Asset[]) => {
         selection,
       ])
     ),
+    styleManager: build.styleManager,
     componentMetas: new Map(
       [...componentMetas].filter(([name]) => usedComponents.has(name))
     ),

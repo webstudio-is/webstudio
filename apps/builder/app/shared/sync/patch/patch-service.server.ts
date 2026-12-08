@@ -49,6 +49,7 @@ const namespaceBuildColumns = {
   styleSourceSelections: ["styleSourceSelections"],
   styleSources: ["styleSources"],
   styles: ["styles"],
+  styleManager: ["styleManager"],
   dataSources: ["dataSources"],
   resources: ["resources"],
   marketplaceProduct: ["marketplaceProduct"],

@@ -5,6 +5,9 @@ import { applyBuilderPatchTransactions } from "../state/patch";
 import {
   detectDesignTokenSource,
   designTokenImportInput,
+  extractDtcgCompositeAliases,
+  extractDtcgTokenAliases,
+  extractDtcgTokenPaths,
   importDesignTokens,
   normalizeDesignTokenImport,
   planDesignTokenImport,
@@ -1187,10 +1190,11 @@ describe("design token import", () => {
 
   test.each([
     [
-      "unknown type",
-      { invalid: { $type: "unknown", $value: 1 } },
+      "non-string type",
+      { invalid: { $type: 123, $value: 1 } },
       "invalid $type",
     ],
+    ["empty type", { invalid: { $type: "", $value: 1 } }, "invalid $type"],
     [
       "number with a string value",
       { invalid: { $type: "number", $value: "1" } },
@@ -1526,16 +1530,149 @@ describe("design token import", () => {
     ).toThrow("DTCG alias cycle");
   });
 
-  test("rejects invalid DTCG structures, types, and units", () => {
+  test("imports DTCG tokens with absent or unsupported $type as untyped CSS variables while keeping strict $type validation opt-in", () => {
+    const doc = {
+      rawBorder: { $value: "1px solid red" },
+      rawAlias: { $value: "{rawBorder}" },
+      rawCount: { $value: 4 },
+      customSpacing: { $type: "spacing", $value: "12px" },
+      color: {
+        $type: "color",
+        accent: { $value: "#123456" },
+        // Child with explicit unsupported $type overrides inherited "color"
+        note: { $type: "string", $value: "brand-note" },
+        // Unsupported $type aliasing a typed token stays untyped
+        rawColorRef: { $type: "string", $value: "{color.accent}" },
+      },
+      typedAliasToUntyped: { $type: "color", $value: "{rawHex}" },
+      rawHex: { $value: "#abcdef" },
+    };
+
+    const normalized = normalizeDesignTokenImport({
+      source: { format: "dtcg", document: doc },
+      collision: "skip",
+    });
+    expect(
+      normalized.map(({ path, type, outputName, cssValue }) => [
+        path,
+        type,
+        outputName,
+        cssValue,
+      ])
+    ).toEqual([
+      ["rawBorder", "unknown", "--rawborder", "1px solid red"],
+      ["rawAlias", "unknown", "--rawalias", "1px solid red"],
+      ["rawCount", "unknown", "--rawcount", "4"],
+      ["customSpacing", "unknown", "--customspacing", "12px"],
+      ["color.accent", "color", "--color-accent", "#123456"],
+      ["color.note", "unknown", "--color-note", "brand-note"],
+      ["color.rawColorRef", "unknown", "--color-rawcolorref", "#123456"],
+      ["typedAliasToUntyped", "color", "--typedaliastountyped", "#abcdef"],
+      ["rawHex", "unknown", "--rawhex", "#abcdef"],
+    ]);
+
+    const state = createState();
+    setupRootStyleSource(state);
+    state.styles?.set("root-local:base:--rawborder:", {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "--rawborder",
+      type: "border",
+      value: { type: "unparsed", value: "2px dashed blue" },
+    });
+
+    const mutation = importDesignTokens(
+      state,
+      {
+        source: { format: "dtcg", document: doc },
+        collision: "overwrite",
+      },
+      { createId: createId() }
+    );
+    const updated = applyBuilderPatchTransactions(state, [
+      { id: "import-untyped", payload: mutation.payload },
+    ]).state;
+
+    // Absent/unsupported $type imports keep StyleDecl.type undefined and clear stale type on overwrite
+    expect(
+      updated.styles?.get("root-local:base:--rawborder:")?.type
+    ).toBeUndefined();
+    expect(updated.styles?.get("root-local:base:--rawborder:")?.value).toEqual({
+      type: "unparsed",
+      value: "1px solid red",
+    });
+    expect(
+      updated.styles?.get("root-local:base:--rawcount:")?.type
+    ).toBeUndefined();
+    expect(
+      updated.styles?.get("root-local:base:--customspacing:")?.type
+    ).toBeUndefined();
+    expect(
+      updated.styles?.get("root-local:base:--color-note:")?.type
+    ).toBeUndefined();
+    expect(
+      updated.styles?.get("root-local:base:--color-rawcolorref:")?.type
+    ).toBeUndefined();
+    expect(updated.styles?.get("root-local:base:--color-accent:")?.type).toBe(
+      "color"
+    );
+    expect(
+      updated.styles?.get("root-local:base:--typedaliastountyped:")?.type
+    ).toBe("color");
+
+    // Strict DTCG $type validation remains available (used by export validation)
+    expect(() =>
+      normalizeDesignTokenImport(
+        {
+          source: {
+            format: "dtcg",
+            document: { missingType: { $value: 1 } },
+          },
+          collision: "skip",
+        },
+        { requireDtcgType: true }
+      )
+    ).toThrow("is missing $type");
+    expect(() =>
+      normalizeDesignTokenImport(
+        {
+          source: {
+            format: "dtcg",
+            document: { unsupportedType: { $type: "spacing", $value: "8px" } },
+          },
+          collision: "skip",
+        },
+        { requireDtcgType: true }
+      )
+    ).toThrow('invalid $type "spacing"');
+
+    // Schema-declared untyped DTCG documents are detected for paste without claiming arbitrary JSON
+    const schemaUntypedDoc = {
+      $schema: "https://www.designtokens.org/schemas/2025.10/format.json",
+      rawBorder: { $value: "1px solid red" },
+    };
+    expect(detectDesignTokenSource(schemaUntypedDoc)).toEqual({
+      format: "dtcg",
+      document: schemaUntypedDoc,
+    });
+
+    // Malformed color-like objects without $type reject cleanly as INVALID_INPUT
     expect(() =>
       normalizeDesignTokenImport({
         source: {
           format: "dtcg",
-          document: { missingType: { $value: 1 } },
+          document: {
+            badColor: {
+              $value: { colorSpace: "bogus", components: [0, 0, 0] },
+            },
+          },
         },
         collision: "skip",
       })
-    ).toThrow("is missing $type");
+    ).toThrow("cannot be represented as one CSS value");
+  });
+
+  test("rejects invalid DTCG structures, types, and units", () => {
     expect(() =>
       normalizeDesignTokenImport({
         source: {
@@ -1638,5 +1775,255 @@ describe("design token import", () => {
         value: "component",
       }
     );
+  });
+
+  test("resolves Resolver $ref sibling overrides and relative external paths", () => {
+    const tokens = normalizeDesignTokenImport({
+      source: {
+        format: "dtcg",
+        document: {
+          version: "2025.10",
+          resolutionOrder: [
+            {
+              type: "set",
+              name: "base",
+              sources: [
+                {
+                  $ref: "./tokens/foundation.json",
+                  spacing: {
+                    $type: "dimension",
+                    small: { $value: { value: 6, unit: "px" } },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        documents: {
+          "foundation.json": {
+            spacing: {
+              $type: "dimension",
+              small: { $value: { value: 4, unit: "px" } },
+              medium: { $value: { value: 12, unit: "px" } },
+            },
+          },
+        },
+      },
+      collision: "skip",
+    });
+
+    expect(tokens.map(({ path, cssValue }) => [path, cssValue])).toEqual([
+      ["spacing.small", "6px"],
+      ["spacing.medium", "12px"],
+    ]);
+  });
+
+  test("assigns primitive DTCG types to decomposed typography CSS variables and extracts whole-token aliases", () => {
+    const doc = {
+      color: {
+        $type: "color",
+        primary: { $value: "#123456" },
+        action: { $value: "{color.primary}" },
+      },
+      spacing: {
+        $type: "dimension",
+        $root: { $value: { value: 8, unit: "px" } },
+        compact: { $value: "{spacing.$root}" },
+      },
+      heading: {
+        $type: "typography",
+        $value: {
+          fontFamily: "Inter",
+          fontSize: { value: 24, unit: "px" },
+          fontWeight: 700,
+          letterSpacing: { value: 0, unit: "px" },
+          lineHeight: 1.2,
+        },
+      },
+    };
+    const entries = normalizeDesignTokenImport({
+      source: { format: "dtcg", document: doc },
+      collision: "skip",
+    });
+    const byOutput = new Map(entries.map((entry) => [entry.outputName, entry]));
+    expect(byOutput.get("--heading-font-family")?.type).toBe("fontFamily");
+    expect(byOutput.get("--heading-font-size")?.type).toBe("dimension");
+    expect(byOutput.get("--heading-font-weight")?.type).toBe("fontWeight");
+    expect(byOutput.get("--heading-letter-spacing")?.type).toBe("dimension");
+    expect(byOutput.get("--heading-line-height")?.type).toBe("number");
+
+    const aliases = extractDtcgTokenAliases({ document: doc });
+    expect(aliases.get("color.action")).toBe("color.primary");
+    expect(aliases.get("spacing.compact")).toBe("spacing");
+    expect(aliases.has("color.primary")).toBe(false);
+  });
+
+  test("applies $ref sibling overrides in resolutionOrder entries and extracts token paths + composite sub-property aliases", () => {
+    const resolverDoc = {
+      version: "2025.10",
+      sets: {
+        semantic: {
+          sources: [
+            {
+              color: {
+                $type: "color",
+                brand: {
+                  $value: { colorSpace: "srgb", components: [0.2, 0.4, 0.9] },
+                },
+                ink: { $value: "{color.themeInk}" },
+              },
+              space: {
+                md: { $type: "dimension", $value: { value: 16, unit: "px" } },
+                px: { $type: "dimension", $value: { value: 1, unit: "px" } },
+              },
+              ease: {
+                standard: {
+                  $type: "cubicBezier",
+                  $value: [0.2, 0, 0.4, 1],
+                },
+              },
+              typography: {
+                body: {
+                  $type: "typography",
+                  $value: {
+                    fontFamily: "Inter",
+                    fontSize: "{space.md}",
+                    fontWeight: 500,
+                    letterSpacing: { value: 0, unit: "px" },
+                    lineHeight: 1.5,
+                  },
+                },
+              },
+              border: {
+                card: {
+                  $type: "border",
+                  $value: {
+                    width: "{space.px}",
+                    style: "solid",
+                    color: "{color.brand}",
+                  },
+                },
+              },
+              motion: {
+                fast: {
+                  $type: "transition",
+                  $value: {
+                    duration: { value: 200, unit: "ms" },
+                    delay: { value: 0, unit: "ms" },
+                    timingFunction: "{ease.standard}",
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+      modifiers: {
+        theme: {
+          default: "light",
+          contexts: {
+            light: [
+              {
+                color: {
+                  $type: "color",
+                  themeInk: {
+                    $value: { colorSpace: "srgb", components: [0.1, 0.1, 0.1] },
+                  },
+                },
+              },
+            ],
+            dark: [
+              {
+                color: {
+                  $type: "color",
+                  themeInk: {
+                    $value: { colorSpace: "srgb", components: [0.9, 0.9, 0.9] },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+      resolutionOrder: [
+        {
+          $ref: "#/modifiers/theme",
+          default: "dark",
+          contexts: {
+            sunset: [
+              {
+                color: {
+                  $type: "color",
+                  themeInk: {
+                    $value: {
+                      colorSpace: "srgb",
+                      components: [0.95, 0.5, 0.2],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+        { $ref: "#/sets/semantic" },
+      ],
+    };
+
+    // Overridden default ("dark") applies when no explicit context is passed
+    const defaultResolved = normalizeDesignTokenImport({
+      source: { format: "dtcg", document: resolverDoc },
+      collision: "skip",
+    });
+    expect(
+      defaultResolved.find((entry) => entry.outputName === "--color-themeink")
+        ?.cssValue
+    ).toBe("rgb(230 230 230 / 1)");
+
+    // Overridden extra context ("sunset") resolves cleanly
+    const sunsetResolved = normalizeDesignTokenImport({
+      source: {
+        format: "dtcg",
+        document: resolverDoc,
+        contexts: { theme: "sunset" },
+      },
+      collision: "skip",
+    });
+    expect(
+      sunsetResolved.find((entry) => entry.outputName === "--color-themeink")
+        ?.cssValue
+    ).toBe("rgb(242 128 51 / 1)");
+
+    // extractDtcgTokenPaths succeeds on semantic set alone without theme modifier
+    const semanticOnlyPaths = extractDtcgTokenPaths({
+      document: {
+        ...resolverDoc,
+        resolutionOrder: [{ $ref: "#/sets/semantic" }],
+      },
+    });
+    expect(semanticOnlyPaths.has("color.ink")).toBe(true);
+    expect(semanticOnlyPaths.has("typography.body")).toBe(true);
+    expect(semanticOnlyPaths.has("color.themeInk")).toBe(false);
+
+    // extractDtcgCompositeAliases captures decomposed and inline sub-property aliases
+    const compositeAliases = extractDtcgCompositeAliases({
+      document: resolverDoc,
+    });
+    expect(
+      compositeAliases.decomposed.get("typography.body:font-size")
+    ).toEqual({
+      targetPath: "space.md",
+      expectedType: "dimension",
+    });
+    expect(compositeAliases.inline.get("border.card")).toMatchObject({
+      kind: "border",
+      width: { alias: { targetPath: "space.px", expectedType: "dimension" } },
+      color: { alias: { targetPath: "color.brand", expectedType: "color" } },
+    });
+    expect(compositeAliases.inline.get("motion.fast")).toMatchObject({
+      kind: "transition",
+      timingFunction: {
+        alias: { targetPath: "ease.standard", expectedType: "cubicBezier" },
+      },
+    });
   });
 });

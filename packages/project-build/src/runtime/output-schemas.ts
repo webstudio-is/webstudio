@@ -804,6 +804,22 @@ export const runtimeOutputSchemas = {
   "assets.duplicate": assetIdResult,
   "assets.replace": looseObject({ fromAssetId: id, toAssetId: id }),
   "assets.delete": looseObject({ assetIds: stringArray }),
+  "styleManager.createGroup": looseObject({ groupId: id }),
+  "styleManager.updateGroup": looseObject({ groupId: id }),
+  "styleManager.deleteGroup": looseObject({ groupId: id }),
+  "styleManager.createTheme": looseObject({ themeId: id, name: z.string() }),
+  "styleManager.updateTheme": looseObject({ themeId: id, name: z.string() }),
+  "styleManager.deleteTheme": looseObject({
+    themeId: id,
+    deletedTokenIds: stringArray,
+    sharedTokenIds: stringArray,
+  }),
+  "styleManager.setActiveTheme": looseObject({
+    target: z.enum(["document", "instance"]),
+    instanceId: id.optional(),
+    themeId: id.nullable(),
+    themeName: z.string().nullable(),
+  }),
   "system.migrateLoadedData": looseObject({ didBreakCycles: z.boolean() }),
 } satisfies Record<string, z.ZodTypeAny>;
 

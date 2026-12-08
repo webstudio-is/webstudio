@@ -37,6 +37,7 @@ const createBundleBuild = (
     pages: migratePages(serializedBuild.pages),
     breakpoints: [],
     styles: [],
+    styleManager: { groups: [], themes: [] },
     styleSources: [],
     styleSourceSelections: [],
     props: [],
