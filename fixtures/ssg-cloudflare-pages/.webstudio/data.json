@@ -1,5 +1,5 @@
 {
-  "bundleVersion": "bundle-1u9ug3c",
+  "bundleVersion": "bundle-mz6wd5",
   "build": {
     "id": "a2e8de30-03d5-4514-a3a6-406b3266a3af",
     "projectId": "d845c167-ea07-4875-b08d-83e97c09dcce",
@@ -166,6 +166,10 @@
         }
       ]
     ],
+    "styleManager": {
+      "groups": [],
+      "themes": []
+    },
     "styleSources": [
       [
         "7_QL45cpvP-zG8Hkgf4cr",

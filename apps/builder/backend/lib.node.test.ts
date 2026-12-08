@@ -1,12 +1,20 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, test } from "vitest";
 
 const execFileAsync = promisify(execFile);
 const backendLibrary = join(import.meta.dirname, "lib.sh");
+const repositoryRoot = resolve(import.meta.dirname, "../../..");
 const temporaryDirectories: string[] = [];
 
 const createRepositoryFixture = async () => {
@@ -98,6 +106,21 @@ test("schema snapshot lives in the repository at its source fingerprint", async 
   expect(stdout).toBe(
     join(root, "apps/builder/e2e/schema", `schema-${fingerprint}.sql`)
   );
+});
+
+test("repository contains the E2E schema snapshot for the current schema fingerprint", async () => {
+  const fingerprint = await readSchemaFingerprint(repositoryRoot);
+  const snapshotPath = join(
+    repositoryRoot,
+    "apps/builder/e2e/schema",
+    `schema-${fingerprint}.sql`
+  );
+  const snapshotStats = await stat(snapshotPath).catch(() => undefined);
+
+  expect(
+    snapshotStats?.isFile() ?? false,
+    `Missing E2E schema snapshot at ${snapshotPath}; run "pnpm e2e:builder:refresh-schema-cache" to generate it.`
+  ).toBe(true);
 });
 
 test.each([
