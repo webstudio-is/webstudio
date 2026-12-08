@@ -11,6 +11,7 @@ import { Heading as Heading, Box as Box, Paragraph as Paragraph, Image as Image,
       export const projectId = "cddc1d44-af37-4cb6-a430-d300cf6f932d";
 
       export const projectVersion = 634;
+      export const activeTheme: string | undefined = undefined;
 
       export const projectDomain = "webstudio-fixture-project-a-0su3o";
 
