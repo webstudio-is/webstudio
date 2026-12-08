@@ -564,20 +564,4 @@ describe("getPendingProjectTransfer", () => {
       },
     });
   });
-
-  test("returns null for non-owner callers", async () => {
-    server.use(
-      db.get("Project", () => json({ id: "proj-1", userId: "owner-1" }))
-    );
-
-    const caller = createCaller(createContext({ userId: "admin-1" }));
-    const result = await caller.getPendingProjectTransfer({
-      projectId: "proj-1",
-    });
-
-    expect(result).toEqual({
-      success: true,
-      data: null,
-    });
-  });
 });

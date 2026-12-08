@@ -307,15 +307,7 @@ describe("cancel (msw)", () => {
   });
 
   test("canceled transfer no longer blocks creating a new transfer for the project", async () => {
-    const rows: Array<{
-      id: string;
-      type: string;
-      status: string;
-      senderId: string;
-      recipientId: string;
-      createdAt: string;
-      payload: { projectId: string };
-    }> = [
+    const rows = [
       {
         id: "notif-1",
         type: "projectTransfer",
@@ -330,39 +322,43 @@ describe("cancel (msw)", () => {
     server.use(
       db.patch("Notification", async ({ request }) => {
         const url = new URL(request.url);
+        const body = (await request.json()) as { status?: string };
         const id = url.searchParams.get("id")?.replace(/^eq\./, "");
         const senderId = url.searchParams.get("senderId")?.replace(/^eq\./, "");
+        const statusFilter = url.searchParams
+          .get("status")
+          ?.replace(/^eq\./, "");
         const match = rows.find(
           (r) =>
-            r.id === id && r.senderId === senderId && r.status === "pending"
+            r.id === id &&
+            r.senderId === senderId &&
+            (statusFilter === undefined || r.status === statusFilter)
         );
         if (!match) {
           return json(null);
         }
-        match.status = "declined";
+        if (body.status !== undefined) {
+          match.status = body.status;
+        }
         return json({ id: match.id });
       }),
       db.get("Notification", ({ request }) => {
         const url = new URL(request.url);
-        const pending = rows.filter((r) => r.status === "pending");
+        const statusFilter = url.searchParams
+          .get("status")
+          ?.replace(/^eq\./, "");
+        const matched =
+          statusFilter === undefined
+            ? rows
+            : rows.filter((r) => r.status === statusFilter);
         if (url.searchParams.get("select") === "id") {
-          return json(pending[0] ?? null);
+          return json(matched[0] ?? null);
         }
-        return json(pending);
+        return json(matched);
       }),
       db.post("Notification", async ({ request }) => {
-        const body = (await request.json()) as {
-          id: string;
-          type: string;
-          recipientId: string;
-          senderId: string;
-          status: string;
-          payload: { projectId: string };
-        };
-        const inserted = {
-          ...body,
-          createdAt: new Date().toISOString(),
-        };
+        const body = (await request.json()) as (typeof rows)[number];
+        const inserted = { ...body, createdAt: new Date().toISOString() };
         rows.push(inserted);
         return json(inserted, { status: 201 });
       })

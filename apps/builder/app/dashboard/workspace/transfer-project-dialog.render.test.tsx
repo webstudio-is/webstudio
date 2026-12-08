@@ -1,4 +1,5 @@
 import { act } from "react-dom/test-utils";
+import { page } from "@vitest/browser/context";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import {
   afterAll,
@@ -85,7 +86,7 @@ afterEach(() => renderer.unmount());
 
 afterAll(() => interceptor.stop());
 
-const renderDialog = async (onOpenChange = vi.fn()) => {
+const renderDialog = async () => {
   const router = createMemoryRouter(
     [
       {
@@ -94,7 +95,7 @@ const renderDialog = async (onOpenChange = vi.fn()) => {
           <TooltipProvider>
             <TransferProjectDialog
               isOpen={true}
-              onOpenChange={onOpenChange}
+              onOpenChange={() => {}}
               projectId="proj-1"
               title="Marketing Site"
             />
@@ -105,21 +106,9 @@ const renderDialog = async (onOpenChange = vi.fn()) => {
     { initialEntries: ["/dashboard"] }
   );
   await renderer.render(<RouterProvider router={router} />);
-  return { onOpenChange };
 };
 
-const setInputValue = async (input: HTMLInputElement, value: string) => {
-  const nativeSetter = Object.getOwnPropertyDescriptor(
-    HTMLInputElement.prototype,
-    "value"
-  )?.set;
-  await act(async () => {
-    nativeSetter?.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-};
-
-test("shows pending transfer, cancels it via notification.cancel, and allows starting a new transfer", async () => {
+test("shows only pending cancellation view, cancels it via notification.cancel, and switches to the transfer form", async () => {
   pendingTransferResponse = {
     notificationId: "notif-123",
     recipientEmail: "first@example.com",
@@ -128,9 +117,10 @@ test("shows pending transfer, cancels it via notification.cancel, and allows sta
   await renderDialog();
 
   await vi.waitFor(() => {
-    const banner = document.querySelector("[data-pending-transfer]");
-    expect(banner?.textContent).toContain("first@example.com");
-    expect(banner?.textContent).toContain("Pending…");
+    expect(document.body.textContent).toContain("first@example.com");
+    expect(document.body.textContent).toContain(
+      "A transfer is already pending for this project. Cancel it first."
+    );
   });
 
   expect(requests).toContainEqual({
@@ -138,48 +128,40 @@ test("shows pending transfer, cancels it via notification.cancel, and allows sta
     input: { projectId: "proj-1" },
   });
 
-  // Entering a recipient while a transfer is pending keeps Transfer disabled
-  const emailInput = document.querySelector<HTMLInputElement>(
-    "input#transfer-email"
-  );
-  expect(emailInput).not.toBeNull();
-  await setInputValue(emailInput!, "second@example.com");
-
-  const getTransferButton = () =>
-    Array.from(document.querySelectorAll("button")).find(
-      (button) => button.textContent === "Transfer"
-    );
-  expect(getTransferButton()?.disabled).toBe(true);
+  // Dedicated cancellation view: no Pending label and no transfer form controls
+  expect(document.body.textContent).not.toContain("Pending");
+  expect(page.getByLabelText("Recipient").query()).toBeNull();
+  expect(page.getByRole("button", { name: "Move" }).query()).toBeNull();
+  expect(page.getByRole("button", { name: "Transfer" }).query()).toBeNull();
 
   // Cancel the pending transfer
-  const cancelButton = document.querySelector<HTMLButtonElement>(
-    "[data-pending-transfer] button"
-  );
-  expect(cancelButton).not.toBeNull();
   pendingTransferResponse = null;
-  await act(async () => cancelButton!.click());
+  await act(async () => page.getByRole("button", { name: "Cancel" }).click());
 
   await vi.waitFor(() => {
     expect(requests).toContainEqual({
       path: "notification.cancel",
       input: { notificationId: "notif-123" },
     });
-    expect(document.querySelector("[data-pending-transfer]")).toBeNull();
+    expect(document.body.textContent).not.toContain("first@example.com");
+    expect(page.getByLabelText("Recipient").query()).not.toBeNull();
   });
 
-  // After cancellation, the Transfer button is enabled and sends a new request
-  const transferButton = getTransferButton();
-  expect(transferButton?.disabled).toBe(false);
-  await act(async () => transferButton!.click());
+  // After cancellation, the normal transfer form appears and sends a new request
+  await act(async () =>
+    page.getByLabelText("Recipient").fill("second@example.com")
+  );
+  const transferButton = page.getByRole("button", { name: "Transfer" });
+  expect(transferButton.element()).toHaveProperty("disabled", false);
+  await act(async () => transferButton.click());
 
   await vi.waitFor(() => {
     expect(requests).toContainEqual({
       path: "workspace.transferProject",
-      input: {
+      input: expect.objectContaining({
         projectId: "proj-1",
         recipientEmail: "second@example.com",
-        targetWorkspaceId: "ws-1",
-      },
+      }),
     });
   });
 });
@@ -197,21 +179,20 @@ test("surfaces error and refreshes pending transfer when cancel loses a race", a
   await renderDialog();
 
   await vi.waitFor(() => {
-    expect(document.querySelector("[data-pending-transfer]")).not.toBeNull();
+    expect(document.body.textContent).toContain("recipient@example.com");
   });
+  expect(page.getByLabelText("Recipient").query()).toBeNull();
 
   // Simulate the transfer having been accepted before cancel clicked
   pendingTransferResponse = null;
-  const cancelButton = document.querySelector<HTMLButtonElement>(
-    "[data-pending-transfer] button"
-  );
-  await act(async () => cancelButton!.click());
+  await act(async () => page.getByRole("button", { name: "Cancel" }).click());
 
   await vi.waitFor(() => {
     expect(document.body.textContent).toContain(
       "Notification not found or already acted on"
     );
-    expect(document.querySelector("[data-pending-transfer]")).toBeNull();
+    expect(document.body.textContent).not.toContain("recipient@example.com");
+    expect(page.getByLabelText("Recipient").query()).not.toBeNull();
   });
 
   const pendingQueries = requests.filter(

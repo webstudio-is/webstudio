@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useRevalidator, useSearchParams } from "@remix-run/react";
 import {
-  PanelBanner,
   PanelContent,
   Button,
   Flex,
@@ -44,11 +43,6 @@ const orSeparatorStyle = css({
 
 const SEARCH_DEBOUNCE_MS = 300;
 
-type PendingTransfer = {
-  notificationId: string;
-  recipientEmail: string;
-};
-
 export const TransferProjectDialog = ({
   isOpen,
   onOpenChange,
@@ -72,8 +66,10 @@ export const TransferProjectDialog = ({
     Array<{ id: string; name: string }>
   >([]);
   const [isFiltered, setIsFiltered] = useState(false);
-  const [pendingTransfer, setPendingTransfer] =
-    useState<PendingTransfer | null>(null);
+  const [pendingTransfer, setPendingTransfer] = useState<{
+    notificationId: string;
+    recipientEmail: string;
+  } | null>(null);
   const [isCanceling, setIsCanceling] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string>();
@@ -118,9 +114,9 @@ export const TransferProjectDialog = ({
   useEffect(() => {
     if (isOpen) {
       setSelectedWorkspaceId(getCurrentWorkspaceId());
+      setPendingTransfer(null);
       loadPendingTransfer();
     } else {
-      pendingTransferRequestRef.current += 1;
       setEmail("");
       setSelectedWorkspaceId(undefined);
       setFilteredWorkspaces([]);
@@ -131,7 +127,10 @@ export const TransferProjectDialog = ({
       clearTimeout(debounceTimerRef.current);
     }
 
-    return () => clearTimeout(debounceTimerRef.current);
+    return () => {
+      pendingTransferRequestRef.current += 1;
+      clearTimeout(debounceTimerRef.current);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, projectId]);
 
@@ -197,10 +196,9 @@ export const TransferProjectDialog = ({
       if ("error" in result) {
         setError(result.error);
         loadPendingTransfer();
-        revalidator.revalidate();
-        return;
+      } else {
+        setPendingTransfer(null);
       }
-      setPendingTransfer(null);
       revalidator.revalidate();
     } catch {
       setError("Something went wrong");
@@ -263,13 +261,10 @@ export const TransferProjectDialog = ({
     hasEmail &&
     userEmail !== "" &&
     email.trim().toLowerCase() === userEmail.toLowerCase();
-  const isTransferBlocked = hasEmail && pendingTransfer !== null;
   const canSubmit =
     (hasEmail || hasWorkspace) &&
     isSelfTransfer === false &&
-    isTransferBlocked === false &&
-    isSubmitting === false &&
-    isCanceling === false;
+    isSubmitting === false;
 
   // Build groups for the dropdown.
   // In filtered mode (email entered): show the recipient's workspaces.
@@ -293,118 +288,123 @@ export const TransferProjectDialog = ({
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent>
-        <Flex direction="column" css={{ width: theme.spacing[32] }}>
-          {pendingTransfer !== null && (
-            <PanelBanner variant="info" data-pending-transfer>
-              <Flex direction="column" gap="2">
-                <Text>
-                  A transfer is already pending for this project. Cancel it
-                  first.
-                </Text>
-                <Flex align="center" justify="between" gap="2">
-                  <Flex direction="column" css={{ minWidth: 0, flexGrow: 1 }}>
-                    {pendingTransfer.recipientEmail !== "" && (
-                      <Text variant="regularBold" truncate>
-                        {pendingTransfer.recipientEmail}
-                      </Text>
-                    )}
-                    <Text color="subtle" variant="regular">
-                      Pending…
-                    </Text>
-                  </Flex>
-                  <Button
-                    type="button"
-                    disabled={isCanceling}
-                    state={isCanceling ? "pending" : undefined}
-                    onClick={handleCancelTransfer}
-                  >
-                    Cancel
-                  </Button>
-                </Flex>
-              </Flex>
-            </PanelBanner>
-          )}
-          <PanelContent as={Flex} direction="column" gap="3">
+        {pendingTransfer !== null ? (
+          <PanelContent
+            as={Flex}
+            direction="column"
+            gap="3"
+            css={{ width: theme.spacing[32] }}
+          >
             <DialogDescription asChild>
               <Text as="p">
-                Move &ldquo;{title}&rdquo; to another workspace, or transfer it
-                to another user by entering their email.
+                A transfer is already pending for this project. Cancel it first.
               </Text>
             </DialogDescription>
-
-            <Flex direction="column" gap="1" align="start">
-              <Label>
-                {isFiltered
-                  ? "Their workspaces you have access to"
-                  : "Workspace"}
-              </Label>
-              {dropdownGroups.length > 0 ? (
-                <WorkspaceDropdown
-                  groups={dropdownGroups}
-                  selectedId={selectedWorkspaceId}
-                  onSelectedChange={setSelectedWorkspaceId}
-                  color="ghost"
-                />
-              ) : isFiltered && hasEmail ? (
-                <Text color="subtle" variant="labels">
-                  No shared workspaces found. The project will be transferred
-                  without a target workspace — the recipient will choose where
-                  to place it.
-                </Text>
-              ) : undefined}
-            </Flex>
-          </PanelContent>
-
-          <div className={orSeparatorStyle()}>
-            <Text color="subtle" variant="tiny">
-              OR
-            </Text>
-          </div>
-
-          <PanelContent as={Flex} direction="column" gap="3">
-            <Flex direction="column" gap="1">
-              <Label htmlFor="transfer-email">Recipient</Label>
-              <SearchField
-                id="transfer-email"
-                placeholder="user@example.com"
-                value={email}
-                onChange={(event) => handleEmailChange(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    if (canSubmit) {
-                      handleSubmit();
-                    }
-                  }
-                }}
-                onAbort={handleClearEmail}
-              />
-            </Flex>
-
-            {error !== undefined && <Text color="destructive">{error}</Text>}
-
-            {isSelfTransfer && (
-              <Text color="destructive">
-                You can&apos;t transfer a project to yourself. Use the workspace
-                selector above to move it.
+            {pendingTransfer.recipientEmail !== "" && (
+              <Text variant="regularBold" truncate>
+                {pendingTransfer.recipientEmail}
               </Text>
             )}
+            {error !== undefined && <Text color="destructive">{error}</Text>}
           </PanelContent>
-        </Flex>
+        ) : (
+          <Flex direction="column" css={{ width: theme.spacing[32] }}>
+            <PanelContent as={Flex} direction="column" gap="3">
+              <DialogDescription asChild>
+                <Text as="p">
+                  Move &ldquo;{title}&rdquo; to another workspace, or transfer
+                  it to another user by entering their email.
+                </Text>
+              </DialogDescription>
+
+              <Flex direction="column" gap="1" align="start">
+                <Label>
+                  {isFiltered
+                    ? "Their workspaces you have access to"
+                    : "Workspace"}
+                </Label>
+                {dropdownGroups.length > 0 ? (
+                  <WorkspaceDropdown
+                    groups={dropdownGroups}
+                    selectedId={selectedWorkspaceId}
+                    onSelectedChange={setSelectedWorkspaceId}
+                    color="ghost"
+                  />
+                ) : isFiltered && hasEmail ? (
+                  <Text color="subtle" variant="labels">
+                    No shared workspaces found. The project will be transferred
+                    without a target workspace — the recipient will choose where
+                    to place it.
+                  </Text>
+                ) : undefined}
+              </Flex>
+            </PanelContent>
+
+            <div className={orSeparatorStyle()}>
+              <Text color="subtle" variant="tiny">
+                OR
+              </Text>
+            </div>
+
+            <PanelContent as={Flex} direction="column" gap="3">
+              <Flex direction="column" gap="1">
+                <Label htmlFor="transfer-email">Recipient</Label>
+                <SearchField
+                  id="transfer-email"
+                  placeholder="user@example.com"
+                  value={email}
+                  onChange={(event) => handleEmailChange(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      if (canSubmit) {
+                        handleSubmit();
+                      }
+                    }
+                  }}
+                  onAbort={handleClearEmail}
+                />
+              </Flex>
+
+              {error !== undefined && <Text color="destructive">{error}</Text>}
+
+              {isSelfTransfer && (
+                <Text color="destructive">
+                  You can&apos;t transfer a project to yourself. Use the
+                  workspace selector above to move it.
+                </Text>
+              )}
+            </PanelContent>
+          </Flex>
+        )}
 
         <DialogTitle>Transfer project</DialogTitle>
         <DialogActions>
-          <Button
-            color="primary"
-            disabled={canSubmit === false}
-            state={isSubmitting ? "pending" : undefined}
-            onClick={handleSubmit}
-          >
-            {hasEmail ? "Transfer" : "Move"}
-          </Button>
-          <DialogClose>
-            <Button color="ghost">Cancel</Button>
-          </DialogClose>
+          {pendingTransfer !== null ? (
+            <Button
+              color="primary"
+              type="button"
+              disabled={isCanceling}
+              state={isCanceling ? "pending" : undefined}
+              onClick={handleCancelTransfer}
+            >
+              Cancel
+            </Button>
+          ) : (
+            <>
+              <Button
+                color="primary"
+                disabled={canSubmit === false}
+                state={isSubmitting ? "pending" : undefined}
+                onClick={handleSubmit}
+              >
+                {hasEmail ? "Transfer" : "Move"}
+              </Button>
+              <DialogClose>
+                <Button color="ghost">Cancel</Button>
+              </DialogClose>
+            </>
+          )}
         </DialogActions>
       </DialogContent>
     </Dialog>
