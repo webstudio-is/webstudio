@@ -19,6 +19,7 @@ export * from "./managed-form-handler";
 export * from "./managed-form-email";
 export * from "./form-submission";
 export * from "./json-ld";
+export * from "./theme-runtime";
 
 // Repeated fields are normal props named <namespace>-<row ID>-<field>.
 // A declared namespace can contain hyphens, as can the NanoID itself.

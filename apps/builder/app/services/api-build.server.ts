@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  createEmptyStyleManagerData,
   createId,
   styleSourceSelection,
   type StyleSourceSelection,
@@ -159,6 +160,7 @@ export const createBuildSnapshot = ({
   add("instances", build.instances);
   add("props", build.props);
   add("styles", build.styles);
+  add("styleManager", build.styleManager ?? createEmptyStyleManagerData());
   add("styleSources", build.styleSources);
   add("styleSourceSelections", build.styleSourceSelections);
   if (include.has("designTokens")) {

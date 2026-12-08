@@ -20,6 +20,7 @@ import {
   $isUiHidden,
   $publishDialog,
   $remoteDialog,
+  setActiveSidebarPanel,
 } from "~/builder/shared/nano-states";
 import { cloneProjectUrl, dashboardUrl } from "~/shared/router-utils";
 import {
@@ -116,6 +117,13 @@ export const Menu = ({ defaultOpen }: { defaultOpen?: boolean } = {}) => {
         <DropdownMenuItem onSelect={() => emitCommand("openBreakpointsMenu")}>
           Breakpoints
         </DropdownMenuItem>
+        {isDesignMode && (
+          <DropdownMenuItem
+            onSelect={() => setActiveSidebarPanel("styleManager")}
+          >
+            Style manager
+          </DropdownMenuItem>
+        )}
         <ViewMenuItem />
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => emitCommand("undo")}>

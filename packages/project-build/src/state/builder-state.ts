@@ -8,6 +8,7 @@ import type {
   Props,
   Resources,
   Styles,
+  StyleManagerData,
   StyleSources,
   StyleSourceSelections,
 } from "@webstudio-is/sdk";
@@ -23,6 +24,7 @@ export type BuilderStateValueByNamespace = {
   instances: Instances;
   props: Props;
   styles: Styles;
+  styleManager: StyleManagerData;
   styleSources: StyleSources;
   styleSourceSelections: StyleSourceSelections;
   dataSources: DataSources;

@@ -11825,6 +11825,26 @@ export const runtimeOperationContractData = [
                               "Whether the style is from the Advanced panel",
                             type: "boolean",
                           },
+                          type: {
+                            description:
+                              "Optional type metadata for CSS custom property definitions",
+                            type: "string",
+                            enum: [
+                              "color",
+                              "dimension",
+                              "fontFamily",
+                              "fontWeight",
+                              "duration",
+                              "cubicBezier",
+                              "number",
+                              "strokeStyle",
+                              "border",
+                              "transition",
+                              "shadow",
+                              "gradient",
+                              "typography",
+                            ],
+                          },
                         },
                         required: [
                           "styleSourceId",
@@ -15451,6 +15471,26 @@ export const runtimeOperationContractData = [
                             description:
                               "Whether the style is from the Advanced panel",
                             type: "boolean",
+                          },
+                          type: {
+                            description:
+                              "Optional type metadata for CSS custom property definitions",
+                            type: "string",
+                            enum: [
+                              "color",
+                              "dimension",
+                              "fontFamily",
+                              "fontWeight",
+                              "duration",
+                              "cubicBezier",
+                              "number",
+                              "strokeStyle",
+                              "border",
+                              "transition",
+                              "shadow",
+                              "gradient",
+                              "typography",
+                            ],
                           },
                         },
                         required: [
@@ -19198,6 +19238,26 @@ export const runtimeOperationContractData = [
                               "Whether the style is from the Advanced panel",
                             type: "boolean",
                           },
+                          type: {
+                            description:
+                              "Optional type metadata for CSS custom property definitions",
+                            type: "string",
+                            enum: [
+                              "color",
+                              "dimension",
+                              "fontFamily",
+                              "fontWeight",
+                              "duration",
+                              "cubicBezier",
+                              "number",
+                              "strokeStyle",
+                              "border",
+                              "transition",
+                              "shadow",
+                              "gradient",
+                              "typography",
+                            ],
+                          },
                         },
                         required: [
                           "styleSourceId",
@@ -22824,6 +22884,26 @@ export const runtimeOperationContractData = [
                             description:
                               "Whether the style is from the Advanced panel",
                             type: "boolean",
+                          },
+                          type: {
+                            description:
+                              "Optional type metadata for CSS custom property definitions",
+                            type: "string",
+                            enum: [
+                              "color",
+                              "dimension",
+                              "fontFamily",
+                              "fontWeight",
+                              "duration",
+                              "cubicBezier",
+                              "number",
+                              "strokeStyle",
+                              "border",
+                              "transition",
+                              "shadow",
+                              "gradient",
+                              "typography",
+                            ],
                           },
                         },
                         required: [
@@ -29573,6 +29653,26 @@ export const runtimeOperationContractData = [
                                     "Whether the style is from the Advanced panel",
                                   type: "boolean",
                                 },
+                                type: {
+                                  description:
+                                    "Optional type metadata for CSS custom property definitions",
+                                  type: "string",
+                                  enum: [
+                                    "color",
+                                    "dimension",
+                                    "fontFamily",
+                                    "fontWeight",
+                                    "duration",
+                                    "cubicBezier",
+                                    "number",
+                                    "strokeStyle",
+                                    "border",
+                                    "transition",
+                                    "shadow",
+                                    "gradient",
+                                    "typography",
+                                  ],
+                                },
                               },
                               required: [
                                 "styleSourceId",
@@ -33409,6 +33509,26 @@ export const runtimeOperationContractData = [
                                   description:
                                     "Whether the style is from the Advanced panel",
                                   type: "boolean",
+                                },
+                                type: {
+                                  description:
+                                    "Optional type metadata for CSS custom property definitions",
+                                  type: "string",
+                                  enum: [
+                                    "color",
+                                    "dimension",
+                                    "fontFamily",
+                                    "fontWeight",
+                                    "duration",
+                                    "cubicBezier",
+                                    "number",
+                                    "strokeStyle",
+                                    "border",
+                                    "transition",
+                                    "shadow",
+                                    "gradient",
+                                    "typography",
+                                  ],
                                 },
                               },
                               required: [
@@ -41883,6 +42003,7 @@ export const runtimeOperationContractData = [
               "instances",
               "props",
               "styles",
+              "styleManager",
               "styleSources",
               "styleSourceSelections",
               "dataSources",
@@ -42016,6 +42137,7 @@ export const runtimeOperationContractData = [
                           "instances",
                           "props",
                           "styles",
+                          "styleManager",
                           "styleSources",
                           "styleSourceSelections",
                           "dataSources",
@@ -42065,6 +42187,7 @@ export const runtimeOperationContractData = [
                           "instances",
                           "props",
                           "styles",
+                          "styleManager",
                           "styleSources",
                           "styleSourceSelections",
                           "dataSources",
@@ -49045,6 +49168,26 @@ export const runtimeOperationContractData = [
                               "Whether the style is from the Advanced panel",
                             type: "boolean",
                           },
+                          type: {
+                            description:
+                              "Optional type metadata for CSS custom property definitions",
+                            type: "string",
+                            enum: [
+                              "color",
+                              "dimension",
+                              "fontFamily",
+                              "fontWeight",
+                              "duration",
+                              "cubicBezier",
+                              "number",
+                              "strokeStyle",
+                              "border",
+                              "transition",
+                              "shadow",
+                              "gradient",
+                              "typography",
+                            ],
+                          },
                         },
                         required: [
                           "styleSourceId",
@@ -52756,6 +52899,26 @@ export const runtimeOperationContractData = [
                             description:
                               "Whether the style is from the Advanced panel",
                             type: "boolean",
+                          },
+                          type: {
+                            description:
+                              "Optional type metadata for CSS custom property definitions",
+                            type: "string",
+                            enum: [
+                              "color",
+                              "dimension",
+                              "fontFamily",
+                              "fontWeight",
+                              "duration",
+                              "cubicBezier",
+                              "number",
+                              "strokeStyle",
+                              "border",
+                              "transition",
+                              "shadow",
+                              "gradient",
+                              "typography",
+                            ],
                           },
                         },
                         required: [
@@ -60133,6 +60296,26 @@ export const runtimeOperationContractData = [
                     description: "Whether the style is from the Advanced panel",
                     type: "boolean",
                   },
+                  type: {
+                    description:
+                      "Optional type metadata for CSS custom property definitions",
+                    type: "string",
+                    enum: [
+                      "color",
+                      "dimension",
+                      "fontFamily",
+                      "fontWeight",
+                      "duration",
+                      "cubicBezier",
+                      "number",
+                      "strokeStyle",
+                      "border",
+                      "transition",
+                      "shadow",
+                      "gradient",
+                      "typography",
+                    ],
+                  },
                 },
                 required: [
                   "styleSourceId",
@@ -66481,6 +66664,26 @@ export const runtimeOperationContractData = [
                   listed: {
                     description: "Whether the style is from the Advanced panel",
                     type: "boolean",
+                  },
+                  type: {
+                    description:
+                      "Optional type metadata for CSS custom property definitions",
+                    type: "string",
+                    enum: [
+                      "color",
+                      "dimension",
+                      "fontFamily",
+                      "fontWeight",
+                      "duration",
+                      "cubicBezier",
+                      "number",
+                      "strokeStyle",
+                      "border",
+                      "transition",
+                      "shadow",
+                      "gradient",
+                      "typography",
+                    ],
                   },
                 },
                 required: [
@@ -74497,6 +74700,33 @@ export const runtimeOperationContractData = [
                   listed: {
                     type: "boolean",
                   },
+                  type: {
+                    description:
+                      "Optional type metadata for CSS custom property definitions; pass null to clear.",
+                    anyOf: [
+                      {
+                        type: "string",
+                        enum: [
+                          "color",
+                          "dimension",
+                          "fontFamily",
+                          "fontWeight",
+                          "duration",
+                          "cubicBezier",
+                          "number",
+                          "strokeStyle",
+                          "border",
+                          "transition",
+                          "shadow",
+                          "gradient",
+                          "typography",
+                        ],
+                      },
+                      {
+                        type: "null",
+                      },
+                    ],
+                  },
                   createLocalIfMissing: {
                     type: "boolean",
                   },
@@ -74674,6 +74904,33 @@ export const runtimeOperationContractData = [
               },
               listed: {
                 type: "boolean",
+              },
+              type: {
+                description:
+                  "Optional type metadata for CSS custom property definitions; pass null to clear.",
+                anyOf: [
+                  {
+                    type: "string",
+                    enum: [
+                      "color",
+                      "dimension",
+                      "fontFamily",
+                      "fontWeight",
+                      "duration",
+                      "cubicBezier",
+                      "number",
+                      "strokeStyle",
+                      "border",
+                      "transition",
+                      "shadow",
+                      "gradient",
+                      "typography",
+                    ],
+                  },
+                  {
+                    type: "null",
+                  },
+                ],
               },
               styleSourceId: {
                 type: "string",
@@ -75310,6 +75567,33 @@ export const runtimeOperationContractData = [
                     state: {
                       type: "string",
                     },
+                    type: {
+                      description:
+                        "Optional type metadata for CSS custom property definitions; pass null to clear.",
+                      anyOf: [
+                        {
+                          type: "string",
+                          enum: [
+                            "color",
+                            "dimension",
+                            "fontFamily",
+                            "fontWeight",
+                            "duration",
+                            "cubicBezier",
+                            "number",
+                            "strokeStyle",
+                            "border",
+                            "transition",
+                            "shadow",
+                            "gradient",
+                            "typography",
+                          ],
+                        },
+                        {
+                          type: "null",
+                        },
+                      ],
+                    },
                   },
                   required: ["property", "value"],
                 },
@@ -75683,6 +75967,33 @@ export const runtimeOperationContractData = [
                     state: {
                       type: "string",
                     },
+                    type: {
+                      description:
+                        "Optional type metadata for CSS custom property definitions; pass null to clear.",
+                      anyOf: [
+                        {
+                          type: "string",
+                          enum: [
+                            "color",
+                            "dimension",
+                            "fontFamily",
+                            "fontWeight",
+                            "duration",
+                            "cubicBezier",
+                            "number",
+                            "strokeStyle",
+                            "border",
+                            "transition",
+                            "shadow",
+                            "gradient",
+                            "typography",
+                          ],
+                        },
+                        {
+                          type: "null",
+                        },
+                      ],
+                    },
                   },
                   required: ["property", "value"],
                 },
@@ -75779,6 +76090,33 @@ export const runtimeOperationContractData = [
               },
               state: {
                 type: "string",
+              },
+              type: {
+                description:
+                  "Optional type metadata for CSS custom property definitions; pass null to clear.",
+                anyOf: [
+                  {
+                    type: "string",
+                    enum: [
+                      "color",
+                      "dimension",
+                      "fontFamily",
+                      "fontWeight",
+                      "duration",
+                      "cubicBezier",
+                      "number",
+                      "strokeStyle",
+                      "border",
+                      "transition",
+                      "shadow",
+                      "gradient",
+                      "typography",
+                    ],
+                  },
+                  {
+                    type: "null",
+                  },
+                ],
               },
             },
             required: ["property", "value"],
@@ -76079,11 +76417,344 @@ export const runtimeOperationContractData = [
       required: ["styleSourceIds"],
       additionalProperties: {},
     },
-    readNamespaces: ["styles", "styleSources", "styleSourceSelections"],
-    writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
-    invalidatesNamespaces: ["styles", "styleSources", "styleSourceSelections"],
+    readNamespaces: [
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+      "styleManager",
+    ],
+    writeNamespaces: [
+      "styles",
+      "styleManager",
+      "styleSources",
+      "styleSourceSelections",
+    ],
+    invalidatesNamespaces: [
+      "styles",
+      "styleManager",
+      "styleSources",
+      "styleSourceSelections",
+    ],
     retryOnConflict: false,
     requiresConfirm: true,
+  },
+  {
+    id: "styleManager.createGroup",
+    command: "create-style-manager-group",
+    client: "createStyleManagerGroup",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: {
+          type: "string",
+        },
+        tokenIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+      required: ["name"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        groupId: {
+          type: "string",
+        },
+      },
+      required: ["groupId"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["styleManager", "styleSources"],
+    writeNamespaces: ["styleManager"],
+    invalidatesNamespaces: ["styleManager"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.updateGroup",
+    command: "update-style-manager-group",
+    client: "updateStyleManagerGroup",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        groupId: {
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          type: "string",
+        },
+        tokenIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+      required: ["groupId"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        groupId: {
+          type: "string",
+        },
+      },
+      required: ["groupId"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["styleManager", "styleSources"],
+    writeNamespaces: ["styleManager"],
+    invalidatesNamespaces: ["styleManager"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.deleteGroup",
+    command: "delete-style-manager-group",
+    client: "deleteStyleManagerGroup",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        groupId: {
+          type: "string",
+          minLength: 1,
+        },
+      },
+      required: ["groupId"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        groupId: {
+          type: "string",
+        },
+      },
+      required: ["groupId"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["styleManager"],
+    writeNamespaces: ["styleManager"],
+    invalidatesNamespaces: ["styleManager"],
+    retryOnConflict: false,
+    requiresConfirm: true,
+  },
+  {
+    id: "styleManager.createTheme",
+    command: "create-style-manager-theme",
+    client: "createStyleManagerTheme",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: {
+          type: "string",
+        },
+        tokenIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+      required: ["name"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        themeId: {
+          type: "string",
+        },
+        name: {
+          type: "string",
+        },
+      },
+      required: ["themeId", "name"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["styleManager", "styleSources"],
+    writeNamespaces: ["styleManager"],
+    invalidatesNamespaces: ["styleManager"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.updateTheme",
+    command: "update-style-manager-theme",
+    client: "updateStyleManagerTheme",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        themeId: {
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          type: "string",
+        },
+        tokenIds: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+      required: ["themeId"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        themeId: {
+          type: "string",
+        },
+        name: {
+          type: "string",
+        },
+      },
+      required: ["themeId", "name"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["styleManager", "styleSources", "props"],
+    writeNamespaces: ["styleManager", "props"],
+    invalidatesNamespaces: ["styleManager", "props"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleManager.deleteTheme",
+    command: "delete-style-manager-theme",
+    client: "deleteStyleManagerTheme",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        themeId: {
+          type: "string",
+          minLength: 1,
+        },
+        deleteTokens: {
+          type: "boolean",
+        },
+      },
+      required: ["themeId"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        themeId: {
+          type: "string",
+        },
+        deletedTokenIds: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+        },
+        sharedTokenIds: {
+          type: "array",
+          items: {
+            type: "string",
+          },
+        },
+      },
+      required: ["themeId", "deletedTokenIds", "sharedTokenIds"],
+      additionalProperties: {},
+    },
+    readNamespaces: [
+      "styleManager",
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+      "props",
+    ],
+    writeNamespaces: [
+      "styleManager",
+      "props",
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+    ],
+    invalidatesNamespaces: [
+      "styleManager",
+      "props",
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+    ],
+    retryOnConflict: false,
+    requiresConfirm: true,
+  },
+  {
+    id: "styleManager.setActiveTheme",
+    command: "set-style-manager-active-theme",
+    client: "setStyleManagerActiveTheme",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        themeId: {
+          anyOf: [
+            {
+              type: "string",
+              minLength: 1,
+            },
+            {
+              type: "null",
+            },
+          ],
+        },
+        instanceId: {
+          type: "string",
+          minLength: 1,
+        },
+      },
+      required: ["themeId"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        target: {
+          type: "string",
+          enum: ["document", "instance"],
+        },
+        instanceId: {
+          type: "string",
+        },
+        themeId: {
+          anyOf: [
+            {
+              type: "string",
+            },
+            {
+              type: "null",
+            },
+          ],
+        },
+        themeName: {
+          anyOf: [
+            {
+              type: "string",
+            },
+            {
+              type: "null",
+            },
+          ],
+        },
+      },
+      required: ["target", "themeId", "themeName"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["styleManager", "instances", "props"],
+    writeNamespaces: ["styleManager", "props"],
+    invalidatesNamespaces: ["styleManager", "props"],
+    retryOnConflict: false,
   },
   {
     id: "styleSources.setLock",
@@ -76410,6 +77081,37 @@ export const runtimeOperationContractData = [
               },
               {
                 $ref: "#/$defs/__schema0",
+              },
+            ],
+          },
+        },
+        types: {
+          type: "object",
+          propertyNames: {
+            type: "string",
+          },
+          additionalProperties: {
+            anyOf: [
+              {
+                type: "string",
+                enum: [
+                  "color",
+                  "dimension",
+                  "fontFamily",
+                  "fontWeight",
+                  "duration",
+                  "cubicBezier",
+                  "number",
+                  "strokeStyle",
+                  "border",
+                  "transition",
+                  "shadow",
+                  "gradient",
+                  "typography",
+                ],
+              },
+              {
+                type: "null",
               },
             ],
           },

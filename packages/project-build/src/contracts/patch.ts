@@ -85,10 +85,12 @@ export const builderPatchSchema: z.ZodType<BuilderPatch, unknown> = z
   .transform((patch): BuilderPatch => patch as BuilderPatch);
 
 const pageGeneratedRecordPaths = new Set(["pages", "folders", "pageTemplates"]);
+const styleManagerGeneratedRecordPaths = new Set(["groups", "themes"]);
 const generatedRecordNamespaces = new Set<BuilderNamespace>(
   builderNamespaces.filter(
     (namespace) =>
       namespace !== "pages" &&
+      namespace !== "styleManager" &&
       namespace !== "projectSettings" &&
       namespace !== "marketplaceProduct"
   )
@@ -103,6 +105,14 @@ const isGeneratedRecordCreatePatch = (
   }
   if (generatedRecordNamespaces.has(namespace)) {
     return patch.path.length <= 1;
+  }
+  if (namespace === "styleManager") {
+    return (
+      patch.path.length === 0 ||
+      (patch.path.length <= 2 &&
+        typeof patch.path[0] === "string" &&
+        styleManagerGeneratedRecordPaths.has(patch.path[0]))
+    );
   }
   if (namespace !== "pages") {
     return false;
@@ -145,6 +155,16 @@ const isGeneratedRecordContainerReplacePatch = (
     }
     return false;
   }
+  if (namespace === "styleManager") {
+    if (patch.path.length === 0) {
+      return true;
+    }
+    return (
+      patch.path.length <= 2 &&
+      typeof patch.path[0] === "string" &&
+      styleManagerGeneratedRecordPaths.has(patch.path[0])
+    );
+  }
   if (namespace !== "pages") {
     return false;
   }
@@ -185,6 +205,14 @@ const isGeneratedRecordIdFieldPatch = (
   }
   if (generatedRecordNamespaces.has(namespace)) {
     return patch.path.length === 2 && patch.path[1] === "id";
+  }
+  if (namespace === "styleManager") {
+    return (
+      patch.path.length === 3 &&
+      typeof patch.path[0] === "string" &&
+      styleManagerGeneratedRecordPaths.has(patch.path[0]) &&
+      patch.path[2] === "id"
+    );
   }
   if (namespace !== "pages") {
     return false;

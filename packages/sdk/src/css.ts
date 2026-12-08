@@ -29,6 +29,11 @@ import type { Instance, Instances } from "./schema/instances";
 import type { Props } from "./schema/props";
 import type { Breakpoint, Breakpoints } from "./schema/breakpoints";
 import { getStyleDeclKey, type StyleDecl, type Styles } from "./schema/styles";
+import {
+  getThemeAttributeSelector,
+  isSafeThemeAttributeValue,
+  type StyleManagerData,
+} from "./schema/style-manager";
 import type {
   StyleSourceSelection,
   StyleSourceSelections,
@@ -322,6 +327,7 @@ export type CssConfig = {
   styles: Styles;
   styleSources: StyleSources;
   styleSourceSelections: StyleSourceSelections;
+  styleManager?: StyleManagerData;
   componentMetas: Map<string, WsComponentMeta>;
   assetBaseUrl: string;
   atomic: boolean;
@@ -363,6 +369,7 @@ export const generateCss = ({
   styles,
   styleSources,
   styleSourceSelections,
+  styleManager,
   componentMetas,
   assetBaseUrl,
   atomic,
@@ -607,12 +614,22 @@ export const generateCss = ({
   }
 
   for (const selection of styleSourceSelections.values()) {
+    if (selection.instanceId === ROOT_INSTANCE_ID) {
+      userGroup.attach(`:root`, selection.values);
+    }
+  }
+
+  for (const theme of styleManager?.themes ?? []) {
+    const themeName = theme.name.trim();
+    if (isSafeThemeAttributeValue(themeName) && theme.tokenIds.length > 0) {
+      userGroup.attach(getThemeAttributeSelector(themeName), theme.tokenIds);
+    }
+  }
+
+  for (const selection of styleSourceSelections.values()) {
     let { instanceId } = selection;
     const { values } = selection;
-    // special case for :root styles
     if (instanceId === ROOT_INSTANCE_ID) {
-      // omit target to keep :root unkeyed and prevent conversion into atomic styles
-      userGroup.attach(`:root`, values);
       continue;
     }
     let descendantSuffix = "";

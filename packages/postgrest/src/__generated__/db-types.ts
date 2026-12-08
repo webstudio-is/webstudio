@@ -7,6 +7,31 @@ export type Json =
   | Json[];
 
 export type Database = {
+  graphql_public: {
+    Tables: {
+      [_ in never]: never;
+    };
+    Views: {
+      [_ in never]: never;
+    };
+    Functions: {
+      graphql: {
+        Args: {
+          extensions?: Json;
+          operationName?: string;
+          query?: string;
+          variables?: Json;
+        };
+        Returns: Json;
+      };
+    };
+    Enums: {
+      [_ in never]: never;
+    };
+    CompositeTypes: {
+      [_ in never]: never;
+    };
+  };
   public: {
     Tables: {
       _prisma_migrations: {
@@ -233,6 +258,7 @@ export type Database = {
           props: string;
           publishStatus: Database["public"]["Enums"]["PublishStatus"];
           resources: string;
+          styleManager: string;
           styles: string;
           styleSources: string;
           styleSourceSelections: string;
@@ -255,6 +281,7 @@ export type Database = {
           props?: string;
           publishStatus?: Database["public"]["Enums"]["PublishStatus"];
           resources?: string;
+          styleManager?: string;
           styles?: string;
           styleSources?: string;
           styleSourceSelections?: string;
@@ -277,6 +304,7 @@ export type Database = {
           props?: string;
           publishStatus?: Database["public"]["Enums"]["PublishStatus"];
           resources?: string;
+          styleManager?: string;
           styles?: string;
           styleSources?: string;
           styleSourceSelections?: string;
@@ -1110,6 +1138,14 @@ export type Database = {
         Args: { deployment: string; project_id: string };
         Returns: string;
       };
+      create_production_build_expected: {
+        Args: {
+          deployment: string;
+          expected_version: number;
+          project_id: string;
+        };
+        Returns: string;
+      };
       database_cleanup: {
         Args: { from_date?: string; to_date?: string };
         Returns: undefined;
@@ -1391,6 +1427,9 @@ export type CompositeTypes<
     : never;
 
 export const Constants = {
+  graphql_public: {
+    Enums: {},
+  },
   public: {
     Enums: {
       AuthorizationRelation: [
