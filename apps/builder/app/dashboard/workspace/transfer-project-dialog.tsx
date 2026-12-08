@@ -62,6 +62,8 @@ export const TransferProjectDialog = ({
 
   const [email, setEmail] = useState("");
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>();
+  const [selectedRecipientWorkspaceId, setSelectedRecipientWorkspaceId] =
+    useState<string>();
   const [filteredWorkspaces, setFilteredWorkspaces] = useState<
     Array<{ id: string; name: string }>
   >([]);
@@ -114,11 +116,13 @@ export const TransferProjectDialog = ({
   useEffect(() => {
     if (isOpen) {
       setSelectedWorkspaceId(getCurrentWorkspaceId());
+      setSelectedRecipientWorkspaceId(undefined);
       setPendingTransfer(null);
       loadPendingTransfer();
     } else {
       setEmail("");
       setSelectedWorkspaceId(undefined);
+      setSelectedRecipientWorkspaceId(undefined);
       setFilteredWorkspaces([]);
       setIsFiltered(false);
       setPendingTransfer(null);
@@ -129,6 +133,7 @@ export const TransferProjectDialog = ({
 
     return () => {
       pendingTransferRequestRef.current += 1;
+      requestCounterRef.current += 1;
       clearTimeout(debounceTimerRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -137,22 +142,16 @@ export const TransferProjectDialog = ({
   const handleEmailChange = (searchEmail: string) => {
     setEmail(searchEmail);
     setError(undefined);
-
-    if (searchEmail.trim() === "") {
-      setIsFiltered(false);
-      setSelectedWorkspaceId(getCurrentWorkspaceId());
-      clearTimeout(debounceTimerRef.current);
-      return;
-    }
-
-    // Basic email validation
-    if (searchEmail.includes("@") === false) {
-      setIsFiltered(false);
-      clearTimeout(debounceTimerRef.current);
-      return;
-    }
-
     clearTimeout(debounceTimerRef.current);
+    requestCounterRef.current += 1;
+    setIsFiltered(false);
+    setFilteredWorkspaces([]);
+    setSelectedRecipientWorkspaceId(undefined);
+
+    if (searchEmail.trim() === "" || searchEmail.includes("@") === false) {
+      return;
+    }
+
     debounceTimerRef.current = setTimeout(() => {
       const requestId = ++requestCounterRef.current;
       nativeClient.workspace.findSharedWorkspacesByOwnerEmail
@@ -165,11 +164,11 @@ export const TransferProjectDialog = ({
           if (result.success) {
             setFilteredWorkspaces(result.data);
             setIsFiltered(true);
-            setSelectedWorkspaceId(undefined);
+            setSelectedRecipientWorkspaceId(undefined);
           }
         })
         .catch(() => {
-          // Silently fail — keep showing all workspaces
+          // Silently fail — keep email-only transfer usable
         });
     }, SEARCH_DEBOUNCE_MS);
   };
@@ -177,8 +176,10 @@ export const TransferProjectDialog = ({
   const handleClearEmail = () => {
     setEmail("");
     setIsFiltered(false);
-    setSelectedWorkspaceId(getCurrentWorkspaceId());
+    setFilteredWorkspaces([]);
+    setSelectedRecipientWorkspaceId(undefined);
     setError(undefined);
+    requestCounterRef.current += 1;
     clearTimeout(debounceTimerRef.current);
   };
 
@@ -235,7 +236,9 @@ export const TransferProjectDialog = ({
         const result = await nativeClient.workspace.transferProject.mutate({
           projectId,
           recipientEmail: trimmedEmail,
-          targetWorkspaceId: selectedWorkspaceId,
+          ...(selectedRecipientWorkspaceId !== undefined
+            ? { targetWorkspaceId: selectedRecipientWorkspaceId }
+            : {}),
         });
         if ("error" in result) {
           setError(result.error);
@@ -267,11 +270,11 @@ export const TransferProjectDialog = ({
     isSubmitting === false;
 
   // Build groups for the dropdown.
-  // In filtered mode (email entered): show the recipient's workspaces.
-  // In unfiltered mode (no email): only show own workspaces — moving to
+  // When an email is entered: only show the recipient's workspaces once loaded.
+  // When no email is entered: only show own workspaces — moving to
   // another user's workspace requires the transfer flow with a notification.
-  const dropdownGroups: Array<WorkspaceDropdownGroup> = isFiltered
-    ? filteredWorkspaces.length > 0
+  const dropdownGroups: Array<WorkspaceDropdownGroup> = hasEmail
+    ? isFiltered && filteredWorkspaces.length > 0
       ? [
           {
             label: "Their workspaces you have access to",
@@ -326,8 +329,16 @@ export const TransferProjectDialog = ({
                 {dropdownGroups.length > 0 ? (
                   <WorkspaceDropdown
                     groups={dropdownGroups}
-                    selectedId={selectedWorkspaceId}
-                    onSelectedChange={setSelectedWorkspaceId}
+                    selectedId={
+                      hasEmail
+                        ? selectedRecipientWorkspaceId
+                        : selectedWorkspaceId
+                    }
+                    onSelectedChange={
+                      hasEmail
+                        ? setSelectedRecipientWorkspaceId
+                        : setSelectedWorkspaceId
+                    }
                     color="ghost"
                   />
                 ) : isFiltered && hasEmail ? (

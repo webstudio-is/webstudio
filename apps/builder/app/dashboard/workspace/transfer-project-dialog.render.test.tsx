@@ -23,6 +23,16 @@ let pendingTransferResponse: {
 let cancelResponse: { success: true } | { success: false; error: string } = {
   success: true,
 };
+type SharedWorkspacesResult =
+  | { success: true; data: Array<{ id: string; name: string }> }
+  | { success: false; error: string };
+
+let sharedWorkspacesHandler: (
+  input: unknown
+) => SharedWorkspacesResult | Promise<SharedWorkspacesResult> = () => ({
+  success: true,
+  data: [],
+});
 
 const interceptor = createTrpcInterceptor(
   {
@@ -31,10 +41,8 @@ const interceptor = createTrpcInterceptor(
         success: true,
         data: pendingTransferResponse,
       }),
-      "workspace.findSharedWorkspacesByOwnerEmail": () => ({
-        success: true,
-        data: [],
-      }),
+      "workspace.findSharedWorkspacesByOwnerEmail": (input) =>
+        sharedWorkspacesHandler(input),
     },
     POST: {
       "notification.cancel": () => cancelResponse,
@@ -62,6 +70,7 @@ beforeEach(() => {
   requests.length = 0;
   pendingTransferResponse = null;
   cancelResponse = { success: true };
+  sharedWorkspacesHandler = () => ({ success: true, data: [] });
   $user.set({
     id: "owner-1",
     email: "owner@example.com",
@@ -87,6 +96,7 @@ afterEach(() => renderer.unmount());
 afterAll(() => interceptor.stop());
 
 const renderDialog = async () => {
+  const onOpenChange = vi.fn();
   const router = createMemoryRouter(
     [
       {
@@ -95,7 +105,7 @@ const renderDialog = async () => {
           <TooltipProvider>
             <TransferProjectDialog
               isOpen={true}
-              onOpenChange={() => {}}
+              onOpenChange={onOpenChange}
               projectId="proj-1"
               title="Marketing Site"
             />
@@ -106,6 +116,7 @@ const renderDialog = async () => {
     { initialEntries: ["/dashboard"] }
   );
   await renderer.render(<RouterProvider router={router} />);
+  return { onOpenChange };
 };
 
 test("shows only pending cancellation view, cancels it via notification.cancel, and switches to the transfer form", async () => {
@@ -158,10 +169,10 @@ test("shows only pending cancellation view, cancels it via notification.cancel, 
   await vi.waitFor(() => {
     expect(requests).toContainEqual({
       path: "workspace.transferProject",
-      input: expect.objectContaining({
+      input: {
         projectId: "proj-1",
         recipientEmail: "second@example.com",
-      }),
+      },
     });
   });
 });
@@ -199,4 +210,177 @@ test("surfaces error and refreshes pending transfer when cancel loses a race", a
     (r) => r.path === "workspace.getPendingProjectTransfer"
   );
   expect(pendingQueries).toHaveLength(2);
+});
+
+test("email-only transfer omits pre-selected own workspace and hides sender workspaces while loading", async () => {
+  sharedWorkspacesHandler = () => new Promise(() => {});
+
+  const { onOpenChange } = await renderDialog();
+
+  // Sender's own workspace is shown before an email is entered
+  expect(
+    page.getByRole("button", { name: /My workspace/ }).query()
+  ).not.toBeNull();
+
+  await act(async () =>
+    page.getByLabelText("Recipient").fill("recipient@example.com")
+  );
+
+  // Sender workspaces are hidden while the recipient lookup is pending
+  expect(
+    page.getByRole("button", { name: /My workspace|Select workspace/ }).query()
+  ).toBeNull();
+
+  await act(async () => page.getByRole("button", { name: "Transfer" }).click());
+
+  await vi.waitFor(() => {
+    expect(requests).toContainEqual({
+      path: "workspace.transferProject",
+      input: {
+        projectId: "proj-1",
+        recipientEmail: "recipient@example.com",
+      },
+    });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});
+
+test("hides sender workspaces and allows email-only transfer when recipient lookup fails", async () => {
+  sharedWorkspacesHandler = () => ({
+    success: false,
+    error: "Lookup failed",
+  });
+
+  const { onOpenChange } = await renderDialog();
+
+  await act(async () =>
+    page.getByLabelText("Recipient").fill("recipient@example.com")
+  );
+
+  await vi.waitFor(() => {
+    expect(requests).toContainEqual({
+      path: "workspace.findSharedWorkspacesByOwnerEmail",
+      input: { email: "recipient@example.com" },
+    });
+  });
+
+  expect(
+    page.getByRole("button", { name: /My workspace|Select workspace/ }).query()
+  ).toBeNull();
+
+  await act(async () => page.getByRole("button", { name: "Transfer" }).click());
+
+  await vi.waitFor(() => {
+    expect(requests).toContainEqual({
+      path: "workspace.transferProject",
+      input: {
+        projectId: "proj-1",
+        recipientEmail: "recipient@example.com",
+      },
+    });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});
+
+test("sends targetWorkspaceId when a recipient workspace is explicitly selected", async () => {
+  sharedWorkspacesHandler = () => ({
+    success: true,
+    data: [{ id: "ws-recipient", name: "Recipient Team" }],
+  });
+
+  await renderDialog();
+
+  await act(async () =>
+    page.getByLabelText("Recipient").fill("recipient@example.com")
+  );
+
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain(
+      "Their workspaces you have access to"
+    );
+  });
+
+  await act(async () =>
+    page.getByRole("button", { name: /Select workspace/ }).click()
+  );
+  await act(async () =>
+    page.getByRole("menuitemradio", { name: "Recipient Team" }).click()
+  );
+  await act(async () => page.getByRole("button", { name: "Transfer" }).click());
+
+  await vi.waitFor(() => {
+    expect(requests).toContainEqual({
+      path: "workspace.transferProject",
+      input: {
+        projectId: "proj-1",
+        recipientEmail: "recipient@example.com",
+        targetWorkspaceId: "ws-recipient",
+      },
+    });
+  });
+});
+
+test("ignores late lookup response for previous recipient and keeps current recipient workspace selected", async () => {
+  let resolveLookupA: ((value: SharedWorkspacesResult) => void) | undefined;
+  sharedWorkspacesHandler = (input) => {
+    const email = (input as { email?: string })?.email;
+    if (email === "a@example.com") {
+      return new Promise((resolve) => {
+        resolveLookupA = resolve;
+      });
+    }
+    return {
+      success: true,
+      data: [{ id: "ws-b", name: "B Workspace" }],
+    };
+  };
+
+  await renderDialog();
+
+  // Start lookup for recipient A and wait for its request to be in flight
+  await act(async () => page.getByLabelText("Recipient").fill("a@example.com"));
+  await vi.waitFor(() => {
+    expect(resolveLookupA).toBeDefined();
+  });
+
+  // Switch to recipient B and select B's workspace
+  await act(async () => page.getByLabelText("Recipient").fill("b@example.com"));
+  await vi.waitFor(() => {
+    expect(
+      page.getByRole("button", { name: /Select workspace/ }).query()
+    ).not.toBeNull();
+  });
+  await act(async () =>
+    page.getByRole("button", { name: /Select workspace/ }).click()
+  );
+  await act(async () =>
+    page.getByRole("menuitemradio", { name: "B Workspace" }).click()
+  );
+
+  // Resolve A's lookup late and let the HTTP response settle — must not overwrite B
+  await act(async () => {
+    resolveLookupA!({
+      success: true,
+      data: [{ id: "ws-a", name: "A Workspace" }],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+
+  expect(
+    page.getByRole("button", { name: /B Workspace/ }).query()
+  ).not.toBeNull();
+  expect(document.body.textContent).not.toContain("A Workspace");
+
+  await act(async () => page.getByRole("button", { name: "Transfer" }).click());
+
+  await vi.waitFor(() => {
+    expect(requests).toContainEqual({
+      path: "workspace.transferProject",
+      input: {
+        projectId: "proj-1",
+        recipientEmail: "b@example.com",
+        targetWorkspaceId: "ws-b",
+      },
+    });
+  });
 });

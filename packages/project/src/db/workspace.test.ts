@@ -700,6 +700,67 @@ describe("transferProject (msw)", () => {
       )
     ).rejects.toThrow("cannot transfer a project to yourself");
   });
+
+  test("transfers by email alone without requiring a target workspace", async () => {
+    let queriedWorkspace = false;
+    let insertedNotification: Record<string, unknown> | undefined;
+
+    server.use(
+      db.get("Project", () =>
+        json({ id: "proj-1", userId: "user-1", workspaceId: "ws-1" })
+      ),
+      db.get("User", () => json({ id: "user-2" })),
+      db.get("Workspace", () => {
+        queriedWorkspace = true;
+        return json(null);
+      }),
+      db.get("Notification", ({ request }) => {
+        const url = new URL(request.url);
+        return json(url.searchParams.get("select") === "id" ? null : []);
+      }),
+      db.post("Notification", async ({ request }) => {
+        insertedNotification = (await request.json()) as Record<
+          string,
+          unknown
+        >;
+        return json(insertedNotification, { status: 201 });
+      })
+    );
+
+    await transferProject(
+      { projectId: "proj-1", recipientEmail: "recipient@test.com" },
+      createContext("user-1")
+    );
+
+    expect(queriedWorkspace).toBe(false);
+    expect(insertedNotification).toMatchObject({
+      type: "projectTransfer",
+      recipientId: "user-2",
+      senderId: "user-1",
+      payload: { projectId: "proj-1" },
+    });
+  });
+
+  test("rejects an explicit target workspace that does not belong to the recipient", async () => {
+    server.use(
+      db.get("Project", () =>
+        json({ id: "proj-1", userId: "user-1", workspaceId: "ws-1" })
+      ),
+      db.get("User", () => json({ id: "user-2" })),
+      db.get("Workspace", () => json({ id: "ws-1", userId: "user-1" }))
+    );
+
+    await expect(
+      transferProject(
+        {
+          projectId: "proj-1",
+          recipientEmail: "recipient@test.com",
+          targetWorkspaceId: "ws-1",
+        },
+        createContext("user-1")
+      )
+    ).rejects.toThrow("Target workspace does not belong to the recipient");
+  });
 });
 
 // ---------------------------------------------------------------------------
