@@ -20,6 +20,7 @@ import {
   removeMember,
   moveProject,
   transferProject,
+  getPendingProjectTransfer,
   findSharedWorkspacesByOwnerEmail,
 } from "./workspace";
 
@@ -698,6 +699,77 @@ describe("transferProject (msw)", () => {
         createContext()
       )
     ).rejects.toThrow("cannot transfer a project to yourself");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// getPendingProjectTransfer
+// ---------------------------------------------------------------------------
+
+describe("getPendingProjectTransfer (msw)", () => {
+  test("returns null when caller does not own the project", async () => {
+    let queriedNotifications = false;
+    server.use(
+      db.get("Project", () => json({ id: "proj-1", userId: "owner-1" })),
+      db.get("Notification", () => {
+        queriedNotifications = true;
+        return json(null);
+      })
+    );
+
+    const result = await getPendingProjectTransfer(
+      { projectId: "proj-1" },
+      createContext("admin-1")
+    );
+    expect(result).toBeNull();
+    expect(queriedNotifications).toBe(false);
+  });
+
+  test("returns null when owner has no pending transfer", async () => {
+    server.use(
+      db.get("Project", () => json({ id: "proj-1", userId: "user-1" })),
+      db.get("Notification", () => json(null))
+    );
+
+    const result = await getPendingProjectTransfer(
+      { projectId: "proj-1" },
+      createContext("user-1")
+    );
+    expect(result).toBeNull();
+  });
+
+  test("returns pending transfer details scoped to the owner and project", async () => {
+    let notificationUrl: URL | undefined;
+    server.use(
+      db.get("Project", () => json({ id: "proj-1", userId: "user-1" })),
+      db.get("Notification", ({ request }) => {
+        notificationUrl = new URL(request.url);
+        return json({
+          id: "notif-1",
+          recipientId: "user-2",
+        });
+      }),
+      db.get("User", () => json({ email: "recipient@test.com" }))
+    );
+
+    const result = await getPendingProjectTransfer(
+      { projectId: "proj-1" },
+      createContext("user-1")
+    );
+
+    expect(result).toEqual({
+      notificationId: "notif-1",
+      recipientEmail: "recipient@test.com",
+    });
+    expect(notificationUrl?.searchParams.get("type")).toBe(
+      "eq.projectTransfer"
+    );
+    expect(notificationUrl?.searchParams.get("senderId")).toBe("eq.user-1");
+    expect(notificationUrl?.searchParams.get("status")).toBe("eq.pending");
+    expect(notificationUrl?.searchParams.get("createdAt")).toMatch(/^gte\./);
+    expect(notificationUrl?.searchParams.get("payload")).toBe(
+      'cs.{"projectId":"proj-1"}'
+    );
   });
 });
 

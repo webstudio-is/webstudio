@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRevalidator, useSearchParams } from "@remix-run/react";
 import {
+  PanelBanner,
   PanelContent,
   Button,
   Flex,
@@ -43,6 +44,11 @@ const orSeparatorStyle = css({
 
 const SEARCH_DEBOUNCE_MS = 300;
 
+type PendingTransfer = {
+  notificationId: string;
+  recipientEmail: string;
+};
+
 export const TransferProjectDialog = ({
   isOpen,
   onOpenChange,
@@ -66,10 +72,14 @@ export const TransferProjectDialog = ({
     Array<{ id: string; name: string }>
   >([]);
   const [isFiltered, setIsFiltered] = useState(false);
+  const [pendingTransfer, setPendingTransfer] =
+    useState<PendingTransfer | null>(null);
+  const [isCanceling, setIsCanceling] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string>();
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const requestCounterRef = useRef(0);
+  const pendingTransferRequestRef = useRef(0);
 
   // Group and sort workspaces by ownership
   const ownedWorkspaces = sortWorkspaces(
@@ -87,22 +97,43 @@ export const TransferProjectDialog = ({
     );
   };
 
+  const loadPendingTransfer = () => {
+    const requestId = ++pendingTransferRequestRef.current;
+    nativeClient.workspace.getPendingProjectTransfer
+      .query({ projectId })
+      .then((result) => {
+        if (pendingTransferRequestRef.current !== requestId) {
+          return;
+        }
+        if (result.success) {
+          setPendingTransfer(result.data);
+        }
+      })
+      .catch(() => {
+        // Silently fail — keep dialog usable
+      });
+  };
+
   // Reset state when dialog opens — pre-select the current workspace
   useEffect(() => {
     if (isOpen) {
       setSelectedWorkspaceId(getCurrentWorkspaceId());
+      loadPendingTransfer();
     } else {
+      pendingTransferRequestRef.current += 1;
       setEmail("");
       setSelectedWorkspaceId(undefined);
       setFilteredWorkspaces([]);
       setIsFiltered(false);
+      setPendingTransfer(null);
+      setIsCanceling(false);
       setError(undefined);
       clearTimeout(debounceTimerRef.current);
     }
 
     return () => clearTimeout(debounceTimerRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
+  }, [isOpen, projectId]);
 
   const handleEmailChange = (searchEmail: string) => {
     setEmail(searchEmail);
@@ -150,6 +181,32 @@ export const TransferProjectDialog = ({
     setSelectedWorkspaceId(getCurrentWorkspaceId());
     setError(undefined);
     clearTimeout(debounceTimerRef.current);
+  };
+
+  const handleCancelTransfer = async () => {
+    if (pendingTransfer === null || isCanceling) {
+      return;
+    }
+    setError(undefined);
+    setIsCanceling(true);
+
+    try {
+      const result = await nativeClient.notification.cancel.mutate({
+        notificationId: pendingTransfer.notificationId,
+      });
+      if ("error" in result) {
+        setError(result.error);
+        loadPendingTransfer();
+        revalidator.revalidate();
+        return;
+      }
+      setPendingTransfer(null);
+      revalidator.revalidate();
+    } catch {
+      setError("Something went wrong");
+    } finally {
+      setIsCanceling(false);
+    }
   };
 
   const handleSubmit = async () => {
@@ -206,7 +263,13 @@ export const TransferProjectDialog = ({
     hasEmail &&
     userEmail !== "" &&
     email.trim().toLowerCase() === userEmail.toLowerCase();
-  const canSubmit = (hasEmail || hasWorkspace) && isSelfTransfer === false;
+  const isTransferBlocked = hasEmail && pendingTransfer !== null;
+  const canSubmit =
+    (hasEmail || hasWorkspace) &&
+    isSelfTransfer === false &&
+    isTransferBlocked === false &&
+    isSubmitting === false &&
+    isCanceling === false;
 
   // Build groups for the dropdown.
   // In filtered mode (email entered): show the recipient's workspaces.
@@ -231,6 +294,36 @@ export const TransferProjectDialog = ({
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent>
         <Flex direction="column" css={{ width: theme.spacing[32] }}>
+          {pendingTransfer !== null && (
+            <PanelBanner variant="info" data-pending-transfer>
+              <Flex direction="column" gap="2">
+                <Text>
+                  A transfer is already pending for this project. Cancel it
+                  first.
+                </Text>
+                <Flex align="center" justify="between" gap="2">
+                  <Flex direction="column" css={{ minWidth: 0, flexGrow: 1 }}>
+                    {pendingTransfer.recipientEmail !== "" && (
+                      <Text variant="regularBold" truncate>
+                        {pendingTransfer.recipientEmail}
+                      </Text>
+                    )}
+                    <Text color="subtle" variant="regular">
+                      Pending…
+                    </Text>
+                  </Flex>
+                  <Button
+                    type="button"
+                    disabled={isCanceling}
+                    state={isCanceling ? "pending" : undefined}
+                    onClick={handleCancelTransfer}
+                  >
+                    Cancel
+                  </Button>
+                </Flex>
+              </Flex>
+            </PanelBanner>
+          )}
           <PanelContent as={Flex} direction="column" gap="3">
             <DialogDescription asChild>
               <Text as="p">
