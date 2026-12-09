@@ -2968,6 +2968,199 @@ sitemap.map((page) => page.path);`
     await expectGeneratedRedirectFallback("app/routes/$.tsx");
   });
 
+  test.each(["defaults", "react-router"] as const)(
+    "routes custom dotted HTML pages like /4.1 through generated handlers (%s)",
+    async (template) => {
+      await writeSiteData(
+        createSiteData({
+          pages: [
+            {
+              id: "home",
+              name: "Home",
+              title: "Home",
+              path: "",
+              rootInstanceId: "root-home",
+              meta: {},
+            },
+            {
+              id: "release-4-1",
+              name: "4.1",
+              title: "Release 4.1",
+              path: "/4.1",
+              rootInstanceId: "root-4-1",
+              meta: {},
+            },
+          ],
+          redirects: [{ old: "/legacy", new: "/4.1", status: "301" }],
+          instances: [
+            [
+              "root-home",
+              {
+                id: "root-home",
+                component: elementComponent,
+                tag: "body",
+                children: [{ type: "text", value: "Home content" }],
+              },
+            ],
+            [
+              "root-4-1",
+              {
+                id: "root-4-1",
+                component: elementComponent,
+                tag: "body",
+                children: [{ type: "text", value: "Release 4.1 content" }],
+              },
+            ],
+          ],
+        })
+      );
+
+      await prebuild({ assets: false, template: [template] });
+      await expect(
+        readFile("app/routes/[4.1]._index.tsx", "utf8")
+      ).resolves.toContain("../__generated__/[4.1]._index");
+      await expect(readFile("app/routes/$.tsx", "utf8")).resolves.toContain(
+        "redirectRequest"
+      );
+
+      if (template === "react-router") {
+        await linkPackagedPreviewDependencies();
+        await runGeneratedCommand("react-router", ["build"]);
+      } else {
+        await symlink(join(originalCwd, "node_modules"), "node_modules", "dir");
+        const viteConfig = await readFile("vite.config.ts", "utf8");
+        await writeFile(
+          "vite.config.ts",
+          viteConfig
+            .replaceAll(
+              'conditions: ["browser", "development|production"]',
+              'conditions: ["webstudio", "browser", "development|production"]'
+            )
+            .replaceAll(
+              'conditions: ["node", "development|production"]',
+              'conditions: ["webstudio", "node", "development|production"]'
+            )
+        );
+        await runGeneratedCommand("remix", ["vite:build"]);
+      }
+
+      const serverEntry = pathToFileURL(
+        join(tempDir, "build/server/index.js")
+      ).href;
+      const handlerPackage =
+        template === "react-router"
+          ? "react-router"
+          : "@remix-run/server-runtime";
+      const runner = `
+        import { createRequestHandler } from ${JSON.stringify(handlerPackage)};
+        const serverBuild = await import(${JSON.stringify(serverEntry)});
+        const handleRequest = createRequestHandler(serverBuild, "production");
+        const responses = [];
+        for (const path of ["/4.1", "/4/1", "/legacy"]) {
+          const response = await handleRequest(
+            new Request(
+              new URL(path, "https://example.com"),
+              { headers: { host: "example.com" } }
+            ),
+            { EXCLUDE_FROM_SEARCH: false }
+          );
+          responses.push({
+            status: response.status,
+            location: response.headers.get("Location"),
+            html: await response.text(),
+          });
+        }
+        process.stdout.write(JSON.stringify(responses));
+      `;
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        [
+          "--import",
+          pathToFileURL(
+            join(originalCwd, "../../node_modules/tsx/dist/loader.mjs")
+          ).href,
+          "--import",
+          pathToFileURL(
+            join(originalCwd, "../../scripts/register-react-global.ts")
+          ).href,
+          "--input-type=module",
+          "-e",
+          runner,
+        ],
+        {
+          cwd: tempDir,
+          env: { ...process.env, NODE_OPTIONS: "--conditions=webstudio" },
+        }
+      );
+      const [dottedResponse, splitResponse, redirectResponse] = JSON.parse(
+        stdout
+      ) as {
+        status: number;
+        location: string | null;
+        html: string;
+      }[];
+      expect(dottedResponse?.status).toBe(200);
+      expect(dottedResponse?.html).toContain("Release 4.1 content");
+      expect(splitResponse?.status).toBe(404);
+      expect(redirectResponse?.status).toBe(301);
+      expect(redirectResponse?.location).toBe("/4.1");
+    },
+    60_000
+  );
+
+  test("prerenders custom dotted HTML pages like /4.1 in SSG output", async () => {
+    await writeSiteData(
+      createSiteData({
+        pages: [
+          {
+            id: "home",
+            name: "Home",
+            title: "Home",
+            path: "",
+            rootInstanceId: "root-home",
+            meta: {},
+          },
+          {
+            id: "release-4-1",
+            name: "4.1",
+            title: "Release 4.1",
+            path: "/4.1",
+            rootInstanceId: "root-4-1",
+            meta: {},
+          },
+        ],
+        instances: [
+          [
+            "root-home",
+            {
+              id: "root-home",
+              component: elementComponent,
+              tag: "body",
+              children: [{ type: "text", value: "Home content" }],
+            },
+          ],
+          [
+            "root-4-1",
+            {
+              id: "root-4-1",
+              component: elementComponent,
+              tag: "body",
+              children: [{ type: "text", value: "Release 4.1 content" }],
+            },
+          ],
+        ],
+      })
+    );
+
+    await prebuild({ assets: false, template: ["ssg"] });
+    await symlink(join(originalCwd, "node_modules"), "node_modules", "dir");
+    await prerenderSsg();
+
+    await expect(
+      readFile("dist/client/4.1/index.html", "utf8")
+    ).resolves.toContain("Release 4.1 content");
+  }, 60_000);
+
   test("omits the default canonical from a 404 response", async () => {
     await writeSiteData(
       createSiteData({
