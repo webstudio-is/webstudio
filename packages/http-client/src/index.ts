@@ -1719,6 +1719,10 @@ export const createAttachedDesignTokens = runtimeProjectMutation(
   "create-attached-design-token"
 );
 
+export const defineStyleSourceState = runtimeProjectMutation(
+  "define-style-source-state"
+);
+
 export const renameStyleSource = runtimeProjectMutation("rename-style-source");
 
 export const deleteStyleSources = runtimeProjectMutation("delete-style-source");
