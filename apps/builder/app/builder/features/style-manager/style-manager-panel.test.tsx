@@ -201,7 +201,61 @@ describe("StyleManagerPanel", () => {
     ).toEqual([]);
   });
 
-  test("applies suggested CSS variable type metadata on click", () => {
+  test("renders all New actions using the plus icon button pattern and opens creation dialogs", async () => {
+    seedPopulatedState();
+    const el = mountPanel({ defaultTab: "tokens" });
+
+    for (const label of ["New group", "New theme", "New token"]) {
+      const btn = el.querySelector<HTMLButtonElement>(
+        `button[aria-label="${label}"]`
+      );
+      expect(btn, `Expected plus icon button for "${label}"`).not.toBeNull();
+      expect(btn?.textContent?.trim()).toBe("");
+      expect(btn?.querySelector("svg")).not.toBeNull();
+    }
+
+    const newTokenBtn = el.querySelector<HTMLButtonElement>(
+      'button[aria-label="New token"]'
+    );
+    await act(async () => {
+      await userEvent.click(newTokenBtn!);
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "New token"
+    );
+    const cancelTokenBtn = Array.from(
+      document.querySelector('[role="dialog"]')?.querySelectorAll("button") ??
+        []
+    ).find((btn) => btn.textContent === "Cancel");
+    await act(async () => {
+      await userEvent.click(cancelTokenBtn!);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    // Switch to CSS variables view -> header New action uses the same plus icon button pattern
+    const cssVarsNav = Array.from(
+      el.querySelectorAll<HTMLElement>('[role="option"], button')
+    ).find((node) => node.textContent?.startsWith("CSS variables"));
+    await act(async () => {
+      await userEvent.click(cssVarsNav!);
+    });
+
+    const newCssVarBtn = el.querySelector<HTMLButtonElement>(
+      'button[aria-label="New CSS variable"]'
+    );
+    expect(newCssVarBtn).not.toBeNull();
+    expect(newCssVarBtn?.textContent?.trim()).toBe("");
+    expect(newCssVarBtn?.querySelector("svg")).not.toBeNull();
+
+    await act(async () => {
+      await userEvent.click(newCssVarBtn!);
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "New CSS variable"
+    );
+  });
+
+  test("applies suggested CSS variable type metadata on click without boxed button styling", () => {
     seedPopulatedState();
     const el = mountPanel({ defaultTab: "cssVariables" });
 
@@ -209,6 +263,13 @@ describe("StyleManagerPanel", () => {
       btn.textContent?.includes("Suggested: Color")
     );
     expect(suggestedBtn).toBeDefined();
+    expect(suggestedBtn?.textContent).toBe("Suggested: Color");
+    expect(suggestedBtn?.getAttribute("data-button-color")).toBeNull();
+    const computed = getComputedStyle(suggestedBtn!);
+    expect(computed.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    expect(computed.borderTopWidth).toBe("0px");
+    expect(computed.paddingLeft).toBe("0px");
+
     act(() => {
       suggestedBtn!.click();
     });
