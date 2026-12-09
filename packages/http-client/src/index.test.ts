@@ -2170,7 +2170,7 @@ test("reports recovery guidance when an asset update commit cannot be confirmed"
         });
       }
       if (url.pathname.endsWith("/content")) {
-        return new Response('{"theme":"light"}');
+        return new Response("Asset content is unavailable", { status: 503 });
       }
       return new Response(JSON.stringify({ asset: current }), {
         headers: { "content-type": "application/json" },
@@ -2193,6 +2193,50 @@ test("reports recovery guidance when an asset update commit cannot be confirmed"
       "Read the current asset and download its content"
     ),
   });
+});
+
+test("reports an asset update failure when the stable revision is unchanged", async () => {
+  const current = {
+    ...createImageAssetFixture({ id: "asset-id", name: "old_hash.json" }),
+    type: "file" as const,
+    format: "json",
+    meta: {},
+  };
+  const request = vi.fn(
+    async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = new URL(input.toString());
+      if (init?.method === "PUT") {
+        return new Response(
+          JSON.stringify({ errors: "Internal server error" }),
+          {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          }
+        );
+      }
+      if (url.pathname.endsWith("/content")) {
+        return new Response('{"theme":"light"}');
+      }
+      return new Response(JSON.stringify({ asset: current }), {
+        headers: { "content-type": "application/json" },
+      });
+    }
+  );
+
+  await expect(
+    updateProjectAssetContent({
+      ...apiParams,
+      assetId: "asset-id",
+      expectedName: "old_hash.json",
+      readAssetData: async () => '{"theme":"dark"}',
+      request,
+    })
+  ).rejects.toMatchObject({
+    code: "ASSET_UPDATE_NOT_COMMITTED",
+    message: "Internal server error",
+    status: 500,
+  });
+  expect(request).toHaveBeenCalledTimes(4);
 });
 
 test("updates asset metadata through the unified Assets endpoint", async () => {
