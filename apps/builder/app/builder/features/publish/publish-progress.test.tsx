@@ -1,14 +1,9 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { toast } from "@webstudio-is/design-system";
 import type { Project } from "@webstudio-is/project";
-import type { Pages } from "@webstudio-is/sdk";
 import { $publishDialog } from "~/builder/shared/nano-states";
-import {
-  $selectedPageId,
-  $stagingPassword,
-  $stagingUsername,
-} from "~/shared/nano-states";
-import { $pages, $project, $publisherHost } from "~/shared/sync/data-stores";
+import { $stagingPassword, $stagingUsername } from "~/shared/nano-states";
+import { $project, $publisherHost } from "~/shared/sync/data-stores";
 import {
   waitForPublishStatus,
   refreshProjectWithRetry,
@@ -22,8 +17,6 @@ afterEach(() => {
   $publisherHost.set("");
   $stagingUsername.set(undefined);
   $stagingPassword.set(undefined);
-  $pages.set(undefined);
-  $selectedPageId.set(undefined);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -465,39 +458,22 @@ test("publish success toast copies the published subdomain page URL without stag
   $publisherHost.set("wstd.io");
   $stagingUsername.set("staging-user");
   $stagingPassword.set("staging-pass");
-  $project.set({
+  const project = {
     id: "project",
     domain: "my-site",
-    domainsVirtual: [],
-  } as unknown as Project);
-  $pages.set({
-    homePage: {
-      id: "home",
-      name: "Home",
-      path: "",
-      title: "Home",
-      meta: {},
-      rootInstanceId: "root",
+    latestBuildVirtual: {
+      buildId: "build-1",
+      domain: "my-site",
+      publishStatus: "PUBLISHED",
     },
-    pages: [
-      {
-        id: "about",
-        name: "About",
-        path: "/about",
-        title: "About",
-        meta: {},
-        rootInstanceId: "root-about",
-      },
-    ],
-    folders: [
-      { id: "root", name: "Root", slug: "", children: ["home", "about"] },
-    ],
-  } as unknown as Pages);
-  $selectedPageId.set("about");
+    domainsVirtual: [],
+  } as unknown as Project;
 
   reportPublishResult({
-    result: { status: "PUBLISHED", statusContent: <>Published</> },
+    result: { status: "PUBLISHED", statusContent: <>Published</>, project },
+    buildId: "build-1",
     domains: ["my-site"],
+    pathname: "/about",
     setPublishError: vi.fn(),
   });
 
@@ -507,27 +483,267 @@ test("publish success toast copies the published subdomain page URL without stag
   });
 });
 
-test("publish success toast prefers the published custom domain URL", () => {
+test("publish success toast prefers an active verified published custom domain URL", () => {
   const successToast = vi.spyOn(toast, "success").mockImplementation(() => "");
   $publishDialog.set("none");
   $publisherHost.set("wstd.io");
   $stagingUsername.set("user");
   $stagingPassword.set("pass");
-  $project.set({
+  const project = {
     id: "project",
     domain: "my-site",
-    domainsVirtual: [],
-  } as unknown as Project);
+    latestBuildVirtual: {
+      buildId: "build-1",
+      domain: "my-site",
+      publishStatus: "PUBLISHED",
+    },
+    domainsVirtual: [
+      {
+        domain: "example.com",
+        verified: true,
+        status: "ACTIVE",
+        latestBuildVirtual: { buildId: "build-1", publishStatus: "PUBLISHED" },
+      },
+    ],
+  } as unknown as Project;
 
   reportPublishResult({
-    result: { status: "PUBLISHED", statusContent: <>Published</> },
+    result: { status: "PUBLISHED", statusContent: <>Published</>, project },
+    buildId: "build-1",
     domains: ["my-site", "example.com"],
+    pathname: "/pricing",
     setPublishError: vi.fn(),
   });
 
   expect(successToast).toHaveBeenCalledWith(expect.anything(), {
     duration: 10000,
-    copyText: "https://example.com/",
+    copyText: "https://example.com/pricing",
+  });
+});
+
+test("publish success toast ignores inactive, unverified, or omitted custom domains", () => {
+  const successToast = vi.spyOn(toast, "success").mockImplementation(() => "");
+  $publishDialog.set("none");
+  $publisherHost.set("wstd.io");
+
+  // Inactive custom domain selected alongside staging falls back to staging URL
+  reportPublishResult({
+    result: {
+      status: "PUBLISHED",
+      statusContent: <>Published</>,
+      project: {
+        id: "project",
+        domain: "my-site",
+        latestBuildVirtual: {
+          buildId: "build-1",
+          domain: "my-site",
+          publishStatus: "PUBLISHED",
+        },
+        domainsVirtual: [
+          {
+            domain: "inactive.example.com",
+            verified: true,
+            status: "ERROR",
+            latestBuildVirtual: {
+              buildId: "build-1",
+              publishStatus: "PUBLISHED",
+            },
+          },
+        ],
+      } as unknown as Project,
+    },
+    buildId: "build-1",
+    domains: ["my-site", "inactive.example.com"],
+    pathname: "/about",
+    setPublishError: vi.fn(),
+  });
+  expect(successToast).toHaveBeenLastCalledWith(expect.anything(), {
+    duration: 10000,
+    copyText: "https://my-site.wstd.io/about",
+  });
+
+  // Unverified custom domain selected alone omits copyText
+  reportPublishResult({
+    result: {
+      status: "PUBLISHED",
+      statusContent: <>Published</>,
+      project: {
+        id: "project",
+        domain: "my-site",
+        latestBuildVirtual: {
+          buildId: "build-2",
+          domain: "unverified.example.com",
+          publishStatus: "PUBLISHED",
+        },
+        domainsVirtual: [
+          {
+            domain: "unverified.example.com",
+            verified: false,
+            status: "ACTIVE",
+            latestBuildVirtual: {
+              buildId: "build-2",
+              publishStatus: "PUBLISHED",
+            },
+          },
+        ],
+      } as unknown as Project,
+    },
+    buildId: "build-2",
+    domains: ["unverified.example.com"],
+    setPublishError: vi.fn(),
+  });
+  expect(successToast).toHaveBeenLastCalledWith(expect.anything(), {
+    duration: 10000,
+  });
+
+  // Active custom domain not included in the refreshed build snapshot falls back to staging
+  reportPublishResult({
+    result: {
+      status: "PUBLISHED",
+      statusContent: <>Published</>,
+      project: {
+        id: "project",
+        domain: "my-site",
+        latestBuildVirtual: {
+          buildId: "build-3",
+          domain: "my-site",
+          publishStatus: "PUBLISHED",
+        },
+        domainsVirtual: [
+          {
+            domain: "omitted.example.com",
+            verified: true,
+            status: "ACTIVE",
+            latestBuildVirtual: {
+              buildId: "older-build",
+              publishStatus: "PUBLISHED",
+            },
+          },
+        ],
+      } as unknown as Project,
+    },
+    buildId: "build-3",
+    domains: ["my-site", "omitted.example.com"],
+    pathname: "/docs",
+    setPublishError: vi.fn(),
+  });
+  expect(successToast).toHaveBeenLastCalledWith(expect.anything(), {
+    duration: 10000,
+    copyText: "https://my-site.wstd.io/docs",
+  });
+
+  // Removed custom domain selected alongside staging falls back to staging URL
+  reportPublishResult({
+    result: {
+      status: "PUBLISHED",
+      statusContent: <>Published</>,
+      project: {
+        id: "project",
+        domain: "my-site",
+        latestBuildVirtual: {
+          buildId: "build-3b",
+          domain: "my-site",
+          publishStatus: "PUBLISHED",
+        },
+        domainsVirtual: [],
+      } as unknown as Project,
+    },
+    buildId: "build-3b",
+    domains: ["my-site", "removed.example.com"],
+    pathname: "/about",
+    setPublishError: vi.fn(),
+  });
+  expect(successToast).toHaveBeenLastCalledWith(expect.anything(), {
+    duration: 10000,
+    copyText: "https://my-site.wstd.io/about",
+  });
+
+  // Removed custom domain selected alone omits copyText
+  reportPublishResult({
+    result: {
+      status: "PUBLISHED",
+      statusContent: <>Published</>,
+      project: {
+        id: "project",
+        domain: "my-site",
+        latestBuildVirtual: {
+          buildId: "build-3c",
+          domain: "removed.example.com",
+          publishStatus: "PUBLISHED",
+        },
+        domainsVirtual: [],
+      } as unknown as Project,
+    },
+    buildId: "build-3c",
+    domains: ["removed.example.com"],
+    pathname: "/about",
+    setPublishError: vi.fn(),
+  });
+  expect(successToast).toHaveBeenLastCalledWith(expect.anything(), {
+    duration: 10000,
+  });
+
+  // No matching build snapshot omits copyText even when requested domains are active and verified
+  reportPublishResult({
+    result: {
+      status: "PUBLISHED",
+      statusContent: <>Published</>,
+      project: {
+        id: "project",
+        domain: "my-site",
+        latestBuildVirtual: null,
+        domainsVirtual: [
+          {
+            domain: "example.com",
+            verified: true,
+            status: "ACTIVE",
+            latestBuildVirtual: null,
+          },
+        ],
+      } as unknown as Project,
+    },
+    buildId: "build-4",
+    domains: ["my-site", "example.com"],
+    pathname: "/about",
+    setPublishError: vi.fn(),
+  });
+  expect(successToast).toHaveBeenLastCalledWith(expect.anything(), {
+    duration: 10000,
+  });
+
+  // Stale project snapshot from an older build omits copyText for the new buildId
+  reportPublishResult({
+    result: {
+      status: "PUBLISHED",
+      statusContent: <>Published</>,
+      project: {
+        id: "project",
+        domain: "my-site",
+        latestBuildVirtual: {
+          buildId: "build-3",
+          domain: "my-site",
+          publishStatus: "PUBLISHED",
+        },
+        domainsVirtual: [
+          {
+            domain: "example.com",
+            verified: true,
+            status: "ACTIVE",
+            latestBuildVirtual: {
+              buildId: "build-3",
+              publishStatus: "PUBLISHED",
+            },
+          },
+        ],
+      } as unknown as Project,
+    },
+    buildId: "build-5",
+    domains: ["my-site", "example.com"],
+    pathname: "/about",
+    setPublishError: vi.fn(),
+  });
+  expect(successToast).toHaveBeenLastCalledWith(expect.anything(), {
+    duration: 10000,
   });
 });
 
@@ -537,7 +753,7 @@ test("recovered publish success toast copies the active custom domain for the bu
   $publisherHost.set("wstd.io");
   $stagingUsername.set("staging-user");
   $stagingPassword.set("staging-pass");
-  $project.set({
+  const project = {
     id: "project",
     domain: "my-site",
     domainsVirtual: [
@@ -545,13 +761,13 @@ test("recovered publish success toast copies the active custom domain for the bu
         domain: "example.com",
         verified: true,
         status: "ACTIVE",
-        latestBuildVirtual: { buildId: "build-42" },
+        latestBuildVirtual: { buildId: "build-42", publishStatus: "PUBLISHED" },
       },
     ],
-  } as unknown as Project);
+  } as unknown as Project;
 
   reportPublishResult({
-    result: { status: "PUBLISHED", statusContent: <>Published</> },
+    result: { status: "PUBLISHED", statusContent: <>Published</>, project },
     buildId: "build-42",
     setPublishError: vi.fn(),
   });
@@ -568,43 +784,21 @@ test("recovered publish success toast copies the subdomain page URL without stag
   $publisherHost.set("wstd.io");
   $stagingUsername.set("staging-user");
   $stagingPassword.set("staging-pass");
-  $project.set({
+  const project = {
     id: "project",
     domain: "my-site",
     domainsVirtual: [],
     latestBuildVirtual: {
       buildId: "build-99",
       domain: "my-site",
+      publishStatus: "PUBLISHED",
     },
-  } as unknown as Project);
-  $pages.set({
-    homePage: {
-      id: "home",
-      name: "Home",
-      path: "",
-      title: "Home",
-      meta: {},
-      rootInstanceId: "root",
-    },
-    pages: [
-      {
-        id: "about",
-        name: "About",
-        path: "/about",
-        title: "About",
-        meta: {},
-        rootInstanceId: "root-about",
-      },
-    ],
-    folders: [
-      { id: "root", name: "Root", slug: "", children: ["home", "about"] },
-    ],
-  } as unknown as Pages);
-  $selectedPageId.set("about");
+  } as unknown as Project;
 
   reportPublishResult({
-    result: { status: "PUBLISHED", statusContent: <>Published</> },
+    result: { status: "PUBLISHED", statusContent: <>Published</>, project },
     buildId: "build-99",
+    pathname: "/about",
     setPublishError: vi.fn(),
   });
 
@@ -620,25 +814,26 @@ test("recovered publish with undefined buildId and domains copies custom domain 
   $publisherHost.set("wstd.io");
   $stagingUsername.set("staging-user");
   $stagingPassword.set("staging-pass");
-  $project.set({
+  const project = {
     id: "project",
     domain: "my-site",
     latestBuildVirtual: {
       buildId: "build-1",
       domain: "example.com",
+      publishStatus: "PUBLISHED",
     },
     domainsVirtual: [
       {
         domain: "example.com",
         verified: true,
         status: "ACTIVE",
-        latestBuildVirtual: { buildId: "build-1" },
+        latestBuildVirtual: { buildId: "build-1", publishStatus: "PUBLISHED" },
       },
     ],
-  } as unknown as Project);
+  } as unknown as Project;
 
   reportPublishResult({
-    result: { status: "PUBLISHED", statusContent: <>Published</> },
+    result: { status: "PUBLISHED", statusContent: <>Published</>, project },
     setPublishError: vi.fn(),
   });
 
@@ -654,18 +849,19 @@ test("recovered publish with undefined buildId and domains copies staging subdom
   $publisherHost.set("wstd.io");
   $stagingUsername.set("staging-user");
   $stagingPassword.set("staging-pass");
-  $project.set({
+  const project = {
     id: "project",
     domain: "my-site",
     latestBuildVirtual: {
       buildId: "build-1",
       domain: "my-site",
+      publishStatus: "PUBLISHED",
     },
     domainsVirtual: [],
-  } as unknown as Project);
+  } as unknown as Project;
 
   reportPublishResult({
-    result: { status: "PUBLISHED", statusContent: <>Published</> },
+    result: { status: "PUBLISHED", statusContent: <>Published</>, project },
     setPublishError: vi.fn(),
   });
 
@@ -678,17 +874,26 @@ test("recovered publish with undefined buildId and domains copies staging subdom
 test("publish success toast omits copyText when no published domain or host can be confirmed", () => {
   const successToast = vi.spyOn(toast, "success").mockImplementation(() => "");
   $publishDialog.set("none");
-  $project.set({
+  const publishedStagingProject = {
     id: "project",
     domain: "my-site",
     domainsVirtual: [],
-    latestBuildVirtual: null,
-  } as unknown as Project);
+    latestBuildVirtual: {
+      buildId: "build-1",
+      domain: "my-site",
+      publishStatus: "PUBLISHED",
+    },
+  } as unknown as Project;
 
-  // Explicit empty domains list
+  // Explicit empty domains list with a matching published staging build and valid host
   $publisherHost.set("wstd.io");
   reportPublishResult({
-    result: { status: "PUBLISHED", statusContent: <>Published</> },
+    result: {
+      status: "PUBLISHED",
+      statusContent: <>Published</>,
+      project: publishedStagingProject,
+    },
+    buildId: "build-1",
     domains: [],
     setPublishError: vi.fn(),
   });
@@ -696,10 +901,15 @@ test("publish success toast omits copyText when no published domain or host can 
     duration: 10000,
   });
 
-  // Missing publisher host for staging subdomain
+  // Missing publisher host with a matching published staging build and requested domain
   $publisherHost.set("");
   reportPublishResult({
-    result: { status: "PUBLISHED", statusContent: <>Published</> },
+    result: {
+      status: "PUBLISHED",
+      statusContent: <>Published</>,
+      project: publishedStagingProject,
+    },
+    buildId: "build-1",
     domains: ["my-site"],
     setPublishError: vi.fn(),
   });
@@ -709,17 +919,21 @@ test("publish success toast omits copyText when no published domain or host can 
 
   // Recovered build with mismatched latestBuildVirtual
   $publisherHost.set("wstd.io");
-  $project.set({
-    id: "project",
-    domain: "my-site",
-    domainsVirtual: [],
-    latestBuildVirtual: {
-      buildId: "older-build",
-      domain: "my-site",
-    },
-  } as unknown as Project);
   reportPublishResult({
-    result: { status: "PUBLISHED", statusContent: <>Published</> },
+    result: {
+      status: "PUBLISHED",
+      statusContent: <>Published</>,
+      project: {
+        id: "project",
+        domain: "my-site",
+        domainsVirtual: [],
+        latestBuildVirtual: {
+          buildId: "older-build",
+          domain: "my-site",
+          publishStatus: "PUBLISHED",
+        },
+      } as unknown as Project,
+    },
     buildId: "build-99",
     setPublishError: vi.fn(),
   });
@@ -728,28 +942,213 @@ test("publish success toast omits copyText when no published domain or host can 
   });
 
   // Recovered build whose custom domain is not active/verified
-  $project.set({
-    id: "project",
-    domain: "my-site",
-    latestBuildVirtual: {
-      buildId: "build-100",
-      domain: "example.com",
-    },
-    domainsVirtual: [
-      {
-        domain: "example.com",
-        verified: false,
-        status: "INITIALIZING",
-        latestBuildVirtual: { buildId: "build-100" },
-      },
-    ],
-  } as unknown as Project);
   reportPublishResult({
-    result: { status: "PUBLISHED", statusContent: <>Published</> },
+    result: {
+      status: "PUBLISHED",
+      statusContent: <>Published</>,
+      project: {
+        id: "project",
+        domain: "my-site",
+        latestBuildVirtual: {
+          buildId: "build-100",
+          domain: "example.com",
+          publishStatus: "PUBLISHED",
+        },
+        domainsVirtual: [
+          {
+            domain: "example.com",
+            verified: false,
+            status: "INITIALIZING",
+            latestBuildVirtual: {
+              buildId: "build-100",
+              publishStatus: "PUBLISHED",
+            },
+          },
+        ],
+      } as unknown as Project,
+    },
     buildId: "build-100",
     setPublishError: vi.fn(),
   });
   expect(successToast).toHaveBeenLastCalledWith(expect.anything(), {
+    duration: 10000,
+  });
+});
+
+test.each(["rejected", "empty"] as const)(
+  "publish success toast omits copyText when final completion refresh fails (%s) despite a matching cached build",
+  async (failureMode) => {
+    vi.useFakeTimers();
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    const successToast = vi
+      .spyOn(toast, "success")
+      .mockImplementation(() => "");
+    $publishDialog.set("none");
+    $publisherHost.set("wstd.io");
+    const cachedProject = {
+      id: "project",
+      domain: "my-site",
+      latestBuildVirtual: {
+        buildId: "build-1",
+        domain: "my-site",
+        createdAt: new Date().toISOString(),
+        publishStatus: "PUBLISHED",
+      },
+      domainsVirtual: [
+        {
+          domain: "example.com",
+          verified: true,
+          status: "ACTIVE",
+          latestBuildVirtual: {
+            buildId: "build-1",
+            createdAt: new Date().toISOString(),
+            publishStatus: "PUBLISHED",
+          },
+        },
+      ],
+    } as unknown as Project;
+    const refresh = vi
+      .fn<() => Promise<Project | undefined>>()
+      .mockImplementationOnce(async () => {
+        $project.set(cachedProject);
+        return cachedProject;
+      })
+      .mockImplementationOnce(async () => {
+        if (failureMode === "rejected") {
+          throw new Error("refresh failed");
+        }
+        return undefined;
+      });
+    const getJob = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "pending" })
+      .mockResolvedValueOnce({ status: "success" });
+
+    try {
+      const waiting = waitForPublishStatus(
+        refresh,
+        () => true,
+        undefined,
+        {
+          projectId: "project",
+          buildId: "build-1",
+          logHandle: "handle-1",
+          domains: ["my-site", "example.com"],
+          pathname: "/about",
+        },
+        getJob
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      const result = await waiting;
+      expect(result?.status).toBe("PUBLISHED");
+      expect($project.get()).toBe(cachedProject);
+
+      reportPublishResult({
+        result,
+        buildId: "build-1",
+        domains: ["my-site", "example.com"],
+        pathname: "/about",
+        setPublishError: vi.fn(),
+      });
+
+      expect(successToast).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        duration: 10000,
+      });
+    } finally {
+      errorLog.mockRestore();
+    }
+  }
+);
+
+test("publish success toast uses final completion refresh project and omits copyText when final refresh does not confirm a published build", async () => {
+  vi.useFakeTimers();
+  const successToast = vi.spyOn(toast, "success").mockImplementation(() => "");
+  $publishDialog.set("none");
+  $publisherHost.set("wstd.io");
+  const earlierPollProject = {
+    id: "project",
+    domain: "my-site",
+    latestBuildVirtual: {
+      buildId: "build-1",
+      domain: "example.com",
+      createdAt: new Date().toISOString(),
+      publishStatus: "PUBLISHED",
+    },
+    domainsVirtual: [
+      {
+        domain: "example.com",
+        verified: true,
+        status: "ACTIVE",
+        latestBuildVirtual: {
+          buildId: "build-1",
+          createdAt: new Date().toISOString(),
+          publishStatus: "PUBLISHED",
+        },
+      },
+    ],
+  } as unknown as Project;
+  const finalRefreshProject = {
+    id: "project",
+    domain: "my-site",
+    latestBuildVirtual: {
+      buildId: "build-1",
+      domain: "example.com",
+      createdAt: new Date().toISOString(),
+      publishStatus: "PENDING",
+    },
+    domainsVirtual: [
+      {
+        domain: "example.com",
+        verified: true,
+        status: "ACTIVE",
+        latestBuildVirtual: {
+          buildId: "build-1",
+          createdAt: new Date().toISOString(),
+          publishStatus: "PENDING",
+        },
+      },
+    ],
+  } as unknown as Project;
+  const refresh = vi
+    .fn<() => Promise<Project | undefined>>()
+    .mockImplementationOnce(async () => {
+      $project.set(earlierPollProject);
+      return earlierPollProject;
+    })
+    .mockImplementationOnce(async () => finalRefreshProject);
+  const getJob = vi
+    .fn()
+    .mockResolvedValueOnce({ status: "pending" })
+    .mockResolvedValueOnce({ status: "success" });
+
+  const waiting = waitForPublishStatus(
+    refresh,
+    () => true,
+    undefined,
+    {
+      projectId: "project",
+      buildId: "build-1",
+      logHandle: "handle-1",
+      domains: ["example.com"],
+      pathname: "/about",
+    },
+    getJob
+  );
+  await vi.advanceTimersByTimeAsync(15_000);
+  const result = await waiting;
+  expect(result?.status).toBe("PUBLISHED");
+  // $project still contains earlierPollProject to verify reportPublishResult uses result.project
+  expect($project.get()).toBe(earlierPollProject);
+
+  reportPublishResult({
+    result,
+    buildId: "build-1",
+    domains: ["example.com"],
+    pathname: "/about",
+    setPublishError: vi.fn(),
+  });
+
+  expect(successToast).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
     duration: 10000,
   });
 });

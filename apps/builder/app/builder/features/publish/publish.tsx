@@ -21,6 +21,8 @@ import {
 } from "@webstudio-is/design-system";
 import type { Project } from "@webstudio-is/project";
 import {
+  isPage,
+  isPageDraft,
   publishedDeploymentDestination,
   type Templates,
 } from "@webstudio-is/sdk";
@@ -28,9 +30,11 @@ import {
   $authTokenPermissions,
   $permissions,
   $planFeatures,
+  $selectedPage,
 } from "~/shared/nano-states";
 import { $publishDialog } from "~/builder/shared/nano-states";
 import { $project } from "~/shared/sync/data-stores";
+import { $currentSystem } from "~/shared/system";
 import { nativeClient } from "~/shared/trpc/trpc-client";
 import {
   PublishDiagnosticsDialog,
@@ -67,6 +71,18 @@ const COUNTDOWN_DURATION = 60_000;
 const PUBLISH_LOG_RETRY_DELAY = 5_000;
 const PUBLISH_LOG_MAX_ATTEMPTS = 12;
 const MAX_ERROR_TOAST_LENGTH = 200;
+
+const getPublishableSelectedPathname = () => {
+  const selectedPage = $selectedPage.get();
+  if (
+    selectedPage === undefined ||
+    !isPage(selectedPage) ||
+    isPageDraft(selectedPage)
+  ) {
+    return "/";
+  }
+  return $currentSystem.get().pathname;
+};
 
 const showErrorToast = (message: JSX.Element | string, truncate = false) => {
   if (
@@ -354,6 +370,7 @@ export const PublishButton = ({ projectId }: PublishProps) => {
               result,
               buildId: execution?.buildId,
               domains: execution?.domains,
+              pathname: execution?.pathname ?? "/",
               setPublishError: setPublishStatusError,
               isCurrentProject,
             });
@@ -813,6 +830,7 @@ export const PublishButton = ({ projectId }: PublishProps) => {
                   logHandle: pending.logHandle,
                   target,
                   domains: pending.domains,
+                  pathname: pending.pathname,
                 },
             (result) => finishPublish(pending, result)
           );
@@ -945,6 +963,7 @@ export const PublishButton = ({ projectId }: PublishProps) => {
       return;
     }
     const diagnostics = beginPublishDiagnostics(domains);
+    const pathname = getPublishableSelectedPathname();
     start(
       async () => {
         const previousBuildId = $project.get()?.latestBuildVirtual?.buildId;
@@ -1026,6 +1045,7 @@ export const PublishButton = ({ projectId }: PublishProps) => {
           logHandle: publishResult.logHandle,
           target: "site",
           domains,
+          pathname,
           findings: getPublishAuditFindings(publishResult.findings),
         });
         const outcome = await waitForCompletion(accepted, previousBuildId);
@@ -1033,6 +1053,7 @@ export const PublishButton = ({ projectId }: PublishProps) => {
           result: outcome,
           buildId: accepted?.buildId,
           domains,
+          pathname: accepted?.pathname ?? pathname,
           timesLeft,
           maxDailyPublishesPerUser,
           setPublishError: setPublishStatusError,
