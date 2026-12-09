@@ -305,16 +305,16 @@ export const StyleConditionSelect = () => {
           </DropdownMenuSub>
           <DropdownMenuSeparator />
           {/* Keep the submenu anchor stable when its highlighted item changes. */}
-          <div
+          <Flex
             className={menuItemCss({ hint: true })}
-            style={{ height: theme.spacing[12], overflow: "auto" }}
+            css={{ height: theme.spacing[12], overflow: "auto" }}
           >
             {describedCondition &&
               (describedCondition.label
                 ? describedCondition.selector
                 : (describedCondition.description ??
                   describedCondition.selector))}
-          </div>
+          </Flex>
         </DropdownMenuContent>
       </DropdownMenu>
     </Flex>
