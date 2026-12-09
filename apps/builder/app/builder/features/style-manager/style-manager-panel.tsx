@@ -20,10 +20,11 @@ import {
   SearchField,
   Separator,
   Text,
+  Tooltip,
   cssVar,
   theme,
 } from "@webstudio-is/design-system";
-import { EllipsesIcon } from "@webstudio-is/icons";
+import { EllipsesIcon, PlusIcon } from "@webstudio-is/icons";
 import {
   $selectedInstance,
   $selectedInstanceSelector,
@@ -619,13 +620,25 @@ export const StyleManagerPanel = ({
       )}
 
       {resolvedView.type === "cssVariables" ? (
-        <Button color="primary" onClick={() => setCreateCssVarOpen(true)}>
-          {STYLE_MANAGER_COPY.create.cssVariable}
-        </Button>
+        <Tooltip content={STYLE_MANAGER_COPY.create.cssVariable}>
+          <IconButton
+            type="button"
+            aria-label={STYLE_MANAGER_COPY.create.cssVariable}
+            onClick={() => setCreateCssVarOpen(true)}
+          >
+            <PlusIcon />
+          </IconButton>
+        </Tooltip>
       ) : (
-        <Button color="primary" onClick={() => setCreateTokenOpen(true)}>
-          {STYLE_MANAGER_COPY.create.token}
-        </Button>
+        <Tooltip content={STYLE_MANAGER_COPY.create.token}>
+          <IconButton
+            type="button"
+            aria-label={STYLE_MANAGER_COPY.create.token}
+            onClick={() => setCreateTokenOpen(true)}
+          >
+            <PlusIcon />
+          </IconButton>
+        </Tooltip>
       )}
     </Flex>
   );

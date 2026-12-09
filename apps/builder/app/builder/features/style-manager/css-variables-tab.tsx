@@ -22,6 +22,7 @@ import {
   Text,
   css,
   cssVar,
+  textVariants,
   theme,
 } from "@webstudio-is/design-system";
 import { cssVariableTypes, type CssVariableType } from "@webstudio-is/sdk";
@@ -65,6 +66,25 @@ const definitionBoxStyle = css({
   flexDirection: "column",
   gap: theme.spacing[2],
   minWidth: 0,
+});
+
+const suggestedTypeHintStyle = css({
+  all: "unset",
+  ...textVariants.regular,
+  boxSizing: "border-box",
+  cursor: "pointer",
+  backgroundColor: "transparent",
+  color: cssVar("--foreground-secondary"),
+  borderRadius: theme.borderRadius[2],
+  "&:hover": {
+    color: cssVar("--foreground-primary"),
+    textDecoration: "underline",
+  },
+  "&:focus-visible": {
+    color: cssVar("--foreground-primary"),
+    outline: `1px solid ${cssVar("--border-focus")}`,
+    outlineOffset: "2px",
+  },
 });
 
 const getTypeSelectOptions = (suggestedType: CssVariableType | undefined) => {
@@ -115,8 +135,9 @@ const CssVariableDefinitionRow = ({
         </Text>
         {definition.type === undefined &&
           definition.suggestedType !== undefined && (
-            <Button
-              color="neutral"
+            <button
+              type="button"
+              className={suggestedTypeHintStyle()}
               onClick={() =>
                 setCssVariableDefinitionType({
                   property: definition.property,
@@ -131,7 +152,7 @@ const CssVariableDefinitionRow = ({
               {STYLE_MANAGER_COPY.typeSelector.suggested(
                 CSS_VARIABLE_TYPE_LABELS[definition.suggestedType]
               )}
-            </Button>
+            </button>
           )}
       </Flex>
 
