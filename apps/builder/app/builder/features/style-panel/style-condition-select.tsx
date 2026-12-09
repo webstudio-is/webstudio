@@ -261,7 +261,20 @@ export const StyleConditionSelect = () => {
               }
             }}
           >
-            <DropdownMenuSubTrigger>More…</DropdownMenuSubTrigger>
+            <DropdownMenuSubTrigger
+              onPointerLeave={(event) => {
+                // Moving directly into the submenu must not refocus its parent.
+                const target = event.relatedTarget;
+                if (
+                  target instanceof Node &&
+                  searchRef.current?.closest('[role="menu"]')?.contains(target)
+                ) {
+                  event.preventDefault();
+                }
+              }}
+            >
+              More…
+            </DropdownMenuSubTrigger>
             <DropdownMenuSubContent
               css={{ width: theme.spacing[30] }}
               onKeyDown={handleSubmenuKeyDown}
@@ -303,18 +316,17 @@ export const StyleConditionSelect = () => {
               </ScrollArea>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
-          <DropdownMenuSeparator />
-          {/* Keep the submenu anchor stable when its highlighted item changes. */}
-          <Flex
-            className={menuItemCss({ hint: true })}
-            css={{ height: theme.spacing[12], overflow: "auto" }}
-          >
-            {describedCondition &&
-              (describedCondition.label
-                ? describedCondition.selector
-                : (describedCondition.description ??
-                  describedCondition.selector))}
-          </Flex>
+          {describedCondition && (
+            <>
+              <DropdownMenuSeparator />
+              <div className={menuItemCss({ hint: true })}>
+                {describedCondition.label
+                  ? describedCondition.selector
+                  : (describedCondition.description ??
+                    describedCondition.selector)}
+              </div>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </Flex>
