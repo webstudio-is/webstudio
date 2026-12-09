@@ -21,6 +21,7 @@ import {
 } from "~/shared/sync/data-stores";
 import { registerContainers } from "~/shared/sync/sync-stores";
 import { StyleConditionSelect } from "./style-condition-select";
+import { StyleSourcesSection } from "./style-source-section";
 
 registerContainers();
 
@@ -198,4 +199,64 @@ test("selecting None returns to base styles", async () => {
   await userEvent.click(getTrigger());
   await userEvent.click(getMenuItem("None"));
   expect($selectedStyleState.get()).toBeUndefined();
+});
+
+test("component states are visible before opening More", async () => {
+  await userEvent.click(getTrigger());
+  expect(getMenuItem('[data-state="open"]')).toBeTruthy();
+  expect(getSearch()).toBeNull();
+});
+
+test("source authoring persists a state without activating simulation", async () => {
+  $selectedStyleState.set(":hover");
+  act(() =>
+    root.render(
+      <TooltipProvider>
+        <StyleSourcesSection />
+      </TooltipProvider>
+    )
+  );
+  const trigger = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Style source menu Local"]'
+  );
+  if (!trigger) {
+    throw new Error("Expected source menu");
+  }
+  await userEvent.click(trigger);
+  const input = document.querySelector<HTMLInputElement>(
+    'input[placeholder="::before"]'
+  );
+  if (!input) {
+    throw new Error("Expected selector input");
+  }
+  await userEvent.click(input);
+  await userEvent.fill(input, "[a=123]");
+  await userEvent.keyboard("{Enter}");
+  expect($selectedStyleState.get()).toBe(":hover");
+  expect($styleSources.get().get("local")?.states).toEqual([
+    { selector: '[a="123"]' },
+  ]);
+});
+
+test("labels replace selectors and keep the selector in the description", async () => {
+  act(() => {
+    $styleSources.set(
+      new Map([
+        [
+          "local",
+          {
+            type: "local",
+            id: "local",
+            states: [{ selector: customSelector, label: "Seasonal" }],
+          },
+        ],
+      ])
+    );
+    $selectedStyleState.set(customSelector);
+  });
+  expect(getTrigger().textContent).toContain("Seasonal");
+  expect(getTrigger().textContent).not.toContain(customSelector);
+  await userEvent.click(getTrigger());
+  expect(getMenuItem("Seasonal")).toBeTruthy();
+  expect(document.body.textContent).toContain(customSelector);
 });

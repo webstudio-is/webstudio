@@ -2487,6 +2487,7 @@ describe("builder runtime registry", () => {
       ["designTokens.attach", { designTokenId: "token", instanceIds: {} }],
       ["designTokens.detach", { designTokenId: "token", instanceIds: {} }],
       ["designTokens.extract", { instanceIds: {}, name: "Token" }],
+      ["styleSources.defineState", {}],
       ["styleSources.rename", {}],
       ["styleSources.delete", {}],
       ["styleSources.setLock", {}],

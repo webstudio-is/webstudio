@@ -23,6 +23,7 @@ export type StyleCondition = {
   type: StyleConditionType;
   /** the selector is always shown as is, e.g. `:hover` or `[data-state="open"]` */
   selector: string;
+  label?: string;
   /** supporting text, e.g. a component state label like "Open" */
   description?: string;
 };
@@ -89,25 +90,35 @@ export const getStyledSelectors = (
 };
 
 /**
- * The short list: conditions already styled on the element plus the active
- * one. Everything else is found through search.
+ * Component states are immediately available, even before styling. Include
+ * conditions on applied sources and the active condition without duplicates.
  */
 export const getDefaultStyleConditions = ({
   styledSelectors,
   selectedState,
   componentStates,
+  sourceStates = [],
 }: {
+  sourceStates?: NonNullable<StyleSource["states"]>;
   styledSelectors: Iterable<string>;
   selectedState: undefined | string;
   componentStates: readonly ComponentState[];
 }) => {
-  const selectors = new Set(styledSelectors);
+  const selectors = new Set([
+    ...componentStates.map((state) => state.selector),
+    ...styledSelectors,
+    ...sourceStates.map((state) => state.selector),
+  ]);
   if (isEmptyState(selectedState) === false) {
     selectors.add(selectedState);
   }
-  return Array.from(selectors, (selector) =>
-    getStyleCondition(selector, componentStates)
+  const labels = new Map(
+    sourceStates.map((state) => [state.selector, state.label])
   );
+  return Array.from(selectors, (selector) => ({
+    ...getStyleCondition(selector, componentStates),
+    ...(labels.get(selector) ? { label: labels.get(selector) } : {}),
+  }));
 };
 
 /**
@@ -133,8 +144,11 @@ export const getSearchableStyleConditions = ({
     ...(pseudoClassesByTag[tag ?? ""] ?? []),
     ...defaultConditions.map((condition) => condition.selector),
   ]);
-  return Array.from(selectors, (selector) =>
-    getStyleCondition(selector, componentStates)
+  return Array.from(
+    selectors,
+    (selector) =>
+      defaultConditions.find((condition) => condition.selector === selector) ??
+      getStyleCondition(selector, componentStates)
   );
 };
 
@@ -150,6 +164,7 @@ export const filterStyleConditions = (
   return conditions.filter(
     (condition) =>
       condition.selector.toLowerCase().includes(search) ||
+      condition.label?.toLowerCase().includes(search) ||
       condition.description?.toLowerCase().includes(search)
   );
 };

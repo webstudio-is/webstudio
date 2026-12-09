@@ -303,7 +303,10 @@ test("Canvas switches away from text animation without reloading", async ({
   if (canvas === undefined) {
     throw new Error("Expected canvas frame");
   }
-  await canvas.locator("[data-ws-text-animate]").first().waitFor();
+  // AnimateText renders its children without the old data-ws-text-animate marker.
+  await expect(
+    canvas.getByText("Animated page text", { exact: true })
+  ).toBeVisible();
   await openPage({
     page,
     pageName: "Home",

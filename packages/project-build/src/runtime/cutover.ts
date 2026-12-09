@@ -247,6 +247,7 @@ export const builderRuntimeCutoverManifests = [
   {
     family: "style-source-mutations",
     operationIds: [
+      "styleSources.defineState",
       "styleSources.rename",
       "styleSources.delete",
       "styleSources.setLock",

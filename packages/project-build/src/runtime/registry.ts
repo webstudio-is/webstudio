@@ -1931,6 +1931,17 @@ export const builderRuntimeOperations = [
       styles.extractDesignToken(state, input, context)
   ),
   runtimeOperation(
+    "styleSources.defineState",
+    api("define-style-source-state", "defineStyleSourceState"),
+    mutationContract({
+      readNamespaces: ["instances", "styleSources", "styleSourceSelections"],
+      writeNamespaces: ["styleSources", "styleSourceSelections"],
+    }),
+    styles.styleSourceDefineStateInput,
+    ({ state, input, context }) =>
+      styles.defineStyleSourceState(state, input, context)
+  ),
+  runtimeOperation(
     "styleSources.rename",
     api("rename-style-source", "renameStyleSource"),
     mutationContract({

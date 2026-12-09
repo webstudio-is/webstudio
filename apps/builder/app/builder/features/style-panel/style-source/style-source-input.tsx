@@ -65,6 +65,7 @@ type IntermediateItem = {
   locked: boolean;
   isAdded?: boolean;
   states: string[];
+  stateMetadata?: StyleSource["states"];
 };
 
 const TextFieldContainer = styled("div", {
@@ -314,6 +315,7 @@ type StyleSourceInputProps<Item extends IntermediateItem> = {
   onDuplicateItem?: (id: Item["id"]) => void;
   onToggleLockItem?: (id: Item["id"], locked: boolean) => void;
   onConvertToToken?: (id: Item["id"]) => void;
+  onDefineState?: (id: string, selector: string, label?: string) => void;
   onCreateItem?: (label: string) => void;
   onChangeItem?: (item: Item) => void;
   onSelectItem?: (item: ItemSelector) => void;
@@ -449,13 +451,8 @@ export const StyleSourceInput = (
                 item={item}
                 hasStyles={hasStyles}
                 states={states}
-                onAddSelector={(itemId, selector) => {
-                  props.onSelectItem?.({
-                    styleSourceId: itemId,
-                    state: selector,
-                  });
-                }}
-                onSelect={props.onSelectItem}
+                onAddSelector={props.onDefineState}
+                onDefineState={props.onDefineState}
                 onDuplicate={props.onDuplicateItem}
                 onToggleLock={props.onToggleLockItem}
                 onConvertToToken={props.onConvertToToken}

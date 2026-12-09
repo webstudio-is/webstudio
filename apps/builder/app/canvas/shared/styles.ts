@@ -677,9 +677,9 @@ const computeInstanceStyles = ({
   if (selectedInstance === undefined || selectedStyleState === undefined) {
     return;
   }
-  const styleSources = new Set(
-    styleSourceSelections.get(selectedInstance.id)?.values
-  );
+  const sourceIds =
+    styleSourceSelections.get(selectedInstance.id)?.values ?? [];
+  const styleSources = new Map(sourceIds.map((id, index) => [id, index]));
   const instanceStyles: StyleDecl[] = [];
   for (const styleDecl of styles.values()) {
     if (
@@ -689,6 +689,13 @@ const computeInstanceStyles = ({
       instanceStyles.push(styleDecl);
     }
   }
+  // The preview flattens matching declarations into one rule. Preserve the
+  // applied source order so the same source wins as in the actual cascade.
+  instanceStyles.sort(
+    (left, right) =>
+      styleSources.get(left.styleSourceId)! -
+      styleSources.get(right.styleSourceId)!
+  );
   return {
     instanceId: selectedInstance.id,
     selectedState: selectedStyleState,

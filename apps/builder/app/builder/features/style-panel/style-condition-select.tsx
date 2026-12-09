@@ -24,6 +24,7 @@ import {
   $registeredComponentMetas,
   $selectedInstance,
   $selectedInstanceStatesByStyleSourceId,
+  $selectedInstanceStyleSources,
   $selectedOrLastStyleSourceSelector,
   $selectedStyleState,
 } from "~/shared/nano-states";
@@ -57,12 +58,21 @@ const $styleConditions = computed(
     $componentStates,
     $styledSelectors,
     $selectedStyleState,
+    $selectedInstanceStyleSources,
   ],
-  (instance, instanceTags, componentStates, styledSelectors, state) => {
+  (
+    instance,
+    instanceTags,
+    componentStates,
+    styledSelectors,
+    state,
+    sources
+  ) => {
     const defaultConditions = getDefaultStyleConditions({
       styledSelectors,
       selectedState: state,
       componentStates,
+      sourceStates: sources.flatMap((source) => source.states ?? []),
     });
     return {
       defaultConditions,
@@ -85,7 +95,7 @@ const ConditionLabel = ({
   <Flex justify="between" align="center" grow gap="2">
     <Flex gap="2" align="center" css={{ minWidth: 0 }}>
       <Text variant="labels" truncate>
-        {condition.selector}
+        {condition.label ?? condition.selector}
       </Text>
       {condition.description !== undefined && (
         <Text color="subtle" truncate>
@@ -116,6 +126,15 @@ export const StyleConditionSelect = () => {
   const statesBySource = useStore($selectedInstanceStatesByStyleSourceId);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [highlightedCondition, setHighlightedCondition] =
+    useState<StyleCondition | null>();
+  const selectedCondition = defaultConditions.find(
+    (condition) => condition.selector === selectedState
+  );
+  const describedCondition =
+    highlightedCondition === undefined
+      ? selectedCondition
+      : highlightedCondition;
   const searchRef = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
   const styledStates = new Set(
@@ -184,6 +203,7 @@ export const StyleConditionSelect = () => {
       key={condition.selector}
       withIndicator={true}
       icon={condition.selector === selectedState && <CheckMarkIcon size={12} />}
+      onFocus={() => setHighlightedCondition(condition)}
       onSelect={() => select(condition.selector)}
     >
       <ConditionLabel
@@ -204,6 +224,7 @@ export const StyleConditionSelect = () => {
         onOpenChange={(open) => {
           setOpen(open);
           setQuery("");
+          setHighlightedCondition(undefined);
         }}
       >
         <DropdownMenuTrigger asChild>
@@ -215,7 +236,7 @@ export const StyleConditionSelect = () => {
             aria-label="Style condition"
           >
             <Text truncate css={{ color: "inherit" }}>
-              {isActive ? selectedState : "None"}
+              {isActive ? (selectedCondition?.label ?? selectedState) : "None"}
             </Text>
           </Button>
         </DropdownMenuTrigger>
@@ -223,6 +244,7 @@ export const StyleConditionSelect = () => {
           <DropdownMenuItem
             withIndicator={true}
             icon={isActive === false && <CheckMarkIcon size={12} />}
+            onFocus={() => setHighlightedCondition(null)}
             onSelect={() => select(undefined)}
           >
             None
@@ -280,6 +302,17 @@ export const StyleConditionSelect = () => {
               </ScrollArea>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
+          {describedCondition && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem hint>
+                {describedCondition.label
+                  ? describedCondition.selector
+                  : (describedCondition.description ??
+                    describedCondition.selector)}
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </Flex>

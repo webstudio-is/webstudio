@@ -47,7 +47,7 @@ describe("getStyledSelectors", () => {
 });
 
 describe("getDefaultStyleConditions", () => {
-  test("lists styled conditions and the selected one", () => {
+  test("lists component states, styled conditions and the selected one", () => {
     expect(
       getDefaultStyleConditions({
         styledSelectors: [":hover", '[data-state="open"]'],
@@ -55,24 +55,40 @@ describe("getDefaultStyleConditions", () => {
         componentStates: accordionStates,
       })
     ).toEqual([
-      { type: "state", selector: ":hover" },
       {
         type: "componentState",
         selector: '[data-state="open"]',
         description: "Open",
       },
+      {
+        type: "componentState",
+        selector: '[data-state="closed"]',
+        description: "Closed",
+      },
+      { type: "state", selector: ":hover" },
       { type: "state", selector: ":active" },
     ]);
   });
 
-  test("is empty for an element without conditions", () => {
+  test("lists component states before any styles are authored", () => {
     expect(
       getDefaultStyleConditions({
         styledSelectors: [],
         selectedState: undefined,
         componentStates: accordionStates,
       })
-    ).toEqual([]);
+    ).toEqual([
+      {
+        type: "componentState",
+        selector: '[data-state="open"]',
+        description: "Open",
+      },
+      {
+        type: "componentState",
+        selector: '[data-state="closed"]',
+        description: "Closed",
+      },
+    ]);
   });
 
   test("does not repeat the selected condition", () => {
@@ -162,4 +178,23 @@ describe("filterStyleConditions", () => {
       conditions.length
     );
   });
+});
+
+test("authored states without declarations are discoverable and searchable by label", () => {
+  const conditions = getDefaultStyleConditions({
+    styledSelectors: [],
+    selectedState: undefined,
+    componentStates: [],
+    sourceStates: [{ selector: '[a="123"]', label: "Example" }],
+  });
+  expect(conditions).toEqual([
+    { type: "custom", selector: '[a="123"]', label: "Example" },
+  ]);
+  const searchable = getSearchableStyleConditions({
+    tag: "div",
+    componentStates: [],
+    defaultConditions: conditions,
+  });
+  expect(filterStyleConditions(searchable, "Example")).toEqual(conditions);
+  expect(filterStyleConditions(searchable, "123")).toEqual(conditions);
 });
