@@ -161,14 +161,15 @@ test("prints compact mcp tool summaries as json by default", () => {
   );
   // Publish validation and execution occupy about 1.5k characters. The copy
   // tool adds its focused cross-project inputs to the overall handshake.
-  expect(JSON.stringify(handshakePayload).length).toBeLessThan(226_500);
+  // Source-state authoring adds one operation and optional selector/label metadata.
+  expect(JSON.stringify(handshakePayload).length).toBeLessThan(227_500);
   expect(
     JSON.stringify(
       handshakePayload.filter(
         ({ name }) => name !== "validate-publish" && name !== "get-publish-log"
       )
     ).length
-  ).toBeLessThan(225_500);
+  ).toBeLessThan(226_500);
   const screenshotTool = expectedTools.find(
     ({ name }) => name === "screenshot"
   );
