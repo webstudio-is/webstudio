@@ -222,6 +222,7 @@ test("source authoring persists a state without activating simulation", async ()
   if (!trigger) {
     throw new Error("Expected source menu");
   }
+  await userEvent.hover(trigger.parentElement!);
   await userEvent.click(trigger);
   const input = document.querySelector<HTMLInputElement>(
     'input[placeholder="::before"]'
@@ -272,4 +273,18 @@ test("labels replace selectors and keep the selector in the description", async 
   await userEvent.click(getTrigger());
   expect(getMenuItem("Seasonal")).toBeTruthy();
   expect(document.body.textContent).toContain(customSelector);
+});
+
+test("clicking a searched condition selects it without treating the description as a choice", async () => {
+  await openSearch();
+  await userEvent.fill(getSearch()!, ":hover");
+  const item = getMenuItem(":hover");
+  await userEvent.hover(item);
+  expect(
+    Array.from(document.querySelectorAll('[role="menuitem"]')).filter(
+      (element) => element.textContent === ":hover"
+    )
+  ).toHaveLength(1);
+  await userEvent.click(item);
+  expect($selectedStyleState.get()).toBe(":hover");
 });

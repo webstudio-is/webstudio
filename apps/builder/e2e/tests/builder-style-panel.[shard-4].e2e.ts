@@ -66,6 +66,9 @@ const selectStyleCondition = async ({
     await page.getByLabel("Search conditions", { exact: true }).fill(state);
   }
   await page.getByRole("menuitem", { name: state, exact: true }).last().click();
+  await expect(page.getByLabel("Style condition", { exact: true })).toHaveText(
+    state
+  );
 };
 
 const selectNavigatorItem = async ({

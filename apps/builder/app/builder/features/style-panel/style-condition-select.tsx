@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
   Flex,
   InputField,
+  menuItemCss,
   ScrollArea,
   Text,
   theme,
@@ -305,12 +306,12 @@ export const StyleConditionSelect = () => {
           {describedCondition && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuItem hint>
+              <div className={menuItemCss({ hint: true })}>
                 {describedCondition.label
                   ? describedCondition.selector
                   : (describedCondition.description ??
                     describedCondition.selector)}
-              </DropdownMenuItem>
+              </div>
             </>
           )}
         </DropdownMenuContent>
