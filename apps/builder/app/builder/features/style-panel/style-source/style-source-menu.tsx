@@ -550,11 +550,15 @@ export const StyleSourceMenu = (props: StyleSourceMenuProps) => {
         {canEditStyles && editingSelector !== undefined && (
           <Box css={{ padding: theme.spacing[4] }}>
             <InputField
+              autoFocus
               aria-label="Label"
               placeholder="Label"
               value={label}
               onChange={(event) => setLabel(event.target.value)}
               onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  return;
+                }
                 event.stopPropagation();
                 if (event.key === "Enter") {
                   event.currentTarget.blur();

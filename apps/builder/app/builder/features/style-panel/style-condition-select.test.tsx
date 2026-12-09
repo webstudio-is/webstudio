@@ -236,6 +236,19 @@ test("source authoring persists a state without activating simulation", async ()
   expect($styleSources.get().get("local")?.states).toEqual([
     { selector: '[a="123"]' },
   ]);
+  await userEvent.click(getMenuItem('[a="123"]'));
+  const label = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Label"]'
+  );
+  if (!label) {
+    throw new Error("Expected label input");
+  }
+  await userEvent.fill(label, "Example");
+  await userEvent.keyboard("{Enter}");
+  expect($styleSources.get().get("local")?.states).toEqual([
+    { selector: '[a="123"]', label: "Example" },
+  ]);
+  expect($selectedStyleState.get()).toBe(":hover");
 });
 
 test("labels replace selectors and keep the selector in the description", async () => {
