@@ -17,6 +17,7 @@ import {
   theme,
   toast,
   cssVar,
+  globalProgress,
 } from "@webstudio-is/design-system";
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element";
 import {
@@ -35,8 +36,13 @@ import { uploadAssets } from "./upload-assets";
 import {
   createDroppedAssetFolderStructure,
   readDroppedAssetItems,
+  type DroppedAssetItems,
 } from "./directory-drop";
 import { $assetFolders } from "~/shared/sync/data-stores";
+import {
+  encodeUploadProgress,
+  normalizeUploadProgress,
+} from "~/shared/upload-progress";
 import { createAssetFolderHierarchy, type AssetType } from "@webstudio-is/sdk";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { onNextTransactionComplete } from "~/shared/sync/project-queue";
@@ -83,18 +89,12 @@ const containsFilesOrUri = (parameter: ContainsSource) => {
 const OVER = 2;
 type DropTargetState = typeof IDLE | typeof OVER;
 
-const uploadDroppedFiles = ({
-  files,
-  type,
-  accept,
-  folderId,
-}: {
-  files: File[];
-  type: AssetType;
-  accept?: string;
-  folderId?: string;
-}) => {
-  const validFiles = validateFiles(files).filter((file) => {
+const filterValidDropFiles = (
+  files: File[],
+  type: AssetType,
+  accept?: string
+) =>
+  validateFiles(files).filter((file) => {
     if (acceptUploadType(type, accept, file)) {
       return true;
     }
@@ -105,8 +105,220 @@ const uploadDroppedFiles = ({
     return false;
   });
 
-  for (const [detectedType, filesOfType] of groupFilesByAssetType(validFiles)) {
-    uploadAssets(detectedType, filesOfType, { folderId });
+const uploadDroppedFiles = async ({
+  validFiles,
+  folderId,
+  onProgress,
+  upload = uploadAssets,
+}: {
+  validFiles: File[];
+  folderId?: string;
+  onProgress?: (value: number) => void;
+  upload?: typeof uploadAssets;
+}) => {
+  if (validFiles.length === 0) {
+    return 0;
+  }
+  const groups = Array.from(groupFilesByAssetType(validFiles));
+  const progressByGroup = new Map<AssetType, number>();
+  const uploads = groups.map(([detectedType, filesOfType]) =>
+    upload(
+      detectedType,
+      filesOfType,
+      { folderId },
+      {
+        onProgress:
+          onProgress === undefined
+            ? undefined
+            : (value) => {
+                progressByGroup.set(
+                  detectedType,
+                  normalizeUploadProgress(value) * filesOfType.length
+                );
+                const completedWeight = Array.from(
+                  progressByGroup.values()
+                ).reduce((sum, current) => sum + current, 0);
+                onProgress(
+                  encodeUploadProgress(completedWeight / validFiles.length)
+                );
+              },
+      }
+    )
+  );
+  const results = await Promise.all(uploads);
+  return results.reduce((sum, result) => sum + result.size, 0);
+};
+
+const readDroppedUrls = (items: readonly DataTransferItem[]) =>
+  Promise.all(
+    items
+      .filter((item) => item.type === "text/uri-list")
+      .map(
+        (item) =>
+          new Promise<URL>((resolve, reject) =>
+            item.getAsString((str) => {
+              try {
+                resolve(new URL(str));
+              } catch (error) {
+                reject(error);
+              }
+            })
+          )
+      )
+  );
+
+const handleExternalAssetDrop = async (
+  {
+    droppedItemsPromise,
+    droppedUrlsPromise,
+    externalFiles,
+    type,
+    accept,
+    folderId,
+    allowFolderDrop,
+  }: {
+    droppedItemsPromise: Promise<DroppedAssetItems>;
+    droppedUrlsPromise: Promise<URL[]>;
+    externalFiles: File[];
+    type: AssetType;
+    accept?: string;
+    folderId?: string;
+    allowFolderDrop: boolean;
+  },
+  dependencies: {
+    upload?: typeof uploadAssets;
+    createFolder?: (name: string, parentId: string | undefined) => string;
+    waitForNextTransaction?: () => Promise<void>;
+  } = {}
+) => {
+  const upload = dependencies.upload ?? uploadAssets;
+  const waitForNextTransaction =
+    dependencies.waitForNextTransaction ??
+    (() =>
+      new Promise<void>((resolve, reject) => {
+        onNextTransactionComplete(resolve, () =>
+          reject(
+            new Error("Failed to sync created asset folders before uploading")
+          )
+        );
+      }));
+  let progress: ReturnType<typeof globalProgress.start> | undefined;
+  try {
+    const [droppedItems, droppedUrls] = await Promise.all([
+      droppedItemsPromise,
+      droppedUrlsPromise,
+    ]);
+    const droppedFiles =
+      droppedItems.files.length === 0 && droppedItems.directories.length === 0
+        ? externalFiles
+        : droppedItems.files;
+    let didCreateFolder = false;
+    const rawFolderGroups = allowFolderDrop
+      ? await createDroppedAssetFolderStructure({
+          directories: droppedItems.directories,
+          parentFolderId: folderId,
+          getOrCreateFolder: (name, parentId) => {
+            if (dependencies.createFolder !== undefined) {
+              didCreateFolder = true;
+              return dependencies.createFolder(name, parentId);
+            }
+            const hierarchy = createAssetFolderHierarchy($assetFolders.get());
+            const existing = hierarchy.findByName({ name, parentId });
+            if (existing !== undefined) {
+              return existing.id;
+            }
+            didCreateFolder = true;
+            const result = executeRuntimeMutation({
+              id: "assetFolders.create",
+              input: { name, parentId },
+            });
+            if (result === undefined) {
+              throw new Error(`Unable to create asset folder "${name}"`);
+            }
+            return result.result.folderId;
+          },
+        })
+      : [];
+
+    if (allowFolderDrop === false && droppedItems.directories.length > 0) {
+      toast.error("Folder upload is only available in Assets.");
+    }
+
+    const rootFiles = filterValidDropFiles(droppedFiles, type, accept);
+    const folderGroups = rawFolderGroups
+      .map(({ files, folderId: groupFolderId }) => ({
+        folderId: groupFolderId,
+        files: filterValidDropFiles(files, type, accept),
+      }))
+      .filter((group) => group.files.length > 0);
+    const totalBatches =
+      (rootFiles.length > 0 ? 1 : 0) +
+      (droppedUrls.length > 0 ? 1 : 0) +
+      folderGroups.length;
+    if (totalBatches === 0) {
+      return;
+    }
+    const uploadProgress = globalProgress.start(10);
+    progress = uploadProgress;
+    const uploadBatchProgress = new Map<string, number>();
+    const reportBatchProgress = (key: string, value: number) => {
+      uploadBatchProgress.set(key, normalizeUploadProgress(value));
+      const totalFraction = Array.from(uploadBatchProgress.values()).reduce(
+        (sum, current) => sum + current,
+        0
+      );
+      uploadProgress.set(encodeUploadProgress(totalFraction / totalBatches));
+    };
+    const uploadFolderFiles = () =>
+      Promise.all(
+        folderGroups.map(({ files, folderId: groupFolderId }, index) =>
+          uploadDroppedFiles({
+            validFiles: files,
+            folderId: groupFolderId,
+            onProgress: (value) =>
+              reportBatchProgress(`folder-${index}`, value),
+            upload,
+          })
+        )
+      );
+    const pendingUploads: Promise<number | number[]>[] = [];
+    if (rootFiles.length > 0) {
+      pendingUploads.push(
+        uploadDroppedFiles({
+          validFiles: rootFiles,
+          folderId,
+          onProgress: (value) => reportBatchProgress("root", value),
+          upload,
+        })
+      );
+    }
+    if (droppedUrls.length > 0) {
+      pendingUploads.push(
+        upload(
+          type,
+          droppedUrls,
+          { folderId },
+          {
+            onProgress: (value) => reportBatchProgress("urls", value),
+          }
+        ).then((result) => result.size)
+      );
+    }
+    if (didCreateFolder && folderGroups.length > 0) {
+      pendingUploads.push(waitForNextTransaction().then(uploadFolderFiles));
+    } else if (folderGroups.length > 0) {
+      pendingUploads.push(uploadFolderFiles());
+    }
+    const uploaded = (await Promise.all(pendingUploads))
+      .flat()
+      .reduce((sum, count) => sum + count, 0);
+    if (uploaded > 0) {
+      uploadProgress.complete();
+    }
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : String(error));
+  } finally {
+    progress?.fail();
   }
 };
 
@@ -225,86 +437,21 @@ export const AssetsShell = ({
           const droppedItemsPromise = readDroppedAssetItems(
             Array.from(source.items)
           );
-          const droppedUrlsPromise = Promise.all(
-            source.items
-              .filter((item) => item.type === "text/uri-list")
-              .map(
-                (item) =>
-                  new Promise<URL>((resolve) =>
-                    item.getAsString((str) => resolve(new URL(str)))
-                  )
-              )
-          );
-          try {
-            const [droppedItems, droppedUrls] = await Promise.all([
-              droppedItemsPromise,
-              droppedUrlsPromise,
-            ]);
-            const droppedFiles = [
-              ...externalFilesRef.current,
-              ...droppedItems.files,
-            ].filter((file, index, files) => files.indexOf(file) === index);
-            let didCreateFolder = false;
-            const fileGroups = allowFolderDrop
-              ? await createDroppedAssetFolderStructure({
-                  directories: droppedItems.directories,
-                  parentFolderId: folderId,
-                  getOrCreateFolder: (name, parentId) => {
-                    const hierarchy = createAssetFolderHierarchy(
-                      $assetFolders.get()
-                    );
-                    const existing = hierarchy.findByName({ name, parentId });
-                    if (existing !== undefined) {
-                      return existing.id;
-                    }
-                    didCreateFolder = true;
-                    const result = executeRuntimeMutation({
-                      id: "assetFolders.create",
-                      input: { name, parentId },
-                    });
-                    if (result === undefined) {
-                      throw new Error(
-                        `Unable to create asset folder "${name}"`
-                      );
-                    }
-                    return result.result.folderId;
-                  },
-                })
-              : [];
-
-            if (
-              allowFolderDrop === false &&
-              droppedItems.directories.length > 0
-            ) {
-              toast.error("Folder upload is only available in Assets.");
-            }
-
-            const uploadFolderFiles = () => {
-              for (const { files, folderId } of fileGroups) {
-                uploadDroppedFiles({
-                  files,
-                  type,
-                  accept,
-                  folderId,
-                });
-              }
-            };
-            if (didCreateFolder && fileGroups.length > 0) {
-              onNextTransactionComplete(uploadFolderFiles);
-            } else {
-              uploadFolderFiles();
-            }
-
-            uploadDroppedFiles({
-              files: droppedFiles,
-              type,
-              accept,
-              folderId,
-            });
-            uploadAssets(type, droppedUrls, { folderId });
-          } catch (error) {
-            toast.error(error instanceof Error ? error.message : String(error));
-          }
+          const droppedUrlsPromise =
+            type === "image"
+              ? readDroppedUrls(source.items)
+              : Promise.resolve([]);
+          const externalFiles = externalFilesRef.current;
+          externalFilesRef.current = [];
+          await handleExternalAssetDrop({
+            droppedItemsPromise,
+            droppedUrlsPromise,
+            externalFiles,
+            type,
+            accept,
+            folderId,
+            allowFolderDrop,
+          });
         },
       })
     );
@@ -410,4 +557,9 @@ export const AssetsShell = ({
       {contextMenu}
     </ContextMenu>
   );
+};
+
+export const __testing__ = {
+  handleExternalAssetDrop,
+  readDroppedUrls,
 };

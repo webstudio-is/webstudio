@@ -12,11 +12,13 @@ import { rm, cp, readFile, writeFile, readdir } from "node:fs/promises";
 import { cwd, exit } from "node:process";
 import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
+import { transform as transformCss } from "esbuild";
+import { transform as transformLightningCss } from "lightningcss";
 import { log, spinner } from "@clack/prompts";
 import merge from "deepmerge";
 import deepEqual from "fast-deep-equal";
 import {
-  generateWebstudioComponent,
+  generateManagedFormComponent,
   type PublishedContentBlock,
   type Params,
   normalizeProps,
@@ -30,7 +32,10 @@ import {
   isAssetsResource,
   getPagePath,
   getPublishablePages,
-  generateResources,
+  managedFormEndpointPrefix,
+  managedFormRequestParamName,
+  generatePageResources,
+  generateManagedFormResources,
   generatePageMeta,
   getStaticSiteMapXml,
   replaceFormActionsWithResources,
@@ -61,8 +66,14 @@ import {
   type Pages,
   type ComponentBuildContribution,
   isPublishedDeployment,
+  isFormSubmission,
+  getFormActions,
 } from "@webstudio-is/sdk";
-import { migratePages } from "@webstudio-is/project-migrations/pages";
+import {
+  migratePages,
+  migrateResourceFormInstancesMutable,
+} from "@webstudio-is/project-migrations";
+import { hasHistoricalFormComponentIdentityVersion } from "@webstudio-is/project-migrations/pages";
 import {
   collectFontFamiliesFromStyleDecls,
   createWebstudioDataFromFragment,
@@ -72,6 +83,7 @@ import {
   getZodValidationIssues,
   createAssetUrlsByPath,
 } from "@webstudio-is/project-build/runtime";
+import { parseGeneratedStyleDeclaration } from "@webstudio-is/project-build/persistence";
 import {
   createPublishedBuildContentCompilationPlan,
   getDynamicPublishedMdxSourceBlockIds,
@@ -111,7 +123,7 @@ import {
 } from "@webstudio-is/query-builder/runtime";
 import {
   bundleVersion,
-  publishedProjectBundle,
+  historicalPublishedProjectBundle,
   type PublishedProjectBundle,
 } from "@webstudio-is/protocol";
 import { createAuthConfigResources, LOCAL_AUTH_FILE } from "./auth-config";
@@ -148,8 +160,14 @@ const contentRuntimeBundleUrl = new URL(
 const contentRuntimeFile = "$resources.asset-query-vendor.js";
 const appRoot = "app";
 const generatedDir = join(appRoot, "__generated__");
+const generatedCssDir = join("public", "__webstudio", "css");
+const sitemapModule = join(generatedDir, "$resources.sitemap.xml");
 const routesDir = join(appRoot, "routes");
-const generatedOutputDirectories = [generatedDir, routesDir] as const;
+const generatedOutputDirectories = [
+  generatedDir,
+  routesDir,
+  generatedCssDir,
+] as const;
 
 type SiteDataByPage = {
   [id: Page["id"]]: {
@@ -547,13 +565,27 @@ const mergeJsonInto = async (sourcePath: string, destinationPath: string) => {
       throw new Error(error);
     }
   );
-  const content = JSON.stringify(
-    merge(JSON.parse(destinationJson), JSON.parse(sourceJson), {
+  const mergedJson = merge(
+    JSON.parse(destinationJson),
+    JSON.parse(sourceJson),
+    {
       arrayMerge: (_target, source) => source,
-    }),
-    null,
-    "  "
+    }
   );
+  if (basename(destinationPath) === "package.json") {
+    const packageJson = mergedJson as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    for (const [dependency, specifier] of Object.entries(
+      packageJson.dependencies ?? {}
+    )) {
+      if (packageJson.devDependencies?.[dependency] === specifier) {
+        delete packageJson.devDependencies[dependency];
+      }
+    }
+  }
+  const content = JSON.stringify(mergedJson, null, "  ");
 
   await writeFile(destinationPath, content, "utf8");
 };
@@ -962,7 +994,8 @@ export const prebuild = async (options: {
       `Project bundle is missing, please make sure the project is synced.`
     );
   }
-  const parsedSiteData = publishedProjectBundle.safeParse(loadedSiteData);
+  const parsedSiteData =
+    historicalPublishedProjectBundle.safeParse(loadedSiteData);
   if (parsedSiteData.success === false) {
     throw Object.assign(
       new Error(
@@ -980,6 +1013,12 @@ export const prebuild = async (options: {
   }
   const siteData = parsedSiteData.data;
   const pages = migratePages(siteData.build.pages);
+  const migratedInstances = new Map(siteData.build.instances);
+  // Saved Form identities may still need the deprecated Webhook Form migration.
+  migrateResourceFormInstancesMutable(
+    migratedInstances.values(),
+    hasHistoricalFormComponentIdentityVersion(siteData.build.pages)
+  );
   const publicationBuild = { ...siteData.build, pages };
   const allAssetIds = new Set(siteData.assets.map(({ id }) => id));
   const allMdxAssetIds = getPublishedMdxAssetIds(siteData.assets);
@@ -1003,6 +1042,9 @@ export const prebuild = async (options: {
   if (options.incremental !== true) {
     await rm(routesDir, { recursive: true, force: true });
   }
+  if (options.incremental !== true) {
+    await rm(generatedCssDir, { recursive: true, force: true });
+  }
 
   const generatedFiles = new Set<string>();
   const previousGeneratedFiles =
@@ -1017,6 +1059,103 @@ export const prebuild = async (options: {
     await createFileIfNotExists(file, content);
     return true;
   };
+
+  const managedFormResourceFetchFile = join(
+    generatedDir,
+    "$resources.managed-form-fetch.server.ts"
+  );
+  const isCloudflareTemplate = options.template.some((template) =>
+    ["cloudflare", "cloudflare-new", "react-router-cloudflare"].includes(
+      template
+    )
+  );
+  const evaluationReceiverPort =
+    process.env.WEBSTUDIO_FORM_EVALUATION_RECEIVER_PORT;
+  const evaluationTransport =
+    evaluationReceiverPort !== undefined &&
+    /^(?:[1-9][0-9]{0,4})$/.test(evaluationReceiverPort) &&
+    Number(evaluationReceiverPort) <= 65535 &&
+    isCloudflareTemplate === false
+      ? `const protectedFetch = createNodeProtectedResourceFetch({ deniedHostnames: getDeniedResourceHostnames([new URL(request.url).hostname, projectDomain]) });
+  const testFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const outgoing = new Request(input, init);
+    const url = new URL(outgoing.url);
+    if (url.origin !== "https://mcp-delivery.example" || (url.pathname !== "/submit" && url.pathname !== "/reject") || [...url.searchParams.keys()].some((key) => key !== "slug" && key !== "tag") || url.hash !== "" || outgoing.method !== "POST") {
+      throw new Error("Unexpected evaluation Form destination");
+    }
+    protectedFetch.validateDestination(url);
+    return fetch(new Request("http://127.0.0.1:${evaluationReceiverPort}" + url.pathname + url.search, outgoing));
+  };
+  return Object.assign(testFetch, { validateDestination: (url: URL) => {
+    if (url.origin !== "https://mcp-delivery.example" || (url.pathname !== "/submit" && url.pathname !== "/reject") || [...url.searchParams.keys()].some((key) => key !== "slug" && key !== "tag") || url.hash !== "") {
+      throw new Error("Unexpected evaluation Form destination");
+    }
+    protectedFetch.validateDestination(url);
+  } });`
+      : undefined;
+  await writeGeneratedFile(
+    managedFormResourceFetchFile,
+    isCloudflareTemplate
+      ? `import {
+  createCloudflareProtectedResourceFetch,
+} from "@webstudio-is/sdk/protected-resource-fetch";
+import { createCloudflareManagedFormEmailSender, createCloudflareManagedFormEmailSenderWithUrl, validateCloudflareManagedFormEmail } from "@webstudio-is/sdk/form/server";
+export const validateManagedFormEmail = validateCloudflareManagedFormEmail;
+export const createManagedFormEmailSender = ({ context, formData, projectId }: { context: unknown; formData: FormData; projectId: string }) => {
+  const env = (context as { cloudflare?: { env?: { EMAIL_SERVICE?: unknown; EMAIL_SERVICE_URL?: string; TRPC_SERVER_API_TOKEN?: string } } } | null)?.cloudflare?.env;
+  if (env?.EMAIL_SERVICE_URL !== undefined) {
+    return createCloudflareManagedFormEmailSenderWithUrl(env.EMAIL_SERVICE_URL, env.TRPC_SERVER_API_TOKEN, formData, projectId);
+  }
+  const binding = env?.EMAIL_SERVICE;
+  const service = binding !== null && typeof binding === "object" && "sendEmail" in binding && typeof binding.sendEmail === "function"
+    ? binding as Parameters<typeof createCloudflareManagedFormEmailSender>[0]
+    : undefined;
+  return createCloudflareManagedFormEmailSender(service, formData, projectId);
+};
+export const createManagedFormResourceFetch = ({ request, context, projectDomain }: { request: Request; context: unknown; projectDomain?: string }) => {
+  void context;
+  return createCloudflareProtectedResourceFetch({
+    projectId: ${JSON.stringify(siteData.build.projectId)},
+    // The generated Cloudflare templates and hosted Worker use public fetch routing.
+    publicRouting: true,
+    ownZoneHostnames: [
+      new URL(request.url).hostname,
+      projectDomain,
+      ...${JSON.stringify(
+        siteData.build.deployment !== undefined &&
+          "domains" in siteData.build.deployment
+          ? siteData.build.deployment.domains
+          : []
+      )},
+    ].filter((hostname): hostname is string => hostname !== undefined) as [string, ...string[]],
+  });
+};
+`
+      : `${evaluationTransport === undefined ? "" : 'import { getDeniedResourceHostnames } from "@webstudio-is/sdk/protected-resource-fetch";\n'}import { createNodeProtectedResourceFetch } from "@webstudio-is/sdk/protected-resource-fetch-node";
+export const createManagedFormEmailSender = (_input: { context: unknown; formData: FormData; projectId: string }) => undefined;
+export const validateManagedFormEmail = (_request: unknown, _formData: FormData) => undefined;
+export const createManagedFormResourceFetch = ({ request, context, projectDomain }: { request: Request; context: unknown; projectDomain?: string }) => {
+  void context;
+  ${
+    evaluationTransport ??
+    `return createNodeProtectedResourceFetch({
+    projectId: ${JSON.stringify(siteData.build.projectId)},
+    matchSubdomains: false,
+    deniedHostnames: [
+      new URL(request.url).hostname,
+      projectDomain,
+      ...${JSON.stringify(
+        siteData.build.deployment !== undefined &&
+          "domains" in siteData.build.deployment
+          ? siteData.build.deployment.domains
+          : []
+      )},
+    ].filter((hostname): hostname is string => hostname !== undefined),
+  });`
+  }
+};
+`
+  );
 
   // force npm to install with not matching peer dependencies
   await writeFile(join(cwd(), ".npmrc"), npmrc);
@@ -1135,9 +1274,8 @@ export const prebuild = async (options: {
   );
 
   for (const page of generatedPages) {
-    const instanceMap = new Map(siteData.build.instances);
     const pageInstanceSet = findTreeInstanceIdsExcludingStaticHidden({
-      instances: instanceMap,
+      instances: migratedInstances,
       props: normalizedPropsMap,
       rootInstanceId: page.rootInstanceId,
     });
@@ -1145,7 +1283,7 @@ export const prebuild = async (options: {
     pageInstanceSet.add(ROOT_INSTANCE_ID);
     // collect used instances and metas
     const instances: [Instance["id"], Instance][] = [];
-    for (const [_instanceId, instance] of siteData.build.instances) {
+    for (const instance of migratedInstances.values()) {
       if (pageInstanceSet.has(instance.id)) {
         instances.push([instance.id, instance]);
         const meta = framework.metas[instance.component];
@@ -1532,6 +1670,11 @@ export const prebuild = async (options: {
         .filter(({ instanceId }) => renderedIds.has(instanceId))
         .flatMap(({ values }) => values)
     );
+    for (const source of publishedStyleSources.values()) {
+      if (source.type === "tag") {
+        styleSourceIds.add(source.id);
+      }
+    }
     const pageStyles = Array.from(publishedStyles.values()).filter(
       ({ styleSourceId }) => styleSourceIds.has(styleSourceId)
     );
@@ -1565,12 +1708,30 @@ export const prebuild = async (options: {
     }
   }
 
-  const { cssText, classes } = generateCss({
+  const publishableStyles = new Map(publishedStyles);
+  for (const [key, style] of publishedStyles) {
+    if (parseGeneratedStyleDeclaration(style).errors.length === 0) {
+      continue;
+    }
+    publishableStyles.delete(key);
+    console.warn(
+      JSON.stringify({
+        type: "webstudio-build-warning",
+        code: "invalid-css-declaration",
+        severity: "warning",
+        styleSourceId: style.styleSourceId,
+        breakpointId: style.breakpointId,
+        property: style.property,
+      })
+    );
+  }
+  const cssConfig = {
     instances: publishedInstances,
     props: publishedProps,
     assets,
     breakpoints: publishedBreakpoints,
-    styles: publishedStyles,
+    styles: publishableStyles,
+    styleSources: publishedStyleSources,
     styleSourceSelections: publishedStyleSourceSelections,
     // pass only used metas to not generate unused preset styles
     componentMetas: usedMetas,
@@ -1579,9 +1740,34 @@ export const prebuild = async (options: {
       siteData.build.projectSettings?.compiler.atomicStyles ??
       pages.compiler?.atomicStyles ??
       true,
-  });
-
-  await writeGeneratedFile(join(generatedDir, "index.css"), cssText);
+  };
+  const { cssText, classes } = generateCss(cssConfig);
+  const canBuildCss = async (css: string) => {
+    try {
+      transformLightningCss({ filename: "index.css", code: Buffer.from(css) });
+      await transformCss(css, { loader: "css", minify: true });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let generatedCss = cssText;
+  if ((await canBuildCss(cssText)) === false) {
+    const fallbackCss = generateCss({
+      ...cssConfig,
+      styles: new Map(),
+    }).cssText;
+    generatedCss = (await canBuildCss(fallbackCss)) ? fallbackCss : "";
+    console.warn(
+      JSON.stringify({
+        type: "webstudio-build-warning",
+        code: "invalid-generated-css",
+        severity: "warning",
+        fallback: generatedCss === "" ? "empty" : "presets-and-fonts",
+      })
+    );
+  }
+  await writeGeneratedFile(join(generatedDir, "index.css"), generatedCss);
 
   for (const page of generatedPages) {
     const scope = createScope([
@@ -1590,6 +1776,7 @@ export const prebuild = async (options: {
       "Fragment",
       "useResource",
       "useVariableState",
+      "formatManagedFormErrors",
       "Page",
       "_props",
     ]);
@@ -1694,12 +1881,47 @@ export const prebuild = async (options: {
 
     const dataSources = new Map(pageData.build.dataSources);
     const resources = new Map(pageData.build.resources);
+    // Deprecated Webhook Form-only conversion of saved action props.
     replaceFormActionsWithResources({
       instances,
       resources,
       props,
     });
-    const pageComponent = generateWebstudioComponent({
+    const formInstances = Array.from(instances.values());
+    const managedFormSubmissions = formInstances
+      .filter((instance) => instance.component === "ResourceForm")
+      .map((instance) => {
+        const actionProp = Array.from(props.values())
+          .filter(
+            (prop) => prop.instanceId === instance.id && prop.name === "action"
+          )
+          .at(-1);
+        const action =
+          actionProp?.type === "json" ? actionProp.value : undefined;
+        const resourceIds = isFormSubmission(action)
+          ? getFormActions(action).map((id) => {
+              const dataSource = dataSources.get(id);
+              return dataSource?.type === "resource" &&
+                resources.has(dataSource.resourceId)
+                ? dataSource.resourceId
+                : null;
+            })
+          : [];
+        return [instance.id, { action, resourceIds }] as const;
+      });
+    const managedFormResourceSelections = managedFormSubmissions.map(
+      ([formId, { action }]) => ({
+        formId,
+        destinationDataSourceIds: isFormSubmission(action)
+          ? getFormActions(action)
+          : [],
+      })
+    );
+    const usedRuntimeHelpers = new Set<
+      "renderText" | "formatManagedFormErrors"
+    >();
+    const pageComponent = generateManagedFormComponent({
+      usedRuntimeHelpers,
       scope,
       name: "Page",
       rootInstanceId,
@@ -1730,6 +1952,8 @@ export const prebuild = async (options: {
     });
 
     const projectMeta = siteData.build.projectSettings?.meta ?? pages.meta;
+    // The generated contactEmail export serves only saved Webhook Forms.
+    // projectMeta.contactEmail itself also serves managed Email Resources.
     const contactEmail: undefined | string =
       // fallback to user email when contact email is empty string
       projectMeta?.contactEmail || siteData.user?.email || undefined;
@@ -1751,7 +1975,11 @@ export const prebuild = async (options: {
 
       import { Fragment, useState } from "react";
       import { renderText, useResource, useVariableState } from "@webstudio-is/react-sdk/runtime";
-      ${importsString}${componentBuildSetupString}
+      ${
+        usedRuntimeHelpers.has("formatManagedFormErrors")
+          ? 'import { formatManagedFormErrors } from "@webstudio-is/sdk";\n'
+          : ""
+      }${importsString}${componentBuildSetupString}
 
       export const projectId = "${siteData.build.projectId}";
 
@@ -1824,7 +2052,7 @@ export const prebuild = async (options: {
 
       import type { PageMeta } from "@webstudio-is/sdk";
       import { toWebstudioParams } from "@webstudio-is/react-sdk";
-      ${generateResources({
+      ${generatePageResources({
         scope,
         // XML generation removes the body wrapper from the instance map.
         page: { ...page, rootInstanceId },
@@ -1851,6 +2079,18 @@ export const prebuild = async (options: {
         ),
       })}
 
+      ${generateManagedFormResources({
+        scope,
+        systemDataSourceId: page.systemDataSourceId,
+        instances,
+        dataSources,
+        resources,
+        forms: managedFormResourceSelections,
+        projectMeta,
+        props,
+        ownerEmail: siteData.user?.email ?? undefined,
+      })}
+
       ${generatePageMeta({
         globalScope: scope,
         page,
@@ -1860,6 +2100,12 @@ export const prebuild = async (options: {
 
       ${generateRemixParams(page.path)}
 
+      export const getManagedFormSubmissions = () =>
+        new Map<string, { action: unknown; resourceIds: (string | null)[] }>(
+          ${JSON.stringify(managedFormSubmissions)}
+        );
+
+      /** @deprecated Generated only for saved Webhook Forms. */
       export const contactEmail = ${JSON.stringify(contactEmail)};
     `;
 
@@ -1884,10 +2130,7 @@ export const prebuild = async (options: {
     })) {
       const content = template
         .replaceAll("__CONSTANTS__", importFrom("./app/constants.mjs", file))
-        .replaceAll(
-          "__SITEMAP__",
-          importFrom(`./app/__generated__/$resources.sitemap.xml`, file)
-        )
+        .replaceAll("__SITEMAP__", importFrom(sitemapModule, file))
         .replaceAll(
           "__ASSETS__",
           importFrom(`./app/__generated__/$resources.assets`, file)
@@ -1902,6 +2145,13 @@ export const prebuild = async (options: {
         .replaceAll(
           "__ASSET_QUERY_RUNTIME__",
           importFrom(`./app/__generated__/$resources.asset-query-runtime`, file)
+        )
+        .replaceAll(
+          "__MANAGED_FORM_FETCH__",
+          importFrom(
+            "./app/__generated__/$resources.managed-form-fetch.server",
+            file
+          )
         )
         .replaceAll(
           "__ASSET_RESOURCE_FETCH__",
@@ -1925,20 +2175,64 @@ export const prebuild = async (options: {
         );
       await writeGeneratedFile(file, content);
     }
+    if (
+      isStaticBuild === false &&
+      documentType === "html" &&
+      managedFormSubmissions.length > 0
+    ) {
+      for (const authoredPage of generatedPages) {
+        const path = getPagePath(authoredPage.id, pages);
+        const lowerPath = path.toLowerCase();
+        if (
+          lowerPath === managedFormEndpointPrefix ||
+          lowerPath.startsWith(`${managedFormEndpointPrefix}/`)
+        ) {
+          throw new Error(
+            `Page path ${path} uses the reserved Form endpoint ${managedFormEndpointPrefix}`
+          );
+        }
+      }
+      const endpointRoute = generateRemixRoute(
+        pagePath === "/"
+          ? managedFormEndpointPrefix
+          : `${managedFormEndpointPrefix}${pagePath}`
+      );
+      const endpointFile = join(routesDir, `${endpointRoute}.tsx`);
+      await writeGeneratedFile(
+        endpointFile,
+        `import { action as pageAction } from "./${generatedBasename}";
+
+export const action = async (args: Parameters<typeof pageAction>[0]) => {
+  const url = new URL(args.request.url);
+  url.pathname = url.pathname.slice(${managedFormEndpointPrefix.length}) || "/";
+  url.searchParams.set(${JSON.stringify(managedFormRequestParamName)}, "1");
+  const request = new Request(url, args.request);
+  const result = await pageAction({ ...args, request });
+  return Response.json(result, { status: "status" in result ? result.status : 200 });
+};
+`
+      );
+    }
   }
 
   // MARK: - Default sitemap.xml
-  for (const { file, template } of framework.defaultSitemap()) {
-    const content = template.replaceAll(
-      "__SITEMAP__",
-      importFrom(`./app/__generated__/$resources.sitemap.xml`, file)
-    );
-    await writeGeneratedFile(file, content);
+  if (
+    generatedPages.some(
+      (page) => getPagePath(page.id, pages) === "/sitemap.xml"
+    ) === false
+  ) {
+    for (const { file, template } of framework.defaultSitemap()) {
+      const content = template.replaceAll(
+        "__SITEMAP__",
+        importFrom(sitemapModule, file)
+      );
+      await writeGeneratedFile(file, content);
+    }
   }
 
   const sitemap = getStaticSiteMapXml(pages, siteData.build.updatedAt);
   await writeGeneratedFile(
-    join(generatedDir, "$resources.sitemap.xml.ts"),
+    `${sitemapModule}.ts`,
     `
       export const sitemap: Array<{ path: string; lastModified: string }> = ${JSON.stringify(
         sitemap,
@@ -1987,6 +2281,10 @@ export const prebuild = async (options: {
   await writeGeneratedFile(
     join(generatedDir, "$resources.redirects.ts"),
     generateRedirectsModule(pages.redirects)
+  );
+  await writeGeneratedFile(
+    join(generatedDir, "$resources.has-redirects.ts"),
+    `export const hasRedirects = ${Boolean(pages.redirects?.length)};`
   );
 
   const redirectFallbackPath = join(routesDir, "$.tsx");

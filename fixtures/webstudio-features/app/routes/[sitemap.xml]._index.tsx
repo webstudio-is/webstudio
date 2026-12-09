@@ -1,6 +1,11 @@
+import { isProtectedResourceReentry } from "@webstudio-is/sdk/protected-resource-fetch";
 import { renderToString } from "react-dom/server";
 import { type LoaderFunctionArgs, redirect } from "react-router";
-import { isLocalResource, loadResources } from "@webstudio-is/sdk/runtime";
+import {
+  isLocalResource,
+  loadResources,
+  getSystemSearch,
+} from "@webstudio-is/sdk/runtime";
 import { authenticateProjectRequest } from "@webstudio-is/wsauth";
 import {
   ReactSdkContext,
@@ -9,6 +14,7 @@ import {
 import {
   Page,
   breakpoints,
+  projectId,
   projectDomain,
 } from "../__generated__/[sitemap.xml]._index";
 import {
@@ -55,6 +61,10 @@ const customFetch: typeof fetch = (input, init) => {
 };
 
 export const loader = async (arg: LoaderFunctionArgs) => {
+  if (isProtectedResourceReentry(arg.request, projectId)) {
+    throw new Response(null, { status: 508 });
+  }
+
   const authRoute = authenticateProjectRequest(
     arg.request,
     authRoutes,
@@ -73,7 +83,7 @@ export const loader = async (arg: LoaderFunctionArgs) => {
 
   const system = {
     params,
-    search: Object.fromEntries(url.searchParams),
+    ...getSystemSearch(url.searchParams),
     origin: url.origin,
     pathname: url.pathname,
   };

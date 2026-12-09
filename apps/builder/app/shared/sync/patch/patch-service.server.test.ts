@@ -21,12 +21,8 @@ import {
   loadAuthorizedPatchState,
 } from "./patch-service.server";
 import type { AppContext } from "@webstudio-is/trpc-interface/index.server";
+import * as assetUploader from "@webstudio-is/asset-uploader/server";
 import type { NormalizedPatchRequest } from "./patch-normalize.server";
-
-const applyPatchRequestForTest = (
-  context: AppContext,
-  patch: NormalizedPatchRequest
-) => applyPatchRequest(context, patch);
 
 const configuredResources = JSON.stringify([
   {
@@ -44,6 +40,7 @@ const buildRow = {
   projectId: "project-1",
   version: 3,
   lastTransactionId: null,
+  pages: JSON.stringify({}),
   instances: JSON.stringify([]),
   props: JSON.stringify([]),
   styleSources: JSON.stringify([]),
@@ -53,29 +50,51 @@ const buildRow = {
   resources: configuredResources,
 };
 
-const createContext = () => {
+const createContext = (
+  row: Omit<typeof buildRow, "lastTransactionId"> & {
+    lastTransactionId: string | null;
+  } = buildRow
+) => {
   const selectedColumns: string[] = [];
   const context = {
     postgrest: {
       client: {
-        from: () => ({
-          select: (columns: string) => ({
-            selectedColumns,
-            eq: () => {
-              selectedColumns.push(columns);
-              const result = Promise.resolve({
-                data: [buildRow],
-                error: undefined,
-              });
-              return Object.assign(result, {
-                single: async () => ({
-                  data: buildRow,
+        from: (table: string) => {
+          if (table !== "Build") {
+            throw new Error(`Unexpected table: ${table}`);
+          }
+          return {
+            select: (columns: string) => ({
+              eq: (column: string, value: string) => {
+                if (column !== "id" || value !== "build-1") {
+                  throw new Error(
+                    `Unexpected Build filter: ${column}=${value}`
+                  );
+                }
+                selectedColumns.push(columns);
+                const result = Promise.resolve({
+                  data: [
+                    Object.fromEntries(
+                      columns
+                        .split(", ")
+                        .map((column) => [
+                          column,
+                          row[column as keyof typeof row],
+                        ])
+                    ),
+                  ],
                   error: undefined,
-                }),
-              });
-            },
-          }),
-        }),
+                });
+                return Object.assign(result, {
+                  single: async () => ({
+                    data: row,
+                    error: undefined,
+                  }),
+                });
+              },
+            }),
+          };
+        },
       },
     },
   };
@@ -114,7 +133,34 @@ describe("applyPatchRequest", () => {
     createContentModeCapabilities.mockClear();
   });
 
-  test("applies a combined resource and asset patch without derived work", async () => {
+  test.each(["pages", "instances", "props", "assets"])(
+    "loads the instance and prop data needed to validate %s saves",
+    async (namespace) => {
+      const entry = {
+        ...patch.entries[0],
+        transaction: transaction("asset-validation", namespace) as never,
+      };
+      authorizePatchEntries.mockResolvedValue({
+        authorized: [{ entry, context: { writer: 1 } }],
+        rejected: [],
+      });
+      patchLoadedBuild.mockImplementation(async ({ build }) => {
+        expect(JSON.parse(build.instances)).toEqual([]);
+        expect(JSON.parse(build.props)).toEqual([]);
+        return { status: "ok", version: 4, build: { ...build, version: 4 } };
+      });
+      const context = createContext();
+      await expect(
+        applyPatchRequest(context, { ...patch, entries: [entry] })
+      ).resolves.toMatchObject({ status: "ok" });
+      const columns = context.selectedColumns.at(-1)?.split(", ");
+      expect(columns).toEqual(expect.arrayContaining(["instances", "props"]));
+      expect(columns).not.toContain("resources");
+      expect(patchLoadedBuild).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  test("forwards a combined resource and asset patch", async () => {
     const combinedEntry = {
       ...patch.entries[0],
       transaction: {
@@ -154,13 +200,30 @@ describe("applyPatchRequest", () => {
       version: 4,
       build: { ...build, version: 4, resources: nextResources },
     }));
-    await applyPatchRequestForTest(createContext(), {
+    const context = createContext();
+    const result = await applyPatchRequest(context, {
       ...patch,
       entries: [combinedEntry],
     });
+    expect(context.selectedColumns).toEqual([
+      "projectId, version",
+      "projectId, version, lastTransactionId, resources, props, instances",
+    ]);
+    expect(patchLoadedBuild).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        transactions: [combinedEntry.transaction],
+        build: expect.objectContaining({ resources: configuredResources }),
+      }),
+      { writer: 1 }
+    );
+    expect(result).toEqual({
+      status: "ok",
+      version: 4,
+      entries: [{ seq: 1, transactionId: "tx-combined", status: "accepted" }],
+    });
   });
 
-  test("applies asset-folder patches without derived work", async () => {
+  test("forwards asset-folder patches", async () => {
     const folderEntry = {
       ...patch.entries[0],
       transaction: {
@@ -185,15 +248,22 @@ describe("applyPatchRequest", () => {
       build: { ...build, version: 4 },
     }));
 
-    await expect(
-      applyPatchRequestForTest(createContext(), {
-        ...patch,
-        entries: [folderEntry],
-      })
-    ).resolves.toMatchObject({ status: "ok" });
+    const result = await applyPatchRequest(createContext(), {
+      ...patch,
+      entries: [folderEntry],
+    });
+    expect(patchLoadedBuild).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ transactions: [folderEntry.transaction] }),
+      { writer: 1 }
+    );
+    expect(result).toEqual({
+      status: "ok",
+      version: 4,
+      entries: [{ seq: 1, transactionId: "tx-folder", status: "accepted" }],
+    });
   });
 
-  test("applies added assets without derived work", async () => {
+  test("forwards added assets", async () => {
     const assetEntry = {
       ...patch.entries[0],
       transaction: {
@@ -222,15 +292,22 @@ describe("applyPatchRequest", () => {
       build: { ...build, version: 4 },
     }));
 
-    await expect(
-      applyPatchRequestForTest(createContext(), {
-        ...patch,
-        entries: [assetEntry],
-      })
-    ).resolves.toMatchObject({ status: "ok" });
+    const result = await applyPatchRequest(createContext(), {
+      ...patch,
+      entries: [assetEntry],
+    });
+    expect(patchLoadedBuild).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ transactions: [assetEntry.transaction] }),
+      { writer: 1 }
+    );
+    expect(result).toEqual({
+      status: "ok",
+      version: 4,
+      entries: [{ seq: 1, transactionId: "tx-asset-add", status: "accepted" }],
+    });
   });
 
-  test("applies a swapped asset revision without derived work", async () => {
+  test("forwards a swapped asset revision", async () => {
     const assetEntry = {
       ...patch.entries[0],
       transaction: {
@@ -259,13 +336,24 @@ describe("applyPatchRequest", () => {
       build: { ...build, version: 4 },
     }));
 
-    await applyPatchRequestForTest(createContext(), {
+    const result = await applyPatchRequest(createContext(), {
       ...patch,
       entries: [assetEntry],
     });
+    expect(patchLoadedBuild).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ transactions: [assetEntry.transaction] }),
+      { writer: 1 }
+    );
+    expect(result).toEqual({
+      status: "ok",
+      version: 4,
+      entries: [
+        { seq: 1, transactionId: "tx-asset-revision", status: "accepted" },
+      ],
+    });
   });
 
-  test("applies standard asset metadata changes without derived work", async () => {
+  test("forwards standard asset metadata changes", async () => {
     const assetEntry = {
       ...patch.entries[0],
       transaction: {
@@ -294,13 +382,24 @@ describe("applyPatchRequest", () => {
       build: { ...build, version: 4 },
     }));
 
-    await applyPatchRequestForTest(createContext(), {
+    const result = await applyPatchRequest(createContext(), {
       ...patch,
       entries: [assetEntry],
     });
+    expect(patchLoadedBuild).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ transactions: [assetEntry.transaction] }),
+      { writer: 1 }
+    );
+    expect(result).toEqual({
+      status: "ok",
+      version: 4,
+      entries: [
+        { seq: 1, transactionId: "tx-asset-filename", status: "accepted" },
+      ],
+    });
   });
 
-  test("applies asset descriptions without derived work", async () => {
+  test("forwards asset descriptions", async () => {
     const assetEntry = {
       ...patch.entries[0],
       transaction: {
@@ -329,9 +428,20 @@ describe("applyPatchRequest", () => {
       build: { ...build, version: 4 },
     }));
 
-    await applyPatchRequestForTest(createContext(), {
+    const result = await applyPatchRequest(createContext(), {
       ...patch,
       entries: [assetEntry],
+    });
+    expect(patchLoadedBuild).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ transactions: [assetEntry.transaction] }),
+      { writer: 1 }
+    );
+    expect(result).toEqual({
+      status: "ok",
+      version: 4,
+      entries: [
+        { seq: 1, transactionId: "tx-asset-description", status: "accepted" },
+      ],
     });
   });
 
@@ -353,12 +463,12 @@ describe("applyPatchRequest", () => {
 
     const context = createContext();
 
-    const result = await applyPatchRequestForTest(context, patch);
+    const result = await applyPatchRequest(context, patch);
 
     expect(createContentModeCapabilities).not.toHaveBeenCalled();
     expect(context.selectedColumns).toEqual([
       "projectId, version",
-      "projectId, version, lastTransactionId, props",
+      "projectId, version, lastTransactionId, props, instances",
     ]);
     expect(authorizePatchEntries).toHaveBeenCalledWith(
       expect.anything(),
@@ -404,10 +514,11 @@ describe("applyPatchRequest", () => {
     }));
     const context = createContext();
 
-    const result = await applyPatchRequestForTest(context, patch);
+    const result = await applyPatchRequest(context, patch);
 
     expect(createContentModeCapabilities).toHaveBeenCalledWith({
       breakpoints: JSON.stringify([]),
+      pages: buildRow.pages,
       instances: JSON.stringify([]),
       props: JSON.stringify([]),
       styleSourceSelections: JSON.stringify([]),
@@ -416,14 +527,52 @@ describe("applyPatchRequest", () => {
     });
     expect(context.selectedColumns).toEqual([
       "projectId, version",
-      "instances, props, styleSources, styleSourceSelections, styles, breakpoints",
-      "projectId, version, lastTransactionId, props",
+      "pages, instances, props, styleSources, styleSourceSelections, styles, breakpoints",
+      "projectId, version, lastTransactionId, props, instances",
     ]);
     expect(result).toEqual({
       status: "ok",
       version: 4,
       entries: [{ seq: 1, transactionId: "tx-1", status: "accepted" }],
     });
+  });
+
+  test("loads existing folders only for Editor folder saves", async () => {
+    const loadFolders = vi
+      .spyOn(assetUploader, "loadAssetFoldersByProject")
+      .mockResolvedValue([{ id: "existing-folder" }] as never);
+    const folderPatch: NormalizedPatchRequest = {
+      ...patch,
+      entries: [
+        {
+          ...patch.entries[0],
+          transaction: transaction("tx-folder", "assetFolders") as never,
+        },
+      ],
+    };
+    authorizePatchEntries.mockImplementation(
+      async (_context, _patch, getInitialContentModeCapabilities) => {
+        const capabilities = await getInitialContentModeCapabilities();
+        expect(capabilities.assetFolders).toEqual(
+          _patch === folderPatch
+            ? new Map([["existing-folder", { id: "existing-folder" }]])
+            : undefined
+        );
+        return { authorized: [], rejected: [] };
+      }
+    );
+
+    try {
+      await applyPatchRequest(createContext(), folderPatch);
+      expect(loadFolders).toHaveBeenCalledTimes(1);
+      expect(loadFolders).toHaveBeenCalledWith("project-1", expect.anything(), {
+        skipPermissionsCheck: true,
+      });
+      await applyPatchRequest(createContext(), patch);
+      expect(loadFolders).toHaveBeenCalledTimes(1);
+    } finally {
+      loadFolders.mockRestore();
+    }
   });
 
   test("does not load patch columns or persist when every entry is rejected", async () => {
@@ -438,7 +587,7 @@ describe("applyPatchRequest", () => {
     });
     const context = createContext();
 
-    const result = await applyPatchRequestForTest(context, patch);
+    const result = await applyPatchRequest(context, patch);
 
     expect(context.selectedColumns).toEqual(["projectId, version"]);
     expect(patchLoadedBuild).not.toHaveBeenCalled();
@@ -478,11 +627,11 @@ describe("applyPatchRequest", () => {
     }));
     const context = createContext();
 
-    const result = await applyPatchRequestForTest(context, assetsPatch);
+    const result = await applyPatchRequest(context, assetsPatch);
 
     expect(context.selectedColumns).toEqual([
       "projectId, version",
-      "projectId, version, lastTransactionId",
+      "projectId, version, lastTransactionId, props, instances",
     ]);
     expect(patchLoadedBuild).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -520,7 +669,7 @@ describe("applyPatchRequest", () => {
       }))
       .mockResolvedValueOnce({ status: "error", errors: "entry failed" });
 
-    const result = await applyPatchRequestForTest(createContext(), patch);
+    const result = await applyPatchRequest(createContext(), patch);
 
     expect(result).toEqual({
       status: "partial",
@@ -532,6 +681,42 @@ describe("applyPatchRequest", () => {
           transactionId: "tx-2",
           status: "failed",
           errors: "entry failed",
+        },
+      ],
+    });
+  });
+
+  test("does not apply a later entry against state left by a failed save", async () => {
+    authorizePatchEntries.mockResolvedValue({
+      authorized: [
+        { entry: patch.entries[0], context: { writer: 1 } },
+        { entry: patch.entries[1], context: { writer: 2 } },
+      ],
+      rejected: [],
+    });
+    patchLoadedBuild.mockResolvedValue({
+      status: "error",
+      errors: "first save failed",
+    });
+
+    const result = await applyPatchRequest(createContext(), patch);
+
+    expect(patchLoadedBuild).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      status: "partial",
+      version: 3,
+      entries: [
+        {
+          seq: 1,
+          transactionId: "tx-1",
+          status: "failed",
+          errors: "first save failed",
+        },
+        {
+          seq: 2,
+          transactionId: "tx-2",
+          status: "failed",
+          errors: "first save failed",
         },
       ],
     });
@@ -557,7 +742,7 @@ describe("applyPatchRequest", () => {
         build: { ...build, version: 5 },
       }));
 
-    const result = await applyPatchRequestForTest(createContext(), patch);
+    const result = await applyPatchRequest(createContext(), patch);
 
     expect(patchLoadedBuild).toHaveBeenCalledTimes(2);
     expect(patchLoadedBuild).toHaveBeenNthCalledWith(
@@ -621,10 +806,7 @@ describe("applyPatchRequest", () => {
       build: { ...build, version: 4 },
     }));
 
-    const result = await applyPatchRequestForTest(
-      createContext(),
-      duplicatePatch
-    );
+    const result = await applyPatchRequest(createContext(), duplicatePatch);
 
     expect(result).toEqual({
       status: "partial",
@@ -659,9 +841,9 @@ describe("applyPatchRequest", () => {
       }))
       .mockRejectedValueOnce(new Error("PostgREST unavailable"));
 
-    await expect(
-      applyPatchRequestForTest(createContext(), patch)
-    ).rejects.toThrow("PostgREST unavailable");
+    await expect(applyPatchRequest(createContext(), patch)).rejects.toThrow(
+      "PostgREST unavailable"
+    );
   });
 });
 
@@ -683,5 +865,177 @@ describe("loadAuthorizedPatchState", () => {
     });
 
     expect(createContentModeCapabilities).not.toHaveBeenCalled();
+  });
+});
+
+test("replayed relay batches cannot replace the original copy guard version", async () => {
+  patchLoadedBuild.mockReset();
+  patchLoadedBuild.mockResolvedValue({
+    status: "ok",
+    version: 4,
+    build: buildRow,
+  });
+  const context = createContext();
+  const entries = [
+    {
+      ...patch.entries[0],
+      transaction: {
+        ...transaction("copy-transaction"),
+        pageCopyGuard: {
+          buildId: "build-1",
+          baseVersion: 2,
+          assetCatalogRevision: "0".repeat(64),
+        },
+      } as never,
+    },
+  ];
+  authorizePatchEntries.mockResolvedValue({
+    authorized: [{ entry: entries[0], context }],
+    rejected: [],
+  });
+  await expect(
+    applyPatchRequest(context, { ...patch, clientVersion: 3, entries })
+  ).resolves.toMatchObject({
+    status: "partial",
+    entries: [
+      {
+        transactionId: "copy-transaction",
+        status: "failed",
+        errors: "VERSION_CONFLICT",
+      },
+    ],
+  });
+  expect(patchLoadedBuild).not.toHaveBeenCalled();
+});
+
+test("a guarded copy replay acknowledges the persisted version so the next edit can save", async () => {
+  patchLoadedBuild.mockReset();
+  const context = createContext({
+    ...buildRow,
+    version: 4,
+    lastTransactionId: "copy-transaction",
+  });
+  const copyEntry = {
+    ...patch.entries[0],
+    transaction: {
+      ...transaction("copy-transaction"),
+      pageCopyGuard: {
+        buildId: "build-1",
+        baseVersion: 3,
+        assetCatalogRevision: "0".repeat(64),
+      },
+    } as never,
+  };
+  authorizePatchEntries
+    .mockResolvedValueOnce({
+      authorized: [{ entry: copyEntry, context }],
+      rejected: [],
+    })
+    .mockResolvedValueOnce({
+      authorized: [{ entry: patch.entries[1], context }],
+      rejected: [],
+    });
+  patchLoadedBuild.mockImplementation(async ({ build, clientVersion }) =>
+    clientVersion === build.version
+      ? {
+          status: "ok",
+          version: build.version + 1,
+          build: { ...build, version: build.version + 1 },
+        }
+      : { status: "version_mismatched", errors: "Version has changed" }
+  );
+
+  const replay = await applyPatchRequest(context, {
+    ...patch,
+    clientVersion: 3,
+    entries: [copyEntry],
+  });
+  expect(patchLoadedBuild).not.toHaveBeenCalled();
+  if (replay.status !== "ok" || replay.version === undefined) {
+    throw new Error("Expected an acknowledged copy replay");
+  }
+  const next = await applyPatchRequest(context, {
+    ...patch,
+    clientVersion: replay.version,
+    entries: [patch.entries[1]],
+  });
+  expect(replay.version).toBe(4);
+  expect(next).toMatchObject({
+    status: "ok",
+    version: 5,
+    entries: [{ transactionId: "tx-2", status: "accepted" }],
+  });
+});
+
+test("guarded page copy replay uses fresh selectBuildColumns version when Build advances concurrently", async () => {
+  patchLoadedBuild.mockReset();
+  const context = createContext({
+    ...buildRow,
+    version: 3,
+    lastTransactionId: null,
+  });
+  const copyEntry = {
+    ...patch.entries[0],
+    transaction: {
+      ...transaction("copy-transaction"),
+      pageCopyGuard: {
+        buildId: "build-1",
+        baseVersion: 3,
+        assetCatalogRevision: "0".repeat(64),
+      },
+    } as never,
+  };
+  authorizePatchEntries.mockResolvedValueOnce({
+    authorized: [{ entry: copyEntry, context }],
+    rejected: [],
+  });
+  // First Build select (loadBuildState) returns version 3; second select
+  // (selectBuildColumns inside loadBuildForPatch) returns version 4 after a
+  // concurrent commit already applied "copy-transaction".
+  let buildSelectCount = 0;
+  const originalFrom = context.postgrest.client.from;
+  (context.postgrest.client as unknown as { from: unknown }).from = (
+    table: string
+  ) => {
+    if (table === "Build") {
+      buildSelectCount += 1;
+      const version = buildSelectCount === 1 ? 3 : 4;
+      const lastTransactionId =
+        buildSelectCount === 1 ? null : "copy-transaction";
+      return {
+        select: () => ({
+          eq: () => ({
+            single: async () => ({
+              data: { projectId: "project-1", version },
+              error: null,
+            }),
+            then: (resolve: (value: unknown) => void) =>
+              resolve({
+                data: [
+                  {
+                    ...buildRow,
+                    version,
+                    lastTransactionId,
+                  },
+                ],
+                error: null,
+              }),
+          }),
+        }),
+      };
+    }
+    return originalFrom(table as never);
+  };
+
+  const replay = await applyPatchRequest(context, {
+    ...patch,
+    clientVersion: 3,
+    entries: [copyEntry],
+  });
+  expect(patchLoadedBuild).not.toHaveBeenCalled();
+  expect(replay).toMatchObject({
+    status: "ok",
+    version: 4,
+    entries: [{ transactionId: "copy-transaction", status: "accepted" }],
   });
 });

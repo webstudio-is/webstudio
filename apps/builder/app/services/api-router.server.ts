@@ -6,30 +6,32 @@ import {
   router,
   type AppContext,
   type AuthPermit,
+  getProjectPlanFeatures,
 } from "@webstudio-is/trpc-interface/index.server";
 import {
   loadById,
   setMarketplaceApprovalStatus,
 } from "@webstudio-is/project/index.server";
 import { loadDevBuildByProjectId } from "@webstudio-is/project-build/server";
+import { singlePlayerVersionMismatchError } from "@webstudio-is/project/build-patch-core.server";
 import {
   createProjectDomain,
-  createUnpublishJobId,
   deleteProjectDomain,
   getDefaultPublishDomains,
-  getVerifiedPublishDomains,
   getProjectPublishJob,
+  getProjectPublishLog,
   listProjectDomains,
   listProjectPublishes,
   publishProject,
+  publishStaticProject,
+  getVisiblePublishFindings,
   updateProjectDomain,
   unpublishProjectDomains,
   verifyProjectDomain,
 } from "@webstudio-is/domain/index.server";
+import { PrePublishAuditError } from "@webstudio-is/project-build/runtime";
 import {
   getBuilderRuntimeOperationInputSchema,
-  getBuildIntegrityIssues,
-  formatBuildIntegrityError,
   paginateOutput,
   paginatedOutputInputSchema,
 } from "@webstudio-is/project-build/runtime";
@@ -62,11 +64,13 @@ import {
   loadApiToken,
 } from "./api-permits.server";
 import { componentMetas } from "~/shared/component-metas.server";
-import type { Asset, AssetFolder } from "@webstudio-is/sdk";
 import {
-  applyContentModeTransaction,
+  templates as templateSchema,
+  type Asset,
+  type AssetFolder,
+} from "@webstudio-is/sdk";
+import {
   createContentBlockApplication,
-  getContentModeCapabilities,
   type BuilderRuntimeContext,
 } from "@webstudio-is/project-build/runtime";
 import type { CompactBuild } from "@webstudio-is/project-build";
@@ -88,6 +92,8 @@ import {
   serializeProjectSummary,
 } from "./api-build.server";
 import { throwApiError } from "./api-errors.server";
+import { assertContentOrBuildTransactions } from "./api-content-permissions.server";
+import { validateProjectSettingsUpdate } from "./project-settings-mutation.server";
 import {
   createBuilderRuntimeState,
   executeApiRuntimeMutation,
@@ -95,36 +101,13 @@ import {
 } from "./api-runtime.server";
 import { createAssetClient } from "../shared/asset-client";
 import { previewProjectAssetQuery } from "./asset-query-preview.server";
+import { simulateFormSubmission } from "./simulate-form.server";
 import { publishConfiguredIssueReport } from "./github-issue-report.server";
-import { loadContentDatabasePublishDiagnostics } from "./content-database-publish-diagnostics.server";
-
-const assertApiPublishDomains = ({
-  auth,
-  domains,
-  project,
-}: {
-  auth: Awaited<ReturnType<typeof assertApiProjectPermit>>;
-  domains: string[];
-  project: { domain: string };
-}) => {
-  if (auth.type === "user") {
-    return;
-  }
-  const { token } = auth;
-  if (token.canPublish === true) {
-    return;
-  }
-  if (
-    token.relation === "builders" &&
-    domains.length > 0 &&
-    domains.every((domain) => domain === project.domain)
-  ) {
-    return;
-  }
-  throw new AuthorizationError(
-    "Authorization token does not have publish permission"
-  );
-};
+import {
+  assertPublishDomains,
+  publishValidationInput,
+  validatePublish,
+} from "./publish-validation.server";
 
 const projectIdInput = z.object({ projectId: z.string() });
 
@@ -408,6 +391,7 @@ const buildMutation = <Schema extends z.ZodType<{ projectId: string }>, Result>(
   input: Schema,
   handler: (args: {
     ctx: AppContext;
+    auth: Awaited<ReturnType<typeof assertApiProjectPermit>>;
     input: z.infer<Schema>;
     build: Awaited<ReturnType<typeof loadDevBuildByProjectId>>;
     commit: BuildCommit;
@@ -418,10 +402,15 @@ const buildMutation = <Schema extends z.ZodType<{ projectId: string }>, Result>(
     .input(input)
     .mutation(async ({ ctx, input }) => {
       const parsedInput = input as z.infer<Schema>;
-      await assertApiProjectPermit(ctx, parsedInput.projectId, "build");
+      const auth = await assertApiProjectPermit(
+        ctx,
+        parsedInput.projectId,
+        "build"
+      );
       const build = await loadDevBuildByProjectId(ctx, parsedInput.projectId);
       return await handler({
         ctx,
+        auth,
         input: parsedInput,
         build,
         commit: async <CommitResult extends Record<string, unknown> = {}>(
@@ -444,18 +433,41 @@ const runtimeBuildMutation = <Result extends Record<string, unknown> = {}>(
 ) =>
   buildMutation(
     runtimeMutationInput(id, requiresConfirm),
-    async ({ input, build, commit }) =>
-      commitRuntimeMutation<Result>({
+    async ({ ctx, input, build, commit }) => {
+      const error = await runtimeMutationValidators[id]?.({
+        input,
+        build,
+        context: ctx,
+      });
+      if (error !== undefined) {
+        return throwApiError("BAD_REQUEST", error);
+      }
+      return commitRuntimeMutation<Result>({
         id,
         build,
         input,
         commit,
-      })
+      });
+    }
   );
+
+const runtimeMutationValidators: Partial<
+  Record<
+    RuntimeOperationId,
+    (args: {
+      input: unknown;
+      build: CompactBuild;
+      context: AppContext;
+    }) => Promise<string | undefined>
+  >
+> = {
+  "projectSettings.update": validateProjectSettingsUpdate,
+};
 
 type BuildCommit = <CommitResult extends Record<string, unknown> = {}>(
   payload: z.infer<typeof buildPatchTransaction>["payload"],
-  result?: CommitResult
+  result?: CommitResult,
+  assetFolders?: readonly AssetFolder[]
 ) => Promise<{ version: number } & CommitResult>;
 
 const commitRuntimeMutation = async <
@@ -494,40 +506,6 @@ const commitRuntimeMutation = async <
   return await commit(mutation.payload, mutation.result);
 };
 
-const createContentModeCapabilitiesFromBuild = (build: CompactBuild) => {
-  const state = createBuilderRuntimeState(build);
-  return getContentModeCapabilities({
-    instances: state.instances!,
-    metas: componentMetas,
-    props: state.props!,
-    styleSources: state.styleSources!,
-    styleSourceSelections: state.styleSourceSelections,
-    styles: state.styles,
-    breakpoints: state.breakpoints,
-  });
-};
-
-const assertContentOrBuildPayload = ({
-  auth,
-  build,
-  payload,
-}: {
-  auth: Awaited<ReturnType<typeof assertApiProjectPermit>>;
-  build: CompactBuild;
-  payload: z.infer<typeof buildPatchTransaction>["payload"];
-}) => {
-  if (auth.permits.includes("build")) {
-    return;
-  }
-  const result = applyContentModeTransaction({
-    capabilities: createContentModeCapabilitiesFromBuild(build),
-    transaction: { id: "api-content-mode", payload },
-  });
-  if (result.success === false) {
-    throw new AuthorizationError(result.error);
-  }
-};
-
 const contentOrBuildMutation = <
   Schema extends z.ZodType<{ projectId: string }>,
   Result,
@@ -535,6 +513,7 @@ const contentOrBuildMutation = <
   input: Schema,
   handler: (args: {
     ctx: AppContext;
+    auth: Awaited<ReturnType<typeof assertApiProjectPermit>>;
     input: z.infer<Schema>;
     build: Awaited<ReturnType<typeof loadDevBuildByProjectId>>;
     commit: BuildCommit;
@@ -553,13 +532,20 @@ const contentOrBuildMutation = <
       const build = await loadDevBuildByProjectId(ctx, parsedInput.projectId);
       return await handler({
         ctx,
+        auth,
         input: parsedInput,
         build,
         commit: async <CommitResult extends Record<string, unknown> = {}>(
           payload: z.infer<typeof buildPatchTransaction>["payload"],
-          result?: CommitResult
+          result?: CommitResult,
+          assetFolders?: readonly AssetFolder[]
         ) => {
-          assertContentOrBuildPayload({ auth, build, payload });
+          assertContentOrBuildTransactions({
+            auth,
+            build,
+            transactions: [{ id: "api-content-mode", payload }],
+            assetFolders,
+          });
           return (await applyBuildPayload(
             ctx,
             build,
@@ -650,11 +636,13 @@ const runtimeAssetsQuery = <Result = unknown>(id: RuntimeOperationId) =>
   });
 
 const runtimeAssetsMutation = <Result extends Record<string, unknown> = {}>(
-  id: RuntimeOperationId
-) =>
-  buildMutation(
-    runtimeMutationInput(id, true),
-    async ({ ctx, input, build, commit }) => {
+  operation: RuntimeOperation
+) => {
+  const { id, permit, requiresConfirm } = operation;
+  const mutation = permit === "edit" ? contentOrBuildMutation : buildMutation;
+  return mutation(
+    runtimeMutationInput(id, permit === "edit" ? requiresConfirm : true),
+    async ({ ctx, auth, input, build, commit }) => {
       const { assets, assetFolders } = await loadRuntimeAssetData(
         ctx,
         input.projectId
@@ -664,11 +652,19 @@ const runtimeAssetsMutation = <Result extends Record<string, unknown> = {}>(
         build,
         assets,
         assetFolders,
-        input,
-        commit,
+        input:
+          id === "pageTemplates.createPage" &&
+          auth.permits.includes("build") === false
+            ? { ...input, contentMode: true }
+            : input,
+        commit:
+          id === "assetFolders.create"
+            ? (payload, result) => commit(payload, result, assetFolders)
+            : commit,
       });
     }
   );
+};
 
 const runtimeContentBlockMutation = <
   Result extends Record<string, unknown> = {},
@@ -736,7 +732,7 @@ const createRuntimeOperationProcedure = (operation: RuntimeOperation) => {
       ? runtimeAssetsQuery(id)
       : id.startsWith("contentBlocks.")
         ? runtimeContentBlockMutation(id)
-        : runtimeAssetsMutation(id);
+        : runtimeAssetsMutation(operation);
   }
   if (operation.kind === "read") {
     return runtimeBuildQuery(id);
@@ -794,6 +790,55 @@ export const apiRouter = router({
           permits,
         };
       }),
+  }),
+
+  forms: router({
+    simulateSubmission: projectMutation(
+      projectIdInput.extend({
+        formId: z.string().min(1),
+        path: z.string().min(1).max(2048),
+        siteOrigin: z.string().url().optional(),
+        values: z
+          .array(
+            z.object({
+              name: z.string().min(1).max(256),
+              value: z.string().max(10_000),
+            })
+          )
+          .max(100),
+        arrayNames: z.array(z.string().min(1).max(256)).max(100).default([]),
+      }),
+      "build",
+      async ({ ctx, input }) => {
+        if (
+          new TextEncoder().encode(JSON.stringify(input.values)).byteLength >
+          100_000
+        ) {
+          throw new Error("Form simulation values are too large");
+        }
+        const result = await simulateFormSubmission({
+          context: ctx,
+          ...input,
+        });
+        return {
+          success: result.success,
+          status: result.status,
+          results: result.results.map(({ status, resourceId }) => ({
+            status,
+            resourceId,
+          })),
+          errors: result.errors.map(
+            ({ status, message, code, resourceId }) => ({
+              status,
+              message,
+              ...(resourceId === undefined ? {} : { resourceId }),
+              ...(code === undefined ? {} : { code }),
+            })
+          ),
+        };
+      },
+      { command: "simulate-form-submission", client: "simulateFormSubmission" }
+    ),
   }),
 
   projects: router({
@@ -912,7 +957,7 @@ export const apiRouter = router({
                   ...(ctx.apiClient.version === undefined
                     ? {}
                     : { cliVersion: ctx.apiClient.version }),
-                  apiContractVersion: publicApiContractVersion,
+                  serverApiContractVersion: publicApiContractVersion,
                 },
               }),
         });
@@ -968,9 +1013,21 @@ export const apiRouter = router({
 
     patch: projectMutation(
       buildPatchInput,
-      "build",
-      async ({ ctx, input }) => {
+      "edit",
+      async ({ ctx, input, auth }) => {
         const build = await loadDevBuildByProjectId(ctx, input.projectId);
+        if (input.baseVersion > build.version) {
+          throwApiError("CONFLICT", singlePlayerVersionMismatchError);
+        }
+        // Older versions cannot write; let persistence handle retries and conflicts.
+        if (input.baseVersion === build.version) {
+          assertContentOrBuildTransactions({
+            auth,
+            build,
+            transactions: input.transactions,
+            scope: "text-and-props",
+          });
+        }
         return commitBuildTransactions({
           ctx,
           projectId: input.projectId,
@@ -1059,56 +1116,10 @@ export const apiRouter = router({
   }),
 
   publish: router({
-    validate: projectQuery(
-      projectIdInput.extend({
-        target: z.enum(["staging", "production"]),
-        domains: z.array(z.string()).optional(),
-      }),
-      "edit",
-      async ({ auth, ctx, input }) => {
-        const project = await loadById(input.projectId, ctx);
-        const domains =
-          input.domains ?? getDefaultPublishDomains(project, input.target);
-        assertApiPublishDomains({ auth, domains, project });
-        if (domains.length === 0) {
-          throwApiError(
-            "BAD_REQUEST",
-            "Select at least one domain to publish."
-          );
-        }
-        const verifiedDomains = getVerifiedPublishDomains(project, domains);
-        const invalidDomains = domains.filter(
-          (domain) => verifiedDomains.includes(domain) === false
-        );
-        if (invalidDomains.length > 0) {
-          throwApiError(
-            "BAD_REQUEST",
-            `Publish domains must belong to this project and be active and verified: ${invalidDomains.join(", ")}`
-          );
-        }
-        const build = await loadDevBuildByProjectId(ctx, input.projectId);
-        const issues = getBuildIntegrityIssues(build);
-        if (issues[0] !== undefined) {
-          throwApiError(
-            "BAD_REQUEST",
-            formatBuildIntegrityError(issues[0], "Cannot publish"),
-            { issues }
-          );
-        }
-        const diagnostics = await loadContentDatabasePublishDiagnostics(
-          input.projectId,
-          ctx,
-          { build }
-        );
-        return {
-          valid: true,
-          target: input.target,
-          domains,
-          diagnostics,
-        };
-      },
-      { command: "validate-publish", client: "validatePublish" }
-    ),
+    validate: projectQuery(publishValidationInput, "edit", validatePublish, {
+      command: "validate-publish",
+      client: "validatePublish",
+    }),
 
     list: projectQuery(
       paginatedProjectInput,
@@ -1122,34 +1133,88 @@ export const apiRouter = router({
     ),
 
     create: projectMutation(
-      projectIdInput.extend({
-        target: z.enum(["staging", "production"]),
-        domains: z.array(z.string()).optional(),
-        message: z.string().optional(),
-        idempotencyKey: z.string().optional(),
-      }),
+      z.discriminatedUnion("target", [
+        projectIdInput.extend({
+          target: z.enum(["staging", "production"]),
+          domains: z.array(z.string()).optional(),
+          message: z.string().optional(),
+          idempotencyKey: z.string().optional(),
+        }),
+        projectIdInput.extend({
+          target: z.literal("static"),
+          templates: z.array(templateSchema).default(["ssg"]),
+          idempotencyKey: z.string().optional(),
+        }),
+      ]),
       "edit",
       async ({ auth, ctx, input }) => {
-        const project = await loadById(input.projectId, ctx);
-        const domains =
-          input.domains ?? getDefaultPublishDomains(project, input.target);
-        assertApiPublishDomains({ auth, domains, project });
-        const { build, deploymentNotImplemented } = await publishProject(
-          { project, domains, target: input.target },
+        const { allowPublishLogs } = await getProjectPlanFeatures(
+          input.projectId,
           ctx
         );
-        return {
-          jobId: build.id,
-          warning: deploymentNotImplemented
-            ? "Publish was recorded locally, but the deployment service is not available in this environment."
-            : undefined,
-        };
+        try {
+          if (input.target === "static") {
+            const result = await publishStaticProject(
+              { projectId: input.projectId, templates: input.templates },
+              ctx
+            );
+            if (result.success === false) {
+              throw new Error(result.error);
+            }
+            return {
+              status: "pending" as const,
+              jobId: result.build.id,
+              buildId: result.build.id,
+              logHandle: result.logHandle,
+              findings: getVisiblePublishFindings(
+                result.findings,
+                allowPublishLogs
+              ),
+              artifact: { readiness: "pending" as const, name: result.name },
+            };
+          }
+          const project = await loadById(input.projectId, ctx);
+          const domains =
+            input.domains ?? getDefaultPublishDomains(project, input.target);
+          assertPublishDomains({ auth, domains, project });
+          const result = await publishProject(
+            { project, domains, target: input.target },
+            ctx
+          );
+          return {
+            status: "pending" as const,
+            jobId: result.build.id,
+            buildId: result.build.id,
+            logHandle: result.logHandle,
+            findings: getVisiblePublishFindings(
+              result.findings,
+              allowPublishLogs
+            ),
+            warning: result.deploymentNotImplemented
+              ? "Publish was recorded locally, but the deployment service is not available in this environment."
+              : undefined,
+          };
+        } catch (error) {
+          if (error instanceof PrePublishAuditError) {
+            return {
+              status: "blocked" as const,
+              findings: getVisiblePublishFindings(
+                error.findings,
+                allowPublishLogs
+              ),
+            };
+          }
+          throw error;
+        }
       },
       { command: "publish", client: "publish" }
     ),
 
     getJob: projectQuery(
-      projectIdInput.extend({ jobId: z.string() }),
+      projectIdInput.extend({
+        jobId: z.string(),
+        logHandle: z.string().max(2048).optional(),
+      }),
       "view",
       async ({ ctx, input }) => {
         const publishJob = await getProjectPublishJob(input, ctx);
@@ -1159,6 +1224,17 @@ export const apiRouter = router({
         return publishJob;
       },
       { command: "get-publish-job", client: "getPublishJob" }
+    ),
+
+    getLog: projectQuery(
+      projectIdInput.extend({
+        buildId: z.string(),
+        logHandle: z.string().max(2048),
+        cursor: z.number().int().nonnegative().safe().optional(),
+      }),
+      "view",
+      async ({ ctx, input }) => getProjectPublishLog(input, ctx),
+      { command: "get-publish-log", client: "getPublishLog" }
     ),
 
     unpublish: projectMutation(
@@ -1174,12 +1250,12 @@ export const apiRouter = router({
         const project = await loadById(input.projectId, ctx);
         const domains =
           input.domains ?? getDefaultPublishDomains(project, input.target);
-        assertApiPublishDomains({ auth, domains, project });
+        assertPublishDomains({ auth, domains, project });
         await unpublishProjectDomains(
           { projectId: input.projectId, domains },
           ctx
         );
-        return { jobId: input.idempotencyKey ?? createUnpublishJobId() };
+        return { unpublishedDomains: domains };
       },
       { command: "unpublish", client: "unpublish" }
     ),
@@ -1242,8 +1318,3 @@ export const apiRouter = router({
     ),
   }),
 });
-
-export const __testing__ = {
-  assertContentOrBuildPayload,
-  assertApiPublishDomains,
-};

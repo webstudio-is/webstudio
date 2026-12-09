@@ -7,13 +7,15 @@ import {
   FloatingPanel,
   IconButton,
   Label,
-  CssValueListItem,
-  CssValueListArrowFocus,
+  InteractiveListItem,
+  InteractiveListArrowFocus,
   SmallIconButton,
   useSortable,
   Button,
   Checkbox,
   Grid,
+  SectionTitle,
+  SectionTitleLabel,
 } from "@webstudio-is/design-system";
 import { toValue, type StyleValue } from "@webstudio-is/css-engine";
 import {
@@ -234,7 +236,7 @@ const TrackItem = ({
       open={isEditing}
       onOpenChange={onEditingChange}
     >
-      <CssValueListItem
+      <InteractiveListItem
         id={id}
         draggable={!isAuto}
         active={dragItemId === id}
@@ -385,29 +387,22 @@ const TrackEditor = ({
       onOpenChange={setIsOpen}
       fullWidth
       trigger={
-        <Flex
-          align="center"
-          justify="between"
-          css={{ padding: theme.spacing[5] }}
+        <SectionTitle
+          suffix={
+            !isAuto && (
+              <IconButton disabled={disabled || readonly} onClick={addTrack}>
+                <PlusIcon />
+              </IconButton>
+            )
+          }
         >
-          <Text variant="labels" color="subtle">
+          <SectionTitleLabel>
             {label} ({displayCount ?? tracks.length})
-          </Text>
-          {!isAuto && (
-            <IconButton
-              disabled={disabled || readonly}
-              onClick={(e) => {
-                e.stopPropagation();
-                addTrack();
-              }}
-            >
-              <PlusIcon />
-            </IconButton>
-          )}
-        </Flex>
+          </SectionTitleLabel>
+        </SectionTitle>
       }
     >
-      <CssValueListArrowFocus dragItemId={dragItemId}>
+      <InteractiveListArrowFocus dragItemId={dragItemId}>
         <Flex direction="column" ref={sortableRefCallback}>
           {tracks.length === 0 && (
             <PanelContent as={Text} color="subtle" align="center">
@@ -445,7 +440,7 @@ const TrackEditor = ({
           })}
           {placementIndicator}
         </Flex>
-      </CssValueListArrowFocus>
+      </InteractiveListArrowFocus>
     </CollapsibleSectionRoot>
   );
 };

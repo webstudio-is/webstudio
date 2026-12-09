@@ -1,13 +1,11 @@
 import {
-  createContext,
+  useCallback,
   useEffect,
   useInsertionEffect,
-  useContext,
   useRef,
   useState,
   type ComponentPropsWithoutRef,
   type KeyboardEvent,
-  type MutableRefObject,
   type ReactNode,
 } from "react";
 import { FocusScope, useFocusManager } from "@react-aria/focus";
@@ -42,13 +40,6 @@ const treeActionOpacity = declareCssVar("--tree-action-opacity");
 const treeActionWidth = declareCssVar("--tree-action-width");
 export const treeActionBoundary = declareCssVar("--tree-action-boundary");
 
-const TreeFocusRestoreContext = createContext<
-  | undefined
-  | {
-      shouldRestoreFocusRef: MutableRefObject<boolean>;
-    }
->(undefined);
-
 type TreeSelectionState = "none" | "selected" | "selected-descendant";
 
 const getTreeSelectionState = ({
@@ -75,54 +66,101 @@ const ITEM_PADDING_RIGHT = 10;
 const BARS_GAP = 16;
 const EXPAND_WIDTH = 24;
 
+const moveRestoreButtonByEvent = new WeakMap<Event, HTMLButtonElement>();
+
 const TreeContainer = ({ children }: { children: ReactNode }) => {
   const focusManager = useFocusManager();
-  const shouldRestoreFocusRef = useRef(false);
+  const restoreFocusRef = useRef<{
+    button: HTMLElement | null;
+    timeout: number;
+  }>();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const cancelFocusRestore = useCallback(() => {
+    window.clearTimeout(restoreFocusRef.current?.timeout);
+    restoreFocusRef.current = undefined;
+  }, []);
+  useEffect(() => cancelFocusRestore, [cancelFocusRestore]);
+  // A reorder can move memoized rows without rendering them.
+  useEffect(() => {
+    const request = restoreFocusRef.current;
+    if (request === undefined) {
+      return;
+    }
+    const previousButton = request.button;
+    const selectedButton =
+      previousButton?.getAttribute("aria-selected") === "true" &&
+      containerRef.current?.contains(previousButton)
+        ? previousButton
+        : containerRef.current?.querySelector<HTMLElement>(
+            '[data-tree-button][aria-selected="true"]'
+          );
+    if (!selectedButton) {
+      return;
+    }
+    cancelFocusRestore();
+    selectedButton.focus({ preventScroll: true });
+  });
   return (
-    <TreeFocusRestoreContext.Provider value={{ shouldRestoreFocusRef }}>
-      <Box
-        onKeyDown={(event) => {
-          if (event.defaultPrevented) {
-            return;
+    <Box
+      ref={containerRef}
+      onBlur={(event) => {
+        if (
+          event.relatedTarget instanceof Node &&
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          cancelFocusRestore();
+        }
+      }}
+      onKeyDown={(event) => {
+        if (
+          event.target instanceof Node === false ||
+          event.currentTarget.contains(event.target) === false
+        ) {
+          return;
+        }
+        cancelFocusRestore();
+        if (event.metaKey || event.ctrlKey) {
+          const restoreButton = moveRestoreButtonByEvent.get(event.nativeEvent);
+          if (restoreButton !== undefined) {
+            moveRestoreButtonByEvent.delete(event.nativeEvent);
+            restoreFocusRef.current = {
+              button: restoreButton,
+              timeout: window.setTimeout(cancelFocusRestore, 1000),
+            };
           }
-          if (event.metaKey || event.ctrlKey) {
-            if (event.key.startsWith("Arrow")) {
-              shouldRestoreFocusRef.current = true;
-              window.setTimeout(() => {
-                shouldRestoreFocusRef.current = false;
-              }, 1000);
-            }
-            return;
-          }
-          if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
-            focusManager?.focusPrevious({
-              accept: (node) => node.hasAttribute("data-tree-button"),
-            });
-            // prevent scrolling
-            event.preventDefault();
-          }
-          if (event.key === "ArrowDown") {
-            focusManager?.focusNext({
-              accept: (node) => node.hasAttribute("data-tree-button"),
-            });
-            // prevent scrolling
-            event.preventDefault();
-          }
-          if (event.key === "ArrowRight") {
-            focusManager?.focusNext({
-              accept: (node) =>
-                node.hasAttribute("data-tree-button") ||
-                // try to focus button inside action
-                node.closest("[data-tree-action]") !== null,
-            });
-            // prevent scrolling
-            event.preventDefault();
-          }
-        }}
-      >
-        {children}
-      </Box>
-    </TreeFocusRestoreContext.Provider>
+          return;
+        }
+        if (event.defaultPrevented) {
+          return;
+        }
+        if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+          focusManager?.focusPrevious({
+            accept: (node) => node.hasAttribute("data-tree-button"),
+          });
+          // prevent scrolling
+          event.preventDefault();
+        }
+        if (event.key === "ArrowDown") {
+          focusManager?.focusNext({
+            accept: (node) => node.hasAttribute("data-tree-button"),
+          });
+          // prevent scrolling
+          event.preventDefault();
+        }
+        if (event.key === "ArrowRight") {
+          focusManager?.focusNext({
+            accept: (node) =>
+              node.hasAttribute("data-tree-button") ||
+              // try to focus button inside action
+              node.closest("[data-tree-action]") !== null,
+          });
+          // prevent scrolling
+          event.preventDefault();
+        }
+      }}
+    >
+      {children}
+    </Box>
   );
 };
 
@@ -421,6 +459,7 @@ export const TreeSortableItem = <Data,>({
     <Box
       ref={elementRef}
       data-tree-sortable-item
+      data-has-drop-target={dropTarget !== undefined || undefined}
       data-level={level}
       data-is-dragging={isDragging}
       data-is-drop-over={isDropOver}
@@ -440,6 +479,25 @@ export const TreeSortableItem = <Data,>({
   );
 };
 
+export type TreeMoveDirection = "up" | "down" | "out" | "in";
+
+export type TreeMoveShortcut = {
+  direction: TreeMoveDirection;
+  key: "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
+};
+
+export const treeMoveShortcuts = [
+  { direction: "up", key: "ArrowUp" },
+  { direction: "down", key: "ArrowDown" },
+  { direction: "out", key: "ArrowLeft" },
+  { direction: "in", key: "ArrowRight" },
+] as const satisfies readonly TreeMoveShortcut[];
+
+const moveDirectionByKey: Record<string, TreeMoveDirection | undefined> =
+  Object.fromEntries(
+    treeMoveShortcuts.map(({ key, direction }) => [key, direction])
+  );
+
 export const TreeNode = ({
   level,
   tabbable,
@@ -449,6 +507,7 @@ export const TreeNode = ({
   isExpanded,
   isActionVisible,
   onExpand,
+  onMove,
   nodeProps,
   buttonProps,
   action,
@@ -463,14 +522,15 @@ export const TreeNode = ({
   isExpanded?: undefined | boolean;
   isActionVisible?: boolean;
   onExpand?: (expanded: boolean, all: boolean) => void;
+  onMove?: (direction: TreeMoveDirection) => void;
   nodeProps?: ComponentPropsWithoutRef<"div">;
-  buttonProps: ComponentPropsWithoutRef<"button">;
+  buttonProps: ComponentPropsWithoutRef<"button"> &
+    Record<`data-${string}`, string | number | undefined>;
   action: ReactNode;
   actionCount?: number;
   children: ReactNode;
 }) => {
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const focusRestoreContext = useContext(TreeFocusRestoreContext);
   const selectionState = getTreeSelectionState({
     isSelected,
     isSelectedDescendant,
@@ -485,21 +545,33 @@ export const TreeNode = ({
       });
     }
   }, [isSelected]);
-  useEffect(() => {
-    const shouldRestoreFocusRef = focusRestoreContext?.shouldRestoreFocusRef;
-    if (isSelected && shouldRestoreFocusRef?.current === true) {
-      buttonRef.current?.focus({ preventScroll: true });
-      shouldRestoreFocusRef.current = false;
-    }
-  }, [focusRestoreContext, isSelected]);
-
   const handleKeydown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.target instanceof Node === false ||
+      event.currentTarget.contains(event.target) === false
+    ) {
+      return;
+    }
     nodeProps?.onKeyDown?.(event);
 
     if (event.defaultPrevented) {
       return;
     }
     if (event.metaKey || event.ctrlKey) {
+      if (
+        onMove !== undefined &&
+        event.target === buttonRef.current &&
+        buttonRef.current !== null &&
+        event.shiftKey === false &&
+        event.altKey === false
+      ) {
+        const direction = moveDirectionByKey[event.key];
+        if (direction !== undefined) {
+          event.preventDefault();
+          moveRestoreButtonByEvent.set(event.nativeEvent, buttonRef.current);
+          onMove(direction);
+        }
+      }
       return;
     }
     if (event.key === "ArrowLeft" && isExpanded === true) {
@@ -512,7 +584,11 @@ export const TreeNode = ({
       // allow to expand and then navigate to next node
       event.preventDefault();
     }
-    if (event.key === " ") {
+    if (
+      event.key === " " &&
+      (event.target instanceof Element === false ||
+        event.target.closest("[data-tree-action]") === null)
+    ) {
       onExpand?.(isExpanded === false, event.altKey);
       // prevent scrolling
       event.preventDefault();
@@ -547,6 +623,8 @@ export const TreeNode = ({
       </NodeButton>
       {isExpanded !== undefined && (
         <ExpandButton
+          type="button"
+          aria-label={isExpanded ? "Collapse" : "Expand"}
           tabIndex={-1}
           onClick={(event) => onExpand?.(isExpanded === false, event.altKey)}
         >

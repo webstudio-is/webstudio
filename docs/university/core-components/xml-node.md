@@ -8,14 +8,25 @@ description: "The XML Node\_is used to create\_an XML document, such as a sitema
 Webstudio automatically generates a sitemap for static pages such as Home and About. If you are integrating with a CMS, you can use this component to create a sitemap for CMS data.
 {% endhint %}
 
-<figure><img src="../../.gitbook/assets/xml-component.png" alt="XML Node component available for an XML page"><figcaption><p>The component appears when Document type is XML</p></figcaption></figure>
+<figure>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/xml-component-dark.png">
+    <img src="../../.gitbook/assets/xml-component-light.png" alt="Xml group in the Components panel with Xml Node and Xml Time" width="240">
+  </picture>
+  <figcaption><p>The component appears when Document type is XML</p></figcaption>
+</figure>
 
 
 ## How to use the XML Node component
 
 1.  Go to Page Settings > Document Type and select XML from the dropdown&#x20;
 
-    <figure><img src="../../.gitbook/assets/page-settings-xml-doc-type.png" alt="Page Settings with Document type set to XML"><figcaption></figcaption></figure>
+    <figure>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/page-settings-xml-doc-type-dark.png">
+        <img src="../../.gitbook/assets/page-settings-xml-doc-type-light.png" alt="Sitemap page settings with Document type set to XML" width="448">
+      </picture>
+    </figure>
 
 
 2.  Go to Components > XML and add XML Node (this component won’t show until Step 1 is completed)
@@ -36,10 +47,7 @@ To include the static sitemap data in your custom sitemap, follow these steps:
 1. Create a page
 2. In the page settings, set the Document Type to XML&#x20;
 3. Set the page path to /sitemap.xml. This will override the default sitemap.
-4. Fetch the static data by clicking Create Variable > System Resource (Type) > Sitemap (Resource)&#x20;
-
-   <figure><img src="../../.gitbook/assets/static-sitemap-data.png" alt="Sitemap System Resource selected in Dynamic data"><figcaption></figcaption></figure>
-
+4. In **Settings > Variables**, add a variable and choose **Sitemap resource** in the **New variable** dialog.
 
 5. Use a [Collection](collection.md) to iterate over the static sitemap data
 

@@ -1,9 +1,16 @@
 import { API, type Snapshot } from "typescript/unstable/sync";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import stripIndent from "strip-indent";
+import { transform } from "esbuild";
+import { createElement, Fragment as ReactFragment } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { renderText } from "./context";
 import { standardAttributesToReactProps } from "@webstudio-is/content-engine/jsx-attributes";
 import {
   createScope,
+  collectionComponent,
+  encodeDataVariableId,
+  formatManagedFormErrors,
   elementComponent,
   ROOT_INSTANCE_ID,
   SYSTEM_VARIABLE_ID,
@@ -25,11 +32,15 @@ import {
   generateJsxChildren,
   generateWebstudioComponent,
 } from "./component-generator";
+import {
+  generateManagedFormComponent,
+  generateManagedFormJsxChildren,
+} from "./managed-form-component-generator";
 
 const Body = createTemplateComponentFixture("Body");
 const Box = createTemplateComponentFixture("Box");
 const Button = createTemplateComponentFixture("Button");
-const Form = createTemplateComponentFixture("Form");
+const ResourceForm = createTemplateComponentFixture("ResourceForm");
 const Fragment = createTemplateComponentFixture("Fragment");
 const HeadSlot = createTemplateComponentFixture("HeadSlot");
 const Heading = createTemplateComponentFixture("Heading");
@@ -44,6 +55,203 @@ const Text = createTemplateComponentFixture("Text");
 const Vimeo = createTemplateComponentFixture("Vimeo");
 
 const virtualRoot = "/component-generator-test";
+
+test("string props coerce repeated query values without changing missing values", () => {
+  const tags = new Variable("Selected Tags", ["red", "blue"]);
+  const generated = generateWebstudioComponent({
+    classesMap: new Map(),
+    scope: createScope(),
+    name: "Page",
+    rootInstanceId: "body",
+    parameters: [],
+    metas: new Map<string, WsComponentMeta>([
+      [
+        "Input",
+        {
+          props: {
+            placeholder: {
+              type: "string",
+              control: "text",
+              required: false,
+              contentMode: true,
+            },
+          },
+        },
+      ],
+    ]),
+    ...renderData(
+      <Body ws:id="body">
+        <Input ws:id="input" placeholder={expression`${tags}`} />
+      </Body>
+    ),
+  });
+
+  expect(generated).toContain("String(SelectedTags)");
+  expect(generated).toContain("SelectedTags == null ? SelectedTags");
+  expect(isValidJSX(generated)).toBe(true);
+});
+
+test("json-code props keep object expressions as objects", () => {
+  const code = new Variable("code", { "@type": "Article" });
+  const JsonLd = createTemplateComponentFixture("JsonLd");
+  const generated = generateWebstudioComponent({
+    classesMap: new Map(),
+    scope: createScope(),
+    name: "Page",
+    rootInstanceId: "body",
+    parameters: [],
+    metas: new Map<string, WsComponentMeta>([
+      [
+        "JsonLd",
+        {
+          props: {
+            code: { type: "string", control: "json-code", required: true },
+          },
+        },
+      ],
+    ]),
+    ...renderData(
+      <Body ws:id="body">
+        <JsonLd ws:id="jsonld" code={expression`${code}`} />
+      </Body>
+    ),
+  });
+
+  expect(generated).toContain("code={code}");
+  expect(generated).not.toContain("String(code)");
+  expect(isValidJSX(generated)).toBe(true);
+});
+
+test("Form submission parameters are unavailable during page render", () => {
+  const formData = new Parameter("formData");
+  const browserInfo = new Parameter("browserInfo");
+  const generated = generateManagedFormComponent({
+    classesMap: new Map(),
+    scope: createScope(),
+    name: "Page",
+    rootInstanceId: "body",
+    parameters: [],
+    metas: new Map(),
+    ...renderData(
+      <Body ws:id="body">
+        <ResourceForm
+          ws:id="form"
+          formData={formData}
+          browserInfo={browserInfo}
+        />
+      </Body>
+    ),
+  });
+  expect(generated).toContain("const formData: any = undefined");
+  expect(generated).toContain("const browserInfo: any = undefined");
+  expect(isValidJSX(generated)).toBe(true);
+});
+
+test("managed Forms own their server identity after custom props and action deduplication", () => {
+  const data = renderData(
+    <Body ws:id="body">
+      <ResourceForm ws:id="form" />
+    </Body>
+  );
+  data.props.set("custom-id", {
+    id: "custom-id",
+    instanceId: "form",
+    name: "data-ws-managed-form-id",
+    type: "string",
+    value: "spoofed",
+  });
+  const generate = (managed: boolean) =>
+    (managed ? generateManagedFormComponent : generateWebstudioComponent)({
+      classesMap: new Map(),
+      scope: createScope(),
+      name: "Page",
+      rootInstanceId: "body",
+      parameters: [],
+      metas: new Map(),
+      ...data,
+    });
+
+  expect(generate(false)).toContain('data-ws-managed-form-id={"spoofed"}');
+  expect(generate(true)).not.toContain("data-ws-managed-form-id");
+  data.props.set("action", {
+    id: "action",
+    instanceId: "form",
+    name: "action",
+    type: "json",
+    value: [{ dataSourceId: "request" }],
+  });
+  const managed = generate(true);
+  expect(managed.match(/data-ws-managed-form-id/g)).toHaveLength(1);
+  expect(managed).toContain('data-ws-managed-form-id="form"');
+  expect(managed).not.toContain("spoofed");
+  expect(isValidJSX(managed)).toBe(true);
+
+  data.props.set("later-action", {
+    id: "later-action",
+    instanceId: "form",
+    name: "action",
+    type: "json",
+    value: { destinations: ["request"] },
+  });
+  expect(generate(true)).not.toContain("data-ws-managed-form-id");
+  data.props.set("final-action", {
+    id: "final-action",
+    instanceId: "form",
+    name: "action",
+    type: "json",
+    value: [{ dataSourceId: "final" }],
+  });
+  expect(generate(true)).toContain('data-ws-managed-form-id="form"');
+});
+
+test("managed Form policy applies to a root Form and leaves other elements' props intact", () => {
+  const data = renderData(
+    <Body ws:id="body">
+      <ResourceForm ws:id="form" />
+      <Box ws:id="box" />
+    </Body>
+  );
+  data.props.set("form-id", {
+    id: "form-id",
+    instanceId: "form",
+    name: "data-ws-managed-form-id",
+    type: "string",
+    value: "spoofed",
+  });
+  data.props.set("box-id", {
+    id: "box-id",
+    instanceId: "box",
+    name: "data-ws-managed-form-id",
+    type: "string",
+    value: "ordinary",
+  });
+  data.props.set("action", {
+    id: "action",
+    instanceId: "form",
+    name: "action",
+    type: "json",
+    value: [{ dataSourceId: "request" }],
+  });
+  const generate = (rootInstanceId: string) =>
+    generateManagedFormComponent({
+      classesMap: new Map(),
+      scope: createScope(),
+      name: "Page",
+      rootInstanceId,
+      parameters: [],
+      metas: new Map(),
+      ...data,
+    });
+
+  const root = generate("form");
+  expect(root.match(/data-ws-managed-form-id/g)).toHaveLength(1);
+  expect(root).toContain('data-ws-managed-form-id="form"');
+  expect(root).not.toContain("spoofed");
+  const nested = generate("body");
+  expect(nested).toContain('data-ws-managed-form-id={"ordinary"}');
+  expect(nested).toContain('data-ws-managed-form-id="form"');
+  expect(isValidJSX(nested)).toBe(true);
+});
 const virtualConfig = `${virtualRoot}/tsconfig.json`;
 const virtualFile = `${virtualRoot}/virtual.tsx`;
 let virtualCode = "";
@@ -397,7 +605,7 @@ test("generate jsx children with text", () => {
 
 test("exclude text placeholders", () => {
   expect(
-    generateJsxChildren({
+    generateManagedFormJsxChildren({
       scope: createScope(),
       metas: new Map(),
       children: [
@@ -507,23 +715,39 @@ test("generate jsx children with nested instances", () => {
       usedDataSources: new Map(),
       indexesWithinAncestors: new Map(),
       ...renderData(
-        <Form ws:id="form" prop="value">
+        <ResourceForm ws:id="form" prop="value">
           <Input></Input>
           <Button></Button>
-        </Form>
+        </ResourceForm>
       ),
     })
   ).toEqual(
     validateJSX(
       clear(`
-    <Form
+    <ResourceForm
     prop={"value"}>
     <Input />
     <Button />
-    </Form>
+    </ResourceForm>
     `)
     )
   );
+});
+
+test("a generic policy can resolve an instance to an empty element", () => {
+  expect(
+    generateJsxChildren({
+      scope: createScope(),
+      metas: new Map(),
+      children: [{ type: "id", value: "box" }],
+      usedDataSources: new Map(),
+      indexesWithinAncestors: new Map(),
+      policy: {
+        resolveInstance: (instance) => ({ ...instance, children: [] }),
+      },
+      ...renderData(<Box ws:id="box">Authored text</Box>),
+    })
+  ).toEqual(validateJSX("<Box />\n"));
 });
 
 test("deduplicate base and namespaced components with same short name", () => {
@@ -601,7 +825,25 @@ test("generate collection component with itemKey", () => {
   expect(
     generateJsxChildren({
       scope: createScope(),
-      metas: new Map(),
+      metas: new Map<string, WsComponentMeta>([
+        [
+          collectionComponent,
+          {
+            props: {
+              item: {
+                type: "string",
+                control: "text",
+                required: false,
+              },
+              itemKey: {
+                type: "string",
+                control: "text",
+                required: false,
+              },
+            },
+          },
+        ],
+      ]),
       children: [{ type: "id", value: "list" }],
       usedDataSources: new Map(),
       indexesWithinAncestors: new Map(),
@@ -1178,7 +1420,7 @@ test("generate resource prop with configured form method", () => {
       parameters: [],
       metas: new Map([
         [
-          "Form",
+          "ResourceForm",
           {
             props: {
               action: {
@@ -1193,22 +1435,26 @@ test("generate resource prop with configured form method", () => {
       ]),
       ...renderData(
         <Body ws:id="body">
-          <Form ws:id="form1" action={myResource}></Form>
-          <Form ws:id="form2" action={anotherResource}></Form>
-          <Form ws:id="form3" action={myResource} method="get"></Form>
+          <ResourceForm ws:id="form1" action={myResource}></ResourceForm>
+          <ResourceForm ws:id="form2" action={anotherResource}></ResourceForm>
+          <ResourceForm
+            ws:id="form3"
+            action={myResource}
+            method="get"
+          ></ResourceForm>
         </Body>
       ),
     })
   ).toMatchInlineSnapshot(`
     "const Page = () => {
     return <Body>
-    <Form
+    <ResourceForm
     action={"action"}
     method={"post"} />
-    <Form
+    <ResourceForm
     action={"action_1"}
     method={"get"} />
-    <Form
+    <ResourceForm
     action={"action"}
     method={"get"} />
     </Body>
@@ -1643,13 +1889,78 @@ test("renders pre-materialized dynamic Content Block candidates without loading"
   expect(isValidJSX(generated)).toBe(true);
 });
 
+test("renders a Content Block source inside its Collection item scope", async () => {
+  const collectionItem = new Parameter("collectionItem");
+  const data = renderData(
+    <Body ws:id="body">
+      <ws.collection
+        ws:id="collection"
+        data={[{ id: "article" }]}
+        item={collectionItem}
+      >
+        <ws.block ws:id="block" />
+      </ws.collection>
+    </Body>
+  );
+  const itemDataSource = Array.from(data.dataSources.values()).find(
+    ({ name }) => name === "collectionItem"
+  );
+  expect(itemDataSource).toBeDefined();
+  const generated = generateWebstudioComponent({
+    classesMap: new Map(),
+    scope: createScope(),
+    name: "Page",
+    rootInstanceId: "body",
+    parameters: [],
+    metas: new Map(),
+    ...data,
+    publishedContentBlocks: new Map([
+      [
+        "block",
+        {
+          sourceExpression: `${encodeDataVariableId(itemDataSource!.id)}.id`,
+          candidates: [
+            {
+              assetId: "article",
+              dependencyRevision: "revision",
+              children: [{ type: "text", value: "Article body" }],
+              frontmatter: {},
+            },
+          ],
+        },
+      ],
+    ]),
+  });
+
+  expect(generated).toContain("Article body");
+  expect(generated).toContain('contentSource === "article"');
+  expect(isValidJSX(generated)).toBe(true);
+  const { code } = await transform(generated, {
+    loader: "tsx",
+    jsxFactory: "createElement",
+    jsxFragment: "Fragment",
+  });
+  const Page = new Function(
+    "createElement",
+    "Fragment",
+    "Body",
+    `${code}return Page;`
+  )(createElement, ReactFragment, "main");
+  expect(renderToStaticMarkup(createElement(Page))).toContain("Article body");
+});
+
 test("renders a Content Block shell with candidate frontmatter and body", () => {
   const document = new Parameter("document");
+  const visible = new Variable("visible", true);
   const Block = ws.block;
   const BlockBody = ws.contentBlockBody;
   const data = renderData(
     <Body ws:id="page">
-      <Block ws:id="block" document={document}>
+      <Block
+        ws:id="block"
+        document={document}
+        data-ws-show={expression`${visible}`}
+      >
         <Heading ws:id="title">
           {expression`${document}.frontmatter.title`}
         </Heading>
@@ -2068,4 +2379,156 @@ test("overrides some element tags with provided components", () => {
      `)
     )
   );
+});
+
+test("saved managed Form errors render like Preview for malformed values while preserving the authored element", async () => {
+  const slot: import("@webstudio-is/sdk").Instance = {
+    type: "instance",
+    id: "saved-error",
+    component: "ws:element",
+    tag: "div",
+    label: "Error Message",
+    children: [
+      {
+        type: "text",
+        placeholder: true,
+        value: "Sorry, something went wrong.",
+      },
+    ],
+  };
+  const form: import("@webstudio-is/sdk").Instance = {
+    type: "instance",
+    id: "saved-form",
+    component: "ResourceForm",
+    children: [{ type: "id", value: slot.id }],
+  };
+  const dataSources: import("@webstudio-is/sdk").DataSources = new Map([
+    [
+      "saved-errors",
+      {
+        id: "saved-errors",
+        name: "errors",
+        scopeInstanceId: form.id,
+        type: "variable",
+        value: { type: "json", value: [] },
+      },
+    ],
+  ]);
+  const usedDataSources = new Map();
+  const usedRuntimeHelpers = new Set<
+    "renderText" | "formatManagedFormErrors"
+  >();
+  const resultAction: import("@webstudio-is/sdk").Prop = {
+    id: "result-action",
+    instanceId: form.id,
+    name: "onResultChange",
+    type: "action",
+    value: [
+      {
+        type: "execute",
+        args: ["result"],
+        code: `${encodeDataVariableId("saved-errors")} = result.errors`,
+      },
+    ],
+  };
+  const generated = generateManagedFormJsxChildren({
+    scope: createScope(),
+    usedDataSources,
+    usedRuntimeHelpers,
+    indexesWithinAncestors: new Map(),
+    metas: new Map(),
+    props: new Map([[resultAction.id, resultAction]]),
+    children: [{ type: "id", value: form.id }],
+    instances: new Map([
+      [form.id, form],
+      [slot.id, slot],
+    ]),
+    dataSources,
+  });
+  expect(usedRuntimeHelpers).toEqual(
+    new Set(["renderText", "formatManagedFormErrors"])
+  );
+  const { code } = await transform(`const Page = () => (${generated});`, {
+    loader: "tsx",
+    jsxFactory: "createElement",
+  });
+  const render = new Function(
+    "createElement",
+    "renderText",
+    "formatManagedFormErrors",
+    "ResourceForm",
+    "errors",
+    `${code}return Page();`
+  );
+  const values: unknown[] = [
+    { message: "Not an array" },
+    "Not an array",
+    42,
+    true,
+    [{ message: 42 }, null, {}, { message: "Rejected" }],
+    [{ message: "First" }, { message: "Second" }],
+    [],
+    undefined,
+    null,
+  ];
+  for (const errors of values) {
+    const element = render(
+      createElement,
+      renderText,
+      formatManagedFormErrors,
+      "form",
+      errors
+    );
+    expect(renderToStaticMarkup(element)).toBe(
+      renderToStaticMarkup(
+        <form>
+          <div>{formatManagedFormErrors(errors)}</div>
+        </form>
+      )
+    );
+  }
+  expect(generated).toContain("<div>");
+  expect(generated).not.toContain("Sorry, something went wrong.");
+  expect(usedDataSources.has("saved-errors")).toBe(true);
+  expect(slot.children[0].type).toBe("text");
+  const body: import("@webstudio-is/sdk").Instance = {
+    type: "instance",
+    id: "body",
+    component: "Body",
+    children: [{ type: "id", value: form.id }],
+  };
+  for (const rootInstanceId of [form.id, body.id]) {
+    const usedRuntimeHelpers = new Set<
+      "renderText" | "formatManagedFormErrors"
+    >();
+    generateManagedFormComponent({
+      scope: createScope(),
+      name: "Page",
+      rootInstanceId,
+      parameters: [],
+      classesMap: new Map(),
+      metas: new Map(),
+      instances: new Map([
+        [body.id, body],
+        [form.id, form],
+        [slot.id, slot],
+      ]),
+      props: new Map<string, import("@webstudio-is/sdk").Prop>([
+        [resultAction.id, resultAction],
+        [
+          "hidden",
+          {
+            id: "hidden",
+            instanceId: form.id,
+            name: "data-ws-show",
+            type: "boolean",
+            value: false,
+          },
+        ],
+      ]),
+      dataSources,
+      usedRuntimeHelpers,
+    });
+    expect(usedRuntimeHelpers).toEqual(new Set());
+  }
 });

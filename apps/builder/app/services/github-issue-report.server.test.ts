@@ -27,6 +27,7 @@ const report: IssueReportInput = {
     architecture: "arm64",
     executionMode: "mcp",
     apiContractVersion: "public-api:client",
+    serverApiContractVersion: "public-api:server",
     bundleVersion: "bundle:client",
     recentFailure: {
       entityIds: [
@@ -35,6 +36,8 @@ const report: IssueReportInput = {
       ],
       tool: "preview.start",
       code: "PROJECT_BUNDLE_INVALID",
+      errorType: "AssetRevisionConflictError",
+      requestId: "abc123-LIS",
       httpStatus: 504,
       elapsedMs: 17_000,
       issues: [
@@ -45,6 +48,13 @@ const report: IssueReportInput = {
         },
       ],
     },
+    recentTargets: [
+      { tool: "screenshot", entityIds: [{ field: "pageId", id: "page-456" }] },
+      {
+        tool: "inspect-instance",
+        entityIds: [{ field: "instanceId", id: "instance-456" }],
+      },
+    ],
     session: {
       staleNamespaces: ["styles"],
       missingNamespaces: ["instances"],
@@ -81,16 +91,23 @@ describe("GitHub issue reports", () => {
     expect(body).toContain("- Client: Codex 1.2.3");
     expect(body).toContain("- CLI: 1.2.3");
     expect(body).toContain("- Project ID: `project-123`");
+    expect(body).toContain("- Recent targeted tool: `screenshot`");
+    expect(body).toContain("  - pageId: `page-456`");
+    expect(body).toContain("- Recent targeted tool: `inspect-instance`");
+    expect(body).toContain("  - instanceId: `instance-456`");
     expect(body).toContain("- pageId: `page-123`");
     expect(body).toContain("- instanceId: `instance-123`");
     expect(body).toContain("- Node.js: 22.14.0");
     expect(body).toContain("- Operating system: linux 6 (arm64)");
     expect(body).toContain("- Execution mode: mcp");
     expect(body).toContain("- API contract: public-api:client");
+    expect(body).toContain("- Server API contract: public-api:server");
     expect(body).toContain("- Bundle contract: bundle:client");
     expect(body).toContain("## Captured failure diagnostics");
     expect(body).toContain("- Tool: `preview.start`");
     expect(body).toContain("- Error code: `PROJECT_BUNDLE_INVALID`");
+    expect(body).toContain("- Error type: AssetRevisionConflictError");
+    expect(body).toContain("- Request ID: `abc123-LIS`");
     expect(body).toContain("- HTTP status: `504`");
     expect(body).toContain("- Duration: `17000ms`");
     expect(body).toContain("stale=styles");
@@ -130,11 +147,19 @@ describe("GitHub issue reports", () => {
       exitSignal: "SIGABRT",
       attempts: [{ browser: "chromium", source: "path" }],
     };
+    responseReport.runtime.recentFailure.previewInstall = {
+      processErrorCode: "ETIMEDOUT",
+      terminated: true,
+    };
 
     const body = formatIssueReport(responseReport);
     expect(body).toContain("Response: json; envelope=result; batch size=1");
     expect(body).toContain("Browser exit: SIGABRT");
     expect(body).toContain("Browser attempts: chromium (path)");
+    expect(body).toContain("Preview install: ETIMEDOUT; process terminated");
+
+    responseReport.runtime.recentFailure.previewInstall = {};
+    expect(formatIssueReport(responseReport)).not.toContain("Preview install:");
   });
 
   test("discovers the repository installation before creating its token", async () => {

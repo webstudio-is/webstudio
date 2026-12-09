@@ -5,7 +5,9 @@ import {
 import { patchLoadedBuild } from "@webstudio-is/project/index.server";
 import type { Database } from "@webstudio-is/postgrest/index.server";
 import type { AssetObjectReader } from "@webstudio-is/asset-uploader/server";
+import { loadAssetFoldersByProject } from "@webstudio-is/asset-uploader/server";
 import { createAssetClient } from "~/shared/asset-client";
+import { validatePageCopyGuard } from "../page-copy-guard.server";
 import {
   assertProjectPermit,
   authorizePatchEntries,
@@ -28,6 +30,7 @@ const baseBuildPatchColumns = [
 ] as const satisfies BuildColumn[];
 
 const contentModeBuildColumns = [
+  "pages",
   "instances",
   "props",
   "styleSources",
@@ -37,11 +40,12 @@ const contentModeBuildColumns = [
 ] as const satisfies BuildColumn[];
 
 const namespaceBuildColumns = {
-  pages: ["pages"],
+  pages: ["pages", "instances", "props"],
   projectSettings: ["projectSettings"],
   breakpoints: ["breakpoints"],
-  instances: ["instances"],
-  props: ["props"],
+  instances: ["pages", "instances", "props"],
+  props: ["props", "instances"],
+  assets: ["props", "instances"],
   styleSourceSelections: ["styleSourceSelections"],
   styleSources: ["styleSources"],
   styles: ["styles"],
@@ -173,7 +177,6 @@ const loadBuildForContentMode = async (
 const loadBuildForPatch = async ({
   authorized,
   context,
-  state,
   buildId,
 }: {
   authorized: AuthorizedPatchEntry[];
@@ -189,8 +192,8 @@ const loadBuildForPatch = async ({
 
   return {
     ...build,
-    projectId: state.projectId,
-    version: state.version,
+    projectId: String(build.projectId),
+    version: Number(build.version),
   } as BuildRow;
 };
 
@@ -259,7 +262,10 @@ const applyAuthorizedEntries = async ({
     ({ context }) => context === applyContext
   );
 
-  if (hasSharedContext) {
+  const hasPageCopyGuard = authorized.some(
+    ({ entry }) => entry.transaction.pageCopyGuard !== undefined
+  );
+  if (hasSharedContext && hasPageCopyGuard === false) {
     const batchResult = await patchLoadedBuild(
       {
         build: currentBuild,
@@ -287,8 +293,33 @@ const applyAuthorizedEntries = async ({
 
   const entries: PatchEntryResult[] = [];
   let currentVersion = version;
+  let previousError: string | undefined;
 
   for (const { entry, context: entryContext } of authorized) {
+    if (previousError !== undefined) {
+      entries.push(failedResult(entry, previousError));
+      continue;
+    }
+    if (entry.transaction.pageCopyGuard !== undefined) {
+      if (currentBuild.lastTransactionId === entry.transaction.id) {
+        currentVersion = currentBuild.version;
+        entries.push(acceptedResult(entry));
+        continue;
+      }
+      if (
+        (await validatePageCopyGuard({
+          guard: entry.transaction.pageCopyGuard,
+          context: entryContext,
+          projectId: patch.projectId,
+          buildId: patch.buildId,
+          version: currentBuild.version,
+        })) === false
+      ) {
+        previousError = "VERSION_CONFLICT";
+        entries.push(failedResult(entry, previousError));
+        continue;
+      }
+    }
     const entryResult = await patchLoadedBuild(
       {
         build: currentBuild,
@@ -310,6 +341,7 @@ const applyAuthorizedEntries = async ({
     if (entryResult.status === "version_mismatched") {
       return entryResult;
     }
+    previousError = entryResult.errors;
     entries.push(failedResult(entry, entryResult.errors));
   }
 
@@ -331,7 +363,8 @@ export const applyPatchRequest = async (
     patch,
     async () => {
       const build = await loadBuildForContentMode(context, patch.buildId);
-      return createContentModeCapabilities({
+      const capabilities = createContentModeCapabilities({
+        pages: build.pages,
         instances: build.instances,
         props: build.props,
         styleSources: build.styleSources,
@@ -339,6 +372,25 @@ export const applyPatchRequest = async (
         styles: build.styles,
         breakpoints: build.breakpoints,
       });
+      if (
+        patch.entries.some(({ transaction }) =>
+          transaction.payload.some(
+            ({ namespace }) => namespace === "assetFolders"
+          )
+        )
+      ) {
+        const folders = await loadAssetFoldersByProject(
+          patch.projectId,
+          context,
+          {
+            skipPermissionsCheck: true,
+          }
+        );
+        capabilities.assetFolders = new Map(
+          folders.map((folder) => [folder.id, folder])
+        );
+      }
+      return capabilities;
     }
   );
   const build =

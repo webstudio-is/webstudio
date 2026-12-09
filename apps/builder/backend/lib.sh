@@ -36,8 +36,16 @@ builder_backend_schema_fingerprint() {
       find packages/prisma-client/prisma/migrations \
         -mindepth 1 -maxdepth 1 -type d -print
       find packages/prisma-client/prisma/migrations \
-        -type f \( -name migration.sql -o -name migration.ts \) -print
+        -type d -name client -prune -o \
+        -type f \( -name migration.sql -o -name migration.ts -o -name schema.prisma -o -name migration_lock.toml -o -name template.txt \) -print
+      find packages/prisma-client/migrations-cli \
+        -type f -name '*.ts' ! -name '*.test.ts' -print
       find apps/builder/backend -type f ! -name '*.test.*' -print
+      printf '%s\n' \
+        packages/prisma-client/prisma/schema.prisma \
+        packages/prisma-client/src/prisma.ts \
+        packages/prisma-client/package.json \
+        pnpm-lock.yaml
     } | LC_ALL=C sort | while IFS= read -r file; do
       if [ -f "$file" ]; then
         printf '%s ' "$file"
@@ -50,7 +58,7 @@ builder_backend_schema_fingerprint() {
 }
 
 builder_backend_init_schema_snapshot() {
-  SCHEMA_SNAPSHOT="${SCHEMA_SNAPSHOT:-$ROOT_DIR/.cache/builder-e2e/schema-$(builder_backend_schema_fingerprint).sql}"
+  SCHEMA_SNAPSHOT="${SCHEMA_SNAPSHOT:-$ROOT_DIR/apps/builder/e2e/schema/schema-$(builder_backend_schema_fingerprint).sql}"
 }
 
 builder_compose() {

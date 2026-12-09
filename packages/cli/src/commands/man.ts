@@ -180,12 +180,12 @@ const taskRecipeUseCases = {
   ],
   folders: ["List folders", "Create folder", "Update folder", "Delete folder"],
   elements: [
-    "List element instances",
-    "Inspect one element instance",
+    "List instances",
+    "Inspect one instance",
     "Insert authored JSX or one component template",
-    "Move elements",
-    "Clone element subtree",
-    "Delete element subtree",
+    "Move instances",
+    "Clone an instance subtree",
+    "Delete an instance subtree",
   ],
   text: ["List text/expression children", "Update text child"],
   props: [
@@ -244,6 +244,7 @@ const taskRecipeUseCases = {
     "Publish project",
     "List publishes",
     "Check publish job",
+    "Inspect publish log",
     "Unpublish",
     "List domains",
     "Create domain",
@@ -472,8 +473,8 @@ const readFirstUseCases = [
   "List breakpoints",
   "List page templates",
   "List folders",
-  "List element instances",
-  "Inspect one element instance",
+  "List instances",
+  "Inspect one instance",
   "List text/expression children",
   "Read styles",
   "List data variables",
@@ -490,6 +491,9 @@ const apiCommandsByArea = {
     .map(({ cliCommand }) => cliCommand),
   projectQuality: cliCommandMetadata
     .filter(({ cliCommand }) => cliCommand === "audit")
+    .map(({ cliCommand }) => cliCommand),
+  forms: cliCommandMetadata
+    .filter(({ cliCommand }) => cliCommand === "simulate-form-submission")
     .map(({ cliCommand }) => cliCommand),
   assetsAndIndexes: cliCommandMetadata
     .filter(({ cliCommand }) => cliCommand.includes("asset"))

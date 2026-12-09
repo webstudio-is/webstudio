@@ -12,6 +12,7 @@ import {
   Flex,
   Grid,
   InputErrorsTooltip,
+  InfoTooltip,
   Link,
   List,
   ListItem,
@@ -27,7 +28,6 @@ import {
 import {
   AlertIcon,
   ArrowRightIcon,
-  InfoCircleIcon,
   TrashIcon,
   UploadIcon,
 } from "@webstudio-is/icons";
@@ -70,9 +70,8 @@ export const __testing__ = {
 
 export const SectionRedirects = () => {
   const publishedOrigin = useStore($publishedOrigin);
-  const [redirects, setRedirects] = useState(
-    () => $pages.get()?.redirects ?? []
-  );
+  const pages = useStore($pages);
+  const redirects = pages?.redirects ?? [];
 
   const [fromPath, setFromPath] = useState<string>("");
   const [toPath, setToPath] = useState<string>("");
@@ -84,7 +83,6 @@ export const SectionRedirects = () => {
   const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
   const [isDeleteAllDialogOpen, setIsDeleteAllDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const pages = useStore($pages);
   const existingPaths = getExistingRoutePaths(pages);
   const fromPathRef = useRef<HTMLInputElement>(null);
 
@@ -127,7 +125,6 @@ export const SectionRedirects = () => {
   };
 
   const handleSave = (redirects: Array<PageRedirect>) => {
-    setRedirects(redirects);
     executeRuntimeMutation({
       id: "redirects.setAll",
       input: {
@@ -214,8 +211,8 @@ export const SectionRedirects = () => {
       <Grid gap={3} css={sectionSpacing}>
         <Flex gap={1} align="center">
           <Text variant="titles">Redirects</Text>
-          <Tooltip
-            variant="wrapped"
+          <InfoTooltip
+            label="About redirects"
             content={
               <Flex direction="column" gap="2">
                 <Text>
@@ -231,12 +228,7 @@ export const SectionRedirects = () => {
                 </Flex>
               </Flex>
             }
-          >
-            <InfoCircleIcon
-              color={cssVar("--foreground-secondary")}
-              tabIndex={0}
-            />
-          </Tooltip>
+          />
         </Flex>
 
         <Flex gap="2" justify="between">

@@ -41,7 +41,7 @@ export const getResources = (_props: { system: System; resources?: Record<string
   }
   const _data: ResourceRequestGraph = {
     resources: [
-      { id: "oIYuHoIwG7GM5J9cCSsai", outputName: "assets_1", dependencies: [], createRequest: assets_1 },
+      { id: "oIYuHoIwG7GM5J9cCSsai", outputName: "assets_1", dependencies: [], createRequest: assets_1, control: "system", bodyFormat: undefined },
     ],
     rootIds: [
       "oIYuHoIwG7GM5J9cCSsai",
@@ -52,6 +52,16 @@ export const getResources = (_props: { system: System; resources?: Record<string
   ])
   return { data: _data, action: _action, contentData: _contentData }
 }
+
+
+      import type { ManagedFormResourceGraph } from "@webstudio-is/sdk/runtime";
+import { createFormEmailDataProxy } from "@webstudio-is/sdk";
+import { createJsonStringifyProxy } from "@webstudio-is/sdk/to-string";
+export const getManagedFormResourceGraph = (formId: string, _managedFormProps: { system: System; formData: unknown; browserInfo: unknown }): ManagedFormResourceGraph | undefined => {
+  switch (formId) {
+    default: return undefined;
+  }
+};
 
 
       export const getPageMeta = ({
@@ -79,5 +89,11 @@ export const getResources = (_props: { system: System; resources?: Record<string
 
       export const getRemixParams = (params: Record<string, string | undefined>) => toWebstudioParams("/assets1", params);
 
+      export const getManagedFormSubmissions = () =>
+        new Map<string, { action: unknown; resourceIds: (string | null)[] }>(
+          []
+        );
+
+      /** @deprecated Generated only for saved Webhook Forms. */
       export const contactEmail = "hello@webstudio.is";
     

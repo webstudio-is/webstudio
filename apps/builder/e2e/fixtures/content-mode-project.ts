@@ -1,4 +1,7 @@
+import { serializedPages } from "@webstudio-is/project-migrations/pages";
 import { encodeDataSourceVariable } from "@webstudio-is/sdk";
+import { breakpoint } from "@webstudio-is/sdk/schema";
+import { z } from "zod";
 import {
   insertAsset,
   insertAuthorizationToken,
@@ -17,6 +20,7 @@ export type SeededContentModeProject = {
   linkInstanceId: string;
   imageInstanceId: string;
   videoInstanceId: string;
+  inlineImageHeadingText: string;
   assetTemplateImageAssetId: string;
   assetTemplateImageName: string;
   assetTemplateName: string;
@@ -104,13 +108,10 @@ const nestedTemplateText = "Nested content descendant";
 const pageTemplateName = "Content Page Template";
 const pageTemplateText = "Content page template heading";
 const pageTemplateFontSize = "38px";
+const inlineImageHeadingText = "Heading with protected image";
 
 const getBaseBreakpointId = (breakpoints: string) => {
-  const parsedBreakpoints = JSON.parse(breakpoints) as Array<{
-    id: string;
-    minWidth?: number;
-    maxWidth?: number;
-  }>;
+  const parsedBreakpoints = z.array(breakpoint).parse(JSON.parse(breakpoints));
   return (
     parsedBreakpoints.find(
       (breakpoint) =>
@@ -143,6 +144,8 @@ const createContentModeBuildData = ({
   const rootInstanceId = "body";
   const contentBlockId = "content-block";
   const contentBlockTemplateId = "content-block-template";
+  const inlineImageHeadingId = "inline-image-heading";
+  const inlineImageId = "inline-image";
   const assetTemplateId = "asset-template";
   const assetTemplateImageInstanceId = "asset-template-image";
   const assetTemplateVideoInstanceId = "asset-template-video";
@@ -157,6 +160,9 @@ const createContentModeBuildData = ({
   const shareLinkEditableInstanceId = "share-link-editable-content";
   const collaborationTemplateId = "collaboration-template";
   const styledHeadingTemplateId = "styled-heading-template";
+  const styledHeadingTemplateHeadingId = "styled-heading-template-heading";
+  const styledHeadingTemplateSvgId = "styled-heading-template-svg";
+  const styledHeadingTemplatePathId = "styled-heading-template-path";
   const styledHeadingTemplateLocalStyleSourceId =
     "styled-heading-template-local-style-source";
   const isolatedLocalTemplateId = "isolated-local-template";
@@ -201,6 +207,7 @@ const createContentModeBuildData = ({
       component: "ws:block",
       children: [
         { type: "id", value: listItemInstanceId },
+        { type: "id", value: inlineImageHeadingId },
         { type: "id", value: linkInstanceId },
         { type: "id", value: imageInstanceId },
         { type: "id", value: videoInstanceId },
@@ -293,6 +300,25 @@ const createContentModeBuildData = ({
     },
     {
       type: "instance",
+      id: inlineImageHeadingId,
+      component: "ws:element",
+      tag: "h2",
+      label: "Heading with protected image",
+      children: [
+        { type: "text", value: inlineImageHeadingText },
+        { type: "id", value: inlineImageId },
+      ],
+    },
+    {
+      type: "instance",
+      id: inlineImageId,
+      component: "ws:element",
+      tag: "img",
+      label: "Protected heading image",
+      children: [],
+    },
+    {
+      type: "instance",
       id: linkInstanceId,
       component: "Link",
       label: "Link",
@@ -358,9 +384,33 @@ const createContentModeBuildData = ({
       type: "instance",
       id: styledHeadingTemplateId,
       component: "ws:element",
-      tag: "h2",
+      tag: "section",
       label: styledHeadingTemplateName,
+      children: [
+        { type: "id", value: styledHeadingTemplateHeadingId },
+        { type: "id", value: styledHeadingTemplateSvgId },
+      ],
+    },
+    {
+      type: "instance",
+      id: styledHeadingTemplateHeadingId,
+      component: "ws:element",
+      tag: "h2",
       children: [{ type: "text", value: styledHeadingTemplateText }],
+    },
+    {
+      type: "instance",
+      id: styledHeadingTemplateSvgId,
+      component: "ws:element",
+      tag: "svg",
+      children: [{ type: "id", value: styledHeadingTemplatePathId }],
+    },
+    {
+      type: "instance",
+      id: styledHeadingTemplatePathId,
+      component: "ws:element",
+      tag: "path",
+      children: [],
     },
     {
       type: "instance",
@@ -408,7 +458,7 @@ const createContentModeBuildData = ({
     {
       type: "instance",
       id: dataResourceHttpFormId,
-      component: "Form",
+      component: "WebhookForm",
       label: "HTTP Resource Form",
       children: [{ type: "id", value: dataResourceHttpFormTextId }],
     },
@@ -423,7 +473,7 @@ const createContentModeBuildData = ({
     {
       type: "instance",
       id: dataResourceGraphqlFormId,
-      component: "Form",
+      component: "WebhookForm",
       label: "GraphQL Resource Form",
       children: [{ type: "id", value: dataResourceGraphqlFormTextId }],
     },
@@ -447,7 +497,9 @@ const createContentModeBuildData = ({
         { type: "text", value: "System resource variable configured" },
         {
           type: "expression",
-          value: `${encodeDataSourceVariable(dataResourceSystemDataSourceId)}.data.year`,
+          value: `${encodeDataSourceVariable(
+            dataResourceSystemDataSourceId
+          )}.data.year`,
         },
       ],
     },
@@ -496,6 +548,63 @@ const createContentModeBuildData = ({
   ];
 
   const props = [
+    {
+      id: "styled-heading-template-svg-width",
+      instanceId: styledHeadingTemplateSvgId,
+      name: "width",
+      type: "number",
+      value: 24,
+    },
+    {
+      id: "styled-heading-template-svg-height",
+      instanceId: styledHeadingTemplateSvgId,
+      name: "height",
+      type: "number",
+      value: 24,
+    },
+    {
+      id: "styled-heading-template-svg-viewbox",
+      instanceId: styledHeadingTemplateSvgId,
+      name: "viewBox",
+      type: "string",
+      value: "0 0 24 24",
+    },
+    {
+      id: "styled-heading-template-path-d",
+      instanceId: styledHeadingTemplatePathId,
+      name: "d",
+      type: "string",
+      value: "M12 2 2 22h20L12 2Z",
+    },
+    {
+      id: "styled-heading-template-path-fill",
+      instanceId: styledHeadingTemplatePathId,
+      name: "fill",
+      type: "string",
+      value: "#123456",
+    },
+    {
+      id: "inline-image-src-prop",
+      instanceId: inlineImageId,
+      name: "src",
+      type: "string",
+      value:
+        "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Ccircle cx='8' cy='8' r='8' fill='%23000'/%3E%3C/svg%3E",
+    },
+    {
+      id: "inline-image-alt-prop",
+      instanceId: inlineImageId,
+      name: "alt",
+      type: "string",
+      value: "Protected icon",
+    },
+    {
+      id: "inline-image-width-prop",
+      instanceId: inlineImageId,
+      name: "width",
+      type: "number",
+      value: 16,
+    },
     {
       id: "link-href-prop",
       instanceId: linkInstanceId,
@@ -690,16 +799,9 @@ const createContentModeBuildData = ({
     },
   ];
 
-  const nextPages = JSON.parse(pages) as {
-    homePageId: string;
-    pages: Array<{ id: string; rootInstanceId: string }>;
-    pageTemplates?: Array<{
-      id: string;
-      name: string;
-      title: string;
-      rootInstanceId: string;
-      meta: Record<string, unknown>;
-    }>;
+  const nextPages = {
+    ...serializedPages.parse(JSON.parse(pages)),
+    formComponentIdentityVersion: 1,
   };
   const homePage = nextPages.pages.find(
     (page) => page.id === nextPages.homePageId
@@ -708,8 +810,14 @@ const createContentModeBuildData = ({
     throw new Error("Expected existing build to have a home page");
   }
   homePage.rootInstanceId = rootInstanceId;
+  // Tests insert canonical managed Forms later. The seeded resource examples
+  // remain WebhookForms because their action props use the legacy format.
+  const pageTemplates = nextPages.pageTemplates ?? [];
+  if (!Array.isArray(pageTemplates)) {
+    throw new Error("Expected page templates to be an array");
+  }
   nextPages.pageTemplates = [
-    ...(nextPages.pageTemplates ?? []),
+    ...pageTemplates,
     {
       id: pageTemplateId,
       name: pageTemplateName,
@@ -749,7 +857,7 @@ const createContentModeBuildData = ({
     ]),
     styleSourceSelections: JSON.stringify([
       {
-        instanceId: styledHeadingTemplateId,
+        instanceId: styledHeadingTemplateHeadingId,
         values: [styledHeadingTemplateLocalStyleSourceId],
       },
       {
@@ -875,6 +983,7 @@ const createContentModeBuildData = ({
 export const prepareExistingContentModeProject = async ({
   projectId,
   editorToken: editorTokenLabel = "e2e-editor-token",
+  editorCanUseApi = false,
   builderToken: builderTokenLabel = "e2e-builder-token",
   listItemInstanceId = "list-item",
   linkInstanceId = "content-link",
@@ -884,6 +993,7 @@ export const prepareExistingContentModeProject = async ({
 }: {
   projectId: string;
   editorToken?: string;
+  editorCanUseApi?: boolean;
   builderToken?: string;
   listItemInstanceId?: string;
   linkInstanceId?: string;
@@ -953,6 +1063,7 @@ export const prepareExistingContentModeProject = async ({
       projectId,
       name: "E2E editor token",
       relation: "editors",
+      canUseApi: editorCanUseApi,
     }),
     insertAuthorizationToken({
       token: builderToken,
@@ -972,6 +1083,7 @@ export const prepareExistingContentModeProject = async ({
     linkInstanceId,
     imageInstanceId,
     videoInstanceId,
+    inlineImageHeadingText,
     assetTemplateImageAssetId: seededAssetTemplateImageAssetId,
     assetTemplateImageName: seededAssetTemplateImageName,
     assetTemplateName,

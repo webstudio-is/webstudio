@@ -2,7 +2,7 @@ import type { DataSource, DataSources } from "./schema/data-sources";
 import type { Page } from "./schema/pages";
 import type { Resource, Resources } from "./schema/resources";
 import type { Prop, Props } from "./schema/props";
-import type { Instance, Instances } from "./schema/instances";
+import type { Instances } from "./schema/instances";
 import type { Scope } from "./scope";
 import { generateExpression, SYSTEM_VARIABLE_ID } from "./expression";
 import { findTreeInstanceIds } from "./instances-utils";
@@ -12,8 +12,9 @@ import {
   getResourceDependencyIds,
   getResourceDataSourceIds,
 } from "./resource-dependencies";
+import { migrateDeprecatedWebhookFormActions } from "./form/deprecated-webhook-form-actions";
 
-const generateResourceRequestFields = ({
+export const generateResourceRequestFields = ({
   resource,
   indent,
   dataSources,
@@ -46,10 +47,13 @@ const generateResourceRequestFields = ({
       usedDataSources,
       scope,
     });
-    generated += `${indent}  { name: "${searchParam.name}", value: ${value} },\n`;
+    generated += `${indent}  { name: ${JSON.stringify(searchParam.name)}, value: ${value} },\n`;
   }
   generated += `${indent}],\n`;
-  generated += `${indent}method: "${resource.method}",\n`;
+  generated += `${indent}method: ${JSON.stringify(resource.method)},\n`;
+  if (resource.bodyFormat !== undefined) {
+    generated += `${indent}bodyFormat: ${JSON.stringify(resource.bodyFormat)},\n`;
+  }
   generated += `${indent}headers: [\n`;
   for (const header of resource.headers) {
     const value = generateExpression({
@@ -58,7 +62,7 @@ const generateResourceRequestFields = ({
       usedDataSources,
       scope,
     });
-    generated += `${indent}  { name: "${header.name}", value: ${value} },\n`;
+    generated += `${indent}  { name: ${JSON.stringify(header.name)}, value: ${value} },\n`;
   }
   generated += `${indent}],\n`;
   if (resource.body !== undefined && resource.body.length > 0) {
@@ -81,6 +85,10 @@ export const generateResources = ({
   resources,
   instances = new Map(),
   contentBlockResourceSelections = [],
+  excludedResourceIds = new Set(),
+  unavailableDataSourceIds = new Set(),
+  generateAdditionalRequestFields,
+  additionalImports = "",
 }: {
   scope: Scope;
   page: Page;
@@ -88,6 +96,16 @@ export const generateResources = ({
   props: Props;
   resources: Resources;
   instances?: Instances;
+  excludedResourceIds?: ReadonlySet<string>;
+  unavailableDataSourceIds?: ReadonlySet<string>;
+  generateAdditionalRequestFields?: (options: {
+    resource: Resource;
+    indent: string;
+    dataSources: DataSources;
+    usedDataSources: DataSources;
+    scope: Scope;
+  }) => string;
+  additionalImports?: string;
   contentBlockResourceSelections?: readonly {
     sourceExpression: string;
     candidates: readonly {
@@ -98,8 +116,12 @@ export const generateResources = ({
 }) => {
   const usedDataSources: DataSources = new Map();
   const contentInputDataSourceIds = new Set<string>();
+  const resourceSelections = contentBlockResourceSelections.filter(
+    ({ candidates }) =>
+      candidates.some(({ resourceIds }) => resourceIds.length > 0)
+  );
   const selectedResourceIds = new Set(
-    contentBlockResourceSelections.flatMap(({ candidates }) =>
+    resourceSelections.flatMap(({ candidates }) =>
       candidates.flatMap(({ resourceIds }) => resourceIds)
     )
   );
@@ -121,16 +143,33 @@ export const generateResources = ({
       )
       .map((dataSource) => [dataSource.resourceId, dataSource] as const)
   );
+  for (const resourceId of selectedResourceIds) {
+    if (excludedResourceIds.has(resourceId)) {
+      throw new Error(
+        "Dynamic Content Block Resources cannot depend on unavailable inputs"
+      );
+    }
+  }
   const rootResourceIds = getPageResourceRootIds({
     page,
     instances,
     props,
     dataSources,
   });
-  for (const { sourceExpression } of contentBlockResourceSelections) {
+  for (const { sourceExpression } of resourceSelections) {
     for (const dataSourceId of getExpressionDataSourceIds([sourceExpression])) {
+      if (unavailableDataSourceIds.has(dataSourceId)) {
+        throw new Error(
+          "Dynamic Content Block Resources cannot depend on unavailable inputs"
+        );
+      }
       const dataSource = dataSources.get(dataSourceId);
       if (dataSource?.type === "resource") {
+        if (excludedResourceIds.has(dataSource.resourceId)) {
+          throw new Error(
+            "Dynamic Content Block Resources cannot depend on unavailable inputs"
+          );
+        }
         rootResourceIds.add(dataSource.resourceId);
         contentInputDataSourceIds.add(dataSource.id);
       }
@@ -158,6 +197,9 @@ export const generateResources = ({
   const graphResourceIds = new Set<Resource["id"]>();
   const resourceDependencies = new Map<Resource["id"], Resource["id"][]>();
   const addResourceAndDependencies = (resourceId: Resource["id"]) => {
+    if (excludedResourceIds.has(resourceId)) {
+      return;
+    }
     if (graphResourceIds.has(resourceId)) {
       return;
     }
@@ -194,6 +236,9 @@ export const generateResources = ({
 
   let generatedRequests = "";
   for (const resource of resources.values()) {
+    if (excludedResourceIds.has(resource.id)) {
+      continue;
+    }
     const resourceName = scope.getName(resource.id, resource.name);
     if (graphResourceIds.has(resource.id)) {
       const requestDataSources: DataSources = new Map();
@@ -204,6 +249,14 @@ export const generateResources = ({
         usedDataSources: requestDataSources,
         scope,
       });
+      const additionalFields =
+        generateAdditionalRequestFields?.({
+          resource,
+          indent: "      ",
+          dataSources,
+          usedDataSources: requestDataSources,
+          scope,
+        }) ?? "";
       let generatedRequest = `  const ${resourceName} = (documents: ReadonlyMap<string, unknown>): ResourceRequest => {\n`;
       for (const dataSource of requestDataSources.values()) {
         usedDataSources.set(dataSource.id, dataSource);
@@ -217,6 +270,7 @@ export const generateResources = ({
       }
       generatedRequest += `    return {\n`;
       generatedRequest += fields;
+      generatedRequest += additionalFields;
       generatedRequest += `    }\n`;
       generatedRequest += `  }\n`;
       generatedRequests += generatedRequest;
@@ -230,10 +284,18 @@ export const generateResources = ({
       usedDataSources,
       scope,
     });
+    generatedRequests +=
+      generateAdditionalRequestFields?.({
+        resource,
+        indent: "    ",
+        dataSources,
+        usedDataSources,
+        scope,
+      }) ?? "";
     generatedRequests += `  }\n`;
   }
 
-  const generatedContentSelections = contentBlockResourceSelections.map(
+  const generatedContentSelections = resourceSelections.map(
     ({ sourceExpression, candidates }) => {
       const selectionDataSources: DataSources = new Map();
       const source = generateExpression({
@@ -242,19 +304,17 @@ export const generateResources = ({
         usedDataSources: selectionDataSources,
         scope,
       });
-      if (candidates.some(({ resourceIds }) => resourceIds.length > 0)) {
-        for (const dataSource of selectionDataSources.values()) {
-          if (
-            (dataSource.type === "parameter" &&
-              dataSource.id !== page.systemDataSourceId &&
-              dataSource.id !== SYSTEM_VARIABLE_ID) ||
-            (dataSource.type === "resource" &&
-              selectedResourceIds.has(dataSource.resourceId))
-          ) {
-            throw new Error(
-              "Dynamic Content Block Resources require a source available after base Resources load"
-            );
-          }
+      for (const dataSource of selectionDataSources.values()) {
+        if (
+          (dataSource.type === "parameter" &&
+            dataSource.id !== page.systemDataSourceId &&
+            dataSource.id !== SYSTEM_VARIABLE_ID) ||
+          (dataSource.type === "resource" &&
+            selectedResourceIds.has(dataSource.resourceId))
+        ) {
+          throw new Error(
+            "Dynamic Content Block Resources require a source available after base Resources load"
+          );
         }
       }
       for (const dataSource of selectionDataSources.values()) {
@@ -301,6 +361,7 @@ export const generateResources = ({
   let generated = "";
   generated += `import type { System, ResourceRequest } from "@webstudio-is/sdk";\n`;
   generated += `import type { ResourceRequestGraph } from "@webstudio-is/sdk/runtime";\n`;
+  generated += additionalImports;
   generated += `export const getResources = (_props: { system: System; resources?: Record<string, any> }) => {\n`;
   generated += generatedVariables;
   generated += generatedRequests;
@@ -318,7 +379,7 @@ export const generateResources = ({
       resourceId
     )}, outputName: ${JSON.stringify(name)}, dependencies: ${JSON.stringify(
       dependencies
-    )}, createRequest: ${name} },\n`;
+    )}, createRequest: ${name}, control: ${JSON.stringify(resource.control)}, bodyFormat: ${JSON.stringify(resource.bodyFormat)} },\n`;
   }
   generated += `    ],\n`;
   generated += `    rootIds: [\n`;
@@ -372,6 +433,9 @@ export const generateResources = ({
     }
   }
 
+  // Deprecated Webhook Form is the only production reader of this action lookup.
+  // Remove _action and its return field with the deprecated Webhook Form adapter; actionResourceProps
+  // also drives the shared resource graph and must remain.
   generated += `  const _action = new Map<string, { id: string; outputName: string }>([\n`;
   for (const prop of actionResourceProps) {
     const resource = resources.get(prop.value);
@@ -392,82 +456,14 @@ export const generateResources = ({
   return generated;
 };
 
-const getMethod = (value: string | undefined) => {
-  switch (value?.toLowerCase()) {
-    case "get":
-      return "get";
-    case "delete":
-      return "delete";
-    case "put":
-      return "put";
-    default:
-      return "post";
-  }
-};
-
 /**
- * migrate webhook forms to resource action
- * @todo move to client migrations eventually
+ * @deprecated Compatibility export for saved Webhook Form action migration.
+ * Remove this wrapper with the deprecated Webhook Form implementation.
  */
-export const replaceFormActionsWithResources = ({
-  props,
-  instances,
-  resources,
-}: {
+export const replaceFormActionsWithResources = (options: {
   props: Props;
   instances: Instances;
   resources: Resources;
 }) => {
-  const formProps = new Map<
-    Instance["id"],
-    { method?: string; action?: string }
-  >();
-  for (const prop of props.values()) {
-    if (
-      prop.name === "method" &&
-      prop.type === "string" &&
-      instances.get(prop.instanceId)?.component === "Form"
-    ) {
-      let data = formProps.get(prop.instanceId);
-      if (data === undefined) {
-        data = {};
-        formProps.set(prop.instanceId, data);
-      }
-      data.method = prop.value;
-      props.delete(prop.id);
-    }
-    if (
-      prop.name === "action" &&
-      prop.type === "string" &&
-      prop.value &&
-      instances.get(prop.instanceId)?.component === "Form"
-    ) {
-      let data = formProps.get(prop.instanceId);
-      if (data === undefined) {
-        data = {};
-        formProps.set(prop.instanceId, data);
-      }
-      data.action = prop.value;
-      props.set(prop.id, {
-        id: prop.id,
-        instanceId: prop.instanceId,
-        name: prop.name,
-        type: "resource",
-        value: prop.instanceId,
-      });
-    }
-  }
-  for (const [instanceId, { action, method }] of formProps) {
-    if (action) {
-      resources.set(instanceId, {
-        id: instanceId,
-        name: "action",
-        method: getMethod(method),
-        url: JSON.stringify(action),
-        headers: [
-          { name: "Content-Type", value: JSON.stringify("application/json") },
-        ],
-      });
-    }
-  }
+  migrateDeprecatedWebhookFormActions(options);
 };

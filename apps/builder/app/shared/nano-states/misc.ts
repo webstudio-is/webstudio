@@ -16,6 +16,7 @@ import { toast, type Placement } from "@webstudio-is/design-system";
 import {
   createId,
   getHtmlTagsFromProps,
+  getTagFromStyleId,
   type AssetType,
   type Instance,
   type Prop,
@@ -72,9 +73,11 @@ export const $selectedStyleSources = atom(
   new Map<Instance["id"], StyleSource["id"]>()
 );
 export const $selectedStyleState = atom<StyleDecl["state"]>();
+export const $temporaryTagStyleId = atom<string | undefined>(undefined);
 // reset style state whenever selected instance change
 onSet($selectedInstanceSelector, () => {
   $selectedStyleState.set(undefined);
+  $temporaryTagStyleId.set(undefined);
 });
 
 /**
@@ -123,6 +126,7 @@ export type UploadingFileData = Simplify<
   {
     // common props
     assetId: string;
+    projectId?: string;
     fingerprintId: string;
     uploadName: string;
     type: AssetType;
@@ -155,6 +159,7 @@ export type PropertySizes = Partial<Record<CssProperty, UnitValue>>;
 export const $selectedInstanceSizes = atom<{
   unitSizes: UnitSizes;
   propertySizes: PropertySizes;
+  computedValues: Partial<Record<CssProperty, string>>;
 }>({
   unitSizes: {
     ch: 8,
@@ -165,6 +170,7 @@ export const $selectedInstanceSizes = atom<{
     px: 1,
   },
   propertySizes: {},
+  computedValues: {},
 });
 
 /**
@@ -176,8 +182,18 @@ export const $selectedInstanceRenderState = atom<
 >("notMounted");
 
 export const $selectedInstanceStatesByStyleSourceId = computed(
-  [$styles, $styleSourceSelections, $selectedInstance],
-  (styles, styleSourceSelections, selectedInstance) => {
+  [
+    $stylesIndex,
+    $styleSourceSelections,
+    $selectedInstance,
+    $temporaryTagStyleId,
+  ],
+  (
+    { stylesByStyleSourceId },
+    styleSourceSelections,
+    selectedInstance,
+    temporaryTagStyleId
+  ) => {
     const statesByStyleSourceId = new Map<StyleSource["id"], string[]>();
     if (selectedInstance === undefined) {
       return statesByStyleSourceId;
@@ -185,20 +201,22 @@ export const $selectedInstanceStatesByStyleSourceId = computed(
     const styleSourceIds = new Set(
       styleSourceSelections.get(selectedInstance.id)?.values
     );
-    for (const styleDecl of styles.values()) {
-      if (
-        styleDecl.state === undefined ||
-        styleSourceIds.has(styleDecl.styleSourceId) === false
-      ) {
-        continue;
-      }
-      let states = statesByStyleSourceId.get(styleDecl.styleSourceId);
-      if (states === undefined) {
-        states = [];
-        statesByStyleSourceId.set(styleDecl.styleSourceId, states);
-      }
-      if (states.includes(styleDecl.state) === false) {
-        states.push(styleDecl.state);
+    if (temporaryTagStyleId) {
+      styleSourceIds.add(temporaryTagStyleId);
+    }
+    for (const sourceId of styleSourceIds) {
+      for (const styleDecl of stylesByStyleSourceId.get(sourceId) ?? []) {
+        if (styleDecl.state === undefined) {
+          continue;
+        }
+        let states = statesByStyleSourceId.get(sourceId);
+        if (states === undefined) {
+          states = [];
+          statesByStyleSourceId.set(sourceId, states);
+        }
+        if (states.includes(styleDecl.state) === false) {
+          states.push(styleDecl.state);
+        }
       }
     }
     return statesByStyleSourceId;
@@ -206,11 +224,33 @@ export const $selectedInstanceStatesByStyleSourceId = computed(
 );
 
 export const $selectedInstanceStyleSources = computed(
-  [$styleSourceSelections, $styleSources, $selectedInstance],
-  (styleSourceSelections, styleSources, selectedInstance) => {
+  [
+    $styleSourceSelections,
+    $styleSources,
+    $selectedInstance,
+    $temporaryTagStyleId,
+  ],
+  (
+    styleSourceSelections,
+    styleSources,
+    selectedInstance,
+    temporaryTagStyleId
+  ) => {
     const selectedInstanceStyleSources: StyleSource[] = [];
     if (selectedInstance === undefined) {
       return selectedInstanceStyleSources;
+    }
+    const tag = temporaryTagStyleId
+      ? getTagFromStyleId(temporaryTagStyleId)
+      : undefined;
+    if (tag && temporaryTagStyleId) {
+      selectedInstanceStyleSources.push(
+        styleSources.get(temporaryTagStyleId) ?? {
+          type: "tag",
+          id: temporaryTagStyleId,
+          tag,
+        }
+      );
     }
     const styleSourceIds =
       styleSourceSelections.get(selectedInstance.id)?.values ?? [];
@@ -289,6 +329,9 @@ export const $selectedStyleSource = computed(
  * to display style values as remote
  */
 export const $selectedInstanceStates = atom(new Set<string>());
+export const $selectedInstanceStatesByInstanceId = atom(
+  new Map<string, Set<string>>()
+);
 
 export const $hoveredInstanceSelector = atom<undefined | InstanceSelector>(
   undefined
@@ -436,8 +479,12 @@ export const setBuilderMode = (mode: BuilderMode | null) => {
   if (mode === "design" && !$isDesignModeAllowed.get()) {
     toast.info("Design mode is not available for content edit links.");
 
-    $builderMode.set("content");
-    lastEditableBuilderMode = "content";
+    if ($isContentModeAllowed.get()) {
+      $builderMode.set("content");
+      lastEditableBuilderMode = "content";
+    } else {
+      $builderMode.set("preview");
+    }
     return;
   }
 

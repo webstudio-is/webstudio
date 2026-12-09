@@ -1,3 +1,18 @@
+import { pageCopyNamespaces } from "@webstudio-is/project-build/contracts";
+import { copyMcpPage } from "./mcp-page-copy";
+
+export const shouldRefreshFailedPageCopyArtifacts = (artifacts: {
+  assetIds: readonly unknown[];
+  folderIds: readonly unknown[];
+  unconfirmedAssetIds: readonly unknown[];
+  unconfirmedFolders: readonly unknown[];
+  reservations: readonly unknown[];
+}) =>
+  artifacts.assetIds.length > 0 ||
+  artifacts.folderIds.length > 0 ||
+  artifacts.unconfirmedAssetIds.length > 0 ||
+  artifacts.unconfirmedFolders.length > 0 ||
+  artifacts.reservations.length > 0;
 import { cwd, stdin, stdout, stderr } from "node:process";
 import { randomUUID } from "node:crypto";
 import {
@@ -30,7 +45,9 @@ import {
   publicApiOperationRequiresServerSupport,
   publicApiOperations,
   issueReportRecentFailureSchema,
+  issueReportRecentTargetSchema,
   type IssueReportRecentFailure,
+  type IssueReportRecentTarget,
 } from "@webstudio-is/protocol";
 import * as httpClient from "@webstudio-is/http-client";
 import packageJson from "../../package.json" with { type: "json" };
@@ -52,7 +69,14 @@ import {
 } from "@webstudio-is/content-engine/mdx";
 import { contentEngineLimits } from "@webstudio-is/content-engine/limits";
 import { assetQueryRequest } from "@webstudio-is/content-engine";
-import { assetType, getFileExtension } from "@webstudio-is/sdk";
+import {
+  assetType,
+  getAllPages,
+  getFileExtension,
+  getPagePath,
+} from "@webstudio-is/sdk";
+import { matchPathnameRoutes } from "@webstudio-is/wsauth";
+import { prepareMcpStyleSourcePasteData } from "./mcp-style-source-transfer";
 import { fontMetaUpdate } from "@webstudio-is/fonts";
 import { resolveApiConnection } from "../api-connection";
 import {
@@ -69,6 +93,7 @@ import {
   createCliProjectRestorePointStorage,
   createCliProjectSession,
   createIssueReportFailureTracker,
+  createIssueReportTargetTracker,
   createIssueReportRuntime,
   getCliProjectRestorePointsFile,
   getCliServerApiContract,
@@ -1094,6 +1119,140 @@ const getMcpOperationInput = (command: string, input: unknown) => {
   return input;
 };
 
+const createMcpPublishSession = () => {
+  const publishes = new Map<string, { sequence: number; logHandle?: string }>();
+  let sequence = 0;
+  let latestBuildId: string | undefined;
+  return {
+    begin() {
+      latestBuildId = undefined;
+      return ++sequence;
+    },
+    remember(callSequence: number, result: unknown) {
+      if (
+        isPlainRecord(result) === false ||
+        result.status !== "pending" ||
+        typeof result.buildId !== "string"
+      ) {
+        return;
+      }
+      publishes.set(result.buildId, {
+        sequence: callSequence,
+        logHandle:
+          typeof result.logHandle === "string" ? result.logHandle : undefined,
+      });
+      if (callSequence === sequence) {
+        latestBuildId = result.buildId;
+      }
+      if (publishes.size > 10) {
+        const oldest = [...publishes].reduce((left, right) =>
+          left[1].sequence < right[1].sequence ? left : right
+        )[0];
+        publishes.delete(oldest);
+      }
+    },
+    get(buildId: string | undefined) {
+      const selected = buildId ?? latestBuildId;
+      if (selected === undefined) {
+        throw createMcpInputError(
+          "No accepted publish is available in this MCP session.",
+          "PUBLISH_REQUIRED"
+        );
+      }
+      const publish = publishes.get(selected);
+      if (publish === undefined) {
+        throw createMcpInputError(
+          "This publish is not available in this MCP session.",
+          "PUBLISH_NOT_FOUND"
+        );
+      }
+      return { buildId: selected, logHandle: publish.logHandle };
+    },
+    getHandle(buildId: string) {
+      return publishes.get(buildId)?.logHandle;
+    },
+  };
+};
+
+const toMcpPublishLogPage = (value: unknown, cursor = 0) => {
+  if (isPlainRecord(value) === false || value.availability !== "available") {
+    return value;
+  }
+  const log = value.log;
+  if (
+    isPlainRecord(log) === false ||
+    log.encoding !== "base64url" ||
+    typeof log.chunk !== "string"
+  ) {
+    return value;
+  }
+  const bytes = Buffer.from(log.chunk, "base64url");
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  for (let trailingBytes = 0; trailingBytes <= 3; trailingBytes++) {
+    if (trailingBytes > 0 && log.complete !== false) {
+      break;
+    }
+    try {
+      const text = decoder.decode(
+        bytes.subarray(0, bytes.length - trailingBytes)
+      );
+      const nextCursor =
+        trailingBytes === 0
+          ? log.nextCursor
+          : typeof log.nextCursor === "number" &&
+              log.nextCursor === cursor + bytes.length
+            ? log.nextCursor - trailingBytes
+            : undefined;
+      if (
+        trailingBytes > 0 &&
+        (typeof nextCursor !== "number" || nextCursor <= cursor)
+      ) {
+        break;
+      }
+      const { chunk: _chunk, encoding: _encoding, ...metadata } = log;
+      return {
+        ...value,
+        log: {
+          ...metadata,
+          text,
+          ...(nextCursor === undefined ? {} : { nextCursor }),
+        },
+      };
+    } catch {
+      // Invalid UTF-8 stays in its original byte-exact base64url form.
+    }
+  }
+  return value;
+};
+
+const toMcpPublishOperation = (
+  operation: (typeof publicApiOperations)[number]
+) =>
+  operation.command === "get-publish-job"
+    ? {
+        ...operation,
+        inputSchema: {
+          type: "object" as const,
+          properties: { jobId: { type: "string" as const } },
+          required: ["jobId"],
+        },
+      }
+    : operation.command === "get-publish-log"
+      ? {
+          ...operation,
+          description:
+            "Read one page of the log for a publish started in this MCP session. Use nextCursor to continue. Publishes are forgotten when this MCP server stops.",
+          inputSchema: {
+            type: "object" as const,
+            properties: {
+              buildId: { type: "string" as const },
+              cursor: { type: "integer" as const, minimum: 0 },
+            },
+            required: [],
+          },
+        }
+      : operation;
+
 const publicApiOperationByCommand = new Map<
   string,
   (typeof publicApiOperations)[number]
@@ -1460,7 +1619,33 @@ const createMcpRunCheckpointStopPayload = ({
   };
 };
 
-const getMcpRunError = (error: unknown) => {
+const isPageCopyFailureDetails = (
+  details: unknown
+): details is Record<string, unknown> => {
+  if (isPlainRecord(details) === false) {
+    return false;
+  }
+  if (details.status !== "failed" && details.status !== "indeterminate") {
+    return false;
+  }
+  if (typeof details.code !== "string") {
+    return false;
+  }
+  if (details.pageId !== undefined && typeof details.pageId !== "string") {
+    return false;
+  }
+  const artifacts = details.artifacts;
+  return (
+    isPlainRecord(artifacts) &&
+    Array.isArray(artifacts.assetIds) &&
+    Array.isArray(artifacts.folderIds) &&
+    Array.isArray(artifacts.unconfirmedAssetIds) &&
+    Array.isArray(artifacts.unconfirmedFolders) &&
+    Array.isArray(artifacts.reservations)
+  );
+};
+
+export const getMcpRunError = (error: unknown) => {
   const issues = getCliErrorIssues(error);
   const isValidationError =
     error instanceof Error && error.name === "ZodError" && issues !== undefined;
@@ -1482,6 +1667,9 @@ const getMcpRunError = (error: unknown) => {
         : (getStableErrorCode(error) ?? "MCP_TOOL_FAILED"),
       message: getCliErrorMessage(error),
       ...(issues === undefined ? {} : { issues }),
+      ...(isPageCopyFailureDetails(error.details)
+        ? { details: error.details }
+        : {}),
     };
   }
   const code = isMissingApiAccessError(error)
@@ -1824,6 +2012,14 @@ const assertSingleOpCallToolSupported = (tool: string) => {
       { code: "BAD_REQUEST" }
     );
   }
+  if (tool === "preview.submit-form") {
+    throw Object.assign(
+      new Error(
+        "preview.submit-form requires a Preview owned by the same long-running MCP session or mcp run process."
+      ),
+      { code: "BAD_REQUEST" }
+    );
+  }
 };
 
 const getMcpDownloadAsset = async (
@@ -1850,50 +2046,129 @@ const getIssueReportFailureFile = (projectRoot: string, projectId?: string) =>
 
 const persistIssueReportFailure = async (
   filePath: string,
-  snapshot: { failure: IssueReportRecentFailure; at: number } | undefined
+  snapshot: { failure: IssueReportRecentFailure; at: number } | undefined,
+  targetSnapshot?: { target: IssueReportRecentTarget; at: number }[]
 ) => {
-  if (snapshot === undefined) {
+  if (snapshot === undefined && targetSnapshot === undefined) {
     await rm(filePath, { force: true }).catch(() => undefined);
     return;
   }
   const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
   try {
     await mkdir(path.dirname(filePath), { recursive: true });
-    await writeFile(temporaryPath, JSON.stringify(snapshot), "utf8");
+    await writeFile(
+      temporaryPath,
+      JSON.stringify({
+        ...snapshot,
+        ...(targetSnapshot === undefined ? {} : { targets: targetSnapshot }),
+      }),
+      "utf8"
+    );
     await rename(temporaryPath, filePath);
   } catch {
     await rm(temporaryPath, { force: true }).catch(() => undefined);
   }
 };
 
+const createIssueReportStateWriter = (
+  filePath: string,
+  write = persistIssueReportFailure
+) => {
+  let pending = Promise.resolve();
+  return (
+    snapshot: { failure: IssueReportRecentFailure; at: number } | undefined,
+    targetSnapshot?: { target: IssueReportRecentTarget; at: number }[]
+  ) => {
+    const persist = () => write(filePath, snapshot, targetSnapshot);
+    pending = pending.then(persist, persist);
+    return pending;
+  };
+};
+
 const restoreIssueReportFailure = async (
   filePath: string,
-  failureTracker: ReturnType<typeof createIssueReportFailureTracker>
+  failureTracker: ReturnType<typeof createIssueReportFailureTracker>,
+  targetTracker?: ReturnType<typeof createIssueReportTargetTracker>
 ) => {
   try {
     const value: unknown = JSON.parse(await readFile(filePath, "utf8"));
+    if (!isPlainRecord(value)) {
+      await rm(filePath, { force: true }).catch(() => undefined);
+      return;
+    }
+    const failure = issueReportRecentFailureSchema.safeParse(value.failure);
     if (
-      isPlainRecord(value) &&
+      failure.success &&
       typeof value.at === "number" &&
       Number.isSafeInteger(value.at)
     ) {
-      const failure = issueReportRecentFailureSchema.safeParse(value.failure);
-      if (failure.success) {
-        failureTracker.restore(failure.data, value.at);
+      failureTracker.restore(failure.data, value.at);
+    }
+    if (Array.isArray(value.targets)) {
+      for (const entry of value.targets.slice(0, 3)) {
+        if (!isPlainRecord(entry)) {
+          continue;
+        }
+        const target = issueReportRecentTargetSchema.safeParse(entry.target);
+        if (
+          target.success &&
+          typeof entry.at === "number" &&
+          Number.isSafeInteger(entry.at)
+        ) {
+          targetTracker?.restore(target.data, entry.at);
+        }
       }
-      if (
-        failure.success === false ||
-        failureTracker.snapshot() === undefined
-      ) {
-        await rm(filePath, { force: true }).catch(() => undefined);
-      }
-    } else {
+    }
+    if (
+      failureTracker.snapshot() === undefined &&
+      targetTracker?.snapshot() === undefined
+    ) {
       await rm(filePath, { force: true }).catch(() => undefined);
     }
   } catch {
     // Issue reporting is best effort; absent or malformed local diagnostics
     // must not prevent a project session from starting.
     await rm(filePath, { force: true }).catch(() => undefined);
+  }
+};
+
+const getIssueReportPageId = (
+  tool: string,
+  input: unknown,
+  pages: NonNullable<ProjectSessionSnapshot["state"]["pages"]> | undefined
+) => {
+  if (
+    pages === undefined ||
+    ![
+      "screenshot",
+      "screenshot.responsive",
+      "verify-page-responsive",
+      "get-page-by-path",
+    ].includes(tool) ||
+    !isPlainRecord(input) ||
+    ((tool === "screenshot" || tool === "screenshot.responsive") &&
+      (input.url !== undefined || input.baseUrl !== undefined)) ||
+    typeof input.path !== "string" ||
+    !input.path.startsWith("/") ||
+    input.path.startsWith("//")
+  ) {
+    return;
+  }
+  try {
+    const pathUrl = new URL(input.path, "https://webstudio.invalid");
+    if (pathUrl.origin !== "https://webstudio.invalid") {
+      return;
+    }
+    return matchPathnameRoutes(
+      getAllPages(pages).map((page) => ({
+        pattern: getPagePath(page.id, pages),
+        value: page.id,
+      })),
+      pathUrl.pathname
+    )?.value;
+  } catch {
+    // Report context is best effort and must not turn a tool call into an error.
+    return;
   }
 };
 
@@ -1926,13 +2201,24 @@ const createCliMcpHost = async ({
     },
   };
   const apiContract = await getCliServerApiContract(apiConnection);
-  const operations = getSupportedPublicApiOperations(apiContract);
+  const operations = getSupportedPublicApiOperations(apiContract).map(
+    toMcpPublishOperation
+  );
+  const publishSession = createMcpPublishSession();
   const failureTracker = createIssueReportFailureTracker();
+  const targetTracker = createIssueReportTargetTracker();
   const issueReportFailureFile = getIssueReportFailureFile(
     projectRoot,
     connection.projectId
   );
-  await restoreIssueReportFailure(issueReportFailureFile, failureTracker);
+  const persistIssueReportState = createIssueReportStateWriter(
+    issueReportFailureFile
+  );
+  await restoreIssueReportFailure(
+    issueReportFailureFile,
+    failureTracker,
+    targetTracker
+  );
   const session = createCliProjectSession({
     connection: apiConnection,
     projectRoot,
@@ -1948,6 +2234,7 @@ const createCliMcpHost = async ({
               getBuilderStateNamespacesByStatus(snapshot.freshness, status);
       return createIssueReportRuntime(failureTracker.get(), {
         projectId: connection.projectId,
+        recentTargets: targetTracker.getAll(),
         ...(namespacesByStatus === undefined
           ? {}
           : {
@@ -2037,7 +2324,71 @@ const createCliMcpHost = async ({
     onProjectSessionChange: previewFreshness.markStale,
     executeOperation: async ({ command, input, dryRun }) => {
       assertMcpToolServerSupport(command, apiContract, dryRun === true);
-      const operationInput = getMcpOperationInput(command, input);
+      let operationInput = getMcpOperationInput(command, input);
+      const publishSequence =
+        command === "publish" && dryRun !== true
+          ? publishSession.begin()
+          : undefined;
+      let unavailableLogBuildId: string | undefined;
+      if (command === "get-publish-log") {
+        const requestedBuildId =
+          isPlainRecord(operationInput) &&
+          typeof operationInput.buildId === "string"
+            ? operationInput.buildId
+            : undefined;
+        const publish = publishSession.get(requestedBuildId);
+        if (publish.logHandle === undefined) {
+          unavailableLogBuildId = publish.buildId;
+        } else {
+          operationInput = {
+            buildId: publish.buildId,
+            logHandle: publish.logHandle,
+            ...(isPlainRecord(operationInput) &&
+            typeof operationInput.cursor === "number"
+              ? { cursor: operationInput.cursor }
+              : {}),
+          };
+        }
+      }
+      if (
+        command === "get-publish-job" &&
+        isPlainRecord(operationInput) &&
+        typeof operationInput.jobId === "string"
+      ) {
+        const logHandle = publishSession.getHandle(operationInput.jobId);
+        if (logHandle !== undefined) {
+          operationInput = { ...operationInput, logHandle };
+        }
+      }
+      const projectOrigin = new URL(apiConnection.origin).origin;
+      if (command === "copy-design-token" && isPlainRecord(operationInput)) {
+        operationInput = { ...operationInput, sourceOrigin: projectOrigin };
+      }
+      if (
+        command === "paste-design-token" &&
+        isPlainRecord(operationInput) &&
+        typeof operationInput.data === "string"
+      ) {
+        operationInput = {
+          ...operationInput,
+          assetIds: await prepareMcpStyleSourcePasteData({
+            data: operationInput.data,
+            projectOrigin,
+            dryRun: dryRun === true,
+            download: (url) => fetch(url),
+            upload: (asset, data, detectMetadata) =>
+              httpClient.uploadAsset({
+                ...apiConnection,
+                upload: {
+                  asset: { ...asset, folderId: undefined },
+                  data,
+                  detectMetadata,
+                },
+              }),
+            refreshAssets: () => session.refresh(["assets"]),
+          }),
+        };
+      }
       const textAssetFeedback = await prepareTextAssetWriteFeedback({
         command,
         input,
@@ -2045,8 +2396,12 @@ const createCliMcpHost = async ({
         session,
       });
       const result = await executeProjectSessionApiOperation({
-        command,
-        input: operationInput,
+        command:
+          unavailableLogBuildId === undefined ? command : "get-publish-job",
+        input:
+          unavailableLogBuildId === undefined
+            ? operationInput
+            : { jobId: unavailableLogBuildId },
         connection: apiConnection,
         createProjectSession: () => session,
         apiContract,
@@ -2054,6 +2409,35 @@ const createCliMcpHost = async ({
       });
       if (dryRun !== true && shouldInvalidatePreview(command)) {
         previewFreshness.markStale();
+      }
+      if (unavailableLogBuildId !== undefined) {
+        return {
+          ...result,
+          operationId: "publish.getLog",
+          result: { availability: "unavailable" },
+        };
+      }
+      if (command === "publish" && publishSequence !== undefined) {
+        publishSession.remember(publishSequence, result.result);
+        if (isPlainRecord(result.result)) {
+          const { logHandle: _logHandle, ...publicResult } = result.result;
+          return { ...result, result: publicResult };
+        }
+      }
+      if (command === "get-publish-log") {
+        return {
+          ...result,
+          result: toMcpPublishLogPage(
+            result.result,
+            isPlainRecord(input) && typeof input.cursor === "number"
+              ? input.cursor
+              : 0
+          ),
+        };
+      }
+      if (command === "get-publish-job" && isPlainRecord(result.result)) {
+        const { logHandle: _logHandle, ...publicResult } = result.result;
+        return { ...result, result: publicResult };
       }
       return withTextAssetWriteFeedback({
         command,
@@ -2090,6 +2474,44 @@ const createCliMcpHost = async ({
         }
         return result;
       },
+    },
+    async copyPage(args, { dryRun }) {
+      const result = await copyMcpPage({
+        args,
+        dryRun,
+        destination: apiConnection,
+        source: {
+          ...(await resolveApiConnection(
+            undefined,
+            projectRoot,
+            args.sourceProjectId
+          )),
+          headers: apiCompatibilityHeaders,
+        },
+      });
+      if (dryRun !== true) {
+        if ("pageId" in result && !("status" in result)) {
+          previewFreshness.markStale();
+          await session
+            .refresh([...pageCopyNamespaces, "assetFolders"])
+            .catch(() => undefined);
+        } else if ("status" in result && result.status === "indeterminate") {
+          previewFreshness.markStale();
+          await session
+            .refresh([...pageCopyNamespaces, "assetFolders"])
+            .catch(() => undefined);
+        } else if (
+          "status" in result &&
+          result.status === "failed" &&
+          shouldRefreshFailedPageCopyArtifacts(result.artifacts)
+        ) {
+          previewFreshness.markStale();
+          await session
+            .refresh(["assets", "assetFolders"])
+            .catch(() => undefined);
+        }
+      }
+      return result;
     },
     async importProject(input) {
       importErrorMessage = "Project import failed.";
@@ -2193,6 +2615,17 @@ const createCliMcpHost = async ({
         mode: result.mode,
       };
     },
+    async submitPreviewForm(input) {
+      return await previewHandlers.submitForm(input);
+    },
+    async simulateForm(input) {
+      await session.assertPermit("api");
+      await session.assertPermit("build");
+      return await httpClient.simulateFormSubmission({
+        ...apiConnection,
+        ...input,
+      });
+    },
     async getPreviewStatus() {
       return { ...preview.status(), ...previewFreshness.status() };
     },
@@ -2265,16 +2698,42 @@ const createCliMcpHost = async ({
     ) {
       if (canonicalTool !== "report-issue") {
         failureTracker.record(canonicalTool, error, elapsedMs, input);
-        await persistIssueReportFailure(
-          issueReportFailureFile,
-          failureTracker.snapshot()
+        targetTracker.record(
+          canonicalTool,
+          input,
+          getIssueReportPageId(
+            canonicalTool,
+            input,
+            session.snapshot?.state.pages
+          )
+        );
+        await persistIssueReportState(
+          failureTracker.snapshot(),
+          targetTracker.snapshot()
         );
       }
     },
-    async recordToolSuccess(canonicalTool: string) {
+    async recordToolSuccess(canonicalTool: string, input: unknown) {
       failureTracker.succeed(canonicalTool);
       if (canonicalTool === "report-issue") {
-        await persistIssueReportFailure(issueReportFailureFile, undefined);
+        targetTracker.clear();
+        await persistIssueReportState(undefined);
+      } else {
+        const hasTarget = targetTracker.record(
+          canonicalTool,
+          input,
+          getIssueReportPageId(
+            canonicalTool,
+            input,
+            session.snapshot?.state.pages
+          )
+        );
+        if (hasTarget) {
+          await persistIssueReportState(
+            failureTracker.snapshot(),
+            targetTracker.snapshot()
+          );
+        }
       }
     },
     reportLog(message: string) {
@@ -2321,6 +2780,10 @@ const assertMcpToolServerSupport = (
   contract: CliServerApiContract,
   dryRun = false
 ) => {
+  if (tool === "copy-page") {
+    // This name is a host workflow. Its handler preflights both connections.
+    return;
+  }
   const operation = publicApiOperationByCommand.get(tool as PublicApiCommand);
   if (operation === undefined) {
     return;
@@ -2476,7 +2939,7 @@ export const mcpSingleOpCall = async (options: McpSingleOpCallOptions) => {
           printJson(result.structuredContent);
           throw new HandledCliError();
         }
-        await recordToolSuccess(tool);
+        await recordToolSuccess(tool, input);
         if (
           tool === "checkpoint.ack" &&
           persistedCheckpoint?.nextCommand !== undefined &&
@@ -2612,7 +3075,7 @@ const runMcpProjectsBatch = async ({
               throw error;
             }
             await callSucceeded(index + 1);
-            await recordToolSuccess(call.tool);
+            await recordToolSuccess(call.tool, call.input);
             const nextTool = project.calls[index + 1]?.tool;
             if (
               checkpoint !== undefined &&
@@ -2703,7 +3166,9 @@ export const mcpRun = async (options: McpRunOptions) => {
         input: unknown
       ) => Promise<void>)
     | undefined;
-  let recordToolSuccess: ((tool: string) => Promise<void>) | undefined;
+  let recordToolSuccess:
+    | ((tool: string, input: unknown) => Promise<void>)
+    | undefined;
   let disposeHost: () => Promise<void> = async () => undefined;
   try {
     const mcpHost = await createCliMcpHost({
@@ -2753,7 +3218,7 @@ export const mcpRun = async (options: McpRunOptions) => {
           scope,
         });
         const session = result.structuredContent.meta.session;
-        await recordToolSuccess?.(call.tool);
+        await recordToolSuccess?.(call.tool, call.input);
         const committed =
           session === undefined ? "" : `; committed=${session.committed}`;
         stderr.write(
@@ -2961,6 +3426,8 @@ export const mcp = async (
 };
 
 export const __testing__ = {
+  createIssueReportStateWriter,
+  getIssueReportPageId,
   getMcpDownloadAsset,
   getIssueReportFailureFile,
   persistIssueReportFailure,
@@ -2986,6 +3453,9 @@ export const __testing__ = {
   createMcpRunCheckpointStopPayload,
   getLoadedProjectSessionSnapshot,
   getMcpOperationInput,
+  createMcpPublishSession,
+  toMcpPublishLogPage,
+  toMcpPublishOperation,
   prepareTextAssetWriteFeedback,
   withTextAssetWriteFeedback,
   validateDownloadedTextAsset,

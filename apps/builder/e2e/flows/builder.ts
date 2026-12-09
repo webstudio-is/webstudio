@@ -1,12 +1,9 @@
-import type { Frame, Page } from "@playwright/test";
+import type { Frame, Page, Request, Response } from "@playwright/test";
 import { getProjectBuilderUrl } from "../test";
+import { measure } from "../perf";
 
 const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-const builderNetworkIdleTimeout =
-  Number.parseInt(process.env.E2E_BUILDER_NETWORK_IDLE_TIMEOUT_MS ?? "", 10) ||
-  5_000;
 
 export const getCanvasInstanceSelector = (instanceSelector: string[]) =>
   `[data-ws-selector="${instanceSelector.join(",")}"]`;
@@ -110,15 +107,51 @@ export const waitForCanvasTextHidden = async ({
   });
 };
 
-export const dismissBlockingAlerts = async ({ page }: { page: Page }) => {
+const openBuilderPage = async (page: Page, url: string): Promise<Frame> => {
   const startedAt = Date.now();
-  while (Date.now() - startedAt < 3_000) {
-    const dismissButton = page.getByRole("button", { name: "Dismiss" });
-    if (await dismissButton.isVisible({ timeout: 500 }).catch(() => false)) {
-      await dismissButton.click();
-      return;
+  let dataRequestAt: number | undefined;
+  let dataResponseAt: number | undefined;
+  let dataFinishedAt: number | undefined;
+  const isDataRequest = (request: Request) =>
+    new URL(request.url()).pathname.includes("build.loadData");
+  const onRequest = (request: Request) => {
+    if (isDataRequest(request)) {
+      dataRequestAt ??= Date.now();
     }
-    await delay(100);
+  };
+  const onResponse = (response: Response) => {
+    if (isDataRequest(response.request())) {
+      dataResponseAt ??= Date.now();
+    }
+  };
+  const onRequestFinished = (request: Request) => {
+    if (isDataRequest(request)) {
+      dataFinishedAt = Date.now();
+    }
+  };
+  page.on("request", onRequest);
+  page.on("response", onResponse);
+  page.on("requestfinished", onRequestFinished);
+  try {
+    await measure("builder page navigation", () => page.goto(url));
+    const navigationEndedAt = Date.now();
+    const canvas = await measure("builder canvas iframe attached", () =>
+      waitForCanvasFrame({ page })
+    );
+    const iframeAttachedAt = Date.now();
+    console.info(
+      `[e2e:load] navigation=${navigationEndedAt - startedAt}ms data_request=${dataRequestAt === undefined ? "none" : dataRequestAt - startedAt + "ms"} data_response=${dataResponseAt === undefined ? "none" : dataResponseAt - startedAt + "ms"} data_finished=${dataFinishedAt === undefined ? "none" : dataFinishedAt - startedAt + "ms"} iframe_attached=${iframeAttachedAt - startedAt}ms`
+    );
+    await measure("builder loading indicator hidden", () =>
+      page
+        .getByRole("progressbar")
+        .waitFor({ state: "hidden", timeout: 30_000 })
+    );
+    return canvas;
+  } finally {
+    page.off("request", onRequest);
+    page.off("response", onResponse);
+    page.off("requestfinished", onRequestFinished);
   }
 };
 
@@ -143,13 +176,7 @@ export const openProjectBuilder = async ({
   if (pageId !== undefined) {
     url.searchParams.set("pageId", pageId);
   }
-  await page.goto(url.href);
-  await page
-    .waitForLoadState("networkidle", { timeout: builderNetworkIdleTimeout })
-    .catch(() => undefined);
-  const canvas = await waitForCanvasFrame({ page });
-  await dismissBlockingAlerts({ page });
-  return canvas;
+  return await openBuilderPage(page, url.href);
 };
 
 export const openBuilderUrl = async ({
@@ -159,11 +186,5 @@ export const openBuilderUrl = async ({
   page: Page;
   url: string;
 }): Promise<Frame> => {
-  await page.goto(url);
-  await page
-    .waitForLoadState("networkidle", { timeout: builderNetworkIdleTimeout })
-    .catch(() => undefined);
-  const canvas = await waitForCanvasFrame({ page });
-  await dismissBlockingAlerts({ page });
-  return canvas;
+  return await openBuilderPage(page, url);
 };

@@ -3,7 +3,7 @@ import {
   BindingControl,
   BindingPopover,
   type BindingVariant,
-} from "./binding-popover";
+} from "./binding-dialog/binding-popover";
 
 export type BindingState = {
   overwritable: boolean;

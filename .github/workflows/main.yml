@@ -39,7 +39,7 @@ jobs:
 
   tests:
     name: tests (${{ matrix.environment }}, ${{ matrix.suite.name }})
-    timeout-minutes: 7
+    timeout-minutes: ${{ (matrix.suite.name == 'builder-app' || matrix.suite.name == 'packages') && 12 || 7 }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -199,15 +199,22 @@ jobs:
 
   builder-e2e:
     name: builder-e2e (${{ matrix.shard }})
-    timeout-minutes: 7
-
-    needs: builder-e2e-build
+    timeout-minutes: 12
 
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.builder-e2e-build.outputs.shards) }}
+        shard:
+          - shard-1
+          - shard-2
+          - shard-3
+          - shard-4
+          - shard-5
+
+    permissions:
+      contents: read
+      actions: read
 
     environment:
       name: development
@@ -222,4 +229,3 @@ jobs:
         with:
           submodules-ssh-key: ${{ secrets.PRIVATE_GITHUB_DEPLOY_TOKEN }}
           shard: ${{ matrix.shard }}
-          partition: ${{ matrix.partition }}

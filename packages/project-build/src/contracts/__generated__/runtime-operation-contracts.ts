@@ -5213,6 +5213,7 @@ export const runtimeOperationContractData = [
     id: "pages.updateSettings",
     command: "update-page-settings",
     client: "updatePageSettings",
+    permit: "edit",
     kind: "mutation",
     inputSchema: {
       type: "object",
@@ -5475,6 +5476,9 @@ export const runtimeOperationContractData = [
             contactEmail: {
               type: "string",
             },
+            emailSender: {
+              type: "string",
+            },
             faviconAssetId: {
               type: "string",
             },
@@ -5580,6 +5584,16 @@ export const runtimeOperationContractData = [
               ],
             },
             contactEmail: {
+              anyOf: [
+                {
+                  type: "string",
+                },
+                {
+                  type: "null",
+                },
+              ],
+            },
+            emailSender: {
               anyOf: [
                 {
                   type: "string",
@@ -7615,6 +7629,7 @@ export const runtimeOperationContractData = [
     id: "pageTemplates.createPage",
     command: "create-page-from-template",
     client: "createPageFromTemplate",
+    permit: "edit",
     kind: "mutation",
     inputSchema: {
       type: "object",
@@ -8022,7 +8037,156 @@ export const runtimeOperationContractData = [
                   type: "string",
                   const: "page",
                 },
-                page: {},
+                page: {
+                  type: "object",
+                  properties: {
+                    id: {
+                      type: "string",
+                    },
+                    name: {
+                      type: "string",
+                    },
+                    title: {
+                      type: "string",
+                    },
+                    history: {
+                      type: "array",
+                      items: {
+                        type: "string",
+                      },
+                    },
+                    rootInstanceId: {
+                      type: "string",
+                    },
+                    systemDataSourceId: {
+                      type: "string",
+                    },
+                    meta: {
+                      type: "object",
+                      properties: {
+                        description: {
+                          type: "string",
+                        },
+                        title: {
+                          type: "string",
+                        },
+                        excludePageFromSearch: {
+                          type: "string",
+                        },
+                        language: {
+                          type: "string",
+                        },
+                        socialImageAssetId: {
+                          type: "string",
+                        },
+                        socialImageUrl: {
+                          type: "string",
+                        },
+                        status: {
+                          type: "string",
+                        },
+                        redirect: {
+                          type: "string",
+                        },
+                        documentType: {
+                          type: "string",
+                          enum: ["html", "xml", "text"],
+                        },
+                        content: {
+                          type: "string",
+                        },
+                        auth: {
+                          anyOf: [
+                            {
+                              type: "object",
+                              properties: {
+                                method: {
+                                  type: "string",
+                                  const: "basic",
+                                },
+                                login: {
+                                  type: "string",
+                                },
+                                password: {
+                                  type: "string",
+                                },
+                              },
+                              required: ["method", "login", "password"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "basic",
+                                },
+                                login: {
+                                  type: "string",
+                                },
+                                password: {
+                                  type: "string",
+                                },
+                              },
+                              required: ["type", "login", "password"],
+                            },
+                          ],
+                        },
+                        custom: {
+                          type: "array",
+                          items: {
+                            type: "object",
+                            properties: {
+                              property: {
+                                type: "string",
+                              },
+                              content: {
+                                type: "string",
+                              },
+                            },
+                            required: ["property", "content"],
+                          },
+                        },
+                      },
+                      required: [],
+                    },
+                    marketplace: {
+                      type: "object",
+                      properties: {
+                        include: {
+                          type: "boolean",
+                        },
+                        category: {
+                          type: "string",
+                        },
+                        thumbnailAssetId: {
+                          type: "string",
+                        },
+                      },
+                      required: [],
+                    },
+                    path: {
+                      anyOf: [
+                        {
+                          type: "string",
+                        },
+                        {
+                          type: "string",
+                        },
+                      ],
+                    },
+                    isDraft: {
+                      type: "boolean",
+                    },
+                  },
+                  required: [
+                    "id",
+                    "name",
+                    "title",
+                    "rootInstanceId",
+                    "meta",
+                    "path",
+                  ],
+                },
                 rootFragment: {
                   type: "object",
                   properties: {
@@ -8643,7 +8807,53 @@ export const runtimeOperationContractData = [
                                 type: "string",
                                 const: "graphql",
                               },
+                              {
+                                type: "string",
+                                const: "email",
+                              },
                             ],
+                          },
+                          email: {
+                            type: "object",
+                            properties: {
+                              recipientMode: {
+                                type: "string",
+                                enum: ["project", "custom", "visitor"],
+                              },
+                              recipients: {
+                                type: "string",
+                              },
+                              visitorEmailField: {
+                                type: "string",
+                              },
+                              sender: {
+                                type: "string",
+                              },
+                              senderExpression: {
+                                type: "string",
+                              },
+                              recipientsExpression: {
+                                type: "string",
+                              },
+                              subject: {
+                                type: "string",
+                              },
+                              body: {
+                                type: "string",
+                              },
+                              confirmationSubject: {
+                                type: "string",
+                                enum: ["formSubject", "default"],
+                              },
+                              confirmationBody: {
+                                type: "string",
+                                const: "default",
+                              },
+                              includeAttachments: {
+                                type: "boolean",
+                              },
+                            },
+                            required: [],
                           },
                           method: {
                             anyOf: [
@@ -8700,6 +8910,10 @@ export const runtimeOperationContractData = [
                           },
                           body: {
                             type: "string",
+                          },
+                          bodyFormat: {
+                            type: "string",
+                            enum: ["auto", "json", "multipart"],
                           },
                         },
                         required: ["id", "name", "method", "url", "headers"],
@@ -11184,6 +11398,38 @@ export const runtimeOperationContractData = [
                               },
                             },
                             required: ["type", "id", "name"],
+                          },
+                          {
+                            type: "object",
+                            properties: {
+                              type: {
+                                type: "string",
+                                const: "tag",
+                              },
+                              id: {
+                                type: "string",
+                              },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
+                              tag: {
+                                type: "string",
+                              },
+                            },
+                            required: ["type", "id", "tag"],
                           },
                           {
                             type: "object",
@@ -11891,7 +12137,53 @@ export const runtimeOperationContractData = [
                                 type: "string",
                                 const: "graphql",
                               },
+                              {
+                                type: "string",
+                                const: "email",
+                              },
                             ],
+                          },
+                          email: {
+                            type: "object",
+                            properties: {
+                              recipientMode: {
+                                type: "string",
+                                enum: ["project", "custom", "visitor"],
+                              },
+                              recipients: {
+                                type: "string",
+                              },
+                              visitorEmailField: {
+                                type: "string",
+                              },
+                              sender: {
+                                type: "string",
+                              },
+                              senderExpression: {
+                                type: "string",
+                              },
+                              recipientsExpression: {
+                                type: "string",
+                              },
+                              subject: {
+                                type: "string",
+                              },
+                              body: {
+                                type: "string",
+                              },
+                              confirmationSubject: {
+                                type: "string",
+                                enum: ["formSubject", "default"],
+                              },
+                              confirmationBody: {
+                                type: "string",
+                                const: "default",
+                              },
+                              includeAttachments: {
+                                type: "boolean",
+                              },
+                            },
+                            required: [],
                           },
                           method: {
                             anyOf: [
@@ -11948,6 +12240,10 @@ export const runtimeOperationContractData = [
                           },
                           body: {
                             type: "string",
+                          },
+                          bodyFormat: {
+                            type: "string",
+                            enum: ["auto", "json", "multipart"],
                           },
                         },
                         required: ["id", "name", "method", "url", "headers"],
@@ -14438,6 +14734,38 @@ export const runtimeOperationContractData = [
                             properties: {
                               type: {
                                 type: "string",
+                                const: "tag",
+                              },
+                              id: {
+                                type: "string",
+                              },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
+                              tag: {
+                                type: "string",
+                              },
+                            },
+                            required: ["type", "id", "tag"],
+                          },
+                          {
+                            type: "object",
+                            properties: {
+                              type: {
+                                type: "string",
                                 const: "local",
                               },
                               id: {
@@ -14520,7 +14848,7 @@ export const runtimeOperationContractData = [
                   ],
                 },
               },
-              required: ["type", "rootFragment", "bodyFragment"],
+              required: ["type", "page", "rootFragment", "bodyFragment"],
             },
             {
               type: "object",
@@ -14529,7 +14857,115 @@ export const runtimeOperationContractData = [
                   type: "string",
                   const: "template",
                 },
-                template: {},
+                template: {
+                  type: "object",
+                  properties: {
+                    id: {
+                      type: "string",
+                    },
+                    name: {
+                      type: "string",
+                    },
+                    title: {
+                      type: "string",
+                    },
+                    rootInstanceId: {
+                      type: "string",
+                    },
+                    systemDataSourceId: {
+                      type: "string",
+                    },
+                    meta: {
+                      type: "object",
+                      properties: {
+                        description: {
+                          type: "string",
+                        },
+                        title: {
+                          type: "string",
+                        },
+                        excludePageFromSearch: {
+                          type: "string",
+                        },
+                        language: {
+                          type: "string",
+                        },
+                        socialImageAssetId: {
+                          type: "string",
+                        },
+                        socialImageUrl: {
+                          type: "string",
+                        },
+                        status: {
+                          type: "string",
+                        },
+                        redirect: {
+                          type: "string",
+                        },
+                        documentType: {
+                          type: "string",
+                          enum: ["html", "xml", "text"],
+                        },
+                        content: {
+                          type: "string",
+                        },
+                        auth: {
+                          anyOf: [
+                            {
+                              type: "object",
+                              properties: {
+                                method: {
+                                  type: "string",
+                                  const: "basic",
+                                },
+                                login: {
+                                  type: "string",
+                                },
+                                password: {
+                                  type: "string",
+                                },
+                              },
+                              required: ["method", "login", "password"],
+                            },
+                            {
+                              type: "object",
+                              properties: {
+                                type: {
+                                  type: "string",
+                                  const: "basic",
+                                },
+                                login: {
+                                  type: "string",
+                                },
+                                password: {
+                                  type: "string",
+                                },
+                              },
+                              required: ["type", "login", "password"],
+                            },
+                          ],
+                        },
+                        custom: {
+                          type: "array",
+                          items: {
+                            type: "object",
+                            properties: {
+                              property: {
+                                type: "string",
+                              },
+                              content: {
+                                type: "string",
+                              },
+                            },
+                            required: ["property", "content"],
+                          },
+                        },
+                      },
+                      required: [],
+                    },
+                  },
+                  required: ["id", "name", "title", "rootInstanceId", "meta"],
+                },
                 rootFragment: {
                   type: "object",
                   properties: {
@@ -15150,7 +15586,53 @@ export const runtimeOperationContractData = [
                                 type: "string",
                                 const: "graphql",
                               },
+                              {
+                                type: "string",
+                                const: "email",
+                              },
                             ],
+                          },
+                          email: {
+                            type: "object",
+                            properties: {
+                              recipientMode: {
+                                type: "string",
+                                enum: ["project", "custom", "visitor"],
+                              },
+                              recipients: {
+                                type: "string",
+                              },
+                              visitorEmailField: {
+                                type: "string",
+                              },
+                              sender: {
+                                type: "string",
+                              },
+                              senderExpression: {
+                                type: "string",
+                              },
+                              recipientsExpression: {
+                                type: "string",
+                              },
+                              subject: {
+                                type: "string",
+                              },
+                              body: {
+                                type: "string",
+                              },
+                              confirmationSubject: {
+                                type: "string",
+                                enum: ["formSubject", "default"],
+                              },
+                              confirmationBody: {
+                                type: "string",
+                                const: "default",
+                              },
+                              includeAttachments: {
+                                type: "boolean",
+                              },
+                            },
+                            required: [],
                           },
                           method: {
                             anyOf: [
@@ -15207,6 +15689,10 @@ export const runtimeOperationContractData = [
                           },
                           body: {
                             type: "string",
+                          },
+                          bodyFormat: {
+                            type: "string",
+                            enum: ["auto", "json", "multipart"],
                           },
                         },
                         required: ["id", "name", "method", "url", "headers"],
@@ -17691,6 +18177,38 @@ export const runtimeOperationContractData = [
                               },
                             },
                             required: ["type", "id", "name"],
+                          },
+                          {
+                            type: "object",
+                            properties: {
+                              type: {
+                                type: "string",
+                                const: "tag",
+                              },
+                              id: {
+                                type: "string",
+                              },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
+                              tag: {
+                                type: "string",
+                              },
+                            },
+                            required: ["type", "id", "tag"],
                           },
                           {
                             type: "object",
@@ -18398,7 +18916,53 @@ export const runtimeOperationContractData = [
                                 type: "string",
                                 const: "graphql",
                               },
+                              {
+                                type: "string",
+                                const: "email",
+                              },
                             ],
+                          },
+                          email: {
+                            type: "object",
+                            properties: {
+                              recipientMode: {
+                                type: "string",
+                                enum: ["project", "custom", "visitor"],
+                              },
+                              recipients: {
+                                type: "string",
+                              },
+                              visitorEmailField: {
+                                type: "string",
+                              },
+                              sender: {
+                                type: "string",
+                              },
+                              senderExpression: {
+                                type: "string",
+                              },
+                              recipientsExpression: {
+                                type: "string",
+                              },
+                              subject: {
+                                type: "string",
+                              },
+                              body: {
+                                type: "string",
+                              },
+                              confirmationSubject: {
+                                type: "string",
+                                enum: ["formSubject", "default"],
+                              },
+                              confirmationBody: {
+                                type: "string",
+                                const: "default",
+                              },
+                              includeAttachments: {
+                                type: "boolean",
+                              },
+                            },
+                            required: [],
                           },
                           method: {
                             anyOf: [
@@ -18455,6 +19019,10 @@ export const runtimeOperationContractData = [
                           },
                           body: {
                             type: "string",
+                          },
+                          bodyFormat: {
+                            type: "string",
+                            enum: ["auto", "json", "multipart"],
                           },
                         },
                         required: ["id", "name", "method", "url", "headers"],
@@ -20945,6 +21513,38 @@ export const runtimeOperationContractData = [
                             properties: {
                               type: {
                                 type: "string",
+                                const: "tag",
+                              },
+                              id: {
+                                type: "string",
+                              },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
+                              tag: {
+                                type: "string",
+                              },
+                            },
+                            required: ["type", "id", "tag"],
+                          },
+                          {
+                            type: "object",
+                            properties: {
+                              type: {
+                                type: "string",
                                 const: "local",
                               },
                               id: {
@@ -21027,7 +21627,7 @@ export const runtimeOperationContractData = [
                   ],
                 },
               },
-              required: ["type", "rootFragment", "bodyFragment"],
+              required: ["type", "template", "rootFragment", "bodyFragment"],
             },
             {
               $ref: "#/$defs/__schema2",
@@ -23714,7 +24314,34 @@ export const runtimeOperationContractData = [
               type: "string",
               const: "folder",
             },
-            folder: {},
+            folder: {
+              type: "object",
+              properties: {
+                id: {
+                  type: "string",
+                },
+                name: {
+                  type: "string",
+                },
+                slug: {
+                  type: "string",
+                },
+                children: {
+                  type: "array",
+                  items: {
+                    anyOf: [
+                      {
+                        type: "string",
+                      },
+                      {
+                        type: "string",
+                      },
+                    ],
+                  },
+                },
+              },
+              required: ["id", "name", "slug", "children"],
+            },
             children: {
               type: "array",
               items: {
@@ -23726,7 +24353,156 @@ export const runtimeOperationContractData = [
                         type: "string",
                         const: "page",
                       },
-                      page: {},
+                      page: {
+                        type: "object",
+                        properties: {
+                          id: {
+                            type: "string",
+                          },
+                          name: {
+                            type: "string",
+                          },
+                          title: {
+                            type: "string",
+                          },
+                          history: {
+                            type: "array",
+                            items: {
+                              type: "string",
+                            },
+                          },
+                          rootInstanceId: {
+                            type: "string",
+                          },
+                          systemDataSourceId: {
+                            type: "string",
+                          },
+                          meta: {
+                            type: "object",
+                            properties: {
+                              description: {
+                                type: "string",
+                              },
+                              title: {
+                                type: "string",
+                              },
+                              excludePageFromSearch: {
+                                type: "string",
+                              },
+                              language: {
+                                type: "string",
+                              },
+                              socialImageAssetId: {
+                                type: "string",
+                              },
+                              socialImageUrl: {
+                                type: "string",
+                              },
+                              status: {
+                                type: "string",
+                              },
+                              redirect: {
+                                type: "string",
+                              },
+                              documentType: {
+                                type: "string",
+                                enum: ["html", "xml", "text"],
+                              },
+                              content: {
+                                type: "string",
+                              },
+                              auth: {
+                                anyOf: [
+                                  {
+                                    type: "object",
+                                    properties: {
+                                      method: {
+                                        type: "string",
+                                        const: "basic",
+                                      },
+                                      login: {
+                                        type: "string",
+                                      },
+                                      password: {
+                                        type: "string",
+                                      },
+                                    },
+                                    required: ["method", "login", "password"],
+                                  },
+                                  {
+                                    type: "object",
+                                    properties: {
+                                      type: {
+                                        type: "string",
+                                        const: "basic",
+                                      },
+                                      login: {
+                                        type: "string",
+                                      },
+                                      password: {
+                                        type: "string",
+                                      },
+                                    },
+                                    required: ["type", "login", "password"],
+                                  },
+                                ],
+                              },
+                              custom: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    property: {
+                                      type: "string",
+                                    },
+                                    content: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["property", "content"],
+                                },
+                              },
+                            },
+                            required: [],
+                          },
+                          marketplace: {
+                            type: "object",
+                            properties: {
+                              include: {
+                                type: "boolean",
+                              },
+                              category: {
+                                type: "string",
+                              },
+                              thumbnailAssetId: {
+                                type: "string",
+                              },
+                            },
+                            required: [],
+                          },
+                          path: {
+                            anyOf: [
+                              {
+                                type: "string",
+                              },
+                              {
+                                type: "string",
+                              },
+                            ],
+                          },
+                          isDraft: {
+                            type: "boolean",
+                          },
+                        },
+                        required: [
+                          "id",
+                          "name",
+                          "title",
+                          "rootInstanceId",
+                          "meta",
+                          "path",
+                        ],
+                      },
                       rootFragment: {
                         type: "object",
                         properties: {
@@ -24364,7 +25140,53 @@ export const runtimeOperationContractData = [
                                       type: "string",
                                       const: "graphql",
                                     },
+                                    {
+                                      type: "string",
+                                      const: "email",
+                                    },
                                   ],
+                                },
+                                email: {
+                                  type: "object",
+                                  properties: {
+                                    recipientMode: {
+                                      type: "string",
+                                      enum: ["project", "custom", "visitor"],
+                                    },
+                                    recipients: {
+                                      type: "string",
+                                    },
+                                    visitorEmailField: {
+                                      type: "string",
+                                    },
+                                    sender: {
+                                      type: "string",
+                                    },
+                                    senderExpression: {
+                                      type: "string",
+                                    },
+                                    recipientsExpression: {
+                                      type: "string",
+                                    },
+                                    subject: {
+                                      type: "string",
+                                    },
+                                    body: {
+                                      type: "string",
+                                    },
+                                    confirmationSubject: {
+                                      type: "string",
+                                      enum: ["formSubject", "default"],
+                                    },
+                                    confirmationBody: {
+                                      type: "string",
+                                      const: "default",
+                                    },
+                                    includeAttachments: {
+                                      type: "boolean",
+                                    },
+                                  },
+                                  required: [],
                                 },
                                 method: {
                                   anyOf: [
@@ -24421,6 +25243,10 @@ export const runtimeOperationContractData = [
                                 },
                                 body: {
                                   type: "string",
+                                },
+                                bodyFormat: {
+                                  type: "string",
+                                  enum: ["auto", "json", "multipart"],
                                 },
                               },
                               required: [
@@ -27096,6 +27922,38 @@ export const runtimeOperationContractData = [
                                     },
                                   },
                                   required: ["type", "id", "name"],
+                                },
+                                {
+                                  type: "object",
+                                  properties: {
+                                    type: {
+                                      type: "string",
+                                      const: "tag",
+                                    },
+                                    id: {
+                                      type: "string",
+                                    },
+                                    states: {
+                                      type: "array",
+                                      items: {
+                                        type: "object",
+                                        properties: {
+                                          selector: {
+                                            type: "string",
+                                            minLength: 1,
+                                          },
+                                          label: {
+                                            type: "string",
+                                          },
+                                        },
+                                        required: ["selector"],
+                                      },
+                                    },
+                                    tag: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["type", "id", "tag"],
                                 },
                                 {
                                   type: "object",
@@ -27820,7 +28678,53 @@ export const runtimeOperationContractData = [
                                       type: "string",
                                       const: "graphql",
                                     },
+                                    {
+                                      type: "string",
+                                      const: "email",
+                                    },
                                   ],
+                                },
+                                email: {
+                                  type: "object",
+                                  properties: {
+                                    recipientMode: {
+                                      type: "string",
+                                      enum: ["project", "custom", "visitor"],
+                                    },
+                                    recipients: {
+                                      type: "string",
+                                    },
+                                    visitorEmailField: {
+                                      type: "string",
+                                    },
+                                    sender: {
+                                      type: "string",
+                                    },
+                                    senderExpression: {
+                                      type: "string",
+                                    },
+                                    recipientsExpression: {
+                                      type: "string",
+                                    },
+                                    subject: {
+                                      type: "string",
+                                    },
+                                    body: {
+                                      type: "string",
+                                    },
+                                    confirmationSubject: {
+                                      type: "string",
+                                      enum: ["formSubject", "default"],
+                                    },
+                                    confirmationBody: {
+                                      type: "string",
+                                      const: "default",
+                                    },
+                                    includeAttachments: {
+                                      type: "boolean",
+                                    },
+                                  },
+                                  required: [],
                                 },
                                 method: {
                                   anyOf: [
@@ -27877,6 +28781,10 @@ export const runtimeOperationContractData = [
                                 },
                                 body: {
                                   type: "string",
+                                },
+                                bodyFormat: {
+                                  type: "string",
+                                  enum: ["auto", "json", "multipart"],
                                 },
                               },
                               required: [
@@ -30558,6 +31466,38 @@ export const runtimeOperationContractData = [
                                   properties: {
                                     type: {
                                       type: "string",
+                                      const: "tag",
+                                    },
+                                    id: {
+                                      type: "string",
+                                    },
+                                    states: {
+                                      type: "array",
+                                      items: {
+                                        type: "object",
+                                        properties: {
+                                          selector: {
+                                            type: "string",
+                                            minLength: 1,
+                                          },
+                                          label: {
+                                            type: "string",
+                                          },
+                                        },
+                                        required: ["selector"],
+                                      },
+                                    },
+                                    tag: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["type", "id", "tag"],
+                                },
+                                {
+                                  type: "object",
+                                  properties: {
+                                    type: {
+                                      type: "string",
                                       const: "local",
                                     },
                                     id: {
@@ -30640,7 +31580,7 @@ export const runtimeOperationContractData = [
                         ],
                       },
                     },
-                    required: ["type", "rootFragment", "bodyFragment"],
+                    required: ["type", "page", "rootFragment", "bodyFragment"],
                   },
                   {
                     $ref: "#/$defs/__schema2",
@@ -30649,7 +31589,7 @@ export const runtimeOperationContractData = [
               },
             },
           },
-          required: ["type", "children"],
+          required: ["type", "folder", "children"],
         },
       },
     },
@@ -33383,7 +34323,7 @@ export const runtimeOperationContractData = [
               },
               source: {
                 type: "string",
-                enum: ["local", "token"],
+                enum: ["local", "token", "tag"],
               },
             },
             required: [
@@ -33395,6 +34335,24 @@ export const runtimeOperationContractData = [
               "source",
             ],
             additionalProperties: {},
+          },
+        },
+        presetStyles: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              state: {
+                type: "string",
+              },
+              property: {
+                type: "string",
+              },
+              value: {
+                $ref: "#/$defs/__schema0",
+              },
+            },
+            required: ["property", "value"],
           },
         },
         children: {
@@ -41767,7 +42725,49 @@ export const runtimeOperationContractData = [
                   },
                   control: {
                     type: "string",
-                    enum: ["system", "graphql"],
+                    enum: ["system", "graphql", "email"],
+                  },
+                  email: {
+                    type: "object",
+                    properties: {
+                      recipientMode: {
+                        type: "string",
+                        enum: ["project", "custom", "visitor"],
+                      },
+                      recipients: {
+                        type: "string",
+                      },
+                      visitorEmailField: {
+                        type: "string",
+                      },
+                      sender: {
+                        type: "string",
+                      },
+                      senderExpression: {
+                        type: "string",
+                      },
+                      recipientsExpression: {
+                        type: "string",
+                      },
+                      subject: {
+                        type: "string",
+                      },
+                      body: {
+                        type: "string",
+                      },
+                      confirmationSubject: {
+                        type: "string",
+                        enum: ["formSubject", "default"],
+                      },
+                      confirmationBody: {
+                        type: "string",
+                        const: "default",
+                      },
+                      includeAttachments: {
+                        type: "boolean",
+                      },
+                    },
+                    required: [],
                   },
                   method: {
                     anyOf: [
@@ -41882,8 +42882,13 @@ export const runtimeOperationContractData = [
                     description:
                       'One dynamic Webstudio JavaScript expression, or { type: "literal", value: string } for fixed text. Read webstudio://project/expressions for syntax, scope, resource-result shape, and supported methods.',
                   },
+                  bodyFormat: {
+                    type: "string",
+                    enum: ["auto", "json", "multipart"],
+                  },
                 },
                 required: ["name", "method", "url", "headers"],
+                additionalProperties: false,
               },
               dataSourceName: {
                 type: "string",
@@ -42526,7 +43531,53 @@ export const runtimeOperationContractData = [
                                 type: "string",
                                 const: "graphql",
                               },
+                              {
+                                type: "string",
+                                const: "email",
+                              },
                             ],
+                          },
+                          email: {
+                            type: "object",
+                            properties: {
+                              recipientMode: {
+                                type: "string",
+                                enum: ["project", "custom", "visitor"],
+                              },
+                              recipients: {
+                                type: "string",
+                              },
+                              visitorEmailField: {
+                                type: "string",
+                              },
+                              sender: {
+                                type: "string",
+                              },
+                              senderExpression: {
+                                type: "string",
+                              },
+                              recipientsExpression: {
+                                type: "string",
+                              },
+                              subject: {
+                                type: "string",
+                              },
+                              body: {
+                                type: "string",
+                              },
+                              confirmationSubject: {
+                                type: "string",
+                                enum: ["formSubject", "default"],
+                              },
+                              confirmationBody: {
+                                type: "string",
+                                const: "default",
+                              },
+                              includeAttachments: {
+                                type: "boolean",
+                              },
+                            },
+                            required: [],
                           },
                           method: {
                             anyOf: [
@@ -42583,6 +43634,10 @@ export const runtimeOperationContractData = [
                           },
                           body: {
                             type: "string",
+                          },
+                          bodyFormat: {
+                            type: "string",
+                            enum: ["auto", "json", "multipart"],
                           },
                         },
                         required: ["id", "name", "method", "url", "headers"],
@@ -45067,6 +46122,38 @@ export const runtimeOperationContractData = [
                               },
                             },
                             required: ["type", "id", "name"],
+                          },
+                          {
+                            type: "object",
+                            properties: {
+                              type: {
+                                type: "string",
+                                const: "tag",
+                              },
+                              id: {
+                                type: "string",
+                              },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
+                              tag: {
+                                type: "string",
+                              },
+                            },
+                            required: ["type", "id", "tag"],
                           },
                           {
                             type: "object",
@@ -45853,7 +46940,53 @@ export const runtimeOperationContractData = [
                                 type: "string",
                                 const: "graphql",
                               },
+                              {
+                                type: "string",
+                                const: "email",
+                              },
                             ],
+                          },
+                          email: {
+                            type: "object",
+                            properties: {
+                              recipientMode: {
+                                type: "string",
+                                enum: ["project", "custom", "visitor"],
+                              },
+                              recipients: {
+                                type: "string",
+                              },
+                              visitorEmailField: {
+                                type: "string",
+                              },
+                              sender: {
+                                type: "string",
+                              },
+                              senderExpression: {
+                                type: "string",
+                              },
+                              recipientsExpression: {
+                                type: "string",
+                              },
+                              subject: {
+                                type: "string",
+                              },
+                              body: {
+                                type: "string",
+                              },
+                              confirmationSubject: {
+                                type: "string",
+                                enum: ["formSubject", "default"],
+                              },
+                              confirmationBody: {
+                                type: "string",
+                                const: "default",
+                              },
+                              includeAttachments: {
+                                type: "boolean",
+                              },
+                            },
+                            required: [],
                           },
                           method: {
                             anyOf: [
@@ -45910,6 +47043,10 @@ export const runtimeOperationContractData = [
                           },
                           body: {
                             type: "string",
+                          },
+                          bodyFormat: {
+                            type: "string",
+                            enum: ["auto", "json", "multipart"],
                           },
                         },
                         required: ["id", "name", "method", "url", "headers"],
@@ -48394,6 +49531,38 @@ export const runtimeOperationContractData = [
                               },
                             },
                             required: ["type", "id", "name"],
+                          },
+                          {
+                            type: "object",
+                            properties: {
+                              type: {
+                                type: "string",
+                                const: "tag",
+                              },
+                              id: {
+                                type: "string",
+                              },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
+                              tag: {
+                                type: "string",
+                              },
+                            },
+                            required: ["type", "id", "tag"],
                           },
                           {
                             type: "object",
@@ -52948,7 +54117,53 @@ export const runtimeOperationContractData = [
                         type: "string",
                         const: "graphql",
                       },
+                      {
+                        type: "string",
+                        const: "email",
+                      },
                     ],
+                  },
+                  email: {
+                    type: "object",
+                    properties: {
+                      recipientMode: {
+                        type: "string",
+                        enum: ["project", "custom", "visitor"],
+                      },
+                      recipients: {
+                        type: "string",
+                      },
+                      visitorEmailField: {
+                        type: "string",
+                      },
+                      sender: {
+                        type: "string",
+                      },
+                      senderExpression: {
+                        type: "string",
+                      },
+                      recipientsExpression: {
+                        type: "string",
+                      },
+                      subject: {
+                        type: "string",
+                      },
+                      body: {
+                        type: "string",
+                      },
+                      confirmationSubject: {
+                        type: "string",
+                        enum: ["formSubject", "default"],
+                      },
+                      confirmationBody: {
+                        type: "string",
+                        const: "default",
+                      },
+                      includeAttachments: {
+                        type: "boolean",
+                      },
+                    },
+                    required: [],
                   },
                   method: {
                     anyOf: [
@@ -53005,6 +54220,10 @@ export const runtimeOperationContractData = [
                   },
                   body: {
                     type: "string",
+                  },
+                  bodyFormat: {
+                    type: "string",
+                    enum: ["auto", "json", "multipart"],
                   },
                 },
                 required: ["id", "name", "method", "url", "headers"],
@@ -55351,6 +56570,38 @@ export const runtimeOperationContractData = [
                       },
                     },
                     required: ["type", "id", "name"],
+                  },
+                  {
+                    type: "object",
+                    properties: {
+                      type: {
+                        type: "string",
+                        const: "tag",
+                      },
+                      id: {
+                        type: "string",
+                      },
+                      states: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          properties: {
+                            selector: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                            label: {
+                              type: "string",
+                            },
+                          },
+                          required: ["selector"],
+                        },
+                      },
+                      tag: {
+                        type: "string",
+                      },
+                    },
+                    required: ["type", "id", "tag"],
                   },
                   {
                     type: "object",
@@ -58269,6 +59520,7 @@ export const runtimeOperationContractData = [
     id: "instances.insertFragment",
     command: "insert-fragment",
     client: "insertFragment",
+    permit: "edit",
     kind: "mutation",
     inputSchema: {
       type: "object",
@@ -58891,7 +60143,53 @@ export const runtimeOperationContractData = [
                         type: "string",
                         const: "graphql",
                       },
+                      {
+                        type: "string",
+                        const: "email",
+                      },
                     ],
+                  },
+                  email: {
+                    type: "object",
+                    properties: {
+                      recipientMode: {
+                        type: "string",
+                        enum: ["project", "custom", "visitor"],
+                      },
+                      recipients: {
+                        type: "string",
+                      },
+                      visitorEmailField: {
+                        type: "string",
+                      },
+                      sender: {
+                        type: "string",
+                      },
+                      senderExpression: {
+                        type: "string",
+                      },
+                      recipientsExpression: {
+                        type: "string",
+                      },
+                      subject: {
+                        type: "string",
+                      },
+                      body: {
+                        type: "string",
+                      },
+                      confirmationSubject: {
+                        type: "string",
+                        enum: ["formSubject", "default"],
+                      },
+                      confirmationBody: {
+                        type: "string",
+                        const: "default",
+                      },
+                      includeAttachments: {
+                        type: "boolean",
+                      },
+                    },
+                    required: [],
                   },
                   method: {
                     anyOf: [
@@ -58948,6 +60246,10 @@ export const runtimeOperationContractData = [
                   },
                   body: {
                     type: "string",
+                  },
+                  bodyFormat: {
+                    type: "string",
+                    enum: ["auto", "json", "multipart"],
                   },
                 },
                 required: ["id", "name", "method", "url", "headers"],
@@ -61294,6 +62596,38 @@ export const runtimeOperationContractData = [
                       },
                     },
                     required: ["type", "id", "name"],
+                  },
+                  {
+                    type: "object",
+                    properties: {
+                      type: {
+                        type: "string",
+                        const: "tag",
+                      },
+                      id: {
+                        type: "string",
+                      },
+                      states: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          properties: {
+                            selector: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                            label: {
+                              type: "string",
+                            },
+                          },
+                          required: ["selector"],
+                        },
+                      },
+                      tag: {
+                        type: "string",
+                      },
+                    },
+                    required: ["type", "id", "tag"],
                   },
                   {
                     type: "object",
@@ -64332,6 +65666,7 @@ export const runtimeOperationContractData = [
     id: "instances.reparent",
     command: "reparent-instance",
     client: "reparentInstance",
+    permit: "edit",
     kind: "mutation",
     inputSchema: {
       type: "object",
@@ -64726,9 +66061,11 @@ export const runtimeOperationContractData = [
       "props",
       "dataSources",
       "resources",
-      "styles",
       "styleSources",
       "styleSourceSelections",
+      "styles",
+      "breakpoints",
+      "assets",
     ],
     writeNamespaces: [
       "pages",
@@ -64736,9 +66073,11 @@ export const runtimeOperationContractData = [
       "props",
       "dataSources",
       "resources",
-      "styles",
       "styleSources",
       "styleSourceSelections",
+      "styles",
+      "breakpoints",
+      "assets",
     ],
     invalidatesNamespaces: [
       "pages",
@@ -64746,11 +66085,14 @@ export const runtimeOperationContractData = [
       "props",
       "dataSources",
       "resources",
-      "styles",
       "styleSources",
       "styleSourceSelections",
+      "styles",
+      "breakpoints",
+      "assets",
     ],
     retryOnConflict: false,
+    requiresAssets: true,
   },
   {
     id: "instances.duplicateAfterItself",
@@ -64825,6 +66167,7 @@ export const runtimeOperationContractData = [
     id: "instances.delete",
     command: "delete-instance",
     client: "deleteInstance",
+    permit: "edit",
     kind: "mutation",
     inputSchema: {
       type: "object",
@@ -64919,6 +66262,7 @@ export const runtimeOperationContractData = [
     id: "instances.deleteBySelector",
     command: "delete-instance-by-selector",
     client: "deleteInstanceBySelector",
+    permit: "edit",
     kind: "mutation",
     inputSchema: {
       type: "object",
@@ -67384,10 +68728,11 @@ export const runtimeOperationContractData = [
       required: ["propIds"],
       additionalProperties: {},
     },
-    readNamespaces: ["instances", "props", "dataSources"],
+    readNamespaces: ["instances", "props", "dataSources", "assets"],
     writeNamespaces: ["props"],
     invalidatesNamespaces: ["props"],
     retryOnConflict: false,
+    requiresAssets: true,
   },
   {
     id: "instances.replacePropText",
@@ -68690,7 +70035,7 @@ export const runtimeOperationContractData = [
               },
               source: {
                 type: "string",
-                enum: ["local", "token"],
+                enum: ["local", "token", "tag"],
               },
               valueType: {
                 type: "string",
@@ -69240,6 +70585,277 @@ export const runtimeOperationContractData = [
     writeNamespaces: [],
     invalidatesNamespaces: [],
     retryOnConflict: false,
+  },
+  {
+    id: "tagStyles.list",
+    command: "list-tag-styles",
+    client: "listTagStyles",
+    kind: "read",
+    inputSchema: {
+      type: "object",
+      properties: {
+        tag: {
+          type: "string",
+        },
+        cursor: {
+          type: "string",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 200,
+        },
+        verbose: {
+          description:
+            "Expand the same result with complete records and diagnostics. Omit for compact output.",
+          type: "boolean",
+        },
+      },
+      required: [],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        tagStyles: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: {
+                type: "string",
+              },
+              tag: {
+                type: "string",
+              },
+              declarationCount: {
+                type: "integer",
+                minimum: -9007199254740991,
+                maximum: 9007199254740991,
+              },
+              declarations: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    property: {
+                      type: "string",
+                    },
+                    value: {
+                      type: "object",
+                      properties: {
+                        type: {
+                          type: "string",
+                          description: "CSS value kind",
+                        },
+                        hidden: {
+                          type: "boolean",
+                        },
+                      },
+                      required: ["type"],
+                      additionalProperties: {},
+                    },
+                    breakpoint: {
+                      type: "string",
+                    },
+                    state: {
+                      type: "string",
+                    },
+                  },
+                  required: ["property", "value", "breakpoint"],
+                  additionalProperties: {},
+                },
+              },
+            },
+            required: ["id", "tag", "declarationCount"],
+            additionalProperties: {},
+          },
+        },
+        detail: {
+          type: "string",
+          enum: ["compact", "verbose"],
+        },
+        total: {
+          type: "integer",
+          minimum: 0,
+          maximum: 9007199254740991,
+        },
+        returnedCount: {
+          type: "integer",
+          minimum: 0,
+          maximum: 9007199254740991,
+        },
+        nextCursor: {
+          anyOf: [
+            {
+              type: "string",
+            },
+            {
+              type: "null",
+            },
+          ],
+        },
+        filters: {
+          type: "object",
+          properties: {},
+          additionalProperties: {},
+          required: [],
+        },
+      },
+      required: [
+        "tagStyles",
+        "detail",
+        "total",
+        "returnedCount",
+        "nextCursor",
+        "filters",
+      ],
+      additionalProperties: {},
+    },
+    readNamespaces: ["styleSources", "styles"],
+    writeNamespaces: [],
+    invalidatesNamespaces: [],
+    retryOnConflict: false,
+  },
+  {
+    id: "designTokens.copy",
+    command: "copy-design-token",
+    client: "copyDesignToken",
+    kind: "read",
+    inputSchema: {
+      anyOf: [
+        {
+          type: "object",
+          properties: {
+            tokenId: {
+              type: "string",
+            },
+            sourceOrigin: {
+              type: "string",
+              format: "uri",
+            },
+          },
+          required: ["tokenId"],
+        },
+        {
+          type: "object",
+          properties: {
+            styleSourceId: {
+              type: "string",
+            },
+            sourceType: {
+              type: "string",
+              enum: ["token", "tag", "local"],
+            },
+            sourceOrigin: {
+              type: "string",
+              format: "uri",
+            },
+          },
+          required: ["styleSourceId", "sourceType"],
+        },
+      ],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        data: {
+          type: "string",
+        },
+      },
+      required: ["data"],
+      additionalProperties: {},
+    },
+    readNamespaces: [
+      "assets",
+      "breakpoints",
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+    ],
+    writeNamespaces: [],
+    invalidatesNamespaces: [],
+    retryOnConflict: false,
+    requiresAssets: true,
+  },
+  {
+    id: "designTokens.paste",
+    command: "paste-design-token",
+    client: "pasteDesignToken",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        data: {
+          type: "string",
+        },
+        instanceId: {
+          type: "string",
+        },
+        assetIds: {
+          type: "array",
+          items: {
+            type: "array",
+            prefixItems: [
+              {
+                type: "string",
+              },
+              {
+                type: "string",
+              },
+            ],
+            minItems: 2,
+            maxItems: 2,
+          },
+        },
+      },
+      required: ["data"],
+    },
+    outputSchema: {
+      anyOf: [
+        {
+          type: "object",
+          properties: {
+            tokenId: {
+              type: "string",
+            },
+          },
+          required: ["tokenId"],
+          additionalProperties: {},
+        },
+        {
+          type: "object",
+          properties: {
+            styleSourceId: {
+              type: "string",
+            },
+          },
+          required: ["styleSourceId"],
+          additionalProperties: {},
+        },
+      ],
+    },
+    readNamespaces: [
+      "assets",
+      "breakpoints",
+      "instances",
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+    ],
+    writeNamespaces: [
+      "breakpoints",
+      "styleSources",
+      "styles",
+      "styleSourceSelections",
+    ],
+    invalidatesNamespaces: [
+      "breakpoints",
+      "styleSources",
+      "styles",
+      "styleSourceSelections",
+    ],
+    retryOnConflict: false,
+    requiresAssets: true,
   },
   {
     id: "designTokens.create",
@@ -75811,7 +77427,49 @@ export const runtimeOperationContractData = [
             },
             control: {
               type: "string",
-              enum: ["system", "graphql"],
+              enum: ["system", "graphql", "email"],
+            },
+            email: {
+              type: "object",
+              properties: {
+                recipientMode: {
+                  type: "string",
+                  enum: ["project", "custom", "visitor"],
+                },
+                recipients: {
+                  type: "string",
+                },
+                visitorEmailField: {
+                  type: "string",
+                },
+                sender: {
+                  type: "string",
+                },
+                senderExpression: {
+                  type: "string",
+                },
+                recipientsExpression: {
+                  type: "string",
+                },
+                subject: {
+                  type: "string",
+                },
+                body: {
+                  type: "string",
+                },
+                confirmationSubject: {
+                  type: "string",
+                  enum: ["formSubject", "default"],
+                },
+                confirmationBody: {
+                  type: "string",
+                  const: "default",
+                },
+                includeAttachments: {
+                  type: "boolean",
+                },
+              },
+              required: [],
             },
             method: {
               anyOf: [
@@ -75926,8 +77584,13 @@ export const runtimeOperationContractData = [
               description:
                 'One dynamic Webstudio JavaScript expression, or { type: "literal", value: string } for fixed text. Read webstudio://project/expressions for syntax, scope, resource-result shape, and supported methods.',
             },
+            bodyFormat: {
+              type: "string",
+              enum: ["auto", "json", "multipart"],
+            },
           },
           required: ["name", "method", "url", "headers"],
+          additionalProperties: false,
         },
         scopeInstanceId: {
           description: 'Instance ID or ":root" for Global Root.',
@@ -76068,7 +77731,49 @@ export const runtimeOperationContractData = [
             },
             control: {
               type: "string",
-              enum: ["system", "graphql"],
+              enum: ["system", "graphql", "email"],
+            },
+            email: {
+              type: "object",
+              properties: {
+                recipientMode: {
+                  type: "string",
+                  enum: ["project", "custom", "visitor"],
+                },
+                recipients: {
+                  type: "string",
+                },
+                visitorEmailField: {
+                  type: "string",
+                },
+                sender: {
+                  type: "string",
+                },
+                senderExpression: {
+                  type: "string",
+                },
+                recipientsExpression: {
+                  type: "string",
+                },
+                subject: {
+                  type: "string",
+                },
+                body: {
+                  type: "string",
+                },
+                confirmationSubject: {
+                  type: "string",
+                  enum: ["formSubject", "default"],
+                },
+                confirmationBody: {
+                  type: "string",
+                  const: "default",
+                },
+                includeAttachments: {
+                  type: "boolean",
+                },
+              },
+              required: [],
             },
             method: {
               anyOf: [
@@ -76183,7 +77888,12 @@ export const runtimeOperationContractData = [
               description:
                 'One dynamic Webstudio JavaScript expression, or { type: "literal", value: string } for fixed text. Read webstudio://project/expressions for syntax, scope, resource-result shape, and supported methods.',
             },
+            bodyFormat: {
+              type: "string",
+              enum: ["auto", "json", "multipart"],
+            },
           },
+          additionalProperties: false,
           required: [],
         },
         dataSourceName: {
@@ -76426,7 +78136,49 @@ export const runtimeOperationContractData = [
             },
             control: {
               type: "string",
-              enum: ["system", "graphql"],
+              enum: ["system", "graphql", "email"],
+            },
+            email: {
+              type: "object",
+              properties: {
+                recipientMode: {
+                  type: "string",
+                  enum: ["project", "custom", "visitor"],
+                },
+                recipients: {
+                  type: "string",
+                },
+                visitorEmailField: {
+                  type: "string",
+                },
+                sender: {
+                  type: "string",
+                },
+                senderExpression: {
+                  type: "string",
+                },
+                recipientsExpression: {
+                  type: "string",
+                },
+                subject: {
+                  type: "string",
+                },
+                body: {
+                  type: "string",
+                },
+                confirmationSubject: {
+                  type: "string",
+                  enum: ["formSubject", "default"],
+                },
+                confirmationBody: {
+                  type: "string",
+                  const: "default",
+                },
+                includeAttachments: {
+                  type: "boolean",
+                },
+              },
+              required: [],
             },
             method: {
               anyOf: [
@@ -76541,8 +78293,13 @@ export const runtimeOperationContractData = [
               description:
                 'One dynamic Webstudio JavaScript expression, or { type: "literal", value: string } for fixed text. Read webstudio://project/expressions for syntax, scope, resource-result shape, and supported methods.',
             },
+            bodyFormat: {
+              type: "string",
+              enum: ["auto", "json", "multipart"],
+            },
           },
           required: ["name", "method", "url", "headers"],
+          additionalProperties: false,
         },
         dataSourceId: {
           type: "string",
@@ -76629,7 +78386,49 @@ export const runtimeOperationContractData = [
             },
             control: {
               type: "string",
-              enum: ["system", "graphql"],
+              enum: ["system", "graphql", "email"],
+            },
+            email: {
+              type: "object",
+              properties: {
+                recipientMode: {
+                  type: "string",
+                  enum: ["project", "custom", "visitor"],
+                },
+                recipients: {
+                  type: "string",
+                },
+                visitorEmailField: {
+                  type: "string",
+                },
+                sender: {
+                  type: "string",
+                },
+                senderExpression: {
+                  type: "string",
+                },
+                recipientsExpression: {
+                  type: "string",
+                },
+                subject: {
+                  type: "string",
+                },
+                body: {
+                  type: "string",
+                },
+                confirmationSubject: {
+                  type: "string",
+                  enum: ["formSubject", "default"],
+                },
+                confirmationBody: {
+                  type: "string",
+                  const: "default",
+                },
+                includeAttachments: {
+                  type: "boolean",
+                },
+              },
+              required: [],
             },
             method: {
               anyOf: [
@@ -76744,8 +78543,13 @@ export const runtimeOperationContractData = [
               description:
                 'One dynamic Webstudio JavaScript expression, or { type: "literal", value: string } for fixed text. Read webstudio://project/expressions for syntax, scope, resource-result shape, and supported methods.',
             },
+            bodyFormat: {
+              type: "string",
+              enum: ["auto", "json", "multipart"],
+            },
           },
           required: ["name", "method", "url", "headers"],
+          additionalProperties: false,
         },
         scopeInstanceId: {
           type: "string",
@@ -76908,6 +78712,7 @@ export const runtimeOperationContractData = [
     id: "assetFolders.create",
     command: "create-asset-folder",
     client: "createAssetFolder",
+    permit: "edit",
     kind: "mutation",
     inputSchema: {
       type: "object",

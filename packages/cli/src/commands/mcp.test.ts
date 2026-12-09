@@ -14,10 +14,24 @@ import {
   hiddenMcpOperationCommands,
   listProjectSessionMcpTools,
 } from "@webstudio-is/project-build/mcp";
+import {
+  createDefaultProjectSessionCompatibility,
+  createProjectSession,
+} from "@webstudio-is/project-build/project-session";
+import {
+  applyBuilderPatchTransactions,
+  createBuilderStateFromSnapshot,
+  createBuilderStateFreshness,
+} from "@webstudio-is/project-build/state";
 import { publicApiOperations } from "@webstudio-is/protocol";
 import { contentEngineLimits } from "@webstudio-is/content-engine/limits";
+import { ROOT_INSTANCE_ID, type Pages } from "@webstudio-is/sdk";
 import { updatePersistedMcpCheckpoint } from "./mcp-checkpoint";
-import { createIssueReportFailureTracker } from "../project-session";
+import {
+  createCliProjectSessionStorage,
+  createIssueReportFailureTracker,
+  createIssueReportTargetTracker,
+} from "../project-session";
 import {
   __testing__,
   mcpOptions,
@@ -26,8 +40,10 @@ import {
 } from "./mcp";
 
 const {
+  createIssueReportStateWriter,
   getMcpDownloadAsset,
   getIssueReportFailureFile,
+  getIssueReportPageId,
   persistIssueReportFailure,
   restoreIssueReportFailure,
   assertSingleOpCallToolSupported,
@@ -41,6 +57,9 @@ const {
   getCliUpdateInstructions,
   getLoadedProjectSessionSnapshot,
   getMcpOperationInput,
+  createMcpPublishSession,
+  toMcpPublishLogPage,
+  toMcpPublishOperation,
   prepareTextAssetWriteFeedback,
   withTextAssetWriteFeedback,
   validateDownloadedTextAsset,
@@ -57,6 +76,128 @@ const {
   executeMcpRunCall,
   withMcpHost,
 } = __testing__;
+
+test("keeps only ten publish handles in one MCP host and never falls back to an older publish", () => {
+  const session = createMcpPublishSession();
+  const first = session.begin();
+  session.remember(first, {
+    status: "pending",
+    buildId: "build-1",
+    logHandle: "handle-1",
+  });
+  expect(session.get(undefined)).toEqual({
+    buildId: "build-1",
+    logHandle: "handle-1",
+  });
+  const blocked = session.begin();
+  session.remember(blocked, { status: "blocked" });
+  expect(() => session.get(undefined)).toThrowError(
+    expect.objectContaining({ code: "PUBLISH_REQUIRED" })
+  );
+  expect(session.get("build-1").logHandle).toBe("handle-1");
+  const earlier = session.begin();
+  const later = session.begin();
+  session.remember(later, { status: "pending", buildId: "build-3" });
+  session.remember(earlier, {
+    status: "pending",
+    buildId: "build-2",
+    logHandle: "handle-2",
+  });
+  expect(session.get(undefined)).toEqual({
+    buildId: "build-3",
+    logHandle: undefined,
+  });
+  expect(() => session.get("unknown")).toThrowError(
+    expect.objectContaining({ code: "PUBLISH_NOT_FOUND" })
+  );
+  for (let index = 4; index <= 11; index++) {
+    const sequence = session.begin();
+    session.remember(sequence, {
+      status: "pending",
+      buildId: `build-${index}`,
+      logHandle: `handle-${index}`,
+    });
+  }
+  expect(() => session.get("build-1")).toThrowError(
+    expect.objectContaining({ code: "PUBLISH_NOT_FOUND" })
+  );
+  expect(session.getHandle("build-11")).toBe("handle-11");
+  expect(createMcpPublishSession().getHandle("build-11")).toBeUndefined();
+});
+
+test("exposes a session-only publish log schema without changing the public API schema", () => {
+  const operation = publicApiOperations.find(
+    ({ command }) => command === "get-publish-log"
+  );
+  expect(operation).toBeDefined();
+  if (operation === undefined) {
+    return;
+  }
+  const tool = listProjectSessionMcpTools([
+    toMcpPublishOperation(operation),
+  ]).find(({ name }) => name === "get-publish-log");
+  expect(tool).toBeDefined();
+  const schema = getDetailedProjectSessionMcpInputSchema(tool!);
+  expect(getInputJsonSchemaMetadata(schema).requiredInputFields).toEqual([]);
+  expect(getInputJsonSchemaProperties(schema)).toHaveProperty("buildId");
+  expect(getInputJsonSchemaProperties(schema)).toHaveProperty("cursor");
+  expect(getInputJsonSchemaProperties(schema)).not.toHaveProperty("logHandle");
+  expect(operation.requiredInputFields).toContain("logHandle");
+  const jobOperation = publicApiOperations.find(
+    ({ command }) => command === "get-publish-job"
+  );
+  expect(jobOperation).toBeDefined();
+  const jobTool = listProjectSessionMcpTools([
+    toMcpPublishOperation(jobOperation!),
+  ]).find(({ name }) => name === "get-publish-job");
+  expect(
+    getInputJsonSchemaProperties(
+      getDetailedProjectSessionMcpInputSchema(jobTool!)
+    )
+  ).not.toHaveProperty("logHandle");
+});
+
+test("returns readable log pages at UTF-8 boundaries and preserves invalid bytes", () => {
+  const first = toMcpPublishLogPage({
+    availability: "available",
+    logAvailability: "available",
+    log: {
+      encoding: "base64url",
+      chunk: Buffer.from([0x41, 0xe2]).toString("base64url"),
+      complete: false,
+      nextCursor: 2,
+    },
+  });
+  expect(first).toMatchObject({
+    log: { text: "A", nextCursor: 1, complete: false },
+  });
+  expect(JSON.stringify(first)).not.toContain("chunk");
+  const second = toMcpPublishLogPage(
+    {
+      availability: "available",
+      logAvailability: "available",
+      log: {
+        encoding: "base64url",
+        chunk: Buffer.from([0xe2, 0x82, 0xac]).toString("base64url"),
+        complete: true,
+      },
+    },
+    1
+  );
+  expect(second).toMatchObject({ log: { text: "€", complete: true } });
+  const invalid = {
+    availability: "available",
+    log: {
+      encoding: "base64url",
+      chunk: Buffer.from([0xff, 0x41]).toString("base64url"),
+      complete: true,
+    },
+  };
+  expect(toMcpPublishLogPage(invalid)).toEqual(invalid);
+  expect(toMcpPublishLogPage({ availability: "unavailable" })).toEqual({
+    availability: "unavailable",
+  });
+});
 
 test("instructs connected agents to update an outdated MCP CLI", () => {
   expect(
@@ -259,6 +400,343 @@ afterEach(async () => {
   );
 });
 
+test.each(["single-op-call", "run"])(
+  "preserves omitted custom page metadata and clears an explicit empty list through MCP %s",
+  async (mode) => {
+    const operation = publicApiOperations.find(
+      ({ command }) => command === "update-page"
+    );
+    if (operation === undefined) {
+      throw new Error("Expected update-page MCP operation");
+    }
+    const directory = await mkdtemp(path.join(tmpdir(), "webstudio-mcp-page-"));
+    tempDirs.push(directory);
+    const custom = [{ property: "og:type", content: '"website"' }];
+    let state = createBuilderStateFromSnapshot({
+      pages: {
+        homePageId: "home",
+        rootFolderId: "root",
+        pages: new Map([
+          [
+            "home",
+            {
+              id: "home",
+              name: "Home",
+              path: "",
+              title: '"Home"',
+              rootInstanceId: "body",
+              meta: { custom },
+            },
+          ],
+        ]),
+        folders: new Map([
+          ["root", { id: "root", name: "Root", slug: "", children: ["home"] }],
+        ]),
+      },
+      instances: [
+        [
+          "body",
+          { id: "body", type: "instance", component: "Body", children: [] },
+        ],
+      ],
+      dataSources: [],
+    });
+    let version = 1;
+    const session = createProjectSession({
+      projectId: "project-1",
+      storage: createCliProjectSessionStorage(
+        path.join(directory, "session.json")
+      ),
+      runtimeContext: { createId: () => crypto.randomUUID() },
+      transport: {
+        async fetchNamespaces() {
+          return { projectId: "project-1", buildId: "build-1", version, state };
+        },
+        async commitPatch({ baseVersion, transactions }) {
+          state = applyBuilderPatchTransactions(state, transactions).state;
+          version = baseVersion + 1;
+          return { version };
+        },
+        async commitRestorePoint() {
+          throw new Error("Page updates must use patch commits");
+        },
+      },
+    });
+    const core = createProjectSessionMcpCore({
+      operations: [operation],
+      createProjectSession: () => session,
+      executeOperation: ({ input, dryRun }) =>
+        session.mutate("pages.update", input, { dryRun }),
+    });
+    const tool = operation.command;
+    const input = {
+      pageId: "home",
+      values: { meta: { excludePageFromSearch: true } },
+    };
+    const clearInput = { pageId: "home", values: { meta: { custom: [] } } };
+    const calls = [
+      { tool, input, dryRun: true },
+      { tool, input, dryRun: false },
+      { tool, input: clearInput, dryRun: false },
+    ];
+    const [preview, commit, clear] =
+      mode === "run"
+        ? await parseMcpRunInput(JSON.stringify({ calls }))
+        : calls;
+    const execute = async (
+      call: ReturnType<typeof parseMcpRunCalls>[number]
+    ) => {
+      if (mode === "run") {
+        const { result } = await executeMcpRunCall({
+          core,
+          call,
+          scope: { projectRoot: directory },
+        });
+        return result.structuredContent;
+      }
+      const input = await parseMcpSingleOpCallInput({
+        input: JSON.stringify(call.input),
+      });
+      validateSingleOpCallInput(tool, input);
+      const result = await core.callTool({
+        name: tool,
+        input,
+        dryRun: call.dryRun,
+      });
+      return result.structuredContent;
+    };
+
+    const previewResult = await execute(preview);
+    expect(previewResult).toMatchObject({
+      ok: true,
+      meta: { session: { committed: false } },
+    });
+    expect(previewResult.meta.session?.transaction?.payload).toEqual([
+      {
+        namespace: "pages",
+        patches: [
+          {
+            op: "add",
+            path: ["pages", "home", "meta", "excludePageFromSearch"],
+            value: "true",
+          },
+        ],
+      },
+    ]);
+    expect(version).toBe(1);
+    expect(await execute(commit)).toMatchObject({
+      ok: true,
+      meta: { session: { committed: true } },
+    });
+    expect(state.pages?.pages.get("home")?.meta).toEqual({
+      custom,
+      excludePageFromSearch: "true",
+    });
+
+    expect(await execute(clear)).toMatchObject({
+      ok: true,
+      meta: { session: { committed: true } },
+    });
+    expect(state.pages?.pages.get("home")?.meta).toEqual({
+      custom: [],
+      excludePageFromSearch: "true",
+    });
+  }
+);
+
+test("confirms a resource deletion across persisted CLI sessions only for the unchanged plan", async () => {
+  const operation = publicApiOperations.find(
+    ({ command }) => command === "delete-resource"
+  );
+  if (operation === undefined) {
+    throw new Error("Expected delete-resource MCP operation");
+  }
+  const compatibility = createDefaultProjectSessionCompatibility("test");
+
+  for (const change of ["none", "version", "plan"] as const) {
+    const directory = await mkdtemp(
+      path.join(tmpdir(), "webstudio-mcp-delete-confirmation-")
+    );
+    tempDirs.push(directory);
+    const storagePath = path.join(directory, "project-session.json");
+    const storage = createCliProjectSessionStorage(storagePath);
+    const createSnapshot = (version: number, addDataSource: boolean) => {
+      const state = createBuilderStateFromSnapshot({
+        pages: {
+          homePageId: "home",
+          rootFolderId: "root",
+          pages: new Map([
+            [
+              "home",
+              {
+                id: "home",
+                name: "Home",
+                path: "",
+                title: "Home",
+                rootInstanceId: "body",
+                meta: {},
+              },
+            ],
+          ]),
+          folders: new Map([
+            [
+              "root",
+              { id: "root", name: "Root", slug: "", children: ["home"] },
+            ],
+          ]),
+        },
+        instances: [
+          [
+            ROOT_INSTANCE_ID,
+            {
+              type: "instance",
+              id: ROOT_INSTANCE_ID,
+              component: "Root",
+              children: [{ type: "id", value: "body" }],
+            },
+          ],
+          [
+            "body",
+            { type: "instance", id: "body", component: "Body", children: [] },
+          ],
+        ],
+        props: [],
+        dataSources: addDataSource
+          ? [
+              [
+                "resource-data",
+                {
+                  id: "resource-data",
+                  name: "resourceData",
+                  type: "resource",
+                  resourceId: "resource",
+                  scopeInstanceId: "body",
+                },
+              ],
+            ]
+          : [],
+        resources: [
+          [
+            "resource",
+            {
+              id: "resource",
+              name: "Test resource",
+              method: "get",
+              url: '"https://example.com"',
+              headers: [],
+            },
+          ],
+        ],
+      });
+      return {
+        projectId: "project-1",
+        buildId: "build-1",
+        version,
+        state,
+        freshness: createBuilderStateFreshness({ state, version }),
+        compatibilityVersion: "test",
+        compatibility,
+      };
+    };
+    await storage.save(createSnapshot(1, false), {});
+
+    let commits = 0;
+    const createCore = async () => {
+      const session = createProjectSession({
+        projectId: "project-1",
+        storage: createCliProjectSessionStorage(storagePath),
+        compatibilityVersion: "test",
+        runtimeContext: { createId: () => crypto.randomUUID() },
+        transport: {
+          async fetchNamespaces() {
+            throw new Error("The complete persisted snapshot should be used");
+          },
+          async commitPatch({ baseVersion }) {
+            commits += 1;
+            return { version: baseVersion + 1 };
+          },
+          async commitRestorePoint() {
+            throw new Error("Resource deletion must use patch commits");
+          },
+          async getPermissions() {
+            return {
+              canView: true,
+              canEdit: true,
+              canBuild: true,
+              canAdmin: false,
+              canUseApi: true,
+            };
+          },
+          async getCompatibility() {
+            return compatibility;
+          },
+        },
+      });
+      await session.initialize();
+      return createProjectSessionMcpCore({
+        operations: [operation],
+        createProjectSession: () => session,
+        executeOperation: ({ input, dryRun }) =>
+          session.mutate("resources.delete", input as { resourceId: string }, {
+            dryRun,
+          }),
+      });
+    };
+
+    const planned = await (
+      await createCore()
+    ).callTool({
+      name: "delete-resource",
+      input: { resourceId: "resource", dryRun: true },
+    });
+    expect(planned.structuredContent).toMatchObject({
+      ok: true,
+      meta: { confirmation: { token: expect.any(String) } },
+    });
+    const token = planned.structuredContent.meta.confirmation?.token;
+    if (token === undefined) {
+      throw new Error("Expected a deletion confirmation token");
+    }
+
+    if (change !== "none") {
+      const persisted = await storage.load();
+      await storage.save(
+        createSnapshot(change === "version" ? 2 : 1, change === "plan"),
+        {
+          expectedRevision: persisted?.revision,
+        }
+      );
+    }
+
+    const result = await (
+      await createCore()
+    ).callTool({
+      name: "delete-resource",
+      input: {
+        resourceId: "resource",
+        confirmDestructive: true,
+        confirmationToken: token,
+      },
+    });
+    if (change === "none") {
+      expect(result.structuredContent.ok).toBe(true);
+      expect(commits).toBe(1);
+      expect((await storage.load())?.state.resources?.has("resource")).toBe(
+        false
+      );
+    } else {
+      expect(result.structuredContent).toMatchObject({
+        ok: false,
+        error: { code: "DESTRUCTIVE_CONFIRMATION_INVALID" },
+      });
+      expect(commits).toBe(0);
+      expect((await storage.load())?.state.resources?.has("resource")).toBe(
+        true
+      );
+    }
+  }
+});
+
 test("persists sanitized issue-report failure diagnostics for the next CLI process", async () => {
   const projectRoot = await mkdtemp(
     path.join(tmpdir(), "webstudio-mcp-issue-report-")
@@ -304,6 +782,192 @@ test("persists sanitized issue-report failure diagnostics for the next CLI proce
   await expect(readFile(filePath, "utf8")).rejects.toMatchObject({
     code: "ENOENT",
   });
+});
+
+test("keeps the latest issue-report state when writes overlap", async () => {
+  const projectRoot = await mkdtemp(
+    path.join(tmpdir(), "webstudio-mcp-issue-report-writes-")
+  );
+  tempDirs.push(projectRoot);
+  const filePath = getIssueReportFailureFile(projectRoot, "project-1");
+  const tracker = createIssueReportFailureTracker();
+  tracker.record("update-text", new Error("failed"), 1, {
+    instanceId: "instance-1",
+  });
+  let releaseFirstWrite: () => void = () => undefined;
+  const firstWriteBlocked = new Promise<void>((resolve) => {
+    releaseFirstWrite = resolve;
+  });
+  const writes: string[] = [];
+  const writer = createIssueReportStateWriter(
+    filePath,
+    async (path, snapshot, targets) => {
+      if (snapshot !== undefined) {
+        await firstWriteBlocked;
+      }
+      writes.push(snapshot === undefined ? "clear" : "failure");
+      await persistIssueReportFailure(path, snapshot, targets);
+    }
+  );
+
+  const firstWrite = writer(tracker.snapshot());
+  const clear = writer(undefined);
+  await Promise.resolve();
+  expect(writes).toEqual([]);
+  releaseFirstWrite();
+  await Promise.all([firstWrite, clear]);
+  expect(writes).toEqual(["failure", "clear"]);
+  await expect(readFile(filePath, "utf8")).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+test("resolves a screenshot route to a page ID without retaining its URL", () => {
+  const pages = {
+    homePageId: "home",
+    rootFolderId: "root",
+    pages: new Map([
+      ["home", { id: "home", path: "" }],
+      ["blog", { id: "blog", path: "/blog/:slug" }],
+    ]),
+    folders: new Map(),
+  } as unknown as Pages;
+  expect(
+    getIssueReportPageId(
+      "screenshot",
+      { path: "/blog/private-post?authToken=secret" },
+      pages
+    )
+  ).toBe("blog");
+  expect(
+    getIssueReportPageId(
+      "screenshot",
+      { path: "https://private.example/" },
+      pages
+    )
+  ).toBeUndefined();
+  expect(
+    getIssueReportPageId(
+      "screenshot",
+      { path: "/blog/private-post", url: "https://private.example/" },
+      pages
+    )
+  ).toBeUndefined();
+  expect(
+    getIssueReportPageId("list-pages", { path: "/blog/private-post" }, pages)
+  ).toBeUndefined();
+});
+
+test("restores a successful tool target across CLI processes without private input", async () => {
+  const projectRoot = await mkdtemp(
+    path.join(tmpdir(), "webstudio-mcp-target-report-")
+  );
+  tempDirs.push(projectRoot);
+  const filePath = getIssueReportFailureFile(projectRoot, "project-1");
+  const firstTarget = createIssueReportTargetTracker();
+  firstTarget.record(
+    "screenshot",
+    { path: "/blog/private-post?authToken=secret" },
+    "page-1"
+  );
+  firstTarget.record("inspect-instance", { instanceId: "instance-1" });
+  await persistIssueReportFailure(filePath, undefined, firstTarget.snapshot());
+  const restoredTarget = createIssueReportTargetTracker();
+  await restoreIssueReportFailure(
+    filePath,
+    createIssueReportFailureTracker(),
+    restoredTarget
+  );
+  expect(restoredTarget.getAll()).toEqual([
+    {
+      tool: "inspect-instance",
+      entityIds: [{ field: "instanceId", id: "instance-1" }],
+    },
+    { tool: "screenshot", entityIds: [{ field: "pageId", id: "page-1" }] },
+  ]);
+  expect(await readFile(filePath, "utf8")).not.toContain("private-post");
+  expect(await readFile(filePath, "utf8")).not.toContain("authToken");
+});
+
+test("preserves a destructive confirmation failure reason without the token or plan", async () => {
+  const projectRoot = await mkdtemp(
+    path.join(tmpdir(), "webstudio-mcp-confirmation-report-")
+  );
+  tempDirs.push(projectRoot);
+  const filePath = getIssueReportFailureFile(projectRoot, "project-1");
+  const operation = publicApiOperations.find(
+    ({ command }) => command === "delete-resource"
+  );
+  if (operation === undefined) {
+    throw new Error("Expected delete-resource operation");
+  }
+  const core = createProjectSessionMcpCore({
+    operations: [operation],
+    createProjectSession: () => {
+      throw new Error("Unexpected session access");
+    },
+    executeOperation: async () => ({
+      operationId: "resources.delete",
+      projectId: "project-1",
+      buildId: "build-1",
+      version: 1,
+      source: "dry-run",
+      result: { resourceId: "resource-1" },
+      state: { committed: false, freshness: {} },
+      namespaces: { read: [], write: [], invalidated: [], missing: [] },
+      diagnostics: [],
+      transaction: {
+        id: "plan-1",
+        payload: [
+          {
+            namespace: "resources",
+            patches: [{ op: "remove", path: ["resource-1"] }],
+          },
+        ],
+      },
+    }),
+  });
+  const planned = await core.callTool({
+    name: "delete-resource",
+    input: { resourceId: "resource-1", dryRun: true },
+  });
+  const token = planned.structuredContent.meta.confirmation?.token;
+  if (token === undefined) {
+    throw new Error("Expected confirmation token");
+  }
+  const input = {
+    resourceId: "resource-2",
+    confirmDestructive: true,
+    confirmationToken: token,
+  };
+  const rejected = await core.callTool({ name: "delete-resource", input });
+  const firstProcess = createIssueReportFailureTracker();
+  firstProcess.record(
+    "delete-resource",
+    getMcpToolCallError(rejected),
+    100,
+    input
+  );
+  await persistIssueReportFailure(filePath, firstProcess.snapshot());
+
+  const secondProcess = createIssueReportFailureTracker();
+  await restoreIssueReportFailure(filePath, secondProcess);
+  expect(secondProcess.get()).toMatchObject({
+    tool: "delete-resource",
+    code: "DESTRUCTIVE_CONFIRMATION_INVALID",
+    entityIds: [{ field: "resourceId", id: "resource-2" }],
+    issues: [
+      {
+        path: ["confirmationToken"],
+        code: "DESTRUCTIVE_CONFIRMATION_MISMATCH",
+        constraint: "unchanged_destructive_plan",
+      },
+    ],
+  });
+  const persisted = await readFile(filePath, "utf8");
+  expect(persisted).not.toContain(token);
+  expect(persisted).not.toContain("resource-1");
+  expect(persisted).not.toContain("plan-1");
 });
 
 const getArraySchemasWithoutItems = (schema: unknown): unknown[] => {
@@ -815,10 +1479,9 @@ test("formats unknown MCP resource failures as structured JSON", () => {
 });
 
 test("formats missing Builder API access in MCP single-op-call failures", () => {
-  const error = Object.assign(
-    new Error("Project owner can't be found for token token-1"),
-    { code: "INTERNAL_SERVER_ERROR" }
-  );
+  const error = Object.assign(new Error("The credential has been revoked"), {
+    code: "INVALID_AUTH_TOKEN",
+  });
 
   expect(
     createMcpSingleOpCallErrorPayload({
@@ -2099,6 +2762,21 @@ test("exposes asset content editing through MCP discovery", () => {
   });
 });
 
+test("exposes valid inputs for both publish targets through MCP discovery", () => {
+  const tool = listProjectSessionMcpTools(publicApiOperations).find(
+    ({ name }) => name === "publish"
+  );
+
+  expect(tool?.inputSchema).toMatchObject({
+    additionalProperties: true,
+    required: ["target"],
+    oneOf: [
+      { properties: { target: expect.any(Object) } },
+      { properties: { target: expect.any(Object) } },
+    ],
+  });
+});
+
 test("exposes a client-valid update-props schema", () => {
   const tool = listProjectSessionMcpTools(publicApiOperations).find(
     ({ name }) => name === "update-props"
@@ -2106,4 +2784,42 @@ test("exposes a client-valid update-props schema", () => {
 
   expect(tool).toBeDefined();
   expect(getArraySchemasWithoutItems(tool?.inputSchema)).toEqual([]);
+});
+
+test("getMcpRunError preserves validated page-copy failure details for non-PAGE_COPY codes and drops unrelated details", async () => {
+  const { getMcpRunError } = await import("./mcp");
+  const validDetails = {
+    status: "indeterminate",
+    code: "CONFLICT",
+    pageId: "pending-page",
+    artifacts: {
+      assetIds: ["asset-1"],
+      folderIds: [],
+      unconfirmedAssetIds: [],
+      unconfirmedFolders: [],
+      reservations: [],
+    },
+  };
+  expect(
+    getMcpRunError({
+      code: "CONFLICT",
+      message: "Page copy failed",
+      details: validDetails,
+    })
+  ).toEqual({
+    code: "CONFLICT",
+    message: "Page copy failed",
+    details: validDetails,
+  });
+
+  expect(
+    getMcpRunError({
+      code: "GENERIC_ERROR",
+      message: "Something failed",
+      details: { unrelated: true, secret: "stack" },
+    })
+  ).toEqual({
+    code: "GENERIC_ERROR",
+    message: "Something failed",
+  });
 });

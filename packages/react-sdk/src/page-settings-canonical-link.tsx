@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { defaultReactSdkContext, ReactSdkContext } from "./context";
 import { isElementRenderedWithReact } from "./page-settings-meta";
 
 type PageSettingsCanonicalLinkProps = {
@@ -6,22 +7,29 @@ type PageSettingsCanonicalLinkProps = {
 };
 
 const isServer = typeof window === "undefined";
+const serverCanonicalContexts = new WeakSet<object>();
+
+export const markServerCanonicalRendered = (sdkContext: object) => {
+  if (isServer && sdkContext !== defaultReactSdkContext) {
+    serverCanonicalContexts.add(sdkContext);
+  }
+};
 
 /**
- * Link canonical tag are deduplicated on the server using the HTMLRewriter interface.
- * This is not full deduplication. We simply skip rendering Page Setting link
- * if it has already been rendered using HeadSlot/HeadLink.
+ * Link canonical tag are deduplicated on the server using the HTMLRewriter interface,
+ * and skipped directly during SSR when HeadSlot/HeadLink already rendered a canonical link.
  * To prevent React on the client from re-adding the removed link tag, we skip rendering them client-side.
  * This approach works because React retains server-rendered link tag as long as they are not re-rendered by the client.
  *
  * The following component behavior ensures this:
- * 1. On the server: Render link tag as usual.
+ * 1. On the server: Render link tag unless HeadSlot/HeadLink already rendered one in this render context.
  * 2. On the client: Before rendering, remove any link tag with the same `name` or `property` that were not rendered by Client React,
  *    and then proceed with rendering as usual.
  */
 export const PageSettingsCanonicalLink = (
   props: PageSettingsCanonicalLinkProps
 ) => {
+  const sdkContext = useContext(ReactSdkContext);
   const [localProps, setLocalProps] = useState<
     PageSettingsCanonicalLinkProps | undefined
   >();
@@ -44,6 +52,9 @@ export const PageSettingsCanonicalLink = (
   }, [props]);
 
   if (isServer) {
+    if (serverCanonicalContexts.has(sdkContext)) {
+      return;
+    }
     return <link rel="canonical" {...props} />;
   }
 

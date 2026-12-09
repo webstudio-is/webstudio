@@ -54,14 +54,18 @@ test("prints api command schema as json", () => {
         operation: "publish",
         method: "mutation",
         inputSchema: expect.objectContaining({
-          type: "object",
-          properties: expect.objectContaining({
-            target: expect.objectContaining({
-              enum: expect.arrayContaining(["staging", "production"]),
+          oneOf: expect.arrayContaining([
+            expect.objectContaining({
+              type: "object",
+              properties: expect.objectContaining({
+                target: expect.objectContaining({
+                  enum: expect.arrayContaining(["staging", "production"]),
+                }),
+                domains: expect.objectContaining({ type: "array" }),
+                message: expect.objectContaining({ type: "string" }),
+              }),
             }),
-            domains: expect.objectContaining({ type: "array" }),
-            message: expect.objectContaining({ type: "string" }),
-          }),
+          ]),
         }),
       }),
       expect.objectContaining({
@@ -72,9 +76,11 @@ test("prints api command schema as json", () => {
     ])
   );
   for (const command of output.commands) {
-    expect(command.inputSchema).toEqual(
-      expect.objectContaining({ type: "object" })
-    );
+    const schemas = command.inputSchema.oneOf ?? [command.inputSchema];
+    expect(schemas).not.toHaveLength(0);
+    for (const inputSchema of schemas) {
+      expect(inputSchema).toEqual(expect.objectContaining({ type: "object" }));
+    }
   }
   expect(output.commands).not.toEqual(
     expect.arrayContaining([
@@ -99,7 +105,10 @@ test("prints api command schema as json", () => {
       }),
       expect.objectContaining({
         useCase: "Publish project",
-        commands: ["webstudio publish deploy --target production --json"],
+        commands: [
+          "webstudio publish deploy --target production --json",
+          "webstudio publish deploy --target production --json --wait",
+        ],
       }),
     ])
   );
@@ -131,6 +140,7 @@ test("prints compact mcp tool summaries as json by default", () => {
   const output = JSON.parse(vi.mocked(console.info).mock.calls.at(-1)?.[0]);
   const expectedTools = listProjectSessionMcpTools(publicApiOperations, {
     includeImport: true,
+    includeCopyPage: true,
     includeScreenshot: true,
     includeScreenshotDiff: true,
     includeInstallOcr: true,
@@ -149,8 +159,33 @@ test("prints compact mcp tool summaries as json by default", () => {
       inputSchema,
     })
   );
-  // Includes the custom response headers and screenshot target schemas.
-  expect(JSON.stringify(handshakePayload).length).toBeLessThan(221_000);
+  // Publish validation and execution occupy about 1.5k characters. The copy
+  // tool adds its focused cross-project inputs to the overall handshake.
+  expect(JSON.stringify(handshakePayload).length).toBeLessThan(226_500);
+  expect(
+    JSON.stringify(
+      handshakePayload.filter(
+        ({ name }) => name !== "validate-publish" && name !== "get-publish-log"
+      )
+    ).length
+  ).toBeLessThan(225_500);
+  const screenshotTool = expectedTools.find(
+    ({ name }) => name === "screenshot"
+  );
+  expect(screenshotTool?.inputSchema.properties?.source).toEqual(
+    expect.objectContaining({ enum: ["local", "session"], default: "session" })
+  );
+  expect(screenshotTool?.inputSchema.properties?.mode).toEqual(
+    expect.objectContaining({
+      enum: ["iterative", "production"],
+      default: "iterative",
+    })
+  );
+  expect(screenshotTool?.inputSchema.properties?.baseUrl).toMatchObject({
+    description: expect.stringContaining(
+      "Skips preview generation and startup"
+    ),
+  });
   expect(
     JSON.stringify(
       expectedTools.find(({ name }) => name === "insert-page-transfer-item")

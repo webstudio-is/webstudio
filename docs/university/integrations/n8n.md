@@ -4,6 +4,10 @@ description: Connect Webstudio forms to n8n for workflow automation.
 
 # How to integrate Webhook Form with N8N
 
+{% hint style="info" %}
+**Deprecated:** This guide uses the [Webhook Form](../core-components/webhook-form.md). Use [Form](../core-components/form.md) for new forms.
+{% endhint %}
+
 This guide shows you how to link Webstudio Forms with [n8n](https://n8n.io/) for workflow automation. We will move data from Webstudio to n8n, save it in a Supabase table, and then ping a Slack channel when certain conditions are met.
 
 {% embed url="https://www.youtube.com/watch?v=zeJVpfemwj0" %}
@@ -50,7 +54,7 @@ You can learn more about the [Webhook node and its parameters](https://docs.n8n.
 
 ### Connect the webhook to your Webstudio Form
 
-<figure><img src="../../.gitbook/assets/n8n-webhook-form-settings.avif" alt="Webhook URL and POST method configured on a Webstudio Form"><figcaption></figcaption></figure>
+<figure><picture><source srcset="../../.gitbook/assets/n8n-webhook-form-settings-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/n8n-webhook-form-settings-light.png" alt="Webhook Form settings with an example Action URL and POST method" width="240"></picture></figure>
 
 
 1. Open the Webstudio builder, select your form instance, go to Settings and add two properties— _Action_ and _Method_.

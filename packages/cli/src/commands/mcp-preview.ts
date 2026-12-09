@@ -14,6 +14,8 @@ import { getStableErrorCode } from "../error-codes";
 import {
   defaultScreenshotTimeout,
   isBrowserSessionClosedError,
+  type BrowserFormValue,
+  type BrowserFormSubmitResult,
 } from "@webstudio-is/vision/browser";
 import {
   preparePreviewProject,
@@ -71,6 +73,14 @@ type McpScreenshotInput = {
 
 type McpToolProgress = {
   report: (message: string) => void;
+};
+
+export type McpPreviewSubmitFormInput = {
+  path: string;
+  selector: string;
+  values: readonly BrowserFormValue[];
+  submitter?: string;
+  timeout?: number;
 };
 
 const getPreparationProgress = (
@@ -218,7 +228,6 @@ const createScreenshotTimeoutError = (timeout: number) =>
     new Error(`Screenshot capture did not finish within ${timeout}ms.`),
     { code: "SCREENSHOT_TIMEOUT" }
   );
-const screenshotTimeoutGraceMs = 1_000;
 const getPreviewSource = (source: PreviewSource | undefined): PreviewSource =>
   source ?? defaultPreviewSource;
 
@@ -293,54 +302,100 @@ export const createMcpPreviewHandlers = ({
   preparePreview?: typeof prepareDefaultPreviewProject;
   prepareSessionDataFile?: () => Promise<void>;
   captureScreenshot?: typeof captureScreenshotWithBrowserInstall;
-  createCaptureSession?: typeof createScreenshotCaptureSession;
+  createCaptureSession?: () => Pick<
+    ReturnType<typeof createScreenshotCaptureSession>,
+    "capture" | "capturePage" | "close"
+  > &
+    Partial<
+      Pick<ReturnType<typeof createScreenshotCaptureSession>, "submitForm">
+    >;
   sleep?: (durationMs: number) => Promise<void>;
   getHttpCredentials?: (
     path: string
   ) => { username: string; password: string } | undefined;
 }) => {
   let captureSession:
-    | ReturnType<typeof createScreenshotCaptureSession>
+    | (Pick<
+        ReturnType<typeof createScreenshotCaptureSession>,
+        "capture" | "capturePage" | "close"
+      > &
+        Partial<
+          Pick<ReturnType<typeof createScreenshotCaptureSession>, "submitForm">
+        >)
     | undefined;
   let captureSessionConfig: CaptureSessionConfig | undefined;
+  let captureSessionClose: Promise<void> | undefined;
   let activeSource: PreviewSource | undefined;
   const runPreviewLifecycle = createExclusiveAsyncRunner();
   const closeCaptureSession = async () => {
-    try {
-      await captureSession?.close();
-    } finally {
-      captureSession = undefined;
-      captureSessionConfig = undefined;
+    const session = captureSession;
+    captureSession = undefined;
+    captureSessionConfig = undefined;
+    if (session !== undefined) {
+      const closePromise = session.close().finally(() => {
+        if (captureSessionClose === closePromise) {
+          captureSessionClose = undefined;
+        }
+      });
+      captureSessionClose = closePromise;
     }
+    await captureSessionClose;
   };
   const captureWithTimeout = async <Result>(
-    operation: () => Promise<Result>,
+    operation: (
+      signal: AbortSignal,
+      getRemainingTimeout: (configuredTimeout?: number) => number
+    ) => Promise<Result>,
     timeout: number,
     resetSession?: () => Promise<void>
   ) => {
+    const controller = new AbortController();
+    const deadline = Date.now() + timeout;
+    const getRemainingTimeout = (configuredTimeout?: number): number => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw createScreenshotTimeoutError(timeout);
+      }
+      return configuredTimeout === undefined
+        ? remaining
+        : Math.min(configuredTimeout, remaining);
+    };
     try {
       return await withTimeout(
-        operation(),
-        timeout + screenshotTimeoutGraceMs,
-        () => createScreenshotTimeoutError(timeout)
+        operation(controller.signal, getRemainingTimeout),
+        timeout,
+        () => {
+          const error = createScreenshotTimeoutError(timeout);
+          controller.abort(error);
+          return error;
+        }
       );
     } catch (error) {
       if (resetSession !== undefined) {
-        await resetSession().catch(() => undefined);
+        const resetPromise = resetSession().catch(() => undefined);
+        if (getStableErrorCode(error) !== "SCREENSHOT_TIMEOUT") {
+          await resetPromise;
+        }
       }
       throw error;
     }
   };
-  const getCaptureSession = async (input: McpScreenshotInput) => {
+  const getCaptureSession = async (
+    input: McpScreenshotInput,
+    signal?: AbortSignal
+  ) => {
     if (createCaptureSession === undefined) {
       throw new Error("Reusable screenshot capture is unavailable.");
     }
+    await captureSessionClose?.catch(() => undefined);
+    signal?.throwIfAborted();
     const nextConfig = getCaptureSessionConfig(input);
     if (
       captureSessionConfig !== undefined &&
       isSameCaptureSessionConfig(captureSessionConfig, nextConfig) === false
     ) {
       await closeCaptureSession();
+      signal?.throwIfAborted();
     }
     captureSession ??= createCaptureSession();
     captureSessionConfig = nextConfig;
@@ -351,17 +406,19 @@ export const createMcpPreviewHandlers = ({
     progress: McpToolProgress | undefined,
     capture: (
       session: Awaited<ReturnType<typeof getCaptureSession>>
-    ) => Promise<Result>
+    ) => Promise<Result>,
+    signal: AbortSignal
   ) => {
     try {
-      return await capture(await getCaptureSession(input));
+      return await capture(await getCaptureSession(input, signal));
     } catch (error) {
-      if (isBrowserSessionClosedError(error) === false) {
+      if (isBrowserSessionClosedError(error) === false || signal.aborted) {
         throw error;
       }
       progress?.report("tool screenshot reconnecting browser session");
       await closeCaptureSession().catch(() => undefined);
-      return await capture(await getCaptureSession(input));
+      signal.throwIfAborted();
+      return await capture(await getCaptureSession(input, signal));
     }
   };
   const isPreviewTargetCompatible = (
@@ -499,13 +556,17 @@ export const createMcpPreviewHandlers = ({
   const captureWhileRouteSettles = async <Result>(
     capture: () => Promise<Result>,
     isGeneratedSite: (result: Result) => boolean,
-    progress?: McpToolProgress
+    progress: McpToolProgress | undefined,
+    signal: AbortSignal
   ) => {
     let result = await capture();
+    signal.throwIfAborted();
     for (let retry = 0; retry < 2 && !isGeneratedSite(result); retry += 1) {
       progress?.report("tool screenshot waiting for refreshed generated route");
       await sleep(1000);
+      signal.throwIfAborted();
       result = await capture();
+      signal.throwIfAborted();
     }
     return result;
   };
@@ -513,11 +574,10 @@ export const createMcpPreviewHandlers = ({
     input: McpScreenshotInput,
     result: Awaited<ReturnType<typeof captureScreenshot>>
   ) => {
-    if (
-      input.path !== undefined &&
-      input.baseUrl === undefined &&
-      result.navigation?.generatedSiteRootPresent === false
-    ) {
+    if (input.path === undefined || input.baseUrl !== undefined) {
+      return result;
+    }
+    if (result.navigation?.generatedSiteRootPresent === false) {
       const status = result.navigation.status;
       const routeFailed = status !== undefined && status >= 400;
       const code = routeFailed
@@ -542,6 +602,30 @@ export const createMcpPreviewHandlers = ({
         ],
       });
     }
+    if (result.navigation?.javascriptErrorPresent === true) {
+      const location = result.navigation.javascriptErrorLocation;
+      const message = location?.pathname
+        ? `The page reported a JavaScript error during screenshot capture at ${location.pathname}:${location.line}.`
+        : "The page reported a JavaScript error during screenshot capture.";
+      throw Object.assign(new Error(message), {
+        code: "SCREENSHOT_JAVASCRIPT_ERROR",
+        issues: [
+          {
+            code: "screenshot_javascript_error",
+            path: [],
+            message,
+            constraint: "javascript_runtime_error",
+            ...(location?.pathname === undefined
+              ? {}
+              : { file: location.pathname }),
+            ...(location === undefined ? {} : { line: location.line }),
+            ...(result.output === undefined
+              ? {}
+              : { reference: result.output }),
+          },
+        ],
+      });
+    }
     return result;
   };
   const getManagedPreviewMetadata = (input: McpScreenshotInput) =>
@@ -549,6 +633,98 @@ export const createMcpPreviewHandlers = ({
       ? { previewMode: preview.status().mode }
       : {};
   return {
+    async submitForm(
+      input: McpPreviewSubmitFormInput
+    ): Promise<BrowserFormSubmitResult> {
+      return await runPreviewLifecycle(async () => {
+        const status = preview.status();
+        if (!status.running || status.url === undefined || isStale()) {
+          throw new Error(
+            "Start or refresh this MCP session's Preview before submitting a form."
+          );
+        }
+        const base = new URL(status.url);
+        const pathname = input.path.split(/[?#]/, 1)[0] ?? "";
+        let decodedPathname: string;
+        try {
+          decodedPathname = decodeURIComponent(pathname);
+        } catch {
+          throw new Error("Form path must be a valid Preview path.");
+        }
+        if (
+          base.protocol !== "http:" ||
+          !["127.0.0.1", "localhost", "[::1]"].includes(base.hostname) ||
+          base.username !== "" ||
+          base.password !== "" ||
+          !pathname.startsWith("/") ||
+          pathname.startsWith("//") ||
+          decodedPathname.includes("\\") ||
+          decodedPathname.split("/").includes("..")
+        ) {
+          throw new Error(
+            "Form submission requires a path on the session-owned local Preview."
+          );
+        }
+        if (
+          input.values.length > 100 ||
+          input.selector.length > 500 ||
+          (input.submitter?.length ?? 0) > 500
+        ) {
+          throw new Error("Preview Form submission input exceeds its limits.");
+        }
+        let totalFileBytes = 0;
+        for (const value of input.values) {
+          if (value.file !== undefined) {
+            const encoded = value.file.base64;
+            if (
+              encoded.length > 1_400_000 ||
+              !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+                encoded
+              )
+            ) {
+              throw new Error(
+                "Form file must use bounded base64 data (at most 1 MiB)."
+              );
+            }
+            const bytes = Buffer.from(encoded, "base64").length;
+            totalFileBytes += bytes;
+            if (bytes > 1_048_576 || totalFileBytes > 5_242_880) {
+              throw new Error(
+                "Form files may contain at most 1 MiB each and 5 MiB total."
+              );
+            }
+          }
+        }
+        const url = new URL(input.path, base);
+        if (url.origin !== base.origin) {
+          throw new Error(
+            "Form path must stay on the session-owned local Preview."
+          );
+        }
+        const session = await getCaptureSession({
+          viewport: { width: 1280, height: 800 },
+          browser: "auto",
+          path: input.path,
+        });
+        try {
+          if (session.submitForm === undefined) {
+            throw new Error("Browser form submission is unavailable.");
+          }
+          return await session.submitForm({
+            url: url.toString(),
+            selector: input.selector,
+            values: input.values,
+            submitter: input.submitter,
+            timeout: input.timeout ?? defaultScreenshotTimeout,
+            browser: "auto",
+          });
+        } catch (error) {
+          // The browser reports uncertain outcomes itself after dispatch.
+          await closeCaptureSession().catch(() => undefined);
+          throw error;
+        }
+      });
+    },
     async startPreview(input: McpPreviewInput, progress?: McpToolProgress) {
       return await runPreviewLifecycle(async () => {
         const mode = input.mode ?? "iterative";
@@ -617,22 +793,29 @@ export const createMcpPreviewHandlers = ({
         const managedCapture = isManagedSessionPreviewCapture(input);
         const timeout = input.timeout ?? defaultScreenshotTimeout;
         const result = await captureWithTimeout(
-          async () => {
+          async (signal, getRemainingTimeout) => {
             if (managedCapture && createCaptureSession !== undefined) {
               return await captureWithSessionReconnect(
                 input,
                 progress,
                 async (captureSession) =>
                   await captureWhileRouteSettles(
-                    () => captureSession.capture(captureOptions),
+                    () =>
+                      captureSession.capture({
+                        ...captureOptions,
+                        timeout: getRemainingTimeout(captureOptions.timeout),
+                      }),
                     (result) =>
                       result.navigation?.generatedSiteRootPresent !== false,
-                    progress
-                  )
+                    progress,
+                    signal
+                  ),
+                signal
               );
             }
             return await captureScreenshot({
               ...captureOptions,
+              timeout: getRemainingTimeout(captureOptions.timeout),
               isJson: false,
               isMcp: true,
               isInteractive: false,
@@ -680,50 +863,83 @@ export const createMcpPreviewHandlers = ({
             "Resized screenshot capture requires one generated preview target and browser configuration."
           );
         }
+        const startedAt = Date.now();
         const urls: string[] = [];
         for (const input of inputs) {
           urls.push(await resolveScreenshotUrl(input, progress));
         }
+        const previewReadyAt = Date.now();
         progress?.report(
           `tool screenshot capturing ${new Set(urls).size} pages across ${inputs.length} viewport widths`
         );
-        const timeout = inputs.reduce(
-          (total, input) => total + (input.timeout ?? defaultScreenshotTimeout),
+        const pageTimeouts = new Map<string, number>();
+        for (const [index, input] of inputs.entries()) {
+          const url = urls[index];
+          if (url === undefined) {
+            throw new Error("Screenshot URL resolution was incomplete.");
+          }
+          const inputTimeout = input.timeout ?? defaultScreenshotTimeout;
+          pageTimeouts.set(
+            url,
+            Math.max(pageTimeouts.get(url) ?? 0, inputTimeout)
+          );
+        }
+        const timeout = Array.from(pageTimeouts.values()).reduce(
+          (total, pageTimeout) => total + pageTimeout,
           0
         );
         const results = await captureWithTimeout(
-          async () => {
+          async (signal, getRemainingTimeout) => {
             return await captureWithSessionReconnect(
               firstInput,
               progress,
               async (captureSession) => {
-                const captureOptions = inputs.map((input, index) => {
-                  const url = urls[index];
-                  if (url === undefined) {
-                    throw new Error(
-                      "Screenshot URL resolution was incomplete."
-                    );
-                  }
-                  return getCaptureOptions(input, url);
-                });
+                const buildCaptureOptions = () => {
+                  const remainingTimeout = getRemainingTimeout(timeout);
+                  return inputs.map((input, index) => {
+                    const url = urls[index];
+                    if (url === undefined) {
+                      throw new Error(
+                        "Screenshot URL resolution was incomplete."
+                      );
+                    }
+                    const options = getCaptureOptions(input, url);
+                    const pageTimeout =
+                      pageTimeouts.get(url) ?? defaultScreenshotTimeout;
+                    return {
+                      ...options,
+                      timeout: Math.min(pageTimeout, remainingTimeout),
+                    };
+                  });
+                };
                 if (isManagedSessionPreviewCapture(firstInput) === false) {
-                  return await captureSession.capturePage(captureOptions);
+                  return await captureSession.capturePage(
+                    buildCaptureOptions()
+                  );
                 }
                 return await captureWhileRouteSettles(
-                  () => captureSession.capturePage(captureOptions),
+                  () => captureSession.capturePage(buildCaptureOptions()),
                   (results) =>
                     results.every(
                       (result) =>
                         result.navigation?.generatedSiteRootPresent !== false
                     ),
-                  progress
+                  progress,
+                  signal
                 );
-              }
+              },
+              signal
             );
           },
           timeout,
           closeCaptureSession
         );
+        const completedAt = Date.now();
+        const lifecycleTimings = {
+          previewRefreshMs: previewReadyAt - startedAt,
+          captureMs: completedAt - previewReadyAt,
+          totalMs: completedAt - startedAt,
+        };
         return results.map((result, index) => {
           const input = inputs[index];
           if (input === undefined) {
@@ -732,6 +948,7 @@ export const createMcpPreviewHandlers = ({
           return {
             ...assertGeneratedSiteCapture(input, result),
             ...getManagedPreviewMetadata(input),
+            lifecycleTimings,
           };
         });
       });

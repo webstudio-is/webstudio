@@ -18,6 +18,7 @@ import {
   PanelContent,
   Flex,
   Grid,
+  InfoTooltip,
   Label,
   Separator,
   Text,
@@ -26,18 +27,16 @@ import {
   ToggleGroupButton,
   Tooltip,
   toast,
-  cssVar,
 } from "@webstudio-is/design-system";
-import {
-  InfoCircleIcon,
-  ShadowInsetIcon,
-  ShadowNormalIcon,
-} from "@webstudio-is/icons";
+import { ShadowInsetIcon, ShadowNormalIcon } from "@webstudio-is/icons";
 import { humanizeString } from "~/shared/string-utils";
 import { PropertyInlineLabel } from "../property-label";
 import type { IntermediateStyleValue } from "./css-value-input";
 import { CssValueInputContainer } from "./css-value-input";
-import type { StyleUpdateOptions } from "./use-style-data";
+import {
+  resetEphemeralStyles,
+  type StyleUpdateOptions,
+} from "./use-style-data";
 import {
   CssFragmentEditor,
   CssFragmentEditorContent,
@@ -168,6 +167,23 @@ export const ShadowContent = ({
       type: "intermediate",
       value,
     });
+  };
+
+  const handleCompletionHighlight = (preview: string | undefined) => {
+    if (preview === undefined && intermediateValue?.value === propertyValue) {
+      resetEphemeralStyles();
+      return;
+    }
+    const { styles } = parseCssFragment(
+      preview ?? intermediateValue?.value ?? propertyValue,
+      [parsedShadowProperty]
+    );
+    const value = styles.get(parsedShadowProperty);
+    if (value?.type === "layers" || value?.type === "var") {
+      onEditLayer(index, value, { isEphemeral: true });
+    } else {
+      resetEphemeralStyles();
+    }
   };
 
   const handleComplete = () => {
@@ -419,8 +435,8 @@ export const ShadowContent = ({
             <Label>
               <Flex align={"center"} gap={1}>
                 Code
-                <Tooltip
-                  variant="wrapped"
+                <InfoTooltip
+                  label="About shadow CSS code"
                   content={
                     <Text>
                       Paste a {property} CSS code without the property name, for
@@ -431,9 +447,7 @@ export const ShadowContent = ({
                       </Text>
                     </Text>
                   }
-                >
-                  <InfoCircleIcon color={cssVar("--foreground-secondary")} />
-                </Tooltip>
+                />
               </Flex>
             </Label>
             <CssFragmentEditor
@@ -444,6 +458,7 @@ export const ShadowContent = ({
                   autoFocus={disabledControls}
                   value={intermediateValue?.value ?? propertyValue ?? ""}
                   onChange={handleChange}
+                  onCompletionHighlight={handleCompletionHighlight}
                   onChangeComplete={handleComplete}
                 />
               }

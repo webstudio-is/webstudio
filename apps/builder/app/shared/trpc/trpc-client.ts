@@ -13,12 +13,13 @@ import { useMemo, useState } from "react";
 import { fetch } from "~/shared/fetch.client";
 
 export const createNativeClient = (
-  headers?: Record<string, string | undefined>
+  headers?: Record<string, string | undefined>,
+  customFetch: typeof fetch = fetch
 ) =>
   createTRPCProxyClient<AppRouter>({
     links: [
       httpBatchLink({
-        fetch,
+        fetch: customFetch,
         headers: () => headers ?? {},
         url: "/trpc",
       }),

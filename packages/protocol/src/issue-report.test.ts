@@ -61,6 +61,16 @@ const report = {
 } as const;
 
 describe("issue report contract", () => {
+  test("preserves the negotiated server contract alongside the CLI contract", () => {
+    const runtime = {
+      ...report.runtime,
+      serverApiContractVersion: "public-api:server",
+    };
+    expect(issueReportInput.parse({ ...report, runtime }).runtime).toEqual(
+      runtime
+    );
+  });
+
   test("advertised entity ID fields enforce the privacy rule", () => {
     const schema = z.toJSONSchema(issueReportEntityIdField);
     expect(schema.enum).toContain("pageId");
@@ -105,6 +115,33 @@ describe("issue report contract", () => {
       })
     ).toThrow();
   });
+
+  test("accepts only safe IDs for recent targeted tools", () => {
+    const recentTarget = {
+      tool: "screenshot",
+      entityIds: [{ field: "pageId", id: "page-123" }],
+    };
+    expect(
+      issueReportInput.parse({
+        ...report,
+        runtime: { ...report.runtime, recentTargets: [recentTarget] },
+      }).runtime?.recentTargets
+    ).toEqual([recentTarget]);
+    expect(() =>
+      issueReportInput.parse({
+        ...report,
+        runtime: {
+          ...report.runtime,
+          recentTargets: [
+            {
+              ...recentTarget,
+              path: "/private-page?authToken=secret",
+            },
+          ],
+        },
+      })
+    ).toThrow();
+  });
   test("accepts a complete anonymous LLM-authored report", () => {
     expect(issueReportInput.parse(report)).toEqual(report);
   });
@@ -127,14 +164,17 @@ describe("issue report contract", () => {
     ).toThrow();
   });
 
-  test("accepts bounded response and browser diagnostics but no raw payloads", () => {
+  test("accepts bounded response, browser, and preview diagnostics but no raw payloads", () => {
     const failure = {
       ...report.runtime.recentFailure,
+      errorType: "AssetRevisionConflictError",
+      requestId: "abc123-LIS",
       response: { format: "json", envelope: "result", batchSize: 1 },
       browser: {
         exitSignal: "SIGABRT",
         attempts: [{ browser: "chromium", source: "path" }],
       },
+      previewInstall: { processErrorCode: "ETIMEDOUT", terminated: true },
     };
     expect(
       issueReportInput.parse({
@@ -156,6 +196,15 @@ describe("issue report contract", () => {
         ...report,
         runtime: {
           ...report.runtime,
+          recentFailure: { ...failure, requestId: "https://private.example" },
+        },
+      })
+    ).toThrow();
+    expect(() =>
+      issueReportInput.parse({
+        ...report,
+        runtime: {
+          ...report.runtime,
           recentFailure: {
             ...failure,
             browser: {
@@ -167,6 +216,18 @@ describe("issue report contract", () => {
                 },
               ],
             },
+          },
+        },
+      })
+    ).toThrow();
+    expect(() =>
+      issueReportInput.parse({
+        ...report,
+        runtime: {
+          ...report.runtime,
+          recentFailure: {
+            ...failure,
+            previewInstall: { stderr: "private registry token" },
           },
         },
       })

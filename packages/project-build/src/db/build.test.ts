@@ -1,4 +1,4 @@
-import { describe, test, expect, vi } from "vitest";
+import { beforeEach, describe, test, expect, vi } from "vitest";
 import {
   createTestServer,
   db,
@@ -8,6 +8,13 @@ import {
 } from "@webstudio-is/postgrest/testing";
 import type { AppContext } from "@webstudio-is/trpc-interface/index.server";
 import { AuthorizationError } from "@webstudio-is/trpc-interface/index.server";
+import {
+  blockComponent,
+  blockTemplateComponent,
+  encodeDataSourceVariable,
+  type Instance,
+  type Prop,
+} from "@webstudio-is/sdk";
 import {
   loadRawBuildById,
   loadBuildById,
@@ -108,6 +115,204 @@ describe("loadRawBuildById (msw)", () => {
 // ---------------------------------------------------------------------------
 
 describe("loadBuildById (msw)", () => {
+  test.each(["string", "expression"] as const)(
+    "loads legacy CodeText %s content canonically without writing or removing defaults",
+    async (type) => {
+      const code: Prop = {
+        id: "legacy-code",
+        instanceId: "code",
+        name: "code",
+        type,
+        value: type === "string" ? "const old = 1;" : '"protected"',
+        ...(type === "expression" ? { mode: "read" as const } : {}),
+      };
+      const theme: Prop = {
+        id: "theme",
+        instanceId: "code",
+        name: "theme",
+        type: "string",
+        value: "github-light",
+      };
+      const row = {
+        ...buildRow,
+        instances: JSON.stringify([
+          { id: "code", type: "instance", component: "CodeText", children: [] },
+        ]),
+        props: JSON.stringify([code, theme]),
+      };
+      const before = structuredClone(row);
+      const writes: unknown[] = [];
+      server.use(
+        db.get("Build", () => json([row])),
+        db.patch("Build", async ({ request }) => {
+          writes.push(await request.json());
+          return json([row]);
+        })
+      );
+
+      const result = await loadBuildById(createContext(), row.id);
+      expect(result.instances[0].children).toEqual([
+        type === "string"
+          ? { type: "text", value: code.value }
+          : { type: "expression", value: code.value, mode: "read" },
+      ]);
+      expect(result.props).toEqual([theme]);
+      expect(await loadBuildById(createContext(), row.id)).toEqual(result);
+      expect(row).toEqual(before);
+      expect(writes).toEqual([]);
+    }
+  );
+
+  test("normalizes only legacy document bindings on reads without saving them", async () => {
+    const expression = `${encodeDataSourceVariable("document")}.frontmatter.title`;
+    const bindings = [
+      { id: "legacy", value: expression },
+      { id: "read", value: expression, mode: "read" as const },
+      { id: "readwrite", value: expression, mode: "readwrite" as const },
+      { id: "computed", value: `${expression} + "!"` },
+      {
+        id: "other-document",
+        value: `${encodeDataSourceVariable("other")}.frontmatter.title`,
+      },
+      {
+        id: "unsafe",
+        value: `${encodeDataSourceVariable("document")}.frontmatter.__proto__.title`,
+      },
+    ];
+    const instances: Instance[] = [
+      {
+        id: "block",
+        type: "instance",
+        component: blockComponent,
+        children: [
+          ...bindings.map(({ id }) => ({ type: "id" as const, value: id })),
+          { type: "id", value: "templates" },
+        ],
+      },
+      ...bindings.map(
+        ({ id, ...binding }): Instance => ({
+          id,
+          type: "instance",
+          component: "Heading",
+          children: [{ type: "expression", ...binding }],
+        })
+      ),
+      {
+        id: "templates",
+        type: "instance",
+        component: blockTemplateComponent,
+        children: [{ type: "id", value: "template-title" }],
+      },
+      {
+        id: "template-title",
+        type: "instance",
+        component: "Heading",
+        children: [{ type: "expression", value: expression }],
+      },
+    ];
+    const props: Prop[] = [
+      {
+        id: "source",
+        instanceId: "block",
+        name: "src",
+        type: "asset",
+        value: "article",
+      },
+      {
+        id: "document-prop",
+        instanceId: "block",
+        name: "document",
+        type: "parameter",
+        value: "document",
+      },
+      ...bindings.map(
+        ({ id, ...binding }): Prop => ({
+          id: `${id}-prop`,
+          instanceId: id,
+          name: "aria-label",
+          type: "expression",
+          ...binding,
+        })
+      ),
+    ];
+    const row = {
+      ...buildRow,
+      instances: JSON.stringify(instances),
+      props: JSON.stringify(props),
+    };
+    const before = structuredClone(row);
+    const writes: unknown[] = [];
+    server.use(
+      db.get("Build", () => json([row])),
+      db.patch("Build", async ({ request }) => {
+        writes.push(await request.json());
+        return json([row]);
+      })
+    );
+    const result = await loadBuildById(createContext(), "build-1");
+    for (const binding of bindings) {
+      const expectedMode = binding.id === "legacy" ? "readwrite" : binding.mode;
+      expect(
+        result.instances.find(({ id }) => id === binding.id)?.children
+      ).toEqual([
+        {
+          type: "expression",
+          value: binding.value,
+          ...(expectedMode === undefined ? {} : { mode: expectedMode }),
+        },
+      ]);
+      expect(
+        result.props.find(({ id }) => id === `${binding.id}-prop`)
+      ).toEqual({
+        id: `${binding.id}-prop`,
+        instanceId: binding.id,
+        name: "aria-label",
+        type: "expression",
+        value: binding.value,
+        ...(expectedMode === undefined ? {} : { mode: expectedMode }),
+      });
+    }
+    expect(
+      result.instances.find(({ id }) => id === "template-title")?.children
+    ).toEqual(instances.at(-1)?.children);
+    expect(await loadBuildById(createContext(), "build-1")).toEqual(result);
+    expect(row).toEqual(before);
+    expect(writes).toEqual([]);
+  });
+
+  test.each([
+    { marker: 1, expected: "ResourceForm" },
+    { marker: undefined, expected: "WebhookForm" },
+  ])(
+    "normalizes stored Form as $expected before exposing pages",
+    async ({ marker, expected }) => {
+      server.use(
+        db.get("Build", () =>
+          json([
+            {
+              ...buildRow,
+              pages: JSON.stringify({
+                ...JSON.parse(buildRow.pages),
+                formComponentIdentityVersion: marker,
+              }),
+              instances: JSON.stringify([
+                {
+                  id: "form",
+                  type: "instance",
+                  component: "Form",
+                  children: [],
+                },
+              ]),
+            },
+          ])
+        )
+      );
+      const result = await loadBuildById(createContext(), "build-1");
+      expect(result.instances[0]?.component).toBe(expected);
+      expect(result.pages).not.toHaveProperty("formComponentIdentityVersion");
+    }
+  );
+
   test("returns parsed build with id and projectId", async () => {
     server.use(db.get("Build", () => json([buildRow])));
     const result = await loadBuildById(createContext(), "build-1");
@@ -401,6 +606,126 @@ describe("createBuild (msw)", () => {
 // ---------------------------------------------------------------------------
 
 describe("createProductionBuild (msw)", () => {
+  beforeEach(() => server.use(db.get("Asset", () => json([]))));
+  test("retries a changed development version before publishing", async () => {
+    const expectedVersions: number[] = [];
+    let readVersion = 0;
+    const createBuild = vi.fn(async ({ request }: { request: Request }) => {
+      const body = (await request.json()) as { expected_version: number };
+      expectedVersions.push(body.expected_version);
+      return json(createBuild.mock.calls.length === 1 ? null : "build-prod");
+    });
+    server.use(
+      ownershipHandler,
+      db.get("Build", () => json([{ ...buildRow, version: readVersion++ }])),
+      db.post("rpc/create_production_build_expected", createBuild)
+    );
+
+    await expect(
+      createProductionBuild(
+        {
+          projectId: "proj-1",
+          deployment: {
+            destination: "static",
+            name: "export.zip",
+            assetsDomain: "project-domain",
+            templates: ["ssg"],
+          },
+        },
+        createContext()
+      )
+    ).resolves.toMatchObject({ id: "build-prod" });
+    expect(createBuild).toHaveBeenCalledTimes(2);
+    expect(expectedVersions).toEqual([0, 1]);
+    expect(readVersion).toBe(2);
+  });
+
+  test("stops after two changed development versions without dispatching", async () => {
+    const expectedVersions: number[] = [];
+    let readVersion = 0;
+    const createBuild = vi.fn(async ({ request }: { request: Request }) => {
+      const body = (await request.json()) as { expected_version: number };
+      expectedVersions.push(body.expected_version);
+      return json(null);
+    });
+    server.use(
+      ownershipHandler,
+      db.get("Build", () => json([{ ...buildRow, version: readVersion++ }])),
+      db.post("rpc/create_production_build_expected", createBuild)
+    );
+
+    await expect(
+      createProductionBuild(
+        {
+          projectId: "proj-1",
+          deployment: {
+            destination: "static",
+            name: "export.zip",
+            assetsDomain: "project-domain",
+            templates: ["ssg"],
+          },
+        },
+        createContext()
+      )
+    ).rejects.toThrow("The project changed during validation");
+    expect(createBuild).toHaveBeenCalledTimes(2);
+    expect(expectedVersions).toEqual([0, 1]);
+    expect(readVersion).toBe(2);
+  });
+
+  test("blocks when the retried development version fails audit", async () => {
+    let readVersion = 0;
+    const createBuild = vi.fn(() => json(null));
+    server.use(
+      ownershipHandler,
+      db.get("Build", () => {
+        const version = readVersion++;
+        return json([
+          {
+            ...buildRow,
+            version,
+            ...(version === 0
+              ? {}
+              : {
+                  props: JSON.stringify([
+                    {
+                      id: "prop-invalid",
+                      instanceId: "body-1",
+                      name: "config",
+                      type: "json",
+                    },
+                  ]),
+                }),
+          },
+        ]);
+      }),
+      db.post("rpc/create_production_build_expected", createBuild)
+    );
+
+    await expect(
+      createProductionBuild(
+        {
+          projectId: "proj-1",
+          deployment: {
+            destination: "static",
+            name: "export.zip",
+            assetsDomain: "project-domain",
+            templates: ["ssg"],
+          },
+        },
+        createContext()
+      )
+    ).rejects.toMatchObject({
+      findings: [
+        expect.objectContaining({
+          ruleId: "json-prop-value",
+          severity: "error",
+        }),
+      ],
+    });
+    expect(readVersion).toBe(2);
+    expect(createBuild).toHaveBeenCalledOnce();
+  });
   test.each([
     { label: "without custom headers", headers: [], denied: false },
     {
@@ -436,7 +761,9 @@ describe("createProductionBuild (msw)", () => {
           }
           return json([buildRow]);
         }),
-        db.post("rpc/create_production_build", () => json("build-prod")),
+        db.post("rpc/create_production_build_expected", () =>
+          json("build-prod")
+        ),
         db.delete("Build", removeBuild)
       );
       const result = createProductionBuild(
@@ -452,7 +779,7 @@ describe("createProductionBuild (msw)", () => {
         );
         expect(removeBuild).toHaveBeenCalledOnce();
       } else {
-        await expect(result).resolves.toEqual({ id: "build-prod" });
+        await expect(result).resolves.toMatchObject({ id: "build-prod" });
         expect(removeBuild).not.toHaveBeenCalled();
       }
     }
@@ -567,7 +894,7 @@ describe("createProductionBuild (msw)", () => {
             },
           ])
         ),
-        db.post("rpc/create_production_build", createBuild),
+        db.post("rpc/create_production_build_expected", createBuild),
         db.delete("Build", removeBuild)
       );
       const result = createProductionBuild(
@@ -589,7 +916,7 @@ describe("createProductionBuild (msw)", () => {
         );
         expect(removeBuild).toHaveBeenCalledOnce();
       } else {
-        await expect(result).resolves.toEqual({ id: "build-prod" });
+        await expect(result).resolves.toMatchObject({ id: "build-prod" });
         expect(removeBuild).not.toHaveBeenCalled();
       }
       expect(createBuild).toHaveBeenCalledOnce();
@@ -655,7 +982,9 @@ describe("createProductionBuild (msw)", () => {
           // Development settings change before the RPC snapshots them.
           return json([buildRow]);
         }),
-        db.post("rpc/create_production_build", () => json("build-prod")),
+        db.post("rpc/create_production_build_expected", () =>
+          json("build-prod")
+        ),
         db.delete("Build", removeBuild)
       );
       const result = createProductionBuild(
@@ -674,7 +1003,7 @@ describe("createProductionBuild (msw)", () => {
         );
         expect(removeBuild).toHaveBeenCalledOnce();
       } else {
-        await expect(result).resolves.toEqual({ id: "build-prod" });
+        await expect(result).resolves.toMatchObject({ id: "build-prod" });
         expect(removeBuild).not.toHaveBeenCalled();
       }
       expect(readSnapshot).toHaveBeenCalledOnce();
@@ -690,7 +1019,7 @@ describe("createProductionBuild (msw)", () => {
           ? json([])
           : json([buildRow])
       ),
-      db.post("rpc/create_production_build", () => json("build-prod")),
+      db.post("rpc/create_production_build_expected", () => json("build-prod")),
       db.delete("Build", removeBuild)
     );
     await expect(
@@ -724,7 +1053,8 @@ describe("createProductionBuild (msw)", () => {
           },
         ])
       ),
-      db.post("rpc/create_production_build", () => {
+      db.get("Asset", () => json([])),
+      db.post("rpc/create_production_build_expected", () => {
         didCreateProductionBuild = true;
         return json("build-prod");
       })
@@ -840,7 +1170,7 @@ describe("unpublishBuild (msw)", () => {
     ).rejects.toThrow(AuthorizationError);
   });
 
-  test("throws when domain is not published", async () => {
+  test("succeeds when the domain is already unpublished", async () => {
     const projectId = uid();
     server.use(
       ownershipHandler,
@@ -850,7 +1180,7 @@ describe("unpublishBuild (msw)", () => {
 
     await expect(
       unpublishBuild({ projectId, domain: "example.com" }, createContext())
-    ).rejects.toThrow("is not published");
+    ).resolves.toBeUndefined();
   });
 
   test("deletes build when it has only the one domain", async () => {

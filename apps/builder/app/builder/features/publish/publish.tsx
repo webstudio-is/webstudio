@@ -1,1656 +1,1230 @@
-import stripIndent from "strip-indent";
-import { computed } from "nanostores";
 import {
+  useCallback,
   useEffect,
-  useState,
-  useOptimistic,
-  useTransition,
-  startTransition,
   useRef,
-  useId,
-  type ReactNode,
+  useState,
+  type SetStateAction,
 } from "react";
 import { useStore } from "@nanostores/react";
 import {
-  PanelContent,
   Button,
-  cssVar,
-  Tooltip,
-  IconButton,
-  Grid,
-  Flex,
-  Label,
-  Text,
-  InputField,
-  Separator,
-  ScrollArea,
-  rawTheme,
-  Select,
-  theme,
-  TextArea,
   Link,
-  LinkButton,
-  PanelBanner,
-  toast,
-  RadioGroup,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
   Popover,
-  PopoverTrigger,
   PopoverContent,
   PopoverTitle,
-  PopoverClose,
-  PopoverTitleActions,
-  css,
-  textVariants,
-  SmallIconButton,
+  PopoverTrigger,
+  Text,
+  Tooltip,
+  rawTheme,
+  theme,
+  toast,
 } from "@webstudio-is/design-system";
-import { validateProjectDomain, type Project } from "@webstudio-is/project";
-import {
-  $registeredComponentMetas,
-  selectInstance,
-} from "~/shared/nano-states";
-import { $selectedPageId } from "~/shared/nano-states";
-import {
-  $authTokenPermissions,
-  $editingPageId,
-  $permissions,
-  $stagingUsername,
-  $stagingPassword,
-} from "~/shared/nano-states";
-import {
-  $assetFolders,
-  $assets,
-  $publisherHost,
-} from "~/shared/sync/data-stores";
-import {
-  $publishDialog,
-  setActiveSidebarPanel,
-} from "../../shared/nano-states";
-import { $project } from "~/shared/sync/data-stores";
-import { Domains, PENDING_TIMEOUT, getPublishStatusAndText } from "./domains";
-import { CollapsibleDomainSection } from "./collapsible-domain-section";
-import {
-  AlertIcon,
-  CopyIcon,
-  GearIcon,
-  UpgradeIcon,
-  HelpIcon,
-  InfoCircleIcon,
-  EllipsesIcon,
-  PlusIcon,
-  TerminalIcon,
-} from "@webstudio-is/icons";
-import { AddDomain } from "./add-domain";
-import { humanizeString } from "~/shared/string-utils";
-import { trpcClient, nativeClient } from "~/shared/trpc/trpc-client";
+import type { Project } from "@webstudio-is/project";
 import {
   publishedDeploymentDestination,
   type Templates,
 } from "@webstudio-is/sdk";
-import { DomainCheckbox, domainToPublishName } from "./domain-checkbox";
-import { CopyToClipboard } from "~/shared/copy-to-clipboard";
-import { $openProjectSettings } from "~/shared/nano-states/project-settings";
 import {
-  $dataSources,
-  $instances,
-  $pages,
-  $projectSettings,
-  $props,
-  $resources,
-} from "~/shared/sync/data-stores";
-import { RelativeTime } from "~/builder/shared/relative-time";
-import cmsUpgradeBanner from "~/shared/cms-upgrade-banner.svg?url";
-import { $currentSystem } from "~/shared/system";
-import { getPublishUrl } from "./publish-url";
-import { getInstanceLink } from "~/shared/instance-utils/link";
+  $authTokenPermissions,
+  $permissions,
+  $planFeatures,
+} from "~/shared/nano-states";
+import { $publishDialog } from "~/builder/shared/nano-states";
+import { $project } from "~/shared/sync/data-stores";
+import { nativeClient } from "~/shared/trpc/trpc-client";
 import {
-  getRestrictedFeatures,
-  type RestrictedFeature,
-} from "./restricted-features";
+  PublishDiagnosticsDialog,
+  type DiagnosticFinding,
+} from "./diagnostics";
 import {
-  findPageAndSelectorByInstanceId,
-  formatPrePublishAuditFinding,
-  runPrePublishAudit,
-  type PrePublishAuditFinding,
-} from "@webstudio-is/project-build/runtime";
-import { getContentDatabasePublishFindings } from "./content-database-publish-warning";
+  decodePublishLog,
+  selectSessionPublishes,
+  type SessionPublish,
+} from "./session-publishes";
+import type { PublishValidationState } from "./publish-actions";
 import {
-  PublishValidationResults,
-  type PublishValidationFinding,
-} from "./publish-validation-results";
+  fetchAndStoreProject,
+  waitForPublishStatus,
+  refreshProjectWithRetry,
+  reportPublishResult,
+  type PublishExecution,
+} from "./publish-progress";
 import {
-  PublishActions,
-  usePublishValidationState,
-  type PublishValidationState,
-} from "./publish-actions";
-import { flushExternalContentProject } from "~/shared/external-content-roots";
-import { getPublishValidationErrorMessage } from "./publish-error";
+  runPublishDiagnostics,
+  runPublishValidation,
+  reportPublishValidationFailure,
+  getPublishAuditFindings,
+} from "./publish-validation";
 import { runPublishAfterBestEffortChecks } from "./publish-preflight";
+import { getPublishStatusDisplay } from "./publish-status";
+import { Content, ExportContent } from "./publish-ui";
 
-const PrePublishAuditMessage = ({
-  finding,
-}: {
-  finding: PrePublishAuditFinding;
-}) => {
-  const message = formatPrePublishAuditFinding(finding);
-  const instanceId = finding.location.instanceId;
-  if (instanceId === undefined) {
-    return message;
-  }
-  return (
-    <>
-      {message}{" "}
-      <PrePublishInstanceLink instanceId={instanceId}>
-        Show element
-      </PrePublishInstanceLink>
-    </>
+type PublishProps = {
+  projectId: Project["id"];
+};
+
+const COUNTDOWN_DURATION = 60_000;
+const PUBLISH_LOG_RETRY_DELAY = 5_000;
+const PUBLISH_LOG_MAX_ATTEMPTS = 12;
+
+const getPublishErrorFinding = (
+  error: JSX.Element | string,
+  buildId?: string
+): DiagnosticFinding => ({
+  severity: "error",
+  source: "publish",
+  buildId,
+  title: error,
+  summary: typeof error === "string" ? error.slice(0, 160) : "Publish failed",
+  reportText: typeof error === "string" ? error : "Publish failed",
+});
+
+export const PublishButton = ({ projectId }: PublishProps) => {
+  const publishDialog = useStore($publishDialog);
+  const authTokenPermissions = useStore($authTokenPermissions);
+  const { allowPublishLogs = false } = useStore($planFeatures);
+  const [manualFindings, setManualFindings] = useState<DiagnosticFinding[]>([]);
+  const [manualDomains, setManualDomains] = useState<string[]>();
+  const validationSession = useRef(0);
+  const requestedManualDomains = useRef<string[]>([]);
+
+  useEffect(() => {
+    return () => {
+      validationSession.current += 1;
+    };
+  }, []);
+
+  const beginManualValidation = useCallback((manualDomains: string[] = []) => {
+    validationSession.current += 1;
+    requestedManualDomains.current = manualDomains;
+    setManualFindings([]);
+    setManualDomains(undefined);
+    return validationSession.current;
+  }, []);
+
+  const invalidateManualValidation = useCallback(() => {
+    validationSession.current += 1;
+    setManualFindings([]);
+    setManualDomains(undefined);
+  }, []);
+
+  const isManualValidationCurrent = useCallback(
+    (id: number) => validationSession.current === id,
+    []
   );
-};
 
-const getPrePublishInstanceTarget = (instanceId: string) => {
-  const pages = $pages.get();
-  const instances = $instances.get();
-  if (pages === undefined || instances.has(instanceId) === false) {
-    return;
-  }
-  const { pageId, instanceSelector } = findPageAndSelectorByInstanceId(
-    pages,
-    instances,
-    instanceId
-  );
-  const href = getInstanceLink(instanceSelector);
-  if (href === undefined) {
-    return;
-  }
-  return { pageId, instanceSelector, href };
-};
-
-const PrePublishInstanceLink = ({
-  instanceId,
-  children,
-}: {
-  instanceId: string;
-  children: ReactNode;
-}) => {
-  const target = getPrePublishInstanceTarget(instanceId);
-  if (target === undefined) {
-    return null;
-  }
-  return (
-    <Link
-      href={target.href}
-      onClick={(event) => {
-        if (
-          event.button !== 0 ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.shiftKey ||
-          event.altKey
-        ) {
-          return;
-        }
-        event.preventDefault();
-        $selectedPageId.set(target.pageId);
-        selectInstance(target.instanceSelector);
-        $publishDialog.set("none");
-      }}
-    >
-      {children}
-    </Link>
-  );
-};
-
-const getPrePublishAuditFindings = (): PublishValidationFinding[] => {
-  const findings = runPrePublishAudit({
-    pages: $pages.get(),
-    instances: $instances.get(),
-    props: $props.get(),
-    dataSources: $dataSources.get(),
-    resources: $resources.get(),
-    assets: $assets.get(),
-    metas: $registeredComponentMetas.get(),
-  });
-  return findings.flatMap((finding) => {
-    if (finding.severity !== "error" && finding.severity !== "warning") {
-      return [];
-    }
-    const context = Object.entries(finding.location)
-      .filter(([, value]) => value !== undefined)
-      .map(([key, value]) => `${key}: ${value}`);
-    const reportText = [
-      `${finding.severity.toUpperCase()}: ${formatPrePublishAuditFinding(
-        finding
-      )}`,
-      `Rule: ${finding.ruleId}`,
-      ...context,
-    ].join("\n");
-    return [
-      {
-        severity: finding.severity,
-        title: <PrePublishAuditMessage finding={finding} />,
-        details: context.length === 0 ? undefined : context.join(" · "),
-        reportText,
-      },
-    ];
-  });
-};
-
-const blockPublishOnLocalErrors = (
-  setFindings: (findings: PublishValidationFinding[]) => void
-) => {
-  const findings = getPrePublishAuditFindings();
-  setFindings(findings);
-  return findings.some(({ severity }) => severity === "error");
-};
-
-const runPublishDiagnostics = async (
-  projectId: Project["id"],
-  domains?: string[]
-) => {
-  const auditFindings = getPrePublishAuditFindings();
-  const diagnostics =
-    domains === undefined
-      ? await nativeClient.build.contentDatabasePublishDiagnostics.query({
-          projectId,
-        })
-      : (
-          await nativeClient.api.publish.validate.query({
-            projectId,
-            target: "staging",
-            domains,
-          })
-        ).diagnostics;
-  const contentFindings = getContentDatabasePublishFindings(diagnostics).map(
-    (finding) => ({
-      ...finding,
-      link:
-        finding.relatedInstanceId === undefined ? undefined : (
-          <PrePublishInstanceLink instanceId={finding.relatedInstanceId}>
-            Open Content Block
-          </PrePublishInstanceLink>
-        ),
-    })
-  );
-  const findings = [...auditFindings, ...contentFindings];
-  return {
-    passed: findings.every(({ severity }) => severity !== "error"),
-    findings,
-  };
-};
-
-const runPublishValidation = async (
-  projectId: Project["id"],
-  domains: string[]
-) => {
-  await flushExternalContentProject({ projectId });
-  return runPublishDiagnostics(projectId, domains);
-};
-
-const reportPublishValidationFailure = (
-  error: unknown,
-  setFindings: (findings: PublishValidationFinding[]) => void,
-  publishingContinues = false
-) => {
-  const diagnosticMessage = getPublishValidationErrorMessage(error, {
-    assets: $assets.get(),
-    assetFolders: $assetFolders.get(),
-  });
-  const message = publishingContinues
-    ? `${diagnosticMessage}\n\nThe publish request was sent without waiting for these diagnostics.`
-    : diagnosticMessage;
-  if ($publishDialog.get() === "none") {
-    toast.error(message);
-    return;
-  }
-  const mcpUrl = "https://wstd.us/mcp";
-  const mcpUrlIndex = message.indexOf(mcpUrl);
-  const details =
-    mcpUrlIndex === -1 ? (
-      message
-    ) : (
-      <>
-        {message.slice(0, mcpUrlIndex)}
-        <Link href={mcpUrl} target="_blank" rel="noreferrer">
-          Webstudio MCP
-        </Link>
-        {message.slice(mcpUrlIndex + mcpUrl.length)}
-      </>
-    );
-  setFindings([
-    {
-      severity: "error",
-      title: publishingContinues
-        ? "Publish checks couldn’t complete"
-        : "Unable to complete publish validation",
-      details,
-      reportText: `ERROR: Unable to complete publish validation\n${message}`,
+  const updateManualValidation = useCallback(
+    (id: number, next: DiagnosticFinding[]) => {
+      if (validationSession.current === id) {
+        setManualFindings(next);
+        setManualDomains(
+          next.length > 0 ? requestedManualDomains.current : undefined
+        );
+      }
     },
-  ]);
-};
+    []
+  );
 
-type ChangeProjectDomainProps = {
-  project: Project;
-  projectState: "idle" | "submitting";
-  refresh: () => Promise<void>;
-};
-
-const ChangeProjectDomain = ({
-  project,
-  refresh,
-}: ChangeProjectDomainProps) => {
-  const id = useId();
-  const currentSystem = useStore($currentSystem);
-  const stagingUsername = useStore($stagingUsername);
-  const stagingPassword = useStore($stagingPassword);
-  const publisherHost = useStore($publisherHost);
-
-  const [domain, setDomain] = useState(project.domain);
-  const [error, setError] = useState<string>();
-  const [isUpdateInProgress, setIsUpdateInProgress] = useOptimistic(false);
-  const [isUnpublishing, setIsUnpublishing] = useOptimistic(false);
-
-  const pageUrl = getPublishUrl({
-    domain: `${project.domain}.${publisherHost}`,
-    pathname: currentSystem.pathname,
-    username: stagingUsername,
-    password: stagingPassword,
+  const projectScope = useRef({ projectId, token: 0 });
+  if (projectScope.current.projectId !== projectId) {
+    projectScope.current = { projectId, token: projectScope.current.token + 1 };
+  }
+  const scopeToken = projectScope.current.token;
+  const [startedAt, setStartedAt] = useState<number>();
+  const [showCountdown, setShowCountdown] = useState(false);
+  const [isPublishing, setIsPublishing] = useState(false);
+  const [publishDiagnostics, setPublishDiagnostics] = useState<
+    Record<
+      "site" | "static",
+      {
+        domains: string[];
+        findings: DiagnosticFinding[];
+        rejected?: boolean;
+      }
+    >
+  >({
+    site: { domains: [], findings: [] },
+    static: { domains: [], findings: [] },
   });
+  const publishDiagnosticsSession = useRef({ site: 0, static: 0 });
+  const [publishErrorState, setPublishErrorState] = useState<{
+    value: JSX.Element | string;
+    source: "request" | "transport" | "status";
+    domains?: string[];
+    buildId?: string;
+  }>();
+  const [now, setNow] = useState(Date.now);
+  const isMounted = useRef(false);
+  const requestBaselineBuildId = useRef<string>();
+  const hasStartedPublishRequest = useRef(false);
+  const sessionPublishesRef = useRef<SessionPublish[]>([]);
+  const refreshGeneration = useRef(0);
+  const recoveredPoll = useRef<{
+    generation: number;
+    promise: Promise<void>;
+  }>();
 
-  const updateProjectDomain = async () => {
-    setIsUpdateInProgress(true);
-    const validationResult = validateProjectDomain(domain);
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+    };
+  }, []);
 
-    if (validationResult.success === false) {
-      setError(validationResult.error);
-      return;
-    }
-
-    const updateResult = await nativeClient.domain.updateProjectDomain.mutate({
-      domain,
-      projectId: project.id,
+  useEffect(() => {
+    publishDiagnosticsSession.current.site += 1;
+    publishDiagnosticsSession.current.static += 1;
+    setPublishDiagnostics({
+      site: { domains: [], findings: [] },
+      static: { domains: [], findings: [] },
     });
+    setPublishErrorState(undefined);
+    setIsPublishing(false);
+    invalidateManualValidation();
+  }, [projectId, invalidateManualValidation]);
 
-    if (updateResult.success === false) {
-      setError(updateResult.error);
-      return;
-    }
+  const isCurrentProject = useCallback(
+    () =>
+      isMounted.current &&
+      $project.get()?.id === projectId &&
+      projectScope.current.token === scopeToken,
+    [projectId, scopeToken]
+  );
 
-    await refresh();
+  const beginPopoverRefresh = useCallback(() => {
+    refreshGeneration.current += 1;
+    return refreshGeneration.current;
+  }, []);
+
+  const isRefreshCurrent = useCallback(
+    (generation: number) =>
+      isCurrentProject() && refreshGeneration.current === generation,
+    [isCurrentProject]
+  );
+
+  const setPublishError = (
+    value: JSX.Element | string | undefined,
+    domains?: string[]
+  ) => {
+    setPublishErrorState(
+      value === undefined ? undefined : { value, source: "request", domains }
+    );
   };
 
-  const handleUpdateProjectDomain = () => {
-    startTransition(async () => {
-      await updateProjectDomain();
-    });
-  };
+  const setPublishStatusError = useCallback(
+    (value: JSX.Element | string, buildId?: string) => {
+      setPublishErrorState({ value, source: "status", buildId });
+    },
+    []
+  );
 
-  const handleUnpublish = async () => {
-    setIsUnpublishing(true);
-    const result = await nativeClient.domain.unpublish.mutate({
-      projectId: project.id,
-      domain: `${project.domain}.${publisherHost}`,
-    });
-    if (result.success === false) {
-      toast.error(result.message);
+  const clearErrors = useCallback(() => {
+    setPublishErrorState(undefined);
+  }, []);
+
+  const beginPublishDiagnostics = useCallback(
+    (domains: string[] = [], target: "site" | "static" = "site") => {
+      const session = ++publishDiagnosticsSession.current[target];
+      setPublishDiagnostics((current) => ({
+        ...current,
+        [target]: { domains, findings: [] },
+      }));
+      const setFindings = (findings: SetStateAction<DiagnosticFinding[]>) => {
+        if (publishDiagnosticsSession.current[target] === session) {
+          setPublishDiagnostics((current) => ({
+            ...current,
+            [target]: {
+              domains,
+              findings:
+                typeof findings === "function"
+                  ? findings(current[target].findings)
+                  : findings,
+            },
+          }));
+        }
+      };
+      return {
+        isCurrent: () => publishDiagnosticsSession.current[target] === session,
+        setFindings,
+        finish: (findings?: SetStateAction<DiagnosticFinding[]>) => {
+          if (findings !== undefined) {
+            setFindings(findings);
+          }
+          if (publishDiagnosticsSession.current[target] === session) {
+            setPublishDiagnostics((current) => ({
+              ...current,
+              [target]: { ...current[target], rejected: true },
+            }));
+            publishDiagnosticsSession.current[target] += 1;
+          }
+        },
+      };
+    },
+    []
+  );
+
+  const reconcileRefreshedProject = useCallback((project: Project) => {
+    const build = project.latestBuildVirtual;
+    if (build == null) {
+      setPublishErrorState((current) =>
+        current?.source === "status" ? undefined : current
+      );
       return;
     }
-    await refresh();
-    toast.success(result.message);
-  };
+    const confirmedPublish = sessionPublishesRef.current.find(
+      (item) =>
+        item.target === "site" &&
+        item.buildId === build.buildId &&
+        item.status !== "pending"
+    );
+    if (confirmedPublish?.status === "success") {
+      setPublishErrorState((current) =>
+        current?.source === "status" ? undefined : current
+      );
+      return;
+    }
+    if (
+      confirmedPublish?.status === "failed" &&
+      build.publishStatus !== "PUBLISHED"
+    ) {
+      return;
+    }
+    const { status, statusContent } = getPublishStatusDisplay(build);
+    const isNewBuild =
+      build.buildId !== undefined &&
+      build.buildId !== requestBaselineBuildId.current;
+    if (status === "FAILED") {
+      if (hasStartedPublishRequest.current && isNewBuild) {
+        setPublishErrorState({
+          value: statusContent,
+          source: "status",
+          buildId: build.buildId,
+        });
+      }
+    } else {
+      setPublishErrorState((current) =>
+        (current?.source === "status" &&
+          (status !== "PENDING" || current.buildId !== build.buildId)) ||
+        (isNewBuild && current?.source === "transport")
+          ? undefined
+          : current
+      );
+    }
+  }, []);
 
-  const latestProjectDomainBuild =
-    project.latestBuildVirtual?.domain === project.domain
-      ? project.latestBuildVirtual
+  const watchPendingPublish = useCallback(
+    (
+      refresh: () => Promise<Project | undefined>,
+      generation = refreshGeneration.current,
+      execution?: PublishExecution,
+      onResult?: (
+        result: Awaited<ReturnType<typeof waitForPublishStatus>>
+      ) => void
+    ) => {
+      if (recoveredPoll.current?.generation === generation) {
+        return recoveredPoll.current.promise;
+      }
+      const polling = waitForPublishStatus(
+        refresh,
+        () => isRefreshCurrent(generation),
+        undefined,
+        execution
+      )
+        .then((result) => {
+          if (isRefreshCurrent(generation) === false) {
+            return;
+          }
+          if (execution?.target !== "static") {
+            reportPublishResult({
+              result,
+              buildId: execution?.buildId,
+              setPublishError: setPublishStatusError,
+              isCurrentProject,
+            });
+          } else if (
+            result?.status === "FAILED" &&
+            $publishDialog.get() !== "export"
+          ) {
+            toast.error(result.statusContent);
+          }
+          onResult?.(result);
+        })
+        .finally(() => {
+          if (recoveredPoll.current?.promise === polling) {
+            recoveredPoll.current = undefined;
+          }
+        });
+      recoveredPoll.current = { generation, promise: polling };
+      return polling;
+    },
+    [isCurrentProject, isRefreshCurrent, setPublishStatusError]
+  );
+
+  useEffect(() => {
+    if (isPublishing === false || showCountdown === false) {
+      return;
+    }
+    const interval = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [isPublishing, showCountdown]);
+
+  const countdown =
+    isPublishing && showCountdown && startedAt !== undefined
+      ? Math.max(0, Math.ceil((COUNTDOWN_DURATION - (now - startedAt)) / 1000))
       : undefined;
 
-  const { statusText, color, Icon } =
-    latestProjectDomainBuild != null
-      ? getPublishStatusAndText(latestProjectDomainBuild)
-      : {
-          statusText: "Not published",
-          color: cssVar("--foreground-secondary"),
-          Icon: InfoCircleIcon,
-        };
+  const dismissCountdown = useCallback(() => setShowCountdown(false), []);
 
-  const isPublished = latestProjectDomainBuild != null;
-
-  return (
-    <CollapsibleDomainSection
-      title={pageUrl.host}
-      prefix={
-        <DomainCheckbox
-          defaultChecked={latestProjectDomainBuild?.domain === domain}
-          buildId={latestProjectDomainBuild?.buildId}
-          domain={domain}
-        />
-      }
-      suffix={
-        <Grid flow="column" align="center">
-          <Tooltip
-            content={error !== undefined ? error : <Text>{statusText}</Text>}
-          >
-            <Flex
-              align="center"
-              justify="center"
-              css={{
-                cursor: "pointer",
-                width: theme.sizes.controlHeight,
-                height: theme.sizes.controlHeight,
-                color:
-                  error !== undefined ? cssVar("--foreground-negative") : color,
-              }}
-            >
-              {error !== undefined ? <AlertIcon /> : <Icon />}
-            </Flex>
-          </Tooltip>
-
-          <CopyToClipboard
-            text={pageUrl.toString()}
-            copyText={`Copy link: ${pageUrl.toString()}`}
-          >
-            <IconButton type="button" tabIndex={-1}>
-              <CopyIcon />
-            </IconButton>
-          </CopyToClipboard>
-        </Grid>
-      }
-    >
-      <Grid gap={2}>
-        <Grid flow="column" align="center" gap={2}>
-          <Flex align="center" gap={1} css={{ width: theme.spacing[20] }}>
-            <Label htmlFor={id}>Domain:</Label>
-            <Tooltip
-              content="Domain can't be renamed once published. Unpublish to enable renaming."
-              variant="wrapped"
-            >
-              <InfoCircleIcon
-                tabIndex={0}
-                style={{ flexShrink: 0 }}
-                color={cssVar("--foreground-secondary")}
-              />
-            </Tooltip>
-          </Flex>
-          <InputField
-            text="mono"
-            id={id}
-            placeholder="Domain"
-            value={domain}
-            disabled={isUpdateInProgress || isPublished}
-            onChange={(event) => {
-              setError(undefined);
-              setDomain(event.target.value);
-            }}
-            onBlur={handleUpdateProjectDomain}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                handleUpdateProjectDomain();
-              }
-
-              if (event.key === "Escape") {
-                if (project.domain !== domain) {
-                  setDomain(project.domain);
-                  event.preventDefault();
-                }
-              }
-            }}
-            color={error !== undefined ? "error" : undefined}
-          />
-          {error !== undefined && <Text color="destructive">{error}</Text>}
-        </Grid>
-        {stagingUsername && (
-          <Grid flow="column" align="center" gap={2}>
-            <Label
-              htmlFor={`${id}-username`}
-              css={{ width: theme.spacing[20] }}
-            >
-              Username:
-            </Label>
-            <InputField
-              text="mono"
-              id={`${id}-username`}
-              type="text"
-              value={stagingUsername}
-              readOnly
-            />
-          </Grid>
-        )}
-        {stagingPassword && (
-          <Grid flow="column" align="center" gap={2}>
-            <Flex align="center" gap={1} css={{ width: theme.spacing[20] }}>
-              <Label htmlFor={`${id}-password`}>Password:</Label>
-              <Tooltip
-                content="This password is read-only and cannot be changed. It is the same for every user. This prevents phishing attacks."
-                variant="wrapped"
-              >
-                <InfoCircleIcon
-                  tabIndex={0}
-                  style={{ flexShrink: 0 }}
-                  color={cssVar("--foreground-secondary")}
-                />
-              </Tooltip>
-            </Flex>
-            <InputField
-              text="mono"
-              id={`${id}-password`}
-              type="text"
-              value={stagingPassword}
-              readOnly
-            />
-          </Grid>
-        )}
-        {isPublished && (
-          <Tooltip content="Unpublish to enable domain renaming">
-            <Button
-              formAction={handleUnpublish}
-              color="destructive"
-              state={isUnpublishing ? "pending" : undefined}
-              css={{ width: "100%" }}
-            >
-              Unpublish
-            </Button>
-          </Tooltip>
-        )}
-      </Grid>
-    </CollapsibleDomainSection>
-  );
-};
-
-const $restrictedFeatures = computed(
-  [
-    $pages,
-    $projectSettings,
-    $dataSources,
-    $resources,
-    $instances,
-    $permissions,
-  ],
-  (pages, projectSettings, dataSources, resources, instances, permissions) =>
-    getRestrictedFeatures({
-      pages,
-      projectSettings,
-      dataSources,
-      resources,
-      instances,
-      permissions,
-    })
-);
-
-const usePublishCountdown = (isPublishing: boolean) => {
-  const [countdown, setCountdown] = useState<number | undefined>(undefined);
-
-  useEffect(() => {
-    if (isPublishing === false) {
-      setCountdown(undefined);
-      return;
-    }
-
-    setCountdown(60);
-
-    const interval = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev === undefined || prev <= 0) {
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => {
-      clearInterval(interval);
-    };
-  }, [isPublishing]);
-
-  return countdown;
-};
-
-const Publish = ({
-  project,
-  timesLeft,
-  disabled,
-  refresh,
-  restrictedFeatures,
-  validationState,
-  onValidationStateChange,
-  isPublishing,
-  setIsPublishing,
-}: {
-  project: Project;
-  timesLeft: number;
-  disabled: boolean;
-  refresh: () => Promise<void>;
-  restrictedFeatures: Map<string, RestrictedFeature>;
-  validationState: PublishValidationState;
-  onValidationStateChange: (state: PublishValidationState) => void;
-  isPublishing: boolean;
-  setIsPublishing: (isPublishing: boolean) => void;
-}) => {
-  const { userPublishCount, maxDailyPublishesPerUser } = useUserPublishCount();
-  const [publishError, setPublishError] = useState<
-    undefined | JSX.Element | string
-  >();
-  const [publishFindings, setPublishFindings] = useState<
-    PublishValidationFinding[]
-  >([]);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const [hasSelectedDomains, setHasSelectedDomains] = useState(false);
-  const [hasCustomDomainsSelected, setHasCustomDomainsSelected] =
-    useState(false);
-  const previousDomainsKey = useRef<string>();
-  const hasPendingState = project.latestBuildVirtual
-    ? getPublishStatusAndText(project.latestBuildVirtual).status === "PENDING"
-    : false;
-  const isPublishInProgress = isPublishing || hasPendingState;
-  const countdown = usePublishCountdown(isPublishInProgress);
-
-  useEffect(() => {
-    const form = buttonRef.current?.closest("form");
-
-    if (form == null) {
-      return;
-    }
-
-    const handleFormInput = () => {
-      const formData = new FormData(form);
-      const domainsSelected = formData
-        .getAll(domainToPublishName)
-        .map((domain) => domain.toString());
-      const domainsKey = domainsSelected.join("\u0000");
-
-      if (
-        previousDomainsKey.current !== undefined &&
-        previousDomainsKey.current !== domainsKey
-      ) {
-        onValidationStateChange("idle");
-      }
-      previousDomainsKey.current = domainsKey;
-
-      setHasSelectedDomains(domainsSelected.length > 0);
-
-      // Check if any custom domains are selected
-      // Custom domains are those that are NOT the staging domain (project.domain)
-      const hasCustom = domainsSelected.some(
-        (domain) => domain !== project.domain
-      );
-      setHasCustomDomainsSelected(hasCustom);
-    };
-
-    const observer = new MutationObserver(() => {
-      handleFormInput();
-    });
-
-    observer.observe(form, {
-      attributes: true,
-      childList: true,
-      subtree: true,
-      attributeFilter: ["value", "checked"],
-    });
-
-    handleFormInput();
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [onValidationStateChange, project.domain]);
-
-  const publish = async (domains: string[]) => {
-    const publishResult = await nativeClient.domain.publish.mutate({
-      projectId: project.id,
+  const start = (
+    publish: () => Promise<void>,
+    {
+      target = "site",
       domains,
-      destination: publishedDeploymentDestination,
-    });
-
-    if (publishResult.success === false) {
-      console.error(publishResult.error);
-
-      let error: JSX.Element | string = publishResult.error;
-      if (publishResult.error === "NOT_IMPLEMENTED") {
-        error = (
-          <>
-            <Tooltip
-              content={
-                <Text userSelect="text">
-                  {project.latestBuildVirtual?.buildId}
-                </Text>
-              }
-            >
-              <span>Build data</span>
-            </Tooltip>{" "}
-            for publishing has been successfully created. Use{" "}
-            <Link href="https://docs.webstudio.is/university/self-hosting/cli">
-              Webstudio&nbsp;CLI
-            </Link>{" "}
-            to generate the code.
-          </>
-        );
-      }
-      setPublishError(error);
-      if (publishResult.error === "NOT_IMPLEMENTED") {
-        toast.info(error);
-      } else {
-        toast.error(error);
-      }
-
-      if (process.env.NODE_ENV === "development") {
-        // Refresh locally as it's always an error
-        await refresh();
-      }
-
-      return;
+      onError,
+    }: {
+      target?: "site" | "static";
+      domains?: string[];
+      onError?: (message: string) => void;
+    } = {}
+  ) => {
+    const startedAt = Date.now();
+    if (target === "site") {
+      hasStartedPublishRequest.current = true;
+      requestBaselineBuildId.current =
+        $project.get()?.latestBuildVirtual?.buildId;
+      setPublishErrorState(undefined);
     }
-
-    let sleepTime = 15000;
-    const timeToFinish = Date.now() + PENDING_TIMEOUT + 2 * sleepTime;
-
-    // Wait until project is published or failed
-    while (Date.now() < timeToFinish) {
-      await refresh();
-
-      const project = $project.get();
-
-      if (project == null) {
-        throw new Error("Project not found");
-      }
-
-      const { statusText, status } =
-        project.latestBuildVirtual != null
-          ? getPublishStatusAndText(project.latestBuildVirtual)
-          : {
-              statusText: "Not published",
-              status: "PENDING" as const,
-            };
-
-      if (status === "PUBLISHED") {
-        toast.success(
-          <>
-            The project has been successfully published.{" "}
-            {timesLeft > 0 && timesLeft <= 10 && (
-              <div>
-                You have {timesLeft} out of {maxDailyPublishesPerUser} daily
-                publications remaining. The counter resets tomorrow.
-              </div>
-            )}
-          </>,
-          { duration: 10000 }
-        );
-        break;
-      }
-
-      if (status === "FAILED") {
-        toast.error(statusText);
-        setPublishError(statusText);
-        break;
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, sleepTime));
-
-      sleepTime = Math.max(5000, sleepTime - 5000);
-    }
+    setStartedAt(startedAt);
+    setNow(startedAt);
+    setShowCountdown(true);
+    setIsPublishing(true);
+    publish()
+      .catch((error) => {
+        if (target === "site") {
+          console.error(error);
+        }
+        const message =
+          error instanceof Error ? error.message : "Unknown error";
+        if (isCurrentProject()) {
+          onError?.(message);
+          if (target === "site") {
+            setPublishErrorState({
+              value: message,
+              source: "transport",
+              domains,
+            });
+          }
+          if (
+            $publishDialog.get() !==
+            (target === "static" ? "export" : "publish")
+          ) {
+            toast.error(target === "static" ? message.slice(0, 200) : message);
+          }
+        }
+      })
+      .finally(() => {
+        if (isCurrentProject()) {
+          setIsPublishing(false);
+        }
+      });
   };
 
-  const getDomainsFromForm = (formData: FormData) =>
-    formData
-      .getAll(domainToPublishName)
-      .map((domainEntry) => domainEntry.toString());
+  const [items, setItems] = useState<SessionPublish[]>([]);
+  const itemsProjectId = useRef(projectId);
+  const generation = useRef(0);
+  const permission = useRef({ allowed: allowPublishLogs, generation: 0 });
+  if (permission.current.allowed !== allowPublishLogs) {
+    permission.current = {
+      allowed: allowPublishLogs,
+      generation: permission.current.generation + 1,
+    };
+  }
+  const loading = useRef(
+    new Map<string, { permissionGeneration: number; scopeToken: number }>()
+  );
+  const retainedBuilds = useRef(new Set<string>());
 
-  const handleValidate = async (formData: FormData) => {
-    setPublishError(undefined);
-    setPublishFindings([]);
-    const domains = getDomainsFromForm(formData);
+  useEffect(() => {
+    generation.current += 1;
+    itemsProjectId.current = projectId;
+    setItems([]);
+    loading.current.clear();
+    retainedBuilds.current.clear();
+    return () => {
+      generation.current += 1;
+    };
+  }, [projectId]);
+
+  useEffect(() => {
+    if (allowPublishLogs === false) {
+      setItems((current) =>
+        current.map((item) => ({
+          ...item,
+          startedAt: undefined,
+          completedAt: undefined,
+          failedStage: undefined,
+          code: undefined,
+          issues: undefined,
+          issuesOmitted: undefined,
+          logState: undefined,
+          logText: undefined,
+        }))
+      );
+    }
+  }, [allowPublishLogs]);
+
+  const update = useCallback(
+    (buildId: string, change: Partial<SessionPublish>) => {
+      setItems((current) =>
+        current.map((item) =>
+          item.buildId === buildId ? { ...item, ...change } : item
+        )
+      );
+    },
+    []
+  );
+
+  const record = useCallback(
+    (item: Omit<SessionPublish, "status">) => {
+      if (isCurrentProject() === false) {
+        return;
+      }
+      const accepted: SessionPublish = {
+        ...item,
+        status: "pending",
+        startedAt: permission.current.allowed
+          ? new Date().toISOString()
+          : undefined,
+      };
+      retainedBuilds.current.delete(item.buildId);
+      retainedBuilds.current.add(item.buildId);
+      setItems((current) =>
+        [
+          accepted,
+          ...current.filter(({ buildId }) => buildId !== item.buildId),
+        ].slice(0, 10)
+      );
+      if (retainedBuilds.current.size > 10) {
+        const oldest = [...retainedBuilds.current][0];
+        retainedBuilds.current.delete(oldest);
+      }
+      return accepted;
+    },
+    [isCurrentProject]
+  );
+
+  const complete = useCallback(
+    (buildId: string, status: "success" | "failed", code?: string) => {
+      if (isCurrentProject() && retainedBuilds.current.has(buildId)) {
+        update(buildId, {
+          status,
+          code: permission.current.allowed ? code : undefined,
+        });
+      }
+    },
+    [isCurrentProject, update]
+  );
+
+  const loadLog = useCallback(
+    async (item: SessionPublish) => {
+      if (
+        isCurrentProject() === false ||
+        retainedBuilds.current.has(item.buildId) === false ||
+        item.logHandle === undefined ||
+        permission.current.allowed === false ||
+        item.logState === "available" ||
+        (loading.current.get(item.buildId)?.permissionGeneration ===
+          permission.current.generation &&
+          loading.current.get(item.buildId)?.scopeToken === scopeToken)
+      ) {
+        return;
+      }
+      const currentGeneration = generation.current;
+      const currentPermissionGeneration = permission.current.generation;
+      const request = {
+        permissionGeneration: currentPermissionGeneration,
+        scopeToken,
+      };
+      loading.current.set(item.buildId, request);
+      update(item.buildId, { logState: "loading" });
+      const isReadCurrent = () =>
+        generation.current === currentGeneration &&
+        isCurrentProject() &&
+        retainedBuilds.current.has(item.buildId) &&
+        permission.current.allowed &&
+        permission.current.generation === currentPermissionGeneration;
+      try {
+        let cursor: number | undefined;
+        const chunks: string[] = [];
+        const issues: NonNullable<SessionPublish["issues"]> = [];
+        let issuesOmitted = 0;
+        let retryAttempts = 0;
+        while (isReadCurrent()) {
+          let result: Awaited<
+            ReturnType<typeof nativeClient.api.publish.getLog.query>
+          >;
+          try {
+            result = await nativeClient.api.publish.getLog.query({
+              projectId,
+              buildId: item.buildId,
+              logHandle: item.logHandle,
+              cursor,
+            });
+          } catch {
+            result = { availability: "pending" };
+          }
+          if (isReadCurrent() === false) {
+            return;
+          }
+          if (result.availability === "pending") {
+            retryAttempts += 1;
+            if (retryAttempts >= PUBLISH_LOG_MAX_ATTEMPTS) {
+              update(item.buildId, { logState: "unavailable" });
+              return;
+            }
+            await new Promise((resolve) =>
+              setTimeout(resolve, PUBLISH_LOG_RETRY_DELAY)
+            );
+            continue;
+          }
+          if (result.availability !== "available") {
+            update(item.buildId, { logState: "unavailable" });
+            return;
+          }
+          retryAttempts = 0;
+          update(item.buildId, {
+            startedAt: result.startedAt ?? item.startedAt,
+            completedAt: result.completedAt,
+            failedStage: result.failedStage,
+            code: result.code,
+          });
+          const log = result.log;
+          if (log === undefined || !("chunk" in log)) {
+            update(item.buildId, { logState: "unavailable" });
+            return;
+          }
+          chunks.push(log.chunk);
+          for (const issue of log.issues ?? []) {
+            if (issues.length < 20) {
+              issues.push(issue);
+            } else if (issue.severity === "error") {
+              const warningIndex = issues.findIndex(
+                ({ severity }) => severity === "warning"
+              );
+              if (warningIndex !== -1) {
+                issues.splice(warningIndex, 1, issue);
+              }
+              issuesOmitted += 1;
+            } else {
+              issuesOmitted += 1;
+            }
+          }
+          issuesOmitted += log.issuesOmitted ?? 0;
+          if (log.complete) {
+            update(item.buildId, {
+              logState: "available",
+              logText: decodePublishLog(chunks),
+              issues: [
+                ...issues.filter(({ severity }) => severity === "error"),
+                ...issues.filter(({ severity }) => severity === "warning"),
+              ],
+              issuesOmitted,
+              startedAt: result.startedAt ?? item.startedAt,
+              completedAt: result.completedAt,
+              failedStage: result.failedStage,
+              code: result.code,
+            });
+            return;
+          }
+          if (log.nextCursor === undefined || log.nextCursor === cursor) {
+            update(item.buildId, { logState: "unavailable" });
+            return;
+          }
+          cursor = log.nextCursor;
+        }
+      } catch {
+        if (isReadCurrent()) {
+          update(item.buildId, { logState: "unavailable" });
+        }
+      } finally {
+        if (loading.current.get(item.buildId) === request) {
+          loading.current.delete(item.buildId);
+        }
+      }
+    },
+    [isCurrentProject, projectId, scopeToken, update]
+  );
+
+  const visiblePublishes = itemsProjectId.current === projectId ? items : [];
+
+  const [validationState, setValidationState] =
+    useState<PublishValidationState>("idle");
+  const dialogRef = useRef(publishDialog);
+  dialogRef.current = publishDialog;
+
+  const resetValidationState = useCallback(() => {
+    setValidationState("idle");
+  }, []);
+
+  const updateValidationState = useCallback((state: PublishValidationState) => {
+    if (state === "passed" && dialogRef.current !== "publish") {
+      toast.success("Validation passed. Ready to publish.", {
+        duration: Number.POSITIVE_INFINITY,
+      });
+      return;
+    }
+    if (dialogRef.current === "publish") {
+      setValidationState(state);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (publishDialog !== "publish") {
+      resetValidationState();
+    }
+  }, [publishDialog, resetValidationState]);
+
+  sessionPublishesRef.current = visiblePublishes;
+  const [diagnosticsSelection, setDiagnosticsSelection] = useState<{
+    target: "static" | "site";
+    domain?: string;
+    tab: "warnings" | "errors" | "publish";
+  }>();
+  useEffect(() => {
+    setDiagnosticsSelection(undefined);
+  }, [projectId]);
+  useEffect(() => {
+    if (publishDialog !== "publish") {
+      dismissCountdown();
+    }
+  }, [publishDialog, dismissCountdown]);
+  const invalidateValidation = useCallback(() => {
+    invalidateManualValidation();
+    updateValidationState("idle");
+  }, [invalidateManualValidation, updateValidationState]);
+
+  const finishPublish = useCallback(
+    (
+      item: SessionPublish | undefined,
+      result: Awaited<ReturnType<typeof waitForPublishStatus>>
+    ) => {
+      if (
+        item === undefined ||
+        !isCurrentProject() ||
+        (result?.status !== "PUBLISHED" && result?.status !== "FAILED")
+      ) {
+        return;
+      }
+      const status = result.status === "PUBLISHED" ? "success" : "failed";
+      complete(item.buildId, status, result.code);
+      loadLog({ ...item, status });
+      if (
+        item.target === "static" &&
+        status === "success" &&
+        item.staticName !== undefined
+      ) {
+        window.location.href = `/cgi/static/ssg/${item.staticName}`;
+      }
+    },
+    [complete, loadLog, isCurrentProject]
+  );
+
+  const waitForCompletion = async (
+    item: SessionPublish | undefined,
+    previousBuildId?: string
+  ) => {
+    if (item === undefined) {
+      return;
+    }
+    const result = await waitForPublishStatus(
+      () => fetchAndStoreProject({ projectId, isCurrent: isCurrentProject }),
+      isCurrentProject,
+      previousBuildId,
+      {
+        projectId,
+        buildId: item.buildId,
+        logHandle: item.logHandle,
+        target: item.target,
+      }
+    );
+    finishPublish(item, result);
+    return result;
+  };
+  useEffect(() => {
+    // Refresh a build that finished while the popover was closed, including
+    // after a publish status request failed.
+    if (publishDialog !== "none" && isPublishing === false) {
+      let isOpen = true;
+      const generation = beginPopoverRefresh();
+      void refreshProjectWithRetry(
+        async (showError) => {
+          const refreshedProject = await fetchAndStoreProject({
+            projectId,
+            showError,
+            isCurrent: () => isOpen && isRefreshCurrent(generation),
+          });
+          if (
+            isOpen &&
+            isRefreshCurrent(generation) &&
+            refreshedProject !== undefined
+          ) {
+            reconcileRefreshedProject(refreshedProject);
+          }
+          return refreshedProject;
+        },
+        () => isOpen,
+        () => {
+          const target = publishDialog === "export" ? "static" : "site";
+          const pending = sessionPublishesRef.current.find(
+            (item) => item.target === target && item.status === "pending"
+          );
+          if (target === "static" && pending === undefined) {
+            return;
+          }
+          void watchPendingPublish(
+            () =>
+              fetchAndStoreProject({
+                projectId,
+                showError: false,
+                isCurrent: () => isRefreshCurrent(generation),
+              }),
+            generation,
+            pending === undefined
+              ? undefined
+              : {
+                  projectId,
+                  buildId: pending.buildId,
+                  logHandle: pending.logHandle,
+                  target,
+                },
+            (result) => finishPublish(pending, result)
+          );
+        },
+        () =>
+          sessionPublishesRef.current.some(
+            (item) =>
+              item.target ===
+                (publishDialog === "export" ? "static" : "site") &&
+              item.status === "pending"
+          )
+      );
+      return () => {
+        isOpen = false;
+      };
+    }
+  }, [
+    projectId,
+    publishDialog,
+    isPublishing,
+    reconcileRefreshedProject,
+    watchPendingPublish,
+    beginPopoverRefresh,
+    isRefreshCurrent,
+    finishPublish,
+  ]);
+  const openSiteReport = (
+    domain: string | undefined,
+    tab: "warnings" | "errors" | "publish"
+  ) => {
+    $publishDialog.set("none");
+    setDiagnosticsSelection({ target: "site", domain, tab });
+  };
+  const openStaticReport = (
+    tab: "warnings" | "errors" | "publish" = staticFailureFinding === undefined
+      ? "publish"
+      : "errors"
+  ) => {
+    $publishDialog.set("none");
+    setDiagnosticsSelection({ target: "static", tab });
+  };
+  const reportPublishes = selectSessionPublishes(
+    visiblePublishes,
+    diagnosticsSelection?.target ?? "site",
+    diagnosticsSelection?.domain
+  );
+  const domain = diagnosticsSelection?.domain;
+  const siteFindings = [...manualFindings, ...publishDiagnostics.site.findings];
+  const staticDiagnostics = publishDiagnostics.static;
+  const staticFailureFinding = staticDiagnostics.rejected
+    ? staticDiagnostics.findings
+        .filter(({ severity }) => severity === "error")
+        .at(-1)
+    : undefined;
+  const findings: DiagnosticFinding[] = [];
+  const diagnostics =
+    publishDiagnostics[diagnosticsSelection?.target ?? "site"];
+  const includesSelectedDomain =
+    domain === undefined || diagnostics.domains.includes(domain);
+  if (includesSelectedDomain) {
+    findings.push(...diagnostics.findings);
+  }
+  if (diagnosticsSelection?.target !== "static") {
+    if (domain === undefined || manualDomains?.includes(domain)) {
+      findings.push(...manualFindings);
+    }
+    const publishError = publishErrorState?.value;
+    const publishErrorDomains =
+      publishErrorState?.domains ??
+      visiblePublishes.find(
+        (item) => item.buildId === publishErrorState?.buildId
+      )?.domains;
+    if (
+      publishError !== undefined &&
+      (domain === undefined ||
+        publishErrorDomains === undefined ||
+        publishErrorDomains.includes(domain))
+    ) {
+      findings.push(
+        getPublishErrorFinding(publishError, publishErrorState?.buildId)
+      );
+    }
+  }
+
+  const validate = async (domains: string[]) => {
+    const session = beginManualValidation(domains);
+    clearErrors();
+    beginPublishDiagnostics(domains);
     if (domains.length === 0) {
       toast.error("Please select at least one domain to publish");
       return;
     }
 
     try {
-      const checks = await runPublishValidation(project.id, domains);
-      setPublishFindings(checks.findings);
-      if (checks.passed === false) {
-        onValidationStateChange("idle");
+      const checks = await runPublishValidation(projectId, domains);
+      if (isManualValidationCurrent(session) === false) {
         return;
       }
-      onValidationStateChange("passed");
-      toast.success("Validation passed. Ready to publish.", {
-        duration: Number.POSITIVE_INFINITY,
-      });
+      updateManualValidation(session, checks.findings);
+      if (checks.passed === false) {
+        updateValidationState("idle");
+        return;
+      }
+      updateValidationState("passed");
     } catch (error) {
-      onValidationStateChange("idle");
-      reportPublishValidationFailure(error, setPublishFindings);
+      if (isManualValidationCurrent(session) === false) {
+        return;
+      }
+      updateValidationState("idle");
+      reportPublishValidationFailure(
+        error,
+        (findings) => updateManualValidation(session, findings),
+        { showToast: $publishDialog.get() !== "publish" }
+      );
     }
   };
 
-  const handlePublish = (formData: FormData) => {
-    setPublishError(undefined);
-    setPublishFindings([]);
-
-    // Custom domain checkboxes are disabled on free plan so they are never
-    // submitted — only the staging (wstd.io) domain can appear in formData.
-    const domains = getDomainsFromForm(formData);
-
+  const publishSite = (
+    domains: string[],
+    timesLeft: number,
+    maxDailyPublishesPerUser: number
+  ) => {
+    if (!isCurrentProject()) {
+      return;
+    }
+    invalidateManualValidation();
+    updateValidationState("idle");
     if (domains.length === 0) {
       toast.error("Please select at least one domain to publish");
       return;
     }
+    const diagnostics = beginPublishDiagnostics(domains);
+    start(
+      async () => {
+        const previousBuildId = $project.get()?.latestBuildVirtual?.buildId;
+        const publishResult = await runPublishAfterBestEffortChecks({
+          checks: async () => {
+            const checks = await runPublishDiagnostics(projectId, domains);
+            diagnostics.setFindings(checks.findings);
+          },
+          onCheckFailure: (error) => {
+            if (isCurrentProject() && diagnostics.isCurrent()) {
+              reportPublishValidationFailure(error, diagnostics.setFindings, {
+                publishingContinues: true,
+                showToast: $publishDialog.get() !== "publish",
+              });
+            }
+          },
+          publish: () =>
+            nativeClient.domain.publish.mutate({
+              projectId,
+              destination: publishedDeploymentDestination,
+              domains,
+            }),
+        });
+        if (!isCurrentProject()) {
+          return;
+        }
+        if (publishResult.success === false) {
+          if ("auditFindings" in publishResult) {
+            diagnostics.finish((findings) => [
+              ...findings,
+              ...getPublishAuditFindings(publishResult.auditFindings),
+            ]);
+            return;
+          }
+          diagnostics.finish();
+          console.error(publishResult.error);
 
-    if (blockPublishOnLocalErrors(setPublishFindings)) {
-      onValidationStateChange("idle");
+          let error: JSX.Element | string = publishResult.error;
+          if (publishResult.error === "NOT_IMPLEMENTED") {
+            error = (
+              <>
+                <Tooltip
+                  content={
+                    <Text userSelect="text">
+                      {$project.get()?.latestBuildVirtual?.buildId}
+                    </Text>
+                  }
+                >
+                  <span>Build data</span>
+                </Tooltip>{" "}
+                for publishing has been successfully created. Use{" "}
+                <Link href="https://docs.webstudio.is/university/self-hosting/cli">
+                  Webstudio&nbsp;CLI
+                </Link>{" "}
+                to generate the code.
+              </>
+            );
+          }
+          setPublishError(error, domains);
+          if (publishResult.error === "NOT_IMPLEMENTED") {
+            toast.info(error);
+          } else if ($publishDialog.get() !== "publish") {
+            toast.error(
+              typeof error === "string" ? error.slice(0, 200) : error
+            );
+          }
+
+          if (process.env.NODE_ENV === "development") {
+            // Refresh locally as it's always an error
+            await fetchAndStoreProject({
+              projectId,
+              isCurrent: isCurrentProject,
+            });
+          }
+
+          return;
+        }
+
+        const accepted = record({
+          buildId: publishResult.buildId,
+          logHandle: publishResult.logHandle,
+          target: "site",
+          domains,
+          findings: getPublishAuditFindings(publishResult.findings),
+        });
+        const outcome = await waitForCompletion(accepted, previousBuildId);
+        reportPublishResult({
+          result: outcome,
+          buildId: accepted?.buildId,
+          timesLeft,
+          maxDailyPublishesPerUser,
+          setPublishError: setPublishStatusError,
+          isCurrentProject,
+        });
+      },
+      {
+        domains,
+        onError: () => diagnostics.finish(),
+      }
+    );
+  };
+
+  const exportStatic = (templates: readonly Templates[]) => {
+    if (!isCurrentProject()) {
       return;
     }
-
-    startTransition(async () => {
-      setIsPublishing(true);
-      await runPublishAfterBestEffortChecks({
-        checks: async () => {
-          const checks = await runPublishDiagnostics(project.id);
-          setPublishFindings(checks.findings);
-        },
-        onCheckFailure: (error) =>
-          reportPublishValidationFailure(error, setPublishFindings, true),
-        publish: () => publish(domains),
-      });
-    });
-  };
-
-  const getForm = () => buttonRef.current?.closest("form");
-
-  return (
-    <Flex gap={2} shrink={false} direction={"column"}>
-      <PublishValidationResults findings={publishFindings} />
-      {publishError && <Text color="destructive">{publishError}</Text>}
-      <PublishActions
-        publishButtonRef={buttonRef}
-        validationState={validationState}
-        validateDisabled={disabled || isPublishInProgress}
-        publishDisabled={
-          hasSelectedDomains === false ||
-          disabled ||
-          (restrictedFeatures.size > 0 && hasCustomDomainsSelected) ||
-          userPublishCount >= maxDailyPublishesPerUser
-        }
-        publishInProgress={isPublishInProgress}
-        publishPending={
-          isPublishInProgress && (countdown === undefined || countdown === 0)
-        }
-        hasSelectedDomains={hasSelectedDomains}
-        publishLabel={
-          countdown !== undefined && countdown > 0
-            ? `Publishing (${countdown}s)`
-            : "Publish"
-        }
-        onValidate={async () => {
-          const form = getForm();
-          if (form) {
-            await handleValidate(new FormData(form));
-          }
-        }}
-        onPublish={() => {
-          const form = getForm();
-          if (form) {
-            handlePublish(new FormData(form));
-          }
-        }}
-      />
-    </Flex>
-  );
-};
-
-const getStaticPublishStatusAndText = ({
-  updatedAt,
-  publishStatus,
-}: {
-  updatedAt: string;
-  publishStatus: "PENDING" | "FAILED" | "PUBLISHED";
-}) => {
-  let status = publishStatus;
-
-  const delta = Date.now() - new Date(updatedAt).getTime();
-  // Assume build failed after 3 minutes
-
-  if (publishStatus === "PENDING" && delta > PENDING_TIMEOUT) {
-    status = "FAILED";
-  }
-
-  const textStart =
-    status === "PUBLISHED"
-      ? "Downloaded"
-      : status === "FAILED"
-        ? "Download failed"
-        : "Download started";
-
-  const statusText = (
-    <>
-      {textStart} <RelativeTime time={new Date(updatedAt)} />
-    </>
-  );
-
-  return { statusText, status };
-};
-
-const PublishStatic = ({
-  projectId,
-  templates,
-}: {
-  projectId: Project["id"];
-  templates: readonly Templates[];
-}) => {
-  const project = useStore($project);
-  const [_, startTransition] = useTransition();
-  const [publishError, setPublishError] = useState<JSX.Element | string>();
-  const [publishFindings, setPublishFindings] = useState<
-    PublishValidationFinding[]
-  >([]);
-
-  if (project == null) {
-    throw new Error("Project not found");
-  }
-
-  const { status, statusText } =
-    project.latestStaticBuild == null
-      ? { status: "LOADED" as const, statusText: "Not published" }
-      : getStaticPublishStatusAndText(project.latestStaticBuild);
-
-  const [isPending, setIsPendingOptimistic] = useOptimistic(false);
-
-  const isPublishInProgress = status === "PENDING" || isPending;
-
-  return (
-    <Flex gap={2} shrink={false} direction={"column"}>
-      <PublishValidationResults findings={publishFindings} />
-      {publishError && <Text color="destructive">{publishError}</Text>}
-      {status === "FAILED" && <Text color="destructive">{statusText}</Text>}
-
-      <Tooltip
-        content={isPublishInProgress ? "Preparing static site" : undefined}
-      >
-        <Button
-          type="button"
-          color="primary"
-          state={isPublishInProgress ? "pending" : undefined}
-          onClick={() => {
-            setPublishError(undefined);
-            setPublishFindings([]);
-
-            if (blockPublishOnLocalErrors(setPublishFindings)) {
-              return;
+    const diagnostics = beginPublishDiagnostics([], "static");
+    start(
+      async () => {
+        const publishResult = await runPublishAfterBestEffortChecks({
+          checks: async () => {
+            const checks = await runPublishDiagnostics(projectId);
+            diagnostics.setFindings(checks.findings);
+          },
+          onCheckFailure: (error) => {
+            if (isCurrentProject() && diagnostics.isCurrent()) {
+              reportPublishValidationFailure(error, diagnostics.setFindings, {
+                publishingContinues: true,
+                showToast: $publishDialog.get() !== "export",
+              });
             }
-
-            startTransition(async () => {
-              try {
-                setIsPendingOptimistic(true);
-                const result = await runPublishAfterBestEffortChecks({
-                  checks: async () => {
-                    const checks = await runPublishDiagnostics(projectId);
-                    setPublishFindings(checks.findings);
-                  },
-                  onCheckFailure: (error) =>
-                    reportPublishValidationFailure(
-                      error,
-                      setPublishFindings,
-                      true
-                    ),
-                  publish: () =>
-                    nativeClient.domain.publish.mutate({
-                      projectId,
-                      destination: "static",
-                      templates: [...templates],
-                    }),
-                });
-
-                if (result.success === false) {
-                  toast.error(result.error);
-                  return;
-                }
-
-                const name = "name" in result ? result.name : undefined;
-
-                if (name == null) {
-                  toast.error('File name must be defined in "result"');
-                  return;
-                }
-
-                const timeout = 10000;
-
-                // Repeat few more times than timeout
-                const repeat = PENDING_TIMEOUT / timeout + 5;
-
-                for (let i = 0; i !== repeat; i++) {
-                  await new Promise((resolve) => setTimeout(resolve, timeout));
-
-                  await refreshProject();
-
-                  const latestStaticBuild = $project.get()?.latestStaticBuild;
-
-                  if (latestStaticBuild == null) {
-                    continue;
-                  }
-
-                  const { status } =
-                    getStaticPublishStatusAndText(latestStaticBuild);
-
-                  if (status !== "PENDING") {
-                    break;
-                  }
-                }
-
-                const latestStaticBuild = $project.get()?.latestStaticBuild;
-
-                if (latestStaticBuild == null) {
-                  throw new Error("Static build not found");
-                }
-
-                const { status, statusText } =
-                  getStaticPublishStatusAndText(latestStaticBuild);
-
-                if (status === "FAILED") {
-                  // Report if Export failed
-                  toast.error(statusText);
-                }
-
-                if (status === "PUBLISHED") {
-                  window.location.href = `/cgi/static/ssg/${name}`;
-                }
-              } catch (error) {
-                toast.error(
-                  error instanceof Error ? error.message : "Unknown error"
-                );
-              }
-            });
-          }}
-        >
-          Build and download static site
-        </Button>
-      </Tooltip>
-    </Flex>
-  );
-};
-
-const useCanAddDomain = () => {
-  const { load, data } = trpcClient.domain.countTotalDomains.useQuery();
-  const { maxDomainsAllowedPerUser } = useStore($permissions);
-  const project = useStore($project);
-  const activeDomainsCount = project?.domainsVirtual.filter(
-    (domain) => domain.status === "ACTIVE" && domain.verified
-  ).length;
-  useEffect(() => {
-    if (project?.id !== undefined) {
-      load({ projectId: project.id });
-    }
-  }, [load, activeDomainsCount, project?.id]);
-  const canAddDomain = data
-    ? data.success && data.data < maxDomainsAllowedPerUser
-    : true;
-  return { canAddDomain, maxDomainsAllowedPerUser };
-};
-
-const useUserPublishCount = () => {
-  const { load, data } = trpcClient.project.userPublishCount.useQuery();
-  const { maxDailyPublishesPerUser } = useStore($permissions);
-  const project = useStore($project);
-  useEffect(() => {
-    if (project?.id !== undefined) {
-      load({ projectId: project.id });
-    }
-  }, [load, project?.id]);
-  return {
-    userPublishCount: data?.success ? data.data : 0,
-    maxDailyPublishesPerUser:
-      data?.success && "limit" in data ? data.limit : maxDailyPublishesPerUser,
-  };
-};
-
-const refreshProject = async () => {
-  const result = await nativeClient.domain.project.query(
-    {
-      projectId: $project.get()!.id,
-    }
-    // Pass abort signal
-    // { signal: undefined }
-  );
-
-  if (result.success) {
-    $project.set(result.project);
-    return;
-  }
-
-  toast.error(result.error);
-};
-
-const buttonLinkClass = css({
-  all: "unset",
-  cursor: "pointer",
-  ...textVariants.link,
-}).toString();
-
-const UpgradeBanner = ({ hasCustomDomains }: { hasCustomDomains: boolean }) => {
-  const restrictedFeatures = useStore($restrictedFeatures);
-  const { canAddDomain } = useCanAddDomain();
-  const { userPublishCount, maxDailyPublishesPerUser } = useUserPublishCount();
-  if (userPublishCount >= maxDailyPublishesPerUser) {
-    return (
-      <PanelBanner>
-        <Text variant="regularBold">
-          Upgrade to publish more than {maxDailyPublishesPerUser} times per day:
-        </Text>
-        <LinkButton
-          color="primary"
-          href="https://webstudio.is/pricing"
-          target="_blank"
-        >
-          Upgrade
-        </LinkButton>
-      </PanelBanner>
-    );
-  }
-
-  // Only show Pro feature upgrade banner if custom domains are available
-  // Free tier users can still publish to staging domain with Pro features
-  if (restrictedFeatures.size > 0 && hasCustomDomains) {
-    return (
-      <PanelBanner>
-        <img
-          src={cmsUpgradeBanner}
-          alt="Upgrade for CMS"
-          width={rawTheme.spacing[28]}
-          style={{ aspectRatio: "4.1" }}
-        />
-        <Text variant="regularBold">Following Pro features are used:</Text>
-        <Text as="ul" color="destructive" css={{ paddingLeft: "1em" }}>
-          {Array.from(restrictedFeatures).map(
-            ([message, { navigate, view, info } = {}], index) => (
-              <li key={index}>
-                <Flex align="center" gap="1">
-                  {navigate ? (
-                    <button
-                      className={buttonLinkClass}
-                      type="button"
-                      onClick={() => {
-                        $selectedPageId.set(navigate.pageId);
-                        selectInstance(navigate.instanceSelector);
-                        if (view === "pageSettings") {
-                          setActiveSidebarPanel("pages");
-                          $editingPageId.set(navigate.pageId);
-                        }
-                      }}
-                    >
-                      {message}
-                    </button>
-                  ) : (
-                    message
-                  )}
-                  {info && (
-                    <Tooltip variant="wrapped" content={info}>
-                      <SmallIconButton icon={<HelpIcon />} />
-                    </Tooltip>
-                  )}
-                </Flex>
-              </li>
-            )
-          )}
-        </Text>
-        <Text>
-          You can delete these features or upgrade to publish to custom domains.
-        </Text>
-        <Flex align="center" gap={1}>
-          <UpgradeIcon />
-          <Link
-            color="inherit"
-            target="_blank"
-            href="https://webstudio.is/pricing"
-          >
-            Upgrade to Pro
-          </Link>
-        </Flex>
-      </PanelBanner>
-    );
-  }
-  if (canAddDomain === false) {
-    return (
-      <PanelBanner>
-        <Text variant="regular">
-          <Text variant="regularBold" inline>
-            Upgrade to a Pro account
-          </Text>{" "}
-          to add unlimited domains and publish to each domain individually.
-        </Text>
-        <Flex align="center" gap={1}>
-          <UpgradeIcon />
-          <Link
-            color="inherit"
-            target="_blank"
-            href="https://webstudio.is/pricing"
-          >
-            Upgrade to Pro
-          </Link>
-        </Flex>
-      </PanelBanner>
-    );
-  }
-};
-
-const Content = (props: {
-  projectId: Project["id"];
-  onExportClick: () => void;
-  validationState: PublishValidationState;
-  onValidationStateChange: (state: PublishValidationState) => void;
-  isPublishing: boolean;
-  setIsPublishing: (isPublishing: boolean) => void;
-}) => {
-  const restrictedFeatures = useStore($restrictedFeatures);
-  const [newDomains, setNewDomains] = useState(new Set<string>());
-  const [isAddingDomain, setIsAddingDomain] = useState(false);
-
-  const project = useStore($project);
-
-  if (project == null) {
-    throw new Error("Project not found");
-  }
-  const projectState = "idle";
-
-  const { userPublishCount, maxDailyPublishesPerUser } = useUserPublishCount();
-
-  const hasUnpublishedDomains = project.domainsVirtual.some(
-    (domain) =>
-      domain.verified &&
-      domain.status === "ACTIVE" &&
-      domain.latestBuildVirtual == null
-  );
-
-  // Check if any custom domains exist (active and verified)
-  const hasCustomDomains = project.domainsVirtual.some(
-    (domain) => domain.status === "ACTIVE" && domain.verified
-  );
-
-  return (
-    <>
-      <PopoverTitle
-        suffix={
-          <PopoverTitleActions>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton type="button" aria-label="Publish options">
-                  <EllipsesIcon />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  icon={<PlusIcon />}
-                  onSelect={() => setIsAddingDomain(true)}
-                >
-                  Add new domain
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  icon={<TerminalIcon />}
-                  onSelect={props.onExportClick}
-                >
-                  Export
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  icon={<GearIcon />}
-                  onSelect={() => $openProjectSettings.set("publish")}
-                >
-                  Publish settings
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <PopoverClose />
-          </PopoverTitleActions>
+          },
+          publish: () =>
+            nativeClient.domain.publish.mutate({
+              projectId,
+              destination: "static",
+              templates: [...templates],
+            }),
+        });
+        if (!isCurrentProject()) {
+          return;
         }
-      >
-        Publish
-      </PopoverTitle>
-      <form>
-        <ScrollArea>
-          <RadioGroup name="publishDomain">
-            <ChangeProjectDomain
-              refresh={refreshProject}
-              projectState={projectState}
-              project={project}
-            />
-
-            <Domains
-              newDomains={newDomains}
-              domains={project.domainsVirtual}
-              refresh={refreshProject}
-              project={project}
-            />
-          </RadioGroup>
-        </ScrollArea>
-        <Flex direction="column" justify="end" css={{ height: 0 }}>
-          <Separator />
-        </Flex>
-        <PanelContent as={Flex} direction="column" gap="2">
-          <AddDomain
-            projectId={props.projectId}
-            isOpen={isAddingDomain}
-            onOpenChange={setIsAddingDomain}
-            refresh={refreshProject}
-            onCreate={(domain) => {
-              setNewDomains((prev) => new Set([...prev, domain]));
-            }}
-          />
-          {isAddingDomain && <Separator />}
-          <UpgradeBanner hasCustomDomains={hasCustomDomains} />
-          {hasUnpublishedDomains && (
-            <PanelBanner>
-              <Flex align="center" gap="1">
-                <InfoCircleIcon color={cssVar("--foreground-primary")} />
-                <Text variant="regularBold">Don't forget to publish</Text>
-              </Flex>
-              <Text>
-                You have a custom domain that hasn't been published yet. Hit
-                publish to make it live.
-              </Text>
-            </PanelBanner>
-          )}
-          <Publish
-            project={project}
-            refresh={refreshProject}
-            timesLeft={maxDailyPublishesPerUser - userPublishCount}
-            disabled={false}
-            restrictedFeatures={restrictedFeatures}
-            validationState={props.validationState}
-            onValidationStateChange={props.onValidationStateChange}
-            isPublishing={props.isPublishing}
-            setIsPublishing={props.setIsPublishing}
-          />
-        </PanelContent>
-      </form>
-    </>
-  );
-};
-
-type DeployTarget = {
-  docs?: string;
-  command?: string;
-  ssgTemplates?: Templates[];
-};
-
-const deployTargets: Record<string, DeployTarget> = {
-  docker: {
-    docs: "https://docs.docker.com",
-    command: `
-      docker build -t my-image .
-      docker run my-image
-    `,
-  },
-  static: {
-    ssgTemplates: ["ssg"],
-  },
-  vercel: {
-    docs: "https://vercel.com/docs/cli",
-    command: "npx vercel@latest",
-    ssgTemplates: ["ssg-vercel"],
-  },
-  netlify: {
-    docs: "https://docs.netlify.com/cli/get-started/",
-    command: `
-npx netlify-cli@latest login
-npx netlify-cli sites:create
-npx netlify-cli build
-npx netlify-cli deploy`,
-    ssgTemplates: ["ssg-netlify"],
-  },
-};
-
-type DeployTargets = keyof typeof deployTargets;
-
-const isDeployTargets = (value: string): value is DeployTargets =>
-  Object.keys(deployTargets).includes(value);
-
-const ExportContent = (props: { projectId: Project["id"] }) => {
-  const npxCommand = "npx webstudio@latest";
-  const [deployTarget, setDeployTarget] = useState<DeployTargets>("docker");
-
-  return (
-    <PanelContent as={Grid} columns={1} gap={3}>
-      <Grid columns={1} gap={2}>
-        <div />
-        <Grid columns={2} gap={2} align={"center"}>
-          <Text color="main" variant="labels">
-            Destination
-          </Text>
-
-          <Select
-            fullWidth
-            value={deployTarget}
-            options={Object.keys(deployTargets)}
-            getLabel={(value) => humanizeString(value)}
-            onChange={(value) => {
-              if (isDeployTargets(value)) {
-                setDeployTarget(value);
-              }
-            }}
-          />
-        </Grid>
-      </Grid>
-
-      {deployTargets[deployTarget].ssgTemplates && (
-        <Grid columns={1} gap={1}>
-          <PublishStatic
-            projectId={props.projectId}
-            templates={deployTargets[deployTarget].ssgTemplates}
-          />
-          <div />
-          <Text color="subtle">
-            Learn about deploying static sites{" "}
-            <Link
-              variant="inherit"
-              color="inherit"
-              href="https://wstd.us/ssg"
-              target="_blank"
-              rel="noreferrer"
-            >
-              here
-            </Link>
-          </Text>
-        </Grid>
-      )}
-
-      {deployTargets[deployTarget].command && (
-        <Grid columns={1} gap={2}>
-          <Grid
-            gap={2}
-            align={"center"}
-            css={{
-              gridTemplateColumns: `1fr auto 1fr`,
-            }}
-          >
-            <Separator css={{ alignSelf: "unset" }} />
-            <Text color="main">CLI</Text>
-            <Separator css={{ alignSelf: "unset" }} />
-          </Grid>
-          <Grid columns={1} gap={1}>
-            <Text color="main" variant="labels">
-              Step 1
-            </Text>
-            <Text color="subtle">
-              Download and install Node v20+ from{" "}
-              <Link
-                variant="inherit"
-                color="inherit"
-                href="https://nodejs.org/"
-                target="_blank"
-                rel="noreferrer"
-              >
-                nodejs.org
-              </Link>{" "}
-              or with{" "}
-              <Link
-                variant="inherit"
-                color="inherit"
-                href="https://nodejs.org/en/download/package-manager"
-                target="_blank"
-                rel="noreferrer"
-              >
-                a package manager
-              </Link>
-              .
-            </Text>
-          </Grid>
-
-          <Grid columns={1} gap={2}>
-            <Grid columns={1} gap={1}>
-              <Text color="main" variant="labels">
-                Step 2
-              </Text>
-              <Text color="subtle">
-                Run this command in your Terminal to install Webstudio CLI and
-                sync your project.
-              </Text>
-            </Grid>
-            <Flex gap={2}>
-              <InputField
-                css={{ flex: 1 }}
-                text="mono"
-                readOnly
-                value={npxCommand}
-              />
-              <CopyToClipboard text={npxCommand}>
-                <Button type="button" prefix={<CopyIcon />}>
-                  Copy
-                </Button>
-              </CopyToClipboard>
-            </Flex>
-          </Grid>
-
-          <Grid columns={1} gap={2}>
-            <Grid columns={1} gap={1}>
-              <Text color="main" variant="labels">
-                Step 3
-              </Text>
-              <Text color="subtle">
-                Run this command to publish to{" "}
-                <Link
-                  variant="inherit"
-                  color="inherit"
-                  href={deployTargets[deployTarget].docs}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {humanizeString(deployTarget)}
-                </Link>{" "}
-              </Text>
-            </Grid>
-            <Flex gap={2} align="end">
-              <TextArea
-                css={{ flex: 1 }}
-                variant="mono"
-                readOnly
-                value={stripIndent(deployTargets[deployTarget].command)
-                  .trimStart()
-                  .replace(/ +$/, "")}
-              />
-              <CopyToClipboard text={deployTargets[deployTarget].command}>
-                <Button
-                  type="button"
-                  css={{ flexShrink: 0 }}
-                  prefix={<CopyIcon />}
-                >
-                  Copy
-                </Button>
-              </CopyToClipboard>
-            </Flex>
-          </Grid>
-
-          <Grid columns={1} gap={1}>
-            <Text color="subtle">
-              Read the detailed documentation{" "}
-              <Link
-                variant="inherit"
-                color="inherit"
-                href="https://wstd.us/cli"
-                target="_blank"
-                rel="noreferrer"
-              >
-                here
-              </Link>
-            </Text>
-          </Grid>
-        </Grid>
-      )}
-    </PanelContent>
-  );
-};
-
-type PublishProps = {
-  projectId: Project["id"];
-};
-
-export const PublishButton = ({ projectId }: PublishProps) => {
-  const publishDialog = useStore($publishDialog);
-  const authTokenPermissions = useStore($authTokenPermissions);
-  const { validationState, update, reset } = usePublishValidationState(
-    publishDialog === "publish"
-  );
-  const [isPublishing, setIsPublishing] = useOptimistic(false);
+        if (publishResult.success === false) {
+          if ("auditFindings" in publishResult) {
+            diagnostics.finish((findings) => [
+              ...findings,
+              ...getPublishAuditFindings(publishResult.auditFindings),
+            ]);
+            if ($publishDialog.get() !== "export") {
+              toast.error(
+                publishResult.auditFindings
+                  .find((finding) => finding.severity === "error")
+                  ?.message.slice(0, 200) ?? "Publish failed"
+              );
+            }
+            return;
+          }
+          diagnostics.finish((findings) => [
+            ...findings,
+            getPublishErrorFinding(publishResult.error),
+          ]);
+          if ($publishDialog.get() !== "export") {
+            toast.error(publishResult.error.slice(0, 200));
+          }
+          return;
+        }
+        const accepted = record({
+          buildId: publishResult.buildId,
+          logHandle: publishResult.logHandle,
+          target: "static",
+          domains: [],
+          findings: getPublishAuditFindings(publishResult.findings),
+          staticName: "name" in publishResult ? publishResult.name : undefined,
+        });
+        if (accepted?.staticName == null) {
+          toast.error('File name must be defined in "result"');
+        }
+        const outcome = await waitForCompletion(accepted);
+        if (
+          isCurrentProject() &&
+          outcome?.status === "FAILED" &&
+          $publishDialog.get() !== "export"
+        ) {
+          toast.error(outcome.statusContent);
+        }
+      },
+      {
+        target: "static",
+        domains: [],
+        onError: (message) =>
+          diagnostics.finish((findings) => [
+            ...findings,
+            getPublishErrorFinding(message),
+          ]),
+      }
+    );
+  };
+  const flow = {
+    isPublishing,
+    countdown,
+    validationState,
+    validatedDomains: manualDomains,
+    siteError: publishErrorState?.value,
+    siteErrorSource: publishErrorState?.source,
+    siteFindings,
+    siteHasValidationResult:
+      publishDiagnostics.site.rejected === true ||
+      manualDomains !== undefined ||
+      validationState === "passed",
+    staticFailureFinding,
+    publishes: visiblePublishes,
+    loadLog,
+    diagnosticsSelection,
+    closeReport: () => setDiagnosticsSelection(undefined),
+    reportPublishes,
+    reportFindings: findings,
+    includeLatestPublishFindings: !(
+      diagnostics.rejected && includesSelectedDomain
+    ),
+    openSiteReport,
+    openStaticReport,
+    validate,
+    publishSite,
+    exportStatic,
+    invalidateValidation,
+    reset: () => {
+      resetValidationState();
+      dismissCountdown();
+    },
+  };
   const { canPublishToStagingOnly } = useStore($permissions);
   const isPublishEnabled =
     authTokenPermissions.canPublish || canPublishToStagingOnly;
   const tooltipContent = isPublishEnabled
     ? undefined
     : "Only the owner, an admin, or content editors with publish permissions can publish projects";
-
   const handleExportClick = () => {
-    reset();
+    flow.reset();
     $publishDialog.set("export");
   };
-
   const handleOpenChange = (isOpen: boolean) => {
     if (isOpen === false) {
-      reset();
+      flow.reset();
     }
     $publishDialog.set(isOpen ? "publish" : "none");
   };
-
   return (
-    <Popover
-      modal
-      open={publishDialog !== "none"}
-      onOpenChange={handleOpenChange}
-    >
-      <Tooltip
-        side="bottom"
-        content={tooltipContent ?? "Publish to Webstudio Cloud"}
-        sideOffset={Number.parseFloat(rawTheme.spacing[5])}
+    <>
+      <Popover
+        modal
+        open={publishDialog !== "none"}
+        onOpenChange={handleOpenChange}
       >
-        <PopoverTrigger asChild>
-          <Button type="button" disabled={isPublishEnabled === false}>
-            Publish
-          </Button>
-        </PopoverTrigger>
-      </Tooltip>
+        <Tooltip
+          side="bottom"
+          content={tooltipContent ?? "Publish to Webstudio Cloud"}
+          sideOffset={Number.parseFloat(rawTheme.spacing[5])}
+        >
+          <PopoverTrigger asChild>
+            <Button type="button" disabled={isPublishEnabled === false}>
+              Publish
+            </Button>
+          </PopoverTrigger>
+        </Tooltip>
 
-      <PopoverContent
-        css={{
-          width: theme.spacing[33],
-          maxWidth: theme.spacing[33],
-          marginRight: theme.spacing[3],
+        <PopoverContent
+          css={{
+            width: theme.spacing[33],
+            maxWidth: theme.spacing[33],
+            marginRight: theme.spacing[3],
+          }}
+        >
+          {publishDialog === "export" && (
+            <>
+              <PopoverTitle>Export</PopoverTitle>
+              <ExportContent flow={flow} />
+            </>
+          )}
+
+          {publishDialog === "publish" && (
+            <Content
+              projectId={projectId}
+              onExportClick={handleExportClick}
+              flow={flow}
+            />
+          )}
+        </PopoverContent>
+      </Popover>
+      <PublishDiagnosticsDialog
+        findings={flow.reportFindings}
+        includeLatestPublishFindings={flow.includeLatestPublishFindings}
+        open={diagnosticsSelection !== undefined}
+        onOpenChange={(open) => {
+          if (open === false) {
+            flow.closeReport();
+          }
         }}
-      >
-        {publishDialog === "export" && (
-          <>
-            <PopoverTitle>Export</PopoverTitle>
-            <ExportContent projectId={projectId} />
-          </>
-        )}
-
-        {publishDialog === "publish" && (
-          <Content
-            projectId={projectId}
-            onExportClick={handleExportClick}
-            validationState={validationState}
-            onValidationStateChange={update}
-            isPublishing={isPublishing}
-            setIsPublishing={setIsPublishing}
-          />
-        )}
-      </PopoverContent>
-    </Popover>
+        target={
+          diagnosticsSelection?.target === "static"
+            ? "Static export"
+            : diagnosticsSelection?.domain
+        }
+        initialTab={diagnosticsSelection?.tab}
+        items={flow.reportPublishes}
+        canViewPublishLogs={allowPublishLogs}
+        onLoadLog={flow.loadLog}
+      />
+    </>
   );
 };
-
-undefined;

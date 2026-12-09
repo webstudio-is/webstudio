@@ -11,6 +11,9 @@ import {
   auditCommandOptions,
   createPageCommandOptions,
   createPageTemplateCommandOptions,
+  publishCommandOptions,
+  validatePublishCommandOptions,
+  unpublishCommandOptions,
 } from "./api-command";
 import type { CommonYargsArgv } from "./yargs-types";
 import { apiCommandMetadata } from "./api-command-metadata";
@@ -529,6 +532,35 @@ test("routes server-only commands through project session transport", async () =
   );
 });
 
+test("reads Form simulation input from a file and runs it on the server", async () => {
+  mockConfig();
+  const input = {
+    formId: "form-1",
+    path: "/contact",
+    values: { email: "testing@webstudio.is" },
+  };
+  readFile.mockResolvedValueOnce(JSON.stringify(input));
+
+  await apiCommand(
+    { command: "simulate-form-submission", input: "form.json", json: true },
+    dependencies
+  );
+
+  expect(readFile).toHaveBeenCalledWith("form.json", "utf-8");
+  const session = createCliProjectSession.mock.results[0]?.value;
+  expect(session.executeServerOperation).toHaveBeenCalledWith(
+    {
+      id: "forms.simulateSubmission",
+      method: "mutation",
+      invalidatesNamespaces: [],
+      refetchInvalidatedNamespaces: false,
+    },
+    input
+  );
+  expect(session.read).not.toHaveBeenCalled();
+  expect(session.mutate).not.toHaveBeenCalled();
+});
+
 test("passes refresh to local-capable command session", async () => {
   mockConfig();
 
@@ -801,10 +833,9 @@ test("explains missing Builder API access instead of leaking token ownership err
   mockConfig();
   createCliProjectSession.mockImplementationOnce(() => ({
     initialize: vi.fn(async () => {
-      throw Object.assign(
-        new Error("Project owner can't be found for token token-1"),
-        { data: { code: "INTERNAL_SERVER_ERROR" } }
-      );
+      throw Object.assign(new Error("The credential has been revoked"), {
+        data: { code: "UNAUTHORIZED", webstudioCode: "INVALID_AUTH_TOKEN" },
+      });
     }),
     refresh: vi.fn(),
     executeServerOperation: vi.fn(),
@@ -1123,7 +1154,7 @@ test("rejects redirect status and clear-status together", async () => {
 
   expectJsonErrorOutput({
     command: "update-redirect",
-    code: "API_COMMAND_FAILED",
+    code: "INVALID_ARGUMENT",
     message: "--clear-status cannot be used with --status.",
   });
   expect(apiCalls.updateRedirect).not.toHaveBeenCalled();
@@ -1239,7 +1270,7 @@ test("rejects breakpoint clear and value options together", async () => {
 
   expectJsonErrorOutput({
     command: "update-breakpoint",
-    code: "API_COMMAND_FAILED",
+    code: "INVALID_ARGUMENT",
     message: "--clear-min-width cannot be used with --min-width.",
   });
   expect(apiCalls.updateBreakpoint).not.toHaveBeenCalled();
@@ -1850,6 +1881,437 @@ test("publishes project", async () => {
       idempotencyKey: "publish-key",
     },
   });
+  expect(apiCalls.getPublishLog).not.toHaveBeenCalled();
+  expect(apiCalls.getPublishJob).not.toHaveBeenCalled();
+});
+
+test("parses publish wait without changing the immediate default", async () => {
+  const command = publishCommandOptions(
+    makeCLI([]).exitProcess(false) as unknown as CommonYargsArgv
+  ).strictOptions();
+  expect(
+    (await command.parse(["--target", "production", "--json"])).wait
+  ).toBeUndefined();
+  expect(
+    (await command.parse(["--target", "production", "--json", "--wait"])).wait
+  ).toBe(true);
+});
+
+test("validate-publish rejects static while publish accepts it", async () => {
+  const validate = validatePublishCommandOptions(
+    makeCLI([]).exitProcess(false) as unknown as CommonYargsArgv
+  ).strictOptions();
+  const publish = publishCommandOptions(
+    makeCLI([]).exitProcess(false) as unknown as CommonYargsArgv
+  ).strictOptions();
+  expect(() => validate.parse(["--target", "static", "--json"])).toThrow();
+  expect((await publish.parse(["--target", "static", "--json"])).target).toBe(
+    "static"
+  );
+});
+
+test("waits for the job before reading every log page across UTF-8 boundaries", async () => {
+  mockConfig();
+  apiCalls.publish.mockResolvedValue({
+    status: "pending",
+    jobId: "build-2",
+    buildId: "build-2",
+    logHandle: "signed-handle",
+    findings: [],
+  });
+  apiCalls.getPublishLog
+    .mockResolvedValueOnce({
+      availability: "available",
+      outcome: "succeeded",
+      logAvailability: "available",
+      log: {
+        encoding: "base64url",
+        chunk: Buffer.from([0xe2]).toString("base64url"),
+        complete: false,
+        nextCursor: 1,
+      },
+    })
+    .mockResolvedValueOnce({
+      availability: "available",
+      outcome: "succeeded",
+      logAvailability: "available",
+      log: {
+        encoding: "base64url",
+        chunk: Buffer.from([0x82, 0xac]).toString("base64url"),
+        complete: true,
+      },
+    });
+  apiCalls.getPublishJob
+    .mockResolvedValueOnce({ status: "pending" })
+    .mockResolvedValueOnce({ status: "success" });
+
+  await apiCommand(
+    { command: "publish", target: "production", json: true, wait: true },
+    dependencies
+  );
+
+  expect(apiCalls.publish).toHaveBeenCalledOnce();
+  expect(apiCalls.getPublishJob.mock.invocationCallOrder[0]).toBeLessThan(
+    apiCalls.getPublishLog.mock.invocationCallOrder[0]
+  );
+  expect(apiCalls.getPublishLog).toHaveBeenNthCalledWith(
+    2,
+    expectConnection({
+      buildId: "build-2",
+      logHandle: "signed-handle",
+      cursor: 1,
+    })
+  );
+  expect(getLastJsonOutput()).toMatchObject({
+    ok: true,
+    data: {
+      status: "success",
+      jobId: "build-2",
+      publishLog: {
+        availability: "available",
+        outcome: "succeeded",
+        logText: "€",
+      },
+    },
+  });
+  expect(vi.mocked(console.info)).toHaveBeenCalledOnce();
+  expect(vi.mocked(console.error)).toHaveBeenCalledWith(
+    expect.stringContaining('"event":"publish.wait"')
+  );
+});
+
+test("returns nonzero with the publish result and available failure diagnostics", async () => {
+  mockConfig();
+  apiCalls.publish.mockResolvedValue({
+    status: "pending",
+    jobId: "build-2",
+    buildId: "build-2",
+    logHandle: "signed-handle",
+  });
+  apiCalls.getPublishLog.mockResolvedValue({
+    availability: "available",
+    outcome: "failed",
+    code: "cancelled",
+    failedStage: "build",
+    logAvailability: "available",
+    log: {
+      encoding: "base64url",
+      chunk: Buffer.from("Build failed").toString("base64url"),
+      complete: true,
+      issues: [{ severity: "error", message: "Build failed" }],
+    },
+  });
+  apiCalls.getPublishJob.mockResolvedValue({ status: "failed" });
+
+  await expect(
+    apiCommand(
+      { command: "publish", target: "production", json: true, wait: true },
+      dependencies
+    )
+  ).rejects.toBeInstanceOf(Error);
+  expect(getLastJsonOutput()).toMatchObject({
+    ok: false,
+    data: {
+      jobId: "build-2",
+      publishLog: {
+        availability: "available",
+        outcome: "failed",
+        code: "cancelled",
+        failedStage: "build",
+        log: { issues: [{ severity: "error", message: "Build failed" }] },
+      },
+    },
+    error: { code: "PUBLISH_FAILED" },
+  });
+});
+
+test("clears paid bytes and issues if access changes during pagination", async () => {
+  mockConfig();
+  apiCalls.publish.mockResolvedValue({
+    status: "pending",
+    jobId: "build-2",
+    buildId: "build-2",
+    logHandle: "signed-handle",
+  });
+  apiCalls.getPublishLog
+    .mockResolvedValueOnce({
+      availability: "available",
+      outcome: "succeeded",
+      logAvailability: "available",
+      log: {
+        encoding: "base64url",
+        chunk: "c2VjcmV0",
+        complete: false,
+        nextCursor: 6,
+      },
+    })
+    .mockResolvedValueOnce({
+      availability: "available",
+      outcome: "succeeded",
+      logAvailability: "unavailable",
+      log: {
+        complete: true,
+        issues: [{ severity: "warning", message: "Check output" }],
+      },
+    });
+  apiCalls.getPublishJob.mockResolvedValue({ status: "success" });
+
+  await apiCommand(
+    { command: "publish", target: "production", json: true, wait: true },
+    dependencies
+  );
+
+  const output = getLastJsonOutput();
+  expect(output.data.publishLog).toEqual({ availability: "unavailable" });
+  expect(JSON.stringify(output)).not.toContain("secret");
+});
+
+test("uses durable job status when the signed publishLog cannot be read", async () => {
+  mockConfig();
+  apiCalls.publish.mockResolvedValue({
+    status: "pending",
+    jobId: "build-2",
+    buildId: "build-2",
+  });
+  apiCalls.getPublishJob.mockResolvedValue({
+    id: "build-2",
+    status: "success",
+  });
+
+  await apiCommand(
+    { command: "publish", target: "production", json: true, wait: true },
+    dependencies
+  );
+
+  expect(apiCalls.getPublishLog).not.toHaveBeenCalled();
+  expect(getLastJsonOutput()).toMatchObject({
+    ok: true,
+    data: {
+      status: "success",
+      job: { status: "success" },
+      publishLog: { availability: "unavailable" },
+    },
+  });
+});
+
+test("returns nonzero for a blocked submission without polling", async () => {
+  mockConfig();
+  apiCalls.publish.mockResolvedValue({
+    status: "blocked",
+    findings: [{ severity: "error", code: "INVALID" }],
+  });
+
+  await expect(
+    apiCommand(
+      { command: "publish", target: "production", json: true, wait: true },
+      dependencies
+    )
+  ).rejects.toBeInstanceOf(Error);
+
+  expect(apiCalls.getPublishLog).not.toHaveBeenCalled();
+  expect(apiCalls.getPublishJob).not.toHaveBeenCalled();
+  expect(getLastJsonOutput()).toMatchObject({
+    ok: false,
+    data: { status: "blocked" },
+    error: { code: "PUBLISH_BLOCKED" },
+  });
+});
+
+test("returns nonzero for a blocked submission without --wait", async () => {
+  mockConfig();
+  apiCalls.publish.mockResolvedValue({
+    status: "blocked",
+    findings: [{ severity: "error", ruleId: "invalid", location: {} }],
+  });
+
+  await expect(
+    apiCommand(
+      { command: "publish", target: "production", json: true },
+      dependencies
+    )
+  ).rejects.toBeInstanceOf(Error);
+  expect(apiCalls.getPublishLog).not.toHaveBeenCalled();
+  expect(apiCalls.getPublishJob).not.toHaveBeenCalled();
+  expect(getLastJsonOutput()).toMatchObject({
+    ok: false,
+    data: { status: "blocked" },
+    error: { code: "PUBLISH_BLOCKED" },
+  });
+});
+
+test("returns nonzero for a failed durable job when logs are unavailable", async () => {
+  mockConfig();
+  apiCalls.publish.mockResolvedValue({
+    status: "pending",
+    jobId: "build-2",
+    buildId: "build-2",
+  });
+  apiCalls.getPublishJob.mockResolvedValue({ id: "build-2", status: "failed" });
+
+  await expect(
+    apiCommand(
+      { command: "publish", target: "production", json: true, wait: true },
+      dependencies
+    )
+  ).rejects.toBeInstanceOf(Error);
+
+  expect(getLastJsonOutput()).toMatchObject({
+    ok: false,
+    data: {
+      status: "failed",
+      job: { status: "failed" },
+      publishLog: { availability: "unavailable" },
+    },
+    error: { code: "PUBLISH_FAILED" },
+  });
+});
+
+test("does not report success when the publish job was removed", async () => {
+  mockConfig();
+  apiCalls.publish.mockResolvedValue({
+    status: "pending",
+    jobId: "build-2",
+    buildId: "build-2",
+  });
+  apiCalls.getPublishJob.mockResolvedValue({
+    id: "build-2",
+    status: "removed",
+  });
+
+  await expect(
+    apiCommand(
+      { command: "publish", target: "production", json: true, wait: true },
+      dependencies
+    )
+  ).rejects.toBeInstanceOf(Error);
+
+  expect(getLastJsonOutput()).toMatchObject({
+    ok: false,
+    data: { waitStatus: "unavailable", job: { status: "removed" } },
+    error: { code: "PUBLISH_WAIT_UNAVAILABLE" },
+  });
+});
+
+test("preserves a successful publishLog if a later log page fails", async () => {
+  mockConfig();
+  apiCalls.publish.mockResolvedValue({
+    status: "pending",
+    jobId: "build-2",
+    buildId: "build-2",
+    logHandle: "signed-handle",
+  });
+  apiCalls.getPublishLog
+    .mockResolvedValueOnce({
+      availability: "available",
+      outcome: "succeeded",
+      logAvailability: "available",
+      log: {
+        encoding: "base64url",
+        chunk: "c2VjcmV0",
+        complete: false,
+        nextCursor: 6,
+      },
+    })
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Forbidden"), { code: "FORBIDDEN" })
+    );
+  apiCalls.getPublishJob.mockResolvedValue({ status: "success" });
+
+  await apiCommand(
+    { command: "publish", target: "production", json: true, wait: true },
+    dependencies
+  );
+
+  const output = getLastJsonOutput();
+  expect(output).toMatchObject({
+    ok: true,
+    data: {
+      status: "success",
+      publishLog: { availability: "unavailable" },
+    },
+  });
+  expect(output.data.publishLog.logText).toBeUndefined();
+  expect(JSON.stringify(output)).not.toContain("secret");
+});
+
+test("returns a structured timeout without canceling a pending publish", async () => {
+  mockConfig();
+  apiCalls.publish.mockResolvedValue({
+    status: "pending",
+    jobId: "build-2",
+    buildId: "build-2",
+    logHandle: "signed-handle",
+  });
+  apiCalls.getPublishLog.mockResolvedValue({ availability: "pending" });
+  apiCalls.getPublishJob.mockResolvedValue({
+    id: "build-2",
+    status: "pending",
+  });
+
+  await expect(
+    apiCommand(
+      { command: "publish", target: "production", json: true, wait: true },
+      dependencies
+    )
+  ).rejects.toBeInstanceOf(Error);
+
+  expect(apiCalls.publish).toHaveBeenCalledOnce();
+  expect(apiCalls.getPublishJob).toHaveBeenCalledTimes(360);
+  expect(apiCalls.getPublishLog).not.toHaveBeenCalled();
+  expect(getLastJsonOutput()).toMatchObject({
+    ok: false,
+    data: {
+      jobId: "build-2",
+      waitStatus: "timeout",
+      job: { status: "pending" },
+    },
+    error: {
+      code: "PUBLISH_WAIT_TIMEOUT",
+      message: "Publishing is still running. Stopped waiting.",
+    },
+  });
+});
+
+test("returns a structured unknown outcome when job lookup fails", async () => {
+  mockConfig();
+  apiCalls.publish.mockResolvedValue({
+    status: "pending",
+    jobId: "build-2",
+    buildId: "build-2",
+    logHandle: "signed-handle",
+  });
+  apiCalls.getPublishLog.mockRejectedValueOnce(new Error("Report unavailable"));
+  apiCalls.getPublishJob.mockRejectedValueOnce(new Error("Status unavailable"));
+
+  await expect(
+    apiCommand(
+      { command: "publish", target: "production", json: true, wait: true },
+      dependencies
+    )
+  ).rejects.toBeInstanceOf(Error);
+
+  expect(getLastJsonOutput()).toMatchObject({
+    ok: false,
+    data: { jobId: "build-2", waitStatus: "unavailable" },
+    error: { code: "PUBLISH_WAIT_UNAVAILABLE" },
+  });
+});
+
+test("publishes static export", async () => {
+  await expectCommandCall({
+    options: {
+      command: "publish",
+      target: "static",
+      template: "ssg,vercel",
+      idempotencyKey: "publish-key",
+    },
+    call: apiCalls.publish,
+    connection: {
+      target: "static",
+      templates: ["ssg", "vercel"],
+      idempotencyKey: "publish-key",
+    },
+  });
 });
 
 test("validates publishing without publishing", async () => {
@@ -1882,6 +2344,21 @@ test("gets publish job", async () => {
   });
 });
 
+test("gets publish log", async () => {
+  await expectCommandCall({
+    options: {
+      command: "get-publish-log",
+      buildId: "build-id",
+      logHandle: "signed-handle",
+    },
+    call: apiCalls.getPublishLog,
+    connection: {
+      buildId: "build-id",
+      logHandle: "signed-handle",
+    },
+  });
+});
+
 test("unpublishes project with confirmation", async () => {
   await expectCommandCall({
     options: {
@@ -1894,10 +2371,26 @@ test("unpublishes project with confirmation", async () => {
     connection: {
       target: "production",
       domains: ["example.com"],
-      message: undefined,
-      idempotencyKey: undefined,
     },
   });
+  expect(apiCalls.unpublish.mock.calls.at(-1)?.[0]).not.toHaveProperty(
+    "message"
+  );
+  expect(apiCalls.unpublish.mock.calls.at(-1)?.[0]).not.toHaveProperty(
+    "idempotencyKey"
+  );
+});
+
+test("unpublish help advertises only deployment options", async () => {
+  const help = await unpublishCommandOptions(
+    makeCLI([]).exitProcess(false) as unknown as CommonYargsArgv
+  ).getHelp();
+  expect(help).toContain("--target");
+  expect(help).toContain("--domain");
+  expect(help).not.toContain("--message");
+  expect(help).not.toContain("--idempotency-key");
+  expect(help).not.toContain("static");
+  expect(help).not.toContain("--wait");
 });
 
 test("lists domains", async () => {
@@ -2425,5 +2918,25 @@ test("requires global config for configured project", async () => {
     message:
       "Project config is not found. Run webstudio init --link <api-share-link>.",
     projectId: false,
+  });
+});
+
+test.each([
+  "version details are unavailable",
+  "CONFLICT in a log message",
+  "A token is required by a remote dependency",
+])("does not infer error codes from prose: %s", async (message) => {
+  mockConfig();
+  apiCalls.getPage.mockRejectedValueOnce(new Error(message));
+  await expect(
+    apiCommand(
+      { command: "get-page", page: "page-1", json: true },
+      dependencies
+    )
+  ).rejects.toThrow("Handled CLI error");
+  expectJsonErrorOutput({
+    command: "get-page",
+    code: "API_COMMAND_FAILED",
+    message,
   });
 });

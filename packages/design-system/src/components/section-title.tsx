@@ -12,6 +12,7 @@ import {
   type ComponentProps,
   createContext,
   useContext,
+  useId,
 } from "react";
 import { ChevronRightIcon } from "@webstudio-is/icons";
 import { theme, css, styled, type CSS } from "../stitches.config";
@@ -108,6 +109,7 @@ const dotStyle = css({
 const context = createContext<{
   openState: "open" | "closed";
   inactive: boolean;
+  labelId?: string;
 }>({
   openState: "closed",
   inactive: false,
@@ -121,6 +123,7 @@ export const SectionTitle = forwardRef(
       css,
       children,
       suffix,
+      suffixPlaceholder,
       inactive = false,
       collapsible = true,
       ...props
@@ -133,14 +136,17 @@ export const SectionTitle = forwardRef(
       css?: CSS;
       /** Primarily for <SectionTitleButton> */
       suffix?: ReactNode;
+      /** Inert sizing copy when the suffix contains stateful components */
+      suffixPlaceholder?: ReactNode;
     },
     ref: Ref<HTMLButtonElement>
   ) => {
+    const labelId = useId();
     const openState = props["data-state"] ?? "closed";
     const finalDots = openState === "open" ? [] : (dots ?? []);
 
     return (
-      <context.Provider value={{ openState, inactive }}>
+      <context.Provider value={{ openState, inactive, labelId }}>
         <ArrowFocus
           render={({ handleKeyDown }) => (
             <Flex
@@ -157,6 +163,7 @@ export const SectionTitle = forwardRef(
                 <button
                   className={titleButtonStyle()}
                   data-state={openState}
+                  aria-labelledby={labelId}
                   ref={ref}
                   {...props}
                 >
@@ -181,7 +188,9 @@ export const SectionTitle = forwardRef(
 
                   {suffix && (
                     /* In case of text overflow we need to place here the same suffix*/
-                    <div className={invisibleSuffixStyle()}>{suffix}</div>
+                    <div className={invisibleSuffixStyle()}>
+                      {suffixPlaceholder ?? suffix}
+                    </div>
                   )}
                 </div>
               </div>
@@ -205,7 +214,7 @@ export const SectionTitleLabel = forwardRef(
     }: Omit<ComponentProps<typeof Label>, "truncate" | "text">,
     ref: Ref<HTMLLabelElement>
   ) => {
-    const { openState, inactive } = useContext(context);
+    const { openState, inactive, labelId } = useContext(context);
 
     const commonCss = { flex: "0 1 auto" };
     const color = inactive
@@ -221,6 +230,7 @@ export const SectionTitleLabel = forwardRef(
         truncate
         text="title"
         {...props}
+        id={props.id ?? labelId}
         color={color}
         css={{
           color:
@@ -254,7 +264,10 @@ export const SectionTitleButton = forwardRef(
       tabIndex={-1}
       color="ghost"
       {...props}
-      css={{ color: cssVar(buttonContentColor), ...css }}
+      css={{
+        color: cssVar(buttonContentColor, cssVar("--foreground-primary")),
+        ...css,
+      }}
       ref={ref}
     />
   )

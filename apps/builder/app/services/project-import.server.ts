@@ -8,6 +8,7 @@ import {
   serializeData,
   serializeStyles,
   serializeStyleSourceSelections,
+  writableStyles,
 } from "@webstudio-is/project-build/persistence";
 import {
   createAssetFolderRows,
@@ -20,16 +21,18 @@ import {
 } from "@webstudio-is/asset-uploader/server";
 import { loadDevBuildByProjectId } from "@webstudio-is/project-build/server";
 import {
+  hasHistoricalFormComponentIdentityVersion,
   migratePages,
   serializePages,
 } from "@webstudio-is/project-migrations/pages";
+import { migrateResourceFormInstancesMutable } from "@webstudio-is/project-migrations";
 import {
   createProjectSettingsFromPages,
   removeLegacyProjectSettingsFromPages,
 } from "@webstudio-is/project-build";
 import {
   isAssetFileName,
-  getMissingImportedAssetFilesMessage,
+  MissingImportedAssetFilesError,
   getBundleVersionMismatchMessage,
   bundleVersion,
   type PublishedProjectBundle,
@@ -96,7 +99,14 @@ const createBuildImportUpdate = ({
   updatedAt: string;
   version: number;
 }) => {
+  const hasModernFormMarker = hasHistoricalFormComponentIdentityVersion(
+    data.build.pages
+  );
   const pages = migratePages(data.build.pages);
+  const instances = toMap(
+    data.build.instances.map(([id, instance]) => [id, { ...instance }])
+  );
+  migrateResourceFormInstancesMutable(instances.values(), hasModernFormMarker);
   const projectSettings =
     data.build.projectSettings ?? createProjectSettingsFromPages(pages);
   return {
@@ -113,7 +123,7 @@ const createBuildImportUpdate = ({
           marketplaceProduct: serializeConfig(data.build.marketplaceProduct),
         }),
     breakpoints: serializeData<Breakpoint>(toMap(data.build.breakpoints)),
-    styles: serializeStyles(toMap(data.build.styles)),
+    styles: serializeStyles(writableStyles.parse(toMap(data.build.styles))),
     styleSources: serializeData<StyleSource>(toMap(data.build.styleSources)),
     styleSourceSelections: serializeStyleSourceSelections(
       toMap(data.build.styleSourceSelections)
@@ -121,7 +131,7 @@ const createBuildImportUpdate = ({
     props: serializeData<Prop>(toMap(data.build.props)),
     dataSources: serializeData<DataSource>(toMap(data.build.dataSources)),
     resources: serializeData<Resource>(toMap(data.build.resources)),
-    instances: serializeData<Instance>(toMap(data.build.instances)),
+    instances: serializeData<Instance>(instances),
   };
 };
 
@@ -208,10 +218,8 @@ const loadImportedAssetFiles = async ({
     (asset) => filesByName.has(asset.name) === false
   );
   if (missingAssets.length > 0) {
-    throw new Error(
-      getMissingImportedAssetFilesMessage(
-        missingAssets.map((asset) => asset.name)
-      )
+    throw new MissingImportedAssetFilesError(
+      missingAssets.map((asset) => asset.name)
     );
   }
 
@@ -377,6 +385,12 @@ export const importPublishedProjectBundle = async (
 
   const build = await dependencies.loadDevBuildByProjectId(ctx, projectId);
   const nextVersion = build.version + 1;
+  const buildUpdate = createBuildImportUpdate({
+    data,
+    lastTransactionId: createId(),
+    updatedAt: new Date().toISOString(),
+    version: nextVersion,
+  });
 
   assertImportedAssets(data.assets);
   const { assets: normalizedAssets, folders: importedAssetFolders } =
@@ -395,12 +409,6 @@ export const importPublishedProjectBundle = async (
       assetStore: dependencies.assetStore ?? createAssetClient(),
     });
   }
-  const buildUpdate = createBuildImportUpdate({
-    data,
-    lastTransactionId: createId(),
-    updatedAt: new Date().toISOString(),
-    version: nextVersion,
-  });
   const update = await ctx.postgrest.client
     .from("Build")
     .update(buildUpdate, { count: "exact" })

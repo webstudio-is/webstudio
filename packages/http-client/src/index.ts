@@ -2,10 +2,13 @@ import { createTRPCUntypedClient, httpBatchLink } from "@trpc/client";
 import { Upload } from "tus-js-client";
 import {
   getAssetContentHash,
+  formatAssetName,
+  getAssetMime,
   type AssetQueryResourceConfigurationInput,
   type AssetFolder,
   type CustomResponseHeader,
   type ExpressionBindingMode,
+  type Templates,
 } from "@webstudio-is/sdk";
 import {
   assetContentDescriptor,
@@ -20,8 +23,6 @@ import {
   type AssetUploadResult,
 } from "@webstudio-is/protocol/asset-resource-api";
 import {
-  assetsApiUrl,
-  assetsFoldersApiUrl,
   getAssetApiUrl,
   getAssetContentApiUrl,
   getAssetFolderApiUrl,
@@ -39,7 +40,8 @@ import {
   buildPatchNamespaces,
   bundleVersion as currentBundleVersion,
   importProjectBundleResult,
-  parseMissingImportedAssetFilesMessage,
+  getMissingImportedAssetFiles,
+  historicalPublishedProjectBundle,
   publishedProjectBundle,
   maxProjectBundleSize,
   stagedUploadPath,
@@ -151,18 +153,80 @@ const getMissingJsonPropValueDiagnostics = (data: unknown) => {
   return diagnostics.length > 0 ? diagnostics : undefined;
 };
 
-const fetchJsonResponse: typeof fetch = async (request, init) => {
-  const response = await fetch(request, init);
-  const contentType = response.headers.get("content-type");
+const createTrpcFetch =
+  (requestFn?: typeof fetch): typeof fetch =>
+  async (request, init) => {
+    const response = await (requestFn ?? fetch)(request, {
+      ...init,
+      redirect: init?.redirect ?? "error",
+      cache: init?.cache ?? "no-store",
+    });
+    const contentType = response.headers.get("content-type");
 
-  if (contentType?.includes("json") !== true) {
-    throw Object.assign(
-      new Error(await createApiResponseErrorMessage(request, response)),
-      { status: response.status }
-    );
+    if (contentType?.includes("json") !== true) {
+      throw Object.assign(
+        new Error(await createApiResponseErrorMessage(request, response)),
+        { status: response.status }
+      );
+    }
+
+    return response;
+  };
+
+const fetchJsonResponse: typeof fetch = createTrpcFetch();
+
+const createTrpcClient = (
+  origin: string,
+  headers: RequestHeaders,
+  options?: {
+    requestOrigin?: string;
+    request?: typeof fetch;
   }
+) => {
+  const { sourceOrigin } = parseBuilderUrl(origin);
+  const url = new URL("/trpc", options?.requestOrigin ?? sourceOrigin);
 
-  return response;
+  return createTRPCUntypedClient({
+    links: [
+      httpBatchLink({
+        url: url.href,
+        headers: createHeadersObject(headers),
+        fetch: createTrpcFetch(options?.request),
+      }),
+    ],
+  });
+};
+
+const createAuthTrpcClient = (params: {
+  origin: string;
+  authToken?: string;
+  headers?: RequestHeaders;
+  requestOrigin?: string;
+  request?: typeof fetch;
+}) => {
+  const client = createTrpcClient(
+    params.origin,
+    {
+      ...params.headers,
+      "x-auth-token": params.authToken,
+    },
+    {
+      requestOrigin: params.requestOrigin,
+      request: params.request,
+    }
+  );
+  return {
+    query: <Result = unknown>(
+      path: string,
+      input?: unknown,
+      options?: { signal?: AbortSignal }
+    ) => client.query(path, input, options) as Promise<Result>,
+    mutation: <Result = unknown>(
+      path: string,
+      input?: unknown,
+      options?: { signal?: AbortSignal }
+    ) => client.mutation(path, input, options) as Promise<Result>,
+  };
 };
 
 const createHeaders = (headers: Record<string, string | undefined>) => {
@@ -238,38 +302,6 @@ export const getApiErrorCode = (error: unknown) => {
     : undefined;
 };
 
-const createTrpcClient = (origin: string, headers: RequestHeaders) => {
-  const { sourceOrigin } = parseBuilderUrl(origin);
-  const url = new URL("/trpc", sourceOrigin);
-
-  return createTRPCUntypedClient({
-    links: [
-      httpBatchLink({
-        url: url.href,
-        headers,
-        fetch: fetchJsonResponse,
-      }),
-    ],
-  });
-};
-
-const createAuthTrpcClient = (params: {
-  origin: string;
-  authToken: string;
-  headers?: RequestHeaders;
-}) => {
-  const client = createTrpcClient(params.origin, {
-    ...params.headers,
-    "x-auth-token": params.authToken,
-  });
-  return {
-    query: <Result = unknown>(path: string, input?: unknown) =>
-      client.query(path, input) as Promise<Result>,
-    mutation: <Result = unknown>(path: string, input?: unknown) =>
-      client.mutation(path, input) as Promise<Result>,
-  };
-};
-
 type AuthProjectParams = {
   projectId: string;
   origin: string;
@@ -303,12 +335,14 @@ const queryProjectApi = async <Result = unknown>(
 const mutateProjectApi = async <Result = unknown>(
   params: AuthProjectParams,
   path: string,
-  input: Record<string, unknown> = {}
+  input: Record<string, unknown> = {},
+  options?: { signal?: AbortSignal }
 ) => {
-  return await createAuthTrpcClient(params).mutation<Result>(path, {
-    projectId: params.projectId,
-    ...input,
-  });
+  return await createAuthTrpcClient(params).mutation<Result>(
+    path,
+    { projectId: params.projectId, ...input },
+    options
+  );
 };
 
 const pickInput = <Params extends object, Key extends keyof Params>(
@@ -402,6 +436,7 @@ type AssetUpload = {
   asset: Asset;
   data: BinaryAssetData;
   force?: boolean;
+  detectMetadata?: boolean;
 };
 
 type AssetUploadDescriptor = {
@@ -443,7 +478,7 @@ export const getErrorStatus = (error: unknown) => {
       typeof record.data === "object" && record.data !== null
         ? (record.data as Record<string, unknown>)
         : undefined;
-    const status = record.status ?? data?.status;
+    const status = record.status ?? data?.status ?? data?.httpStatus;
     if (typeof status === "number") {
       return status;
     }
@@ -451,10 +486,17 @@ export const getErrorStatus = (error: unknown) => {
   }
 };
 
-const retryOnce = async <Result>(task: () => Promise<Result>, delayMs = 0) => {
+const retryOnce = async <Result>(
+  task: () => Promise<Result>,
+  delayMs = 0,
+  shouldRetry?: (error: unknown) => boolean
+) => {
   try {
     return await task();
-  } catch {
+  } catch (error) {
+    if (shouldRetry?.(error) === false) {
+      throw error;
+    }
     if (delayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
@@ -497,11 +539,13 @@ const getBinaryAssetDataHash = async (data: BinaryAssetData) => {
 const getAssetUploadUrl = ({
   asset,
   force,
+  detectMetadata,
   origin,
   projectId,
 }: {
   asset: Asset;
   force?: boolean;
+  detectMetadata?: boolean;
   origin: string;
   projectId: string;
 }) => {
@@ -512,11 +556,14 @@ const getAssetUploadUrl = ({
   if (asset.folderId !== undefined) {
     url.searchParams.set("folderId", asset.folderId);
   }
-  if (asset.type === "image" || asset.type === "video") {
+  if (
+    detectMetadata !== true &&
+    (asset.type === "image" || asset.type === "video")
+  ) {
     url.searchParams.set("width", String(asset.meta.width));
     url.searchParams.set("height", String(asset.meta.height));
   }
-  if (asset.format !== undefined) {
+  if (detectMetadata !== true && asset.format !== undefined) {
     url.searchParams.set("format", asset.format);
   }
   if (force === true) {
@@ -537,6 +584,7 @@ export const uploadAsset = async (
     getAssetUploadUrl({
       asset: upload.asset,
       force: upload.force,
+      detectMetadata: upload.detectMetadata,
       origin,
       projectId,
     }),
@@ -552,7 +600,9 @@ export const uploadAsset = async (
             : encodeAssetDescriptionHeader(description),
         [assetDescriptionEncodingHeader]:
           description === undefined ? undefined : assetDescriptionEncoding,
-        "x-webstudio-asset-meta": JSON.stringify(upload.asset.meta),
+        "x-webstudio-asset-meta": upload.detectMetadata
+          ? undefined
+          : JSON.stringify(upload.asset.meta),
         "content-type": "application/octet-stream",
       }),
     }
@@ -626,7 +676,9 @@ const uploadAssetsSettled = async (
             });
           };
           const uploadedAssets =
-            force === true ? await upload() : await retryOnce(upload, 100);
+            force === true
+              ? await upload()
+              : await retryOnce(upload, 100, isRetryableAssetUploadError);
           results[index] = { status: "fulfilled", uploadedAssets };
         } catch (cause) {
           const error =
@@ -684,7 +736,8 @@ export const uploadAssets = async (
     throw new Error(
       `Failed to upload assets: ${failed
         .map(({ asset, error }) => `${asset.name}: ${formatError(error)}`)
-        .join("; ")}`
+        .join("; ")}`,
+      { cause: failed.length === 1 ? failed[0]?.error : undefined }
     );
   }
   return results.flatMap((result) =>
@@ -879,7 +932,12 @@ const getAssetRestFailure = async (
   } catch {
     // Preserve the HTTP status when the server cannot return a JSON error.
   }
-  return Object.assign(new Error(message), { status: response.status });
+  return Object.assign(new Error(message), {
+    status: response.status,
+    ...(response.status === 403 ? { code: "FORBIDDEN" } : {}),
+    requestId:
+      response.headers.get("x-request-id") ?? response.headers.get("cf-ray"),
+  });
 };
 
 const requestAssetRestJson = async <Result>(
@@ -1042,15 +1100,17 @@ export const deleteProjectAsset = async (
 };
 
 export const listProjectAssets = async (
-  params: AuthProjectParams & {
+  params: Omit<AuthProjectParams, "authToken"> & {
+    authToken?: string;
     request?: typeof fetch;
     requestOrigin?: string;
+    signal?: AbortSignal;
   }
 ): Promise<{ assets: Asset[] }> =>
-  await requestAssetRestJson(
-    params.request ?? fetch,
-    createAssetRestUrl({ ...params, path: assetsApiUrl }),
-    { headers: createAssetRestHeaders(params) }
+  await createAuthTrpcClient(params).query<{ assets: Asset[] }>(
+    "build.listProjectAssets",
+    { projectId: params.projectId },
+    { signal: params.signal }
   );
 
 export const getProjectAsset = async (
@@ -1082,6 +1142,8 @@ export const readProjectAssetContent = async (
       path: getAssetContentApiUrl(params.assetId),
     }),
     {
+      redirect: "error",
+      cache: "no-store",
       headers: createHeaders({
         ...params.headers,
         "x-auth-token": params.authToken,
@@ -1161,15 +1223,17 @@ export const createProjectAssetContentTransport = ({
 });
 
 export const listProjectAssetFolders = async (
-  params: AuthProjectParams & {
+  params: Omit<AuthProjectParams, "authToken"> & {
+    authToken?: string;
     request?: typeof fetch;
     requestOrigin?: string;
+    signal?: AbortSignal;
   }
 ): Promise<{ folders: AssetFolder[] }> =>
-  await requestAssetRestJson(
-    params.request ?? fetch,
-    createAssetRestUrl({ ...params, path: assetsFoldersApiUrl }),
-    { headers: createAssetRestHeaders(params) }
+  await createAuthTrpcClient(params).query<{ folders: AssetFolder[] }>(
+    "build.listProjectAssetFolders",
+    { projectId: params.projectId },
+    { signal: params.signal }
   );
 
 export const getProjectAssetFolder = async (
@@ -1189,20 +1253,20 @@ export const getProjectAssetFolder = async (
   );
 
 export const createProjectAssetFolder = async (
-  params: AuthProjectParams & {
+  params: Omit<AuthProjectParams, "authToken"> & {
+    authToken?: string;
     name: string;
     parentId?: string;
     request?: typeof fetch;
     requestOrigin?: string;
   }
 ): Promise<{ folder: AssetFolder }> =>
-  await requestAssetRestJson(
-    params.request ?? fetch,
-    createAssetRestUrl({ ...params, path: assetsFoldersApiUrl }),
+  await createAuthTrpcClient(params).mutation<{ folder: AssetFolder }>(
+    "build.createProjectAssetFolder",
     {
-      method: "POST",
-      body: JSON.stringify({ name: params.name, parentId: params.parentId }),
-      headers: createAssetRestHeaders(params, "application/json"),
+      projectId: params.projectId,
+      name: params.name,
+      ...(params.parentId === undefined ? {} : { parentId: params.parentId }),
     }
   );
 
@@ -1282,7 +1346,7 @@ export const loadProjectBundleByBuildId = async (
   if (missingJsonPropValues !== undefined) {
     throw new MissingJsonPropValueError(missingJsonPropValues);
   }
-  return publishedProjectBundle.parse(data);
+  return historicalPublishedProjectBundle.parse(data);
 };
 
 export const loadProjectBundleByProjectId = async (
@@ -1293,10 +1357,21 @@ export const loadProjectBundleByProjectId = async (
     projectId: params.projectId,
     bundleVersion: currentBundleVersion,
   });
-  return publishedProjectBundle.parse(data);
+  return historicalPublishedProjectBundle.parse(data);
 };
 
 export const toLocalProjectBundle = (project: PublishedProjectBundle) => {
+  if (
+    "formComponentIdentityVersion" in project.build.pages ||
+    project.build.instances.some(
+      ([, instance]) =>
+        instance.component === "Form" || instance.component === "NativeForm"
+    )
+  ) {
+    throw new Error(
+      "Historical form identities must be normalized before export."
+    );
+  }
   const normalizedProject = publishedProjectBundle.parse(project);
   const {
     assets,
@@ -1327,13 +1402,20 @@ export const toLocalProjectBundle = (project: PublishedProjectBundle) => {
 
 export const checkProjectBuildPermission = async (
   params: AuthProjectParams
-): Promise<void> => {
-  await createAuthTrpcClient(params).query(
+): Promise<{ supportsStructuredImportErrors: boolean }> => {
+  const result = await createAuthTrpcClient(params).query(
     "build.checkProjectBuildPermission",
     {
       projectId: params.projectId,
     }
   );
+  return {
+    supportsStructuredImportErrors:
+      typeof result === "object" &&
+      result !== null &&
+      "supportsStructuredImportErrors" in result &&
+      result.supportsStructuredImportErrors === true,
+  };
 };
 
 const formatSchemaIssues = (
@@ -1356,8 +1438,11 @@ export const parseBuildPatchTransactions = (transactions: unknown) => {
 
   const result = buildPatchTransaction.array().safeParse(input);
   if (result.success === false) {
-    throw new Error(
-      `Invalid patch JSON: ${formatSchemaIssues(result.error.issues)}`
+    throw Object.assign(
+      new Error(
+        `Invalid patch JSON: ${formatSchemaIssues(result.error.issues)}`
+      ),
+      { code: "INVALID_PATCH", issues: result.error.issues }
     );
   }
   return result.data;
@@ -1410,6 +1495,28 @@ export const getProjectPermissions = projectQuery(
   getPublicApiOperationPath("permissions")
 );
 
+export const simulateFormSubmission = async (
+  params: AuthProjectParams & {
+    formId: string;
+    path: string;
+    siteOrigin?: string;
+    values: readonly { name: string; value: string }[];
+    arrayNames?: readonly string[];
+  }
+) =>
+  await mutateProjectApi<{
+    success: boolean;
+    status: number;
+    results: { status: number; resourceId?: string }[];
+    errors: { status?: number; message: string }[];
+  }>(params, getPublicApiOperationPath("simulate-form-submission"), {
+    formId: params.formId,
+    path: params.path,
+    siteOrigin: params.siteOrigin,
+    values: params.values,
+    arrayNames: params.arrayNames,
+  });
+
 export const getBuildSnapshot = projectQueryInput<
   AuthProjectParams & {
     include?: string[];
@@ -1419,6 +1526,8 @@ export const getBuildSnapshot = projectQueryInput<
     limit?: number;
   }
 >("snapshot");
+
+const buildPatchRequestTimeoutMs = 120_000;
 
 export const applyBuildPatch = async (
   params: AuthProjectParams & {
@@ -1432,7 +1541,8 @@ export const applyBuildPatch = async (
     {
       baseVersion: params.baseVersion,
       transactions: parseBuildPatchTransactions(params.transactions),
-    }
+    },
+    { signal: AbortSignal.timeout(buildPatchRequestTimeoutMs) }
   );
 };
 
@@ -1442,10 +1552,15 @@ export const applyRestorePointPatch = async (
     transactions: unknown;
   }
 ) =>
-  await mutateProjectApi(params, projectSessionRestorePointPath, {
-    baseVersion: params.baseVersion,
-    transactions: parseRestorePointPatchTransactions(params.transactions),
-  });
+  await mutateProjectApi(
+    params,
+    projectSessionRestorePointPath,
+    {
+      baseVersion: params.baseVersion,
+      transactions: parseRestorePointPatchTransactions(params.transactions),
+    },
+    { signal: AbortSignal.timeout(buildPatchRequestTimeoutMs) }
+  );
 
 type PageMetaInput = {
   description?: string;
@@ -2088,6 +2203,66 @@ export const listDesignTokens = projectQueryInput<
     }
 >("list-design-tokens");
 
+export const listTagStyles = projectQueryInput<
+  AuthProjectParams & PaginatedQueryInput & { tag?: string }
+>("list-tag-styles");
+
+const queryCopyDesignToken = projectQueryInput<
+  AuthProjectParams & { tokenId: string; sourceOrigin?: string },
+  { data: string }
+>("copy-design-token");
+
+export const copyDesignToken = (
+  params: AuthProjectParams & { tokenId: string; sourceOrigin?: string }
+) =>
+  queryCopyDesignToken({
+    ...params,
+    sourceOrigin:
+      params.sourceOrigin ?? parseBuilderUrl(params.origin).sourceOrigin,
+  });
+
+const queryCopyStyleSource = projectQueryInput<
+  AuthProjectParams & {
+    styleSourceId: string;
+    sourceType: "token" | "tag" | "local";
+    sourceOrigin?: string;
+  },
+  { data: string }
+>("copy-design-token");
+
+export const copyStyleSource = (
+  params: AuthProjectParams & {
+    styleSourceId: string;
+    sourceType: "token" | "tag" | "local";
+    sourceOrigin?: string;
+  }
+) =>
+  queryCopyStyleSource({
+    ...params,
+    sourceOrigin:
+      params.sourceOrigin ?? parseBuilderUrl(params.origin).sourceOrigin,
+  });
+
+export const pasteDesignToken = projectMutationInput<
+  AuthProjectParams & { data: string; instanceId?: string },
+  { tokenId: string }
+>("paste-design-token");
+
+const queryPasteStyleSource = projectMutationInput<
+  AuthProjectParams & { data: string; instanceId?: string },
+  { styleSourceId: string } | { tokenId: string }
+>("paste-design-token");
+
+export const pasteStyleSource = async (
+  params: AuthProjectParams & { data: string; instanceId?: string }
+) => {
+  const result = await queryPasteStyleSource(params);
+  return {
+    styleSourceId:
+      "styleSourceId" in result ? result.styleSourceId : result.tokenId,
+  };
+};
+
 type DesignTokenStyleInput = {
   property: string;
   value: unknown;
@@ -2310,17 +2485,33 @@ export const validatePublish = projectQueryInput<
 >("validate-publish");
 
 export const publish = projectMutationInput<
-  AuthProjectParams & {
-    target: "staging" | "production";
-    domains?: string[];
-    message?: string;
-    idempotencyKey?: string;
-  }
+  AuthProjectParams &
+    (
+      | {
+          target: "staging" | "production";
+          domains?: string[];
+          message?: string;
+          idempotencyKey?: string;
+        }
+      | {
+          target: "static";
+          templates?: Templates[];
+          idempotencyKey?: string;
+        }
+    )
 >("publish");
 
 export const getPublishJob = projectQueryInput<
-  AuthProjectParams & { jobId: string }
+  AuthProjectParams & { jobId: string; logHandle?: string }
 >("get-publish-job");
+
+export const getPublishLog = projectQueryInput<
+  AuthProjectParams & {
+    buildId: string;
+    logHandle: string;
+    cursor?: number;
+  }
+>("get-publish-log");
 
 export const unpublish = projectConfirmedMutationInput<
   AuthProjectParams & {
@@ -2522,13 +2713,67 @@ export const importProjectBundleWithAssets = async (
         }
     )
 ): Promise<ImportProjectBundleResult> => {
-  await checkProjectBuildPermission(params);
+  const capabilities = await checkProjectBuildPermission(params);
 
   let dataToImport =
     params.skipAssets === true ? { ...params.data, assets: [] } : params.data;
 
   const maxRetries = params.maxMissingAssetImportRetries ?? 5;
   let uploadAttempts = 0;
+  const uploadImportAssets = async (
+    assetsToUpload: Asset[],
+    readAssetData: (asset: Asset) => Promise<BinaryAssetData>
+  ) => {
+    if (uploadAttempts === 0) {
+      params.onUploadAssets?.(assetsToUpload);
+    } else {
+      params.onMissingAssets?.(assetsToUpload);
+    }
+    const originalAssetsById = new Map(
+      assetsToUpload.map((asset) => [asset.id, asset])
+    );
+    const uploadedAssets = await uploadAssets({
+      ...params,
+      // Source folders do not exist in the destination yet. The final
+      // bundle import creates them and restores the original assignments.
+      assets: assetsToUpload.map((asset) => ({
+        ...asset,
+        folderId: undefined,
+      })),
+      readAssetData: (asset) =>
+        readAssetData(originalAssetsById.get(asset.id)!),
+    });
+    if (uploadedAssets.length !== assetsToUpload.length) {
+      throw new Error(
+        `Expected ${assetsToUpload.length} uploaded assets, received ${uploadedAssets.length}.`
+      );
+    }
+    const uploadedNamesById = new Map(
+      assetsToUpload.map((asset, index) => [
+        asset.id,
+        uploadedAssets[index].name,
+      ])
+    );
+    dataToImport = {
+      ...dataToImport,
+      assets: dataToImport.assets.map((asset) => {
+        const name = uploadedNamesById.get(asset.id);
+        return name === undefined ? asset : { ...asset, name };
+      }),
+    };
+    uploadAttempts += 1;
+  };
+
+  // Older servers return no capabilities. Upload first rather than inferring
+  // missing files from their unstructured import error messages.
+  if (
+    capabilities.supportsStructuredImportErrors === false &&
+    params.skipAssets !== true &&
+    dataToImport.assets.length > 0
+  ) {
+    await uploadImportAssets(params.data.assets, params.readAssetData);
+  }
+
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     params.onImportAttempt?.();
     try {
@@ -2541,7 +2786,7 @@ export const importProjectBundleWithAssets = async (
       const missingAssetNames =
         params.skipAssets === true
           ? undefined
-          : parseMissingImportedAssetFilesMessage(error);
+          : getMissingImportedAssetFiles(error);
       const assetNames = missingAssetNames ?? [];
       if (assetNames.length === 0 || attempt === maxRetries) {
         throw error;
@@ -2570,46 +2815,469 @@ export const importProjectBundleWithAssets = async (
         throw error;
       }
 
-      if (uploadAttempts === 0) {
-        params.onUploadAssets?.(missingAssets);
-      } else {
-        params.onMissingAssets?.(missingAssets);
-      }
-      const originalAssetsById = new Map(
-        missingAssets.map((asset) => [asset.id, asset])
-      );
-      const uploadedAssets = await uploadAssets({
-        ...params,
-        // Source folders do not exist in the destination yet. The final
-        // bundle import creates them and restores the original assignments.
-        assets: missingAssets.map((asset) => ({
-          ...asset,
-          folderId: undefined,
-        })),
-        readAssetData: (asset) =>
-          readAssetData(originalAssetsById.get(asset.id)!),
-      });
-      if (uploadedAssets.length !== missingAssets.length) {
-        throw new Error(
-          `Expected ${missingAssets.length} uploaded assets, received ${uploadedAssets.length}.`
-        );
-      }
-      const uploadedNamesById = new Map(
-        missingAssets.map((asset, index) => [
-          asset.id,
-          uploadedAssets[index].name,
-        ])
-      );
-      dataToImport = {
-        ...dataToImport,
-        assets: dataToImport.assets.map((asset) => {
-          const name = uploadedNamesById.get(asset.id);
-          return name === undefined ? asset : { ...asset, name };
-        }),
-      };
-      uploadAttempts += 1;
+      await uploadImportAssets(missingAssets, readAssetData);
     }
   }
 
   throw new Error("Project import failed.");
+};
+
+type PageCopyConnection = Omit<AuthProjectParams, "authToken"> & {
+  authToken?: string;
+  request?: typeof fetch;
+  requestOrigin?: string;
+};
+
+const recognizedPageCopyErrorMessages: Record<string, string> = {
+  UNAUTHORIZED: "Authentication is required for this page copy request.",
+  FORBIDDEN: "You do not have permission for this page copy request.",
+  NOT_FOUND: "The requested page copy resource was not found.",
+  CONFLICT: "The page copy request conflicted with existing project state.",
+  PAYLOAD_TOO_LARGE: "The page copy request exceeded the allowed size limit.",
+  PRECONDITION_FAILED: "A page copy precondition failed.",
+  TOO_MANY_REQUESTS: "Too many page copy requests; retry later.",
+  BAD_REQUEST: "The page copy request is invalid.",
+  TIMEOUT: "The page copy request timed out.",
+  CLIENT_CLOSED_REQUEST:
+    "The page copy request was canceled before completion.",
+  API_CONTRACT_MISMATCH: "The server API contract does not match this client.",
+};
+
+const statusToPageCopyCode: Record<number, string> = {
+  400: "BAD_REQUEST",
+  401: "UNAUTHORIZED",
+  403: "FORBIDDEN",
+  404: "NOT_FOUND",
+  408: "TIMEOUT",
+  409: "CONFLICT",
+  412: "PRECONDITION_FAILED",
+  413: "PAYLOAD_TOO_LARGE",
+  429: "TOO_MANY_REQUESTS",
+  499: "CLIENT_CLOSED_REQUEST",
+};
+
+export const toPageCopyTrpcError = (error: unknown) => {
+  const data =
+    typeof error === "object" && error !== null
+      ? (error as { data?: unknown }).data
+      : undefined;
+  const status = getErrorStatus(error);
+  const webstudioCode =
+    typeof data === "object" && data !== null
+      ? (data as { webstudioCode?: unknown }).webstudioCode
+      : undefined;
+  if (
+    typeof webstudioCode === "string" &&
+    /^PAGE_COPY_[A-Z_]+$/.test(webstudioCode)
+  ) {
+    return Object.assign(new Error(webstudioCode), {
+      code: webstudioCode,
+      status,
+      cause: error,
+    });
+  }
+  const trpcCode =
+    typeof data === "object" && data !== null
+      ? (data as { code?: unknown }).code
+      : undefined;
+  const recognizedCode =
+    (typeof webstudioCode === "string" &&
+    webstudioCode in recognizedPageCopyErrorMessages
+      ? webstudioCode
+      : undefined) ??
+    (typeof trpcCode === "string" && trpcCode in recognizedPageCopyErrorMessages
+      ? trpcCode
+      : undefined) ??
+    (status !== undefined ? statusToPageCopyCode[status] : undefined);
+  if (recognizedCode !== undefined) {
+    return Object.assign(
+      new Error(recognizedPageCopyErrorMessages[recognizedCode]),
+      {
+        code: recognizedCode,
+        status,
+        cause: error,
+      }
+    );
+  }
+  if (status !== undefined) {
+    return Object.assign(new Error("PAGE_COPY_REQUEST_FAILED"), {
+      code: "PAGE_COPY_REQUEST_FAILED",
+      status,
+      cause: error,
+    });
+  }
+  return Object.assign(new Error("PAGE_COPY_REQUEST_UNKNOWN"), {
+    code: "PAGE_COPY_REQUEST_UNKNOWN",
+    cause: error,
+  });
+};
+
+const callPageCopyTrpc = async <Result>(task: () => Promise<Result>) => {
+  try {
+    return await task();
+  } catch (error) {
+    throw toPageCopyTrpcError(error);
+  }
+};
+
+const pageCopyRequest = async (
+  origin: string,
+  pathname: string,
+  request: typeof fetch,
+  init: RequestInit
+) => {
+  let response: Response;
+  try {
+    response = await request(new URL(pathname, origin), {
+      ...init,
+      redirect: "error",
+      cache: "no-store",
+    });
+  } catch {
+    throw Object.assign(new Error("PAGE_COPY_REQUEST_UNKNOWN"), {
+      code: "PAGE_COPY_REQUEST_UNKNOWN",
+    });
+  }
+  if (!response.ok) {
+    const body = (await response.json().catch(() => undefined)) as
+      | { code?: unknown }
+      | undefined;
+    const code =
+      typeof body?.code === "string" && /^PAGE_COPY_[A-Z_]+$/.test(body.code)
+        ? body.code
+        : "PAGE_COPY_REQUEST_FAILED";
+    throw Object.assign(new Error(code), { code, status: response.status });
+  }
+  return response;
+};
+
+export const issuePageCopySourceGrant = async (
+  connection: PageCopyConnection,
+  input: { pageId?: string } & (
+    | {
+        assetIds: string[];
+        expectedRevision?: { buildId: string; version?: number };
+      }
+    | { renewGrant: string }
+  )
+): Promise<{
+  grant: string;
+  storageScope: string;
+  buildId: string;
+  version: number;
+}> =>
+  await callPageCopyTrpc(() =>
+    createAuthTrpcClient(connection).mutation(
+      "build.issuePageCopySourceGrant",
+      {
+        projectId: connection.projectId,
+        ...input,
+      }
+    )
+  );
+
+export const readPageCopySourceManifest = async (
+  origin: string,
+  grant: string,
+  request = fetch
+): Promise<{
+  source: {
+    projectId: string;
+    pageId?: string;
+    buildId: string;
+    version?: number;
+  };
+  storageScope: string;
+  assets: Asset[];
+  folders: AssetFolder[];
+}> =>
+  await (
+    await pageCopyRequest(origin, "/rest/page-copy/content", request, {
+      method: "POST",
+      credentials: "omit",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "manifest", grant }),
+    })
+  ).json();
+
+export const readPageCopySourceAsset = async (
+  origin: string,
+  grant: string,
+  asset: Asset,
+  request = fetch
+) =>
+  await pageCopyRequest(origin, "/rest/page-copy/content", request, {
+    method: "POST",
+    credentials: "omit",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      kind: "asset",
+      grant,
+      assetId: asset.id,
+      expectedName: asset.name,
+    }),
+  });
+
+type PageCopyCapability = {
+  storageScope: string;
+  contractVersion: string;
+  buildId: string;
+  version: number;
+  pageExists?: boolean;
+  targetExists?: boolean;
+  supportsRelinkFilename?: boolean;
+};
+
+export type PageCopyDestinationCapability = PageCopyCapability & {
+  supportsRelinkFilename: boolean;
+};
+
+const readPageCopyCapability = async (
+  kind: "source" | "destination",
+  connection: PageCopyConnection,
+  pageId?: string,
+  targetId?: string
+): Promise<PageCopyCapability> => {
+  const code =
+    kind === "source"
+      ? "PAGE_COPY_SOURCE_UNSUPPORTED"
+      : "PAGE_COPY_DESTINATION_UNSUPPORTED";
+  try {
+    const result = (await callPageCopyTrpc(() =>
+      createAuthTrpcClient(connection).query<Partial<PageCopyCapability>>(
+        kind === "source"
+          ? "build.getPageCopySource"
+          : "build.getPageCopyDestination",
+        {
+          projectId: connection.projectId,
+          ...(pageId === undefined ? {} : { pageId }),
+          ...(targetId === undefined ? {} : { targetId }),
+        }
+      )
+    )) as Partial<PageCopyCapability> | undefined;
+    if (
+      typeof result?.storageScope !== "string" ||
+      typeof result?.contractVersion !== "string" ||
+      typeof result?.buildId !== "string" ||
+      !Number.isSafeInteger(result?.version)
+    ) {
+      throw Object.assign(new Error(code), { code });
+    }
+    return result as PageCopyCapability;
+  } catch (error) {
+    const status = getErrorStatus(error);
+    const cause =
+      typeof error === "object" && error !== null && "cause" in error
+        ? (error as { cause?: unknown }).cause
+        : error;
+    const compatPayload = getApiCompatibilityPayload(
+      typeof cause === "object" && cause !== null && "data" in cause
+        ? (cause as { data?: unknown }).data
+        : cause
+    );
+    const webstudioCode =
+      typeof cause === "object" &&
+      cause !== null &&
+      "data" in cause &&
+      typeof (cause as { data?: unknown }).data === "object" &&
+      (cause as { data?: { webstudioCode?: unknown } }).data !== null
+        ? (cause as { data?: { webstudioCode?: unknown } }).data?.webstudioCode
+        : undefined;
+    if (
+      (status === 404 && webstudioCode !== "NOT_FOUND") ||
+      status === 405 ||
+      status === 501 ||
+      compatPayload?.reason === "apiProcedureNotFound"
+    ) {
+      throw Object.assign(new Error(code), { code });
+    }
+    throw error;
+  }
+};
+
+export const getPageCopySource = (connection: PageCopyConnection) =>
+  readPageCopyCapability("source", connection);
+
+export const getPageCopyDestination = async (
+  connection: PageCopyConnection,
+  pageId?: string,
+  targetId?: string
+): Promise<PageCopyDestinationCapability> => {
+  const result = await readPageCopyCapability(
+    "destination",
+    connection,
+    pageId,
+    targetId
+  );
+  return {
+    ...result,
+    supportsRelinkFilename: result.supportsRelinkFilename === true,
+  };
+};
+
+const pageCopyDestinationAssetMismatch = () =>
+  Object.assign(new Error("PAGE_COPY_DESTINATION_ASSET_MISMATCH"), {
+    code: "PAGE_COPY_DESTINATION_ASSET_MISMATCH",
+  });
+
+export const relinkPageCopyAssets = async (
+  connection: PageCopyConnection,
+  input: {
+    expectedVersion: number;
+    assets: {
+      sourceId: string;
+      expectedName: string;
+      targetId: string;
+      folderId?: string;
+      filename?: string;
+    }[];
+  } & ({ grant: string } | { sourceProjectId: string })
+): Promise<{ created: Asset[]; reused: Asset[] }> => {
+  const result = (await callPageCopyTrpc(() =>
+    createAuthTrpcClient(connection).mutation<{
+      created?: Asset[];
+      reused?: Asset[];
+    }>("build.relinkPageCopyAssets", {
+      projectId: connection.projectId,
+      ...input,
+    })
+  )) as { created?: Asset[]; reused?: Asset[] };
+  if (!Array.isArray(result?.created) || !Array.isArray(result?.reused)) {
+    throw pageCopyDestinationAssetMismatch();
+  }
+  const returned = new Map<string, Asset>();
+  for (const asset of [...result.created, ...result.reused]) {
+    if (typeof asset?.id !== "string" || returned.has(asset.id)) {
+      throw pageCopyDestinationAssetMismatch();
+    }
+    returned.set(asset.id, asset);
+  }
+  if (returned.size !== input.assets.length) {
+    throw pageCopyDestinationAssetMismatch();
+  }
+  for (const requested of input.assets) {
+    const asset = returned.get(requested.targetId);
+    if (
+      asset === undefined ||
+      asset.projectId !== connection.projectId ||
+      asset.name !== requested.expectedName ||
+      asset.folderId !== requested.folderId ||
+      (requested.filename !== undefined &&
+        asset.filename !== requested.filename)
+    ) {
+      throw pageCopyDestinationAssetMismatch();
+    }
+  }
+  return { created: result.created, reused: result.reused };
+};
+
+export const commitPageCopyPatch = async (
+  connection: PageCopyConnection,
+  input: {
+    transactionId: string;
+    pageId: string;
+    transfer: {
+      item: unknown;
+      targetFolderId: string;
+      conflictResolution?: "ours" | "theirs" | "merge";
+      rootStyleConflictResolution?: "ours" | "theirs";
+    };
+    guard: {
+      buildId: string;
+      baseVersion: number;
+      assetCatalogRevision: string;
+    };
+  }
+): Promise<{ version: number; pageId?: string }> =>
+  await callPageCopyTrpc(() =>
+    createAuthTrpcClient(connection).mutation("build.commitPageCopyPatch", {
+      projectId: connection.projectId,
+      ...input,
+    })
+  );
+
+export const uploadPageCopyAsset = async ({
+  connection,
+  source,
+  target,
+  read,
+  document,
+  onReserved,
+  onReserveStarted,
+}: {
+  connection: PageCopyConnection;
+  source: Asset;
+  target: Asset;
+  read: (asset: Asset) => Promise<Response>;
+  document?: string;
+  onReserved: (reservation: { assetId: string; fileName: string }) => void;
+  onReserveStarted?: () => void;
+}) => {
+  const data =
+    document === undefined
+      ? await (await read(source)).blob()
+      : new Blob([document]);
+  const request = connection.request ?? fetch;
+  onReserveStarted?.();
+  const reservation = (await callPageCopyTrpc(() =>
+    createAuthTrpcClient(connection).mutation<{
+      name: string;
+      assetId: string;
+      deduplicated: boolean;
+    }>("build.reservePageCopyAsset", {
+      projectId: connection.projectId,
+      assetId: target.id,
+      filename: formatAssetName(source),
+      type: source.type,
+      ...(target.folderId === undefined ? {} : { folderId: target.folderId }),
+      ...(source.description == null
+        ? {}
+        : { description: source.description }),
+    })
+  )) as { name: string; assetId: string; deduplicated: boolean };
+  if (reservation.assetId !== target.id || reservation.deduplicated) {
+    throw Object.assign(new Error("PAGE_COPY_DESTINATION_ASSET_MISMATCH"), {
+      code: "PAGE_COPY_DESTINATION_ASSET_MISMATCH",
+    });
+  }
+  onReserved({ assetId: reservation.assetId, fileName: reservation.name });
+  const dimensions =
+    source.type === "image" || source.type === "video"
+      ? new URLSearchParams({
+          width: String(source.meta.width),
+          height: String(source.meta.height),
+        })
+      : undefined;
+  const path =
+    getAssetUploadApiUrl(reservation.name) +
+    (dimensions === undefined ? "" : "?" + dimensions);
+  const { uploadedAssets } = (await (
+    await pageCopyRequest(
+      connection.requestOrigin ??
+        parseBuilderUrl(connection.origin).sourceOrigin,
+      path,
+      request,
+      {
+        method: "POST",
+        body: data,
+        headers: createAssetRestHeaders(
+          connection,
+          getAssetMime(source) ?? "application/octet-stream"
+        ),
+      }
+    )
+  ).json()) as { uploadedAssets: Asset[] };
+  const [asset] = uploadedAssets;
+  if (
+    asset === undefined ||
+    asset.id !== target.id ||
+    asset.type !== source.type ||
+    formatAssetName(asset) !== formatAssetName(source) ||
+    asset.folderId !== target.folderId
+  ) {
+    throw Object.assign(new Error("PAGE_COPY_DESTINATION_ASSET_MISMATCH"), {
+      code: "PAGE_COPY_DESTINATION_ASSET_MISMATCH",
+    });
+  }
+  return asset;
 };

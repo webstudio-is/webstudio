@@ -67,6 +67,35 @@ export type BrowserScreenshotOptions = {
   scale?: number;
 };
 
+export type BrowserFormValue = {
+  name: string;
+  value?: string;
+  file?: { name: string; base64: string; type?: string };
+};
+
+export type BrowserFormSubmitOptions = {
+  url: string;
+  selector: string;
+  values: readonly BrowserFormValue[];
+  submitter?: string;
+  timeout: number;
+};
+
+export type BrowserFormSubmitResult = {
+  status: "validation_failed" | "submitted" | "unknown";
+  formState?: string;
+  results: readonly {
+    status: number;
+    resourceId?: string;
+    resourceName?: string;
+  }[];
+  errors: readonly { status?: number; name?: string; message: string }[];
+  exchanges: readonly { status: number; url: string }[];
+  pageUrl: string;
+  redirect?: string;
+  correlationId: string;
+};
+
 const getNavigationUrl = (options: BrowserScreenshotOptions) => {
   if (options.httpCredentials === undefined) {
     return options.url;
@@ -104,6 +133,7 @@ export type BrowserScreenshotTimings = {
 };
 
 export type BrowserScreenshotDependencies = {
+  platform: NodeJS.Platform;
   spawnBrowser: (file: string, args: readonly string[]) => BrowserProcess;
   readFile: typeof readFile;
   writeFile: typeof writeFile;
@@ -115,6 +145,7 @@ export type BrowserScreenshotDependencies = {
 
 export const defaultBrowserScreenshotDependencies: BrowserScreenshotDependencies =
   {
+    platform: process.platform,
     spawnBrowser(file, args) {
       return spawn(file, [...args], { stdio: ["ignore", "ignore", "pipe"] });
     },
@@ -146,10 +177,11 @@ const createTimeoutError = (message: string, timeout: number) =>
 const withDeadline = async <Result>(
   promise: Promise<Result>,
   message: string,
-  timeout: number
+  timeout: number,
+  reportedTimeout = timeout
 ): Promise<Result> =>
   await withTimeout(promise, timeout, () =>
-    createTimeoutError(message, timeout)
+    createTimeoutError(message, reportedTimeout)
   );
 
 const measureDuration = async <Result>(operation: () => Promise<Result>) => {
@@ -265,7 +297,8 @@ class CdpSession {
   static connect = async (
     url: string,
     dependencies: BrowserScreenshotDependencies,
-    timeout: number
+    timeout: number,
+    reportedTimeout = timeout
   ) => {
     const socket = dependencies.createWebSocket(url);
     try {
@@ -281,7 +314,8 @@ class CdpSession {
           );
         }),
         "Browser DevTools connection did not open",
-        timeout
+        timeout,
+        reportedTimeout
       );
     } catch (error) {
       try {
@@ -374,10 +408,12 @@ const getPageWebSocketUrl = async ({
   port,
   dependencies,
   timeout,
+  reportedTimeout = timeout,
 }: {
   port: string;
   dependencies: BrowserScreenshotDependencies;
   timeout: number;
+  reportedTimeout?: number;
 }) => {
   const target = (await withDeadline(
     dependencies
@@ -386,7 +422,8 @@ const getPageWebSocketUrl = async ({
       })
       .then((response) => response.json()),
     "Browser page target could not be created",
-    timeout
+    timeout,
+    reportedTimeout
   )) as { id?: string; webSocketDebuggerUrl?: string };
   if (target?.webSocketDebuggerUrl === undefined) {
     throw new Error("Browser did not expose the created page target.");
@@ -403,12 +440,63 @@ type NavigationResult = {
   loaderId?: string;
 };
 
+const getExecutionContextId = (params: unknown) =>
+  typeof params === "object" &&
+  params !== null &&
+  "executionContextId" in params &&
+  typeof params.executionContextId === "number"
+    ? params.executionContextId
+    : undefined;
+
+const isGeneratedStaticScriptPath = (pathname: string) =>
+  /^\/assets\/[^/?#]+\.(?:js|mjs)$/.test(pathname);
+
+const getJavascriptErrorLocation = (params: unknown) => {
+  if (typeof params !== "object" || params === null) {
+    return;
+  }
+  const { url, lineNumber } = params as Record<string, unknown>;
+  if (
+    typeof lineNumber !== "number" ||
+    Number.isSafeInteger(lineNumber) === false ||
+    lineNumber < 0 ||
+    lineNumber === Number.MAX_SAFE_INTEGER
+  ) {
+    return;
+  }
+  const line = lineNumber + 1;
+  if (typeof url === "string") {
+    try {
+      const scriptUrl = new URL(url);
+      if (
+        (scriptUrl.protocol === "http:" || scriptUrl.protocol === "https:") &&
+        isGeneratedStaticScriptPath(scriptUrl.pathname)
+      ) {
+        return { pathname: scriptUrl.pathname, line };
+      }
+    } catch {
+      // Keep a safe line number when the source URL cannot be exposed.
+    }
+  }
+  return { line };
+};
+
+const preferJavascriptErrorLocation = (
+  current: BrowserScreenshotNavigation["javascriptErrorLocation"],
+  next: BrowserScreenshotNavigation["javascriptErrorLocation"]
+) =>
+  current?.pathname === undefined && next?.pathname !== undefined
+    ? next
+    : (current ?? next);
+
 const navigateAndWaitForLifecycle = async (
   cdp: CdpSession,
   waitUntil: ScreenshotWaitUntil,
   timeout: number,
-  navigate: () => Promise<NavigationResult>
+  navigate: () => Promise<NavigationResult>,
+  reportedTimeout = timeout
 ) => {
+  const lifecycleDeadline = Date.now() + timeout;
   const expected = lifecycleEventByWaitUntil[waitUntil];
   let navigation: NavigationResult | undefined;
   const pendingEvents: unknown[] = [];
@@ -444,13 +532,29 @@ const navigateAndWaitForLifecycle = async (
   });
   try {
     navigation = await navigate();
-    if (navigation.errorText !== undefined || waitUntil === "commit") {
+    if (
+      navigation.errorText !== undefined ||
+      navigation.loaderId === undefined ||
+      waitUntil === "commit"
+    ) {
       return navigation;
     }
     if (pendingEvents.some(matchesNavigation)) {
       resolveLifecycle();
     }
-    await withDeadline(lifecycle, `Page did not reach ${waitUntil}`, timeout);
+    const remaining = lifecycleDeadline - Date.now();
+    if (remaining <= 0) {
+      throw createTimeoutError(
+        `Page did not reach ${waitUntil}`,
+        reportedTimeout
+      );
+    }
+    await withDeadline(
+      lifecycle,
+      `Page did not reach ${waitUntil}`,
+      remaining,
+      reportedTimeout
+    );
     return navigation;
   } finally {
     dispose();
@@ -460,34 +564,92 @@ const navigateAndWaitForLifecycle = async (
 const waitForSelector = async (
   cdp: CdpSession,
   selector: string,
-  timeout: number
+  timeout: number,
+  reportedTimeout = timeout
 ) => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const result = await withDeadline(
       cdp.send<{ result?: { value?: boolean } }>("Runtime.evaluate", {
-        expression: `document.querySelector(${JSON.stringify(selector)}) !== null`,
+        expression: `document.querySelector(${JSON.stringify(
+          selector
+        )}) !== null`,
         returnByValue: true,
       }),
       `Selector ${selector} was not found`,
-      Math.max(1, deadline - Date.now())
+      Math.max(1, deadline - Date.now()),
+      reportedTimeout
     );
     if (result.result?.value === true) {
       return;
     }
     await delay(Math.min(100, Math.max(0, deadline - Date.now())));
   }
-  throw createTimeoutError(`Selector ${selector} was not found`, timeout);
+  throw createTimeoutError(
+    `Selector ${selector} was not found`,
+    reportedTimeout
+  );
 };
 
-const getSelectorText = async (cdp: CdpSession, selector: string) => {
-  const result = await cdp.send<{ result?: { value?: unknown } }>(
+const scrollToUrlFragment = async (
+  cdp: CdpSession,
+  url: string,
+  timeout: number,
+  reportedTimeout = timeout
+) => {
+  if (new URL(url).hash === "") {
+    return;
+  }
+  await withDeadline(
+    cdp.send("Runtime.evaluate", {
+      expression: `(() => {
+        const encodedId = location.hash.slice(1);
+        if (encodedId === "") {
+          return false;
+        }
+        let id;
+        try {
+          id = decodeURIComponent(encodedId);
+        } catch {
+          id = encodedId;
+        }
+        const target = document.getElementById(id) ??
+          Array.from(document.getElementsByName(id)).find((element) => element.localName === "a");
+        target?.scrollIntoView({ behavior: "instant" });
+        return target !== undefined;
+      })()`,
+      returnByValue: true,
+    }),
+    "Page fragment target could not be scrolled into view",
+    timeout,
+    reportedTimeout
+  );
+};
+
+const getSelectorText = async (
+  cdp: CdpSession,
+  selector: string,
+  timeout?: number,
+  reportedTimeout = timeout
+) => {
+  const evaluate = cdp.send<{ result?: { value?: unknown } }>(
     "Runtime.evaluate",
     {
-      expression: `document.querySelector(${JSON.stringify(selector)})?.textContent`,
+      expression: `document.querySelector(${JSON.stringify(
+        selector
+      )})?.textContent`,
       returnByValue: true,
     }
   );
+  const result =
+    timeout === undefined
+      ? await evaluate
+      : await withDeadline(
+          evaluate,
+          "Browser command Runtime.evaluate did not finish",
+          timeout,
+          reportedTimeout
+        );
   return typeof result.result?.value === "string"
     ? result.result.value.trim()
     : undefined;
@@ -505,14 +667,29 @@ const waitForFontsAndFrames = async (
   {
     pageMetadata,
     waitForFonts = true,
-  }: Pick<BrowserScreenshotOptions, "pageMetadata" | "waitForFonts">
+  }: Pick<BrowserScreenshotOptions, "pageMetadata" | "waitForFonts">,
+  reportedTimeout = timeout
 ): Promise<BrowserReadiness> => {
+  const deadline = Date.now() + timeout;
+  const fontDiagnosticTimeout = waitForFonts ? Math.min(500, timeout / 10) : 0;
+  const readinessDeadline = deadline - fontDiagnosticTimeout;
   const measure = async () => {
+    const remaining = readinessDeadline - Date.now();
+    if (remaining <= 0) {
+      throw createTimeoutError(
+        waitForFonts
+          ? "Page fonts and layout sample were not ready"
+          : "Page layout sample was not ready",
+        reportedTimeout
+      );
+    }
     let response: { result?: { value?: unknown } };
     try {
       response = await withDeadline(
         cdp.send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
-          expression: `Promise.resolve(${waitForFonts ? "document.fonts?.ready" : "undefined"}).then(() => {
+          expression: `Promise.resolve(${
+            waitForFonts ? "document.fonts?.ready" : "undefined"
+          }).then(() => {
           const metadata = ${JSON.stringify(pageMetadata)};
           const root = document.documentElement;
           const id = metadata?.idAttribute === undefined
@@ -543,7 +720,8 @@ const waitForFontsAndFrames = async (
         waitForFonts
           ? "Page fonts and layout sample were not ready"
           : "Page layout sample was not ready",
-        timeout
+        remaining,
+        reportedTimeout
       );
     } catch (error) {
       if (
@@ -557,16 +735,20 @@ const waitForFontsAndFrames = async (
       }
       let loadingFonts: unknown;
       try {
-        const diagnostic = await withDeadline(
-          cdp.send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
-            expression:
-              'Array.from(document.fonts).filter((font) => font.status === "loading").map((font) => font.family).slice(0, 5)',
-            returnByValue: true,
-          }),
-          "Font diagnostic was not ready",
-          Math.min(timeout, 500)
-        );
-        loadingFonts = diagnostic.result?.value;
+        const remaining = deadline - Date.now();
+        if (remaining > 0) {
+          const diagnostic = await withDeadline(
+            cdp.send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
+              expression:
+                'Array.from(document.fonts).filter((font) => font.status === "loading").map((font) => font.family).slice(0, 5)',
+              returnByValue: true,
+            }),
+            "Font diagnostic was not ready",
+            Math.min(remaining, 500),
+            reportedTimeout
+          );
+          loadingFonts = diagnostic.result?.value;
+        }
       } catch {
         // Preserve the original timeout when diagnostics are unavailable.
       }
@@ -576,8 +758,10 @@ const waitForFontsAndFrames = async (
           )
         : [];
       throw createTimeoutError(
-        `Page fonts and layout sample were not ready${names.length > 0 ? `; loading fonts: ${names.join(", ")}` : ""}`,
-        timeout
+        `Page fonts and layout sample were not ready${
+          names.length > 0 ? `; loading fonts: ${names.join(", ")}` : ""
+        }`,
+        reportedTimeout
       );
     }
     return response.result?.value;
@@ -615,9 +799,11 @@ const waitForFontsAndFrames = async (
     throw new Error("Browser did not report page readiness evidence.");
   }
   let before = initial;
-  const deadline = Date.now() + timeout;
-  while (true) {
-    await delay(32);
+  while (Date.now() < readinessDeadline) {
+    await delay(Math.min(32, readinessDeadline - Date.now()));
+    if (Date.now() >= readinessDeadline) {
+      break;
+    }
     const value = await measure();
     if (isLayoutSample(value) === false) {
       throw new Error("Browser did not report page readiness evidence.");
@@ -631,17 +817,15 @@ const waitForFontsAndFrames = async (
         layoutStable: true,
       };
     }
-    if (Date.now() >= deadline) {
-      return {
-        documentReadyState: value.documentReadyState,
-        ...(value.pageMetadata === undefined
-          ? {}
-          : { pageMetadata: value.pageMetadata }),
-        layoutStable: false,
-      };
-    }
     before = value;
   }
+  return {
+    documentReadyState: before.documentReadyState,
+    ...(before.pageMetadata === undefined
+      ? {}
+      : { pageMetadata: before.pageMetadata }),
+    layoutStable: false,
+  };
 };
 
 const createBrowserLaunchArgs = ({
@@ -650,12 +834,14 @@ const createBrowserLaunchArgs = ({
   height,
   uid,
   disableSandbox,
+  disableDevShmUsage,
 }: {
   userDataDir: string;
   width: number;
   height: number;
   uid?: number;
   disableSandbox?: boolean;
+  disableDevShmUsage?: boolean;
 }) => [
   "--headless=new",
   "--disable-gpu",
@@ -668,6 +854,7 @@ const createBrowserLaunchArgs = ({
   `--window-size=${width},${height}`,
   "--no-first-run",
   "--no-default-browser-check",
+  ...(disableDevShmUsage === true ? ["--disable-dev-shm-usage"] : []),
   ...(uid === 0 || disableSandbox === true ? ["--no-sandbox"] : []),
   "about:blank",
 ];
@@ -736,6 +923,8 @@ export type BrowserScreenshotNavigation = {
   mimeType?: string;
   redirects: string[];
   documentReadyState: string;
+  javascriptErrorPresent?: boolean;
+  javascriptErrorLocation?: { pathname?: string; line: number };
   pageMetadata?: BrowserScreenshotPageMetadata;
   layoutStable: boolean;
 };
@@ -1458,7 +1647,8 @@ const removeBrowserProfile = async (
 
 const startBrowserRuntimeOnce = async (
   options: BrowserScreenshotOptions,
-  dependencies: BrowserScreenshotDependencies
+  dependencies: BrowserScreenshotDependencies,
+  disableDevShmUsage = false
 ): Promise<BrowserRuntime> => {
   const startupTimeout = options.startupTimeout ?? options.timeout;
   const userDataDir = await dependencies.mkdtemp(
@@ -1474,6 +1664,7 @@ const startBrowserRuntimeOnce = async (
         height: options.height,
         uid: options.uid,
         disableSandbox: options.disableSandbox,
+        disableDevShmUsage,
       })
     );
   } catch (error) {
@@ -1583,7 +1774,11 @@ const startBrowserRuntime = async (
     }
   }
   try {
-    return await startBrowserRuntimeOnce(options, dependencies);
+    return await startBrowserRuntimeOnce(
+      options,
+      dependencies,
+      dependencies.platform === "linux"
+    );
   } catch (error) {
     throw new BrowserStartupError(
       error instanceof Error ? error.message : String(error),
@@ -1626,28 +1821,44 @@ const capturePageWithBrowserRuntime = async (
       }),
       (async () => {
         const setupStartedAt = Date.now();
+        let budgetTimeout = firstOptions.timeout;
+        let deadline = setupStartedAt + budgetTimeout;
+        const getRemainingTimeout = (message: string) => {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) {
+            throw createTimeoutError(message, budgetTimeout);
+          }
+          return remaining;
+        };
         const target = await getPageWebSocketUrl({
           port: runtime.port,
           dependencies,
-          timeout: firstOptions.timeout,
+          timeout: getRemainingTimeout(
+            "Browser page target could not be created"
+          ),
+          reportedTimeout: budgetTimeout,
         });
         targetId = target.id;
         cdp = await CdpSession.connect(
           target.webSocketDebuggerUrl,
           dependencies,
-          firstOptions.timeout
+          getRemainingTimeout("Browser DevTools connection did not open"),
+          budgetTimeout
         );
         const send = async <Result = unknown>(
           method: string,
           params: Record<string, unknown> = {},
-          timeout = firstOptions.timeout
-        ) =>
-          await withDeadline(
+          timeout?: number
+        ) => {
+          const message = `Browser command ${method} did not finish`;
+          return await withDeadline(
             cdp?.send<Result>(method, params) ??
               Promise.reject(new Error("Browser DevTools session is closed.")),
-            `Browser command ${method} did not finish`,
-            timeout
+            message,
+            timeout ?? getRemainingTimeout(message),
+            budgetTimeout
           );
+        };
         const redirectsByFrame = new Map<string, string[]>();
         const documentResponsesByFrame = new Map<
           string,
@@ -1658,6 +1869,69 @@ const capturePageWithBrowserRuntime = async (
             mimeType?: string;
           }
         >();
+        let javascriptErrorPresent = false;
+        let javascriptErrorLocation: BrowserScreenshotNavigation["javascriptErrorLocation"];
+        let navigationFrameId: string | undefined;
+        let navigationExecutionContextFrames: Map<number, string> | undefined;
+        const navigationErrorsByContextId = new Map<
+          number,
+          BrowserScreenshotNavigation["javascriptErrorLocation"]
+        >();
+        let activeExecutionContextIds = new Set<number>();
+        const recordJavascriptError = (params: unknown) => {
+          const executionContextId = getExecutionContextId(params);
+          if (executionContextId === undefined) {
+            return;
+          }
+          const location = getJavascriptErrorLocation(params);
+          if (navigationExecutionContextFrames !== undefined) {
+            navigationErrorsByContextId.set(
+              executionContextId,
+              preferJavascriptErrorLocation(
+                navigationErrorsByContextId.get(executionContextId),
+                location
+              )
+            );
+          } else if (activeExecutionContextIds.has(executionContextId)) {
+            javascriptErrorPresent = true;
+            javascriptErrorLocation = preferJavascriptErrorLocation(
+              javascriptErrorLocation,
+              location
+            );
+          }
+        };
+        cdp.on("Runtime.executionContextCreated", (params) => {
+          const context = (
+            params as {
+              context?: {
+                id: number;
+                auxData?: { frameId?: string; isDefault?: boolean };
+              };
+            } | null
+          )?.context;
+          if (context?.auxData?.isDefault !== true) {
+            return;
+          }
+          const { id, auxData } = context;
+          const { frameId } = auxData;
+          if (typeof frameId !== "string") {
+            return;
+          }
+          if (navigationExecutionContextFrames !== undefined) {
+            navigationExecutionContextFrames.set(id, frameId);
+          } else if (frameId === navigationFrameId) {
+            activeExecutionContextIds.add(id);
+          }
+        });
+        cdp.on("Runtime.exceptionThrown", (params) => {
+          if (
+            typeof params === "object" &&
+            params !== null &&
+            "exceptionDetails" in params
+          ) {
+            recordJavascriptError(params.exceptionDetails);
+          }
+        });
         cdp.on("Network.requestWillBeSent", (params) => {
           if (
             typeof params !== "object" ||
@@ -1718,65 +1992,92 @@ const capturePageWithBrowserRuntime = async (
           send("Page.setLifecycleEventsEnabled", { enabled: true }),
         ]);
         const targetSetupMs = Date.now() - setupStartedAt;
-        let navigationFrameId: string | undefined;
         let previousUrl: string | undefined;
         for (const [index, options] of optionsList.entries()) {
           const viewportStartedAt = Date.now();
-          await send(
-            "Emulation.setDeviceMetricsOverride",
-            {
-              width: options.width,
-              height: options.height,
-              deviceScaleFactor: 1,
-              mobile: false,
-            },
-            options.timeout
-          );
+          if (index > 0 && options.url !== previousUrl) {
+            budgetTimeout = options.timeout;
+            deadline = viewportStartedAt + budgetTimeout;
+          }
+          await send("Emulation.setDeviceMetricsOverride", {
+            width: options.width,
+            height: options.height,
+            deviceScaleFactor: 1,
+            mobile: false,
+          });
           let navigationMs = 0;
           if (options.url !== previousUrl) {
+            const previousNavigationFrameId = navigationFrameId;
+            const previousExecutionContextIds = new Set(
+              activeExecutionContextIds
+            );
+            javascriptErrorPresent = false;
+            javascriptErrorLocation = undefined;
+            navigationExecutionContextFrames = new Map();
+            navigationErrorsByContextId.clear();
+            activeExecutionContextIds = new Set();
             redirectsByFrame.clear();
             documentResponsesByFrame.clear();
             const navigationStartedAt = Date.now();
             const navigation = await navigateAndWaitForLifecycle(
               cdp,
               options.waitUntil,
-              options.timeout,
+              getRemainingTimeout(`Page did not reach ${options.waitUntil}`),
               async () =>
-                await send<NavigationResult>(
-                  "Page.navigate",
-                  { url: getNavigationUrl(options) },
-                  options.timeout
-                )
+                await send<NavigationResult>("Page.navigate", {
+                  url: getNavigationUrl(options),
+                }),
+              budgetTimeout
             );
             if (navigation.errorText !== undefined) {
               throw new Error(
                 `Browser navigation failed: ${navigation.errorText}`
               );
             }
+            const sameDocumentNavigation =
+              navigation.loaderId === undefined &&
+              navigation.frameId !== undefined &&
+              navigation.frameId === previousNavigationFrameId;
             navigationFrameId = navigation.frameId;
+            if (sameDocumentNavigation) {
+              for (const executionContextId of previousExecutionContextIds) {
+                activeExecutionContextIds.add(executionContextId);
+              }
+            }
+            for (const [
+              executionContextId,
+              frameId,
+            ] of navigationExecutionContextFrames ?? []) {
+              if (frameId === navigationFrameId) {
+                activeExecutionContextIds.add(executionContextId);
+              }
+            }
+            for (const executionContextId of activeExecutionContextIds) {
+              if (navigationErrorsByContextId.has(executionContextId)) {
+                javascriptErrorPresent = true;
+                javascriptErrorLocation = preferJavascriptErrorLocation(
+                  javascriptErrorLocation,
+                  navigationErrorsByContextId.get(executionContextId)
+                );
+              }
+            }
+            navigationExecutionContextFrames = undefined;
+            navigationErrorsByContextId.clear();
             navigationMs = Date.now() - navigationStartedAt;
             previousUrl = options.url;
           } else {
-            await send(
-              "Runtime.evaluate",
-              {
-                expression:
-                  "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
-                awaitPromise: true,
-              },
-              options.timeout
-            );
+            await send("Runtime.evaluate", {
+              expression:
+                "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+              awaitPromise: true,
+            });
           }
           if (options.prepareExpression !== undefined) {
             try {
-              await send(
-                "Runtime.evaluate",
-                {
-                  expression: options.prepareExpression,
-                  awaitPromise: true,
-                },
-                options.timeout
-              );
+              await send("Runtime.evaluate", {
+                expression: options.prepareExpression,
+                awaitPromise: true,
+              });
             } catch (cause) {
               throw new Error(
                 `Screenshot target preparation failed: ${options.url}\nOutput: ${options.output}`,
@@ -1790,7 +2091,10 @@ const capturePageWithBrowserRuntime = async (
               await waitForSelector(
                 cdp,
                 options.waitForSelector,
-                options.timeout
+                getRemainingTimeout(
+                  `Selector ${options.waitForSelector} was not found`
+                ),
+                budgetTimeout
               );
             } catch (cause) {
               throw new Error(
@@ -1800,7 +2104,14 @@ const capturePageWithBrowserRuntime = async (
             }
           }
           if (options.failForSelector !== undefined) {
-            const failure = await getSelectorText(cdp, options.failForSelector);
+            const failure = await getSelectorText(
+              cdp,
+              options.failForSelector,
+              getRemainingTimeout(
+                "Browser command Runtime.evaluate did not finish"
+              ),
+              budgetTimeout
+            );
             if (failure !== undefined) {
               throw new Error(
                 `Screenshot target reported an error: ${failure}\nTarget: ${options.url}`
@@ -1809,22 +2120,28 @@ const capturePageWithBrowserRuntime = async (
           }
           const readiness = await waitForFontsAndFrames(
             cdp,
-            options.timeout,
-            options
+            getRemainingTimeout(
+              options.waitForFonts === false
+                ? "Page layout sample was not ready"
+                : "Page fonts and layout sample were not ready"
+            ),
+            options,
+            budgetTimeout
           );
           if (options.waitForTimeout > 0) {
-            await delay(options.waitForTimeout);
+            await withDeadline(
+              delay(options.waitForTimeout),
+              "Page post-load wait did not finish",
+              getRemainingTimeout("Page post-load wait did not finish"),
+              budgetTimeout
+            );
           }
           if (options.finalizeExpression !== undefined) {
             try {
-              await send(
-                "Runtime.evaluate",
-                {
-                  expression: options.finalizeExpression,
-                  awaitPromise: true,
-                },
-                options.timeout
-              );
+              await send("Runtime.evaluate", {
+                expression: options.finalizeExpression,
+                awaitPromise: true,
+              });
             } catch (cause) {
               throw new Error(
                 `Screenshot target finalization failed: ${options.url}\nOutput: ${options.output}`,
@@ -1832,21 +2149,26 @@ const capturePageWithBrowserRuntime = async (
               );
             }
           }
+          if (options.fullPage !== true) {
+            await scrollToUrlFragment(
+              cdp,
+              options.url,
+              getRemainingTimeout(
+                "Page fragment target could not be scrolled into view"
+              ),
+              budgetTimeout
+            );
+          }
           const readinessMs = Date.now() - readinessStartedAt;
           const locationPromise = send<{
             result?: { value?: unknown };
-          }>(
-            "Runtime.evaluate",
-            {
-              expression: "window.location.href",
-              returnByValue: true,
-            },
-            options.timeout
-          );
+          }>("Runtime.evaluate", {
+            expression: "window.location.href",
+            returnByValue: true,
+          });
           const metricsPromise = send<BrowserLayoutMetricsResponse>(
             "Page.getLayoutMetrics",
-            {},
-            options.timeout
+            {}
           );
           const documentMetricsPromise = getBrowserDocumentMetrics(send);
           const elementGeometryPromise =
@@ -1892,11 +2214,7 @@ const capturePageWithBrowserRuntime = async (
               scale: options.scale,
             });
             const screenshot = await measureDuration(async () =>
-              send<{ data: string }>(
-                "Page.captureScreenshot",
-                captureParams,
-                options.timeout
-              )
+              send<{ data: string }>("Page.captureScreenshot", captureParams)
             );
             const artifactWrite = await measureDuration(async () =>
               dependencies.writeFile(
@@ -1972,6 +2290,10 @@ const capturePageWithBrowserRuntime = async (
                 }),
             redirects,
             ...readiness,
+            ...(javascriptErrorPresent ? { javascriptErrorPresent: true } : {}),
+            ...(javascriptErrorPresent && javascriptErrorLocation !== undefined
+              ? { javascriptErrorLocation }
+              : {}),
           };
           if (images === undefined) {
             delete layout.images;
@@ -2039,7 +2361,661 @@ const captureWithBrowserRuntime = async (
   return layout;
 };
 
+export const isRenderedFormReady = (selector: string) => {
+  const form = document.querySelector(selector);
+  return (
+    form instanceof HTMLFormElement &&
+    form.querySelector(":scope > fieldset[disabled]") === null &&
+    // Generated pages are server rendered. Native requestSubmit before React
+    // attaches its props can silently bypass the managed Form handler.
+    Object.getOwnPropertyNames(form).some((key) =>
+      key.startsWith("__reactProps$")
+    )
+  );
+};
+
+export const submitRenderedForm = (input: BrowserFormSubmitOptions) => {
+  // A generated page can redirect during navigation. Check in the same browser
+  // evaluation that fills the controls so supplied values stay on this Preview.
+  if (window.location.origin !== new URL(input.url).origin) {
+    return { status: "off_origin" };
+  }
+  if (document.querySelector("[data-ws-project]") === null) {
+    throw new Error("This route did not render a generated Webstudio site.");
+  }
+  const form = document.querySelector(input.selector);
+  if (!(form instanceof HTMLFormElement)) {
+    throw new Error("Generated Preview Form was not found.");
+  }
+  const byName = new Map<string, BrowserFormValue[]>();
+  for (const item of input.values) {
+    const items = byName.get(item.name) ?? [];
+    items.push(item);
+    byName.set(item.name, items);
+  }
+  for (const [name, items] of byName) {
+    const controls = Array.from(form.elements).filter(
+      (element) =>
+        (element instanceof HTMLInputElement ||
+          element instanceof HTMLTextAreaElement ||
+          element instanceof HTMLSelectElement) &&
+        element.name === name
+    ) as Array<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>;
+    if (controls.length === 0) {
+      throw new Error("Form field " + name + " was not found.");
+    }
+    const files = items.filter((item) => item.file !== undefined);
+    if (files.length > 0) {
+      const control = controls.find(
+        (item) => item instanceof HTMLInputElement && item.type === "file"
+      );
+      if (!(control instanceof HTMLInputElement)) {
+        throw new Error("File field " + name + " was not found.");
+      }
+      const transfer = new DataTransfer();
+      for (const item of files) {
+        const file = item.file;
+        if (file === undefined) {
+          continue;
+        }
+        const bytes = Uint8Array.from(atob(file.base64), (char) =>
+          char.charCodeAt(0)
+        );
+        transfer.items.add(new File([bytes], file.name, { type: file.type }));
+      }
+      control.files = transfer.files;
+      control.dispatchEvent(new Event("change", { bubbles: true }));
+      continue;
+    }
+    if (
+      controls[0] instanceof HTMLInputElement &&
+      (controls[0].type === "checkbox" || controls[0].type === "radio")
+    ) {
+      const selected = new Set(items.map((item) => item.value));
+      for (const control of controls) {
+        if (control instanceof HTMLInputElement) {
+          const shouldCheck = selected.has(control.value);
+          if (
+            (control.type === "radio" && shouldCheck && !control.checked) ||
+            (control.type === "checkbox" && control.checked !== shouldCheck)
+          ) {
+            // A real click updates checked and fires React's checkbox/radio
+            // change handler through its delegated click listener.
+            control.click();
+          }
+        }
+      }
+      continue;
+    }
+    if (controls[0] instanceof HTMLSelectElement && controls[0].multiple) {
+      const selected = new Set(items.map((item) => item.value));
+      for (const option of controls[0].options) {
+        option.selected = selected.has(option.value);
+      }
+      controls[0].dispatchEvent(new Event("change", { bubbles: true }));
+      continue;
+    }
+    items.forEach((item, index) => {
+      const control = controls[index];
+      if (control === undefined) {
+        throw new Error("Not enough controls for " + name + ".");
+      }
+      if (control instanceof HTMLSelectElement) {
+        control.value = item.value ?? "";
+        control.dispatchEvent(new Event("change", { bubbles: true }));
+      } else {
+        // React tracks value on the element itself. The native setter lets its
+        // delegated input handler observe the change when the event bubbles.
+        const prototype =
+          control instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+        if (setter === undefined) {
+          throw new Error("Form field cannot accept a value.");
+        }
+        setter.call(control, item.value ?? "");
+        control.dispatchEvent(new Event("input", { bubbles: true }));
+        control.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+  }
+  const submitter =
+    input.submitter === undefined
+      ? undefined
+      : form.querySelector(input.submitter);
+  if (
+    input.submitter !== undefined &&
+    !(
+      submitter instanceof HTMLButtonElement ||
+      (submitter instanceof HTMLInputElement && submitter.type === "submit")
+    )
+  ) {
+    throw new Error("Form submitter was not found.");
+  }
+  if (
+    !form.noValidate &&
+    !(
+      submitter instanceof HTMLElement &&
+      "formNoValidate" in submitter &&
+      submitter.formNoValidate
+    ) &&
+    !form.checkValidity()
+  ) {
+    return {
+      status: "validation_failed",
+      errors: (
+        Array.from(form.elements).filter(
+          (element) =>
+            (element instanceof HTMLInputElement ||
+              element instanceof HTMLTextAreaElement ||
+              element instanceof HTMLSelectElement) &&
+            !element.validity.valid
+        ) as Array<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
+      ).map((element) => {
+        const validity = element.validity;
+        return {
+          name: element.name,
+          message: validity.valueMissing
+            ? "A value is required."
+            : validity.typeMismatch
+              ? "Enter a valid value for this field."
+              : validity.patternMismatch
+                ? "Value does not match the required pattern."
+                : validity.tooLong
+                  ? "Value is too long."
+                  : validity.tooShort
+                    ? "Value is too short."
+                    : validity.rangeUnderflow
+                      ? "Value is below the allowed range."
+                      : validity.rangeOverflow
+                        ? "Value is above the allowed range."
+                        : validity.stepMismatch
+                          ? "Value does not match the required step."
+                          : validity.badInput
+                            ? "Enter a valid value for this field."
+                            : "This field is invalid.",
+        };
+      }),
+    };
+  }
+  const preSubmitFormState = form.getAttribute("data-state");
+  form.requestSubmit(
+    submitter as HTMLButtonElement | HTMLInputElement | undefined
+  );
+  return { status: "dispatched", errors: [], preSubmitFormState };
+};
+
+const submitFormWithBrowserRuntime = async (
+  runtime: BrowserRuntime,
+  options: BrowserFormSubmitOptions,
+  dependencies: BrowserScreenshotDependencies
+): Promise<BrowserFormSubmitResult> => {
+  const correlationId = crypto.randomUUID();
+  const deadline = Date.now() + options.timeout;
+  const remaining = () => {
+    const duration = deadline - Date.now();
+    if (duration <= 0) {
+      throw createTimeoutError(
+        "Preview Form submission did not finish",
+        options.timeout
+      );
+    }
+    return duration;
+  };
+  let cdp: CdpSession | undefined;
+  let targetId: string | undefined;
+  let initialPageUrl = options.url;
+  const exchanges: { status: number; url: string }[] = [];
+  let managedResponseId: string | undefined;
+  let managedResponseBody:
+    | Promise<{ body?: string; base64Encoded?: boolean } | undefined>
+    | undefined;
+  let interceptedManagedResponseBody:
+    | Promise<{ body?: string; base64Encoded?: boolean } | undefined>
+    | undefined;
+  const submissionRequestIds = new Set<string>();
+  const completedRequestIds = new Set<string>();
+  let navigationObserved = false;
+  let navigatedUrl: string | undefined;
+  let mainFrameId: string | undefined;
+  let sawPending = false;
+  const redactUrl = (value: string) => {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return "[non-http URL]";
+    }
+    return `${url.origin}${url.pathname}`;
+  };
+  const unknown = (): BrowserFormSubmitResult => ({
+    status: "unknown",
+    formState: "unknown",
+    results: [],
+    errors: [],
+    exchanges,
+    pageUrl: redactUrl(initialPageUrl),
+    correlationId,
+  });
+  let dispatchStarted = false;
+  try {
+    const target = await getPageWebSocketUrl({
+      port: runtime.port,
+      dependencies,
+      timeout: remaining(),
+    });
+    targetId = target.id;
+    cdp = await CdpSession.connect(
+      target.webSocketDebuggerUrl,
+      dependencies,
+      remaining()
+    );
+    const send = async <Result = unknown>(
+      method: string,
+      params: Record<string, unknown> = {}
+    ) => {
+      const timeout = remaining();
+      return await withDeadline(
+        cdp?.send<Result>(method, params) ??
+          Promise.reject(new Error("Browser DevTools session is closed.")),
+        `Browser command ${method} did not finish`,
+        timeout
+      );
+    };
+    cdp.on("Network.requestWillBeSent", (params) => {
+      if (
+        dispatchStarted &&
+        typeof params === "object" &&
+        params !== null &&
+        "requestId" in params &&
+        typeof params.requestId === "string" &&
+        "request" in params &&
+        typeof params.request === "object" &&
+        params.request !== null &&
+        "method" in params.request &&
+        params.request.method === "POST"
+      ) {
+        submissionRequestIds.add(params.requestId);
+      }
+    });
+    for (const event of [
+      "Page.navigatedWithinDocument",
+      "Page.frameNavigated",
+    ]) {
+      cdp.on(event, (params) => {
+        if (
+          !dispatchStarted ||
+          mainFrameId === undefined ||
+          typeof params !== "object" ||
+          params === null
+        ) {
+          return;
+        }
+        const frameId =
+          event === "Page.navigatedWithinDocument"
+            ? "frameId" in params
+              ? params.frameId
+              : undefined
+            : "frame" in params &&
+                typeof params.frame === "object" &&
+                params.frame !== null &&
+                "id" in params.frame
+              ? params.frame.id
+              : undefined;
+        if (frameId === mainFrameId) {
+          navigationObserved = true;
+          const url =
+            event === "Page.navigatedWithinDocument"
+              ? "url" in params
+                ? params.url
+                : undefined
+              : "frame" in params &&
+                  typeof params.frame === "object" &&
+                  params.frame !== null &&
+                  "url" in params.frame
+                ? params.frame.url
+                : undefined;
+          if (typeof url === "string") {
+            navigatedUrl = url;
+          }
+        }
+      });
+    }
+    cdp.on("Network.loadingFinished", (params) => {
+      if (
+        typeof params === "object" &&
+        params !== null &&
+        "requestId" in params &&
+        typeof params.requestId === "string" &&
+        submissionRequestIds.has(params.requestId)
+      ) {
+        completedRequestIds.add(params.requestId);
+        if (params.requestId === managedResponseId) {
+          // Navigation can discard Chrome's body before the next DOM poll.
+          managedResponseBody = send<{
+            body?: string;
+            base64Encoded?: boolean;
+          }>("Network.getResponseBody", { requestId: params.requestId }).catch(
+            () => undefined
+          );
+        }
+      }
+    });
+    cdp.on("Network.responseReceived", (params) => {
+      if (
+        dispatchStarted &&
+        typeof params === "object" &&
+        params !== null &&
+        "type" in params &&
+        ["XHR", "Fetch", "Document"].includes(String(params.type)) &&
+        "response" in params &&
+        typeof params.response === "object" &&
+        params.response !== null &&
+        "status" in params.response &&
+        typeof params.response.status === "number" &&
+        "url" in params.response &&
+        typeof params.response.url === "string"
+      ) {
+        exchanges.push({
+          status: params.response.status,
+          url: redactUrl(params.response.url),
+        });
+        const responseUrl = new URL(params.response.url);
+        const initialUrl = new URL(initialPageUrl);
+        if (
+          managedResponseId === undefined &&
+          "requestId" in params &&
+          typeof params.requestId === "string" &&
+          submissionRequestIds.has(params.requestId) &&
+          "frameId" in params &&
+          params.frameId === mainFrameId &&
+          responseUrl.origin === initialUrl.origin &&
+          responseUrl.pathname ===
+            `/__ws-form${initialUrl.pathname === "/" ? "" : initialUrl.pathname}`
+        ) {
+          managedResponseId = params.requestId;
+        }
+      }
+    });
+    cdp.on("Fetch.requestPaused", (params) => {
+      if (
+        typeof params !== "object" ||
+        params === null ||
+        !("requestId" in params) ||
+        typeof params.requestId !== "string"
+      ) {
+        return;
+      }
+      const requestId = params.requestId;
+      if (
+        dispatchStarted &&
+        mainFrameId !== undefined &&
+        "frameId" in params &&
+        params.frameId === mainFrameId &&
+        "networkId" in params &&
+        typeof params.networkId === "string" &&
+        submissionRequestIds.has(params.networkId) &&
+        "responseStatusCode" in params &&
+        typeof params.responseStatusCode === "number" &&
+        "request" in params &&
+        typeof params.request === "object" &&
+        params.request !== null &&
+        "url" in params.request &&
+        typeof params.request.url === "string" &&
+        "method" in params.request &&
+        params.request.method === "POST"
+      ) {
+        const responseUrl = new URL(params.request.url);
+        const initialUrl = new URL(initialPageUrl);
+        if (
+          responseUrl.origin === initialUrl.origin &&
+          responseUrl.pathname ===
+            `/__ws-form${initialUrl.pathname === "/" ? "" : initialUrl.pathname}`
+        ) {
+          // Read before releasing the response so a fast redirect cannot discard it.
+          interceptedManagedResponseBody = send<{
+            body?: string;
+            base64Encoded?: boolean;
+          }>("Fetch.getResponseBody", { requestId })
+            .finally(() => send("Fetch.continueResponse", { requestId }))
+            .catch(() => undefined);
+          return;
+        }
+      }
+      void send("Fetch.continueResponse", { requestId }).catch(() => undefined);
+    });
+    await Promise.all([
+      send("Page.enable"),
+      send("Runtime.enable"),
+      send("Network.enable", {
+        enableDurableMessages: true,
+        maxTotalBufferSize: 4_000_000,
+        maxResourceBufferSize: 1_000_000,
+      }),
+      send("Fetch.enable", {
+        patterns: [{ urlPattern: "*__ws-form*", requestStage: "Response" }],
+      }),
+      send("Page.setLifecycleEventsEnabled", { enabled: true }),
+    ]);
+    const navigation = await navigateAndWaitForLifecycle(
+      cdp,
+      "load",
+      remaining(),
+      () => send<NavigationResult>("Page.navigate", { url: options.url })
+    );
+    if (navigation.errorText !== undefined) {
+      throw new Error(`Browser navigation failed: ${navigation.errorText}`);
+    }
+    mainFrameId = navigation.frameId;
+    // The generated route may canonicalize during initial navigation.
+    // Capture that location before the only requestSubmit call.
+    while (true) {
+      const readiness = await send<{
+        result?: { value?: { ready?: boolean; pageUrl?: string } };
+      }>("Runtime.evaluate", {
+        expression: `({ready: (${isRenderedFormReady})(${JSON.stringify(
+          options.selector
+        )}), pageUrl: window.location.href})`,
+        returnByValue: true,
+      });
+      initialPageUrl = readiness.result?.value?.pageUrl ?? initialPageUrl;
+      if (readiness.result?.value?.ready === true) {
+        break;
+      }
+      await delay(Math.min(50, remaining()));
+    }
+    const expression = `(${submitRenderedForm})(${JSON.stringify(options)})`;
+    // There is deliberately one requestSubmit call and no browser reconnect or retry here.
+    dispatchStarted = true;
+    const evaluated = await send<{
+      result?: {
+        value?: {
+          status?: string;
+          errors?: { name: string; message: string }[];
+          preSubmitFormState?: string | null;
+        };
+      };
+      exceptionDetails?: unknown;
+    }>("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (evaluated.exceptionDetails !== undefined) {
+      throw new Error("Browser could not prepare the generated Preview Form.");
+    }
+    const value = evaluated.result?.value;
+    if (value?.status === "off_origin") {
+      dispatchStarted = false;
+      throw new Error("Generated Preview navigated to another origin.");
+    }
+    if (value?.status === "validation_failed") {
+      return {
+        status: "validation_failed",
+        formState: "invalid",
+        results: [],
+        errors: value.errors ?? [],
+        exchanges: [],
+        pageUrl: redactUrl(initialPageUrl),
+        correlationId,
+      };
+    }
+    if (value?.status !== "dispatched") {
+      return unknown();
+    }
+    let pageUrl = redactUrl(initialPageUrl);
+    let formState = "unknown";
+    let didNavigate = false;
+    let lastBusy = true;
+    let terminalTransition = false;
+    while (Date.now() < deadline) {
+      await delay(Math.min(100, remaining()));
+      const observed = await send<{
+        result?: {
+          value?: {
+            pageUrl?: string;
+            formState?: string | null;
+            busy?: boolean;
+          };
+        };
+      }>("Runtime.evaluate", {
+        expression: `({pageUrl: window.location.href, formState: document.querySelector(${JSON.stringify(
+          options.selector
+        )})?.getAttribute("data-state"), busy: document.querySelector(${JSON.stringify(
+          options.selector
+        )})?.getAttribute("aria-busy") === "true"})`,
+        returnByValue: true,
+      }).catch((error) => {
+        if (!navigationObserved || isBrowserSessionClosedError(error)) {
+          throw error;
+        }
+      });
+      if (observed === undefined) {
+        continue;
+      }
+      const current = observed.result?.value;
+      const destinationUrl =
+        current?.pageUrl !== undefined && current.pageUrl !== initialPageUrl
+          ? current.pageUrl
+          : (navigatedUrl ?? current?.pageUrl ?? initialPageUrl);
+      pageUrl = redactUrl(destinationUrl);
+      didNavigate = destinationUrl !== initialPageUrl;
+      formState = current?.formState ?? "unknown";
+      terminalTransition =
+        (formState === "success" || formState === "error") &&
+        formState !== value.preSubmitFormState;
+      lastBusy = current?.busy === true;
+      sawPending ||= current?.busy === true;
+      const requestCompleted = completedRequestIds.size > 0;
+      const pendingFinished = sawPending && current?.busy === false;
+      if (
+        ((didNavigate || navigationObserved) && !lastBusy) ||
+        ((requestCompleted || pendingFinished || terminalTransition) &&
+          current?.busy === false &&
+          (formState === "success" || formState === "error"))
+      ) {
+        break;
+      }
+    }
+    const results: {
+      status: number;
+      resourceId?: string;
+      resourceName?: string;
+    }[] = [];
+    const errors: { status?: number; name?: string; message: string }[] = [];
+    if (
+      interceptedManagedResponseBody !== undefined ||
+      managedResponseBody !== undefined
+    ) {
+      const body =
+        (await interceptedManagedResponseBody?.catch(() => undefined)) ??
+        (await managedResponseBody);
+      if (body?.body !== undefined && body.body.length < 1_000_000) {
+        try {
+          const parsed: unknown = JSON.parse(
+            body.base64Encoded
+              ? Buffer.from(body.body, "base64").toString("utf8")
+              : body.body
+          );
+          if (typeof parsed === "object" && parsed !== null) {
+            const response = parsed as Record<string, unknown>;
+            if (Array.isArray(response.results)) {
+              for (const item of response.results.slice(0, 100)) {
+                if (
+                  typeof item === "object" &&
+                  item !== null &&
+                  typeof item.status === "number"
+                ) {
+                  results.push({
+                    status: item.status,
+                    ...(typeof item.resourceId === "string"
+                      ? { resourceId: item.resourceId }
+                      : {}),
+                    ...(typeof item.resourceName === "string"
+                      ? { resourceName: item.resourceName }
+                      : {}),
+                  });
+                }
+              }
+            }
+            if (Array.isArray(response.errors)) {
+              for (const item of response.errors.slice(0, 100)) {
+                if (typeof item === "object" && item !== null) {
+                  errors.push({
+                    ...(typeof item.status === "number"
+                      ? { status: item.status }
+                      : {}),
+                    ...(typeof item.resourceName === "string"
+                      ? { name: item.resourceName }
+                      : {}),
+                    message:
+                      typeof item.status === "number"
+                        ? `Form resource returned HTTP ${item.status}`
+                        : "Form resource failed",
+                  });
+                }
+              }
+            }
+          }
+        } catch {
+          // An unreadable response leaves the outcome based on rendered state.
+        }
+      }
+    }
+    return {
+      status:
+        ((didNavigate || navigationObserved) && !lastBusy) ||
+        ((completedRequestIds.size > 0 || sawPending || terminalTransition) &&
+          !lastBusy &&
+          (formState === "success" || formState === "error"))
+          ? "submitted"
+          : "unknown",
+      formState,
+      results,
+      errors,
+      exchanges,
+      pageUrl,
+      ...(didNavigate ? { redirect: pageUrl } : {}),
+      correlationId,
+    };
+  } catch (error) {
+    if (dispatchStarted) {
+      return unknown();
+    }
+    throw error;
+  } finally {
+    cdp?.close();
+    if (targetId !== undefined && runtime.running) {
+      await dependencies
+        .fetch(`http://127.0.0.1:${runtime.port}/json/close/${targetId}`)
+        .catch(() => undefined);
+    }
+  }
+};
+
 export type BrowserScreenshotSession = {
+  submitForm?: (
+    options: BrowserFormSubmitOptions
+  ) => Promise<BrowserFormSubmitResult>;
   capture: (
     options: BrowserScreenshotOptions
   ) => Promise<BrowserScreenshotLayout>;
@@ -2123,6 +3099,19 @@ export const createBrowserScreenshotSession = async (
     throw new Error("Browser screenshot retry was exhausted.");
   };
   return {
+    async submitForm(submitOptions) {
+      if (closed) {
+        throw new BrowserSessionClosedError(
+          "Browser screenshot session was closed."
+        );
+      }
+      // A form submission can have external effects. Never use captureWithRestart.
+      return await submitFormWithBrowserRuntime(
+        runtime,
+        submitOptions,
+        dependencies
+      );
+    },
     async capture(captureOptions) {
       return await captureWithRestart(
         async (activeRuntime) =>

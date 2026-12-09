@@ -32,12 +32,21 @@ const formatRuntime = (runtime: IssueReportInput["runtime"]) =>
     ...(runtime?.projectId === undefined
       ? []
       : [`- Project ID: \`${runtime.projectId}\``]),
+    ...(runtime?.recentTargets === undefined
+      ? []
+      : runtime.recentTargets.flatMap(({ tool, entityIds }) => [
+          `- Recent targeted tool: \`${tool}\``,
+          ...entityIds.map(({ field, id }) => `  - ${field}: \`${id}\``),
+        ])),
     ...(runtime === undefined
       ? []
       : [
           `- Operating system: ${runtime.os} ${runtime.osVersion} (${runtime.architecture})`,
           `- Execution mode: ${runtime.executionMode}`,
           `- API contract: ${runtime.apiContractVersion}`,
+          ...(runtime.serverApiContractVersion === undefined
+            ? []
+            : [`- Server API contract: ${runtime.serverApiContractVersion}`]),
           `- Bundle contract: ${runtime.bundleVersion ?? "unknown"}`,
         ]),
     ...(runtime?.session === undefined
@@ -58,11 +67,27 @@ const formatFailureDiagnostics = (runtime: IssueReportInput["runtime"]) => {
     return "";
   }
   const issues = failure.issues ?? [];
+  const previewInstall = failure.previewInstall;
+  const previewInstallDetails = [
+    previewInstall?.processErrorCode,
+    previewInstall?.exitCode === undefined
+      ? undefined
+      : `exit code ${previewInstall.exitCode}`,
+    previewInstall?.terminated ? "process terminated" : undefined,
+  ]
+    .filter(Boolean)
+    .join("; ");
   return [
     "## Captured failure diagnostics",
     "",
     `- Tool: \`${failure.tool}\``,
     `- Error code: \`${failure.code}\``,
+    ...(failure.errorType === undefined
+      ? []
+      : [`- Error type: ${failure.errorType}`]),
+    ...(failure.requestId === undefined
+      ? []
+      : [`- Request ID: \`${failure.requestId}\``]),
     ...(failure.httpStatus === undefined
       ? []
       : [`- HTTP status: \`${failure.httpStatus}\``]),
@@ -91,6 +116,9 @@ const formatFailureDiagnostics = (runtime: IssueReportInput["runtime"]) => {
                 `- Browser attempts: ${failure.browser.attempts.map((attempt) => `${attempt.browser} (${attempt.source})`).join(", ")}`,
               ]),
         ]),
+    ...(previewInstallDetails === ""
+      ? []
+      : [`- Preview install: ${previewInstallDetails}`]),
     ...(issues.length === 0
       ? []
       : [

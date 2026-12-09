@@ -1,11 +1,17 @@
 import { describe, expect, test } from "vitest";
 import {
+  coreMetas,
+  getStyleDeclKey,
+  getTagStyleId,
   getInputJsonSchemaMetadata,
   ROOT_INSTANCE_ID,
+  encodeDataVariableId,
+  rootComponent,
   toInputJsonSchemaObject,
   type Assets,
   type InputJsonSchema,
   type Instance,
+  type StyleDecl,
 } from "@webstudio-is/sdk";
 import { runtimeOperationContracts } from "../contracts/builder-runtime";
 import { getRuntimeGeneratedInputPaths } from "../contracts/input-schema";
@@ -17,6 +23,7 @@ import {
   isDestructiveRuntimeCommand,
 } from "./registry";
 import { runtimeGeneratedIdInput } from "./generated-id-input";
+import { createEmptyWebstudioFragment } from "./component-template";
 import { getRuntimeOutputSchema, runtimeOutputSchemas } from "./output-schemas";
 import { getPage, listFolders, listPages } from "./pages";
 import {
@@ -30,7 +37,7 @@ import {
   listTextInstances,
   updateTextInstance,
 } from "./instances";
-import { listDataVariables, listResources } from "./data";
+import { computeExpression, listDataVariables, listResources } from "./data";
 import { listFonts } from "./fonts";
 import { listAssets } from "./assets";
 import { bindProps, deleteProps, updateProps } from "./props";
@@ -85,6 +92,7 @@ const paginatedReadOperationIds = [
   "instances.listTexts",
   "styles.getDeclarations",
   "designTokens.list",
+  "tagStyles.list",
   "cssVariables.list",
   "variables.list",
   "resources.list",
@@ -94,6 +102,190 @@ const paginatedReadOperationIds = [
 ] as const;
 
 const maxCompactListBytes = 16 * 1024;
+
+test.each([false, true])(
+  "inspects virtual Global root presets separately from authored overrides (%s)",
+  (withOverrides) => {
+    const overrides: StyleDecl[] = withOverrides
+      ? [
+          {
+            styleSourceId: "root-token",
+            breakpointId: "base",
+            property: "display",
+            value: { type: "keyword", value: "flex" },
+          },
+          {
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "display",
+            value: { type: "keyword", value: "block" },
+          },
+          {
+            styleSourceId: "root-local",
+            breakpointId: "mobile",
+            state: ":hover",
+            property: "display",
+            value: { type: "keyword", value: "none" },
+          },
+        ]
+      : [];
+    const rootState: BuilderState = {
+      ...state,
+      styles: new Map(
+        overrides.map((style) => [getStyleDeclKey(style), style])
+      ),
+      styleSources: new Map([
+        ["root-token", { id: "root-token", type: "token", name: "Root" }],
+        ["root-local", { id: "root-local", type: "local" }],
+      ]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-token", "root-local"],
+          },
+        ],
+      ]),
+    };
+    if (!withOverrides) {
+      rootState.styleSources?.clear();
+      rootState.styleSourceSelections?.clear();
+    }
+    const before = structuredClone(rootState);
+    const inspect = () =>
+      executeBuilderRuntimeOperation({
+        id: "instances.inspect",
+        state: rootState,
+        input: {
+          instanceId: ROOT_INSTANCE_ID,
+          include: ["styles", "sources", "props", "children", "ancestors"],
+        },
+        context,
+      });
+    const result = inspect();
+
+    expect(result).toMatchObject({
+      id: ROOT_INSTANCE_ID,
+      component: rootComponent,
+      tag: "html",
+      presetStyles: coreMetas[rootComponent].presetStyle!.html,
+      sources: withOverrides ? ["root-token", "root-local"] : [],
+      props: [],
+      children: [],
+      ancestors: [],
+      styles: overrides.map(({ breakpointId, styleSourceId, ...style }) => ({
+        ...style,
+        instanceId: ROOT_INSTANCE_ID,
+        styleSourceId,
+        breakpoint: breakpointId,
+        source: styleSourceId === "root-token" ? "token" : "local",
+      })),
+    });
+    expect(inspect()).toEqual(result);
+    expect(rootState).toEqual(before);
+    expect(rootState.instances?.has(ROOT_INSTANCE_ID)).toBe(false);
+    expect(
+      getBuilderRuntimeOperation("instances.inspect").outputJsonSchema
+    ).toHaveProperty("properties.presetStyles");
+    expect(
+      runtimeOperationContracts.find(({ id }) => id === "instances.inspect")!
+        .outputSchema
+    ).toHaveProperty("properties.presetStyles");
+    expect(() =>
+      inspectInstance(rootState, { instanceId: "missing-instance" })
+    ).toThrow(expect.objectContaining({ code: "NOT_FOUND" }));
+    expect(
+      inspectInstance(rootState, { instanceId: "body", include: ["styles"] })
+    ).not.toHaveProperty("presetStyles");
+  }
+);
+
+test("property writes load assets and reject an incompatible Image source", () => {
+  const operation = getBuilderRuntimeOperation("instances.updateProps");
+  expect(operation.readNamespaces).toContain("assets");
+  expect(operation.requiresAssets).toBe(true);
+  const image: Instance = {
+    type: "instance",
+    id: "image",
+    component: "Image",
+    children: [],
+  };
+  const assets: Assets = new Map([
+    [
+      "text",
+      {
+        id: "text",
+        projectId: "project",
+        name: "data.txt",
+        type: "file",
+        format: "txt",
+        meta: {},
+        size: 1,
+        createdAt: "",
+      },
+    ],
+  ]);
+  expect(() =>
+    executeBuilderRuntimeOperation({
+      id: "instances.updateProps",
+      state: {
+        instances: new Map([[image.id, image]]),
+        props: new Map(),
+        assets,
+      },
+      input: {
+        updates: [
+          { instanceId: image.id, name: "src", type: "asset", value: "text" },
+        ],
+      },
+      context,
+    })
+  ).toThrow(expect.objectContaining({ code: "BAD_REQUEST" }));
+});
+
+test("fragment insertion is available to Content mode editors", () => {
+  expect(getBuilderRuntimeOperation("instances.insertFragment").permit).toBe(
+    "edit"
+  );
+});
+
+test("rejects a fragment containing a Form with more than 10 actions", () => {
+  let nextId = 0;
+  expect(() =>
+    executeBuilderRuntimeOperation({
+      id: "instances.insertFragment",
+      state,
+      input: {
+        parentInstanceId: "body",
+        fragment: {
+          ...createEmptyWebstudioFragment(),
+          children: [{ type: "id", value: "new-form" }],
+          instances: [
+            {
+              type: "instance",
+              id: "new-form",
+              component: "ResourceForm",
+              children: [],
+            },
+          ],
+          props: [
+            {
+              id: "form-action",
+              instanceId: "new-form",
+              name: "action",
+              type: "json",
+              value: Array.from({ length: 11 }, (_, index) => ({
+                dataSourceId: `resource-${index}`,
+              })),
+            },
+          ],
+        },
+      },
+      context: { createId: () => `form-test-${nextId++}` },
+    })
+  ).toThrow("Select no more than 10 Resource actions");
+});
 
 test("assets.list accepts every stored asset type", () => {
   const operation = getBuilderRuntimeOperation("assets.list");
@@ -130,6 +322,35 @@ test.each(paginatedReadOperationIds)(
     }
   }
 );
+
+test("lists global Tag styles through the runtime command", () => {
+  const id = getTagStyleId("h1");
+  const declaration: StyleDecl = {
+    styleSourceId: id,
+    breakpointId: "base",
+    property: "color",
+    value: { type: "keyword", value: "red" },
+  };
+  const result = executeBuilderRuntimeOperation({
+    id: "tagStyles.list",
+    state: {
+      styleSources: new Map([[id, { id, type: "tag", tag: "h1" }]]),
+      styles: new Map([[getStyleDeclKey(declaration), declaration]]),
+    },
+    input: { tag: "h1", verbose: true },
+    context,
+  });
+  expect(result).toMatchObject({
+    tagStyles: [
+      {
+        id,
+        tag: "h1",
+        declarationCount: 1,
+        declarations: [{ property: "color", breakpoint: "base" }],
+      },
+    ],
+  });
+});
 
 const getMutationResult = (operation: unknown): unknown => {
   expect(operation).toHaveProperty("result");
@@ -832,6 +1053,503 @@ describe("builder runtime read families", () => {
         context,
       })
     ).toThrow(/data source "stale".*not available/);
+  });
+
+  test("binds expressions in rich-text tree updates to scoped data sources", async () => {
+    const existingHeading = state.instances.get("heading") as Instance;
+    const scopedState = {
+      ...state,
+      instances: new Map<string, Instance>(state.instances)
+        .set("heading", {
+          ...existingHeading,
+          children: [{ type: "id" as const, value: "scoped" }],
+        })
+        .set("scoped", {
+          type: "instance",
+          id: "scoped",
+          component: "Text",
+          tag: "span",
+          children: [{ type: "text" as const, value: "Nested" }],
+        }),
+      dataSources: new Map(state.dataSources).set("scopedVariable", {
+        id: "scopedVariable",
+        type: "variable" as const,
+        name: "Scoped",
+        scopeInstanceId: "scoped",
+        value: { type: "string" as const, value: "Nested" },
+      }),
+    };
+    const result = executeBuilderRuntimeOperation({
+      id: "instances.updateTextTree",
+      state: scopedState,
+      input: {
+        rootInstanceId: "heading",
+        instances: [
+          {
+            type: "instance",
+            id: "heading",
+            component: "Text",
+            tag: "h1",
+            children: [
+              {
+                type: "expression",
+                value: 'Posts.data[0].attributes.Field ?? "fallback"',
+              },
+              {
+                type: "expression",
+                value: `${encodeDataVariableId("variable")}.toUpperCase()`,
+              },
+              { type: "id", value: "scoped" },
+            ],
+          },
+          {
+            type: "instance",
+            id: "scoped",
+            component: "Text",
+            tag: "span",
+            children: [{ type: "id", value: "new-text" }],
+          },
+          {
+            type: "instance",
+            id: "new-text",
+            component: "Text",
+            tag: "span",
+            children: [{ type: "expression", value: "Scoped.toUpperCase()" }],
+          },
+        ],
+      },
+      context,
+    });
+    const patch = (result as BuilderRuntimeMutation).payload[0]?.patches[0];
+    if (patch === undefined || !("value" in patch)) {
+      throw new Error("Expected update-text-tree to replace the heading");
+    }
+    const heading = patch.value as Instance;
+    const [resourceExpression, existingExpression] = heading.children;
+
+    await expect(
+      computeExpression(
+        resourceExpression.type === "expression"
+          ? resourceExpression.value
+          : "",
+        new Map([
+          [
+            "resourceDataSource",
+            { data: [{ attributes: { Field: "Fetched title" } }] },
+          ],
+        ])
+      )
+    ).resolves.toBe("Fetched title");
+    expect(resourceExpression).toEqual({
+      type: "expression",
+      value: `${encodeDataVariableId("resourceDataSource")}.data[0].attributes.Field ?? "fallback"`,
+    });
+    expect(existingExpression).toEqual({
+      type: "expression",
+      value: `${encodeDataVariableId("variable")}.toUpperCase()`,
+    });
+    expect(JSON.stringify(result)).toContain(
+      `${encodeDataVariableId("scopedVariable")}.toUpperCase()`
+    );
+  });
+
+  test("binds expressions against post-update ancestry when moving an existing descendant under a scoped parent", () => {
+    const existingHeading = state.instances.get("heading") as Instance;
+    const scopedState = {
+      ...state,
+      instances: new Map<string, Instance>(state.instances)
+        .set("heading", {
+          ...existingHeading,
+          children: [
+            { type: "id" as const, value: "scoped" },
+            { type: "id" as const, value: "movable" },
+          ],
+        })
+        .set("scoped", {
+          type: "instance",
+          id: "scoped",
+          component: "Text",
+          tag: "span",
+          children: [{ type: "text" as const, value: "Scoped" }],
+        })
+        .set("movable", {
+          type: "instance",
+          id: "movable",
+          component: "Text",
+          tag: "span",
+          children: [{ type: "text" as const, value: "Movable" }],
+        }),
+      dataSources: new Map(state.dataSources).set("scopedVariable", {
+        id: "scopedVariable",
+        type: "variable" as const,
+        name: "Scoped",
+        scopeInstanceId: "scoped",
+        value: { type: "string" as const, value: "Nested" },
+      }),
+    };
+
+    const result = executeBuilderRuntimeOperation({
+      id: "instances.updateTextTree",
+      state: scopedState,
+      input: {
+        rootInstanceId: "heading",
+        instances: [
+          {
+            type: "instance",
+            id: "heading",
+            component: "Text",
+            tag: "h1",
+            children: [{ type: "id", value: "scoped" }],
+          },
+          {
+            type: "instance",
+            id: "scoped",
+            component: "Text",
+            tag: "span",
+            children: [{ type: "id", value: "movable" }],
+          },
+          {
+            type: "instance",
+            id: "movable",
+            component: "Text",
+            tag: "span",
+            children: [
+              { type: "expression", value: "Scoped.toUpperCase()" },
+              {
+                type: "expression",
+                value: `${encodeDataVariableId("scopedVariable")}.toLowerCase()`,
+              },
+            ],
+          },
+        ],
+      },
+      context,
+    }) as BuilderRuntimeMutation;
+
+    const movablePatch = result.payload[0]?.patches.find(
+      (patch) =>
+        patch.op === "replace" &&
+        patch.path.length === 1 &&
+        patch.path[0] === "movable"
+    );
+    expect(movablePatch).toMatchObject({
+      value: {
+        id: "movable",
+        children: [
+          {
+            type: "expression",
+            value: `${encodeDataVariableId("scopedVariable")}.toUpperCase()`,
+          },
+          {
+            type: "expression",
+            value: `${encodeDataVariableId("scopedVariable")}.toLowerCase()`,
+          },
+        ],
+      },
+    });
+  });
+
+  test("unbinds or rejects scoped references when moving an existing descendant out of a scoped parent", () => {
+    const existingHeading = state.instances.get("heading") as Instance;
+    const scopedState = {
+      ...state,
+      instances: new Map<string, Instance>(state.instances)
+        .set("heading", {
+          ...existingHeading,
+          children: [{ type: "id" as const, value: "scoped" }],
+        })
+        .set("scoped", {
+          type: "instance",
+          id: "scoped",
+          component: "Text",
+          tag: "span",
+          children: [{ type: "id" as const, value: "movable" }],
+        })
+        .set("movable", {
+          type: "instance",
+          id: "movable",
+          component: "Text",
+          tag: "span",
+          children: [{ type: "text" as const, value: "Movable" }],
+        }),
+      dataSources: new Map(state.dataSources).set("scopedVariable", {
+        id: "scopedVariable",
+        type: "variable" as const,
+        name: "Scoped",
+        scopeInstanceId: "scoped",
+        value: { type: "string" as const, value: "Nested" },
+      }),
+    };
+
+    const readableResult = executeBuilderRuntimeOperation({
+      id: "instances.updateTextTree",
+      state: scopedState,
+      input: {
+        rootInstanceId: "heading",
+        instances: [
+          {
+            type: "instance",
+            id: "heading",
+            component: "Text",
+            tag: "h1",
+            children: [
+              { type: "id", value: "scoped" },
+              { type: "id", value: "movable" },
+            ],
+          },
+          {
+            type: "instance",
+            id: "scoped",
+            component: "Text",
+            tag: "span",
+            children: [],
+          },
+          {
+            type: "instance",
+            id: "movable",
+            component: "Text",
+            tag: "span",
+            children: [{ type: "expression", value: "Scoped.toUpperCase()" }],
+          },
+        ],
+      },
+      context,
+    }) as BuilderRuntimeMutation;
+
+    const movablePatch = readableResult.payload[0]?.patches.find(
+      (patch) =>
+        patch.op === "replace" &&
+        patch.path.length === 1 &&
+        patch.path[0] === "movable"
+    );
+    expect(movablePatch).toMatchObject({
+      value: {
+        id: "movable",
+        children: [{ type: "expression", value: "Scoped.toUpperCase()" }],
+      },
+    });
+
+    expect(() =>
+      executeBuilderRuntimeOperation({
+        id: "instances.updateTextTree",
+        state: scopedState,
+        input: {
+          rootInstanceId: "heading",
+          instances: [
+            {
+              type: "instance",
+              id: "heading",
+              component: "Text",
+              tag: "h1",
+              children: [
+                { type: "id", value: "scoped" },
+                { type: "id", value: "movable" },
+              ],
+            },
+            {
+              type: "instance",
+              id: "scoped",
+              component: "Text",
+              tag: "span",
+              children: [],
+            },
+            {
+              type: "instance",
+              id: "movable",
+              component: "Text",
+              tag: "span",
+              children: [
+                {
+                  type: "expression",
+                  value: `${encodeDataVariableId("scopedVariable")}.toUpperCase()`,
+                },
+              ],
+            },
+          ],
+        },
+        context,
+      })
+    ).toThrow(/scopedVariable.*not available to instance "movable"/);
+  });
+
+  test("validates text-tree structure before binding expressions and avoids outside-id scope leakage", () => {
+    const body = state.instances.get("body") as Instance;
+    const collisionState = {
+      ...state,
+      instances: new Map<string, Instance>(state.instances)
+        .set("body", {
+          ...body,
+          children: [
+            { type: "id" as const, value: "heading" },
+            { type: "id" as const, value: "collision" },
+          ],
+        })
+        .set("collision", {
+          type: "instance" as const,
+          id: "collision",
+          component: "Text",
+          children: [{ type: "text" as const, value: "Outside" }],
+        }),
+      dataSources: new Map(state.dataSources).set("outsideVariable", {
+        id: "outsideVariable",
+        type: "variable" as const,
+        name: "Outside",
+        scopeInstanceId: "collision",
+        value: { type: "string" as const, value: "Outside" },
+      }),
+    };
+
+    expect(() =>
+      executeBuilderRuntimeOperation({
+        id: "instances.updateTextTree",
+        state: collisionState,
+        input: {
+          rootInstanceId: "heading",
+          instances: [
+            {
+              type: "instance",
+              id: "heading",
+              component: "Text",
+              tag: "h1",
+              children: [
+                { type: "id", value: "missing-child" },
+                {
+                  type: "expression",
+                  value: `${encodeDataVariableId("outsideVariable")}.toUpperCase()`,
+                },
+              ],
+            },
+          ],
+        },
+        context,
+      })
+    ).toThrow(/references missing child "missing-child"/);
+
+    expect(() =>
+      executeBuilderRuntimeOperation({
+        id: "instances.updateTextTree",
+        state: collisionState,
+        input: {
+          rootInstanceId: "heading",
+          instances: [
+            {
+              type: "instance",
+              id: "heading",
+              component: "Text",
+              tag: "h1",
+              children: [{ type: "id", value: "collision" }],
+            },
+            {
+              type: "instance",
+              id: "collision",
+              component: "Text",
+              children: [
+                {
+                  type: "expression",
+                  value: `${encodeDataVariableId("outsideVariable")}.toUpperCase()`,
+                },
+              ],
+            },
+          ],
+        },
+        context: { ...context, createId: () => "new-child" },
+      })
+    ).toThrow(/outsideVariable.*not available to instance "new-child"/);
+  });
+
+  test("keeps temporary text-tree ids scoped to the edited subtree", () => {
+    const body = state.instances.get("body") as Instance;
+    const collisionState = {
+      ...state,
+      instances: new Map<string, Instance>(state.instances)
+        .set("body", {
+          ...body,
+          children: [
+            { type: "id" as const, value: "heading" },
+            { type: "id" as const, value: "collision" },
+          ],
+        })
+        .set("collision", {
+          type: "instance" as const,
+          id: "collision",
+          component: "Text",
+          children: [{ type: "text" as const, value: "Outside" }],
+        }),
+    };
+
+    const result = executeBuilderRuntimeOperation({
+      id: "instances.updateTextTree",
+      state: collisionState,
+      input: {
+        rootInstanceId: "heading",
+        instances: [
+          {
+            type: "instance",
+            id: "heading",
+            component: "Text",
+            tag: "h1",
+            children: [{ type: "id", value: "collision" }],
+          },
+          {
+            type: "instance",
+            id: "collision",
+            component: "Text",
+            children: [{ type: "expression", value: "Title" }],
+          },
+        ],
+      },
+      context: { ...context, createId: () => "new-child" },
+    });
+
+    expect(result).toMatchObject({
+      payload: [
+        {
+          namespace: "instances",
+          patches: expect.arrayContaining([
+            expect.objectContaining({
+              op: "add",
+              path: ["new-child"],
+              value: expect.objectContaining({
+                id: "new-child",
+                children: [
+                  {
+                    type: "expression",
+                    value: encodeDataVariableId("variable"),
+                  },
+                ],
+              }),
+            }),
+          ]),
+        },
+      ],
+    });
+  });
+
+  test("preserves missing-root errors before binding text-tree expressions", () => {
+    expect(() =>
+      executeBuilderRuntimeOperation({
+        id: "instances.updateTextTree",
+        state,
+        input: {
+          rootInstanceId: "missing",
+          instances: [
+            {
+              type: "instance",
+              id: "missing",
+              component: "Text",
+              tag: "h1",
+              children: [
+                {
+                  type: "expression",
+                  value: `${encodeDataVariableId("stale")}.name`,
+                },
+              ],
+            },
+          ],
+        },
+        context,
+      })
+    ).toThrow(/Root instance not found/);
   });
 
   test("returns non-blocking expression warnings with actionable locations", () => {
@@ -2479,6 +3197,7 @@ describe("builder runtime registry", () => {
       ["styles.updateSelectedDeclarations", { updates: {} }],
       ["styles.deleteSelectedDeclarations", { deletions: {} }],
       ["styles.replaceValues", {}],
+      ["designTokens.paste", {}],
       ["designTokens.create", { tokens: {} }],
       ["designTokens.import", {}],
       ["designTokens.createAttached", { tokens: {}, instanceIds: [] }],
@@ -2715,6 +3434,12 @@ describe("builder runtime registry", () => {
       [
         "styles.deleteDeclarations",
         { deletions: [{ instanceId: "heading", property: "color" }] },
+      ],
+      [
+        "designTokens.paste",
+        {
+          data: '/* @webstudio/tag-style-css/v1 "h1" */\n.ws-tag-style { color: red; }',
+        },
       ],
       [
         "designTokens.create",

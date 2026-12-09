@@ -31,15 +31,25 @@ const waitForShareLinksIdle = async ({ page }: { page: Page }) => {
   );
 };
 
-const waitForShareLinkMutation = async ({ page }: { page: Page }) => {
-  await page.waitForFunction(
-    () =>
-      document
-        .querySelector('[role="region"][aria-label="Share links"]')
-        ?.getAttribute("aria-busy") === "true",
-    undefined,
-    { timeout: 2_000 }
-  );
+const saveShareLinkOptions = async ({
+  page,
+  closeOptions,
+}: {
+  page: Page;
+  closeOptions: () => Promise<void>;
+}) => {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().includes("/trpc/authorizationToken.update") &&
+        response.request().method() === "POST",
+      { timeout: 10_000 }
+    ),
+    closeOptions(),
+  ]);
+  if (!response.ok()) {
+    throw new Error(`Share-link update failed: ${response.status()}`);
+  }
   await waitForShareLinksIdle({ page });
 };
 
@@ -114,8 +124,12 @@ export const createShareLink = async ({
   });
   const nameInput = customLinkOptions.getByLabel("Name");
   await nameInput.fill(name);
-  await customLink.getByRole("button", { name: "Options menu" }).click();
-  await waitForShareLinkMutation({ page });
+  await selectRole({ options: customLinkOptions, role });
+  await saveShareLinkOptions({
+    page,
+    closeOptions: () =>
+      customLink.getByRole("button", { name: "Options menu" }).click(),
+  });
 
   const renamedLink = getShareLinkGroup({ page, name });
   try {
@@ -131,13 +145,6 @@ export const createShareLink = async ({
       `Expected renamed share link "${name}" to be visible. aria-busy=${isBusy}; links=${shareLinkLabels.join(", ")}`,
       { cause: error }
     );
-  }
-  await renamedLink.getByRole("button", { name: "Options menu" }).click();
-  const renamedLinkOptions = getShareLinkOptions({ page, name });
-  const roleChanged = await selectRole({ options: renamedLinkOptions, role });
-  await renamedLink.getByRole("button", { name: "Options menu" }).click();
-  if (roleChanged) {
-    await waitForShareLinkMutation({ page });
   }
   await waitForShareLinksReady({ page });
 };
@@ -170,9 +177,14 @@ export const updateShareLinkRole = async ({
   await group.getByRole("button", { name: "Options menu" }).click();
   const options = getShareLinkOptions({ page, name });
   const roleChanged = await selectRole({ options, role });
-  await group.getByRole("button", { name: "Options menu" }).click();
   if (roleChanged) {
-    await waitForShareLinkMutation({ page });
+    await saveShareLinkOptions({
+      page,
+      closeOptions: () =>
+        group.getByRole("button", { name: "Options menu" }).click(),
+    });
+  } else {
+    await group.getByRole("button", { name: "Options menu" }).click();
   }
   await waitForShareLinksReady({ page });
 };

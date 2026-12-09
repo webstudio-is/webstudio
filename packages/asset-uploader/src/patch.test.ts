@@ -364,6 +364,9 @@ describe("asset folder persistence", () => {
     server.use(
       db.get("AssetFolder", () => json([])),
       db.post("AssetFolder", async ({ request }) => {
+        expect(request.headers.get("prefer")).not.toContain(
+          "resolution=merge-duplicates"
+        );
         inserted = (await request.json()) as Array<{ id: string }>;
         return json(inserted);
       })
@@ -397,6 +400,49 @@ describe("asset folder persistence", () => {
     );
 
     expect(inserted.map(({ id }) => id)).toEqual(["parent", "child"]);
+  });
+
+  test("does not turn an added folder into an update after a concurrent save", async () => {
+    const projectId = uid();
+    const folder = {
+      id: "folder",
+      projectId,
+      name: "Original",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    let folders = [{ ...folder, parentId: null }];
+    let writes = 0;
+    server.use(
+      db.get("AssetFolder", () => json(folders)),
+      db.post("AssetFolder", async ({ request }) => {
+        writes += 1;
+        folders = (await request.json()) as typeof folders;
+        return json(folders);
+      })
+    );
+
+    await expect(
+      patchAssetFoldersWithClient(
+        { projectId, client: testContext.postgrest.client },
+        [
+          {
+            op: "add",
+            path: [folder.id],
+            value: { ...folder, name: "Overwritten" },
+          },
+        ]
+      )
+    ).rejects.toThrow("A different asset folder already uses this identifier");
+    expect(folders).toEqual([{ ...folder, parentId: null }]);
+    expect(writes).toBe(0);
+
+    await expect(
+      patchAssetFoldersWithClient(
+        { projectId, client: testContext.postgrest.client },
+        [{ op: "add", path: [folder.id], value: folder }]
+      )
+    ).resolves.toEqual([]);
+    expect(writes).toBe(0);
   });
 
   test("can defer folder deletion until assets are moved", async () => {
@@ -970,6 +1016,84 @@ describe("asset patch persistence", () => {
         testContext.postgrest.client
       )
     ).rejects.toBeInstanceOf(AssetRepositoryNotFoundError);
+  });
+
+  test("chunks Asset name lookups and File isDeleted updates in deleteAssetsWithClient", async () => {
+    const projectId = uid();
+    const longPrefix = "f".repeat(240);
+    const assetRows = Array.from({ length: 40 }, (_, index) => ({
+      id: `asset-${index}`,
+      projectId,
+      name: `${longPrefix}-${index}.png`,
+      file: { name: `${longPrefix}-${index}.png` },
+    }));
+    const assetSelectChunks: string[][] = [];
+    const fileUpdateChunks: string[][] = [];
+    const fakeClient = {
+      from: (table: string) => {
+        if (table === "Asset") {
+          return {
+            select: (columns: string) => {
+              if (columns === "name") {
+                return {
+                  in: async (_col: string, names: string[]) => {
+                    assetSelectChunks.push(names);
+                    // Mark first file as still used by another asset.
+                    return {
+                      data: names.includes(assetRows[0].name)
+                        ? [{ name: assetRows[0].name }]
+                        : [],
+                      error: null,
+                    };
+                  },
+                };
+              }
+              return {
+                in: () => ({
+                  eq: async () => ({ data: assetRows, error: null }),
+                }),
+              };
+            },
+            delete: () => ({
+              in: () => ({
+                eq: async () => ({ error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === "Project") {
+          return {
+            update: () => ({
+              eq: () => ({
+                in: async () => ({ error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === "File") {
+          return {
+            update: () => ({
+              in: async (_col: string, names: string[]) => {
+                fileUpdateChunks.push(names);
+                return { error: null };
+              },
+            }),
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      },
+    };
+
+    await deleteAssetsWithClient(
+      { projectId, ids: assetRows.map(({ id }) => id) },
+      fakeClient as never
+    );
+
+    expect(assetSelectChunks.length).toBeGreaterThan(1);
+    expect(assetSelectChunks.flat()).toHaveLength(40);
+    expect(fileUpdateChunks.length).toBeGreaterThan(1);
+    expect(fileUpdateChunks.flat()).toHaveLength(39);
+    expect(fileUpdateChunks.flat()).not.toContain(assetRows[0].name);
   });
 });
 

@@ -34,6 +34,7 @@ import {
 } from "@webstudio-is/sdk";
 import {
   createMdxScopeIdGenerator,
+  getMdxPropApplicationIndexes,
   getMdxPropBinding,
   getMdxPropEligibility,
   resolveMdxPropCollisions,
@@ -41,7 +42,7 @@ import {
   type MdxJsxPropContext,
   type MdxTemplateMaterialization,
 } from "./mdx-materialization";
-import { getContentModeCapabilities } from "./content-mode-permissions";
+import { getContentModeCapabilities } from "./content-mode-capabilities";
 import { createEmptyWebstudioFragment } from "./component-template";
 import {
   createWebstudioDataFromFragment,
@@ -993,7 +994,11 @@ export const materializeMdxAuthoredContent = ({
               const assetProps: AuthoredElementProvenance["assetProps"][number][] =
                 [];
               const ignoredInstancePropNames: string[] = [];
-              authoredProps.forEach((prop, propIndex) => {
+              for (const propIndex of getMdxPropApplicationIndexes(
+                instance.component,
+                authoredProps
+              )) {
+                const prop = authoredProps[propIndex]!;
                 const existing = Array.from(templateData.props.values()).find(
                   (candidate) =>
                     candidate.instanceId === instance.id &&
@@ -1016,7 +1021,7 @@ export const materializeMdxAuthoredContent = ({
                   if (existing !== undefined) {
                     templateData.props.delete(existing.id);
                   }
-                  return;
+                  continue;
                 }
                 let nextProp: Prop;
                 if (
@@ -1040,7 +1045,11 @@ export const materializeMdxAuthoredContent = ({
                       : getMdxPropEligibility({
                             capabilities: overlayCapabilities,
                             instance,
-                            prop: { name: prop.name, type: "asset" },
+                            prop: {
+                              name: prop.name,
+                              type: "asset",
+                              value: assetReference.assetId,
+                            },
                             jsxPropName: authoredJsxPropNames[propIndex],
                           }).editable
                         ? {
@@ -1080,7 +1089,7 @@ export const materializeMdxAuthoredContent = ({
                           : "incompatible",
                       sourceRange: authored.child.sourceRange,
                     });
-                    return;
+                    continue;
                   }
                   nextProp = {
                     id: existing?.id ?? createOverlayId(),
@@ -1115,7 +1124,7 @@ export const materializeMdxAuthoredContent = ({
                     authoredValue: prop.value,
                   });
                 }
-              });
+              }
               matchedDescendants.push({
                 instanceId: instance.id,
                 path: authored.path,
@@ -1386,11 +1395,12 @@ export const materializeMdxAuthoredContent = ({
             });
           }
         }
-        for (const {
-          prop,
-          source,
-          requiresAssetReference,
-        } of materializedComponent.props) {
+        for (const index of getMdxPropApplicationIndexes(
+          instance.component,
+          materializedComponent.props.map(({ prop }) => prop)
+        )) {
+          const { prop, source, requiresAssetReference } =
+            materializedComponent.props[index]!;
           const sourcePropIndex =
             source?.nodePath.length === 0 ? source.propIndex : undefined;
           if (
@@ -1448,7 +1458,11 @@ export const materializeMdxAuthoredContent = ({
                 : getMdxPropEligibility({
                       capabilities: componentCapabilities,
                       instance,
-                      prop: { name: instanceProp.name, type: "asset" },
+                      prop: {
+                        name: instanceProp.name,
+                        type: "asset",
+                        value: assetReference.assetId,
+                      },
                       jsxPropName,
                     }).editable
                   ? { type: "asset" as const, value: assetReference.assetId }
@@ -1851,10 +1865,25 @@ const assertSupportedNamespaces = ({
   deletedTemplateRootIds: ReadonlySet<string>;
 }) => {
   for (const namespace of unsupportedNamespaces) {
-    if (namespace === "assets" && root.assetReferenceValues !== undefined) {
+    if (namespace === "assets") {
       const originalById = new Map(
         root.fragment.assets.map((asset) => [asset.id, asset])
       );
+      const authoredAssetPropIds = new Set(
+        root.provenance.nodes.flatMap((node) =>
+          node.type === "template"
+            ? [
+                ...node.assetProps.map(({ assetId }) => assetId),
+                ...node.overlaidDescendants.flatMap((descendant) =>
+                  descendant.assetProps.map(({ assetId }) => assetId)
+                ),
+              ]
+            : node.assetProps.map(({ assetId }) => assetId)
+        )
+      );
+      const isKnownAsset = (assetId: string) =>
+        root.assetReferenceValues?.has(assetId) === true ||
+        authoredAssetPropIds.has(assetId);
       const referencedAssetIds = new Set(
         fragment.props.flatMap((prop) =>
           prop.type === "asset" ? [prop.value] : []
@@ -1863,12 +1892,15 @@ const assertSupportedNamespaces = ({
       const assetIds = new Set<string>();
       for (const asset of fragment.assets) {
         const original = originalById.get(asset.id);
+        // Template assets can be referenced by styles or data sources too.
         if (
           assetIds.has(asset.id) ||
           (original === undefined
-            ? referencedAssetIds.has(asset.id) === false ||
-              root.assetReferenceValues.has(asset.id) === false
-            : equal(original, asset) === false)
+            ? isKnownAsset(asset.id) === false
+            : equal(
+                JSON.parse(JSON.stringify(original)),
+                JSON.parse(JSON.stringify(asset))
+              ) === false)
         ) {
           throw new Error(
             "Changes to assets cannot be represented losslessly in MDX"
@@ -1878,7 +1910,8 @@ const assertSupportedNamespaces = ({
       }
       if (
         Array.from(referencedAssetIds).some(
-          (assetId) => assetIds.has(assetId) === false
+          (assetId) =>
+            assetIds.has(assetId) === false && isKnownAsset(assetId) === false
         )
       ) {
         throw new Error(
@@ -2570,23 +2603,19 @@ export const reconcileMdxAuthoredContent = ({
         }
         return { ...original, props: normalizedProps, children };
       }
-      if (expandsToAuthoredChildren) {
-        return {
-          ...original,
-          selfClosing: false,
-          props: normalizedProps,
-          children,
-          mdxMode:
-            mode === "text" ||
-            (provenance.editableTextChildren && children.length > 0)
-              ? "text"
-              : original.mdxMode,
-        };
-      }
-      return mode === "text" ||
-        (provenance.editableTextChildren && children.length > 0)
-        ? { ...original, props: normalizedProps, children, mdxMode: "text" }
-        : { ...original, props: normalizedProps, children };
+      return {
+        ...original,
+        ...(expandsToAuthoredChildren ? { selfClosing: false } : {}),
+        props: normalizedProps,
+        children,
+        mdxMode:
+          mode === "text" ||
+          (provenance.editableTextChildren &&
+            children.length > 0 &&
+            getInsertedNodeMode(instance.children) === "text")
+            ? "text"
+            : original.mdxMode,
+      };
     }
     const owningTemplate = templateByExpandedInstanceId.get(instanceId);
     const isExpandedTemplateDescendant =

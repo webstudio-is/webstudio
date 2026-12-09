@@ -22,6 +22,62 @@ export const serverOnlyRouterOperationMetadata = {
       required: [],
     },
   },
+  "forms.simulateSubmission": {
+    id: "forms.simulateSubmission",
+    command: "simulate-form-submission",
+    method: "mutation",
+    path: "api.forms.simulateSubmission",
+    client: "simulateFormSubmission",
+    permit: "build",
+    inputSchema: {
+      type: "object",
+      properties: {
+        formId: {
+          type: "string",
+          minLength: 1,
+        },
+        path: {
+          type: "string",
+          minLength: 1,
+          maxLength: 2048,
+        },
+        siteOrigin: {
+          type: "string",
+          format: "uri",
+        },
+        values: {
+          maxItems: 100,
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              name: {
+                type: "string",
+                minLength: 1,
+                maxLength: 256,
+              },
+              value: {
+                type: "string",
+                maxLength: 10000,
+              },
+            },
+            required: ["name", "value"],
+          },
+        },
+        arrayNames: {
+          default: [],
+          maxItems: 100,
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+            maxLength: 256,
+          },
+        },
+      },
+      required: ["formId", "path", "values"],
+    },
+  },
   "projects.permissions": {
     id: "projects.permissions",
     command: "permissions",
@@ -188,6 +244,11 @@ export const serverOnlyRouterOperationMetadata = {
               minLength: 1,
               maxLength: 100,
             },
+            serverApiContractVersion: {
+              type: "string",
+              minLength: 1,
+              maxLength: 100,
+            },
             bundleVersion: {
               type: "string",
               minLength: 1,
@@ -205,6 +266,14 @@ export const serverOnlyRouterOperationMetadata = {
                   type: "string",
                   minLength: 1,
                   maxLength: 160,
+                },
+                errorType: {
+                  type: "string",
+                  pattern: "^[A-Za-z][A-Za-z0-9]{0,99}(Error|Exception)$",
+                },
+                requestId: {
+                  type: "string",
+                  pattern: "^[A-Za-z0-9_-]{1,100}$",
                 },
                 httpStatus: {
                   type: "integer",
@@ -225,7 +294,10 @@ export const serverOnlyRouterOperationMetadata = {
                       field: {
                         type: "string",
                         enum: [
+                          "formId",
+                          "requestId",
                           "jobId",
+                          "buildId",
                           "domainId",
                           "blockInstanceId",
                           "assetId",
@@ -240,12 +312,13 @@ export const serverOnlyRouterOperationMetadata = {
                           "targetTemplateId",
                           "folderId",
                           "targetFolderId",
+                          "rootInstanceId",
+                          "systemDataSourceId",
                           "scopeInstanceId",
                           "resourceId",
                           "instanceId",
                           "styleSourceId",
                           "childId",
-                          "rootInstanceId",
                           "parentInstanceId",
                           "sourceSlotId",
                           "sourceInstanceId",
@@ -373,9 +446,101 @@ export const serverOnlyRouterOperationMetadata = {
                   additionalProperties: false,
                   required: [],
                 },
+                previewInstall: {
+                  type: "object",
+                  properties: {
+                    processErrorCode: {
+                      type: "string",
+                      pattern: "^[A-Z][A-Z0-9_]{0,159}$",
+                    },
+                    exitCode: {
+                      type: "integer",
+                      minimum: 0,
+                      maximum: 255,
+                    },
+                    terminated: {
+                      type: "boolean",
+                    },
+                  },
+                  additionalProperties: false,
+                  required: [],
+                },
               },
               required: ["tool", "code"],
               additionalProperties: false,
+            },
+            recentTargets: {
+              maxItems: 3,
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  tool: {
+                    type: "string",
+                    minLength: 1,
+                    maxLength: 160,
+                  },
+                  entityIds: {
+                    minItems: 1,
+                    maxItems: 20,
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: {
+                        field: {
+                          type: "string",
+                          enum: [
+                            "formId",
+                            "requestId",
+                            "jobId",
+                            "buildId",
+                            "domainId",
+                            "blockInstanceId",
+                            "assetId",
+                            "pageId",
+                            "parentFolderId",
+                            "socialImageAssetId",
+                            "thumbnailAssetId",
+                            "faviconAssetId",
+                            "breakpointId",
+                            "templateId",
+                            "sourceTemplateId",
+                            "targetTemplateId",
+                            "folderId",
+                            "targetFolderId",
+                            "rootInstanceId",
+                            "systemDataSourceId",
+                            "scopeInstanceId",
+                            "resourceId",
+                            "instanceId",
+                            "styleSourceId",
+                            "childId",
+                            "parentInstanceId",
+                            "sourceSlotId",
+                            "sourceInstanceId",
+                            "targetParentInstanceId",
+                            "designTokenId",
+                            "dataSourceId",
+                            "parentId",
+                            "fromAssetId",
+                            "toAssetId",
+                          ],
+                        },
+                        id: {
+                          type: "string",
+                          minLength: 1,
+                          maxLength: 160,
+                          pattern: "^[A-Za-z0-9_-]+$",
+                        },
+                      },
+                      required: ["field", "id"],
+                      additionalProperties: false,
+                    },
+                  },
+                },
+                required: ["tool", "entityIds"],
+                additionalProperties: false,
+              },
             },
             session: {
               type: "object",
@@ -440,7 +605,7 @@ export const serverOnlyRouterOperationMetadata = {
           ],
           additionalProperties: false,
           description:
-            "CLI-collected runtime metadata with the project ID and bounded entity IDs from the failed tool input; no raw arguments, URLs, credentials, or customer content.",
+            "CLI-collected runtime metadata with the project ID and bounded entity IDs from recent tool inputs; no raw arguments, URLs, credentials, or customer content.",
         },
         report: {
           type: "object",
@@ -530,7 +695,7 @@ export const serverOnlyRouterOperationMetadata = {
       ],
       additionalProperties: false,
       description:
-        "LLM-authored technical report. The CLI attaches the project ID and recognized IDs from the failed tool input. Generalize all other context; exclude names, URLs, credentials, customer content, and raw tool data.",
+        "LLM-authored technical report. The CLI attaches the project ID and recognized IDs from recent tool inputs. Generalize all other context; exclude names, URLs, credentials, customer content, and raw tool data.",
     },
   },
   "build.get": {
@@ -581,7 +746,7 @@ export const serverOnlyRouterOperationMetadata = {
     method: "mutation",
     path: "api.build.patch",
     client: "applyBuildPatch",
-    permit: "build",
+    permit: "edit",
     invalidatesNamespaces: [
       "pages",
       "instances",
@@ -1586,26 +1751,58 @@ export const serverOnlyRouterOperationMetadata = {
     client: "publish",
     permit: "edit",
     inputSchema: {
-      type: "object",
-      properties: {
-        target: {
-          type: "string",
-          enum: ["staging", "production"],
-        },
-        domains: {
-          type: "array",
-          items: {
-            type: "string",
+      oneOf: [
+        {
+          type: "object",
+          properties: {
+            target: {
+              type: "string",
+              enum: ["staging", "production"],
+            },
+            domains: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+            message: {
+              type: "string",
+            },
+            idempotencyKey: {
+              type: "string",
+            },
           },
+          required: ["target"],
         },
-        message: {
-          type: "string",
+        {
+          type: "object",
+          properties: {
+            target: {
+              type: "string",
+              const: "static",
+            },
+            templates: {
+              default: ["ssg"],
+              type: "array",
+              items: {
+                type: "string",
+                enum: [
+                  "docker",
+                  "vercel",
+                  "netlify",
+                  "ssg",
+                  "ssg-netlify",
+                  "ssg-vercel",
+                ],
+              },
+            },
+            idempotencyKey: {
+              type: "string",
+            },
+          },
+          required: ["target"],
         },
-        idempotencyKey: {
-          type: "string",
-        },
-      },
-      required: ["target"],
+      ],
     },
   },
   "publish.getJob": {
@@ -1621,8 +1818,38 @@ export const serverOnlyRouterOperationMetadata = {
         jobId: {
           type: "string",
         },
+        logHandle: {
+          type: "string",
+          maxLength: 2048,
+        },
       },
       required: ["jobId"],
+    },
+  },
+  "publish.getLog": {
+    id: "publish.getLog",
+    command: "get-publish-log",
+    method: "query",
+    path: "api.publish.getLog",
+    client: "getPublishLog",
+    permit: "view",
+    inputSchema: {
+      type: "object",
+      properties: {
+        buildId: {
+          type: "string",
+        },
+        logHandle: {
+          type: "string",
+          maxLength: 2048,
+        },
+        cursor: {
+          type: "integer",
+          minimum: -9007199254740991,
+          maximum: 9007199254740991,
+        },
+      },
+      required: ["buildId", "logHandle"],
     },
   },
   "publish.unpublish": {

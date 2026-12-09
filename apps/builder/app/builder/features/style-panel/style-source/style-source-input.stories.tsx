@@ -1,4 +1,5 @@
 import { createId } from "@webstudio-is/sdk";
+import type { StoryFn } from "@storybook/react";
 import { useState } from "react";
 import { Flex, StorySection, Text, theme } from "@webstudio-is/design-system";
 import {
@@ -6,6 +7,7 @@ import {
   type ItemSource,
   StyleSourceInput as StyleSourceInputComponent,
 } from ".";
+import { StyleSourceMenu as StyleSourceMenuComponent } from "./style-source-menu";
 
 const createNanoId = () => createId("nano");
 
@@ -179,5 +181,110 @@ export const StyleSourceInput = () => {
         </Flex>
       </Flex>
     </StorySection>
+  );
+};
+
+export const TokenMenu: StoryFn<typeof StyleSourceMenuComponent> = () => (
+  <StyleSourceMenuComponent
+    open
+    onOpenChange={() => {}}
+    selectedItemSelector={undefined}
+    item={{
+      id: "button-token",
+      label: "Button",
+      source: "token",
+      disabled: false,
+      locked: false,
+      states: [],
+    }}
+    hasStyles
+    states={[]}
+  />
+);
+
+export const TagStyle = () => {
+  const tagStyle: Item = {
+    id: "tag-style-div",
+    label: "div",
+    source: "tag",
+    disabled: false,
+    locked: false,
+    states: [":hover"],
+  };
+  const token: Item = {
+    id: "card-token",
+    label: "card",
+    source: "token",
+    disabled: false,
+    locked: false,
+    states: [],
+  };
+  const [value, setValue] = useState<Array<Item>>([tagStyle, token, localItem]);
+  const [selectedItemSelector, setSelectedItemSelector] = useState<
+    undefined | ItemSelector
+  >({ styleSourceId: tagStyle.id });
+
+  return (
+    <Flex
+      css={{
+        width: theme.sizes.sidebarWidth,
+        padding: theme.spacing[5],
+        boxSizing: "content-box",
+      }}
+    >
+      <StyleSourceInputComponent
+        inputRef={() => {}}
+        css={{ width: theme.sizes.sidebarWidth }}
+        items={getItems()}
+        value={value}
+        selectedItemSelector={selectedItemSelector}
+        componentStates={[
+          { type: "state", selector: ":hover", label: ":hover" },
+          {
+            type: "state",
+            selector: ":focus-visible",
+            label: ":focus-visible",
+          },
+        ]}
+        onSelectItem={setSelectedItemSelector}
+        onSort={setValue}
+      />
+    </Flex>
+  );
+};
+
+export const LocalTagSelector = () => {
+  const local: Item = {
+    ...localItem,
+    states: [" h2:hover", ":hover .button"],
+  };
+  const [selectedItemSelector, setSelectedItemSelector] = useState<
+    undefined | ItemSelector
+  >({ styleSourceId: local.id, state: " h2:hover" });
+
+  return (
+    <Flex
+      css={{
+        width: theme.sizes.sidebarWidth,
+        padding: theme.spacing[5],
+        boxSizing: "content-box",
+      }}
+    >
+      <StyleSourceInputComponent
+        inputRef={() => {}}
+        css={{ width: theme.sizes.sidebarWidth }}
+        value={[local]}
+        selectedItemSelector={selectedItemSelector}
+        componentStates={[
+          {
+            type: "state",
+            selector: ":hover .button",
+            label: ":hover .button",
+          },
+          { type: "tag", selector: " h2:hover", label: "h2:hover" },
+        ]}
+        onSelectItem={setSelectedItemSelector}
+      />
+    </Flex>
   );
 };

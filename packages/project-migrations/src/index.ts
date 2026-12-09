@@ -8,7 +8,10 @@ import {
   type StyleDecl,
   type WebstudioData,
 } from "@webstudio-is/sdk";
-import { migratePages } from "./pages";
+import {
+  hasHistoricalFormComponentIdentityVersion,
+  migratePages,
+} from "./pages";
 import { migrateResourcesMutable } from "./resources";
 import { migrateStylesMutable } from "./styles";
 
@@ -65,10 +68,36 @@ export const migrateContentBlockDocumentBindingsMutable = (
   }
 };
 
+export const migrateResourceFormInstancesMutable = (
+  instances: Iterable<Instance>,
+  hasModernFormMarker: boolean
+) => {
+  const changedInstanceIds = new Set<Instance["id"]>();
+  for (const instance of instances) {
+    const originalComponent = instance.component;
+    if (instance.component === "Form") {
+      instance.component = hasModernFormMarker ? "ResourceForm" : "WebhookForm";
+    } else if (
+      instance.component === "NativeForm" ||
+      instance.component === "ResourceForm"
+    ) {
+      instance.component = "ResourceForm";
+    }
+    if (instance.component !== originalComponent) {
+      changedInstanceIds.add(instance.id);
+    }
+  }
+  return changedInstanceIds;
+};
+
 export const migrateCodeTextContentMutable = (
-  data: Pick<WebstudioData, "instances" | "props">
+  data: Pick<WebstudioData, "instances" | "props">,
+  { codeOnly = false }: { codeOnly?: boolean } = {}
 ) => {
   for (const [propId, prop] of data.props) {
+    if (codeOnly && prop.name !== "code") {
+      continue;
+    }
     const instance = data.instances.get(prop.instanceId);
     if (migrateCodeTextPropMutable({ instance, prop }) === false) {
       continue;
@@ -177,7 +206,14 @@ const migrateContentBlockImageStylesMutable = (
  * load boundaries before all callers stop seeing older persisted shapes.
  */
 export const migrateWebstudioDataMutable = (data: WebstudioData) => {
+  const hasModernFormMarker = hasHistoricalFormComponentIdentityVersion(
+    data.pages
+  );
   data.pages = migratePages(data.pages);
+  migrateResourceFormInstancesMutable(
+    data.instances.values(),
+    hasModernFormMarker
+  );
   migrateResourcesMutable(data.resources.values());
   migrateStylesMutable(data.styles);
   migrateCodeTextContentMutable(data);

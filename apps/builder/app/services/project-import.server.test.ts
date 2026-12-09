@@ -301,6 +301,78 @@ describe("build import helpers", () => {
     ]);
   });
 
+  test("rejects malformed imported CSS before storing assets or the build", async () => {
+    const data = createData();
+    data.build.styles = [
+      [
+        "source-1:base:invalid:",
+        {
+          styleSourceId: "source-1",
+          breakpointId: "base",
+          property: "color",
+          value: { type: "unparsed", value: "red; width: 10px" },
+        },
+      ],
+    ] as never;
+
+    expect(() =>
+      createBuildImportUpdate({
+        data,
+        lastTransactionId: "import-tx",
+        updatedAt: "2024-02-01T00:00:00.000Z",
+        version: 4,
+      })
+    ).toThrow();
+
+    const calls: string[] = [];
+    await expect(
+      importPublishedProjectBundle(
+        {
+          ctx: {
+            postgrest: { client: createPostgrestClient(calls) },
+          } as never,
+          data,
+          projectId: "target-project",
+        },
+        { hasProjectPermit, loadDevBuildByProjectId }
+      )
+    ).rejects.toThrow();
+    expect(calls).toEqual([]);
+  });
+
+  test.each([
+    { marker: 1, expected: "ResourceForm" },
+    { marker: undefined, expected: "WebhookForm" },
+  ])(
+    "imports historical Form as $expected with canonical pages",
+    ({ marker, expected }) => {
+      const data = createData();
+      if (marker !== undefined) {
+        Object.assign(data.build.pages, {
+          formComponentIdentityVersion: marker,
+        });
+      }
+      data.build.instances.push([
+        "form",
+        { id: "form", type: "instance", component: "Form", children: [] },
+      ]);
+      const update = createBuildImportUpdate({
+        data,
+        lastTransactionId: "import-tx",
+        updatedAt: "2024-02-01T00:00:00.000Z",
+        version: 4,
+      });
+      expect(JSON.parse(update.pages)).not.toHaveProperty(
+        "formComponentIdentityVersion"
+      );
+      expect(
+        JSON.parse(update.instances).find(
+          (instance: { id: string }) => instance.id === "form"
+        )?.component
+      ).toBe(expected);
+    }
+  );
+
   test("uses imported home social image only when corresponding asset exists", () => {
     expect(getImportedPreviewImageAssetId(createData())).toBe("asset-1");
 
@@ -660,7 +732,10 @@ describe("build import helpers", () => {
           loadDevBuildByProjectId,
         }
       )
-    ).rejects.toThrow('Imported asset files are missing: ["image.png"]');
+    ).rejects.toMatchObject({
+      webstudioCode: "MISSING_IMPORTED_ASSET_FILES",
+      missingAssetNames: ["image.png"],
+    });
   });
 
   test("requires uploaded destination file rows for imported assets", async () => {

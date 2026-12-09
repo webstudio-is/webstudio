@@ -7,14 +7,14 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   rawTheme,
-  CssValueListItem,
+  InteractiveListItem,
   SmallToggleButton,
   SmallIconButton,
   Box,
   Label,
   Grid,
   useSortable,
-  CssValueListArrowFocus,
+  InteractiveListArrowFocus,
   FloatingPanel,
   DialogTitle,
   Tooltip,
@@ -26,6 +26,7 @@ import {
   ContextMenuTrigger,
   ContextMenuContent,
   ContextMenuItem,
+  copyTextToClipboard,
   toast,
 } from "@webstudio-is/design-system";
 import {
@@ -96,10 +97,12 @@ const parseScrollAnimations = (text: string): ScrollAnimation[] => {
 const AnimationContextMenu = ({
   action,
   onChange,
+  onOpenChange,
   children,
 }: {
   action: AnimationAction;
   onChange: (newAction: AnimationAction) => void;
+  onOpenChange: (open: boolean) => void;
   children: ReactNode;
 }) => {
   const lastClickedAnimationIndex = useRef(-1);
@@ -108,11 +111,11 @@ const AnimationContextMenu = ({
     const index = lastClickedAnimationIndex.current;
     const animations =
       index === -1 ? action.animations : [action.animations[index]];
-    navigator.clipboard.writeText(serialize(animations));
+    void copyTextToClipboard(serialize(animations)).catch(() => {});
   };
 
   const copyAllAnimations = () => {
-    navigator.clipboard.writeText(serialize(action.animations));
+    void copyTextToClipboard(serialize(action.animations)).catch(() => {});
   };
 
   const pasteAnimations = () => {
@@ -152,7 +155,7 @@ const AnimationContextMenu = ({
   };
 
   return (
-    <ContextMenu>
+    <ContextMenu onOpenChange={onOpenChange}>
       <ContextMenuTrigger
         onPointerDown={(event) => {
           if (event.target instanceof HTMLElement) {
@@ -193,6 +196,7 @@ export const AnimationsSelect = ({
   const [newAnimationHint, setNewAnimationHint] = useState<string | undefined>(
     undefined
   );
+  const [contextMenuOpen, setContextMenuOpen] = useState(false);
 
   const newAnimations = newAnimationsPerType[value.type];
 
@@ -219,6 +223,7 @@ export const AnimationsSelect = ({
   return (
     <AnimationContextMenu
       action={value}
+      onOpenChange={setContextMenuOpen}
       onChange={(newAction) => handleChange(newAction, false)}
     >
       <CollapsibleSectionRoot
@@ -297,7 +302,7 @@ export const AnimationsSelect = ({
           </SectionTitle>
         }
       >
-        <CssValueListArrowFocus dragItemId={dragItemId}>
+        <InteractiveListArrowFocus dragItemId={dragItemId}>
           <Grid ref={sortableRefCallback}>
             {value.animations.map((animation, index) => {
               const isEnabled = isAnimationEnabled(animation.enabled) ?? true;
@@ -332,8 +337,20 @@ export const AnimationsSelect = ({
                     />
                   }
                   offset={floatingPanelOffset}
+                  onInteractOutside={(event) => {
+                    const originalEvent = event.detail.originalEvent;
+                    if (
+                      contextMenuOpen ||
+                      (originalEvent instanceof PointerEvent &&
+                        originalEvent.button === 2) ||
+                      (originalEvent.target instanceof Element &&
+                        originalEvent.target.closest('[role="menu"]') !== null)
+                    ) {
+                      event.preventDefault();
+                    }
+                  }}
                 >
-                  <CssValueListItem
+                  <InteractiveListItem
                     key={index}
                     {...{ [copyAttribute]: index }}
                     label={
@@ -413,7 +430,7 @@ export const AnimationsSelect = ({
             })}
             {placementIndicator}
           </Grid>
-        </CssValueListArrowFocus>
+        </InteractiveListArrowFocus>
       </CollapsibleSectionRoot>
     </AnimationContextMenu>
   );

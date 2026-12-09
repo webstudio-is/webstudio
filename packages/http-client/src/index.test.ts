@@ -13,10 +13,12 @@ import {
 } from "@webstudio-is/protocol/fixtures";
 import {
   applyBuildPatch,
+  uploadPageCopyAsset,
   applyRestorePointPatch,
   attachDesignToken,
   bindProps,
   cloneInstance,
+  copyDesignToken,
   createAssetFolder,
   createProjectAssetFolder,
   createBreakpoint,
@@ -53,15 +55,19 @@ import {
   extractDesignToken,
   findAssetUsage,
   getPublishJob,
+  getPublishLog,
   getApiCompatibilityMessage,
   getApiErrorCode,
   getErrorStatus,
   getBuildSnapshot,
   getPage,
   getPageByPath,
+  getPageCopyDestination,
+  getPageCopySource,
   getBuildPatchSummary,
   getMarketplaceProduct,
   getProjectPermissions,
+  simulateFormSubmission,
   getProjectAsset,
   getProjectAssetFolder,
   getProjectSettings,
@@ -96,8 +102,11 @@ import {
   publish,
   validatePublish,
   readProjectAssetContent,
+  relinkPageCopyAssets,
   parseBuildPatchTransactions,
   parseBuilderUrl,
+  pasteDesignToken,
+  pasteStyleSource,
   toLocalProjectBundle,
   uploadAsset,
   uploadAssets,
@@ -147,6 +156,7 @@ const createFragmentPayload = (): FragmentPayload => ({
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const expectRequest = (
@@ -167,6 +177,46 @@ const apiParams = {
   origin: "https://apps.webstudio.is",
   projectId: "project-id",
 };
+
+test("normalizes Token and Tag paste results in pasteStyleSource", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify([{ result: { data: { tokenId: "token" } } }]),
+        {
+          headers: { "content-type": "application/json" },
+        }
+      )
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify([
+          { result: { data: { styleSourceId: "tag-style:p" } } },
+        ]),
+        { headers: { "content-type": "application/json" } }
+      )
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify([{ result: { data: { tokenId: "legacy" } } }]),
+        {
+          headers: { "content-type": "application/json" },
+        }
+      )
+    );
+  vi.stubGlobal("fetch", fetch);
+
+  await expect(
+    pasteStyleSource({ ...apiParams, data: "token-data" })
+  ).resolves.toEqual({ styleSourceId: "token" });
+  await expect(
+    pasteStyleSource({ ...apiParams, data: "tag-data" })
+  ).resolves.toEqual({ styleSourceId: "tag-style:p" });
+  await expect(
+    pasteDesignToken({ ...apiParams, data: "token-data" })
+  ).resolves.toEqual({ tokenId: "legacy" });
+});
 
 test("re-exports builder URL parsing from protocol", () => {
   expect(
@@ -735,6 +785,12 @@ test("wraps project api trpc calls in named functions", async () => {
       withUsage: true,
       sort: "usage",
     });
+    await copyDesignToken({ ...params, tokenId: "token-id" });
+    await pasteDesignToken({
+      ...params,
+      data: "token-data",
+      instanceId: "instance-id",
+    });
     await createDesignTokens({
       ...params,
       tokens: [
@@ -813,9 +869,21 @@ test("wraps project api trpc calls in named functions", async () => {
       message: "Ship",
       idempotencyKey: "publish-key",
     });
+    await publish({
+      ...params,
+      target: "static",
+      templates: ["ssg", "vercel"],
+    });
     await getPublishJob({
       ...params,
       jobId: "job-id",
+      logHandle: "signed-handle",
+    });
+    await getPublishLog({
+      ...params,
+      buildId: "build-id",
+      logHandle: "signed-handle",
+      cursor: 256,
     });
     await unpublish({
       ...params,
@@ -886,6 +954,12 @@ test("wraps project api trpc calls in named functions", async () => {
       folderId: null,
     });
     await getProjectPermissions(params);
+    await simulateFormSubmission({
+      ...params,
+      formId: "form-1",
+      path: "/contact",
+      values: [{ name: "email", value: "test@example.com" }],
+    });
     await listFolders({
       ...params,
       cursor: "20",
@@ -1025,6 +1099,11 @@ test("wraps project api trpc calls in named functions", async () => {
     expectBodyRequest("/trpc/api.styles.deleteDeclarations", '"deletions"'),
     expectBodyRequest("/trpc/api.styles.replaceValues", '"fromValue"'),
     expectRequest("/trpc/api.designTokens.list"),
+    expectRequest("/trpc/api.designTokens.copy"),
+    expectBodyRequest(
+      "/trpc/api.designTokens.paste",
+      '"instanceId":"instance-id"'
+    ),
     expectBodyRequest("/trpc/api.designTokens.create", '"name":"Primary"'),
     expectBodyRequest(
       "/trpc/api.designTokens.updateStyles",
@@ -1055,7 +1134,12 @@ test("wraps project api trpc calls in named functions", async () => {
       "/trpc/api.publish.create",
       '"idempotencyKey":"publish-key"'
     ),
+    expectBodyRequest(
+      "/trpc/api.publish.create",
+      '"templates":["ssg","vercel"]'
+    ),
     expectRequest("/trpc/api.publish.getJob"),
+    expectRequest("/trpc/api.publish.getLog"),
     expectBodyRequest("/trpc/api.publish.unpublish", '"confirm":true'),
     expectRequest("/trpc/api.domains.list"),
     expectBodyRequest("/trpc/api.domains.create", '"domain":"example.com"'),
@@ -1079,6 +1163,10 @@ test("wraps project api trpc calls in named functions", async () => {
     ),
     expectBodyRequest("/trpc/api.assets.duplicate", '"folderId":null'),
     expectRequest("/trpc/api.projects.permissions"),
+    expectBodyRequest(
+      "/trpc/api.forms.simulateSubmission",
+      '"formId":"form-1"'
+    ),
     expectRequest("/trpc/api.folders.list"),
     expectBodyRequest("/trpc/api.build.patch", '"baseVersion":2'),
     expectBodyRequest("/trpc/build.restorePoint", '"baseVersion":3'),
@@ -1088,6 +1176,12 @@ test("wraps project api trpc calls in named functions", async () => {
   );
   expect(decodeURIComponent(requests[0]?.search ?? "")).toContain(
     '"version":2'
+  );
+  const copyRequest = requests.find(
+    (request) => request.path === "/trpc/api.designTokens.copy"
+  );
+  expect(decodeURIComponent(copyRequest?.search ?? "")).toContain(
+    '"sourceOrigin":"http://127.0.0.1:'
   );
 });
 
@@ -1099,6 +1193,48 @@ test("reports invalid build patch transactions", async () => {
       transactions: [{ id: "tx-1" }],
     })
   ).rejects.toThrow("Invalid patch JSON:");
+});
+
+test("bounds build patch commits with an abort signal", async () => {
+  const controller = new AbortController();
+  const timeout = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockReturnValue(controller.signal);
+  const fetch = vi.fn(
+    async (_request: RequestInfo | URL, init?: RequestInit) =>
+      await new Promise<Response>((_resolve, reject) => {
+        expect(init?.signal).toBeInstanceOf(AbortSignal);
+        init?.signal?.addEventListener("abort", () =>
+          reject(init.signal?.reason)
+        );
+        queueMicrotask(() =>
+          controller.abort(new DOMException("deadline", "TimeoutError"))
+        );
+      })
+  );
+  vi.stubGlobal("fetch", fetch);
+
+  await expect(
+    applyBuildPatch({
+      ...apiParams,
+      baseVersion: 2,
+      transactions: [
+        {
+          id: "tx-1",
+          payload: [
+            {
+              namespace: "pages",
+              patches: [
+                { op: "replace", path: ["meta", "siteName"], value: "Site" },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+  ).rejects.toThrow("aborted");
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(timeout).toHaveBeenCalledWith(120_000);
 });
 
 test("parses build patch transaction input", () => {
@@ -1213,6 +1349,28 @@ test("uploads assets as binary requests", async () => {
   expect((init.headers as Headers).get("content-type")).toBe(
     "application/octet-stream"
   );
+});
+
+test("lets the server detect metadata for assets described only by token CSS", async () => {
+  const fetch = vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ uploadedAssets: [], deduplicated: false }), {
+      headers: { "content-type": "application/json" },
+    })
+  );
+  vi.stubGlobal("fetch", fetch);
+  await uploadAsset({
+    ...apiParams,
+    upload: {
+      asset: createImageAssetFixture(),
+      data: new Uint8Array([1, 2, 3]),
+      detectMetadata: true,
+    },
+  });
+  const [url, init] = fetch.mock.calls[0] as [URL, RequestInit];
+  expect(url.searchParams.has("width")).toBe(false);
+  expect(url.searchParams.has("height")).toBe(false);
+  expect(url.searchParams.has("format")).toBe(false);
+  expect((init.headers as Headers).has("x-webstudio-asset-meta")).toBe(false);
 });
 
 test("rejects malformed successful asset upload responses", async () => {
@@ -1491,6 +1649,47 @@ test("uploads assets with one retry and aggregated failures", async () => {
   });
 
   expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+test("preserves a single asset upload permission error", async () => {
+  const asset = createImageAssetFixture({ name: "image.png" });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json(
+        { errors: "Authorization token does not have edit permission" },
+        { status: 403 }
+      )
+    )
+  );
+
+  await expect(
+    uploadAssets({
+      assets: [asset],
+      ...apiParams,
+      readAssetData: async () => new Blob(["image"]),
+    })
+  ).rejects.toMatchObject({
+    message: expect.stringContaining("Failed to upload assets: image.png"),
+    cause: expect.objectContaining({ code: "FORBIDDEN", status: 403 }),
+  });
+});
+
+test("does not retry an unsupported asset upload", async () => {
+  const fetch = vi.fn(async () =>
+    Response.json({ errors: "Unsupported file type" }, { status: 400 })
+  );
+  vi.stubGlobal("fetch", fetch);
+
+  await expect(
+    uploadProjectAsset({
+      ...apiParams,
+      asset: { name: "library.exe", type: "file", format: "exe", meta: {} },
+      readAssetData: async () => new Blob(["content"]),
+    })
+  ).rejects.toMatchObject({ cause: expect.objectContaining({ status: 400 }) });
+
+  expect(fetch).toHaveBeenCalledOnce();
 });
 
 test("keeps uploaded assets in input order", async () => {
@@ -1965,7 +2164,10 @@ test("reports recovery guidance when an asset update commit cannot be confirmed"
     async (input: URL | RequestInfo, init?: RequestInit) => {
       const url = new URL(input.toString());
       if (init?.method === "PUT") {
-        return new Response("response failed", { status: 500 });
+        return new Response("response failed", {
+          status: 500,
+          headers: { "cf-ray": "abc123-LIS" },
+        });
       }
       if (url.pathname.endsWith("/content")) {
         return new Response('{"theme":"light"}');
@@ -1986,6 +2188,7 @@ test("reports recovery guidance when an asset update commit cannot be confirmed"
     })
   ).rejects.toMatchObject({
     code: "ASSET_UPDATE_COMMIT_UNCERTAIN",
+    cause: expect.objectContaining({ requestId: "abc123-LIS" }),
     message: expect.stringContaining(
       "Read the current asset and download its content"
     ),
@@ -2042,14 +2245,12 @@ test("deletes an asset through the unified Assets endpoint", async () => {
   );
 });
 
-test("reads asset records and ranged content through the Assets REST data plane", async () => {
+test("reads asset records via tRPC and ranged content through the Assets REST data plane", async () => {
   const asset = createImageAssetFixture({ id: "asset-id" });
   const request = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(
-      new Response(JSON.stringify({ assets: [asset] }), {
-        headers: { "content-type": "application/json" },
-      })
+      Response.json([{ result: { data: { assets: [asset] } } }])
     )
     .mockResolvedValueOnce(
       new Response(JSON.stringify({ asset }), {
@@ -2073,12 +2274,15 @@ test("reads asset records and ranged content through the Assets REST data plane"
     })
   ).resolves.toMatchObject({ status: 206 });
 
+  expect(new URL(String(request.mock.calls[0]?.[0])).pathname).toBe(
+    "/trpc/build.listProjectAssets"
+  );
   const [contentUrl, contentInit] = request.mock.calls[2] as [URL, RequestInit];
   expect(contentUrl.pathname).toBe("/rest/assets/asset%2Fid/content");
   expect(new Headers(contentInit.headers).get("range")).toBe("bytes=2-5");
 });
 
-test("manages folders through the Assets REST data plane", async () => {
+test("manages page-copy folders through tRPC and folder edits through the Assets REST data plane", async () => {
   const folder = {
     id: "folder-1",
     projectId: apiParams.projectId,
@@ -2088,21 +2292,14 @@ test("manages folders through the Assets REST data plane", async () => {
   const request = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(
-      new Response(JSON.stringify({ folders: [folder] }), {
-        headers: { "content-type": "application/json" },
-      })
+      Response.json([{ result: { data: { folders: [folder] } } }])
     )
     .mockResolvedValueOnce(
       new Response(JSON.stringify({ folder }), {
         headers: { "content-type": "application/json" },
       })
     )
-    .mockResolvedValueOnce(
-      new Response(JSON.stringify({ folder }), {
-        status: 201,
-        headers: { "content-type": "application/json" },
-      })
-    )
+    .mockResolvedValueOnce(Response.json([{ result: { data: { folder } } }]))
     .mockResolvedValueOnce(
       new Response(JSON.stringify({ folder: { ...folder, name: "Posts" } }), {
         headers: { "content-type": "application/json" },
@@ -2139,8 +2336,11 @@ test("manages folders through the Assets REST data plane", async () => {
     })
   ).resolves.toBeUndefined();
 
-  expect((request.mock.calls[0]?.[0] as URL).pathname).toBe(
-    "/rest/assets/folders"
+  expect(new URL(String(request.mock.calls[0]?.[0])).pathname).toBe(
+    "/trpc/build.listProjectAssetFolders"
+  );
+  expect(new URL(String(request.mock.calls[2]?.[0])).pathname).toBe(
+    "/trpc/build.createProjectAssetFolder"
   );
   expect((request.mock.calls[3]?.[0] as URL).pathname).toBe(
     "/rest/assets/folders/folder%2Fid"
@@ -2316,9 +2516,16 @@ test("imports project bundle through staged upload", async () => {
   expect(JSON.stringify(trpcBody)).not.toContain("largeContent");
 });
 
-test.each([undefined, "source-folder"])(
-  "imports assets from folder %s and preserves their final placement",
-  async (folderId) => {
+test.each(
+  [true, false].flatMap((supportsStructuredImportErrors) =>
+    [undefined, "source-folder"].map((folderId) => ({
+      folderId,
+      supportsStructuredImportErrors,
+    }))
+  )
+)(
+  "imports assets from folder $folderId (structured errors: $supportsStructuredImportErrors)",
+  async ({ folderId, supportsStructuredImportErrors }) => {
     const asset = createImageAssetFixture({ name: "image.png", folderId });
     const assetFolders =
       folderId === undefined
@@ -2352,7 +2559,17 @@ test.each([undefined, "source-folder"])(
         url.pathname === "/trpc/build.checkProjectBuildPermission"
       ) {
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify([{ result: { data: undefined } }]));
+        response.end(
+          JSON.stringify([
+            {
+              result: {
+                data: supportsStructuredImportErrors
+                  ? { supportsStructuredImportErrors: true }
+                  : undefined,
+              },
+            },
+          ])
+        );
         return;
       }
 
@@ -2415,12 +2632,16 @@ test.each([undefined, "source-folder"])(
         response.writeHead(200, { "content-type": "application/json" });
         response.end(
           JSON.stringify([
-            importAttempts === 1
+            supportsStructuredImportErrors && importAttempts === 1
               ? {
                   error: {
-                    message: "Imported asset files are missing: image.png",
+                    message: "Import requires uploaded files",
                     code: -32603,
-                    data: { code: "INTERNAL_SERVER_ERROR" },
+                    data: {
+                      code: "INTERNAL_SERVER_ERROR",
+                      webstudioCode: "MISSING_IMPORTED_ASSET_FILES",
+                      missingAssetNames: ["image.png"],
+                    },
                   },
                 }
               : { result: { data: { version: 2 } } },
@@ -2475,7 +2696,13 @@ test.each([undefined, "source-folder"])(
     }
 
     expect(calls).toContain("GET /trpc/build.checkProjectBuildPermission");
-    expect(importAttempts).toBe(2);
+    if (!supportsStructuredImportErrors) {
+      expect(calls.indexOf("POST /rest/assets/uploads/image.png")).toBeLessThan(
+        calls.indexOf("POST /trpc/build.importProjectBundle")
+      );
+    }
+    const expectedImportAttempts = supportsStructuredImportErrors ? 2 : 1;
+    expect(importAttempts).toBe(expectedImportAttempts);
     expect(uploadAttempts).toBe(1);
     expect(
       uploadUrls.map((url) => new URL(url).searchParams.get("folderId"))
@@ -2486,19 +2713,20 @@ test.each([undefined, "source-folder"])(
     const importedBundles = Array.from(uploadChunks.values(), (chunks) =>
       JSON.parse(Buffer.concat(chunks).toString("utf8"))
     );
-    expect(importedBundles.map((bundle) => bundle.assetFolders)).toEqual([
-      assetFolders,
-      assetFolders,
-    ]);
+    expect(importedBundles.map((bundle) => bundle.assetFolders)).toEqual(
+      Array.from({ length: expectedImportAttempts }, () => assetFolders)
+    );
     expect(importedBundles.map((bundle) => bundle.assets)).toEqual([
-      [asset],
+      ...(supportsStructuredImportErrors ? [[asset]] : []),
       [{ ...asset, name: "image_destination.png" }],
     ]);
     expect(uploadUrls.every((url) => url.includes("assetId=") === false)).toBe(
       true
     );
-    expect(uploadOffsets.size).toBe(2);
-    expect(importAttemptMessages).toEqual(["attempt", "attempt"]);
+    expect(uploadOffsets.size).toBe(expectedImportAttempts);
+    expect(importAttemptMessages).toEqual(
+      Array.from({ length: expectedImportAttempts }, () => "attempt")
+    );
     expect(missingAssetMessages).toEqual([]);
     expect(uploadAssetMessages).toEqual(["image.png"]);
   }
@@ -2541,4 +2769,339 @@ test("rejects project bundles over the import size limit", async () => {
   }
 
   expect(requestCount).toBe(0);
+});
+
+test("getPageCopyDestination normalizes supportsRelinkFilename and relinkPageCopyAssets validates requested filenames over tRPC", async () => {
+  const baseAsset = createImageAssetFixture({
+    id: "target-id",
+    projectId: "destination",
+    name: "manrope_source.woff2",
+  });
+  const baseProbe = {
+    storageScope: "shared",
+    contractVersion: "copy",
+    buildId: "build-1",
+    version: 3,
+  };
+
+  const oldRequest = vi.fn<typeof fetch>(async () =>
+    Response.json([{ result: { data: baseProbe } }])
+  );
+  await expect(
+    getPageCopyDestination({
+      origin: "https://destination.example",
+      projectId: "destination",
+      request: oldRequest,
+    })
+  ).resolves.toEqual({
+    ...baseProbe,
+    supportsRelinkFilename: false,
+  });
+  expect(new URL(String(oldRequest.mock.calls[0]?.[0])).pathname).toBe(
+    "/trpc/build.getPageCopyDestination"
+  );
+
+  const newRequest = vi.fn<typeof fetch>(async () =>
+    Response.json([
+      { result: { data: { ...baseProbe, supportsRelinkFilename: true } } },
+    ])
+  );
+  await expect(
+    getPageCopyDestination({
+      origin: "https://destination.example",
+      projectId: "destination",
+      request: newRequest,
+    })
+  ).resolves.toEqual({
+    ...baseProbe,
+    supportsRelinkFilename: true,
+  });
+
+  const preservedRequest = vi.fn<typeof fetch>(async () =>
+    Response.json([
+      {
+        result: {
+          data: {
+            created: [{ ...baseAsset, filename: "manrope copy" }],
+            reused: [],
+          },
+        },
+      },
+    ])
+  );
+  await expect(
+    relinkPageCopyAssets(
+      {
+        origin: "https://destination.example",
+        projectId: "destination",
+        request: preservedRequest,
+      },
+      {
+        grant: "grant-1",
+        expectedVersion: 3,
+        assets: [
+          {
+            sourceId: "source-id",
+            expectedName: baseAsset.name,
+            targetId: "target-id",
+            filename: "manrope copy",
+          },
+        ],
+      }
+    )
+  ).resolves.toEqual({
+    created: [{ ...baseAsset, filename: "manrope copy" }],
+    reused: [],
+  });
+  expect(new URL(String(preservedRequest.mock.calls[0]?.[0])).pathname).toBe(
+    "/trpc/build.relinkPageCopyAssets"
+  );
+
+  await expect(
+    relinkPageCopyAssets(
+      {
+        origin: "https://destination.example",
+        projectId: "destination",
+        request: preservedRequest,
+      },
+      {
+        sourceProjectId: "source",
+        expectedVersion: 3,
+        assets: [
+          {
+            sourceId: "source-id",
+            expectedName: baseAsset.name,
+            targetId: "target-id",
+            filename: "manrope copy",
+          },
+        ],
+      }
+    )
+  ).resolves.toEqual({
+    created: [{ ...baseAsset, filename: "manrope copy" }],
+    reused: [],
+  });
+
+  for (const badFilename of [undefined, "manrope", "wrong copy"]) {
+    const badRequest: typeof fetch = async () =>
+      Response.json([
+        {
+          result: {
+            data: {
+              created: [{ ...baseAsset, filename: badFilename }],
+              reused: [],
+            },
+          },
+        },
+      ]);
+    await expect(
+      relinkPageCopyAssets(
+        {
+          origin: "https://destination.example",
+          projectId: "destination",
+          request: badRequest,
+        },
+        {
+          grant: "grant-1",
+          expectedVersion: 3,
+          assets: [
+            {
+              sourceId: "source-id",
+              expectedName: baseAsset.name,
+              targetId: "target-id",
+              filename: "manrope copy",
+            },
+          ],
+        }
+      )
+    ).rejects.toMatchObject({ code: "PAGE_COPY_DESTINATION_ASSET_MISMATCH" });
+  }
+});
+
+test("uses redirect: error and cache: no-store on authenticated tRPC and content requests", async () => {
+  const seenInits: Array<Pick<RequestInit, "redirect" | "cache">> = [];
+  const request: typeof fetch = async (input, init) => {
+    seenInits.push({ redirect: init?.redirect, cache: init?.cache });
+    const pathname = new URL(
+      typeof input === "string" || input instanceof URL
+        ? String(input)
+        : input.url
+    ).pathname;
+    if (pathname.startsWith("/trpc/build.getPageCopySource")) {
+      return Response.json([
+        {
+          result: {
+            data: {
+              buildId: "b1",
+              version: 1,
+              storageScope: "shared",
+              contractVersion: "1",
+            },
+          },
+        },
+      ]);
+    }
+    if (pathname.startsWith("/rest/assets/")) {
+      return new Response("body", { status: 200 });
+    }
+    throw new Error(`Unexpected path: ${pathname}`);
+  };
+
+  await getPageCopySource({
+    origin: "https://source.example",
+    projectId: "source",
+    authToken: "token",
+    request,
+  });
+  await readProjectAssetContent({
+    origin: "https://source.example",
+    projectId: "source",
+    assetId: "asset-1",
+    authToken: "token",
+    request,
+  });
+
+  expect(seenInits).toEqual([
+    { redirect: "error", cache: "no-store" },
+    { redirect: "error", cache: "no-store" },
+  ]);
+});
+
+test("readPageCopySource preserves NOT_FOUND 404 when webstudioCode is NOT_FOUND", async () => {
+  const request: typeof fetch = async () =>
+    Response.json(
+      [
+        {
+          error: {
+            message: "NOT_FOUND",
+            code: -32004,
+            data: {
+              code: "NOT_FOUND",
+              httpStatus: 404,
+              webstudioCode: "NOT_FOUND",
+            },
+          },
+        },
+      ],
+      { status: 404 }
+    );
+
+  await expect(
+    getPageCopySource({
+      origin: "https://source.example",
+      projectId: "missing",
+      authToken: "token",
+      request,
+    })
+  ).rejects.toSatisfy(
+    (error: unknown) =>
+      !(
+        error instanceof Error &&
+        error.message === "PAGE_COPY_SOURCE_UNSUPPORTED"
+      )
+  );
+});
+
+test("uploadPageCopyAsset normalizes p-<projectId> origin when requestOrigin is omitted", async () => {
+  const seenUrls: string[] = [];
+  const asset = createImageAssetFixture({
+    id: "dest-asset",
+    projectId: "dest",
+    name: "dest-hero.png",
+  });
+  const request: typeof fetch = async (input) => {
+    const url = new URL(
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    );
+    seenUrls.push(url.href);
+    if (url.pathname.startsWith("/trpc/build.reservePageCopyAsset")) {
+      return Response.json([
+        {
+          result: {
+            data: {
+              assetId: asset.id,
+              name: asset.name,
+            },
+          },
+        },
+      ]);
+    }
+    if (url.pathname.startsWith("/rest/assets/uploads/")) {
+      return Response.json({ uploadedAssets: [asset] });
+    }
+    throw new Error(`Unexpected URL: ${url.href}`);
+  };
+
+  await uploadPageCopyAsset({
+    connection: {
+      origin:
+        "https://p-11111111-1111-4111-8111-111111111111.apps.webstudio.is",
+      projectId: "dest",
+      authToken: "token",
+      request,
+    },
+    source: { ...asset, id: "src-asset", projectId: "src" },
+    target: asset,
+    read: async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }),
+    onReserved: () => {},
+  });
+
+  expect(
+    seenUrls.every((href) => href.startsWith("https://apps.webstudio.is/"))
+  ).toBe(true);
+});
+
+test("toPageCopyTrpcError preserves typed PAGE_COPY codes and recognized auth/conflict/size codes with safe messages", async () => {
+  const { toPageCopyTrpcError } = await import("./index");
+
+  const typed = toPageCopyTrpcError({
+    message: "raw untrusted message",
+    data: { httpStatus: 409, webstudioCode: "PAGE_COPY_ASSET_CONFLICT" },
+  });
+  expect(typed).toMatchObject({
+    code: "PAGE_COPY_ASSET_CONFLICT",
+    message: "PAGE_COPY_ASSET_CONFLICT",
+    status: 409,
+  });
+
+  const forbidden = toPageCopyTrpcError({
+    message: "untrusted internal stack detail",
+    data: { httpStatus: 403, code: "FORBIDDEN" },
+  });
+  expect(forbidden).toMatchObject({
+    code: "FORBIDDEN",
+    status: 403,
+  });
+  expect(forbidden.message).not.toContain("untrusted internal stack detail");
+
+  const tooLarge = toPageCopyTrpcError({
+    message: "untrusted body",
+    data: { httpStatus: 413, code: "PAYLOAD_TOO_LARGE" },
+  });
+  expect(tooLarge).toMatchObject({
+    code: "PAYLOAD_TOO_LARGE",
+    status: 413,
+  });
+
+  const notFound = toPageCopyTrpcError({
+    message: "untrusted body",
+    data: { httpStatus: 404 },
+  });
+  expect(notFound).toMatchObject({
+    code: "NOT_FOUND",
+    status: 404,
+  });
+
+  const conflict = toPageCopyTrpcError({
+    message: "untrusted body",
+    data: { httpStatus: 409, code: "CONFLICT" },
+  });
+  expect(conflict).toMatchObject({
+    code: "CONFLICT",
+    status: 409,
+  });
 });

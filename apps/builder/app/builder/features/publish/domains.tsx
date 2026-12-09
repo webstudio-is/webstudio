@@ -18,11 +18,9 @@ import {
 import type { Project } from "@webstudio-is/project";
 import {
   AlertIcon,
-  CheckCircleIcon,
   CopyIcon,
   HelpIcon,
   InfoCircleIcon,
-  SpinnerIcon,
 } from "@webstudio-is/icons";
 import { CollapsibleDomainSection } from "./collapsible-domain-section";
 import {
@@ -38,17 +36,20 @@ import { Entri } from "./entri";
 import { nativeClient } from "~/shared/trpc/trpc-client";
 import { useStore } from "@nanostores/react";
 import { $publisherHost } from "~/shared/sync/data-stores";
+import { $authPermit } from "~/shared/nano-states";
 import { extractCname } from "./cname";
 import { useEffectEvent } from "~/shared/hook-utils/effect-event";
 import { DomainCheckbox } from "./domain-checkbox";
 import { CopyToClipboard } from "~/shared/copy-to-clipboard";
-import { RelativeTime } from "~/builder/shared/relative-time";
+import { getPublishStatusDisplay } from "./publish-status";
 import { $currentSystem } from "~/shared/system";
 import { getPublishUrl } from "./publish-url";
+import type { SessionPublish } from "./session-publishes";
+import { DomainStatusButton } from "./domain-status-button";
 
 export type Domain = Project["domainsVirtual"][number];
 
-type DomainStatus = Domain["status"];
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 const InputEllipsis = styled(InputField, {
   "&>input": {
@@ -61,52 +62,33 @@ export const getStatus = (projectDomain: Domain) =>
     ? (`VERIFIED_${projectDomain.status}` as const)
     : `UNVERIFIED`;
 
-export const PENDING_TIMEOUT =
-  process.env.NODE_ENV === "production" ? 60 * 3 * 1000 : 35000;
-
-export const getPublishStatusAndText = ({
-  createdAt,
-  publishStatus,
-}: Pick<
-  NonNullable<Domain["latestBuildVirtual"]>,
-  "createdAt" | "publishStatus"
->) => {
-  let status = publishStatus;
-
-  const delta = Date.now() - new Date(createdAt).getTime();
-  // Assume build failed after 3 minutes
-
-  if (publishStatus === "PENDING" && delta > PENDING_TIMEOUT) {
-    status = "FAILED";
+const shouldRefreshStatusOnOpen = ({
+  initiallyOpen,
+  projectDomain,
+  canRefreshStatus,
+}: {
+  initiallyOpen: boolean;
+  projectDomain: Domain;
+  canRefreshStatus: boolean;
+}) => {
+  if (initiallyOpen || canRefreshStatus === false) {
+    return false;
   }
 
-  const textStart =
-    status === "PUBLISHED"
-      ? "Published"
-      : status === "FAILED"
-        ? "Publish failed"
-        : "Publishing started";
+  const status = getStatus(projectDomain);
 
-  const statusText = (
-    <>
-      {textStart} <RelativeTime time={new Date(createdAt)} />
-    </>
-  );
+  if (status === "VERIFIED_ACTIVE") {
+    return false;
+  }
 
-  const color =
-    status === "PUBLISHED"
-      ? cssVar("--foreground-positive")
-      : status === "FAILED"
-        ? cssVar("--foreground-negative")
-        : cssVar("--foreground-warning");
-  const Icon =
-    status === "PUBLISHED"
-      ? CheckCircleIcon
-      : status === "FAILED"
-        ? AlertIcon
-        : SpinnerIcon;
+  const timeSinceLastUpdateMs =
+    Date.now() - new Date(projectDomain.updatedAt).getTime();
 
-  return { statusText, status, color, Icon };
+  if (status === "UNVERIFIED") {
+    return !(timeSinceLastUpdateMs > DAY_IN_MS);
+  }
+
+  return true;
 };
 
 const getStatusText = (props: {
@@ -136,11 +118,11 @@ const getStatusText = (props: {
       text = "Status: Active, not published";
 
       if (props.projectDomain.latestBuildVirtual !== null) {
-        const publishText = getPublishStatusAndText(
+        const publishText = getPublishStatusDisplay(
           props.projectDomain.latestBuildVirtual
         );
 
-        text = publishText.statusText;
+        text = publishText.statusContent;
         color = publishText.color;
         Icon = publishText.Icon;
       }
@@ -163,53 +145,50 @@ const getStatusText = (props: {
   };
 };
 
-const StatusIcon = (props: { projectDomain: Domain; isLoading: boolean }) => {
-  const { color, Icon, text } = getStatusText(props);
-
+const StatusIcon = (props: {
+  projectDomain: Domain;
+  isLoading: boolean;
+  latestPublish?: SessionPublish;
+  onOpenReport?: (domain: string) => void;
+}) => {
+  const fallback = getStatusText(props);
   return (
-    <Tooltip content={text}>
-      <Flex
-        align="center"
-        justify="center"
-        css={{
-          cursor: "pointer",
-          width: theme.sizes.controlHeight,
-          height: theme.sizes.controlHeight,
-          color,
-        }}
-      >
-        <Icon />
-      </Flex>
-    </Tooltip>
+    <DomainStatusButton
+      domain={props.projectDomain.domain}
+      buildId={props.projectDomain.latestBuildVirtual?.buildId}
+      latestPublish={props.latestPublish}
+      fallback={fallback}
+      onOpenReport={() => props.onOpenReport?.(props.projectDomain.domain)}
+    />
   );
 };
-
 const DomainItem = ({
   initiallyOpen,
   projectDomain,
   project,
   refresh,
+  validatedDomains,
+  onOpenReport,
+  latestPublish,
 }: {
   initiallyOpen: boolean;
   projectDomain: Domain;
   project: Project;
   refresh: () => Promise<void>;
+  validatedDomains?: readonly string[];
+  onOpenReport?: (domain: string) => void;
+  latestPublish?: SessionPublish;
 }) => {
-  const timeSinceLastUpdateMs =
-    Date.now() - new Date(projectDomain.updatedAt).getTime();
+  const status = getStatus(projectDomain);
+  const authPermit = useStore($authPermit);
+  const canRefreshStatus = authPermit === "own" || authPermit === "admin";
 
-  const DAY_IN_MS = 24 * 60 * 60 * 1000;
-
-  const status = projectDomain.verified
-    ? (`VERIFIED_${projectDomain.status}` as `VERIFIED_${DomainStatus}`)
-    : `UNVERIFIED`;
-
-  const [isStatusLoading, setIsStatusLoading] = useState(
-    initiallyOpen ||
-      status === "VERIFIED_ACTIVE" ||
-      timeSinceLastUpdateMs > DAY_IN_MS
-      ? false
-      : true
+  const [isStatusLoading, setIsStatusLoading] = useState(() =>
+    shouldRefreshStatusOnOpen({
+      initiallyOpen,
+      projectDomain,
+      canRefreshStatus,
+    })
   );
 
   const [isCheckStateInProgress, setIsCheckStateInProgress] =
@@ -257,41 +236,61 @@ const DomainItem = ({
     setVerifyError(undefined);
     setIsCheckStateInProgress(true);
 
-    const verifyResult = await nativeClient.domain.verify.mutate({
-      projectId: projectDomain.projectId,
-      domainId: projectDomain.domainId,
-    });
+    let verified = false;
 
-    if (verifyResult.success === false) {
-      setVerifyError(verifyResult.error);
-      return;
+    try {
+      const verifyResult = await nativeClient.domain.verify.mutate({
+        projectId: projectDomain.projectId,
+        domainId: projectDomain.domainId,
+      });
+
+      if (verifyResult.success === false) {
+        setVerifyError(verifyResult.error);
+        return false;
+      }
+
+      await refresh();
+      verified = true;
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (verified === false) {
+        setIsStatusLoading(false);
+        setIsCheckStateInProgress(false);
+      }
     }
-
-    await refresh();
   });
 
   const [updateStatusError, setUpdateStatusError] = useState<
     string | undefined
   >(undefined);
 
-  const handleUpdateStatus = useEffectEvent(async () => {
-    setUpdateStatusError(undefined);
-    setIsCheckStateInProgress(true);
+  const handleUpdateStatus = useEffectEvent(
+    async (mode: "automatic" | "manual" = "manual") => {
+      setUpdateStatusError(undefined);
+      setIsCheckStateInProgress(true);
 
-    const updateStatusResult = await nativeClient.domain.updateStatus.mutate({
-      projectId: projectDomain.projectId,
-      domain: projectDomain.domain,
-    });
+      try {
+        const updateStatusResult =
+          await nativeClient.domain.updateStatus.mutate({
+            projectId: projectDomain.projectId,
+            domain: projectDomain.domain,
+            mode,
+          });
 
-    setIsStatusLoading(false);
+        if (updateStatusResult.success === false) {
+          setUpdateStatusError(updateStatusResult.error);
+          return;
+        }
 
-    if (updateStatusResult.success === false) {
-      setUpdateStatusError(updateStatusResult.error);
-      return;
+        await refresh();
+      } finally {
+        setIsStatusLoading(false);
+        setIsCheckStateInProgress(false);
+      }
     }
-
-    await refresh();
-  });
+  );
 
   const onceRef = useRef(false);
   useEffect(() => {
@@ -306,13 +305,15 @@ const DomainItem = ({
 
     if (status === "UNVERIFIED") {
       startTransition(async () => {
-        await handleVerify();
-        await handleUpdateStatus();
+        const verified = await handleVerify();
+        if (verified) {
+          await handleUpdateStatus("automatic");
+        }
       });
       return;
     }
     startTransition(async () => {
-      await handleUpdateStatus();
+      await handleUpdateStatus("automatic");
     });
   }, [status, isStatusLoading]);
 
@@ -355,6 +356,7 @@ const DomainItem = ({
             projectDomain.latestBuildVirtual.buildId ===
               project.latestBuildVirtual?.buildId
           }
+          validatedDomains={validatedDomains}
           domain={projectDomain.domain}
           disabled={domainStatus !== "VERIFIED_ACTIVE"}
           isCustomDomain
@@ -365,8 +367,10 @@ const DomainItem = ({
       suffix={
         <Grid flow="column">
           <StatusIcon
-            isLoading={isStatusLoading}
             projectDomain={projectDomain}
+            isLoading={isStatusLoading}
+            onOpenReport={onOpenReport}
+            latestPublish={latestPublish}
           />
 
           <CopyToClipboard
@@ -404,7 +408,7 @@ const DomainItem = ({
           )}
           <Button
             // oxlint-disable-next-line react-hooks/rules-of-hooks -- our useEffectEvent is a stable callback
-            formAction={handleUpdateStatus}
+            formAction={() => handleUpdateStatus("manual")}
             state={isCheckStateInProgress ? "pending" : undefined}
             css={{ width: "100%", flexShrink: 0, mt: theme.spacing[3] }}
           >
@@ -556,7 +560,10 @@ const DomainItem = ({
             if (status === "UNVERIFIED") {
               startTransition(async () => {
                 // oxlint-disable-next-line react-hooks/rules-of-hooks -- our useEffectEvent is a stable callback
-                await handleVerify();
+                const verified = await handleVerify();
+                if (verified === false) {
+                  return;
+                }
                 // oxlint-disable-next-line react-hooks/rules-of-hooks -- our useEffectEvent is a stable callback
                 await handleUpdateStatus();
               });
@@ -578,6 +585,9 @@ type DomainsProps = {
   domains: Domain[];
   refresh: () => Promise<void>;
   project: Project;
+  validatedDomains?: readonly string[];
+  onOpenReport?: (domain: string) => void;
+  sessionPublishes?: SessionPublish[];
 };
 
 export const Domains = ({
@@ -585,6 +595,9 @@ export const Domains = ({
   domains,
   refresh,
   project,
+  validatedDomains,
+  onOpenReport,
+  sessionPublishes = [],
 }: DomainsProps) => {
   return (
     <>
@@ -595,13 +608,17 @@ export const Domains = ({
           initiallyOpen={newDomains.has(projectDomain.domain)}
           refresh={refresh}
           project={project}
+          validatedDomains={validatedDomains}
+          onOpenReport={onOpenReport}
+          latestPublish={sessionPublishes.find(
+            (item) =>
+              item.target === "site" &&
+              item.domains.includes(projectDomain.domain)
+          )}
         />
       ))}
     </>
   );
 };
-
-undefined;
-undefined;
 
 export const __testing__ = { StatusIcon };

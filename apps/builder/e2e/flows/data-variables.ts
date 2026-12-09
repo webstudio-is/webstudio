@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { Page } from "@playwright/test";
 import { selectCanvasTextInstance } from "./canvas-selection";
-import { waitForChangeToBeSaved, waitForSyncStatus } from "./sync-status";
+import { waitForChangeToBeSaved } from "./sync-status";
 
 const getVariableForm = (page: Page) =>
   page
@@ -9,19 +9,25 @@ const getVariableForm = (page: Page) =>
     .filter({ has: page.locator('input[name="name"]') })
     .last();
 
-const closeVariablePanelAndWaitForSave = async ({ page }: { page: Page }) => {
-  const save = waitForChangeToBeSaved({ page });
+const closeNewVariablePanel = async ({
+  page,
+  name,
+}: {
+  page: Page;
+  name: string;
+}) => {
   await page.getByRole("button", { name: "Close" }).last().click();
-  await save;
   await page
     .getByText("New variable", { exact: true })
     .waitFor({ state: "hidden" });
-  await waitForSyncStatus({ page, status: "idle" });
+  await page
+    .getByRole("button", { name: `Variable ${name}`, exact: true })
+    .waitFor({ state: "visible" });
 };
 
 const openNewVariablePanel = async ({ page }: { page: Page }) => {
   await page.getByRole("tab", { name: "Settings" }).click();
-  await page.getByRole("button", { name: "Add data variable" }).click();
+  await page.getByRole("button", { name: "Add variable" }).click();
   await page.getByText("New variable", { exact: true }).waitFor();
 };
 
@@ -36,9 +42,8 @@ const selectVariableType = async ({
     .getByText("Type", { exact: true })
     .locator("xpath=following::button[1]")
     .click();
-  await page
-    .getByRole("option", { name: new RegExp(`^${next}( Pro)?$`) })
-    .click();
+  const option = page.getByRole("option").filter({ hasText: next });
+  await option.click();
 };
 
 const fillVariableName = async ({
@@ -51,14 +56,20 @@ const fillVariableName = async ({
   await getVariableForm(page).locator('input[name="name"]').fill(name);
 };
 
-export const selectContentInstance = async ({ page }: { page: Page }) => {
-  await selectCanvasTextInstance({ page, text: "Initial content" });
+export const selectContentInstance = async ({
+  page,
+  text = "Initial content",
+}: {
+  page: Page;
+  text?: string;
+}) => {
+  await selectCanvasTextInstance({ page, text });
   await page
     .getByText("No instance selected", { exact: true })
     .waitFor({ state: "hidden" });
   await page.getByRole("tab", { name: "Settings" }).click();
   await page
-    .getByRole("button", { name: "Add data variable" })
+    .getByRole("button", { name: "Add variable" })
     .waitFor({ state: "visible" });
 };
 
@@ -78,7 +89,9 @@ export const bindSelectedTextContentToExpression = async ({
   const bindingDialog = page.getByRole("dialog", { name: "Binding" });
   await bindingDialog.waitFor();
 
-  const expressionEditor = bindingDialog.locator(".cm-content").last();
+  const expressionEditor = bindingDialog.getByRole("textbox", {
+    name: "Expression editor",
+  });
   await expressionEditor.click();
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.insertText(expression);
@@ -90,12 +103,28 @@ export const bindSelectedTextContentToExpression = async ({
   } catch (error) {
     const dialogText = await bindingDialog.innerText().catch(() => "");
     throw new Error(
-      `Expected Text Content binding ${JSON.stringify(expression)} to save. Binding dialog: ${dialogText}`,
+      `Expected Text Content binding ${JSON.stringify(
+        expression
+      )} to save. Binding dialog: ${dialogText}`,
       { cause: error }
     );
   }
-  await waitForSyncStatus({ page, status: "idle" });
   await page.keyboard.press("Escape");
+};
+
+export const createStringVariable = async ({
+  page,
+  name,
+  value,
+}: {
+  page: Page;
+  name: string;
+  value: string;
+}) => {
+  await openNewVariablePanel({ page });
+  await fillVariableName({ page, name });
+  await page.getByLabel("Value").last().fill(value);
+  await closeNewVariablePanel({ page, name });
 };
 
 export const createHttpResourceVariable = async ({
@@ -109,9 +138,9 @@ export const createHttpResourceVariable = async ({
 }) => {
   await openNewVariablePanel({ page });
   await fillVariableName({ page, name });
-  await selectVariableType({ page, next: "Resource" });
+  await selectVariableType({ page, next: "REST resource" });
   await page.getByRole("textbox", { name: "URL" }).fill(url);
-  await closeVariablePanelAndWaitForSave({ page });
+  await closeNewVariablePanel({ page, name });
 };
 
 export const createGraphqlResourceVariable = async ({
@@ -127,32 +156,25 @@ export const createGraphqlResourceVariable = async ({
 }) => {
   await openNewVariablePanel({ page });
   await fillVariableName({ page, name });
-  await selectVariableType({ page, next: "GraphQL" });
+  await selectVariableType({ page, next: "GraphQL resource" });
   await page.getByRole("textbox", { name: "URL" }).fill(url);
   await page.getByRole("textbox", { name: "Query" }).fill(query);
-  await closeVariablePanelAndWaitForSave({ page });
+  await closeNewVariablePanel({ page, name });
 };
 
 export const createSystemResourceVariable = async ({
   page,
   name,
-  resource = "Sitemap",
+  resource = "Sitemap resource",
 }: {
   page: Page;
   name: string;
-  resource?: "Sitemap" | "Current date" | "Assets";
+  resource?: "Sitemap resource" | "Current date resource" | "Assets resource";
 }) => {
   await openNewVariablePanel({ page });
   await fillVariableName({ page, name });
-  await selectVariableType({ page, next: "System resource" });
-  if (resource !== "Sitemap") {
-    await getVariableForm(page)
-      .getByText("Resource", { exact: true })
-      .locator("xpath=following::button[1]")
-      .click();
-    await page.getByRole("option", { name: resource, exact: true }).click();
-  }
-  await closeVariablePanelAndWaitForSave({ page });
+  await selectVariableType({ page, next: resource });
+  await closeNewVariablePanel({ page, name });
 };
 
 export const startJsonResourceServer = async ({ title }: { title: string }) => {

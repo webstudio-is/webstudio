@@ -14,7 +14,7 @@ Commands & search speeds up the building process and introduces new shortcuts.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/commands-search-dark.png">
-  <img src="../../.gitbook/assets/commands-search-light.png" alt="Commands and search dialog listing Builder commands and their keyboard shortcuts">
+  <img src="../../.gitbook/assets/commands-search-light.png" alt="Commands and search dialog listing Builder commands and their keyboard shortcuts" width="502">
 </picture>
 
 {% embed url="https://youtu.be/ofUP0Uc_ttY" %}
@@ -61,4 +61,4 @@ Each category in the Commands Panel shows a counter indicating how many items it
 - [Anatomy of the Webstudio builder](anatomy-of-the-webstudio-builder.md) – Overview of the Builder interface
 - [Design tokens](design-tokens.md) – Manage reusable style packages
 - [CSS variables](css-variables.md) – Manage CSS custom properties
-- [Data variables](variables.md) – Manage data variables in your project
+- [Variables](variables.md) – Manage data variables in your project

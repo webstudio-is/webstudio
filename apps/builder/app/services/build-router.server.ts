@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import {
   AuthorizationError,
   authorizeProject,
@@ -28,6 +29,7 @@ import {
   importProjectBundleInput,
   bundleVersion,
   publishedProjectBundle,
+  historicalPublishedProjectBundle,
 } from "@webstudio-is/protocol";
 import { removeAgentInstructionsFromProjectSettings } from "@webstudio-is/project-build";
 import { hydrateRestorePointTransaction } from "@webstudio-is/project-build/project-session";
@@ -50,6 +52,32 @@ import {
 } from "./api-build.server";
 import { assertApiProjectPermit } from "./api-permits.server";
 import { loadContentDatabasePublishDiagnostics } from "./content-database-publish-diagnostics.server";
+import {
+  publishValidationInput,
+  validatePublish,
+} from "./publish-validation.server";
+import {
+  importBatchAssets,
+  importBatchAssetsInput,
+} from "./page-copy-import.server";
+import {
+  commitPageCopyPatch,
+  commitPageCopyPatchInput,
+  createPageCopyAssetFolder,
+  createProjectAssetFolderInput,
+  getPageCopyDestination,
+  getPageCopyDestinationInput,
+  getPageCopySource,
+  issuePageCopySourceGrant,
+  listPageCopyAssetFolders,
+  listPageCopyAssets,
+  projectScopeInput,
+  relinkPageCopyAssets,
+  relinkPageCopyAssetsInput,
+  reservePageCopyAsset,
+  reservePageCopyAssetInput,
+} from "./page-copy-control.server";
+import { pageCopyGrantInput } from "./page-copy-grant-route.server";
 
 const projectBundleInput = z.object({
   projectId: z.string(),
@@ -151,7 +179,7 @@ const createImportProjectBundleHandler =
         });
         return await importPublishedProjectBundle({
           ctx,
-          data: publishedProjectBundle.parse(JSON.parse(text)),
+          data: historicalPublishedProjectBundle.parse(JSON.parse(text)),
           ignoreVersionCheck: input.ignoreVersionCheck,
           projectId: input.projectId,
         });
@@ -307,6 +335,24 @@ export const buildRouter = router({
       );
     }),
 
+  validatePublish: procedure
+    .input(publishValidationInput)
+    .query(async ({ ctx, input }) => {
+      if (
+        ctx.apiClient.type !== "browser" ||
+        (await authorizeProject.hasProjectPermit(
+          { projectId: input.projectId, permit: "view" },
+          ctx
+        )) === false
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "You don't have access to this project",
+        });
+      }
+      return await validatePublish({ ctx, input });
+    }),
+
   contentDatabasePublishDiagnostics: procedure
     .input(z.object({ projectId: z.string() }))
     .query(async ({ ctx, input }) => {
@@ -326,6 +372,7 @@ export const buildRouter = router({
     .input(checkProjectBuildPermissionInput)
     .query(async ({ ctx, input }) => {
       await assertProjectBuildPermit({ ctx, projectId: input.projectId });
+      return { supportsStructuredImportErrors: true };
     }),
 
   importProjectBundle: procedure.input(importProjectBundleInput).mutation(
@@ -335,6 +382,45 @@ export const buildRouter = router({
       removeStagedUpload,
     })
   ),
+  importAssets: procedure
+    .input(importBatchAssetsInput)
+    .mutation(importBatchAssets),
+
+  listProjectAssets: procedure
+    .input(projectScopeInput)
+    .query(listPageCopyAssets),
+
+  listProjectAssetFolders: procedure
+    .input(projectScopeInput)
+    .query(listPageCopyAssetFolders),
+
+  createProjectAssetFolder: procedure
+    .input(createProjectAssetFolderInput)
+    .mutation(createPageCopyAssetFolder),
+
+  getPageCopySource: procedure
+    .input(projectScopeInput)
+    .query(getPageCopySource),
+
+  issuePageCopySourceGrant: procedure
+    .input(pageCopyGrantInput)
+    .mutation(issuePageCopySourceGrant),
+
+  getPageCopyDestination: procedure
+    .input(getPageCopyDestinationInput)
+    .query(getPageCopyDestination),
+
+  reservePageCopyAsset: procedure
+    .input(reservePageCopyAssetInput)
+    .mutation(reservePageCopyAsset),
+
+  relinkPageCopyAssets: procedure
+    .input(relinkPageCopyAssetsInput)
+    .mutation(relinkPageCopyAssets),
+
+  commitPageCopyPatch: procedure
+    .input(commitPageCopyPatchInput)
+    .mutation(commitPageCopyPatch),
 
   restorePoint: procedure
     .input(buildRestorePointInput)

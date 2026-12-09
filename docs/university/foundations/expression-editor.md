@@ -6,7 +6,7 @@ description: >-
 
 # ➕ Expression editor
 
-<figure><img src="../../.gitbook/assets/webstudio-expression-editor.png" alt="Binding popover with variables and an expression that reads a CMS title"><figcaption></figcaption></figure>
+<figure><picture><source srcset="../../.gitbook/assets/webstudio-expression-editor-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/webstudio-expression-editor-light.png" alt="Heading Text Content binding to the demo post title" width="490"></picture><figcaption></figcaption></figure>
 
 Expression editor is available on every field when clicking the “+” button.
 
@@ -23,7 +23,7 @@ Hint: Expand Expression editor to work within a larger window.
 
 Binding is when you “connect” or “map” various values to fields within Webstudio. For example, when creating a Dynamic Page for a blog, only one page exists in Webstudio, but the values within that page dynamically change based on the URL viewed. The dynamic aspect is enabled by _binding_ the various CMS fields to Webstudio components.
 
-You will see [Variables](variables.md) within the Expression editor. You can click on the variable or type it in to bind its value to the field. But many times, the value you are looking for is a child within the variable.
+Click a variable to preview its data. To insert a variable or value path, hover over or focus its row and choose Insert. You can also type an expression or use autocomplete. The Expression result panel shows the current value of the expression, or an error if it cannot be evaluated.
 
 Take, for example, the value of a custom Variable called CMS Data:
 
@@ -100,7 +100,7 @@ This expression will now show “false” meaning “turn this off” if the rel
 
 ## Related
 
-- [Data variables](variables.md) – Define and use data throughout your pages
+- [Variables](variables.md) – Define and use data throughout your pages
 - [CMS](cms.md) – Connect to external content management systems
 - [Dynamic 404 handling](cms.md#handling-dynamic-404s) – Return 404 when CMS data is missing on a dynamic page
 - [Collection](../core-components/collection.md) – Iterate over data to create dynamic lists

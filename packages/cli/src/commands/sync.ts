@@ -4,6 +4,7 @@ import { cwd } from "node:process";
 import { spinner } from "@clack/prompts";
 import {
   bundleVersion,
+  historicalPublishedProjectBundle,
   publishedProjectBundle,
   type PublishedProjectBundle,
 } from "@webstudio-is/protocol";
@@ -30,7 +31,12 @@ import {
   createBuilderStateFromBuildData,
   createSerializedBuilderBuildDataFromState,
 } from "@webstudio-is/project-build/state";
-import { migratePages } from "@webstudio-is/project-migrations/pages";
+import { migrateResourceFormInstancesMutable } from "@webstudio-is/project-migrations";
+import {
+  hasHistoricalFormComponentIdentityVersion,
+  migratePages,
+  serializePages,
+} from "@webstudio-is/project-migrations/pages";
 import {
   createBuildContentCompilationPlan,
   createPublishedBuildContentCompilationPlan,
@@ -43,8 +49,12 @@ import {
 import {
   createReachableAssetContentCompilationPlan,
   getHomePage,
+  getMimeTypeByFilename,
 } from "@webstudio-is/sdk";
-import { parseContentDatabaseMaxBytes } from "@webstudio-is/content-engine";
+import {
+  getDocumentFormatByContentType,
+  parseContentDatabaseMaxBytes,
+} from "@webstudio-is/content-engine";
 import {
   compileContentSource,
   compileContentUntilPlanIsStable,
@@ -64,6 +74,7 @@ import {
 
 // Builder data uses arrays rather than the keyed pairs in an export bundle.
 const builderData = serializedBuild.extend({
+  pages: historicalPublishedProjectBundle.shape.build.shape.pages,
   breakpoints: breakpoint.array(),
   styles: styleDecl.array(),
   styleSources: styleSource.array(),
@@ -87,7 +98,11 @@ const loadCurrentProjectBundle = async (
   ) {
     throw new Error("Source project does not match the linked project");
   }
+  const hasModernFormMarker = hasHistoricalFormComponentIdentityVersion(
+    data.pages
+  );
   const pages = migratePages(data.pages);
+  migrateResourceFormInstancesMutable(data.instances, hasModernFormMarker);
   const state = createBuilderStateFromBuildData({ ...data, pages });
   return publishedProjectBundle.parse({
     bundleVersion,
@@ -143,7 +158,11 @@ export const syncOptions = (yargs: CommonYargsArgv) =>
       describe: "[Experimental] Service token",
     });
 
-type SyncOptions = Partial<StrictYargsOptionsToInterface<typeof syncOptions>>;
+type SyncOptions = Partial<
+  StrictYargsOptionsToInterface<typeof syncOptions>
+> & {
+  assets?: boolean;
+};
 
 const unpublishedProjectBundleMessage = [
   "The selected build cannot be exported.",
@@ -206,14 +225,11 @@ export const sync = async (
     try {
       connection = await dependencies.resolveApiConnection(dependencies);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      syncing.stop(
-        message.includes("Local config file")
-          ? "Local config file is not found. Please make sure current directory is a webstudio project"
-          : message.includes("Project config")
-            ? "Project config is not found, please run webstudio link"
-            : message,
-        2
+      stopSpinnerWithError(
+        syncing,
+        error,
+        "Unable to load project configuration",
+        "sync"
       );
       throw new HandledCliError();
     }
@@ -248,13 +264,33 @@ export const sync = async (
     throw new HandledCliError();
   }
 
-  const createContentSource = () =>
+  const hasModernFormMarker = hasHistoricalFormComponentIdentityVersion(
+    project.build.pages
+  );
+  const canonicalInstances = project.build.instances.map(
+    ([id, instance]) => [id, { ...instance }] as [string, typeof instance]
+  );
+  migrateResourceFormInstancesMutable(
+    canonicalInstances.map(([, instance]) => instance),
+    hasModernFormMarker
+  );
+  project = publishedProjectBundle.parse({
+    ...project,
+    build: {
+      ...project.build,
+      pages: serializePages(migratePages(project.build.pages)),
+      instances: canonicalInstances,
+    },
+  });
+
+  const createContentSource = (metadataOnlyNonDocumentAssets = false) =>
     createFileSystemContentSource({
       projectId: project.build.projectId,
       assets: project.assets,
       folders: new Map(
         (project.assetFolders ?? []).map((folder) => [folder.id, folder])
       ),
+      metadataOnlyNonDocumentAssets,
     });
 
   const isStaticBuild = project.build.deployment?.destination === "static";
@@ -280,12 +316,36 @@ export const sync = async (
     publicationPlan?.queries.some(({ id }) =>
       id.startsWith("__content-block-mdx__:")
     ) === true;
+  const metadataOnlyNonDocumentAssets =
+    options.assets === false &&
+    options.buildId !== undefined &&
+    project.build.deployment?.destination === "saas" &&
+    needsMdxCompilation &&
+    publicationPlan?.queries.some(
+      ({ id, content }) =>
+        !id.startsWith("__content-block-mdx__:") &&
+        (content.mode === "full" || content.mode === "range")
+    ) !== true;
   const assetsToDownload =
-    options.buildId !== undefined && !isStaticBuild && !needsMdxCompilation
-      ? project.assets.filter(
-          (asset) => asset.format !== "md" && asset.format !== "mdx"
-        )
-      : project.assets;
+    options.assets === false &&
+    options.buildId !== undefined &&
+    project.build.deployment?.destination === "saas" &&
+    !needsMdxCompilation
+      ? []
+      : metadataOnlyNonDocumentAssets
+        ? project.assets.filter(
+            (asset) =>
+              getDocumentFormatByContentType(
+                getMimeTypeByFilename(asset.name)
+              ) !== undefined
+          )
+        : options.buildId !== undefined &&
+            !isStaticBuild &&
+            !needsMdxCompilation
+          ? project.assets.filter(
+              (asset) => asset.format !== "md" && asset.format !== "mdx"
+            )
+          : project.assets;
   if (assetsToDownload.length > 0) {
     syncing.message(`Downloading ${assetsToDownload.length} asset files`);
     if (project.origin === undefined) {
@@ -321,7 +381,7 @@ export const sync = async (
     const plan = candidateDiscoveryPlan ?? publicationPlan;
     if (plan !== undefined) {
       syncing.message("Preparing local content index");
-      const source = createContentSource();
+      const source = createContentSource(metadataOnlyNonDocumentAssets);
       const maxBytes = getPublishedMdxContentDatabaseMaxBytes({
         baseBytes: parseContentDatabaseMaxBytes(
           process.env.CONTENT_DATABASE_MAX_BYTES
@@ -396,4 +456,8 @@ export const sync = async (
       ? `Project bundle synchronized; AGENTS.md blocked by user-owned file at ${agents.path}. Next: webstudio build`
       : `Project bundle synchronized successfully (AGENTS.md: ${agents.status}). Next: webstudio build`
   );
+
+  return project.build.deployment?.destination === "static"
+    ? project.build.deployment.templates
+    : undefined;
 };

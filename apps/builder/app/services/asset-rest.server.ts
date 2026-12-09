@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { json } from "@remix-run/server-runtime";
 import {
   ContentCollectionError,
@@ -18,8 +19,8 @@ import {
   PostgresAssetRepository,
 } from "@webstudio-is/asset-uploader/server";
 import type { ProjectPermit } from "@webstudio-is/trpc-interface/index.server";
-import { assetFolderIssue } from "@webstudio-is/sdk";
 import { assetResourceLimits } from "@webstudio-is/sdk/asset-resource-limits";
+import { InvalidAssetFileNameError } from "@webstudio-is/sdk";
 import { parseBuilderUrl } from "@webstudio-is/protocol";
 import { assetDescriptionEncoding } from "@webstudio-is/protocol/asset-resource-api";
 import { ZodError } from "zod";
@@ -209,10 +210,28 @@ export const createAssetRestRepository = async (
     permit
   );
 
+const trpcErrorStatusByCode: Partial<Record<TRPCError["code"], number>> = {
+  BAD_REQUEST: 400,
+  UNAUTHORIZED: 401,
+  FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  METHOD_NOT_SUPPORTED: 405,
+  TIMEOUT: 408,
+  CONFLICT: 409,
+  PRECONDITION_FAILED: 412,
+  PAYLOAD_TOO_LARGE: 413,
+  UNPROCESSABLE_CONTENT: 422,
+  TOO_MANY_REQUESTS: 429,
+  CLIENT_CLOSED_REQUEST: 499,
+};
+
 const getAssetRestErrorStatus = (error: unknown) => {
   const authorizationFailure = getApiAuthorizationFailure(error);
   if (authorizationFailure !== undefined) {
     return authorizationFailure.status;
+  }
+  if (error instanceof TRPCError) {
+    return trpcErrorStatusByCode[error.code] ?? 500;
   }
   if (error instanceof AssetRepositoryNotFoundError) {
     return 404;
@@ -229,7 +248,9 @@ const getAssetRestErrorStatus = (error: unknown) => {
   if (
     error instanceof ZodError &&
     error.issues.some(
-      ({ message }) => message === assetFolderIssue.duplicateName
+      (issue) =>
+        issue.code === "custom" &&
+        issue.params?.assetFolderIssue === "duplicateName"
     )
   ) {
     return 409;
@@ -244,7 +265,11 @@ const getAssetRestErrorStatus = (error: unknown) => {
   ) {
     return 413;
   }
-  if (error instanceof AssetRestRequestError || error instanceof ZodError) {
+  if (
+    error instanceof AssetRestRequestError ||
+    error instanceof InvalidAssetFileNameError ||
+    error instanceof ZodError
+  ) {
     return 400;
   }
   return 500;

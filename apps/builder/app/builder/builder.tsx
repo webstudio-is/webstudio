@@ -4,6 +4,7 @@ import { TooltipProvider } from "@radix-ui/react-tooltip";
 import {
   theme,
   Box,
+  GlobalProgress,
   Toaster,
   type CSS,
   Flex,
@@ -16,6 +17,7 @@ import type { Role } from "@webstudio-is/project";
 import { initializeClientSync, getSyncClient } from "~/shared/sync/sync-client";
 import { usePreventUnload } from "~/shared/sync/project-queue";
 import { usePublish, $publisher } from "~/shared/pubsub";
+import { subscribePreviewFormRequests } from "~/shared/preview-form-parent";
 import { Inspector } from "./inspector";
 import { Topbar } from "./shared/topbar";
 import { Footer } from "./features/footer";
@@ -43,6 +45,7 @@ import { $settings, type Settings } from "./shared/client-settings";
 import { builderUrl, getCanvasUrl } from "~/shared/router-utils";
 import { BlockingAlerts } from "./features/blocking-alerts";
 import { useSyncPageUrl } from "~/shared/pages";
+import { PreviewNavigationObserver } from "~/shared/pages/use-switch-page";
 import { useMount, useUnmount } from "~/shared/hook-utils/use-mount";
 import { subscribeCommands } from "~/builder/shared/commands";
 import { ProjectSettings } from "~/shared/project-settings";
@@ -53,6 +56,7 @@ import {
   $isCloneDialogOpen,
   $isUiHidden,
   $loadingState,
+  openBuilderView,
 } from "./shared/nano-states";
 import { $pages } from "~/shared/sync/data-stores";
 import { CloneProjectDialog } from "~/shared/clone-project";
@@ -329,12 +333,16 @@ export const Builder = (props: BuilderProps) => {
   });
 
   const dataLoadingState = useStore($dataLoadingState);
-  useSyncPageUrl({ isDataLoaded: dataLoadingState === "loaded" });
+  useSyncPageUrl({
+    isDataLoaded: dataLoadingState === "loaded",
+    onView: openBuilderView,
+  });
 
   const [publish, publishRef] = usePublish();
   useEffect(() => {
     $publisher.set({ publish });
   }, [publish]);
+  useEffect(() => subscribePreviewFormRequests(publish), [publish]);
 
   const project = useStore($project);
 
@@ -415,6 +423,7 @@ export const Builder = (props: BuilderProps) => {
 
   return (
     <TooltipProvider>
+      {isPreviewMode && <PreviewNavigationObserver />}
       <div
         style={{ display: "contents" }}
         onPointerDown={inertHandlers.onPointerDown}
@@ -477,6 +486,7 @@ export const Builder = (props: BuilderProps) => {
                 bottom: 0,
                 width: 1,
                 background: cssVar("--border-default"),
+                zIndex: 1,
               },
             }}
           >
@@ -531,6 +541,7 @@ export const Builder = (props: BuilderProps) => {
         <TemplateNameConfirmationDialog />
         <RemoteDialog />
         <Toaster />
+        <GlobalProgress />
       </div>
     </TooltipProvider>
   );

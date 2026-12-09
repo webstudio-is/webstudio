@@ -1,6 +1,7 @@
 import { describe, test, expect } from "vitest";
 import { CompletionContext } from "@codemirror/autocomplete";
-import { EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState } from "@codemirror/state";
+import { ensureSyntaxTree } from "@codemirror/language";
 import { javascript } from "@codemirror/lang-javascript";
 import {
   allowedArrayMethods,
@@ -12,6 +13,7 @@ import {
   generateCompletionOptions,
   getCompletionTarget,
   getCompletionReplacement,
+  getExpressionPathInsertion,
 } from "./expression-editor";
 
 type CompletionReplacement = ReturnType<typeof getCompletionReplacement>;
@@ -533,6 +535,442 @@ describe("generateCompletionOptions", () => {
         { label: "nested", detail: "JSON" },
         { label: "arr", detail: "JSON" },
       ]);
+    });
+  });
+});
+
+describe("getExpressionPathInsertion", () => {
+  const applyPathInsertion = (
+    doc: string,
+    path: string,
+    anchor: number,
+    head = anchor
+  ) => {
+    const state = EditorState.create({
+      doc,
+      selection: { anchor, head },
+      extensions: [javascript({})],
+    });
+    const insertion = getExpressionPathInsertion(state, path);
+    const transactionSpec =
+      typeof insertion === "string"
+        ? state.replaceSelection(insertion)
+        : {
+            changes: insertion,
+            selection: { anchor: insertion.from + insertion.insert.length },
+          };
+    return state.update(transactionSpec).state.doc.toString();
+  };
+
+  test("inserts directly in empty editor or after operators", () => {
+    expect(applyPathInsertion("", "sanity_url", 0)).toBe("sanity_url");
+    expect(
+      applyPathInsertion(
+        "sanity_url + ",
+        "company$32$name",
+        "sanity_url + ".length
+      )
+    ).toBe("sanity_url + company$32$name");
+  });
+
+  test("separates from immediately preceding identifier with +", () => {
+    expect(
+      applyPathInsertion("sanity_url", "company$32$name", "sanity_url".length)
+    ).toBe("sanity_url + company$32$name");
+    expect(
+      applyPathInsertion(
+        "collection.data",
+        "company$32$name",
+        "collection.data".length
+      )
+    ).toBe("collection.data + company$32$name");
+  });
+
+  test("replaces selected sub-expressions without adding extra operators", () => {
+    expect(
+      applyPathInsertion(
+        "first.title + suffix",
+        "collection.data",
+        0,
+        "first.title".length
+      )
+    ).toBe("collection.data + suffix");
+  });
+
+  describe("template literal insertion", () => {
+    test("wraps inserted path in ${...} inside template-literal text", () => {
+      expect(applyPathInsertion("`hello  world`", "user.name", 7)).toBe(
+        "`hello ${user.name} world`"
+      );
+      expect(applyPathInsertion("`hello`", "user.name", 1)).toBe(
+        "`${user.name}hello`"
+      );
+      expect(applyPathInsertion("`hello`", "user.name", 6)).toBe(
+        "`hello${user.name}`"
+      );
+      expect(applyPathInsertion("``", "user.name", 1)).toBe("`${user.name}`");
+    });
+
+    test("inserts bare path outside template delimiters", () => {
+      expect(applyPathInsertion("`hello`", "user.name", 0)).toBe(
+        "user.name`hello`"
+      );
+      expect(applyPathInsertion("`hello`", "user.name", 7)).toBe(
+        "`hello`user.name"
+      );
+    });
+
+    test("handles unclosed template literals", () => {
+      expect(applyPathInsertion("`hello ", "user.name", 7)).toBe(
+        "`hello ${user.name}"
+      );
+      expect(applyPathInsertion("`hello \\`", "user.name", 9)).toBe(
+        "`hello \\`${user.name}"
+      );
+    });
+
+    test("inserts bare path inside ${...} and ${path} outside ${...}", () => {
+      expect(applyPathInsertion("`hello ${} world`", "user.name", 9)).toBe(
+        "`hello ${user.name} world`"
+      );
+      expect(applyPathInsertion("`hello ${a + } world`", "user.name", 13)).toBe(
+        "`hello ${a + user.name} world`"
+      );
+      expect(
+        applyPathInsertion("`hello ${a} world`", "user.name", "`hello ".length)
+      ).toBe("`hello ${user.name}${a} world`");
+      expect(
+        applyPathInsertion(
+          "`hello ${a} world`",
+          "user.name",
+          "`hello ${a}".length
+        )
+      ).toBe("`hello ${a}${user.name} world`");
+      expect(
+        applyPathInsertion("`hello ${a}`", "user.name", "`hello ${a}".length)
+      ).toBe("`hello ${a}${user.name}`");
+    });
+
+    test("preserves adjacency separator inside ${...}", () => {
+      expect(
+        applyPathInsertion("`hello ${a}`", "user.name", "`hello ${a".length)
+      ).toBe("`hello ${a + user.name}`");
+    });
+
+    test("handles escaped \\${ and escaped backticks", () => {
+      expect(applyPathInsertion("`hello \\${a} `", "user.name", 13)).toBe(
+        "`hello \\${a} ${user.name}`"
+      );
+      expect(applyPathInsertion("`hello \\` `", "user.name", 10)).toBe(
+        "`hello \\` ${user.name}`"
+      );
+      // Before `\${a}`, inserted path becomes a real interpolation.
+      expect(applyPathInsertion("`\\${a}`", "user.name", 1)).toBe(
+        "`${user.name}\\${a}`"
+      );
+      // Even preceding backslashes (`\\` before `${a}`): inserted path is a real interpolation.
+      expect(applyPathInsertion("`\\\\${a}`", "user.name", 3)).toBe(
+        "`\\\\${user.name}${a}`"
+      );
+      expect(applyPathInsertion("`hello \\\\`", "user.name", 9)).toBe(
+        "`hello \\\\${user.name}`"
+      );
+      // Strictly inside an Escape token within template text: replaces the Escape
+      // with `${path}` followed by the original escape sequence so `${path}` is
+      // an active interpolation and the escape sequence is preserved.
+      const escapedDollarResult = applyPathInsertion(
+        "`\\${a}`",
+        "user.name",
+        2
+      );
+      expect(escapedDollarResult).toBe("`${user.name}\\${a}`");
+      expect(applyPathInsertion("`\\\\\\${a}`", "user.name", 4)).toBe(
+        "`\\\\${user.name}\\${a}`"
+      );
+      expect(applyPathInsertion("`hello \\`", "user.name", 8)).toBe(
+        "`hello ${user.name}\\`"
+      );
+      const escapedNewlineResult = applyPathInsertion(
+        "`hello \\n\\t`",
+        "user.name",
+        8
+      );
+      expect(escapedNewlineResult).toBe("`hello ${user.name}\\n\\t`");
+
+      const parseNodes = (doc: string) => {
+        const state = EditorState.create({
+          doc,
+          extensions: [javascript({})],
+        });
+        const nodes: Array<{ name: string; text: string; isError: boolean }> =
+          [];
+        ensureSyntaxTree(state, doc.length, 1000)?.iterate({
+          enter(node) {
+            nodes.push({
+              name: node.name,
+              text: doc.slice(node.from, node.to),
+              isError: node.type.isError,
+            });
+          },
+        });
+        return nodes;
+      };
+
+      const dollarNodes = parseNodes(escapedDollarResult);
+      expect(dollarNodes.some((node) => node.isError)).toBe(false);
+      expect(dollarNodes).toContainEqual({
+        name: "Interpolation",
+        text: "${user.name}",
+        isError: false,
+      });
+
+      const newlineNodes = parseNodes(escapedNewlineResult);
+      expect(newlineNodes.some((node) => node.isError)).toBe(false);
+      expect(newlineNodes).toContainEqual({
+        name: "Interpolation",
+        text: "${user.name}",
+        isError: false,
+      });
+    });
+
+    test("handles malformed/incomplete template nodes with a real closing backtick", () => {
+      expect(applyPathInsertion("`hello ${a + }`", "user.name", 13)).toBe(
+        "`hello ${a + user.name}`"
+      );
+      expect(applyPathInsertion("`hello ${a + }`", "user.name", 14)).toBe(
+        "`hello ${a + }${user.name}`"
+      );
+      expect(applyPathInsertion("`hello ${a + } `", "user.name", 15)).toBe(
+        "`hello ${a + } ${user.name}`"
+      );
+      expect(applyPathInsertion("`hello ${a + }`", "user.name", 15)).toBe(
+        "`hello ${a + }`user.name"
+      );
+      expect(applyPathInsertion("`hello ${`", "user.name", 10)).toBe(
+        "`hello ${`${user.name}"
+      );
+    });
+
+    test("handles nested template literals", () => {
+      const nested = "`outer ${`inner ${x}`}`";
+      expect(
+        applyPathInsertion(nested, "user.name", "`outer ${`inner ".length)
+      ).toBe("`outer ${`inner ${user.name}${x}`}`");
+      expect(
+        applyPathInsertion(nested, "user.name", "`outer ${`inner ${".length)
+      ).toBe("`outer ${`inner ${user.namex}`}`");
+      expect(
+        applyPathInsertion(nested, "user.name", "`outer ${`inner ${x}`}".length)
+      ).toBe("`outer ${`inner ${x}`}${user.name}`");
+    });
+
+    test("handles selections inside and across template literals", () => {
+      expect(
+        applyPathInsertion(
+          "`hello world`",
+          "user.name",
+          "`hello ".length,
+          "`hello world".length
+        )
+      ).toBe("`hello ${user.name}`");
+      expect(
+        applyPathInsertion("`hello`", "user.name", 0, "`hello`".length)
+      ).toBe("user.name");
+      expect(
+        applyPathInsertion(
+          "`hello ${a}`",
+          "user.name",
+          "`hello ".length,
+          "`hello ${a}".length
+        )
+      ).toBe("`hello user.name`");
+    });
+
+    test("does not wrap in ${...} inside ordinary strings or comments", () => {
+      expect(applyPathInsertion('"hello "', "user.name", 7)).toBe(
+        '"hello user.name"'
+      );
+      expect(applyPathInsertion("'hello '", "user.name", 7)).toBe(
+        "'hello user.name'"
+      );
+      expect(applyPathInsertion("// `hello` ", "user.name", 11)).toBe(
+        "// `hello` user.name"
+      );
+      expect(applyPathInsertion("/* `hello` */", "user.name", 10)).toBe(
+        "/* `hello`user.name */"
+      );
+    });
+
+    test("falls back safely on partial ${ delimiter", () => {
+      expect(applyPathInsertion("`hello ${a}`", "user.name", 8)).toBe(
+        "`hello $user.name{a}`"
+      );
+    });
+  });
+
+  describe("static data path replacement", () => {
+    test("replaces full static dot path when caret is strictly inside", () => {
+      expect(applyPathInsertion("system.search", "other.path", 3)).toBe(
+        "other.path"
+      );
+      expect(applyPathInsertion("system.search", "other.path", 6)).toBe(
+        "other.path"
+      );
+      expect(applyPathInsertion("system.search", "other.path", 7)).toBe(
+        "other.path"
+      );
+      expect(applyPathInsertion("system.search", "other.path", 10)).toBe(
+        "other.path"
+      );
+      expect(applyPathInsertion("a.b.c", "other.path", 3)).toBe("other.path");
+    });
+
+    test("replaces root variable and encoded variable names when strictly inside", () => {
+      expect(applyPathInsertion("system", "other.path", 3)).toBe("other.path");
+      expect(applyPathInsertion("company$32$name", "other.path", 7)).toBe(
+        "other.path"
+      );
+    });
+
+    test("replaces static numeric and string bracket paths when strictly inside", () => {
+      expect(applyPathInsertion("items[0]", "other.path", 6)).toBe(
+        "other.path"
+      );
+      expect(applyPathInsertion('system["search"]', "other.path", 10)).toBe(
+        "other.path"
+      );
+      expect(applyPathInsertion("system['search']", "other.path", 10)).toBe(
+        "other.path"
+      );
+      expect(applyPathInsertion('a.b[0]["cd"]', "other.path", 9)).toBe(
+        "other.path"
+      );
+    });
+
+    test("preserves normal insertion at path endpoints", () => {
+      expect(applyPathInsertion("system.search", "other.path", 0)).toBe(
+        "other.pathsystem.search"
+      );
+      expect(
+        applyPathInsertion(
+          "system.search",
+          "other.path",
+          "system.search".length
+        )
+      ).toBe("system.search + other.path");
+      expect(applyPathInsertion("system", "other.path", 0)).toBe(
+        "other.pathsystem"
+      );
+      expect(applyPathInsertion("system", "other.path", "system".length)).toBe(
+        "system + other.path"
+      );
+    });
+
+    test("preserves normal selection replacement when selection is non-empty", () => {
+      expect(applyPathInsertion("system.search", "other.path", 3, 10)).toBe(
+        "sysother.pathrch"
+      );
+    });
+
+    test("replaces static path inside ${...}, operators, parentheses, and call args", () => {
+      expect(
+        applyPathInsertion("`hello ${system.search}`", "other.path", 17)
+      ).toBe("`hello ${other.path}`");
+      expect(
+        applyPathInsertion("system.search + fallback", "other.path", 9)
+      ).toBe("other.path + fallback");
+      expect(applyPathInsertion("(system.search)", "other.path", 9)).toBe(
+        "(other.path)"
+      );
+      expect(applyPathInsertion("fn(system.search)", "other.path", 11)).toBe(
+        "fn(other.path)"
+      );
+    });
+
+    test("falls back safely for dynamic computed access, calls, optional chaining, and incomplete syntax", () => {
+      expect(applyPathInsertion("system[idx]", "other.path", 8)).toBe(
+        "system[other.path]"
+      );
+      expect(applyPathInsertion("system[idx]", "other.path", 3)).toBe(
+        "sysother.pathtem[idx]"
+      );
+      expect(applyPathInsertion("system.search()", "other.path", 9)).toBe(
+        "system.seother.patharch()"
+      );
+      expect(applyPathInsertion("items.slice(0)", "other.path", 8)).toBe(
+        "items.slother.pathice(0)"
+      );
+      expect(applyPathInsertion("(system.search)()", "other.path", 10)).toBe(
+        "(system.seother.patharch)()"
+      );
+      expect(applyPathInsertion("((system.search))()", "other.path", 11)).toBe(
+        "((system.seother.patharch))()"
+      );
+      expect(applyPathInsertion("new system.Search()", "other.path", 13)).toBe(
+        "new system.Seother.patharch()"
+      );
+      expect(
+        applyPathInsertion("new (system.Search)()", "other.path", 14)
+      ).toBe("new (system.Seother.patharch)()");
+      expect(applyPathInsertion("system.tag`hello`", "other.path", 9)).toBe(
+        "system.taother.pathg`hello`"
+      );
+      expect(applyPathInsertion("(system.tag)`hello`", "other.path", 10)).toBe(
+        "(system.taother.pathg)`hello`"
+      );
+      expect(
+        applyPathInsertion("new Fn(system.search)", "other.path", 16)
+      ).toBe("new Fn(other.path)");
+      expect(applyPathInsertion("fn((system.search))", "other.path", 13)).toBe(
+        "fn((other.path))"
+      );
+      expect(
+        applyPathInsertion("tag`${system.search}`", "other.path", 15)
+      ).toBe("tag`${other.path}`");
+      expect(applyPathInsertion("system?.search", "other.path", 10)).toBe(
+        "system?.seother.patharch"
+      );
+      expect(applyPathInsertion("system.", "other.path", 3)).toBe(
+        "sysother.pathtem."
+      );
+      expect(applyPathInsertion('system["search', "other.path", 10)).toBe(
+        'system["seother.patharch'
+      );
+    });
+
+    test("does not treat strings or comments as static data paths", () => {
+      expect(applyPathInsertion('"system.search"', "other.path", 9)).toBe(
+        '"system.sother.pathearch"'
+      );
+      expect(applyPathInsertion("// system.search", "other.path", 11)).toBe(
+        "// system.sother.pathearch"
+      );
+    });
+
+    test("falls back safely for multiple cursors/selections", () => {
+      const doc = "system.search + system.search";
+      const state = EditorState.create({
+        doc,
+        selection: EditorSelection.create([
+          EditorSelection.cursor(3),
+          EditorSelection.cursor(19),
+        ]),
+        extensions: [
+          javascript({}),
+          EditorState.allowMultipleSelections.of(true),
+        ],
+      });
+      const insertion = getExpressionPathInsertion(state, "other.path");
+      const transactionSpec =
+        typeof insertion === "string"
+          ? state.replaceSelection(insertion)
+          : {
+              changes: insertion,
+              selection: { anchor: insertion.from + insertion.insert.length },
+            };
+      expect(state.update(transactionSpec).state.doc.toString()).toBe(
+        "sysother.pathtem.search + sysother.pathtem.search"
+      );
     });
   });
 });

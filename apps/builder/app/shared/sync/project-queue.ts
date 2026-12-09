@@ -1,3 +1,9 @@
+import {
+  guardedPageCopyRollbacks,
+  pageCopyGuards,
+  rejectGuardedPageCopy,
+} from "./page-copy-guards";
+import { draftPersistence } from "./draft-persistence";
 import { useEffect } from "react";
 import { atom } from "nanostores";
 import type { Project } from "@webstudio-is/project";
@@ -14,6 +20,7 @@ import {
   type SyncStatus,
 } from "@webstudio-is/sync-client";
 import { publicStaticEnv } from "~/env/env.static";
+import { $externalContentAssetStatuses } from "~/shared/external-content-mutations";
 import { createNativeClient, nativeClient } from "~/shared/trpc/trpc-client";
 import * as commandQueue from "./command-queue";
 import type { SyncStorage } from "~/shared/sync-client";
@@ -46,6 +53,11 @@ const transactionCompletion = createTransactionCompletionStore();
 export const $lastTransactionId = transactionCompletion.$lastTransactionId;
 export const onTransactionComplete =
   transactionCompletion.onTransactionComplete;
+export const reportTransactionCompletion = (id: string, success: boolean) => {
+  guardedPageCopyRollbacks.delete(id);
+  pageCopyGuards.delete(id);
+  transactionCompletion.completeTransaction(id, success);
+};
 export const onNextTransactionComplete =
   transactionCompletion.onNextTransactionComplete;
 
@@ -187,6 +199,7 @@ const pollQueue = async (signal: AbortSignal) => {
         }
 
         // stop synchronization and wait til user reload
+        draftPersistence.invalidate(command.projectId);
         $syncStatus.set({ status: "fatal", error });
 
         if (shouldReload === false) {
@@ -210,7 +223,8 @@ const pollQueue = async (signal: AbortSignal) => {
     const { projectId, transactions } = command;
     const completeTransactions = (success: boolean) => {
       for (const transaction of transactions) {
-        transactionCompletion.completeTransaction(transaction.id, success);
+        draftPersistence.complete(projectId, transaction.id, success);
+        reportTransactionCompletion(transaction.id, success);
       }
     };
     const details = detailsMap.get(projectId);
@@ -267,6 +281,26 @@ const pollQueue = async (signal: AbortSignal) => {
             // stop retrying and wait next transactions
             continue polling;
           }
+          if (result.status === "partial" && transactions.length === 1) {
+            const transaction = transactions[0];
+            if (
+              transaction.pageCopyGuard !== undefined &&
+              result.entries.some(
+                (entry) =>
+                  entry.transactionId === transaction.id &&
+                  (entry.status === "rejected" ||
+                    (entry.status === "failed" &&
+                      entry.errors === "VERSION_CONFLICT"))
+              ) &&
+              rejectGuardedPageCopy(transaction.id)
+            ) {
+              // The guard rejected this isolated transaction before writing.
+              // It is safe to remove it from the queue and keep later edits.
+              draftPersistence.complete(projectId, transaction.id, true);
+              reportTransactionCompletion(transaction.id, false);
+              continue polling;
+            }
+          }
           // when versions mismatched ask user to reload
           // user may cancel to copy own state before reloading
           if (
@@ -295,11 +329,11 @@ const pollQueue = async (signal: AbortSignal) => {
                 const matchingEntries = result.entries.filter(
                   ({ transactionId }) => transactionId === transaction.id
                 );
-                transactionCompletion.completeTransaction(
-                  transaction.id,
+                const success =
                   matchingEntries.length > 0 &&
-                    matchingEntries.every(({ status }) => status === "accepted")
-                );
+                  matchingEntries.every(({ status }) => status === "accepted");
+                draftPersistence.complete(projectId, transaction.id, success);
+                reportTransactionCompletion(transaction.id, success);
               }
             } else {
               completeTransactions(false);
@@ -361,6 +395,7 @@ export class ServerSyncStorage implements SyncStorage {
 
   sendTransaction(transaction: Transaction<BuilderPatchChange[]>) {
     if (transaction.object === "server") {
+      draftPersistence.begin(this.projectId, transaction.id);
       $lastTransactionId.set(transaction.id);
       $syncStatus.set({ status: "syncing" });
       commandQueue.enqueue({
@@ -413,7 +448,10 @@ export const isSyncIdle = () => {
 export const usePreventUnload = () => {
   useEffect(() => {
     const handler = (event: BeforeUnloadEvent) => {
-      if ($hasUnsavedSyncChanges.get() === false) {
+      if (
+        $hasUnsavedSyncChanges.get() === false &&
+        $externalContentAssetStatuses.get().size === 0
+      ) {
         return;
       }
       event.preventDefault();

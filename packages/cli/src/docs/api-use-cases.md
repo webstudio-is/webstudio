@@ -100,7 +100,7 @@ MCP lets agents work on one configured Webstudio project. Agents can:
 - Update page metadata, SEO fields, auth settings, and marketplace metadata.
 - Insert components and styled JSX sections.
 - Create data-driven lists, grids, cards, and similar repeated UI from array or object data in one Collection operation.
-- Move, copy, wrap, unwrap, convert, rename, retag, and delete elements.
+- Move, copy, wrap, unwrap, convert, rename, retag, and delete instances.
 - Update text, rich text, props, bindings, and actions.
 - Create and update local styles, design tokens, style sources, and CSS variables.
 - Create static data variables and JSON variables.
@@ -331,6 +331,19 @@ Notes:
 - Variable substitutions are keyed by copied source-variable name and use typed variable values. The operation rejects missing or ambiguous names without committing a partial duplicate.
 - Existing expressions and cloned variable/resource references keep their remapped ids.
 
+## Copy a page from another project
+
+Link the source project in a separate directory using a share link with view, copy, and API access.
+Run the copy from the destination, which needs build and API access.
+
+Commands:
+
+- MCP tool: copy-page {"sourceProjectId":"<linkedSourceProjectId>","sourcePage":"/pricing","dryRun":true}
+
+Notes:
+
+Omit `dryRun` to copy the page. Use `targetFolderId` to choose a destination folder.
+
 ## List page templates
 
 Commands:
@@ -406,13 +419,13 @@ Commands:
 
 - MCP tool: delete-folder {"folderId":"<folderId>"}
 
-## List element instances
+## List instances
 
 Commands:
 
 - MCP tool: list-instances {"pagePath":"/","maxDepth":3}
 
-## Inspect one element instance
+## Inspect one instance
 
 Commands:
 
@@ -424,14 +437,14 @@ Commands:
 
 - MCP tool: insert-fragment {"parentInstanceId":"<instanceId>","fragment":"<section ws:style={css`padding: 32px;`}><h2>Product OS</h2><Switch><SwitchThumb /></Switch></section>"}
 - MCP tool: insert-component {"parentInstanceId":"<instanceId>","component":"@webstudio-is/sdk-components-react-radix:Switch"}
-- MCP tool: insert-component {"parentInstanceId":"<instanceId>","component":"Form"}
+- MCP tool: insert-component {"parentInstanceId":"<instanceId>","component":"ResourceForm"}
 
 Notes:
 
 - Use MCP `insert-fragment` as the default way to author styled component trees. It converts JSX to a structured fragment before mutation.
 - Use only exact component ids returned by `components.search`, `components.get`, or `templates.get`. Never derive or guess component ids.
 - Use lowercase HTML JSX such as `<div>` and `<form>`. The internal `ws:` namespace is not HTML-tag shorthand.
-- For Webstudio's complete form structure, discover the Form component and insert its automatic template with `insert-component` using component `"Form"`.
+- For Webstudio's complete form structure, discover the Form component and insert its automatic template with `insert-component` using component `"ResourceForm"`.
 - MCP receives JSX as a JSON string because MCP arguments are JSON. The CLI converts it locally before the runtime mutation, so the project session receives structured Webstudio data, not JSX source.
 - In `insert-fragment` JSX, use ``ws:style={css`...`}`` for Webstudio-native CSS, or use React-style object syntax such as `style={{ padding: 24 }}` when that is simpler. Both forms create editable Webstudio style data.
 - Do not access host globals or dynamic code APIs in JSX fragments, including `process`, `globalThis`, `eval`, `Function`, or `constructor`.
@@ -457,7 +470,7 @@ Notes:
 - When a page will be handed to a Content-mode editor, wrap every region they should be able to edit in a Content Block (`ws:block`). Content-mode editors can edit text and supported props only in Content Block descendants. Content outside those blocks remains read-only, even when it looks like ordinary editable text.
 - Put reusable insertable options inside exactly one direct `ws:block-template` child. A missing or second template container makes the Content Block invalid. A template is source material, not editor content: editors cannot edit or delete it directly. When an editor inserts a template, its copy becomes a direct child of the Content Block and is editable.
 - Before implementation, inventory every editor-owned field and its intended control and write destination, whether or not the block uses MDX. Check that templates contain the required styling, but do not treat containment or a successful text edit as proof that the whole block is editable. Test every field through Content mode, inspect its saved project data or source file, reload, and restore the original value. Report passed, failed, or not tested for each field; missing or read-only required controls are unfinished requirements.
-- Use controls that match the content: a calendar for dates and an image picker for image replacement. Keep fixed punctuation and units out of directly bound value elements. Preserve stored types and wording: when reading time is already a complete string such as `4 min read`, bind that string directly rather than assuming it is a number.
+- Use controls that match the content: a calendar for dates and an image picker for image replacement. Keep fixed punctuation and units out of directly bound value instances. Preserve stored types and wording: when reading time is already a complete string such as `4 min read`, bind that string directly rather than assuming it is a number.
 - For MDX-backed blocks, containment alone is not enough: the MDX body is editable through its source mapping, but the designed shell needs writable document-frontmatter bindings. Follow the binding recipe below rather than binding editable article fields to query results.
 
 ## Store Content Block content in MDX
@@ -514,9 +527,9 @@ Notes:
 - Create writable bindings explicitly; the default is read-only. Merely moving a heading or Link inside the Content Block does not make its query-bound text editable.
 - The MDX body uses its source mapping. Static designed content outside that body remains protected unless its text or supported props bind to writable frontmatter fields. Do not apply these generic instance tools to MDX-generated instances.
 - Use direct static paths. Property access is already safe. Fallbacks and formatted expressions, such as `document.frontmatter.title ?? "Untitled"`, remain read-only.
-- Keep every intended editable value in its own text element with a single direct read-write binding. For reading time, use three inline siblings: static `— `, the bound reading-time value, and static ` min read`. Preserve whitespace and the stored field type. Do not combine them into a template literal or concatenate strings, and do not put literal siblings inside the value element itself. Keep fixed wording protected in the designed shell.
+- Keep every intended editable value in its own text instance with a single direct read-write binding. For reading time, use three inline siblings: static `— `, the bound reading-time value, and static ` min read`. Preserve whitespace and the stored field type. Do not combine them into a template literal or concatenate strings, and do not put literal siblings inside the bound instance. Keep fixed wording protected in the designed shell.
 - Prefer component formatting controls, such as Date Time formatting with a directly bound date prop, over transforming the expression. Do not silently sacrifice editability for formatting or a fallback; explain unsupported cases and ask before making an intended editable field read-only.
-- A direct writable binding such as `document.frontmatter.author.name` can edit a shared author loaded through `../authors/oleg.md#frontmatter`. The edit saves to the author file and affects every article using it; preserve the article's `$ref` marker.
+- A direct writable binding such as `document.frontmatter.author.name` can edit a shared author loaded through `../authors/acme.md#frontmatter`. The edit saves to the author file and affects every article using it; preserve the article's `$ref` marker.
 - Before handoff, inventory every article-owned field, including header text, author details, dates, reading time, categories, hero and inline image sources, alternative text, captions, links, and custom-component content. For each field, inspect its binding and source, edit it through the Content-mode UI, verify the saved MDX or referenced file, reload, and restore the test value. Record passed, failed, or not tested for each field. A correct preview, a successful MCP write, and one representative text edit do not prove the whole article is editable. Do not claim completion while required fields fail or remain untested.
 - Bind the Image source directly to `document.frontmatter.featureImage.src` with `binding.mode:"readwrite"` using `bind-props`. Content mode's **Choose source** replaces the article's frontmatter image `$ref`; the resolved URL stays read-only. Verify selection, the saved reference, and reload instead of treating a missing write mode as a platform limitation. For alternative text bound to `.description`, use **Choose source → asset actions → Settings → Description** to edit shared Asset metadata. This affects every use of the Asset and is separate from replacing an article's image.
 
@@ -538,7 +551,7 @@ Notes:
 - If the picker is missing or disabled, inspect the source mode, document scope, loaded reference, and permissions before claiming a product limitation.
 - Verify through Content mode with an approved temporary replacement. Check the saved `$ref`, unchanged unrelated MDX and original shared Asset, reload persistence, and restoration. If that test is not authorized, report it as not tested, not passed.
 
-## Move elements
+## Move instances
 
 Commands:
 
@@ -550,13 +563,13 @@ Notes:
 - A numeric `insertIndex` addresses the target parent's children before the moved instance is removed. Use it for exact placement; do not calculate the last index to append.
 - Moves in one `moves` array are applied sequentially in array order.
 
-## Clone element subtree
+## Clone an instance subtree
 
 Commands:
 
 - MCP tool: clone-instance {"sourceInstanceId":"<instanceId>","targetParentInstanceId":"<targetParentId>"}
 
-## Delete element subtree
+## Delete an instance subtree
 
 Commands:
 
@@ -657,6 +670,31 @@ Notes:
 Commands:
 
 - MCP tool: get-styles {"instanceIds":["<instanceId>"],"includeTokens":true}
+
+## Read global Tag styles
+
+Commands:
+
+- MCP tool: list-tag-styles {}
+- MCP tool: list-tag-styles {"tag":"button","verbose":true}
+
+Notes:
+
+- Tag styles apply across the project without being attached to an instance. Use `list-tag-styles` to read them; `get-styles` lists attached sources.
+- `list-design-tokens` does not include Tag styles.
+
+## Update a global Tag style
+
+Commands:
+
+- MCP tool: update-selected-styles {"updates":[{"instanceId":"<buttonInstanceId>","styleSourceId":"tag-style:button","property":"color","value":{"type":"keyword","value":"red"}}]}
+- MCP tool: update-selected-styles {"updates":[{"instanceId":"<divInstanceId>","styleSourceId":"tag-style:div","state":" h2:hover","property":"color","value":{"type":"keyword","value":"red"}}]}
+
+Notes:
+
+- Use `tag-style:<tag>` to create or edit a Tag style. The first update creates its style source; no instance attachment is saved.
+- For a nested tag, set `state` to a space followed by the tag and optional condition, such as ` h2:hover`. The same selector forms work in Tag, Token, and Local styles.
+- Use `delete-selected-styles` with the same `instanceId`, `styleSourceId`, and `property` to remove a declaration.
 
 ## Update local styles
 
@@ -824,7 +862,7 @@ Notes:
 - Add `scopeInstanceId` and `dataSourceName` when the resource result should be exposed as a scoped read data variable. Scoped resources are generated into the page resource `data` map and may be loaded during page rendering. Use this for read-oriented resources such as GET CMS/API data.
 - For submit/write/action resources, create the resource without `scopeInstanceId`, then bind a component prop such as a Form `action` with `bind-props` and `binding.type: "resource"`. Prop-bound resources are generated into the page resource `action` map instead of the read `data` map. Use this for POST, PUT, DELETE, webhooks, GraphQL submissions, and other explicit action flows.
 - Resource `method` can be `get`, `post`, `put`, or `delete`. Use GET for read data, POST for creates/GraphQL/webhooks/form submissions, PUT for full updates or replacements, and DELETE for deletion actions.
-- Optional `control` values are `graphql` and `system`. Use `graphql` for GraphQL-style requests, usually POST with a query body. Use `system` for built-in resources such as `"/$resources/sitemap.xml"`, `"/$resources/current-date"`, and `"/$resources/assets"` and when the resource should use the built-in `system` parameter. System fields are `system.origin`, `system.pathname`, `system.params`, and `system.search`.
+- Optional `control` values are `graphql` and `system`. Use `graphql` for GraphQL-style requests, usually POST with a query body. Use `system` for built-in resources such as `"/$resources/sitemap.xml"`, `"/$resources/current-date"`, and `"/$resources/assets"` and when the resource should use the built-in `system` parameter. System fields are `system.origin`, `system.pathname`, `system.params`, and `system.search`. A query key with one value is a string; repeated values are an ordered array. For `?tag=red&tag=blue`, `system.search.tag` is `["red", "blue"]`.
 
 ## Update resource
 
@@ -832,6 +870,53 @@ Commands:
 
 - MCP tool: update-resource {"resourceId":"<resourceId>","values":{"url":"https://api.example.com/posts"}}
 - MCP tool: replace-resource-text {"find":"api.old.example.com","replace":"api.example.com","fields":["url"],"limit":20}
+
+## Configure Form (Beta) through MCP
+
+Use the exact component id returned by `components.search` for **Form (Beta)**.
+After inserting its registered template, use the Form instance id for the
+Form-scoped Resource and Action settings.
+
+The new Form's canonical component id is `ResourceForm`. The deprecated
+Webhook Form remains available in Builder for existing projects until the next
+release, but is omitted from MCP component discovery. `RemixForm` is deprecated
+compatibility and should not be used for new projects. Always use registry
+discovery instead of assuming the display label is its component id.
+
+The new Form has two modes derived from its Action array:
+
+- One or more connected Resources: the rendered action is
+  `?__webstudio__=resources` and submission runs the Resource actions.
+- No connected Resources (`action: []`): the rendered action is
+  `?__webstudio__=navigate` and submission updates URL query parameters through
+  client-side navigation. Use this for search and filters with page Resources
+  bound to `system.search`. Removing the last Action switches to Navigation mode.
+- For ordinary browser submission, insert an `Element` with `tag: "form"`.
+  It has no managed action marker and retains native browser behavior.
+
+Do not write the `__webstudio__` marker as a project Action value: that prop holds
+Resource selections, and the runtime derives the HTML action URL from it.
+Verify both modes through MCP in a real project: add Resource actions, remove
+all actions for a search/filter form, then reconnect them. Check the rendered
+action, query navigation without a full reload, and Resource execution. Also
+verify a plain form Element remains native. A saved project snapshot alone does
+not prove these runtime behaviors.
+
+Commands:
+
+- MCP tool: insert-component {"parentInstanceId":"<parentInstanceId>","component":"<componentId from components.search>"}
+- MCP tool: create-resource {"resource":{"name":"Send submission","method":"post","url":"https://api.example.com/submit","headers":[],"body":"formData"},"scopeInstanceId":"<formInstanceId>","dataSourceName":"Send submission","exposeAsDataSource":true}
+- MCP tool: update-props {"updates":[{"instanceId":"<formInstanceId>","name":"action","type":"json","value":[{"dataSourceId":"<returned dataSourceId>"}]}]}
+- MCP tool: update-resource {"resourceId":"<emailResourceId>","values":{"email":{"recipientMode":"visitor","visitorEmailField":"email","includeAttachments":true}}}
+- MCP tool: update-project-settings {"meta":{"emailSender":"Acme <hello@example.com>"}}
+
+Notes:
+
+- Use `update-props` with a JSON Action array to add, order, or remove destinations. The Action entries use `{ "dataSourceId": "..." }` and support up to ten Resources, matching the Builder control. Each connected Action runs in its configured order. An extra `enabled` key in older saved settings is ignored.
+- Create each destination Resource in the Form's scope so it can use `formData` and `browserInfo`. Set `exposeAsDataSource:true` to receive the data-source id used by the Action array. When a Resource uses Form-only parameters, it is kept out of page-load requests and runs with the Form submission.
+- `update-resource` accepts the same Email settings as the Builder: project, custom, or visitor recipients; sender; subject; body; and submitted-file attachments. Use expressions in string fields for dynamic values.
+- `update-project-settings` edits the project-wide Email recipients and Reply to. `update-props` also sets Form fields and Success redirect, while `bind-props` supplies dynamic expressions. `insert-component` uses the registered Form template, including its default contact fields and Email Actions. Set subject and body on each Email Resource.
+- MCP mutations update saved project configuration. To test real delivery, submit the Form in Preview or on a published test site and inspect the configured destinations.
 
 ## Query Markdown assets
 
@@ -1039,6 +1124,13 @@ Commands:
 Commands:
 
 - webstudio publish deploy --target production --json
+- webstudio publish deploy --target production --json --wait
+
+The default CLI command returns when the job is accepted. Use `--wait` to
+receive status updates on stderr until publishing finishes, then read available
+logs before the command exits. `--wait` does not cancel a publish if waiting
+stops. Logs are available only on Pro and Team plans. In an MCP session, call
+`publish {"target":"production"}` to start a publish.
 
 ## List publishes
 
@@ -1052,7 +1144,23 @@ Commands:
 
 - webstudio publish status --job <buildId> --json
 
+## Inspect publish log
+
+Commands:
+
+- webstudio publish log --build-id <buildId> --log-handle <logHandle> --json
+- MCP tool: get-publish-log {}
+- MCP tool: get-publish-log {"buildId":"<buildId>","cursor":262144}
+
+An MCP server remembers at most ten publishes it started. Omit `buildId` to
+read the latest accepted publish, or pass the build ID returned by `publish`.
+Continue with `nextCursor` until the page says `complete`. Each page checks
+project access and the current plan. The MCP server forgets publishes when it
+stops; a separate one-shot CLI process cannot read its session memory.
+
 ## Unpublish
+
+Unpublish completes without a publish job.
 
 Commands:
 

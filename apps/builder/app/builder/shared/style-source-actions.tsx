@@ -16,9 +16,12 @@ import {
   toast,
   cssVar,
 } from "@webstudio-is/design-system";
-import type { StyleSource } from "@webstudio-is/sdk";
+import type { StyleDecl, StyleSource } from "@webstudio-is/sdk";
 import type { RenameStyleSourceError } from "@webstudio-is/project-build/runtime";
-import { $selectedStyleSources } from "~/shared/nano-states";
+import {
+  $selectedStyleSources,
+  $selectedStyleState,
+} from "~/shared/nano-states";
 import {
   $styleSourceSelections,
   $styleSources,
@@ -42,6 +45,22 @@ export const $styleSourceUsages = computed(
   (styleSourceSelections) =>
     getStyleSourceUsages(styleSourceSelections.values())
 );
+
+export const selectStyleSource = (
+  styleSourceId: StyleSource["id"],
+  state?: StyleDecl["state"]
+) => {
+  const instanceId = $selectedInstance.get()?.id;
+  if (instanceId === undefined) {
+    return;
+  }
+  const selectedStyleSources = new Map($selectedStyleSources.get());
+  selectedStyleSources.set(instanceId, styleSourceId);
+  $selectedStyleSources.set(selectedStyleSources);
+  if (state !== undefined) {
+    $selectedStyleState.set(state);
+  }
+};
 
 export const deselectMatchingStyleSource = (
   styleSourceId: StyleSource["id"]

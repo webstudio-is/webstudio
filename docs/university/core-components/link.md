@@ -26,7 +26,7 @@ You can customize the properties of a Link instance by selecting it and going to
 
 ### Href
 
-<figure><img src="../../.gitbook/assets/link-href-property.avif" alt="Link settings with the Href property available for a destination"><figcaption></figcaption></figure>
+<figure><picture><source srcset="../../.gitbook/assets/link-href-property-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/link-href-property-light.png" alt="Link settings with destination type choices and Href field" width="240"></picture></figure>
 
 The "href" property determines what the Link instance will lead to, such as a URL, page, phone, attachment, or email address.
 
@@ -70,7 +70,16 @@ You can add any Webstudio component inside a Link element to make it clickable â
 
 When using links for navigation and wanting to highlight the current page, the link component has a "Local Link" state in every style source.
 
-<figure><img src="../../.gitbook/assets/link-local-link-state.png" alt="Style sources showing the current-page state for a local link"><figcaption></figcaption></figure>
+<figure><picture><source srcset="../../.gitbook/assets/link-local-link-state-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/link-local-link-state-light.png" alt="Style sources menu with the local-link state" width="240"></picture></figure>
+
+Webstudio applies the Local Link state when the link's path and query string match the current URL. The part after `#` controls which links match:
+
+- At `/faq`, links to `/faq`, `/faq#one`, and `/faq#two` all match.
+- At `/faq#one`, links to `/faq` and `/faq#one` match, but `/faq#two` does not.
+
+This differs from the [CSS `:local-link` definition](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Selectors/:local-link), which ignores the part after `#` in both URLs. Webstudio keeps it when the current URL points to a section, so a different section link does not get the Local Link state. When the current URL has no `#`, multiple section links can be highlighted at once.
+
+By default, Webstudio marks every matching link with `aria-current="page"`, including section links. You can set a different `aria-current` value on a link when needed.
 
 ## Related
 

@@ -6,6 +6,10 @@ description: >-
 
 # How to integrate a Webhook Form with Airtable
 
+{% hint style="info" %}
+**Deprecated:** This guide uses the [Webhook Form](../core-components/webhook-form.md). Use [Form](../core-components/form.md) for new forms.
+{% endhint %}
+
 {% embed url="https://www.youtube.com/watch?v=xYJFh_u-8Tc" %}
 
 Out of the box, Webstudio automatically sends form data to the site owner’s registered email, effectively creating singular records. To expand this functionality, we can seamlessly integrate it with a relational database like Airtable. This will centralize, access, and analyze all your form submission data in one place, making data management a breeze and enabling efficient team collaboration.
@@ -24,7 +28,12 @@ You can integrate your Webstudio form with Airtable in 3 simple steps:
 
 To configure your form for the integration, you will need to define the input name for each field. Select your form input field in the navigator, and head over to “Settings” on the right to fill in the name property. Repeat this for every input field on your form as this is what Airtable will use to identify your website form submissions.
 
-<figure><img src="../../.gitbook/assets/airtable-input-settings.avif" alt="Input name configured in Webstudio Settings"><figcaption></figcaption></figure>
+<figure>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/airtable-input-settings-dark.png">
+    <img src="../../.gitbook/assets/airtable-input-settings-light.png" alt="Input Settings panel with the Name property set to name" width="240">
+  </picture>
+</figure>
 
 
 ## Step 2: Set up webhooks in Airtable and Webstudio

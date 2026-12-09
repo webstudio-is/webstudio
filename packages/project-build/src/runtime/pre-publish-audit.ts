@@ -24,12 +24,28 @@ export type PrePublishAuditFinding = {
     pageName?: string;
     pagePath?: string;
     instanceId?: string;
+    instanceSelector?: string[];
     dataSourceId?: string;
     propId?: string;
     resourceId?: string;
     assetId?: string;
   };
 };
+
+export class PrePublishAuditError extends Error {
+  findings: PrePublishAuditFinding[];
+
+  constructor(findings: PrePublishAuditFinding[]) {
+    const firstError = findings.find(({ severity }) => severity === "error");
+    super(
+      firstError === undefined
+        ? "Pre-publish audit failed."
+        : formatPrePublishAuditFinding(firstError)
+    );
+    this.name = "PrePublishAuditError";
+    this.findings = findings;
+  }
+}
 
 type PrePublishAuditContext = {
   pages: Pages;
@@ -65,32 +81,26 @@ const checkHtmlContentModel: PrePublishAuditCheck = ({
   }
 
   for (const page of getPublishablePages(pages)) {
-    let message: string | undefined;
-    let instanceId: string | undefined;
-    const isValid = isTreeSatisfyingContentModel({
+    isTreeSatisfyingContentModel({
       instances,
       props,
       metas: auditMetas,
       instanceSelector: [page.rootInstanceId],
+      collectAllErrors: true,
       onError: (error, instanceSelector) => {
-        message ??= error;
-        instanceId ??= instanceSelector[0];
+        findings.push({
+          ruleId: "html-content-model",
+          severity: "warning",
+          message: error,
+          location: {
+            pageId: page.id,
+            pageName: page.name,
+            pagePath: getPagePath(page.id, pages) || "/",
+            instanceId: instanceSelector[0],
+          },
+        });
       },
     });
-
-    if (isValid === false) {
-      findings.push({
-        ruleId: "html-content-model",
-        severity: "warning",
-        message: message ?? "The page contains invalid element nesting.",
-        location: {
-          pageId: page.id,
-          pageName: page.name,
-          pagePath: getPagePath(page.id, pages) || "/",
-          instanceId,
-        },
-      });
-    }
   }
 
   return findings;
@@ -109,37 +119,48 @@ const checkBuildIntegrity: PrePublishAuditCheck = ({
     resources: resources.values(),
     instances: instances.values(),
     assets: assets.values(),
-  }).map((issue) => ({
-    ruleId:
-      issue.type === "missingResource"
-        ? "resource-integrity"
-        : issue.type === "slotInContentBlockTemplates"
-          ? "content-block-template-integrity"
-          : "content-block-source-integrity",
-    severity: "error",
-    message: formatBuildIntegrityIssue(issue),
-    location: {
-      ...(issue.type === "missingResource"
-        ? {
-            ...(issue.source === "dataSource"
-              ? { dataSourceId: issue.dataSourceId }
-              : { propId: issue.propId }),
-            resourceId: issue.resourceId,
-          }
-        : issue.type === "slotInContentBlockTemplates"
-          ? { instanceId: issue.instanceId }
-          : {
-              instanceId: issue.blockInstanceId,
-              ...(issue.type === "duplicateContentBlockSource"
-                ? { propId: issue.propIds[0] }
+  }).map((issue) => {
+    const instanceId =
+      issue.type !== "missingResource"
+        ? undefined
+        : issue.source === "dataSource"
+          ? dataSources.get(issue.dataSourceId)?.scopeInstanceId
+          : props.get(issue.propId)?.instanceId;
+    return {
+      ruleId:
+        issue.type === "missingResource"
+          ? "resource-integrity"
+          : issue.type === "slotInContentBlockTemplates"
+            ? "content-block-template-integrity"
+            : "content-block-source-integrity",
+      severity: "error",
+      message: formatBuildIntegrityIssue(issue),
+      location: {
+        ...(issue.type === "missingResource"
+          ? {
+              ...(issue.source === "dataSource"
+                ? { dataSourceId: issue.dataSourceId }
                 : { propId: issue.propId }),
-              ...(issue.type === "missingContentBlockSourceAsset" ||
-              issue.type === "incompatibleContentBlockSourceAsset"
-                ? { assetId: issue.assetId }
+              resourceId: issue.resourceId,
+              ...(instanceId !== undefined && instances.has(instanceId)
+                ? { instanceId }
                 : {}),
-            }),
-    },
-  }));
+            }
+          : issue.type === "slotInContentBlockTemplates"
+            ? { instanceId: issue.instanceId }
+            : {
+                instanceId: issue.blockInstanceId,
+                ...(issue.type === "duplicateContentBlockSource"
+                  ? { propId: issue.propIds[0] }
+                  : { propId: issue.propId }),
+                ...(issue.type === "missingContentBlockSourceAsset" ||
+                issue.type === "incompatibleContentBlockSourceAsset"
+                  ? { assetId: issue.assetId }
+                  : {}),
+              }),
+      },
+    };
+  });
 
 const checkJsonPropValues: PrePublishAuditCheck = ({ props, instances }) =>
   [...props.values()]
@@ -155,11 +176,57 @@ const checkJsonPropValues: PrePublishAuditCheck = ({ props, instances }) =>
       };
     });
 
+const checkDeprecatedWebhookForms: PrePublishAuditCheck = ({
+  pages,
+  instances,
+}) => {
+  const findings: PrePublishAuditFinding[] = [];
+  for (const page of getPublishablePages(pages)) {
+    const visited = new Set<string>();
+    const visit = (instanceId: string, parentSelector: string[]) => {
+      if (visited.has(instanceId)) {
+        return;
+      }
+      visited.add(instanceId);
+      const instance = instances.get(instanceId);
+      if (instance === undefined) {
+        return;
+      }
+      const instanceSelector = [instanceId, ...parentSelector];
+      if (instance.component === "WebhookForm") {
+        findings.push({
+          ruleId: "deprecated-webhook-form",
+          severity: "warning",
+          message:
+            "Webhook Form is deprecated. Replace it with the Form component.",
+          location: {
+            pageId: page.id,
+            pageName: page.name,
+            pagePath: getPagePath(page.id, pages) || "/",
+            instanceId,
+            instanceSelector,
+          },
+        });
+      }
+      for (const child of instance.children ?? []) {
+        if (child.type === "id") {
+          visit(child.value, instanceSelector);
+        }
+      }
+    };
+    visit(page.rootInstanceId, []);
+  }
+  return findings;
+};
+
 const prePublishAuditChecks: PrePublishAuditCheck[] = [
   checkHtmlContentModel,
+  checkDeprecatedWebhookForms,
   checkJsonPropValues,
   checkBuildIntegrity,
 ];
+
+const maxAuditFindings = 500;
 
 export const runPrePublishAudit = ({
   pages,
@@ -179,7 +246,47 @@ export const runPrePublishAudit = ({
     ];
   }
 
-  return prePublishAuditChecks.flatMap((check) => check({ ...context, pages }));
+  const findings: PrePublishAuditFinding[] = [];
+  for (const check of prePublishAuditChecks) {
+    try {
+      findings.push(...check({ ...context, pages }));
+    } catch {
+      findings.push({
+        ruleId: "validation-incomplete",
+        severity: "error",
+        message:
+          "Part of the pre-publish audit could not complete. Review the other findings and try again.",
+        location: {},
+      });
+    }
+  }
+  return limitPrePublishAuditFindings(findings);
+};
+
+export const limitPrePublishAuditFindings = (
+  findings: PrePublishAuditFinding[]
+): PrePublishAuditFinding[] => {
+  if (findings.length <= maxAuditFindings) {
+    return findings;
+  }
+  const omittedCount = findings.length - maxAuditFindings + 1;
+  const prioritizedFindings = [
+    ...findings.filter(({ severity }) => severity === "error"),
+    ...findings.filter(({ ruleId }) => ruleId === "audit-truncated"),
+    ...findings.filter(
+      ({ severity, ruleId }) =>
+        severity !== "error" && ruleId !== "audit-truncated"
+    ),
+  ];
+  return [
+    ...prioritizedFindings.slice(0, maxAuditFindings - 1),
+    {
+      ruleId: "audit-truncated",
+      severity: "warning",
+      message: `${omittedCount} additional audit findings were omitted from this report.`,
+      location: {},
+    },
+  ];
 };
 
 export const formatPrePublishAuditFinding = (

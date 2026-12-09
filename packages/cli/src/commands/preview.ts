@@ -218,6 +218,10 @@ const getPreviewInstallFailureDiagnostics = (error: unknown) => {
   return `${codeDiagnostics}${diagnostics}`;
 };
 
+class PreviewDependencyInstallError extends Error {
+  readonly code = "PREVIEW_DEPENDENCY_INSTALL_FAILED";
+}
+
 export const getPreviewProjectDir = (projectDir = cwd()) =>
   join(projectDir, ".webstudio", "preview");
 
@@ -225,6 +229,10 @@ type PreviewProcessOwner = {
   supervisorPid?: unknown;
   previewPid?: unknown;
 };
+
+export class PreviewCleanupError extends Error {
+  readonly code = "PREVIEW_CLEANUP_FAILED";
+}
 
 export const createPreviewCleanupError = async ({
   previewProjectDir,
@@ -255,7 +263,7 @@ export const createPreviewCleanupError = async ({
     pids.length === 0
       ? "Stop the CLI/MCP process that started preview. On WSL/Windows, use PowerShell Get-CimInstance Win32_Process to find a command whose path is inside the locked preview directory, verify it belongs to this project, and stop only that PID."
       : `Stop preview from its owning CLI/MCP session. If that owner is gone, verify the recorded PID belongs to this project, then terminate only its tree (WSL/Windows: taskkill.exe /pid ${pids.at(-1)} /t /f; Linux/macOS: kill -- -${pids.at(-1)}).`;
-  return new Error(
+  return new PreviewCleanupError(
     `PREVIEW_CLEANUP_FAILED: Could not remove generated preview path ${lockedPath}. A preview process may still have it open. ${ownerHint} ${recovery}`,
     { cause }
   );
@@ -340,10 +348,7 @@ export const ensurePreviewDependencies = async (
       });
     }
   } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.startsWith("PREVIEW_CLEANUP_FAILED:")
-    ) {
+    if (error instanceof PreviewCleanupError) {
       throw error;
     }
     // Continue with the CLI dependency tree or an isolated install.
@@ -409,7 +414,7 @@ export const ensurePreviewDependencies = async (
       timeout: previewDependencyInstallTimeout,
     });
   } catch (error) {
-    throw new Error(
+    throw new PreviewDependencyInstallError(
       `PREVIEW_DEPENDENCY_INSTALL_FAILED: Could not install the generated preview dependencies with ${packageManager.name} at ${packageManagerPath}. For npm cache permission errors, unset npm_config_cache to use the preview-local cache, then retry. Check the package-manager/network configuration, then reinstall or update webstudio if the problem persists.\n\nPackage-manager diagnostics:\n${getPreviewInstallFailureDiagnostics(error)}`,
       { cause: error }
     );
@@ -644,7 +649,7 @@ export const preparePreviewProject = async ({
 
   const previewProjectDir = getPreviewProjectDir(projectDir);
   if (generate === false) {
-    return { cwd: projectDir };
+    return { cwd: previewProjectDir };
   }
   const prepareDependencies = async () => {
     reportProgress?.(

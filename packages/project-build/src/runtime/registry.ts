@@ -42,6 +42,7 @@ import * as slot from "./slot";
 import * as designTokenImport from "./design-token-import";
 import * as audit from "./audit";
 import * as styles from "./styles";
+import * as tokenTransfer from "./token-transfer";
 import {
   getZodValidationIssues,
   throwBuilderRuntimeError,
@@ -54,6 +55,7 @@ import {
   type RuntimeOutputSchemaId,
 } from "./output-schemas";
 import { createRuntimeMutation, type BuilderRuntimeMutation } from "./mutation";
+import { mutationPolicies } from "./mutation-policies";
 import { listFragmentExpressions } from "./fragment";
 import {
   bindExpressionInput,
@@ -264,24 +266,27 @@ const runtimeOperation = <
           isDestructiveRuntimeCommand(publicApi.command))
         : false,
     execute: ({ state, input, context }) => {
+      const validateOutput = (value: unknown) => {
+        const parsed = executionOutputSchema.parse(value);
+        if (contract.kind === "mutation") {
+          for (const policy of mutationPolicies) {
+            policy.validate(
+              state,
+              parsed as BuilderRuntimeMutation<Record<string, unknown>>
+            );
+          }
+        }
+        return parsed as RuntimeExecutionOutput<Id, Contract>;
+      };
       const result = execute({
         state,
         input: parseOperationInput(inputSchema, input, inputJsonSchema),
         context,
       });
       if (result instanceof Promise) {
-        return result.then(
-          (value) =>
-            executionOutputSchema.parse(value) as RuntimeExecutionOutput<
-              Id,
-              Contract
-            >
-        );
+        return result.then(validateOutput);
       }
-      return executionOutputSchema.parse(result) as RuntimeExecutionOutput<
-        Id,
-        Contract
-      >;
+      return validateOutput(result);
     },
   };
 };
@@ -466,6 +471,10 @@ const designTokenListInput = z.object({
     .optional()
     .describe("Include usage counts. Defaults to true."),
   sort: z.enum(["name", "usage"]).optional(),
+  ...paginatedOutputInputSchema.shape,
+});
+const tagStyleListInput = z.object({
+  tag: z.string().optional(),
   ...paginatedOutputInputSchema.shape,
 });
 const cssVariableListInput = z.object({
@@ -801,7 +810,7 @@ export const builderRuntimeOperations = [
   ),
   runtimeOperation(
     "pages.updateSettings",
-    api("update-page-settings", "updatePageSettings"),
+    api("update-page-settings", "updatePageSettings", "edit"),
     mutationContract({
       readNamespaces: pageExpressionNamespaces,
       writeNamespaces: ["pages"],
@@ -1093,7 +1102,7 @@ export const builderRuntimeOperations = [
   ),
   runtimeOperation(
     "pageTemplates.createPage",
-    api("create-page-from-template", "createPageFromTemplate"),
+    api("create-page-from-template", "createPageFromTemplate", "edit"),
     mutationContract({
       readNamespaces: pageCopyNamespaces,
       writeNamespaces: pageCopyNamespaces,
@@ -1321,7 +1330,7 @@ export const builderRuntimeOperations = [
   ),
   runtimeOperation(
     "instances.insertFragment",
-    api("insert-fragment", "insertFragment"),
+    api("insert-fragment", "insertFragment", "edit"),
     mutationContract({
       readNamespaces: components.componentInsertReadNamespaces,
       writeNamespaces: components.componentInsertNamespaces,
@@ -1362,7 +1371,7 @@ export const builderRuntimeOperations = [
   ),
   runtimeOperation(
     "instances.reparent",
-    api("reparent-instance", "reparentInstance"),
+    api("reparent-instance", "reparentInstance", "edit"),
     mutationContract({
       readNamespaces: [
         "pages",
@@ -1459,12 +1468,12 @@ export const builderRuntimeOperations = [
     "instances.clone",
     api("clone-instance", "cloneInstance"),
     mutationContract({
-      readNamespaces: treeMutationNamespaces,
-      writeNamespaces: treeMutationNamespaces,
+      readNamespaces: instanceDuplicate.instanceDuplicateNamespaces,
+      writeNamespaces: instanceDuplicate.instanceDuplicateNamespaces,
     }),
-    instances.cloneInstanceInput,
+    instanceDuplicate.cloneInstanceInput,
     ({ state, input, context }) =>
-      instances.cloneInstance(state, input, context)
+      instanceDuplicate.cloneInstance(state, input, context)
   ),
   runtimeOperation(
     "instances.duplicateAfterItself",
@@ -1479,7 +1488,7 @@ export const builderRuntimeOperations = [
   ),
   runtimeOperation(
     "instances.delete",
-    api("delete-instance", "deleteInstance"),
+    api("delete-instance", "deleteInstance", "edit"),
     mutationContract({
       readNamespaces: treeMutationNamespaces,
       writeNamespaces: treeMutationNamespaces,
@@ -1489,7 +1498,7 @@ export const builderRuntimeOperations = [
   ),
   runtimeOperation(
     "instances.deleteBySelector",
-    api("delete-instance-by-selector", "deleteInstanceBySelector"),
+    api("delete-instance-by-selector", "deleteInstanceBySelector", "edit"),
     mutationContract({
       readNamespaces: [
         "pages",
@@ -1518,7 +1527,7 @@ export const builderRuntimeOperations = [
     "instances.updateProps",
     api("update-props", "updateProps", "edit"),
     mutationContract({
-      readNamespaces: ["instances", "props", "dataSources"],
+      readNamespaces: ["instances", "props", "dataSources", "assets"],
       writeNamespaces: ["props"],
     }),
     props.propUpdatesInput,
@@ -1845,6 +1854,41 @@ export const builderRuntimeOperations = [
     readContract(styleNamespaces),
     designTokenListInput,
     ({ state, input }) => styles.listDesignTokens(state, input)
+  ),
+  runtimeOperation(
+    "tagStyles.list",
+    api("list-tag-styles", "listTagStyles"),
+    readContract(["styleSources", "styles"]),
+    tagStyleListInput,
+    ({ state, input }) => styles.listTagStyles(state, input)
+  ),
+  runtimeOperation(
+    "designTokens.copy",
+    api("copy-design-token", "copyDesignToken"),
+    readContract(["assets", "breakpoints", ...styleNamespaces]),
+    tokenTransfer.copyDesignTokenInput,
+    ({ state, input }) => tokenTransfer.copyStyleSourceTransfer(state, input)
+  ),
+  runtimeOperation(
+    "designTokens.paste",
+    api("paste-design-token", "pasteDesignToken"),
+    mutationContract({
+      readNamespaces: [
+        "assets",
+        "breakpoints",
+        "instances",
+        ...styleNamespaces,
+      ],
+      writeNamespaces: [
+        "breakpoints",
+        "styleSources",
+        "styles",
+        "styleSourceSelections",
+      ],
+    }),
+    tokenTransfer.pasteDesignTokenInput,
+    ({ state, input, context }) =>
+      tokenTransfer.pasteStyleSourceTransfer(state, input, context)
   ),
   runtimeOperation(
     "designTokens.create",
@@ -2313,7 +2357,7 @@ export const builderRuntimeOperations = [
   ),
   runtimeOperation(
     "assetFolders.create",
-    api("create-asset-folder", "createAssetFolder"),
+    api("create-asset-folder", "createAssetFolder", "edit"),
     mutationContract({
       readNamespaces: ["assetFolders"],
       writeNamespaces: ["assetFolders"],

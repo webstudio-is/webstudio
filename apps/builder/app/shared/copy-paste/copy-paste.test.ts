@@ -7,6 +7,7 @@ import * as baseComponentMetas from "@webstudio-is/sdk-components-react/metas";
 import type { Project } from "@webstudio-is/project";
 import { __testing__ as builderApiTesting } from "../builder-api";
 import { registerContainers } from "../sync/sync-stores";
+import { draftPersistence } from "../sync/draft-persistence";
 import {
   $assets,
   $breakpoints,
@@ -21,22 +22,36 @@ import {
   $styles,
 } from "../sync/data-stores";
 import {
+  $authToken,
   $authTokenPermissions,
   $selectedPageId,
   $textEditingInstanceSelector,
+  $toastErrors,
   $registeredComponentMetas,
   selectInstance,
   selectInstances,
 } from "../nano-states";
 import {
+  copyFolder,
   copyInstance,
   copyPage,
+  copyTemplate,
   cutInstance,
   emitPaste,
   initCopyPaste,
   initCopyPasteForContentEditMode,
 } from "./copy-paste";
 import { insertFragmentWithBreakpointWarning } from "./fragment-utils";
+
+vi.mock("../fetch.client", async () => {
+  const actual =
+    await vi.importActual<typeof import("../fetch.client")>("../fetch.client");
+  return {
+    ...actual,
+    fetch: ((...args: Parameters<typeof globalThis.fetch>) =>
+      globalThis.fetch(...args)) as typeof globalThis.fetch,
+  };
+});
 
 enableMapSet();
 registerContainers();
@@ -46,6 +61,7 @@ $registeredComponentMetas.set(
 );
 
 const resetStores = () => {
+  $authToken.set(undefined);
   $authTokenPermissions.set({
     canClone: true,
     canCopy: true,
@@ -62,6 +78,7 @@ const resetStores = () => {
   $styles.set(new Map());
   $assets.set(new Map());
   $textEditingInstanceSelector.set(undefined);
+  $toastErrors.set([]);
   selectInstance(undefined);
 };
 
@@ -214,23 +231,46 @@ afterEach(() => {
 test("does not copy page to clipboard when copy permission is disabled", async () => {
   resetStores();
   setupPage();
+  const warnToast = vi
+    .spyOn(builderApiTesting.api.toast, "warn")
+    .mockImplementation(() => {});
+  const fetchSpy = vi.spyOn(globalThis, "fetch");
+  $props.set(
+    new Map([
+      [
+        "dynamic-block",
+        {
+          id: "dynamic-block",
+          instanceId: "body-id",
+          name: "src",
+          type: "expression",
+          value: "$ws$dataSource$dynamic",
+        },
+      ],
+    ])
+  );
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", {
     ...navigator,
     clipboard: { writeText },
   });
+  $authToken.set("share-token");
   $authTokenPermissions.set({
     canClone: true,
     canCopy: false,
     canPublish: false,
   });
 
-  await copyPage("page-id");
+  await expect(copyPage("page-id")).resolves.toBe(false);
+  await expect(copyFolder("root")).resolves.toBe(false);
+  await expect(copyTemplate("missing-template")).resolves.toBe(false);
 
   expect(writeText).not.toHaveBeenCalled();
+  expect(warnToast).not.toHaveBeenCalled();
+  expect(fetchSpy).not.toHaveBeenCalled();
 });
 
-test("writes asynchronously prepared page data from a clipboard event", async () => {
+test("writes ordinary page data synchronously to clipboardData without async clipboard write", () => {
   resetStores();
   setupPage();
   $project.set({ id: "project" } as Project);
@@ -242,16 +282,360 @@ test("writes asynchronously prepared page data from a clipboard event", async ()
   });
   const abortController = new AbortController();
   initCopyPaste({ signal: abortController.signal });
-  const { event } = createClipboardEvent("copy");
+  try {
+    const { clipboardData, event } = createClipboardEvent("copy");
 
-  dispatchClipboardEvent(event);
-  await waitForClipboardEvent();
+    dispatchClipboardEvent(event);
 
-  expect(event.defaultPrevented).toBe(true);
-  expect(writeText).toHaveBeenCalledWith(
-    expect.stringContaining('"@webstudio/page/v0.1"')
+    expect(event.defaultPrevented).toBe(true);
+    expect(clipboardData.getData("text/plain")).toContain(
+      '"@webstudio/page/v0.1"'
+    );
+    expect(writeText).not.toHaveBeenCalled();
+  } finally {
+    abortController.abort();
+  }
+});
+
+test("writes share-link page data asynchronously from a clipboard event", async () => {
+  resetStores();
+  setupPage();
+  $project.set({ id: "project" } as Project);
+  $authToken.set("share-token");
+  selectInstance(["body-id"]);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    clipboard: { writeText },
+  });
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+    Promise.resolve(
+      Response.json([
+        {
+          result: {
+            data: {
+              grant: "share-grant",
+              buildId: "build-1",
+              version: 1,
+              storageScope: "shared",
+            },
+          },
+        },
+      ])
+    )
   );
-  abortController.abort();
+  const abortController = new AbortController();
+  initCopyPaste({ signal: abortController.signal });
+  try {
+    const { event } = createClipboardEvent("copy");
+
+    dispatchClipboardEvent(event);
+    await waitForClipboardEvent();
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(
+      "/trpc/build.issuePageCopySourceGrant"
+    );
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringContaining('"sourceGrant":"share-grant"')
+    );
+  } finally {
+    fetchSpy.mockRestore();
+    abortController.abort();
+  }
+});
+
+test("preserves user gesture with ClipboardItem promise during share-link copy and surfaces grant errors", async () => {
+  resetStores();
+  setupPage();
+  $project.set({ id: "project" } as Project);
+  $authToken.set("share-token");
+  selectInstance(["body-id"]);
+
+  let resolveFetch!: (response: Response) => void;
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+    () =>
+      new Promise<Response>((resolve) => {
+        resolveFetch = resolve;
+      })
+  );
+  const writtenItems: ClipboardItem[] = [];
+  const write = vi.fn(async (items: ClipboardItem[]) => {
+    writtenItems.push(...items);
+    const blob = await items[0].getType("text/plain");
+    await blob.text();
+  });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    clipboard: { write, writeText },
+  });
+
+  const abortController = new AbortController();
+  initCopyPaste({ signal: abortController.signal });
+  try {
+    const { event } = createClipboardEvent("copy");
+    dispatchClipboardEvent(event);
+
+    // clipboard.write is invoked synchronously inside the user-gesture frame
+    // before the grant request resolves.
+    expect(event.defaultPrevented).toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(writtenItems).toHaveLength(1);
+    expect(writeText).not.toHaveBeenCalled();
+
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    resolveFetch(
+      Response.json([
+        {
+          result: {
+            data: {
+              grant: "share-grant",
+              buildId: "build-1",
+              version: 1,
+              storageScope: "shared",
+            },
+          },
+        },
+      ])
+    );
+    await waitForClipboardEvent();
+    const text = await (await writtenItems[0].getType("text/plain")).text();
+    expect(text).toContain('"sourceGrant":"share-grant"');
+    expect(text).toContain(
+      '"sourceRevision":{"buildId":"build-1","version":1}'
+    );
+  } finally {
+    fetchSpy.mockRestore();
+    abortController.abort();
+  }
+
+  // Grant failures keep same-project local paste working by serializing sourceGrantError
+  // instead of a grant, while copy-preparation errors (stale project) still surface an error toast.
+  const errorToast = setupToastError();
+  const rejectSpy = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("Grant network failure"));
+  const writeFallback = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    clipboard: {
+      write: vi.fn().mockRejectedValue(new TypeError("Unsupported")),
+      writeText: writeFallback,
+    },
+  });
+  await expect(copyPage("page-id")).resolves.toBe(true);
+  expect(errorToast).not.toHaveBeenCalled();
+  expect(writeFallback).toHaveBeenCalledWith(
+    expect.stringContaining('"sourceGrantError":"PAGE_COPY_REQUEST_UNKNOWN"')
+  );
+  expect(writeFallback.mock.calls[0]?.[0]).not.toContain('"sourceGrant":');
+  rejectSpy.mockRestore();
+
+  draftPersistence.begin("project", "pending-draft");
+  const stalledCopy = copyPage("page-id");
+  draftPersistence.complete("project", "pending-draft", true);
+  $project.set({ id: "other-project" } as Project);
+  await expect(stalledCopy).resolves.toBe(false);
+  expect(errorToast).toHaveBeenCalledWith(
+    "Could not prepare the selected content for copying."
+  );
+  draftPersistence.reset();
+});
+
+test("logged-in assetful page copy uses ClipboardItem promise to mint a grant and surfaces errors without writing", async () => {
+  resetStores();
+  setupPage();
+  $project.set({ id: "project" } as Project);
+  $authToken.set(undefined);
+  selectInstance(["body-id"]);
+  const asset = {
+    id: "hero-1",
+    projectId: "project",
+    name: "hero.png",
+    type: "image" as const,
+    format: "png",
+    size: 100,
+    createdAt: "2026-01-01",
+    meta: { width: 100, height: 100 },
+  };
+  $assets.set(new Map([[asset.id, asset]]));
+  const pages = $pages.get()!;
+  $pages.set({
+    ...pages,
+    pages: new Map([
+      [
+        "page-id",
+        {
+          ...pages.pages.get("page-id")!,
+          meta: { socialImageAssetId: asset.id },
+        },
+      ],
+    ]),
+  });
+
+  const writtenItems: ClipboardItem[] = [];
+  const write = vi.fn(async (items: ClipboardItem[]) => {
+    writtenItems.push(...items);
+    const blob = await items[0].getType("text/plain");
+    await blob.text();
+  });
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    clipboard: { write, writeText: vi.fn() },
+  });
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json([
+      {
+        result: {
+          data: {
+            grant: "logged-in-grant",
+            buildId: "build-1",
+            version: 1,
+            storageScope: "cloud-a",
+          },
+        },
+      },
+    ])
+  );
+  const abortController = new AbortController();
+  initCopyPaste({ signal: abortController.signal });
+  try {
+    const { event } = createClipboardEvent("copy");
+    dispatchClipboardEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    await waitForClipboardEvent();
+    const text = await (await writtenItems[0].getType("text/plain")).text();
+    expect(text).toContain('"sourceGrant":"logged-in-grant"');
+  } finally {
+    fetchSpy.mockRestore();
+    abortController.abort();
+  }
+
+  // Logged-in grant failures serialize sourceGrantError so local same-project paste still succeeds.
+  const errorToast = setupToastError();
+  const rejectSpy = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("Grant failed"));
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    clipboard: {
+      write: vi.fn().mockRejectedValue(new TypeError("Unsupported")),
+      writeText,
+    },
+  });
+  await expect(copyPage("page-id")).resolves.toBe(true);
+  expect(errorToast).not.toHaveBeenCalled();
+  expect(writeText).toHaveBeenCalledWith(
+    expect.stringContaining('"sourceGrantError":"PAGE_COPY_REQUEST_UNKNOWN"')
+  );
+  expect(writeText.mock.calls[0]?.[0]).not.toContain('"sourceGrant":');
+  rejectSpy.mockRestore();
+});
+
+test("falls back to writeText on synchronous ClipboardItem or clipboard.write errors, avoids dead setData, and avoids duplicate permission toasts", async () => {
+  resetStores();
+  setupPage();
+  $project.set({ id: "project" } as Project);
+  $authToken.set("share-token");
+  selectInstance(["body-id"]);
+
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+    Promise.resolve(
+      Response.json([
+        {
+          result: {
+            data: {
+              grant: "share-grant",
+              buildId: "build-1",
+              version: 1,
+              storageScope: "shared",
+            },
+          },
+        },
+      ])
+    )
+  );
+
+  // Synchronous throw inside new ClipboardItem() falls back cleanly to writeText.
+  const writeTextFromItemThrow = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal(
+    "ClipboardItem",
+    class ThrowingClipboardItem {
+      constructor() {
+        throw new TypeError("ClipboardItem promise unsupported");
+      }
+    }
+  );
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    clipboard: {
+      write: vi.fn(),
+      writeText: writeTextFromItemThrow,
+    },
+  });
+  await expect(copyPage("page-id")).resolves.toBe(true);
+  expect(writeTextFromItemThrow).toHaveBeenCalledWith(
+    expect.stringContaining('"sourceGrant":"share-grant"')
+  );
+
+  // Synchronous throw inside navigator.clipboard.write() falls back cleanly and does not write dead clipboardData after async resolve.
+  vi.unstubAllGlobals();
+  vi.stubGlobal("DataTransfer", TestDataTransfer);
+  vi.stubGlobal("ClipboardEvent", FirefoxClipboardEvent);
+  const writeTextFromSyncWriteThrow = vi.fn().mockResolvedValue(undefined);
+  const syncThrowingWrite = vi.fn(() => {
+    throw new TypeError("Sync clipboard.write failure");
+  });
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    clipboard: {
+      write: syncThrowingWrite,
+      writeText: writeTextFromSyncWriteThrow,
+    },
+  });
+  const abortController = new AbortController();
+  initCopyPaste({ signal: abortController.signal });
+  try {
+    const { clipboardData, event } = createClipboardEvent("copy");
+    const setDataSpy = vi.spyOn(clipboardData, "setData");
+    dispatchClipboardEvent(event);
+    await waitForClipboardEvent();
+    expect(event.defaultPrevented).toBe(true);
+    expect(syncThrowingWrite).toHaveBeenCalledTimes(1);
+    expect(setDataSpy).not.toHaveBeenCalled();
+    expect(writeTextFromSyncWriteThrow).toHaveBeenCalledWith(
+      expect.stringContaining('"sourceGrant":"share-grant"')
+    );
+  } finally {
+    abortController.abort();
+    fetchSpy.mockRestore();
+  }
+
+  // Disabled copy permission emits at most one permission toast per operation.
+  $toastErrors.set([]);
+  $authTokenPermissions.set({
+    canClone: true,
+    canCopy: false,
+    canPublish: false,
+  });
+  await expect(copyPage("page-id")).resolves.toBe(false);
+  expect($toastErrors.get()).toEqual([
+    "Copying has been disabled by the project owner",
+  ]);
+  $toastErrors.set([]);
+  await expect(copyInstance()).resolves.toBe(false);
+  expect($toastErrors.get()).toEqual([
+    "Copying has been disabled by the project owner",
+  ]);
+  $toastErrors.set([]);
+  await cutInstance();
+  expect($toastErrors.get()).toEqual([
+    "Copying has been disabled by the project owner",
+  ]);
 });
 
 test("does not copy instance to clipboard when no instance is selected", async () => {
@@ -269,138 +653,165 @@ test("does not copy instance to clipboard when no instance is selected", async (
 
 test("copies selected instance through clipboard event", async () => {
   resetStores();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    clipboard: { writeText },
+  });
   const abortController = new AbortController();
   initCopyPaste({ signal: abortController.signal });
-  $instances.set(
-    new Map<Instance["id"], Instance>([
-      [
-        "body-id",
-        {
-          type: "instance",
-          id: "body-id",
-          component: "Body",
-          children: [{ type: "id", value: "box-id" }],
-        },
-      ],
-      [
-        "box-id",
-        {
-          type: "instance",
-          id: "box-id",
-          component: "Box",
-          children: [],
-        },
-      ],
-    ])
-  );
-  selectInstance(["box-id", "body-id"]);
-  const { clipboardData, event } = createClipboardEvent("copy");
+  try {
+    $instances.set(
+      new Map<Instance["id"], Instance>([
+        [
+          "body-id",
+          {
+            type: "instance",
+            id: "body-id",
+            component: "Body",
+            children: [{ type: "id", value: "box-id" }],
+          },
+        ],
+        [
+          "box-id",
+          {
+            type: "instance",
+            id: "box-id",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ])
+    );
+    selectInstance(["box-id", "body-id"]);
+    const { clipboardData, event } = createClipboardEvent("copy");
 
-  dispatchClipboardEvent(event);
-  await waitForClipboardEvent();
+    dispatchClipboardEvent(event);
+    await waitForClipboardEvent();
 
-  expect(event.defaultPrevented).toBe(true);
-  expect(clipboardData.getData("text/plain")).toContain(
-    '"@webstudio/instance/v0.1"'
-  );
-  abortController.abort();
+    expect(event.defaultPrevented).toBe(true);
+    expect(clipboardData.getData("text/plain")).toBe("");
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringContaining('"@webstudio/instance/v0.1"')
+    );
+  } finally {
+    abortController.abort();
+  }
 });
 
 test("copies multi-selected instances through clipboard event", async () => {
   resetStores();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    clipboard: { writeText },
+  });
   const abortController = new AbortController();
   initCopyPaste({ signal: abortController.signal });
-  $instances.set(
-    new Map<Instance["id"], Instance>([
-      [
-        "body-id",
-        {
-          type: "instance",
-          id: "body-id",
-          component: "Body",
-          children: [
-            { type: "id", value: "box-id" },
-            { type: "id", value: "heading-id" },
-          ],
-        },
-      ],
-      [
-        "box-id",
-        {
-          type: "instance",
-          id: "box-id",
-          component: "Box",
-          children: [],
-        },
-      ],
-      [
-        "heading-id",
-        {
-          type: "instance",
-          id: "heading-id",
-          component: "Heading",
-          children: [],
-        },
-      ],
-    ])
-  );
-  selectInstances([
-    ["box-id", "body-id"],
-    ["heading-id", "body-id"],
-  ]);
-  const { clipboardData, event } = createClipboardEvent("copy");
+  try {
+    $instances.set(
+      new Map<Instance["id"], Instance>([
+        [
+          "body-id",
+          {
+            type: "instance",
+            id: "body-id",
+            component: "Body",
+            children: [
+              { type: "id", value: "box-id" },
+              { type: "id", value: "heading-id" },
+            ],
+          },
+        ],
+        [
+          "box-id",
+          {
+            type: "instance",
+            id: "box-id",
+            component: "Box",
+            children: [],
+          },
+        ],
+        [
+          "heading-id",
+          {
+            type: "instance",
+            id: "heading-id",
+            component: "Heading",
+            children: [],
+          },
+        ],
+      ])
+    );
+    selectInstances([
+      ["box-id", "body-id"],
+      ["heading-id", "body-id"],
+    ]);
+    const { clipboardData, event } = createClipboardEvent("copy");
 
-  dispatchClipboardEvent(event);
-  await waitForClipboardEvent();
+    dispatchClipboardEvent(event);
+    await waitForClipboardEvent();
 
-  expect(event.defaultPrevented).toBe(true);
-  expect(JSON.parse(clipboardData.getData("text/plain"))).toMatchObject({
-    "@webstudio/instances/v0.1": {
-      rootInstanceIds: ["box-id", "heading-id"],
-    },
-  });
-  abortController.abort();
+    expect(event.defaultPrevented).toBe(true);
+    expect(clipboardData.getData("text/plain")).toBe("");
+    expect(JSON.parse(writeText.mock.calls[0]?.[0] ?? "")).toMatchObject({
+      "@webstudio/instances/v0.1": {
+        rootInstanceIds: ["box-id", "heading-id"],
+      },
+    });
+  } finally {
+    abortController.abort();
+  }
 });
 
 test("content mode copies selected instances through clipboard event", async () => {
   resetStores();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    clipboard: { writeText },
+  });
   const abortController = new AbortController();
   const toastInfo = setupToastInfo();
   initCopyPasteForContentEditMode({ signal: abortController.signal });
-  $instances.set(
-    new Map<Instance["id"], Instance>([
-      [
-        "body-id",
-        {
-          type: "instance",
-          id: "body-id",
-          component: "Body",
-          children: [{ type: "id", value: "box-id" }],
-        },
-      ],
-      [
-        "box-id",
-        {
-          type: "instance",
-          id: "box-id",
-          component: "Box",
-          children: [],
-        },
-      ],
-    ])
-  );
-  selectInstance(["box-id", "body-id"]);
-  const { clipboardData, event } = createClipboardEvent("copy");
+  try {
+    $instances.set(
+      new Map<Instance["id"], Instance>([
+        [
+          "body-id",
+          {
+            type: "instance",
+            id: "body-id",
+            component: "Body",
+            children: [{ type: "id", value: "box-id" }],
+          },
+        ],
+        [
+          "box-id",
+          {
+            type: "instance",
+            id: "box-id",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ])
+    );
+    selectInstance(["box-id", "body-id"]);
+    const { clipboardData, event } = createClipboardEvent("copy");
 
-  dispatchClipboardEvent(event);
-  await waitForClipboardEvent();
+    dispatchClipboardEvent(event);
+    await waitForClipboardEvent();
 
-  expect(event.defaultPrevented).toBe(true);
-  expect(clipboardData.getData("text/plain")).toContain(
-    '"@webstudio/instance/v0.1"'
-  );
-  expect(toastInfo).not.toHaveBeenCalled();
-  abortController.abort();
+    expect(event.defaultPrevented).toBe(true);
+    expect(clipboardData.getData("text/plain")).toBe("");
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringContaining('"@webstudio/instance/v0.1"')
+    );
+    expect(toastInfo).not.toHaveBeenCalled();
+  } finally {
+    abortController.abort();
+  }
 });
 
 test("content mode reports unsupported copy selection", async () => {
@@ -408,154 +819,171 @@ test("content mode reports unsupported copy selection", async () => {
   const abortController = new AbortController();
   const toastInfo = setupToastInfo();
   initCopyPasteForContentEditMode({ signal: abortController.signal });
-  const { event } = createClipboardEvent("copy");
+  try {
+    const { event } = createClipboardEvent("copy");
 
-  dispatchClipboardEvent(event);
-  await waitForClipboardEvent();
+    dispatchClipboardEvent(event);
+    await waitForClipboardEvent();
 
-  expect(event.defaultPrevented).toBe(false);
-  expect(toastInfo).toHaveBeenCalledWith(
-    "This selection cannot be copied here."
-  );
-  abortController.abort();
+    expect(event.defaultPrevented).toBe(false);
+    expect(toastInfo).toHaveBeenCalledWith(
+      "This selection cannot be copied here."
+    );
+  } finally {
+    abortController.abort();
+  }
 });
 
 test("content mode pastes instance clipboard data through clipboard event", async () => {
   resetStores();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    clipboard: { writeText },
+  });
   const abortController = new AbortController();
   const toastInfo = setupToastInfo();
   initCopyPasteForContentEditMode({ signal: abortController.signal });
-  $project.set({ id: "project-id" } as Project);
-  setupPage();
-  $instances.set(
-    new Map<Instance["id"], Instance>([
-      [
-        "body-id",
-        {
-          type: "instance",
-          id: "body-id",
-          component: "Body",
-          children: [{ type: "id", value: "box-id" }],
-        },
-      ],
-      [
-        "box-id",
-        {
-          type: "instance",
-          id: "box-id",
-          component: "Box",
-          children: [],
-        },
-      ],
-    ])
-  );
-  selectInstance(["box-id", "body-id"]);
-  const { clipboardData: copyData, event: copyEvent } =
-    createClipboardEvent("copy");
-  dispatchClipboardEvent(copyEvent);
-  await waitForClipboardEvent();
-  const clipboardText = copyData.getData("text/plain");
-  selectInstance(["body-id"]);
-  const { clipboardData, event } = createClipboardEvent("paste");
-  clipboardData.setData("text/plain", clipboardText);
+  try {
+    $project.set({ id: "project-id" } as Project);
+    setupPage();
+    $instances.set(
+      new Map<Instance["id"], Instance>([
+        [
+          "body-id",
+          {
+            type: "instance",
+            id: "body-id",
+            component: "Body",
+            children: [{ type: "id", value: "box-id" }],
+          },
+        ],
+        [
+          "box-id",
+          {
+            type: "instance",
+            id: "box-id",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ])
+    );
+    selectInstance(["box-id", "body-id"]);
+    const { event: copyEvent } = createClipboardEvent("copy");
+    dispatchClipboardEvent(copyEvent);
+    await waitForClipboardEvent();
+    const clipboardText = writeText.mock.calls[0]?.[0] ?? "";
+    selectInstance(["body-id"]);
+    const { clipboardData, event } = createClipboardEvent("paste");
+    clipboardData.setData("text/plain", clipboardText);
 
-  dispatchClipboardEvent(event);
-  await waitForClipboardEvent();
+    dispatchClipboardEvent(event);
+    await waitForClipboardEvent();
 
-  expect(event.defaultPrevented).toBe(true);
-  expect($instances.get().get("body-id")?.children).toEqual([
-    { type: "id", value: "box-id" },
-    { type: "id", value: expect.any(String) },
-  ]);
-  expect(toastInfo).not.toHaveBeenCalled();
-  abortController.abort();
+    expect(event.defaultPrevented).toBe(true);
+    expect($instances.get().get("body-id")?.children).toEqual([
+      { type: "id", value: "box-id" },
+      { type: "id", value: expect.any(String) },
+    ]);
+    expect(toastInfo).not.toHaveBeenCalled();
+  } finally {
+    abortController.abort();
+  }
 });
 
 test("pastes multi-selected instance clipboard data through clipboard event", async () => {
   resetStores();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    clipboard: { writeText },
+  });
   const abortController = new AbortController();
   initCopyPaste({ signal: abortController.signal });
-  $project.set({ id: "project-id" } as Project);
-  setupPage();
-  $instances.set(
-    new Map<Instance["id"], Instance>([
-      [
-        "body-id",
-        {
-          type: "instance",
-          id: "body-id",
-          component: "Body",
-          children: [
-            { type: "id", value: "source-1" },
-            { type: "id", value: "source-2" },
-            { type: "id", value: "target" },
-          ],
-        },
-      ],
-      [
-        "source-1",
-        {
-          type: "instance",
-          id: "source-1",
-          component: "Box",
-          children: [],
-        },
-      ],
-      [
-        "source-2",
-        {
-          type: "instance",
-          id: "source-2",
-          component: "Heading",
-          children: [],
-        },
-      ],
-      [
-        "target",
-        {
-          type: "instance",
-          id: "target",
-          component: "Box",
-          children: [],
-        },
-      ],
-    ])
-  );
-  selectInstances([
-    ["source-1", "body-id"],
-    ["source-2", "body-id"],
-  ]);
-  const { clipboardData: copyData, event: copyEvent } =
-    createClipboardEvent("copy");
-  dispatchClipboardEvent(copyEvent);
-  await waitForClipboardEvent();
-  const clipboardText = copyData.getData("text/plain");
-  expect(JSON.parse(clipboardText)).toMatchObject({
-    "@webstudio/instances/v0.1": {
-      rootInstanceIds: ["source-1", "source-2"],
-    },
-  });
+  try {
+    $project.set({ id: "project-id" } as Project);
+    setupPage();
+    $instances.set(
+      new Map<Instance["id"], Instance>([
+        [
+          "body-id",
+          {
+            type: "instance",
+            id: "body-id",
+            component: "Body",
+            children: [
+              { type: "id", value: "source-1" },
+              { type: "id", value: "source-2" },
+              { type: "id", value: "target" },
+            ],
+          },
+        ],
+        [
+          "source-1",
+          {
+            type: "instance",
+            id: "source-1",
+            component: "Box",
+            children: [],
+          },
+        ],
+        [
+          "source-2",
+          {
+            type: "instance",
+            id: "source-2",
+            component: "Heading",
+            children: [],
+          },
+        ],
+        [
+          "target",
+          {
+            type: "instance",
+            id: "target",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ])
+    );
+    selectInstances([
+      ["source-1", "body-id"],
+      ["source-2", "body-id"],
+    ]);
+    const { event: copyEvent } = createClipboardEvent("copy");
+    dispatchClipboardEvent(copyEvent);
+    await waitForClipboardEvent();
+    const clipboardText = writeText.mock.calls[0]?.[0] ?? "";
+    expect(JSON.parse(clipboardText)).toMatchObject({
+      "@webstudio/instances/v0.1": {
+        rootInstanceIds: ["source-1", "source-2"],
+      },
+    });
 
-  selectInstance(["target", "body-id"]);
-  const { clipboardData, event } = createClipboardEvent("paste");
-  clipboardData.setData("text/plain", clipboardText);
-  dispatchClipboardEvent(event);
-  await waitForClipboardEvent();
+    selectInstance(["target", "body-id"]);
+    const { clipboardData, event } = createClipboardEvent("paste");
+    clipboardData.setData("text/plain", clipboardText);
+    dispatchClipboardEvent(event);
+    await waitForClipboardEvent();
 
-  const targetChildren = $instances.get().get("target")?.children;
-  expect(targetChildren).toEqual([
-    { type: "id", value: expect.any(String) },
-    { type: "id", value: expect.any(String) },
-  ]);
-  expect(targetChildren?.[0]?.value).not.toBe("source-1");
-  expect(targetChildren?.[1]?.value).not.toBe("source-2");
-  expect(
-    $instances.get().get(targetChildren?.[0]?.value ?? "")?.component
-  ).toBe("Box");
-  expect(
-    $instances.get().get(targetChildren?.[1]?.value ?? "")?.component
-  ).toBe("Heading");
-  abortController.abort();
+    const targetChildren = $instances.get().get("target")?.children;
+    expect(targetChildren).toEqual([
+      { type: "id", value: expect.any(String) },
+      { type: "id", value: expect.any(String) },
+    ]);
+    expect(targetChildren?.[0]?.value).not.toBe("source-1");
+    expect(targetChildren?.[1]?.value).not.toBe("source-2");
+    expect(
+      $instances.get().get(targetChildren?.[0]?.value ?? "")?.component
+    ).toBe("Box");
+    expect(
+      $instances.get().get(targetChildren?.[1]?.value ?? "")?.component
+    ).toBe("Heading");
+  } finally {
+    abortController.abort();
+  }
 });
 
 test("does not paste malformed webstudio instance json as plain text", async () => {

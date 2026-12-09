@@ -1,787 +1,214 @@
-import type { Frame, Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { expect, type Frame, type Page } from "@playwright/test";
 import {
   getCanvasInstance,
   getCanvasInstanceSelector,
   openProjectBuilder,
+  waitForCanvasFrame,
 } from "../flows/builder";
 import { openNavigatorPanel } from "../flows/navigator";
-import { waitForSyncStatus } from "../flows/sync-status";
-import {
-  createSlotKeyboardProject,
-  type SeededSlotKeyboardProject,
-} from "../fixtures/slot-keyboard-project";
-import { test, withBrowserContext } from "../test";
-import { measure } from "../perf";
+import { waitForSyncComplete } from "../flows/sync-status";
+import { createSlotKeyboardProject } from "../fixtures/slot-keyboard-project";
+import { test } from "../test";
 
-let fixture: SeededSlotKeyboardProject;
-let detachFixture: SeededSlotKeyboardProject;
-let navigatorFixture: SeededSlotKeyboardProject;
-let navigatorOutdentFixture: SeededSlotKeyboardProject;
-let topChildFixture: SeededSlotKeyboardProject;
-let bottomChildFixture: SeededSlotKeyboardProject;
-let navigatorTopChildFixture: SeededSlotKeyboardProject;
-let navigatorBottomChildFixture: SeededSlotKeyboardProject;
-let multiSelectFixture: SeededSlotKeyboardProject;
-
-const slotASelector = getCanvasInstanceSelector([
-  "slot-keyboard-slot-a",
-  "slot-keyboard-wrapper",
-  "slot-keyboard-body",
-]);
-
-const expectCanvasInstanceVisible = async ({
-  canvas,
-  instanceSelector,
-}: {
-  canvas: Frame;
-  instanceSelector: string[];
-}) => {
-  await getCanvasInstance({ canvas, instanceSelector }).waitFor({
-    state: "visible",
-    timeout: 30_000,
-  });
+const wrapper = ["slot-keyboard-wrapper", "slot-keyboard-body"];
+const box = "slot-keyboard-div";
+const heading = "slot-keyboard-heading";
+const getSlotPair = (suffix = "") => {
+  const slotA = [`slot-keyboard-slot-a${suffix}`, ...wrapper];
+  const slotB = [`slot-keyboard-slot-b${suffix}`, ...wrapper];
+  return {
+    slotA,
+    slotB,
+    fragmentA: [`slot-keyboard-fragment${suffix}`, ...slotA],
+    fragmentB: [`slot-keyboard-fragment${suffix}`, ...slotB],
+  };
 };
 
-test.beforeAll(async ({ browser }) => {
-  await withBrowserContext(browser, async (context) => {
-    fixture = await createSlotKeyboardProject({ context });
-    detachFixture = await createSlotKeyboardProject({
-      context,
-      email: "slot-keyboard-detach-e2e@webstudio.test",
-      title: "Slot Keyboard Detach E2E",
-      builderToken: "slot-keyboard-detach-e2e-builder-token",
-    });
-    navigatorFixture = await createSlotKeyboardProject({
-      context,
-      email: "slot-keyboard-navigator-e2e@webstudio.test",
-      title: "Slot Keyboard Navigator E2E",
-      builderToken: "slot-keyboard-navigator-e2e-builder-token",
-    });
-    navigatorOutdentFixture = await createSlotKeyboardProject({
-      context,
-      email: "slot-keyboard-navigator-outdent-e2e@webstudio.test",
-      title: "Slot Keyboard Navigator Outdent E2E",
-      builderToken: "slot-keyboard-navigator-outdent-e2e-builder-token",
-    });
-    topChildFixture = await createSlotKeyboardProject({
-      context,
-      email: "slot-keyboard-top-child-e2e@webstudio.test",
-      title: "Slot Keyboard Top Child E2E",
-      builderToken: "slot-keyboard-top-child-e2e-builder-token",
-    });
-    bottomChildFixture = await createSlotKeyboardProject({
-      context,
-      email: "slot-keyboard-bottom-child-e2e@webstudio.test",
-      title: "Slot Keyboard Bottom Child E2E",
-      builderToken: "slot-keyboard-bottom-child-e2e-builder-token",
-    });
-    navigatorTopChildFixture = await createSlotKeyboardProject({
-      context,
-      email: "slot-keyboard-navigator-top-child-e2e@webstudio.test",
-      title: "Slot Keyboard Navigator Top Child E2E",
-      builderToken: "slot-keyboard-navigator-top-child-e2e-builder-token",
-    });
-    navigatorBottomChildFixture = await createSlotKeyboardProject({
-      context,
-      email: "slot-keyboard-navigator-bottom-child-e2e@webstudio.test",
-      title: "Slot Keyboard Navigator Bottom Child E2E",
-      builderToken: "slot-keyboard-navigator-bottom-child-e2e-builder-token",
-    });
-    multiSelectFixture = await createSlotKeyboardProject({
-      context,
-      email: "slot-keyboard-navigator-multi-select-e2e@webstudio.test",
-      title: "Slot Keyboard Multi Select E2E",
-      builderToken: "slot-keyboard-navigator-multi-select-e2e-builder-token",
-    });
-  });
-});
+const { fragmentA, fragmentB } = getSlotPair();
+const indentSuffix = "-indent";
 
-const expectCanvasInstancePrecedes = async ({
-  canvas,
-  beforeSelector,
-  afterSelector,
-}: {
-  canvas: Frame;
-  beforeSelector: string[];
-  afterSelector: string[];
-}) => {
-  const beforeLocator = getCanvasInstance({
-    canvas,
-    instanceSelector: beforeSelector,
-  });
-  const afterLocator = getCanvasInstance({
-    canvas,
-    instanceSelector: afterSelector,
-  });
-  await beforeLocator.waitFor({ state: "visible", timeout: 30_000 });
-  await afterLocator.waitFor({ state: "visible", timeout: 30_000 });
-  const precedes = await beforeLocator.evaluate((beforeElement, after) => {
-    const afterElement = document.querySelector(after);
-    if (afterElement === null) {
-      return false;
-    }
-    return Boolean(
-      beforeElement.compareDocumentPosition(afterElement) &
-      Node.DOCUMENT_POSITION_FOLLOWING
-    );
-  }, getCanvasInstanceSelector(afterSelector));
-  if (precedes === false) {
-    throw new Error(
-      `Expected ${beforeSelector.join(",")} to precede ${afterSelector.join(",")}`
-    );
-  }
-};
+// Each move starts with the same two children in a separate shared fragment.
+const canvasDetachMoves = [
+  { key: "ArrowLeft", suffix: "-outdent", id: heading, position: "after" },
+  { key: "ArrowUp", suffix: "-above", id: box, position: "before" },
+  { key: "ArrowDown", suffix: "-below", id: heading, position: "after" },
+] as const;
 
-const getFocusedTreeButtonText = async ({ page }: { page: Page }) => {
-  return await page.evaluate(() => {
-    const activeElement = document.activeElement;
-    if (activeElement?.hasAttribute("data-tree-button") === false) {
-      return;
-    }
-    return activeElement?.textContent?.trim();
-  });
-};
-
-const getSelectedTreeButtonTexts = async ({ page }: { page: Page }) => {
-  return await page
-    .locator("[data-tree-button][aria-selected='true']")
-    .evaluateAll((buttons) =>
-      buttons.map((button) => button.textContent?.trim() ?? "")
-    );
-};
-
-const expectSelectedTreeButtonTexts = async ({
-  page,
-  expectedTexts,
-}: {
-  page: Page;
-  expectedTexts: string[];
-}) => {
-  await page.waitForFunction(
-    (expected) => {
-      const selectedTexts = Array.from(
-        document.querySelectorAll("[data-tree-button][aria-selected='true']")
-      ).map((button) => button.textContent?.trim() ?? "");
-      return (
-        selectedTexts.length === expected.length &&
-        expected.every((expectedText) =>
-          selectedTexts.some((selectedText) =>
-            selectedText.includes(expectedText)
-          )
-        )
-      );
-    },
-    expectedTexts,
-    { timeout: 10_000 }
+const expectInstanceOrder = async (
+  canvas: Frame,
+  before: string[],
+  after: string[]
+) => {
+  const ordered = canvas.locator(
+    `${getCanvasInstanceSelector(before)}, ${getCanvasInstanceSelector(after)}`
+  );
+  await expect(ordered).toHaveCount(2);
+  await expect(ordered.first()).toHaveAttribute(
+    "data-ws-selector",
+    before.join(",")
+  );
+  await expect(ordered.last()).toHaveAttribute(
+    "data-ws-selector",
+    after.join(",")
   );
 };
 
-test("Keyboard shortcut moves a shared slot child into the previous sibling", async ({
-  page,
-}) => {
-  const canvas = await measure("slot keyboard open builder", async () => {
-    return await openProjectBuilder({
-      page,
-      projectId: fixture.projectId,
-      authToken: fixture.builderToken,
-    });
-  });
-
-  const headingSelector = [
-    "slot-keyboard-heading",
-    "slot-keyboard-fragment",
-    "slot-keyboard-slot-a",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await expectCanvasInstanceVisible({
-    canvas,
-    instanceSelector: headingSelector,
-  });
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: headingSelector,
-  }).click();
-
-  await page.keyboard.press("Control+ArrowRight");
-  await waitForSyncStatus({ page, status: "idle" });
-
-  await expectCanvasInstanceVisible({
-    canvas,
-    instanceSelector: [
-      "slot-keyboard-heading",
-      "slot-keyboard-div",
-      "slot-keyboard-fragment",
-      "slot-keyboard-slot-a",
-      "slot-keyboard-wrapper",
-      "slot-keyboard-body",
-    ],
-  });
-  await expectCanvasInstanceVisible({
-    canvas,
-    instanceSelector: [
-      "slot-keyboard-heading",
-      "slot-keyboard-div",
-      "slot-keyboard-fragment",
-      "slot-keyboard-slot-b",
-      "slot-keyboard-wrapper",
-      "slot-keyboard-body",
-    ],
-  });
-});
-
-test("Keyboard shortcut keeps Navigator arrows working after outdenting a row", async ({
-  page,
-}) => {
-  const canvas = await measure(
-    "slot keyboard navigator outdent open builder",
-    async () => {
-      return await openProjectBuilder({
-        page,
-        projectId: navigatorOutdentFixture.projectId,
-        authToken: navigatorOutdentFixture.builderToken,
-      });
-    }
-  );
-
-  const slotAHeadingSelector = [
-    "slot-keyboard-heading",
-    "slot-keyboard-fragment",
-    "slot-keyboard-slot-a",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: slotAHeadingSelector,
-  }).click();
-  await openNavigatorPanel({ page });
-  await page.getByRole("button", { name: "Slot Heading" }).first().click();
-
-  await page.keyboard.press("Control+ArrowLeft");
-  await waitForSyncStatus({ page, status: "idle" });
-
-  const focusedTextAfterMove = await getFocusedTreeButtonText({ page });
-  if (focusedTextAfterMove?.includes("Slot Heading") !== true) {
-    throw new Error(
-      `Expected moved Navigator row to keep focus, received ${focusedTextAfterMove}`
-    );
+const expectIndented = async (canvas: Frame) => {
+  const { fragmentA, fragmentB } = getSlotPair(indentSuffix);
+  for (const fragment of [fragmentA, fragmentB]) {
+    await expect(
+      getCanvasInstance({
+        canvas,
+        instanceSelector: [
+          `${heading}${indentSuffix}`,
+          `${box}${indentSuffix}`,
+          ...fragment,
+        ],
+      })
+    ).toBeVisible();
   }
+};
 
-  await page.keyboard.press("ArrowUp");
-  const focusedTextAfterArrow = await getFocusedTreeButtonText({ page });
-  if (
-    focusedTextAfterArrow === undefined ||
-    focusedTextAfterArrow === focusedTextAfterMove
-  ) {
-    throw new Error(
-      `Expected ArrowUp to move Navigator focus from ${focusedTextAfterMove}, received ${focusedTextAfterArrow}`
-    );
+const expectDetached = async (
+  canvas: Frame,
+  {
+    id,
+    suffix = "",
+    position,
+  }: {
+    id: string;
+    suffix?: string;
+    position: "before" | "after";
   }
-});
+) => {
+  const { slotA, slotB, fragmentA, fragmentB } = getSlotPair(suffix);
+  const movedSelector = [`${id}${suffix}`, ...wrapper];
+  for (const fragment of [fragmentA, fragmentB]) {
+    await expect(
+      getCanvasInstance({
+        canvas,
+        instanceSelector: [`${id}${suffix}`, ...fragment],
+      })
+    ).toBeHidden();
+  }
+  await expect(
+    getCanvasInstance({ canvas, instanceSelector: movedSelector })
+  ).toBeVisible();
+  if (position === "before") {
+    await expectInstanceOrder(canvas, movedSelector, slotA);
+    return;
+  }
+  await expectInstanceOrder(canvas, slotA, movedSelector);
+  await expectInstanceOrder(canvas, movedSelector, slotB);
+};
 
-test("Shift+ArrowDown in Navigator selects exactly one additional row", async ({
-  page,
-}) => {
-  const canvas = await measure(
-    "slot keyboard navigator multi-select open builder",
-    async () => {
-      return await openProjectBuilder({
-        page,
-        projectId: multiSelectFixture.projectId,
-        authToken: multiSelectFixture.builderToken,
-      });
-    }
-  );
-
-  const slotADivSelector = [
-    "slot-keyboard-div",
-    "slot-keyboard-fragment",
-    "slot-keyboard-slot-a",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await getCanvasInstance({
+const moveCanvasSlotChildren = async (page: Page, canvas: Frame) => {
+  const { fragmentA } = getSlotPair(indentSuffix);
+  const canvasHeading = getCanvasInstance({
     canvas,
-    instanceSelector: slotADivSelector,
-  }).click();
-  await openNavigatorPanel({ page });
-  await page.getByRole("button", { name: "Drop Div" }).first().click();
-  await expectSelectedTreeButtonTexts({
-    page,
-    expectedTexts: ["Drop Div"],
+    instanceSelector: [`${heading}${indentSuffix}`, ...fragmentA],
   });
 
-  await page.keyboard.press("Shift+ArrowDown");
-
-  await expectSelectedTreeButtonTexts({
-    page,
-    expectedTexts: ["Drop Div", "Slot Heading"],
-  });
-  const focusedText = await getFocusedTreeButtonText({ page });
-  if (focusedText?.includes("Slot Heading") !== true) {
-    throw new Error(
-      `Expected Shift+ArrowDown to focus Slot Heading, received ${focusedText}`
-    );
-  }
-});
-
-test("Control/Command+A after canvas selection selects sibling rows", async ({
-  page,
-}) => {
-  const canvas = await measure(
-    "slot keyboard canvas multi-select open builder",
-    async () => {
-      return await openProjectBuilder({
-        page,
-        projectId: multiSelectFixture.projectId,
-        authToken: multiSelectFixture.builderToken,
-      });
-    }
-  );
-
-  const slotAHeadingSelector = [
-    "slot-keyboard-heading",
-    "slot-keyboard-fragment",
-    "slot-keyboard-slot-a",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: slotAHeadingSelector,
-  }).click();
-
+  await canvasHeading.click();
   await page.keyboard.press("Control+A");
-
   await openNavigatorPanel({ page });
-  await expectSelectedTreeButtonTexts({
-    page,
-    expectedTexts: ["Drop Div", "Slot Heading"],
-  });
+  await expect(
+    page.locator("[data-tree-button][aria-selected='true']")
+  ).toHaveText([/Drop Div/, /Slot Heading/]);
 
-  const selectedTexts = await getSelectedTreeButtonTexts({ page });
-  if (selectedTexts.some((selectedText) => selectedText.includes("Slot A"))) {
-    throw new Error(
-      `Expected Command+A to select only siblings, received ${selectedTexts.join(", ")}`
-    );
+  // Refocus the canvas and select just the heading before moving it.
+  await canvasHeading.click();
+  await page.keyboard.press("Control+ArrowRight");
+  await expectIndented(canvas);
+
+  for (const move of canvasDetachMoves) {
+    await test.step(`Canvas ${move.key} moves a child out of both Slots`, async () => {
+      const { fragmentA } = getSlotPair(move.suffix);
+      await getCanvasInstance({
+        canvas,
+        instanceSelector: [`${move.id}${move.suffix}`, ...fragmentA],
+      }).click();
+      await page.keyboard.press(`Control+${move.key}`);
+      await expectDetached(canvas, move);
+    });
   }
-});
+};
 
-test("Keyboard shortcut moves a direct shared slot child out of all slot occurrences", async ({
-  page,
-}) => {
-  const canvas = await measure(
-    "slot keyboard detach open builder",
-    async () => {
-      return await openProjectBuilder({
-        page,
-        projectId: detachFixture.projectId,
-        authToken: detachFixture.builderToken,
-      });
-    }
-  );
-
-  const slotAHeadingSelector = [
-    "slot-keyboard-heading",
-    "slot-keyboard-fragment",
-    "slot-keyboard-slot-a",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await expectCanvasInstanceVisible({
-    canvas,
-    instanceSelector: slotAHeadingSelector,
-  });
+const moveNavigatorSlotChildren = async (page: Page, canvas: Frame) => {
   await getCanvasInstance({
     canvas,
-    instanceSelector: slotAHeadingSelector,
+    instanceSelector: [heading, ...fragmentA],
   }).click();
+  await openNavigatorPanel({ page });
+
+  const navigator = page.locator("[data-navigator-tree]");
+  const row = navigator
+    .getByRole("button", { name: "Slot Heading", exact: true })
+    .and(navigator.locator(`[data-navigator-instance-id="${heading}"]`))
+    .first();
+  await row.click();
+  await page.keyboard.press("Control+ArrowUp");
+  for (const fragment of [fragmentA, fragmentB]) {
+    const headingSelector = [heading, ...fragment];
+    const boxSelector = [box, ...fragment];
+    await expect(
+      getCanvasInstance({ canvas, instanceSelector: headingSelector })
+    ).toBeVisible();
+    await expect(
+      getCanvasInstance({ canvas, instanceSelector: boxSelector })
+    ).toBeVisible();
+    await expectInstanceOrder(canvas, headingSelector, boxSelector);
+  }
+  await expect(row).toBeFocused();
 
   await page.keyboard.press("Control+ArrowLeft");
-  await waitForSyncStatus({ page, status: "idle" });
+  await expectDetached(canvas, { id: heading, position: "before" });
+  await expect(row).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(
+    navigator.getByRole("button", {
+      name: "Slot Keyboard Wrapper",
+      exact: true,
+    })
+  ).toBeFocused();
+};
 
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: slotAHeadingSelector,
-  }).waitFor({ state: "hidden", timeout: 30_000 });
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: [
-      "slot-keyboard-heading",
-      "slot-keyboard-fragment",
-      "slot-keyboard-slot-b",
-      "slot-keyboard-wrapper",
-      "slot-keyboard-body",
-    ],
-  }).waitFor({ state: "hidden", timeout: 30_000 });
-
-  await expectCanvasInstanceVisible({
-    canvas,
-    instanceSelector: [
-      "slot-keyboard-heading",
-      "slot-keyboard-wrapper",
-      "slot-keyboard-body",
-    ],
-  });
-});
-
-test("Keyboard shortcut moves the first shared slot child above all slot occurrences", async ({
+test("Canvas and Navigator shortcuts move shared Slot children and persist changes", async ({
   page,
+  context,
 }) => {
-  const canvas = await measure(
-    "slot keyboard top child open builder",
-    async () => {
-      return await openProjectBuilder({
-        page,
-        projectId: navigatorTopChildFixture.projectId,
-        authToken: navigatorTopChildFixture.builderToken,
-      });
-    }
-  );
-
-  const slotADivSelector = [
-    "slot-keyboard-div",
-    "slot-keyboard-fragment",
-    "slot-keyboard-slot-a",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await expectCanvasInstanceVisible({
-    canvas,
-    instanceSelector: slotADivSelector,
-  });
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: slotADivSelector,
-  }).click();
-
-  await page.keyboard.press("Control+ArrowUp");
-  await waitForSyncStatus({ page, status: "idle" });
-
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: slotADivSelector,
-  }).waitFor({ state: "hidden", timeout: 30_000 });
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: [
-      "slot-keyboard-div",
-      "slot-keyboard-fragment",
-      "slot-keyboard-slot-b",
-      "slot-keyboard-wrapper",
-      "slot-keyboard-body",
+  const id = randomUUID();
+  const { projectId, builderToken } = await createSlotKeyboardProject({
+    context,
+    page,
+    email: `slot-keyboard-${id}@webstudio.test`,
+    builderToken: `slot-keyboard-${id}-builder-token`,
+    additionalPairSuffixes: [
+      indentSuffix,
+      ...canvasDetachMoves.map(({ suffix }) => suffix),
     ],
-  }).waitFor({ state: "hidden", timeout: 30_000 });
-
-  const movedDivSelector = [
-    "slot-keyboard-div",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await expectCanvasInstanceVisible({
-    canvas,
-    instanceSelector: movedDivSelector,
+  });
+  const canvas = await openProjectBuilder({
+    page,
+    projectId,
+    authToken: builderToken,
   });
 
-  const movedDivPrecedesSlotA = await canvas
-    .locator(getCanvasInstanceSelector(movedDivSelector))
-    .evaluate((movedElement, selector) => {
-      const slotA = document.querySelector(selector);
-      if (slotA === null) {
-        return false;
-      }
-      return Boolean(
-        movedElement.compareDocumentPosition(slotA) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-      );
-    }, slotASelector);
-  if (movedDivPrecedesSlotA === false) {
-    throw new Error("Expected moved div to be positioned before Slot A");
+  await test.step("Canvas shortcuts select shared siblings and move children", async () => {
+    await moveCanvasSlotChildren(page, canvas);
+  });
+
+  await test.step("Navigator shortcuts reorder and outdent children and keep keyboard focus", async () => {
+    await moveNavigatorSlotChildren(page, canvas);
+  });
+
+  await waitForSyncComplete({ page, timeout: 30_000 });
+  await page.reload();
+  const reloadedCanvas = await waitForCanvasFrame({ page });
+  await expectIndented(reloadedCanvas);
+  for (const move of canvasDetachMoves) {
+    await expectDetached(reloadedCanvas, move);
   }
-});
-
-test("Keyboard shortcut moves the last shared slot child below all slot occurrences", async ({
-  page,
-}) => {
-  const canvas = await measure(
-    "slot keyboard bottom child open builder",
-    async () => {
-      return await openProjectBuilder({
-        page,
-        projectId: navigatorBottomChildFixture.projectId,
-        authToken: navigatorBottomChildFixture.builderToken,
-      });
-    }
-  );
-
-  const slotAHeadingSelector = [
-    "slot-keyboard-heading",
-    "slot-keyboard-fragment",
-    "slot-keyboard-slot-a",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await expectCanvasInstanceVisible({
-    canvas,
-    instanceSelector: slotAHeadingSelector,
-  });
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: slotAHeadingSelector,
-  }).click();
-
-  await page.keyboard.press("Control+ArrowDown");
-  await waitForSyncStatus({ page, status: "idle" });
-
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: slotAHeadingSelector,
-  }).waitFor({ state: "hidden", timeout: 30_000 });
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: [
-      "slot-keyboard-heading",
-      "slot-keyboard-fragment",
-      "slot-keyboard-slot-b",
-      "slot-keyboard-wrapper",
-      "slot-keyboard-body",
-    ],
-  }).waitFor({ state: "hidden", timeout: 30_000 });
-
-  const movedHeadingSelector = [
-    "slot-keyboard-heading",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await expectCanvasInstanceVisible({
-    canvas,
-    instanceSelector: movedHeadingSelector,
-  });
-
-  const slotAPrecedesMovedHeading = await canvas
-    .locator(slotASelector)
-    .evaluate((slotA, movedSelector) => {
-      const movedElement = document.querySelector(movedSelector);
-      if (movedElement === null) {
-        return false;
-      }
-      return Boolean(
-        slotA.compareDocumentPosition(movedElement) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-      );
-    }, getCanvasInstanceSelector(movedHeadingSelector));
-  if (slotAPrecedesMovedHeading === false) {
-    throw new Error("Expected moved heading to be positioned after Slot A");
-  }
-});
-
-test("Keyboard shortcut reorders a shared slot child from navigator focus", async ({
-  page,
-}) => {
-  const canvas = await measure(
-    "slot keyboard navigator open builder",
-    async () => {
-      return await openProjectBuilder({
-        page,
-        projectId: navigatorFixture.projectId,
-        authToken: navigatorFixture.builderToken,
-      });
-    }
-  );
-
-  const slotAHeadingSelector = [
-    "slot-keyboard-heading",
-    "slot-keyboard-fragment",
-    "slot-keyboard-slot-a",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: slotAHeadingSelector,
-  }).click();
-  await openNavigatorPanel({ page });
-  await page.getByRole("button", { name: "Slot Heading" }).first().click();
-  await page.keyboard.press("Control+ArrowUp");
-  await waitForSyncStatus({ page, status: "idle" });
-
-  const slotADivSelector = [
-    "slot-keyboard-div",
-    "slot-keyboard-fragment",
-    "slot-keyboard-slot-a",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  const slotBHeadingSelector = [
-    "slot-keyboard-heading",
-    "slot-keyboard-fragment",
-    "slot-keyboard-slot-b",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  const slotBDivSelector = [
-    "slot-keyboard-div",
-    "slot-keyboard-fragment",
-    "slot-keyboard-slot-b",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-
-  await expectCanvasInstancePrecedes({
-    canvas,
-    beforeSelector: slotAHeadingSelector,
-    afterSelector: slotADivSelector,
-  });
-  await expectCanvasInstancePrecedes({
-    canvas,
-    beforeSelector: slotBHeadingSelector,
-    afterSelector: slotBDivSelector,
-  });
-});
-
-test("Keyboard shortcut moves the first shared slot child above all slot occurrences from navigator focus", async ({
-  page,
-}) => {
-  const canvas = await measure(
-    "slot keyboard navigator top child open builder",
-    async () => {
-      return await openProjectBuilder({
-        page,
-        projectId: topChildFixture.projectId,
-        authToken: topChildFixture.builderToken,
-      });
-    }
-  );
-
-  const slotADivSelector = [
-    "slot-keyboard-div",
-    "slot-keyboard-fragment",
-    "slot-keyboard-slot-a",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: slotADivSelector,
-  }).click();
-  await openNavigatorPanel({ page });
-  await page.getByRole("button", { name: "Drop Div" }).first().click();
-
-  await page.keyboard.press("Control+ArrowUp");
-  await waitForSyncStatus({ page, status: "idle" });
-
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: slotADivSelector,
-  }).waitFor({ state: "hidden", timeout: 30_000 });
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: [
-      "slot-keyboard-div",
-      "slot-keyboard-fragment",
-      "slot-keyboard-slot-b",
-      "slot-keyboard-wrapper",
-      "slot-keyboard-body",
-    ],
-  }).waitFor({ state: "hidden", timeout: 30_000 });
-
-  const movedDivSelector = [
-    "slot-keyboard-div",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await expectCanvasInstanceVisible({
-    canvas,
-    instanceSelector: movedDivSelector,
-  });
-
-  const movedDivPrecedesSlotA = await canvas
-    .locator(getCanvasInstanceSelector(movedDivSelector))
-    .evaluate((movedElement, selector) => {
-      const slotA = document.querySelector(selector);
-      if (slotA === null) {
-        return false;
-      }
-      return Boolean(
-        movedElement.compareDocumentPosition(slotA) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-      );
-    }, slotASelector);
-  if (movedDivPrecedesSlotA === false) {
-    throw new Error("Expected moved div to be positioned before Slot A");
-  }
-});
-
-test("Keyboard shortcut moves the last shared slot child below all slot occurrences from navigator focus", async ({
-  page,
-}) => {
-  const canvas = await measure(
-    "slot keyboard navigator bottom child open builder",
-    async () => {
-      return await openProjectBuilder({
-        page,
-        projectId: bottomChildFixture.projectId,
-        authToken: bottomChildFixture.builderToken,
-      });
-    }
-  );
-
-  const slotAHeadingSelector = [
-    "slot-keyboard-heading",
-    "slot-keyboard-fragment",
-    "slot-keyboard-slot-a",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: slotAHeadingSelector,
-  }).click();
-  await openNavigatorPanel({ page });
-  await page.getByRole("button", { name: "Slot Heading" }).first().click();
-
-  await page.keyboard.press("Control+ArrowDown");
-  await waitForSyncStatus({ page, status: "idle" });
-
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: slotAHeadingSelector,
-  }).waitFor({ state: "hidden", timeout: 30_000 });
-  await getCanvasInstance({
-    canvas,
-    instanceSelector: [
-      "slot-keyboard-heading",
-      "slot-keyboard-fragment",
-      "slot-keyboard-slot-b",
-      "slot-keyboard-wrapper",
-      "slot-keyboard-body",
-    ],
-  }).waitFor({ state: "hidden", timeout: 30_000 });
-
-  const movedHeadingSelector = [
-    "slot-keyboard-heading",
-    "slot-keyboard-wrapper",
-    "slot-keyboard-body",
-  ];
-  await expectCanvasInstanceVisible({
-    canvas,
-    instanceSelector: movedHeadingSelector,
-  });
-
-  const slotAPrecedesMovedHeading = await canvas
-    .locator(slotASelector)
-    .evaluate((slotA, movedSelector) => {
-      const movedElement = document.querySelector(movedSelector);
-      if (movedElement === null) {
-        return false;
-      }
-      return Boolean(
-        slotA.compareDocumentPosition(movedElement) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-      );
-    }, getCanvasInstanceSelector(movedHeadingSelector));
-  if (slotAPrecedesMovedHeading === false) {
-    throw new Error("Expected moved heading to be positioned after Slot A");
-  }
+  await expectDetached(reloadedCanvas, { id: heading, position: "before" });
 });

@@ -457,6 +457,21 @@ describe("api build snapshot", () => {
       })
     );
   });
+
+  test("omits the historical Form identity version from public snapshots", () => {
+    const pages = createDefaultPages({ rootInstanceId: "root-1" });
+    const snapshot = createBuildSnapshot({
+      build: {
+        id: "build-1",
+        version: 1,
+        pages,
+      } as SnapshotBuildInput,
+      include: new Set(["pages"]),
+      projectId: "project-1",
+    });
+
+    expect("formComponentIdentityVersion" in snapshot).toBe(false);
+  });
 });
 
 describe("api project serialization", () => {

@@ -14,7 +14,6 @@ import {
   theme,
   Kbd,
   Box,
-  toast,
 } from "@webstudio-is/design-system";
 import { showAttribute } from "@webstudio-is/react-sdk";
 import { emitCommand, instanceMoveCommandMetas } from "./commands";
@@ -34,10 +33,7 @@ import {
   type InstancePath,
 } from "@webstudio-is/project-build/runtime";
 import { canDeleteInstanceInContentMode } from "@webstudio-is/project-build/runtime";
-import {
-  getInstanceLink,
-  getDeepLinkedInstanceSelection,
-} from "~/shared/instance-utils/link";
+import { getDeepLinkedInstanceSelection } from "~/shared/instance-utils/link";
 import { $instances, $pages, $project } from "~/shared/sync/data-stores";
 import {
   isComponentDetachable,
@@ -205,20 +201,19 @@ export const MenuItems = () => {
       </ContextMenuItem>
       <ContextMenuItem
         disabled={instanceSelection === undefined || project === undefined}
-        onSelect={async () => {
-          const link = getInstanceLink(instanceSelector);
-          if (link === undefined) {
-            return;
-          }
-          try {
-            await navigator.clipboard.writeText(link);
-            toast.success("Link copied");
-          } catch {
-            toast.error("Could not copy link");
-          }
+        onSelect={() => {
+          emitCommand("copyInstanceLink");
         }}
       >
         Copy link to instance
+        <ContextMenuItemRightSlot>
+          <Kbd
+            value={["meta", "l"]}
+            color={shortcutColor(
+              instanceSelection !== undefined && project !== undefined
+            )}
+          />
+        </ContextMenuItemRightSlot>
       </ContextMenuItem>
       <ContextMenuItem
         disabled={!permissions.canPaste}

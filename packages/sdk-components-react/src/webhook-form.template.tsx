@@ -9,23 +9,26 @@ import {
   type TemplateMeta,
 } from "@webstudio-is/template";
 import type { ReactNode } from "react";
-import { Form } from "./components";
+import { WebhookForm } from "./components";
 
 const formState = new Variable("formState", "initial");
 
+/** @deprecated Use the Form component for new forms. */
 export const meta: TemplateMeta = {
   category: "data",
   order: 1,
-  description: "Collect user data and send it to any webhook.",
+  label: "Webhook Form (Deprecated)",
+  description:
+    "Deprecated. Existing Webhook Forms remain supported through the next release. Use the new Form component in the Forms section instead.",
   template: (
-    <Form
+    <WebhookForm
       state={expression`${formState}`}
       onStateChange={
         new ActionValue(["state"], expression`${formState} = state`)
       }
     >
       {setInstanceMeta(
-        { label: "Form Content" },
+        { label: "Form content" },
         <div
           ws:show={expression`${formState} === 'initial' || ${formState} === 'error'`}
         >
@@ -61,7 +64,7 @@ export const meta: TemplateMeta = {
         </div>
       )}
       {setInstanceMeta(
-        { label: "Success Message" },
+        { label: "Success message" },
         <div ws:show={expression`${formState} === 'success'`}>
           {
             new PlaceholderValue(
@@ -71,7 +74,7 @@ export const meta: TemplateMeta = {
         </div>
       )}
       {setInstanceMeta(
-        { label: "Error Message" },
+        { label: "Error message" },
         <div ws:show={expression`${formState} === 'error'`}>
           {
             new PlaceholderValue(
@@ -80,6 +83,6 @@ export const meta: TemplateMeta = {
           }
         </div>
       )}
-    </Form>
+    </WebhookForm>
   ),
 };

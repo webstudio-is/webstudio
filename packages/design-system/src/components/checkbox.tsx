@@ -12,20 +12,20 @@ import { cssVar } from "../css-var";
 const checkboxStyle = css({
   all: "unset", // reset <button>
 
-  width: theme.spacing[7],
-  height: theme.spacing[7],
+  boxSizing: "border-box",
+  width: theme.spacing[8],
+  height: theme.spacing[8],
+  flexShrink: 0,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
   position: "relative",
   borderRadius: theme.borderRadius[3],
   color: cssVar("--foreground-primary"),
-  background: cssVar("--background-secondary"),
+  background: `light-dark(${cssVar("--background-secondary")}, ${cssVar(
+    "--foreground-disabled"
+  )})`,
   border: "1px solid transparent",
-
-  "&:hover": {
-    borderColor: cssVar("--border-default"),
-  },
 
   "&:focus-visible": {
     borderColor: cssVar("--border-focus"),
@@ -33,7 +33,9 @@ const checkboxStyle = css({
 
   // [data-state] is needed to make selector specificity higher
   "&[data-state]:disabled": {
-    color: cssVar("--foreground-disabled"),
+    color: `light-dark(${cssVar("--foreground-disabled")}, ${cssVar(
+      "--foreground-on-inverse"
+    )})`,
   },
 });
 

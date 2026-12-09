@@ -148,15 +148,15 @@ export const verify = async (
     return createErrorResponse(projectDomain.error);
   }
 
-  const domain = projectDomain.data.domain?.domain;
+  const domainRow = projectDomain.data.domain;
 
-  if (domain == null) {
+  if (domainRow == null) {
     return createErrorResponse("Domain not found");
   }
 
   // @todo: TXT verification and domain initialization should be implemented in the future as queue service
   const createDomainResult = await context.domain.domainTrpc.create.mutate({
-    domain,
+    domain: domainRow.domain,
     txtRecord: projectDomain.data.txtRecord,
   });
 
@@ -164,12 +164,25 @@ export const verify = async (
     return createDomainResult;
   }
 
+  const status = domainRow.status === "ACTIVE" ? "ACTIVE" : "PENDING";
+  const stateChanged =
+    domainRow.status !== status ||
+    domainRow.error !== null ||
+    domainRow.txtRecord !== projectDomain.data.txtRecord;
+
   const domainUpdateResult = await context.postgrest.client
     .from("Domain")
     .update({
-      status: "PENDING",
+      ...(domainRow.status === status ? {} : { status }),
+      ...(domainRow.error === null ? {} : { error: null }),
       txtRecord: projectDomain.data.txtRecord,
-    })
+      ...(stateChanged
+        ? {
+            updatedAt: new Date().toISOString(),
+            lastStatusCheckAttemptAt: null,
+          }
+        : {}),
+    } as DomainStatusCheckAttemptUpdate)
     .eq("id", props.domainId);
 
   if (domainUpdateResult.error) {
@@ -231,15 +244,25 @@ export const remove = async (
   await unpublishBuild(
     { projectId: props.projectId, domain: domain.domain },
     context
-  ).catch((error) => {
-    if (
-      error instanceof Error &&
-      error.message === `Domain ${domain.domain} is not published`
-    ) {
-      return;
+  );
+
+  const connections = await context.postgrest.client
+    .from("ProjectDomain")
+    .select("domainId", { count: "exact", head: true })
+    .eq("domainId", props.domainId);
+
+  if (connections.error) {
+    return createErrorResponse(connections.error);
+  }
+
+  if (connections.count === 1) {
+    const releaseResult = await context.domain.domainTrpc.remove
+      .mutate({ domain: domain.domain })
+      .catch((error) => createErrorResponse(error));
+    if (releaseResult.success === false) {
+      return releaseResult;
     }
-    throw error;
-  });
+  }
 
   const deleteResult = await context.postgrest.client
     .from("ProjectDomain")
@@ -267,7 +290,9 @@ export const remove = async (
         status: "INITIALIZING",
         error: "Removed from project",
         txtRecord: null,
-      })
+        updatedAt: new Date().toISOString(),
+        lastStatusCheckAttemptAt: null,
+      } as DomainStatusCheckAttemptUpdate)
       .eq("id", props.domainId);
 
     if (updateResult.error) {
@@ -282,24 +307,36 @@ type Status = "active" | "pending" | "error";
 type StatusEnum = Uppercase<Status>;
 
 type Domain = Database["public"]["Tables"]["Domain"]["Row"];
+type DomainWithStatusCheckAttempt = Domain & {
+  lastStatusCheckAttemptAt: string | null;
+};
+type DomainStatusCheckAttemptUpdate =
+  Database["public"]["Tables"]["Domain"]["Update"] & {
+    lastStatusCheckAttemptAt: string | null;
+  };
 
 type RefreshResult =
   | { success: false; error: string }
   | { success: true; domain: Domain };
 
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
+const WEEK_IN_MS = 7 * DAY_IN_MS;
+const AUTO_STATUS_CHECK_INTERVAL_MS = 2 * 60 * 1000;
+const AGED_AUTO_STATUS_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+const STALE_AUTO_STATUS_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+const MANUAL_STATUS_CHECK_INTERVAL_MS = 30 * 1000;
+
 const statusToStatusEnum = (status: Status): StatusEnum =>
   status.toUpperCase() as StatusEnum;
 
 /**
- * Reads the status of the domain from the 3rd party provider
- * and updates the database accordingly
- *
- * @todo: In the future should be a read only status reader
+ * Reads provider status for a verified hostname and saves only actual state changes.
  */
 export const updateStatus = async (
   props: {
     projectId: Project["id"];
     domain: string;
+    mode?: "automatic" | "manual";
   },
   context: AppContext
 ): Promise<RefreshResult> => {
@@ -321,32 +358,89 @@ export const updateStatus = async (
 
   const { domain } = validationResult;
 
-  // @todo: must be implemented as workflow/queue service part of 3rd party domain initialization process
+  const projectDomains = await context.postgrest.client
+    .from("ProjectDomain")
+    .select("txtRecord,domain:Domain(*)")
+    .eq("projectId", props.projectId);
+
+  if (projectDomains.error) {
+    return createErrorResponse(projectDomains.error);
+  }
+
+  const projectDomain = projectDomains.data.find(
+    (item) => item.domain?.domain === domain
+  );
+  if (projectDomain?.domain == null) {
+    return createErrorResponse("Domain not found");
+  }
+
+  const domainRow = projectDomain.domain as DomainWithStatusCheckAttempt;
+  if (domainRow.txtRecord !== projectDomain.txtRecord) {
+    return createErrorResponse("Domain is not verified");
+  }
+
+  const now = new Date();
+  const statusAgeMs = now.getTime() - new Date(domainRow.updatedAt).getTime();
+  const mode = props.mode ?? "manual";
+  let cooldownMs = MANUAL_STATUS_CHECK_INTERVAL_MS;
+  if (mode === "automatic") {
+    cooldownMs =
+      statusAgeMs >= WEEK_IN_MS
+        ? STALE_AUTO_STATUS_CHECK_INTERVAL_MS
+        : statusAgeMs >= DAY_IN_MS
+          ? AGED_AUTO_STATUS_CHECK_INTERVAL_MS
+          : AUTO_STATUS_CHECK_INTERVAL_MS;
+  }
+  const cutoff = new Date(now.getTime() - cooldownMs).toISOString();
+
+  const claimResult = await context.postgrest.client
+    .from("Domain")
+    .update({
+      lastStatusCheckAttemptAt: now.toISOString(),
+    } as DomainStatusCheckAttemptUpdate)
+    .eq("id", domainRow.id)
+    .or(
+      `lastStatusCheckAttemptAt.is.null,lastStatusCheckAttemptAt.lte.${cutoff}`
+    )
+    .select("*")
+    .maybeSingle();
+
+  if (claimResult.error) {
+    return createErrorResponse(claimResult.error);
+  }
+
+  if (claimResult.data == null) {
+    return { success: true, domain: domainRow };
+  }
+
   const statusResult = await context.domain.domainTrpc.getStatus.query({
     domain,
   });
-
   if (statusResult.success === false) {
     return statusResult;
   }
 
   const { data } = statusResult;
+  const status = statusToStatusEnum(data.status);
+  const error = data.status === "error" ? data.error : null;
 
-  // update domain status
+  if (status === claimResult.data.status && error === claimResult.data.error) {
+    return { success: true, domain: claimResult.data };
+  }
+
   const updatedDomainResult = await context.postgrest.client
     .from("Domain")
     .update({
-      status: statusToStatusEnum(data.status),
-      error: data.status === "error" ? data.error : null,
+      status,
+      error,
+      updatedAt: now.toISOString(),
     })
-    .eq("domain", domain)
+    .eq("id", domainRow.id)
     .select("*")
     .single();
-
   if (updatedDomainResult.error) {
     return createErrorResponse(updatedDomainResult.error);
   }
-
   return { success: true, domain: updatedDomainResult.data };
 };
 

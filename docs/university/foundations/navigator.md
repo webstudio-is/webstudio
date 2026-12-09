@@ -8,7 +8,7 @@ The Navigator is a hierarchical panel on the left side of the builder that shows
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/navigator-panel-dark.png">
-  <img src="../../.gitbook/assets/navigator-panel-light.png" alt="Navigator panel showing Global root, Body, and a nested Content Block instance">
+  <img src="../../.gitbook/assets/navigator-panel-light.png" alt="Navigator panel with Global root, Body, and expanded Form (Beta) showing Form content, Success message, and Error message" width="241">
 </picture>
 
 ## Selecting instances
@@ -37,16 +37,17 @@ keeps the remaining selection intact.
 
 ### Link to a selected instance
 
-Right-click an instance and choose **Copy link to instance** to copy its full
-Builder URL to the clipboard. Share the link to open the same page and select
-the same instance, including its location inside a shared Slot. Select one
-instance at a time; this action is unavailable for Global Root.
+Right-click an instance and choose **Copy link to instance**
+(`⌘ + L` on macOS, `Ctrl + L` on Windows when not intercepted by the browser)
+to copy its full Builder URL to the clipboard. Share the link to open the same
+page and select the same instance, including its location inside a shared Slot.
+Select one instance at a time; this action is unavailable for Global Root.
 
 The recipient needs access to the project. If you opened the Builder through a
 share link, the copied URL keeps that share link’s access token.
 
 You can also copy the browser URL, which tracks the selected page and instance.
-Webstudio also uses these links for actions such as **Show element** in pre-publish
+Webstudio also uses these links for actions such as **Show instance** in pre-publish
 findings. If the instance was removed before the link is opened, the Builder
 still opens the requested page.
 
@@ -74,10 +75,6 @@ Right-click any item in the Navigator to toggle its visibility on the canvas. Hi
 ## Global Root
 
 At the top of the Navigator is the **Global Root** — the highest level in the instance tree. Styles set here apply to every page in the project. See [Anatomy of the builder](anatomy-of-the-webstudio-builder.md#global-root) for a full explanation.
-
-## CSS preview
-
-Below the instance tree, the Navigator shows a **CSS Preview** — a read-only view of the computed CSS styles applied to the currently selected instance. It is useful for quickly checking what styles are active without opening the Style Panel.
 
 ## Related
 

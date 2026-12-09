@@ -1,39 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type Ref } from "react";
+import { useState, type Ref } from "react";
 import { Button, Flex, Tooltip } from "@webstudio-is/design-system";
 import { CheckCircleIcon } from "@webstudio-is/icons";
 
 export type PublishValidationState = "idle" | "passed";
-
-export const usePublishValidationState = (isOpen: boolean) => {
-  const [validationState, setValidationState] =
-    useState<PublishValidationState>("idle");
-  const session = useRef(0);
-  const sessionAtRender = session.current;
-  const isOpenRef = useRef(isOpen);
-  isOpenRef.current = isOpen;
-
-  const reset = useCallback(() => {
-    session.current += 1;
-    setValidationState("idle");
-  }, []);
-
-  const update = useCallback(
-    (state: PublishValidationState) => {
-      if (isOpenRef.current && session.current === sessionAtRender) {
-        setValidationState(state);
-      }
-    },
-    [sessionAtRender]
-  );
-
-  useEffect(() => {
-    if (isOpen === false) {
-      reset();
-    }
-  }, [isOpen, reset]);
-
-  return { validationState, update, reset };
-};
 
 export const PublishActions = ({
   validationState,

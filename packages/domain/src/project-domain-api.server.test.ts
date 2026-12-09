@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import {
   createTestServer,
   db,
@@ -10,20 +10,32 @@ import { http } from "msw";
 import type { AppContext } from "@webstudio-is/trpc-interface/index.server";
 import {
   getProjectPublishJob,
+  getProjectPublishLog,
   listProjectPublishes,
+  getDeploymentPublishErrorDiagnostics,
   publishProject,
   publishStaticProject,
   unpublishProjectDomains,
 } from "./project-domain-api.server";
 
 const server = createTestServer();
+beforeEach(() => server.use(db.get("Asset", () => json([]))));
 const context = testContext as unknown as AppContext;
+const stagingContext = {
+  ...context,
+  deployment: {
+    env: { PUBLISHER_HOST: "wstd.io" },
+  } as AppContext["deployment"],
+} as AppContext;
 const postgrestUrl = "http://test-postgrest";
 
 const ownershipHandler = db.get("Project", ({ request }) => {
   const url = new URL(request.url);
   if (url.searchParams.has("userId")) {
     return json({ id: url.searchParams.get("id")?.replace("eq.", "") });
+  }
+  if (url.searchParams.get("select") === "userId") {
+    return json({ userId: "user-1" });
   }
   return json(null);
 });
@@ -116,6 +128,9 @@ const createPublishContext = (
   ({
     ...testContext,
     authorization: { type: "user", userId: "user-1" },
+    getOwnerPlanFeatures: async () => ({
+      allowPublishLogs: false,
+    }),
     deployment: {
       deploymentTrpc: {
         publish: {
@@ -138,7 +153,7 @@ const productionBuildHandler = (
   onRequest: (body: { project_id: string; deployment: string }) => void
 ) =>
   http.post(
-    `${postgrestUrl}/rpc/create_production_build`,
+    `${postgrestUrl}/rpc/create_production_build_expected`,
     async ({ request }) => {
       onRequest(
         (await request.json()) as { project_id: string; deployment: string }
@@ -146,6 +161,411 @@ const productionBuildHandler = (
       return json("build-prod");
     }
   );
+
+const logInput = {
+  projectId: "project-1",
+  buildId: "build-prod",
+  logHandle: "signed-handle",
+  cursor: 128,
+};
+
+test("checks project and build ownership before fetching publish logs", async () => {
+  const query = vi.fn().mockResolvedValue({ availability: "pending" });
+  const publishContext = {
+    ...createPublishContext(),
+    deployment: {
+      ...createPublishContext().deployment,
+      deploymentTrpc: { getPublishLog: { query } },
+    },
+  } as unknown as AppContext;
+  server.use(
+    ownershipHandler,
+    db.get("Build", ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      expect(params.get("projectId")).toBe("eq.project-1");
+      expect(params.get("id")).toBe("eq.build-prod");
+      return empty({ status: 204 });
+    })
+  );
+
+  await expect(getProjectPublishLog(logInput, publishContext)).resolves.toEqual(
+    { availability: "unavailable" }
+  );
+  await expect(
+    getProjectPublishLog(logInput, {
+      ...publishContext,
+      authorization: { type: "anonymous" },
+    } as AppContext)
+  ).rejects.toThrow();
+  expect(query).not.toHaveBeenCalled();
+});
+
+test("uses the Free project owner's plan despite a Pro collaborator", async () => {
+  const query = vi.fn().mockResolvedValue({
+    availability: "available",
+    outcome: "failed",
+    logAvailability: "unavailable",
+    code: "cancelled",
+  });
+  const publishContext = {
+    ...createPublishContext(),
+    planFeatures: { allowPublishLogs: true },
+    deployment: {
+      ...createPublishContext().deployment,
+      deploymentTrpc: { getPublishLog: { query } },
+    },
+  } as unknown as AppContext;
+  server.use(
+    ownershipHandler,
+    db.get("Build", () => json({ id: "build-prod" }))
+  );
+
+  const attemptedOverride = { ...logInput, includeLog: true };
+  const result = await getProjectPublishLog(attemptedOverride, publishContext);
+  expect(result).toEqual({ availability: "unavailable" });
+  expect(query).not.toHaveBeenCalled();
+});
+
+test("uses the Pro project owner's plan despite a Free collaborator", async () => {
+  const response = {
+    availability: "available" as const,
+    outcome: "succeeded" as const,
+    logAvailability: "available" as const,
+    log: { encoding: "base64url" as const, chunk: "c2VjcmV0", complete: true },
+  };
+  const publishContext = {
+    ...createPublishContext(),
+    planFeatures: { allowPublishLogs: false },
+    getOwnerPlanFeatures: async () => ({
+      allowPublishLogs: true,
+    }),
+    deployment: {
+      ...createPublishContext().deployment,
+      deploymentTrpc: {
+        getPublishLog: { query: vi.fn().mockResolvedValue(response) },
+      },
+    },
+  } as unknown as AppContext;
+  server.use(
+    ownershipHandler,
+    db.get("Build", () => json({ id: "build-prod" }))
+  );
+  await expect(getProjectPublishLog(logInput, publishContext)).resolves.toEqual(
+    response
+  );
+  expect(
+    publishContext.deployment.deploymentTrpc.getPublishLog.query
+  ).toHaveBeenCalledWith({
+    buildId: "build-prod",
+    logHandle: "signed-handle",
+    cursor: 128,
+    includeLog: true,
+  });
+});
+
+test("keeps Free publish failure status without downloading logs", async () => {
+  const query = vi.fn().mockResolvedValue({
+    availability: "available",
+    outcome: "failed",
+    logAvailability: "unavailable",
+    code: "startup_failure",
+  });
+  const publishContext = {
+    ...createPublishContext(),
+    planFeatures: { allowPublishLogs: false },
+    deployment: {
+      ...createPublishContext().deployment,
+      deploymentTrpc: {
+        getPublishLog: { query },
+      },
+    },
+  } as unknown as AppContext;
+  server.use(
+    ownershipHandler,
+    db.get("Build", ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      expect(params.get("projectId")).toBe("eq.project-1");
+      expect(params.get("id")).toBe("eq.build-prod");
+      return json({
+        id: "build-prod",
+        version: 3,
+        createdAt: "2024-01-03T00:00:00.000Z",
+        updatedAt: "2024-01-03T00:01:00.000Z",
+        publishStatus: "PENDING",
+        deployment: JSON.stringify({
+          destination: "saas",
+          target: "production",
+          domains: ["example.com"],
+        }),
+      });
+    })
+  );
+  await expect(
+    getProjectPublishJob(
+      {
+        projectId: "project-1",
+        jobId: "build-prod",
+        logHandle: "signed-handle",
+      },
+      publishContext
+    )
+  ).resolves.toMatchObject({ status: "failed", code: "startup_failure" });
+  expect(query).toHaveBeenCalledWith({
+    buildId: "build-prod",
+    logHandle: "signed-handle",
+    includeLog: false,
+  });
+});
+
+test.each([
+  {
+    label: "pending",
+    response: { availability: "pending" },
+    durableStatus: "PUBLISHED",
+    status: "pending",
+    code: undefined,
+    completedAt: undefined,
+  },
+  {
+    label: "succeeded",
+    response: {
+      availability: "available",
+      outcome: "succeeded",
+      completedAt: "2024-01-03T00:02:00.000Z",
+    },
+    durableStatus: "PENDING",
+    status: "success",
+    code: undefined,
+    completedAt: "2024-01-03T00:02:00.000Z",
+  },
+  {
+    label: "failed",
+    response: {
+      availability: "available",
+      outcome: "failed",
+      code: "cancelled",
+    },
+    durableStatus: "PUBLISHED",
+    status: "failed",
+    code: "cancelled",
+    completedAt: undefined,
+  },
+  {
+    label: "unavailable",
+    response: { availability: "unavailable" },
+    durableStatus: "PUBLISHED",
+    status: "success",
+    code: undefined,
+    completedAt: "2024-01-03T00:01:00.000Z",
+  },
+] as const)(
+  "uses $label verified runner status without log transfer",
+  async ({ response, durableStatus, status, code, completedAt }) => {
+    const query = vi.fn().mockResolvedValue(response);
+    const publishContext = {
+      ...createPublishContext(),
+      deployment: {
+        ...createPublishContext().deployment,
+        deploymentTrpc: { getPublishLog: { query } },
+      },
+    } as unknown as AppContext;
+    server.use(
+      db.get("Build", () =>
+        json({
+          id: "build-prod",
+          version: 3,
+          createdAt: "2024-01-03T00:00:00.000Z",
+          updatedAt: "2024-01-03T00:01:00.000Z",
+          publishStatus: durableStatus,
+          deployment: JSON.stringify({
+            destination: "saas",
+            target: "production",
+            domains: ["example.com"],
+          }),
+        })
+      )
+    );
+    const result = await getProjectPublishJob(
+      {
+        projectId: "project-1",
+        jobId: "build-prod",
+        logHandle: "signed-handle",
+      },
+      publishContext
+    );
+    expect(result).toMatchObject({ status });
+    expect(result?.completedAt).toBe(completedAt);
+    if (code === undefined) {
+      expect(result).not.toHaveProperty("code");
+    } else {
+      expect(result).toHaveProperty("code", code);
+    }
+    expect(query).toHaveBeenCalledWith({
+      buildId: "build-prod",
+      logHandle: "signed-handle",
+      includeLog: false,
+    });
+    expect(result).not.toHaveProperty("log");
+  }
+);
+
+test("keeps the durable status when runner status lookup rejects", async () => {
+  const query = vi.fn().mockRejectedValue(new Error("runner unavailable"));
+  const publishContext = {
+    ...createPublishContext(),
+    deployment: {
+      ...createPublishContext().deployment,
+      deploymentTrpc: { getPublishLog: { query } },
+    },
+  } as unknown as AppContext;
+  server.use(
+    db.get("Build", () =>
+      json({
+        id: "build-prod",
+        version: 3,
+        createdAt: "2024-01-03T00:00:00.000Z",
+        updatedAt: "2024-01-03T00:01:00.000Z",
+        publishStatus: "FAILED",
+        deployment: JSON.stringify({ destination: "saas", domains: [] }),
+      })
+    )
+  );
+  await expect(
+    getProjectPublishJob(
+      {
+        projectId: "project-1",
+        jobId: "build-prod",
+        logHandle: "signed-handle",
+      },
+      publishContext
+    )
+  ).resolves.toMatchObject({ status: "failed" });
+  expect(query).toHaveBeenCalledOnce();
+});
+
+test("removed and missing jobs never query the runner", async () => {
+  const query = vi.fn();
+  const publishContext = {
+    ...createPublishContext(),
+    deployment: {
+      ...createPublishContext().deployment,
+      deploymentTrpc: { getPublishLog: { query } },
+    },
+  } as unknown as AppContext;
+  server.use(
+    db.get("Build", () =>
+      json({
+        id: "build-prod",
+        version: 3,
+        createdAt: "2024-01-03T00:00:00.000Z",
+        updatedAt: "2024-01-03T00:01:00.000Z",
+        publishStatus: "PUBLISHED",
+        deployment: null,
+      })
+    )
+  );
+  await expect(
+    getProjectPublishJob(
+      {
+        projectId: "project-1",
+        jobId: "build-prod",
+        logHandle: "signed-handle",
+      },
+      publishContext
+    )
+  ).resolves.toMatchObject({ status: "removed" });
+  server.use(db.get("Build", () => empty({ status: 204 })));
+  await expect(
+    getProjectPublishJob(
+      { projectId: "project-1", jobId: "missing", logHandle: "signed-handle" },
+      publishContext
+    )
+  ).resolves.toBeUndefined();
+  expect(query).not.toHaveBeenCalled();
+});
+
+test("publish error diagnostics expose metadata without response values", () => {
+  const secret = "private-response-and-auth-sentinel";
+  const error = Object.assign(new Error(secret), {
+    meta: {
+      response: new Response(secret, {
+        status: 502,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "x-vercel-id": "iad1::request-id",
+          authorization: secret,
+        },
+      }),
+      responseJSON: [
+        { result: { data: secret } },
+        { error: { message: secret } },
+      ],
+    },
+  });
+
+  const diagnostics = getDeploymentPublishErrorDiagnostics(error);
+
+  expect(diagnostics).toEqual({
+    status: 502,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "x-vercel-id": "iad1::request-id",
+    },
+    responseJson: {
+      present: true,
+      batchSize: 2,
+      envelopes: ["result", "error"],
+    },
+  });
+  expect(JSON.stringify(diagnostics)).not.toContain(secret);
+  expect(
+    getDeploymentPublishErrorDiagnostics(new Error(secret))
+  ).toBeUndefined();
+});
+
+test("logs safe metadata when the deployment publish call rejects", async () => {
+  const secret = "private-response-and-auth-sentinel";
+  const error = Object.assign(new Error("Unable to transform response"), {
+    meta: {
+      response: new Response(secret, {
+        status: 502,
+        headers: { "content-type": "application/json", authorization: secret },
+      }),
+      responseJSON: { error: { message: secret } },
+    },
+  });
+  const publish = vi.fn().mockRejectedValue(error);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  server.use(
+    projectHandler,
+    devBuildHandler(),
+    productionBuildHandler(() => {})
+  );
+
+  try {
+    await expect(
+      publishProject(
+        {
+          project: loadedProject,
+          domains: ["project.wstd.io"],
+          target: "staging",
+        },
+        createPublishContext(publish)
+      )
+    ).rejects.toBe(error);
+    expect(log).toHaveBeenCalledWith("Deployment publish request failed", {
+      status: 502,
+      headers: { "content-type": "application/json" },
+      responseJson: {
+        present: true,
+        envelopes: ["error"],
+      },
+    });
+    expect(JSON.stringify(log.mock.calls)).not.toContain(secret);
+  } finally {
+    log.mockRestore();
+  }
+});
 
 test("publishes saas project through shared domain service", async () => {
   const publish = vi.fn().mockResolvedValue({ success: true });
@@ -160,19 +580,20 @@ test("publishes saas project through shared domain service", async () => {
     })
   );
 
-  await expect(
-    publishProject(
-      {
-        project: loadedProject,
-        domains: ["project.wstd.io", "example.com"],
-        target: "production",
-      },
-      createPublishContext(publish)
-    )
-  ).resolves.toMatchObject({
+  const response = await publishProject(
+    {
+      project: loadedProject,
+      domains: ["project.wstd.io", "example.com"],
+      target: "production",
+    },
+    createPublishContext(publish)
+  );
+  expect(response).toMatchObject({
     build: { id: "build-prod" },
     deploymentNotImplemented: false,
   });
+  expect(response.logHandle).toBeUndefined();
+  expect(publish).toHaveBeenCalledOnce();
 
   expect(productionBuildRequest?.project_id).toBe("project-1");
   expect(JSON.parse(productionBuildRequest?.deployment ?? "")).toEqual({
@@ -518,6 +939,64 @@ test("returns publish job status from deployment record", async () => {
     createdAt: "2024-01-03T00:00:00.000Z",
     completedAt: "2024-01-03T00:01:00.000Z",
   });
+});
+
+test.each([
+  ["eagle-ethhp", "https://eagle-ethhp.wstd.io"],
+  ["eagle-ethhp.wstd.io", "https://eagle-ethhp.wstd.io"],
+])(
+  "returns the configured staging origin for %s",
+  async (domain, stagingUrl) => {
+    server.use(
+      db.get("Build", () =>
+        json({
+          id: "build-staging",
+          version: 1,
+          createdAt: "2024-01-03T00:00:00.000Z",
+          updatedAt: "2024-01-03T00:01:00.000Z",
+          publishStatus: "PUBLISHED",
+          deployment: JSON.stringify({
+            destination: "saas",
+            target: "staging",
+            domains: [domain],
+            assetsDomain: domain,
+          }),
+        })
+      )
+    );
+    await expect(
+      getProjectPublishJob(
+        { projectId: "project-1", jobId: "build-staging" },
+        stagingContext
+      )
+    ).resolves.toMatchObject({ status: "success", stagingUrl });
+  }
+);
+
+test("does not invent a hosted URL for a custom-only staging publish", async () => {
+  server.use(
+    db.get("Build", () =>
+      json({
+        id: "build-staging",
+        version: 1,
+        createdAt: "2024-01-03T00:00:00.000Z",
+        updatedAt: "2024-01-03T00:01:00.000Z",
+        publishStatus: "PUBLISHED",
+        deployment: JSON.stringify({
+          destination: "saas",
+          target: "staging",
+          domains: ["custom.example.com"],
+          assetsDomain: "project",
+        }),
+      })
+    )
+  );
+
+  const result = await getProjectPublishJob(
+    { projectId: "project-1", jobId: "build-staging" },
+    stagingContext
+  );
+  expect(result).not.toHaveProperty("stagingUrl");
 });
 
 test.each([

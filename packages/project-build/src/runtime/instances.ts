@@ -1,5 +1,6 @@
 import {
   blockTemplateComponent,
+  coreMetas,
   assignUniqueBlockTemplateNamesMutable,
   elementComponent,
   findChildReferenceIndex,
@@ -11,6 +12,8 @@ import {
   expressionBindingMode,
   getStyleDeclKey,
   instance as instanceInput,
+  ROOT_INSTANCE_ID,
+  rootComponent,
   tags,
   type DataSource,
   type ExpressionBindingMode,
@@ -18,6 +21,7 @@ import {
   type Instances,
   type Prop,
   type Props,
+  type PresetStyleDecl,
   type StyleDecl,
   type StyleSource,
   type StyleSourceSelection,
@@ -44,6 +48,7 @@ import {
   throwBuilderValidationError,
 } from "./errors";
 import { replaceTextValue } from "./text-replacement";
+import { bindExpressionInput } from "./expression-scope";
 import {
   getExpressionErrors,
   unsupportedReadwriteExpressionError,
@@ -51,11 +56,7 @@ import {
 import { createRuntimeMutation } from "./mutation";
 import { findSerializedPageByInput, getSerializedPages } from "./pages";
 import { validatePageSelector } from "./page-selector";
-import {
-  createPropClonePatches,
-  createPropDeletePayload,
-  createPropRenamePayload,
-} from "./props";
+import { createPropDeletePayload, createPropRenamePayload } from "./props";
 import {
   createTreeVariableRebindPayload,
   produceWebstudioDataMutation,
@@ -78,10 +79,7 @@ import {
   type InstancePath,
 } from "./slot";
 import { getReparentDropTargetMutable, type DroppableTarget } from "./tree";
-import {
-  createStyleClonePayload,
-  serializeStyleDeclarations,
-} from "./style-utils";
+import { serializeStyleDeclarations } from "./style-utils";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import { mapAttributeNames } from "@webstudio-is/content-engine/jsx-attributes";
 import { isMdxTemplateComponentName } from "@webstudio-is/content-engine/mdx";
@@ -202,12 +200,6 @@ export const reparentInstanceInput = z.object({
     parentSelector: z.array(z.string()).min(1),
     position: z.union([insertIndexInput, instanceEndPositionInput]),
   }),
-});
-
-export const cloneInstanceInput = z.object({
-  sourceInstanceId: z.string(),
-  targetParentInstanceId: z.string().optional(),
-  insertIndex: insertIndexInput.optional(),
 });
 
 export const deleteInstancesInput = z.object({
@@ -936,33 +928,6 @@ export const replaceTextInput = z
   })
   .superRefine(validatePageSelector);
 
-export const cloneInstanceSubtree = ({
-  instances,
-  rootInstanceId,
-  createId,
-}: {
-  instances: Map<Instance["id"], Instance>;
-  rootInstanceId: Instance["id"];
-  createId: () => Instance["id"];
-}) => {
-  const instanceIds = collectInstanceIds(instances, rootInstanceId);
-  const nextIdById = new Map(instanceIds.map((id) => [id, createId()]));
-  const clonedInstances = instanceIds.flatMap((instanceId) => {
-    const instance = instances.get(instanceId);
-    const nextId = nextIdById.get(instanceId);
-    if (instance === undefined || nextId === undefined) {
-      return [];
-    }
-    return [
-      [
-        nextId,
-        cloneInstanceWithNewIds({ instance, newInstanceIds: nextIdById }),
-      ] satisfies [string, Instance],
-    ];
-  });
-  return { clonedInstances, instanceIds, nextIdById };
-};
-
 export const findLocalStyleSourcesWithinInstances = (
   styleSources: Iterable<StyleSource>,
   styleSourceSelections: Iterable<StyleSourceSelection>,
@@ -1447,7 +1412,7 @@ type TextTreeUpdateError =
       childId: Instance["id"];
     };
 
-export const createTextTreeUpdatePayload = ({
+const validateTextTreeUpdates = ({
   instances,
   rootInstanceId,
   updates,
@@ -1457,12 +1422,14 @@ export const createTextTreeUpdatePayload = ({
   updates: Instance[];
 }): {
   errors: TextTreeUpdateError[];
-  payload: BuilderPatchChange[];
+  oldTreeIds: Set<Instance["id"]>;
+  updateIds: Set<Instance["id"]>;
 } => {
   if (instances.has(rootInstanceId) === false) {
     return {
       errors: [{ type: "root-not-found", rootInstanceId }],
-      payload: [],
+      oldTreeIds: new Set(),
+      updateIds: new Set(),
     };
   }
   const oldTreeIds = findTreeInstanceIds(instances, rootInstanceId);
@@ -1492,10 +1459,52 @@ export const createTextTreeUpdatePayload = ({
       }
     }
   }
+  return { errors, oldTreeIds, updateIds };
+};
+
+export const createTextTreeUpdatePayload = ({
+  instances,
+  rootInstanceId,
+  updates,
+}: {
+  instances: Instances;
+  rootInstanceId: Instance["id"];
+  updates: Instance[];
+}): {
+  errors: TextTreeUpdateError[];
+  payload: BuilderPatchChange[];
+} => {
+  const { errors, oldTreeIds, updateIds } = validateTextTreeUpdates({
+    instances,
+    rootInstanceId,
+    updates,
+  });
   if (errors.length > 0) {
     return { errors, payload: [] };
   }
 
+  return {
+    errors: [],
+    payload: createValidatedTextTreeUpdatePayload({
+      instances,
+      updates,
+      oldTreeIds,
+      updateIds,
+    }),
+  };
+};
+
+const createValidatedTextTreeUpdatePayload = ({
+  instances,
+  updates,
+  oldTreeIds,
+  updateIds,
+}: {
+  instances: Instances;
+  updates: Instance[];
+  oldTreeIds: Set<Instance["id"]>;
+  updateIds: Set<Instance["id"]>;
+}): BuilderPatchChange[] => {
   const patches: BuilderPatchChange["patches"] = [];
   for (const instance of updates) {
     patches.push({
@@ -1509,10 +1518,7 @@ export const createTextTreeUpdatePayload = ({
       patches.push({ op: "remove", path: [instanceId] });
     }
   }
-  return {
-    errors: [],
-    payload: compactBuilderPatchPayload([{ namespace: "instances", patches }]),
-  };
+  return compactBuilderPatchPayload([{ namespace: "instances", patches }]);
 };
 
 const createUniqueTextTreeInstanceId = ({
@@ -1573,90 +1579,6 @@ const remapTextTreeTemporaryIds = ({
         child.type === "id" ? { ...child, value: remapId(child.value) } : child
       ),
     })),
-  };
-};
-
-export const createInstanceClonePayload = ({
-  instances,
-  sourceInstanceId,
-  targetParent,
-  insertIndex,
-  props,
-  styleSourceSelections,
-  styleSources,
-  styles,
-  createId,
-}: {
-  instances: Map<Instance["id"], Instance>;
-  sourceInstanceId: Instance["id"];
-  targetParent: Instance;
-  insertIndex: number;
-  props: Iterable<Prop>;
-  styleSourceSelections: Iterable<StyleSourceSelection>;
-  styleSources: Iterable<StyleSource>;
-  styles: Map<string, StyleDecl>;
-  createId: () => string;
-}):
-  | {
-      clonedRootId: Instance["id"];
-      clonedInstanceIds: Instance["id"][];
-      payload: BuilderPatchChange[];
-    }
-  | undefined => {
-  const { clonedInstances, nextIdById } = cloneInstanceSubtree({
-    instances,
-    rootInstanceId: sourceInstanceId,
-    createId,
-  });
-  const clonedRootId = nextIdById.get(sourceInstanceId);
-  if (clonedRootId === undefined) {
-    return;
-  }
-  const instancesWithClones = new Map(instances);
-  for (const [instanceId, instance] of clonedInstances) {
-    instancesWithClones.set(instanceId, instance);
-  }
-  assignUniqueBlockTemplateNamesMutable({
-    instanceIds: [clonedRootId],
-    parent: targetParent,
-    instances: instancesWithClones,
-    components: componentMetas.keys(),
-  });
-  const propPatches = createPropClonePatches({
-    nextIdById,
-    props,
-    createId,
-  });
-  return {
-    clonedRootId,
-    clonedInstanceIds: clonedInstances.map(([instanceId]) => instanceId),
-    payload: compactBuilderPatchPayload([
-      {
-        namespace: "instances",
-        patches: [
-          ...clonedInstances.map(([instanceId, instance]) => ({
-            op: "add" as const,
-            path: [instanceId],
-            value: instance,
-          })),
-          {
-            op: "add" as const,
-            path: [targetParent.id, "children", insertIndex],
-            value: createInstanceChild(clonedRootId),
-          },
-        ],
-      },
-      ...(propPatches.length === 0
-        ? []
-        : [{ namespace: "props" as const, patches: propPatches }]),
-      ...createStyleClonePayload({
-        styleSourceSelections,
-        styleSources,
-        styles,
-        nextIdById,
-        createId,
-      }),
-    ]),
   };
 };
 
@@ -3503,13 +3425,16 @@ export const updateTextTree = (
   context: BuilderRuntimeContext
 ) => {
   const instances = getRequiredInstances(state);
+  if (instances.has(input.rootInstanceId) === false) {
+    return throwBuilderRuntimeError("NOT_FOUND", "Root instance not found");
+  }
   const remapped = remapTextTreeTemporaryIds({
     instances,
     rootInstanceId: input.rootInstanceId,
     updates: input.instances,
     createId: context.createId,
   });
-  const { errors, payload } = createTextTreeUpdatePayload({
+  const { errors, oldTreeIds, updateIds } = validateTextTreeUpdates({
     instances,
     rootInstanceId: input.rootInstanceId,
     updates: remapped.updates,
@@ -3543,12 +3468,47 @@ export const updateTextTree = (
     );
   }
   const removedInstanceIds = new Set(
-    Array.from(findTreeInstanceIds(instances, input.rootInstanceId)).filter(
-      (instanceId) =>
-        remapped.updates.some((instance) => instance.id === instanceId) ===
-        false
+    Array.from(oldTreeIds).filter(
+      (instanceId) => updateIds.has(instanceId) === false
     )
   );
+  const boundUpdates =
+    state.dataSources === undefined
+      ? remapped.updates
+      : (() => {
+          const nextInstances = new Map(instances);
+          for (const instanceId of removedInstanceIds) {
+            nextInstances.delete(instanceId);
+          }
+          for (const instance of remapped.updates) {
+            nextInstances.set(instance.id, instance);
+          }
+          const nextState = {
+            instances: nextInstances,
+            dataSources: state.dataSources,
+          };
+          return remapped.updates.map((instance) => ({
+            ...instance,
+            children: instance.children.map((child) =>
+              child.type === "expression"
+                ? {
+                    ...child,
+                    value: bindExpressionInput(
+                      nextState,
+                      instance.id,
+                      child.value
+                    ),
+                  }
+                : child
+            ),
+          }));
+        })();
+  const payload = createValidatedTextTreeUpdatePayload({
+    instances,
+    updates: boundUpdates,
+    oldTreeIds,
+    updateIds,
+  });
   const instancePatches = payload.flatMap((change) =>
     change.namespace === "instances"
       ? change.patches.filter(
@@ -3571,68 +3531,10 @@ export const updateTextTree = (
     ]),
     result: {
       rootInstanceId: input.rootInstanceId,
-      instanceIds: remapped.updates.map((instance) => instance.id),
+      instanceIds: boundUpdates.map((instance) => instance.id),
       idMap: Object.fromEntries(remapped.idMap),
     },
     invalidatesNamespaces: treeInvalidates,
-  });
-};
-
-export const cloneInstance = (
-  state: TreeMutationState,
-  input: z.infer<typeof cloneInstanceInput>,
-  context: BuilderRuntimeContext
-) => {
-  const mutationState = getRequiredTreeMutationState(state);
-  const source = mutationState.instances.get(input.sourceInstanceId);
-  if (source === undefined) {
-    return throwBuilderRuntimeError("NOT_FOUND", "Instance not found");
-  }
-  const targetParent =
-    input.targetParentInstanceId === undefined
-      ? findParentInstanceReference(mutationState.instances, source.id)
-          ?.instance
-      : mutationState.instances.get(input.targetParentInstanceId);
-  if (targetParent === undefined) {
-    return throwBuilderRuntimeError("NOT_FOUND", "Instance not found");
-  }
-  const insertIndex = input.insertIndex ?? targetParent.children.length;
-  if (insertIndex > targetParent.children.length) {
-    return throwBuilderRuntimeError(
-      "BAD_REQUEST",
-      "Insert index is outside parent children"
-    );
-  }
-  const clone = createInstanceClonePayload({
-    instances: mutationState.instances,
-    sourceInstanceId: source.id,
-    targetParent,
-    insertIndex,
-    props: mutationState.props.values(),
-    styleSourceSelections: mutationState.styleSourceSelections.values(),
-    styleSources: mutationState.styleSources.values(),
-    styles: mutationState.styles,
-    createId: context.createId,
-  });
-  if (clone === undefined) {
-    return throwBuilderRuntimeError(
-      "BAD_REQUEST",
-      "Source instance could not be cloned"
-    );
-  }
-  return createRuntimeMutation({
-    payload: clone.payload,
-    result: {
-      instanceId: clone.clonedRootId,
-      instanceIds: clone.clonedInstanceIds,
-    },
-    invalidatesNamespaces: [
-      "instances",
-      "props",
-      "styleSourceSelections",
-      "styleSources",
-      "styles",
-    ],
   });
 };
 
@@ -4098,6 +4000,7 @@ type InstanceInspection = ReturnType<typeof serializeInstanceSummary> & {
   ancestors?: ReturnType<typeof getInstanceAncestors>;
   props?: Prop[];
   styles?: ReturnType<typeof serializeStyleDeclarations>;
+  presetStyles?: PresetStyleDecl[];
   children?: Array<ReturnType<typeof serializeInstanceSummary>>;
   bindings?: Prop[];
   sources?: string[];
@@ -4117,7 +4020,17 @@ export const inspectInstance = (
   }
 ) => {
   const instances = getRequiredInstances(state);
-  const instance = instances.get(input.instanceId);
+  const isRoot = input.instanceId === ROOT_INSTANCE_ID;
+  const instance: Instance | undefined = isRoot
+    ? {
+        type: "instance",
+        id: ROOT_INSTANCE_ID,
+        component: rootComponent,
+        tag: "html",
+        label: coreMetas[rootComponent].label,
+        children: [],
+      }
+    : instances.get(input.instanceId);
   if (instance === undefined) {
     return throwBuilderRuntimeError("NOT_FOUND", "Instance not found");
   }
@@ -4143,7 +4056,11 @@ export const inspectInstance = (
       styleSources: state.styleSources?.values() ?? [],
       styleSourceSelections: state.styleSourceSelections?.values() ?? [],
       instanceIds: new Set([instance.id]),
+      includeTokens: isRoot,
     });
+    if (isRoot) {
+      details.presetStyles = coreMetas[rootComponent].presetStyle?.html ?? [];
+    }
   }
   if (include.has("children")) {
     const maxDepth = input.childDepth ?? 1;

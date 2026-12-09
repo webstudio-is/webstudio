@@ -7,6 +7,7 @@ import {
 } from "@webstudio-is/content-engine/mdx";
 import {
   elementComponent,
+  type Asset,
   type ContentBlockExternalContentIdentity,
   type WebstudioFragment,
 } from "@webstudio-is/sdk";
@@ -1964,9 +1965,253 @@ describe("MDX authored content", () => {
     }
     changedAsset.value = "other-asset";
     expect(() => reconcileMdxAuthoredContent({ root, fragment: next })).toThrow(
-      'Asset prop "src" cannot be represented losslessly in MDX'
+      "Changes to assets cannot be represented losslessly in MDX"
     );
   });
+
+  test("compares existing Asset records by their fields", async () => {
+    const article: Asset = {
+      id: "article",
+      projectId: "project",
+      name: "article.md",
+      type: "file",
+      format: "md",
+      size: 7,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      description: null,
+      meta: {},
+    };
+    const root = materializeMdxAuthoredContent({
+      identity,
+      document: await parseMdxDocument({ source: "Before" }),
+      templateMaterialization: emptyTemplates,
+    });
+    root.fragment.assets.push(article);
+    const next = structuredClone(root.fragment);
+    next.assets[0] = Object.assign(Object.create(null), article);
+    next.assets[0]!.meta = Object.create(null);
+    next.instances[0]!.children = [{ type: "text", value: "After" }];
+
+    expect(
+      serializeMdxDocument(
+        reconcileMdxAuthoredContent({ root, fragment: next })
+      )
+    ).toBe("After\n");
+  });
+
+  test("preserves template image assets while editing MDX text", async () => {
+    const templateImage: Asset = {
+      id: "template-image",
+      projectId: "project",
+      name: "template-image.png",
+      type: "image",
+      format: "png",
+      size: 100,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      description: null,
+      meta: { width: 100, height: 100 },
+    };
+    const root = materializeMdxAuthoredContent({
+      identity,
+      document: await parseMdxDocument({
+        source: '<ws.element ws:tag="h3">Before</ws.element>',
+      }),
+      templateMaterialization: emptyTemplates,
+      assetReferenceValues: new Map([
+        [templateImage.id, "./template-image.png"],
+      ]),
+    });
+    const heading = root.fragment.instances[0];
+    if (heading === undefined) {
+      throw new Error("Expected an authored heading");
+    }
+    root.fragment.breakpoints.push({ id: "base", label: "Base" });
+    root.fragment.styleSources.push({ type: "local", id: "template-style" });
+    root.fragment.styleSourceSelections.push({
+      instanceId: heading.id,
+      values: ["template-style"],
+    });
+    root.fragment.styles.push({
+      styleSourceId: "template-style",
+      breakpointId: "base",
+      property: "backgroundImage",
+      value: {
+        type: "image",
+        value: { type: "asset", value: templateImage.id },
+      },
+    });
+
+    const next = structuredClone(root.fragment);
+    next.props.push({
+      id: "template-image-prop",
+      instanceId: heading.id,
+      name: "src",
+      type: "asset",
+      value: templateImage.id,
+    });
+    next.instances[0]!.children = [{ type: "text", value: "After" }];
+
+    expect(
+      serializeMdxDocument(
+        reconcileMdxAuthoredContent({ root, fragment: next })
+      )
+    ).toBe('<h3 src="./template-image.png">After</h3>\n');
+
+    next.assets.push({ ...templateImage, id: "unknown-image" });
+    next.props[0]!.value = "unknown-image";
+    expect(() => reconcileMdxAuthoredContent({ root, fragment: next })).toThrow(
+      "Changes to assets cannot be represented losslessly in MDX"
+    );
+  });
+
+  test.each([
+    ["first", "new-image", true],
+    ["last", "new-image", true],
+    ["first", "old-image", false],
+    ["last", "old-image", false],
+  ] as const)(
+    "links named Image dimensions to its final src (%s, %s)",
+    async (sourcePosition, dimensionAssetId, acceptsDimensions) => {
+      const names =
+        sourcePosition === "first"
+          ? ["src", "width", "height"]
+          : ["width", "height", "src"];
+      const document = await parseMdxDocument({
+        source: `<Image ${names.map((name) => `${name}="./${name}.png"`).join(" ")} />`,
+      });
+      const root = materializeMdxAuthoredContent({
+        identity,
+        document,
+        templateMaterialization: emptyTemplates,
+        metas: componentMetas,
+        assetReferences: names.map((name, index) => ({
+          path: ["children", 0, "props", index, "value"],
+          assetId: name === "src" ? "new-image" : dimensionAssetId,
+        })),
+      });
+      const props = root.fragment.props;
+      expect(props.find(({ name }) => name === "src")).toMatchObject({
+        type: "asset",
+        value: "new-image",
+      });
+      expect(
+        props
+          .filter(({ name }) => name === "width" || name === "height")
+          .map(({ name, type, value }) => ({ name, type, value }))
+      ).toEqual(
+        acceptsDimensions
+          ? [
+              { name: "width", type: "asset", value: "new-image" },
+              { name: "height", type: "asset", value: "new-image" },
+            ]
+          : []
+      );
+      expect(root.diagnostics?.map(({ code }) => code) ?? []).toEqual(
+        acceptsDimensions
+          ? []
+          : ["ignored-template-prop", "ignored-template-prop"]
+      );
+    }
+  );
+
+  test.each([
+    ["new-image", true],
+    ["old-image", false],
+  ] as const)(
+    "links overlaid Image dimensions to its replaced src (%s)",
+    async (dimensionAssetId, acceptsDimensions) => {
+      const document = await parseMdxDocument({
+        source:
+          '<ws.element ws:name="Card"><Image width="./width.png" height="./height.png" src="./src.png" /></ws.element>',
+      });
+      const root = materializeMdxAuthoredContent({
+        identity,
+        document,
+        metas: componentMetas,
+        assetReferences: ["width", "height", "src"].map((name, index) => ({
+          path: ["children", 0, "children", 0, "props", index, "value"],
+          assetId: name === "src" ? "new-image" : dimensionAssetId,
+        })),
+        templateMaterialization: {
+          templates: [
+            {
+              type: "resolved-template",
+              reference: {
+                type: "resolved-template",
+                path: [0],
+                templateName: "Card",
+                templateInstanceId: "card-template",
+                props: [],
+              },
+              fragment: {
+                children: [{ type: "id", value: "card" }],
+                instances: [
+                  {
+                    type: "instance",
+                    id: "card",
+                    component: elementComponent,
+                    tag: "section",
+                    children: [{ type: "id", value: "image" }],
+                  },
+                  {
+                    type: "instance",
+                    id: "image",
+                    component: "Image",
+                    children: [],
+                  },
+                ],
+                props: [
+                  {
+                    id: "old-src",
+                    instanceId: "image",
+                    name: "src",
+                    type: "asset",
+                    value: "old-image",
+                  },
+                ],
+                assets: [],
+                dataSources: [],
+                resources: [],
+                breakpoints: [],
+                styleSourceSelections: [],
+                styleSources: [],
+                styles: [],
+              },
+              editablePropNames: [],
+              jsxPropContext: htmlJsxPropContext,
+              propNameMappings: [],
+              ignoredJsxPropNames: [],
+            },
+          ],
+          diagnostics: [],
+          dependencies: { templateNames: ["Card"], templates: [] },
+        },
+      });
+      expect(
+        root.fragment.props.find(({ name }) => name === "src")
+      ).toMatchObject({
+        type: "asset",
+        value: "new-image",
+      });
+      expect(
+        root.fragment.props
+          .filter(({ name }) => name === "width" || name === "height")
+          .map(({ name, type, value }) => ({ name, type, value }))
+      ).toEqual(
+        acceptsDimensions
+          ? [
+              { name: "width", type: "asset", value: "new-image" },
+              { name: "height", type: "asset", value: "new-image" },
+            ]
+          : []
+      );
+      expect(root.diagnostics?.map(({ code }) => code) ?? []).toEqual(
+        acceptsDimensions
+          ? []
+          : ["ignored-template-prop", "ignored-template-prop"]
+      );
+    }
+  );
 
   test("updates template shell props without serializing expanded internals", async () => {
     const document = await parseMdxDocument({

@@ -61,6 +61,14 @@ class FakeWebSocket {
   readonly readinessWidths?: number[];
   readonly lifecycleFrames: string[];
   readonly pendingFonts: boolean;
+  readonly runtimeErrorScenario?:
+    | "console-error"
+    | "exception-error"
+    | "exception-error-with-late-safe-path"
+    | "stale-outgoing-error"
+    | "hash-navigation-error";
+  readonly exceptionUrl?: string;
+  private navigationCount = 0;
   imageInspectionFinished = false;
   screenshotStartedBeforeImageInspectionFinished = false;
   private currentUrl = "about:blank";
@@ -71,7 +79,9 @@ class FakeWebSocket {
     subframeStatus?: number,
     readinessWidths?: number[],
     lifecycleFrames = ["main"],
-    pendingFonts = false
+    pendingFonts = false,
+    runtimeErrorScenario?: FakeWebSocket["runtimeErrorScenario"],
+    exceptionUrl?: string
   ) {
     this.status = status;
     this.finalUrl = finalUrl;
@@ -79,6 +89,8 @@ class FakeWebSocket {
     this.readinessWidths = readinessWidths;
     this.lifecycleFrames = lifecycleFrames;
     this.pendingFonts = pendingFonts;
+    this.runtimeErrorScenario = runtimeErrorScenario;
+    this.exceptionUrl = exceptionUrl;
     setTimeout(() => this.emit("open"), 0);
   }
 
@@ -359,12 +371,34 @@ class FakeWebSocket {
       return;
     }
     setTimeout(() => {
+      const navigationNumber = this.navigationCount + 1;
+      const sameDocumentNavigation =
+        message.method === "Page.navigate" &&
+        this.runtimeErrorScenario === "hash-navigation-error" &&
+        navigationNumber === 2;
       respond(
         message.method === "Page.navigate"
-          ? { frameId: "main", loaderId: "main-loader" }
+          ? sameDocumentNavigation
+            ? { frameId: "main" }
+            : { frameId: "main", loaderId: "main-loader" }
           : {}
       );
       if (message.method === "Page.navigate") {
+        this.navigationCount = navigationNumber;
+        const executionContextId = navigationNumber;
+        if (!sameDocumentNavigation) {
+          this.emit("message", {
+            data: JSON.stringify({
+              method: "Runtime.executionContextCreated",
+              params: {
+                context: {
+                  id: executionContextId,
+                  auxData: { frameId: "main", isDefault: true },
+                },
+              },
+            }),
+          });
+        }
         const requestedUrl = String(message.params?.url);
         this.currentUrl = this.finalUrl ?? requestedUrl;
         if (this.currentUrl !== requestedUrl) {
@@ -411,7 +445,50 @@ class FakeWebSocket {
             }),
           });
         }
-        for (const frameId of this.lifecycleFrames) {
+        const shouldLogError =
+          this.runtimeErrorScenario === "console-error" ||
+          this.runtimeErrorScenario === "exception-error" ||
+          this.runtimeErrorScenario === "exception-error-with-late-safe-path" ||
+          ((this.runtimeErrorScenario === "stale-outgoing-error" ||
+            sameDocumentNavigation) &&
+            navigationNumber === 2);
+        if (shouldLogError) {
+          const isException = this.runtimeErrorScenario !== "console-error";
+          const urls =
+            this.runtimeErrorScenario === "exception-error-with-late-safe-path"
+              ? [
+                  "https://example.com/private/customer-123.js",
+                  "https://example.com/assets/app.js?token=private",
+                ]
+              : [
+                  this.exceptionUrl ??
+                    "https://user:pass@example.com/assets/exception.js?token=private#fragment",
+                ];
+          for (const url of urls) {
+            this.emit("message", {
+              data: JSON.stringify({
+                method: isException
+                  ? "Runtime.exceptionThrown"
+                  : "Runtime.consoleAPICalled",
+                params: isException
+                  ? {
+                      exceptionDetails: {
+                        executionContextId:
+                          this.runtimeErrorScenario === "exception-error"
+                            ? executionContextId
+                            : 1,
+                        url,
+                        lineNumber: 6,
+                      },
+                    }
+                  : { type: "error", executionContextId },
+              }),
+            });
+          }
+        }
+        for (const frameId of sameDocumentNavigation
+          ? []
+          : this.lifecycleFrames) {
           this.emit("message", {
             data: JSON.stringify({
               method: "Page.lifecycleEvent",
@@ -532,6 +609,7 @@ const createDependencies = ({
         : {},
   })) as unknown as typeof globalThis.fetch;
   return {
+    platform: process.platform,
     spawnBrowser: vi.fn(
       () => browserProcess
     ) as unknown as BrowserScreenshotDependencies["spawnBrowser"],
@@ -629,6 +707,255 @@ test("captures through DevTools with lifecycle and selector waits", async () => 
   });
 });
 
+test("scrolls to the URL fragment after the page settles", async () => {
+  const socket = new FakeWebSocket();
+  const dependencies = createDependencies({ socket });
+
+  await captureBrowserScreenshot(
+    {
+      url: "https://example.com/article#section-2",
+      output: "/tmp/current.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle",
+      waitForTimeout: 0,
+      timeout: 1000,
+    },
+    dependencies
+  );
+
+  const scrollIndex = socket.sentMessages.findIndex(
+    (message) =>
+      message.method === "Runtime.evaluate" &&
+      String(message.params?.expression).includes("location.hash.slice(1)")
+  );
+  const screenshotIndex = socket.sentMessages.findIndex(
+    (message) => message.method === "Page.captureScreenshot"
+  );
+
+  expect(scrollIndex).toBeGreaterThan(-1);
+  expect(scrollIndex).toBeLessThan(screenshotIndex);
+  const expression = String(
+    socket.sentMessages[scrollIndex]?.params?.expression
+  );
+  expect(expression).toContain('scrollIntoView({ behavior: "instant" })');
+
+  // Verify empty runtime location.hash returns false without querying or scrolling.
+  const runScrollExpression = new Function(
+    "location",
+    "document",
+    `return ${expression};`
+  ) as (
+    location: { hash: string },
+    document: {
+      getElementById: (id: string) => unknown;
+      getElementsByName: (name: string) => unknown[];
+    }
+  ) => boolean;
+  const scrollIntoView = vi.fn();
+  const getElementById = vi.fn(() => ({ scrollIntoView }));
+  const getElementsByName = vi.fn(() => [{ localName: "a", scrollIntoView }]);
+  expect(
+    runScrollExpression({ hash: "" }, { getElementById, getElementsByName })
+  ).toBe(false);
+  expect(
+    runScrollExpression({ hash: "#" }, { getElementById, getElementsByName })
+  ).toBe(false);
+  expect(getElementById).not.toHaveBeenCalled();
+  expect(getElementsByName).not.toHaveBeenCalled();
+  expect(scrollIntoView).not.toHaveBeenCalled();
+
+  expect(
+    runScrollExpression(
+      { hash: "#section-2" },
+      { getElementById, getElementsByName }
+    )
+  ).toBe(true);
+  expect(getElementById).toHaveBeenCalledWith("section-2");
+  expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "instant" });
+});
+
+test("skips URL fragment scrolling for full-page captures and URLs without a fragment", async () => {
+  for (const options of [
+    {
+      url: "https://example.com/article#section-2",
+      fullPage: true,
+    },
+    {
+      url: "https://example.com/article",
+      fullPage: false,
+    },
+    {
+      url: "https://example.com/article#",
+      fullPage: false,
+    },
+  ]) {
+    const socket = new FakeWebSocket();
+    const dependencies = createDependencies({ socket });
+
+    await captureBrowserScreenshot(
+      {
+        ...options,
+        output: "/tmp/current.png",
+        width: 800,
+        height: 600,
+        browserPath: "/usr/bin/chromium",
+        waitUntil: "networkidle",
+        waitForTimeout: 0,
+        timeout: 1000,
+      },
+      dependencies
+    );
+
+    const scrollMessage = socket.sentMessages.find(
+      (message) =>
+        message.method === "Runtime.evaluate" &&
+        String(message.params?.expression).includes("location.hash.slice(1)")
+    );
+    expect(scrollMessage).toBeUndefined();
+  }
+});
+
+test("enforces one shared timeout budget across navigation, readiness, and screenshot stages", async () => {
+  vi.useFakeTimers();
+  try {
+    const dependencies = createDependencies();
+    dependencies.createWebSocket = vi.fn(() => {
+      const socket = new FakeWebSocket();
+      const originalSend = socket.send;
+      socket.send = (data: string) => {
+        const message = JSON.parse(data) as { id: number; method: string };
+        if (message.method === "Page.navigate") {
+          setTimeout(() => originalSend(data), 120);
+          return;
+        }
+        if (message.method === "Page.captureScreenshot") {
+          setTimeout(() => originalSend(data), 150);
+          return;
+        }
+        originalSend(data);
+      };
+      return socket as unknown as WebSocket;
+    });
+
+    let settled:
+      | { status: "resolved" | "rejected"; value: unknown }
+      | undefined;
+    const capturePromise = captureBrowserScreenshot(
+      {
+        url: "https://example.com/long-article",
+        output: "/tmp/current.png",
+        width: 1440,
+        height: 900,
+        fullPage: true,
+        browserPath: "/usr/bin/chromium",
+        waitUntil: "networkidle",
+        waitForTimeout: 0,
+        timeout: 200,
+      },
+      dependencies
+    ).then(
+      (value) => {
+        settled = { status: "resolved", value };
+      },
+      (value: unknown) => {
+        settled = { status: "rejected", value };
+      }
+    );
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(settled).toEqual({
+      status: "rejected",
+      value: expect.objectContaining({
+        code: "SCREENSHOT_TIMEOUT",
+        message:
+          "Browser command Page.captureScreenshot did not finish within 200ms.",
+      }),
+    });
+    await capturePromise;
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("shares one timeout budget across resized viewports of the same page", async () => {
+  vi.useFakeTimers();
+  try {
+    const dependencies = createDependencies();
+    let captureCount = 0;
+    dependencies.createWebSocket = vi.fn(() => {
+      const socket = new FakeWebSocket();
+      const originalSend = socket.send;
+      socket.send = (data: string) => {
+        const message = JSON.parse(data) as { id: number; method: string };
+        if (message.method === "Page.captureScreenshot") {
+          captureCount += 1;
+          setTimeout(() => originalSend(data), captureCount === 1 ? 110 : 120);
+          return;
+        }
+        originalSend(data);
+      };
+      return socket as unknown as WebSocket;
+    });
+    const baseOptions = {
+      url: "https://example.com/responsive",
+      output: "/tmp/desktop.png",
+      width: 1440,
+      height: 900,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle" as const,
+      waitForTimeout: 0,
+      timeout: 200,
+    };
+
+    const sessionPromise = createBrowserScreenshotSession(
+      baseOptions,
+      dependencies
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    const session = await sessionPromise;
+    try {
+      let settled:
+        | { status: "resolved" | "rejected"; value: unknown }
+        | undefined;
+      const pending = session
+        .capturePage([
+          baseOptions,
+          {
+            ...baseOptions,
+            output: "/tmp/mobile.png",
+            width: 390,
+            height: 844,
+          },
+        ])
+        .then(
+          (value) => {
+            settled = { status: "resolved", value };
+          },
+          (value: unknown) => {
+            settled = { status: "rejected", value };
+          }
+        );
+
+      await vi.advanceTimersByTimeAsync(200);
+      expect(settled).toEqual({
+        status: "rejected",
+        value: expect.objectContaining({
+          code: "SCREENSHOT_TIMEOUT",
+          message:
+            "Browser command Page.captureScreenshot did not finish within 200ms.",
+        }),
+      });
+      await pending;
+    } finally {
+      await session.close();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("preserves a successful capture when Windows profile cleanup stays busy", async () => {
   const browserProcess = new FakeBrowserProcess();
   const socket = new FakeWebSocket();
@@ -686,6 +1013,947 @@ test("ignores lifecycle readiness from child frames", async () => {
     code: "SCREENSHOT_TIMEOUT",
     message: expect.stringContaining("Page did not reach networkidle"),
   });
+});
+
+test("does not replay a form after an ambiguous browser failure", async () => {
+  const socket = new FakeWebSocket();
+  const send = socket.send;
+  let submitCalls = 0;
+  socket.send = (data: string) => {
+    const message = JSON.parse(data) as {
+      id: number;
+      method: string;
+      params?: { expression?: string };
+    };
+    if (
+      message.method === "Runtime.evaluate" &&
+      message.params?.expression?.includes(":scope > fieldset[disabled]")
+    ) {
+      setTimeout(
+        () =>
+          socket.emit("message", {
+            data: JSON.stringify({
+              id: message.id,
+              result: {
+                result: {
+                  value: {
+                    ready: true,
+                    pageUrl: "http://127.0.0.1:5173/contact",
+                  },
+                },
+              },
+            }),
+          }),
+        0
+      );
+      return;
+    }
+    if (
+      message.method === "Runtime.evaluate" &&
+      message.params?.expression?.includes("requestSubmit")
+    ) {
+      submitCalls += 1;
+      setTimeout(
+        () =>
+          socket.emit("message", {
+            data: JSON.stringify({
+              id: message.id,
+              error: { message: "Browser connection lost" },
+            }),
+          }),
+        0
+      );
+      return;
+    }
+    send(data);
+    if (message.method === "Page.navigate") {
+      setTimeout(
+        () =>
+          socket.emit("message", {
+            data: JSON.stringify({
+              method: "Page.lifecycleEvent",
+              params: {
+                name: "load",
+                frameId: "main",
+                loaderId: "main-loader",
+              },
+            }),
+          }),
+        1
+      );
+    }
+  };
+  const session = await createBrowserScreenshotSession(
+    {
+      url: "http://127.0.0.1:5173/contact",
+      output: "/tmp/form.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "load",
+      waitForTimeout: 0,
+      timeout: 1000,
+    },
+    createDependencies({ socket })
+  );
+
+  const result = await session.submitForm!({
+    url: "http://127.0.0.1:5173/contact",
+    selector: "form",
+    values: [{ name: "email", value: "me@example.com" }],
+    timeout: 1000,
+  });
+  expect(result).toMatchObject({
+    status: "unknown",
+    correlationId: expect.any(String),
+  });
+  expect(submitCalls).toBe(1);
+  await session.close();
+});
+
+const createFormSubmissionSocket = (
+  initialUrl: string,
+  observe: () => { pageUrl: string; formState: string; busy?: boolean },
+  preSubmitFormState: string | null = "initial",
+  navigationOnSubmit: "main" | "child" | false = false,
+  navigationUrl = initialUrl
+) => {
+  const socket = new FakeWebSocket(200, initialUrl);
+  const send = socket.send;
+  socket.send = (data: string) => {
+    const message = JSON.parse(data) as {
+      id: number;
+      method: string;
+      params?: { expression?: string };
+    };
+    const respond = (value: unknown) =>
+      setTimeout(
+        () =>
+          socket.emit("message", {
+            data: JSON.stringify({
+              id: message.id,
+              result: { result: { value } },
+            }),
+          }),
+        0
+      );
+    if (message.method === "Runtime.evaluate") {
+      const expression = message.params?.expression ?? "";
+      if (expression.includes(":scope > fieldset[disabled]")) {
+        respond({ ready: true, pageUrl: initialUrl });
+        return;
+      }
+      if (expression.includes("requestSubmit")) {
+        respond({ status: "dispatched", errors: [], preSubmitFormState });
+        if (navigationOnSubmit) {
+          setTimeout(
+            () =>
+              socket.emit("message", {
+                data: JSON.stringify({
+                  method: "Page.navigatedWithinDocument",
+                  params: {
+                    url: navigationUrl,
+                    frameId: navigationOnSubmit === "main" ? "main" : "child",
+                  },
+                }),
+              }),
+            1
+          );
+        }
+        return;
+      }
+      if (expression.includes("aria-busy")) {
+        respond(observe());
+        return;
+      }
+    }
+    send(data);
+    if (message.method === "Page.navigate") {
+      setTimeout(
+        () =>
+          socket.emit("message", {
+            data: JSON.stringify({
+              method: "Page.lifecycleEvent",
+              params: {
+                name: "load",
+                frameId: "main",
+                loaderId: "main-loader",
+              },
+            }),
+          }),
+        1
+      );
+    }
+  };
+  return socket;
+};
+
+const createFormBrowserSession = (socket: FakeWebSocket) =>
+  createBrowserScreenshotSession(
+    {
+      url: "http://127.0.0.1:5173/contact",
+      output: "/tmp/form.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "load",
+      waitForTimeout: 0,
+      timeout: 30_000,
+    },
+    createDependencies({ socket })
+  );
+
+const createManagedFormSocket = ({
+  body = JSON.stringify({ results: [{ status: 201, resourceId: "action" }] }),
+  base64Encoded = false,
+  bodyDelay = 0,
+  unreadable = false,
+  navigationGap = false,
+  fastRedirect = false,
+  interceptedBodyUnreadable = false,
+  interceptedChild = false,
+  unrelated,
+}: {
+  body?: string;
+  base64Encoded?: boolean;
+  bodyDelay?: number;
+  unreadable?: boolean;
+  navigationGap?: boolean | "stalled";
+  fastRedirect?: boolean;
+  interceptedBodyUnreadable?: boolean;
+  interceptedChild?: boolean;
+  unrelated?: { method: string; url: string; frameId: string };
+} = {}) => {
+  const url = "http://127.0.0.1:5173/contact";
+  const socket = createFormSubmissionSocket(url, () => ({
+    pageUrl: "http://127.0.0.1:5173/thanks?token=private-query#private-hash",
+    formState: "initial",
+    busy: false,
+  }));
+  const counters = {
+    submissions: 0,
+    reads: [] as string[],
+    lateReads: 0,
+    gaps: 0,
+    interceptedReads: 0,
+    continuedResponses: 0,
+  };
+  const emit = (method: string, params: unknown) =>
+    socket.emit("message", { data: JSON.stringify({ method, params }) });
+  const send = socket.send;
+  let navigated = false;
+  socket.send = (data) => {
+    const message = JSON.parse(data) as {
+      id: number;
+      method: string;
+      params?: { expression?: string; requestId?: string };
+    };
+    if (message.method === "Network.getResponseBody") {
+      counters.reads.push(message.params!.requestId!);
+      const tooLate = navigated;
+      counters.lateReads += Number(tooLate);
+      setTimeout(
+        () =>
+          socket.emit("message", {
+            data: JSON.stringify({
+              id: message.id,
+              ...(tooLate || unreadable
+                ? { error: { code: -32000, message: "Body unavailable" } }
+                : { result: { body, base64Encoded } }),
+            }),
+          }),
+        bodyDelay
+      );
+      return;
+    }
+    if (message.method === "Fetch.getResponseBody") {
+      counters.interceptedReads += 1;
+      setTimeout(
+        () =>
+          socket.emit("message", {
+            data: JSON.stringify({
+              id: message.id,
+              ...(interceptedBodyUnreadable
+                ? { error: { code: -32000, message: "Body unavailable" } }
+                : {
+                    result: {
+                      body:
+                        message.params?.requestId === "intercepted-child"
+                          ? JSON.stringify({ results: [{ status: 418 }] })
+                          : body,
+                      base64Encoded,
+                    },
+                  }),
+            }),
+          }),
+        0
+      );
+      return;
+    }
+    if (message.method === "Fetch.continueResponse") {
+      counters.continuedResponses += 1;
+      send(data);
+      setTimeout(() => {
+        navigated = true;
+        emit("Page.frameNavigated", {
+          frame: { id: "main", url: "http://127.0.0.1:5173/thanks" },
+        });
+      }, 0);
+      return;
+    }
+    if (
+      navigationGap &&
+      message.method === "Runtime.evaluate" &&
+      message.params?.expression?.includes("aria-busy") &&
+      (counters.gaps++ === 0 || navigationGap === "stalled")
+    ) {
+      setTimeout(
+        () =>
+          socket.emit("message", {
+            data: JSON.stringify({
+              id: message.id,
+              error: {
+                code: -32000,
+                message: "Execution context was destroyed",
+              },
+            }),
+          }),
+        0
+      );
+      return;
+    }
+    send(data);
+    if (
+      message.method === "Runtime.evaluate" &&
+      message.params?.expression?.includes("form.requestSubmit(")
+    ) {
+      counters.submissions += 1;
+      setTimeout(() => {
+        if (unrelated) {
+          emit("Network.requestWillBeSent", {
+            requestId: "unrelated",
+            frameId: unrelated.frameId,
+            request: unrelated,
+          });
+          emit("Network.responseReceived", {
+            requestId: "unrelated",
+            frameId: unrelated.frameId,
+            type: "Fetch",
+            response: { status: 200, url: unrelated.url },
+          });
+          emit("Network.loadingFinished", { requestId: "unrelated" });
+        }
+        emit("Network.requestWillBeSent", {
+          requestId: "managed",
+          frameId: "main",
+          request: {
+            method: "POST",
+            url: "http://127.0.0.1:5173/__ws-form/contact",
+          },
+        });
+        emit("Network.responseReceived", {
+          requestId: "managed",
+          frameId: "main",
+          type: "XHR",
+          response: {
+            status: 200,
+            url: "http://127.0.0.1:5173/__ws-form/contact?token=private-query",
+          },
+        });
+        if (unrelated) {
+          emit("Network.requestWillBeSent", {
+            requestId: "unrelated",
+            frameId: unrelated.frameId,
+            request: unrelated,
+          });
+          emit("Network.responseReceived", {
+            requestId: "unrelated",
+            frameId: unrelated.frameId,
+            type: "Fetch",
+            response: { status: 200, url: unrelated.url },
+          });
+          emit("Network.loadingFinished", { requestId: "unrelated" });
+        }
+        if (fastRedirect) {
+          emit("Fetch.requestPaused", {
+            requestId: "intercepted-managed",
+            networkId: "managed",
+            frameId: "main",
+            responseStatusCode: 200,
+            request: {
+              method: "POST",
+              url: "http://127.0.0.1:5173/__ws-form/contact",
+            },
+          });
+          if (interceptedChild) {
+            emit("Network.requestWillBeSent", {
+              requestId: "child",
+              frameId: "child",
+              request: {
+                method: "POST",
+                url: "http://127.0.0.1:5173/__ws-form/contact",
+              },
+            });
+            emit("Fetch.requestPaused", {
+              requestId: "intercepted-child",
+              networkId: "child",
+              frameId: "child",
+              responseStatusCode: 200,
+              request: {
+                method: "POST",
+                url: "http://127.0.0.1:5173/__ws-form/contact",
+              },
+            });
+          }
+        } else {
+          emit("Network.loadingFinished", { requestId: "managed" });
+          navigated = true;
+          emit("Page.frameNavigated", {
+            frame: { id: "main", url: "http://127.0.0.1:5173/thanks" },
+          });
+        }
+      }, 5);
+    }
+  };
+  return { socket, counters };
+};
+
+test.each([false, true])(
+  "captures a completed managed response before navigation (base64: %s)",
+  async (base64Encoded) => {
+    const summary = {
+      results: [
+        {
+          status: 201,
+          resourceId: "action",
+          resourceName: "Receiver",
+          body: "private-body",
+          headers: { authorization: "private-header" },
+        },
+      ],
+      errors: [
+        {
+          status: 503,
+          resourceName: "Receipt",
+          message: "private-error",
+          body: "private-error-body",
+        },
+      ],
+    };
+    const json = JSON.stringify(summary);
+    const { socket, counters } = createManagedFormSocket({
+      body: base64Encoded ? Buffer.from(json).toString("base64") : json,
+      base64Encoded,
+      bodyDelay: 200,
+    });
+    const session = await createFormBrowserSession(socket);
+    try {
+      const result = await session.submitForm!({
+        url: "http://127.0.0.1:5173/contact",
+        selector: "form",
+        values: [{ name: "email", value: "private-value" }],
+        timeout: 1000,
+      });
+      expect(counters).toMatchObject({
+        submissions: 1,
+        reads: ["managed"],
+        lateReads: 0,
+      });
+      expect(result).toMatchObject({
+        status: "submitted",
+        results: [
+          { status: 201, resourceId: "action", resourceName: "Receiver" },
+        ],
+        errors: [{ status: 503, name: "Receipt" }],
+      });
+      expect(JSON.stringify(result)).not.toContain("private-");
+    } finally {
+      await session.close();
+    }
+  }
+);
+
+test("captures managed Form results before a fast redirect discards the network body", async () => {
+  const { socket, counters } = createManagedFormSocket({ fastRedirect: true });
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url: "http://127.0.0.1:5173/contact",
+      selector: "form",
+      values: [],
+      timeout: 1000,
+    });
+    expect(result).toMatchObject({
+      status: "submitted",
+      results: [{ status: 201, resourceId: "action" }],
+    });
+    expect(counters).toMatchObject({
+      submissions: 1,
+      interceptedReads: 1,
+      continuedResponses: 1,
+      reads: [],
+    });
+  } finally {
+    await session.close();
+  }
+});
+
+test("ignores an intercepted child-frame Form response", async () => {
+  const { socket, counters } = createManagedFormSocket({
+    fastRedirect: true,
+    interceptedChild: true,
+  });
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url: "http://127.0.0.1:5173/contact",
+      selector: "form",
+      values: [],
+      timeout: 1000,
+    });
+    expect(result.results).toEqual([{ status: 201, resourceId: "action" }]);
+    expect(counters.interceptedReads).toBe(1);
+    expect(counters.continuedResponses).toBe(2);
+  } finally {
+    await session.close();
+  }
+});
+
+test("continues a fast redirect when its intercepted response body cannot be read", async () => {
+  const { socket, counters } = createManagedFormSocket({
+    fastRedirect: true,
+    interceptedBodyUnreadable: true,
+  });
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url: "http://127.0.0.1:5173/contact",
+      selector: "form",
+      values: [],
+      timeout: 1000,
+    });
+    expect(result.status).toBe("submitted");
+    expect(result.results).toEqual([]);
+    expect(counters).toMatchObject({
+      submissions: 1,
+      interceptedReads: 1,
+      continuedResponses: 1,
+    });
+  } finally {
+    await session.close();
+  }
+});
+
+test("continues observing across a navigation execution-context gap without replaying the Form", async () => {
+  const { socket, counters } = createManagedFormSocket({ navigationGap: true });
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url: "http://127.0.0.1:5173/contact",
+      selector: "form",
+      values: [],
+      timeout: 1000,
+    });
+    expect(result).toMatchObject({
+      status: "submitted",
+      pageUrl: "http://127.0.0.1:5173/thanks",
+      results: [{ status: 201, resourceId: "action" }],
+    });
+    expect(counters.submissions).toBe(1);
+    expect(counters.gaps).toBe(2);
+  } finally {
+    await session.close();
+  }
+});
+
+test("keeps an unobservable navigation outcome unknown without replaying the Form", async () => {
+  const { socket, counters } = createManagedFormSocket({
+    navigationGap: "stalled",
+  });
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url: "http://127.0.0.1:5173/contact",
+      selector: "form",
+      values: [],
+      timeout: 280,
+    });
+    expect(result.status).toBe("unknown");
+    expect(counters.submissions).toBe(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test.each([
+  {
+    method: "GET",
+    url: "http://127.0.0.1:5173/__ws-form/contact",
+    frameId: "main",
+  },
+  {
+    method: "POST",
+    url: "https://other.example/__ws-form/contact",
+    frameId: "main",
+  },
+  {
+    method: "POST",
+    url: "http://127.0.0.1:5173/__ws-form-other",
+    frameId: "main",
+  },
+  {
+    method: "POST",
+    url: "http://127.0.0.1:5173/__ws-form/other",
+    frameId: "main",
+  },
+  {
+    method: "POST",
+    url: "http://127.0.0.1:5173/__ws-form/contact",
+    frameId: "child",
+  },
+])(
+  "ignores unrelated managed-looking responses: $method $url $frameId",
+  async (unrelated) => {
+    const { socket, counters } = createManagedFormSocket({ unrelated });
+    const session = await createFormBrowserSession(socket);
+    try {
+      const result = await session.submitForm!({
+        url: "http://127.0.0.1:5173/contact",
+        selector: "form",
+        values: [],
+        timeout: 1000,
+      });
+      expect(result.results).toEqual([{ status: 201, resourceId: "action" }]);
+      expect(counters.reads).toEqual(["managed"]);
+      expect(counters.submissions).toBe(1);
+    } finally {
+      await session.close();
+    }
+  }
+);
+
+test.each([999_999, 1_000_000])(
+  "keeps the managed response body limit at %i characters",
+  async (length) => {
+    const body = JSON.stringify({ results: [{ status: 201 }] }).padEnd(
+      length,
+      " "
+    );
+    const { socket, counters } = createManagedFormSocket({ body });
+    const session = await createFormBrowserSession(socket);
+    try {
+      const result = await session.submitForm!({
+        url: "http://127.0.0.1:5173/contact",
+        selector: "form",
+        values: [],
+        timeout: 1000,
+      });
+      expect(result.status).toBe("submitted");
+      expect(result.results).toEqual(
+        length < 1_000_000 ? [{ status: 201 }] : []
+      );
+      expect(counters).toMatchObject({
+        submissions: 1,
+        reads: ["managed"],
+        lateReads: 0,
+      });
+    } finally {
+      await session.close();
+    }
+  }
+);
+
+test("bounds result and error lists and drops invalid entries and sensitive response fields", async () => {
+  const entries = Array.from({ length: 101 }, (_, index) => ({
+    status: index,
+    resourceId: "action",
+    resourceName: "Receiver",
+    body: "private-body",
+    message: "private-message",
+  }));
+  const { socket, counters } = createManagedFormSocket({
+    body: JSON.stringify({
+      results: [null, {}, ...entries],
+      errors: [null, ...entries],
+    }),
+  });
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url: "http://127.0.0.1:5173/contact",
+      selector: "form",
+      values: [],
+      timeout: 1000,
+    });
+    expect(result.results).toHaveLength(98);
+    expect(result.results.at(-1)?.status).toBe(97);
+    expect(result.errors).toHaveLength(99);
+    expect(result.errors.at(-1)?.status).toBe(98);
+    expect(JSON.stringify(result)).not.toContain("private-");
+    expect(counters).toMatchObject({
+      submissions: 1,
+      reads: ["managed"],
+      lateReads: 0,
+    });
+  } finally {
+    await session.close();
+  }
+});
+
+test.each([{ body: "not JSON" }, { unreadable: true }, { bodyDelay: 2000 }])(
+  "preserves the observed outcome when response capture fails: %j",
+  async (options) => {
+    const { socket, counters } = createManagedFormSocket(options);
+    const session = await createFormBrowserSession(socket);
+    try {
+      const result = await session.submitForm!({
+        url: "http://127.0.0.1:5173/contact",
+        selector: "form",
+        values: [],
+        timeout: 300,
+      });
+      expect(result).toMatchObject({
+        status: "submitted",
+        results: [],
+        errors: [],
+        pageUrl: "http://127.0.0.1:5173/thanks",
+      });
+      expect(counters).toMatchObject({
+        submissions: 1,
+        reads: ["managed"],
+        lateReads: 0,
+      });
+      expect(socket.close).toHaveBeenCalledOnce();
+    } finally {
+      await session.close();
+    }
+  }
+);
+
+test("initial route canonicalization is not reported as a form redirect", async () => {
+  const canonicalUrl = "http://127.0.0.1:5173/contact/";
+  let observations = 0;
+  const socket = createFormSubmissionSocket(canonicalUrl, () => ({
+    pageUrl: canonicalUrl,
+    formState: "success",
+    busy: ++observations < 3,
+  }));
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url: "http://127.0.0.1:5173/contact",
+      selector: "form",
+      values: [],
+      timeout: 30_000,
+    });
+    expect(result).toMatchObject({
+      status: "submitted",
+      formState: "success",
+      pageUrl: canonicalUrl,
+    });
+    expect(result.redirect).toBeUndefined();
+    expect(observations).toBe(3);
+  } finally {
+    await session.close();
+  }
+});
+
+test("reports query-only navigation without exposing query values", async () => {
+  const url = "http://127.0.0.1:5173/contact";
+  const socket = createFormSubmissionSocket(url, () => ({
+    pageUrl: `${url}?tag=one&tag=two&token=secret`,
+    formState: "initial",
+    busy: false,
+  }));
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url,
+      selector: "form",
+      values: [],
+      timeout: 30_000,
+    });
+    expect(result).toMatchObject({
+      status: "submitted",
+      pageUrl: url,
+      redirect: url,
+    });
+    expect(JSON.stringify(result)).not.toContain("secret");
+  } finally {
+    await session.close();
+  }
+});
+
+test("reports a redirect when navigation arrives before the new page can be read", async () => {
+  const url = "http://127.0.0.1:5173/contact";
+  const socket = createFormSubmissionSocket(
+    url,
+    () => ({ pageUrl: url, formState: "initial", busy: false }),
+    "initial",
+    "main",
+    `${url}?token=secret`
+  );
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url,
+      selector: "form",
+      values: [],
+      timeout: 1000,
+    });
+    expect(result).toMatchObject({
+      status: "submitted",
+      pageUrl: url,
+      redirect: url,
+    });
+    expect(JSON.stringify(result)).not.toContain("secret");
+  } finally {
+    await session.close();
+  }
+});
+
+test("recognizes submission navigation even when URL stays the same", async () => {
+  const url = "http://127.0.0.1:5173/contact";
+  const socket = createFormSubmissionSocket(
+    url,
+    () => ({ pageUrl: url, formState: "initial", busy: false }),
+    "initial",
+    "main"
+  );
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url,
+      selector: "form",
+      values: [],
+      timeout: 1000,
+    });
+    expect(result).toMatchObject({ status: "submitted", formState: "initial" });
+    expect(result.redirect).toBeUndefined();
+  } finally {
+    await session.close();
+  }
+});
+
+test("ignores child-frame navigation when the Form stays idle", async () => {
+  const url = "http://127.0.0.1:5173/contact";
+  const socket = createFormSubmissionSocket(
+    url,
+    () => ({ pageUrl: url, formState: "initial", busy: false }),
+    "initial",
+    "child"
+  );
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url,
+      selector: "form",
+      values: [],
+      timeout: 300,
+    });
+    expect(result.status).toBe("unknown");
+  } finally {
+    await session.close();
+  }
+});
+
+test("recognizes a synchronous terminal error caused by submission", async () => {
+  const url = "http://127.0.0.1:5173/contact";
+  const socket = createFormSubmissionSocket(url, () => ({
+    pageUrl: url,
+    formState: "error",
+    busy: false,
+  }));
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url,
+      selector: "form",
+      values: [],
+      timeout: 30_000,
+    });
+    expect(result).toMatchObject({ status: "submitted", formState: "error" });
+  } finally {
+    await session.close();
+  }
+});
+
+test("does not accept an authored terminal state present before submission", async () => {
+  const url = "http://127.0.0.1:5173/contact";
+  let clock: ReturnType<typeof vi.spyOn> | undefined;
+  const socket = createFormSubmissionSocket(
+    url,
+    () => {
+      clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
+      return { pageUrl: url, formState: "error", busy: false };
+    },
+    "error"
+  );
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url,
+      selector: "form",
+      values: [],
+      timeout: 30_000,
+    });
+    expect(result).toMatchObject({ status: "unknown", formState: "error" });
+  } finally {
+    clock?.mockRestore();
+    await session.close();
+  }
+});
+
+test("keeps observing beyond ten seconds when the caller timeout allows it", async () => {
+  let observations = 0;
+  let clock: ReturnType<typeof vi.spyOn> | undefined;
+  const url = "http://127.0.0.1:5173/contact";
+  const socket = createFormSubmissionSocket(url, () => {
+    observations += 1;
+    if (observations === 1) {
+      const later = Date.now() + 11_000;
+      clock = vi.spyOn(Date, "now").mockReturnValue(later);
+      return { pageUrl: url, formState: "initial", busy: true };
+    }
+    return { pageUrl: url, formState: "success", busy: false };
+  });
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url,
+      selector: "form",
+      values: [],
+      timeout: 30_000,
+    });
+    expect(result).toMatchObject({ status: "submitted", formState: "success" });
+    expect(observations).toBe(2);
+  } finally {
+    clock?.mockRestore();
+    await session.close();
+  }
+});
+
+test("returns unknown when the caller observation deadline expires", async () => {
+  let clock: ReturnType<typeof vi.spyOn> | undefined;
+  const url = "http://127.0.0.1:5173/contact";
+  const socket = createFormSubmissionSocket(url, () => {
+    const later = Date.now() + 31_000;
+    clock = vi.spyOn(Date, "now").mockReturnValue(later);
+    return { pageUrl: url, formState: "initial" };
+  });
+  const session = await createFormBrowserSession(socket);
+  try {
+    const result = await session.submitForm!({
+      url,
+      selector: "form",
+      values: [],
+      timeout: 30_000,
+    });
+    expect(result).toMatchObject({ status: "unknown", formState: "initial" });
+  } finally {
+    clock?.mockRestore();
+    await session.close();
+  }
 });
 
 test("reuses one browser process across screenshot captures", async () => {
@@ -1303,6 +2571,45 @@ test("keeps a browser startup signal as structured diagnostics", async () => {
   });
 });
 
+test("retries Linux browser startup without /dev/shm after an abort", async () => {
+  const dependencies = Object.assign(createDependencies(), {
+    platform: "linux" as const,
+  });
+  vi.mocked(dependencies.spawnBrowser)
+    .mockImplementationOnce(() => {
+      const browserProcess = new FakeBrowserProcess();
+      setTimeout(() => browserProcess.emit("exit", undefined, "SIGABRT"), 0);
+      return browserProcess as never;
+    })
+    .mockImplementationOnce(() => new FakeBrowserProcess() as never);
+  vi.mocked(dependencies.readFile)
+    .mockImplementationOnce(async () => await new Promise(() => undefined))
+    .mockResolvedValue("9222\n/devtools/browser/1\n");
+
+  const session = await createBrowserScreenshotSession(
+    {
+      url: "https://example.com",
+      output: "/tmp/current.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "load",
+      waitForTimeout: 0,
+      timeout: 1000,
+    },
+    dependencies
+  );
+
+  expect(dependencies.spawnBrowser).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(dependencies.spawnBrowser).mock.calls[0]?.[1]).not.toContain(
+    "--disable-dev-shm-usage"
+  );
+  expect(vi.mocked(dependencies.spawnBrowser).mock.calls[1]?.[1]).toContain(
+    "--disable-dev-shm-usage"
+  );
+  await session.close();
+});
+
 test("does not restart a browser session after cleanup", async () => {
   const dependencies = createDependencies();
   const options = {
@@ -1533,6 +2840,226 @@ test("returns final URL, redirects, and HTTP error status", async () => {
     documentReadyState: "complete",
     layoutStable: true,
   });
+});
+
+test("does not treat console.error as an uncaught page exception", async () => {
+  const layout = await captureBrowserScreenshot(
+    {
+      url: "https://example.com",
+      output: "/tmp/react-error.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle",
+      waitForTimeout: 0,
+      timeout: 1000,
+    },
+    createDependencies({
+      socket: new FakeWebSocket(
+        200,
+        undefined,
+        undefined,
+        undefined,
+        ["main"],
+        false,
+        "console-error"
+      ),
+    })
+  );
+
+  expect(layout.navigation?.javascriptErrorPresent).toBeUndefined();
+  expect(layout.navigation).not.toHaveProperty("javascriptErrorLocation");
+});
+
+test("reports a page exception script path and one-based line without its URL query", async () => {
+  const layout = await captureBrowserScreenshot(
+    {
+      url: "https://example.com",
+      output: "/tmp/page-exception.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle",
+      waitForTimeout: 0,
+      timeout: 1000,
+    },
+    createDependencies({
+      socket: new FakeWebSocket(
+        200,
+        undefined,
+        undefined,
+        undefined,
+        ["main"],
+        false,
+        "exception-error"
+      ),
+    })
+  );
+
+  expect(layout.navigation?.javascriptErrorPresent).toBe(true);
+  expect(layout.navigation?.javascriptErrorLocation).toEqual({
+    pathname: "/assets/exception.js",
+    line: 7,
+  });
+  expect(JSON.stringify(layout.navigation)).not.toContain("token=private");
+  expect(JSON.stringify(layout.navigation)).not.toContain("user:pass");
+  expect(JSON.stringify(layout.navigation)).not.toContain("fragment");
+});
+
+test("prefers a safe script path over an earlier line-only error", async () => {
+  const layout = await captureBrowserScreenshot(
+    {
+      url: "https://example.com",
+      output: "/tmp/page-exception.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle",
+      waitForTimeout: 0,
+      timeout: 1000,
+    },
+    createDependencies({
+      socket: new FakeWebSocket(
+        200,
+        undefined,
+        undefined,
+        undefined,
+        ["main"],
+        false,
+        "exception-error-with-late-safe-path"
+      ),
+    })
+  );
+
+  expect(layout.navigation?.javascriptErrorLocation).toEqual({
+    pathname: "/assets/app.js",
+    line: 7,
+  });
+});
+
+test.each([
+  "https://example.com/private/customer-123.js?token=private",
+  "https://example.com/assets/data.json",
+])("omits a non-script path from page exception results: %s", async (url) => {
+  const layout = await captureBrowserScreenshot(
+    {
+      url: "https://example.com",
+      output: "/tmp/private-exception.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle",
+      waitForTimeout: 0,
+      timeout: 1000,
+    },
+    createDependencies({
+      socket: new FakeWebSocket(
+        200,
+        undefined,
+        undefined,
+        undefined,
+        ["main"],
+        false,
+        "exception-error",
+        url
+      ),
+    })
+  );
+
+  expect(layout.navigation?.javascriptErrorPresent).toBe(true);
+  expect(layout.navigation?.javascriptErrorLocation).toEqual({ line: 7 });
+  expect(JSON.stringify(layout.navigation)).not.toContain(
+    new URL(url).pathname
+  );
+});
+
+test("does not attribute an outgoing page error to the next route", async () => {
+  const options = {
+    url: "https://example.com/one",
+    output: "/tmp/one.png",
+    width: 800,
+    height: 600,
+    browserPath: "/usr/bin/chromium",
+    waitUntil: "networkidle" as const,
+    waitForTimeout: 0,
+    timeout: 1000,
+  };
+  const session = await createBrowserScreenshotSession(
+    options,
+    createDependencies({
+      socket: new FakeWebSocket(
+        200,
+        undefined,
+        undefined,
+        undefined,
+        ["main"],
+        false,
+        "stale-outgoing-error"
+      ),
+    })
+  );
+
+  const layouts = await session.capturePage([
+    options,
+    {
+      ...options,
+      url: "https://example.com/two",
+      output: "/tmp/two.png",
+    },
+  ]);
+
+  expect(
+    layouts.map(({ navigation }) => navigation?.javascriptErrorPresent)
+  ).toEqual([undefined, undefined]);
+  expect(
+    layouts.map(({ navigation }) => navigation?.javascriptErrorLocation)
+  ).toEqual([undefined, undefined]);
+  await session.close();
+});
+
+test("keeps tracking the document context across hash navigations", async () => {
+  const options = {
+    url: "https://example.com/one",
+    output: "/tmp/one.png",
+    width: 800,
+    height: 600,
+    browserPath: "/usr/bin/chromium",
+    waitUntil: "networkidle" as const,
+    waitForTimeout: 0,
+    timeout: 1000,
+  };
+  const session = await createBrowserScreenshotSession(
+    options,
+    createDependencies({
+      socket: new FakeWebSocket(
+        200,
+        undefined,
+        undefined,
+        undefined,
+        ["main"],
+        false,
+        "hash-navigation-error"
+      ),
+    })
+  );
+
+  const layouts = await session.capturePage([
+    options,
+    {
+      ...options,
+      url: "https://example.com/one#section",
+      output: "/tmp/one-hash.png",
+    },
+  ]);
+
+  expect(
+    layouts.map(({ navigation }) => navigation?.javascriptErrorPresent)
+  ).toEqual([undefined, true]);
+  expect(layouts[1]?.navigation?.javascriptErrorLocation).toEqual({
+    pathname: "/assets/exception.js",
+    line: 7,
+  });
+  await session.close();
 });
 
 test("ignores child-frame document responses when reporting navigation", async () => {

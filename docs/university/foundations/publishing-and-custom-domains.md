@@ -14,13 +14,44 @@ Choose **Validate** in the publish dialog before publishing or exporting. Webstu
 checks publishable pages for broken Resource references and invalid HTML nesting
 that could make the generated site fail or behave unexpectedly.
 
-- **Errors** stop publishing until you resolve them.
+- Validation errors should be fixed before publishing. Publish also runs
+  best-effort checks while sending the request; any issues found are reported in
+  Diagnostics, and the server may reject the publish.
 - **Warnings** appear immediately but do not prevent publishing.
 
-When a finding identifies a component, choose **Show element** to close the
-publish dialog, open the affected page, select the instance, and scroll it into
-view. Fix the problem, then publish again. Draft pages are excluded because
-they are not part of the generated site.
+On paid plans, choose **Show instance** to select the affected instance and open
+**Settings**. For a missing Resource used by a variable, this also opens
+**Variables** at the variable’s scope. Free plans show a short error or warning.
+Fix the problem, then publish again. Draft pages are excluded from the generated site.
+
+## Publish details
+
+Choose **Validate** to see a short result in the publish popover. When it finds
+issues, choose **See issues** to open the **Warnings** or **Errors** tab.
+When validation passes with no issues, the popover says it is ready to publish.
+If publishing fails, the popover shows the failure and a **See issues** button.
+It opens **Publish** for a publish that started, or **Errors** if the request
+failed before a publish started.
+After a successful publish, choose **See logs** in the success notice to open
+the **Publish** tab. Free plans can open the tab but cannot view its logs.
+Click the status icon beside a domain to open the same dialog on the
+**Publish** tab for that domain. For a static export, click its status icon.
+If a static export fails before a build starts, open its status icon to see the
+error in Diagnostics.
+
+The **Publish** tab shows up to 10 recent publishes started in the current Builder tab. It keeps
+results when you close the dialog, but clears them when you reload or close the
+Builder tab. Results for other domains stay separate. An older published status
+may still appear after reload, without a session log.
+
+Free plans show validation findings and a short publish failure notice, but not
+build-log issues or detailed build errors. Pro and Team plans can open finding
+details and view publish logs. Successful publishes show output from publish
+steps. Failed publishes show the failed step first and output from commands
+that ran. GitHub's runner setup output and environment listing are not shown.
+If a step fails before its command starts or its log is unavailable,
+Webstudio shows its step name and status without the raw runner log. GitHub may
+provide no log even when publishing succeeds or fails.
 
 ## Adding a custom domain
 
@@ -78,7 +109,8 @@ Verification may take up to 24 hours but usually takes only a few minutes.
 You must publish your site _after_ the domain is verified, or else "[Worker not found](publishing-and-custom-domains.md#domain-issues)" will show on the site.
 {% endhint %}
 
-Keep the Publish dialog open to follow the build and deployment status. Resolve any reported error before trying again.
+You can close the Publish dialog while the build runs. Reopen it to see the
+latest status. Resolve any reported error before trying again.
 
 Each domain shows a yellow progress icon while publishing and a green checkmark
 once publishing finishes. A red icon indicates a failure. Hover over the icon
@@ -92,7 +124,7 @@ Once your site is live, you can visit it by clicking the open icon next to the g
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/staging-domain-dark.png">
-  <img src="../../.gitbook/assets/staging-domain-light.png" alt="Publish dialog with a verified staging domain and Add a new domain, Export, and Publish actions">
+  <img src="../../.gitbook/assets/staging-domain-light.png" alt="Publish dialog with a verified wstd.io staging domain and Validate and Publish actions" width="322">
 </picture>
 
 
@@ -270,7 +302,7 @@ To publish to a subdomain:
 
 You may see "Worker not Found" message when opening the site, like this:
 
-<figure><img src="../../.gitbook/assets/worker-not-found.png" alt="Published site showing a Worker not found error"><figcaption></figcaption></figure>
+<figure><picture><source srcset="../../.gitbook/assets/worker-not-found-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/worker-not-found-light.png" alt="Published site showing a Worker not found error" width="768"></picture></figure>
 
 
 Worker not found is due to one of the following reasons:

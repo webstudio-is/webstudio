@@ -33,22 +33,53 @@ export const resolveLocalLinkUrl = (
     return {
       pathname: location.pathname,
       search: location.search,
-      hash: href === "#" ? "" : href,
+      hash: new URL(href, "https://webstudio.local/").hash,
     };
   }
 
   return resolvedPath;
 };
 
+const serializeUrl = ({ pathname, search, hash }: UrlParts) => {
+  const url = new URL("https://webstudio.local/");
+  // Assign the parts directly to preserve trailing spaces and query order.
+  url.pathname = pathname;
+  url.search = search;
+  url.hash = hash;
+  return url;
+};
+
 /**
  * Webstudio's local link styles target the concrete URL, not just the matched
- * route. This intentionally preserves the old NavLink end/exact behavior while
- * also requiring query string and fragment equality.
+ * route. Without a current fragment, all links to the same path and query
+ * match. With a fragment, page links and links to that section match.
  */
 export const isLocalLinkActive = (current: UrlParts, target: UrlParts) => {
+  const currentUrl = serializeUrl(current);
+  const targetUrl = serializeUrl(target);
   return (
-    current.pathname === target.pathname &&
-    current.search === target.search &&
-    current.hash === target.hash
+    currentUrl.pathname === targetUrl.pathname &&
+    currentUrl.search === targetUrl.search &&
+    (currentUrl.hash === "" ||
+      targetUrl.hash === "" ||
+      currentUrl.hash === targetUrl.hash)
   );
+};
+
+/** Resolve a configured redirect without allowing executable URL schemes. */
+export const resolveRedirectUrl = (
+  value: string | undefined,
+  baseUrl: string
+) => {
+  if (typeof value !== "string" || value.trim() === "") {
+    return;
+  }
+  try {
+    const url = new URL(value, baseUrl);
+    if (["http:", "https:", "mailto:", "tel:"].includes(url.protocol)) {
+      return url.href;
+    }
+  } catch {
+    // Invalid destinations leave the visitor on the Form success message.
+  }
 };

@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { Page as PlaywrightPage } from "@playwright/test";
 import { bundleVersion } from "@webstudio-is/protocol";
 import { getStyleDeclKey, type Page } from "@webstudio-is/sdk";
+import type { ProjectSettings } from "@webstudio-is/project-build";
 import { loadDevBuild } from "../db";
+import { measure } from "../perf";
 import { stopChildProcess } from "../process";
 
 const execFileAsync = promisify(execFile);
@@ -18,7 +19,7 @@ const cliLocalPath = fileURLToPath(
 
 type BuildRow = Awaited<ReturnType<typeof loadDevBuild>>;
 
-const getAvailablePort = async () => {
+export const getAvailablePort = async () => {
   const server = createServer();
   server.unref();
   await new Promise<void>((resolve, reject) => {
@@ -34,16 +35,19 @@ const getAvailablePort = async () => {
   return address.port;
 };
 
-const waitForGeneratedPreview = async ({
+export const waitForGeneratedPreview = async ({
   process,
   url,
   output,
+  timeout = 120_000,
 }: {
   process: ChildProcess;
   url: string;
   output: () => string;
+  timeout?: number;
 }) => {
-  const deadline = Date.now() + 60_000;
+  // Preview also compiles the production app while other E2E workers are active.
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (process.exitCode !== null || process.signalCode !== null) {
       throw new Error(
@@ -94,7 +98,7 @@ const parseBuildStyleSourceSelectionEntries = (build: BuildRow) => {
   ).map((selection) => [selection.instanceId, selection]);
 };
 
-const createLocalBundleFromDevBuild = (build: BuildRow) => {
+export const createLocalBundleFromDevBuild = (build: BuildRow) => {
   const pages = parseBuildField<{
     homePageId: string;
     pages: Page[];
@@ -127,34 +131,42 @@ const createLocalBundleFromDevBuild = (build: BuildRow) => {
       instances: parseBuildEntriesById(build, "instances"),
       dataSources: parseBuildEntriesById(build, "dataSources"),
       resources: parseBuildEntriesById(build, "resources"),
+      projectSettings: parseBuildField<ProjectSettings>(
+        build,
+        "projectSettings"
+      ),
     },
   };
 };
 
-export const expectGeneratedAppBuild = async ({
-  projectId,
-  expectedText,
-}: {
-  projectId: string;
-  expectedText?: string;
-}) => {
+export const expectGeneratedAppBuild = async (
+  input: ({ projectId: string } | { build: BuildRow }) & {
+    expectedText?: string;
+  }
+) => {
+  const { expectedText } = input;
   const tempDir = await mkdtemp(join(tmpdir(), "webstudio-e2e-generated-"));
   try {
-    const build = await loadDevBuild({ projectId });
+    const build =
+      "build" in input
+        ? input.build
+        : await loadDevBuild({ projectId: input.projectId });
     await mkdir(join(tempDir, ".webstudio"), { recursive: true });
     await writeFile(
       join(tempDir, ".webstudio", "data.json"),
       `${JSON.stringify(createLocalBundleFromDevBuild(build), undefined, 2)}\n`
     );
 
-    await execFileAsync(
-      process.execPath,
-      [cliLocalPath, "build", "--assets", "false", "--template", "defaults"],
-      {
-        cwd: tempDir,
-        env: { ...process.env, PWD: tempDir },
-        maxBuffer: 1024 * 1024 * 10,
-      }
+    await measure("generated app build", () =>
+      execFileAsync(
+        process.execPath,
+        [cliLocalPath, "build", "--assets", "false", "--template", "defaults"],
+        {
+          cwd: tempDir,
+          env: { ...process.env, PWD: tempDir },
+          maxBuffer: 1024 * 1024 * 10,
+        }
+      )
     );
 
     if (expectedText !== undefined) {
@@ -173,17 +185,29 @@ export const expectGeneratedAppBuild = async ({
   }
 };
 
-export const withGeneratedPreview = async <Result>({
-  projectId,
-  callback,
-}: {
-  projectId: string;
-  callback: ({ url, html }: { url: string; html: string }) => Promise<Result>;
-}) => {
+export const startGeneratedPreview = async (
+  input: ({ projectId: string } | { build: BuildRow }) & {
+    evaluationReceiverPort?: string;
+  }
+) => {
+  const { evaluationReceiverPort } = input;
   const tempDir = await mkdtemp(join(tmpdir(), "webstudio-e2e-generated-"));
   let preview: ChildProcess | undefined;
+  const close = async () => {
+    try {
+      if (preview !== undefined) {
+        // The CLI starts npm and the generated server below it.
+        await stopChildProcess(preview, { killGroup: true });
+      }
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  };
   try {
-    const build = await loadDevBuild({ projectId });
+    const build =
+      "build" in input
+        ? input.build
+        : await loadDevBuild({ projectId: input.projectId });
     await mkdir(join(tempDir, ".webstudio"), { recursive: true });
     await writeFile(
       join(tempDir, ".webstudio", "data.json"),
@@ -212,7 +236,15 @@ export const withGeneratedPreview = async <Result>({
         cwd: tempDir,
         detached: process.platform !== "win32",
         stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, PWD: tempDir },
+        env: {
+          ...process.env,
+          PWD: tempDir,
+          ...(evaluationReceiverPort === undefined
+            ? {}
+            : {
+                WEBSTUDIO_FORM_EVALUATION_RECEIVER_PORT: evaluationReceiverPort,
+              }),
+        },
       }
     );
     const appendOutput = (chunk: unknown) => {
@@ -225,18 +257,34 @@ export const withGeneratedPreview = async <Result>({
     preview.stderr?.on("data", appendOutput);
 
     const url = `http://127.0.0.1:${port}/`;
-    const html = await waitForGeneratedPreview({
-      process: preview,
-      url,
-      output: () => output.join(""),
-    });
-    return await callback({ url, html });
+    const runningPreview = preview;
+    const html = await measure("generated app preview startup", () =>
+      waitForGeneratedPreview({
+        process: runningPreview,
+        url,
+        output: () => output.join(""),
+      })
+    );
+    return { url, html, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+};
+
+export const withGeneratedPreview = async <Result>({
+  callback,
+  ...input
+}: Parameters<typeof startGeneratedPreview>[0] & {
+  callback: (preview: { url: string; html: string }) => Promise<Result>;
+}) => {
+  const { url, html, close } = await startGeneratedPreview(input);
+  try {
+    return await measure("generated app preview callback", () =>
+      callback({ url, html })
+    );
   } finally {
-    if (preview !== undefined) {
-      // The CLI starts npm and the generated server below it.
-      await stopChildProcess(preview, { killGroup: true });
-    }
-    await rm(tempDir, { recursive: true, force: true });
+    await close();
   }
 };
 
@@ -263,77 +311,6 @@ export const expectGeneratedAppToRender = async ({
       ) {
         throw new Error(
           `Expected generated preview route ${JSON.stringify(path)} at ${url} to render ${JSON.stringify(expectedText)}.`
-        );
-      }
-    },
-  });
-};
-
-export const expectGeneratedAppRedirect = async ({
-  projectId,
-  path,
-  status,
-  location,
-}: {
-  projectId: string;
-  path: string;
-  status: number;
-  location: string;
-}) => {
-  await withGeneratedPreview({
-    projectId,
-    callback: async ({ url }) => {
-      const response = await fetch(new URL(path, url), {
-        redirect: "manual",
-      });
-      const actualLocation = response.headers.get("location");
-      if (response.status !== status || actualLocation !== location) {
-        throw new Error(
-          `Expected generated preview redirect ${JSON.stringify(path)} to return ${status} with location ${JSON.stringify(location)}. Received ${response.status} with location ${JSON.stringify(actualLocation)}.`
-        );
-      }
-    },
-  });
-};
-
-export const expectGeneratedAppNavigation = async ({
-  projectId,
-  page,
-  linkText,
-  targetPath,
-}: {
-  projectId: string;
-  page: PlaywrightPage;
-  linkText: string;
-  targetPath: string;
-}) => {
-  await withGeneratedPreview({
-    projectId,
-    callback: async ({ url }) => {
-      const targetUrl = new URL(targetPath, url).toString();
-      await page.goto(url);
-      await page.getByRole("link", { name: linkText, exact: true }).click();
-      await page.waitForURL(targetUrl);
-      const activeLink = page.getByRole("link", {
-        name: linkText,
-        exact: true,
-      });
-      try {
-        await activeLink.waitFor({ state: "visible" });
-        await page.waitForFunction(
-          ({ linkText }) =>
-            Array.from(document.querySelectorAll("a")).some(
-              (link) =>
-                link.textContent?.trim() === linkText &&
-                link.getAttribute("aria-current") === "page"
-            ),
-          { linkText },
-          { timeout: 10_000 }
-        );
-      } catch {
-        const ariaCurrent = await activeLink.getAttribute("aria-current");
-        throw new Error(
-          `Expected generated preview link ${JSON.stringify(linkText)} to be active after navigating to ${JSON.stringify(targetPath)}. Received aria-current=${JSON.stringify(ariaCurrent)}.`
         );
       }
     },

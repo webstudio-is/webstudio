@@ -34,17 +34,26 @@ case "$mode" in
     export E2E_DB_BOOTSTRAP=migrations
     export E2E_RUN_TESTS=false
     ;;
-  ci-shard)
+  ci-shard|ci-shard-backend|ci-shard-prepare|ci-shard-test)
     export E2E_BACKEND_MODE=snapshot
     export E2E_BUILD_DATABASE_IMAGE=false
     export E2E_SKIP_BUILDER_BUILD=true
     export E2E_SKIP_CLEANUP=true
+    export E2E_PGPORT="${E2E_PGPORT:-0}"
+    export E2E_POSTGREST_PORT="${E2E_POSTGREST_PORT:-0}"
     ;;
   *)
     echo "Unknown Builder E2E mode: $mode" >&2
     exit 1
     ;;
 esac
+
+if [ "$mode" = "ci-shard-backend" ]; then
+  export E2E_DB_BOOTSTRAP=schema
+  export E2E_GENERATE_PRISMA=false
+  export E2E_START_POSTGREST=true
+  export E2E_RUN_TESTS=false
+fi
 
 PLAYWRIGHT_ARGS=("$@")
 if [ "${PLAYWRIGHT_ARGS[0]:-}" = "--" ]; then
@@ -59,15 +68,11 @@ export POSTGRES_DB="${E2E_POSTGRES_DB:-webstudio}"
 # E2E_DIRECT_URL.
 export POSTGRES_USER="supabase_admin"
 export POSTGRES_PASSWORD="${E2E_POSTGRES_PASSWORD:-pass}"
-export DATABASE_URL="${E2E_DATABASE_URL:-postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@localhost:${PGPORT}/${POSTGRES_DB}?pgbouncer=true}"
-export DIRECT_URL="${E2E_DIRECT_URL:-postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@localhost:${PGPORT}/${POSTGRES_DB}}"
-export POSTGREST_URL="${E2E_POSTGREST_URL:-http://localhost:${POSTGREST_PORT}}"
 export E2E_BACKEND_MODE="${E2E_BACKEND_MODE:-test}"
 
 source "$ROOT_DIR/apps/builder/backend/lib.sh"
 source "$ROOT_DIR/apps/builder/e2e/run-step.sh"
 builder_backend_init "$E2E_BACKEND_MODE"
-builder_backend_init_schema_snapshot
 
 export E2E_DB_BOOTSTRAP="${E2E_DB_BOOTSTRAP:-auto}"
 export E2E_BUILD_DATABASE_IMAGE="${E2E_BUILD_DATABASE_IMAGE:-true}"
@@ -138,13 +143,15 @@ install_playwright_chromium() {
 
 build_e2e_apps() {
   pnpm --dir "$ROOT_DIR" e2e:builder:build
+  pnpm --dir "$ROOT_DIR" --filter=@webstudio-is/sdk-components-react-router build
 }
 
 verify_e2e_apps_built() {
   local builder_server="$ROOT_DIR/apps/builder/build/server"
   local builder_assets="$ROOT_DIR/apps/builder/build/client/assets"
+  local router_components="$ROOT_DIR/packages/sdk-components-react-router/lib/components.js"
 
-  if [ ! -d "$builder_server" ] || [ ! -d "$builder_assets" ]; then
+  if [ ! -d "$builder_server" ] || [ ! -d "$builder_assets" ] || [ ! -f "$router_components" ]; then
     echo "E2E_SKIP_BUILDER_BUILD requires prebuilt Builder artifacts" >&2
     return 1
   fi
@@ -182,34 +189,74 @@ prepare_e2e_database_image() {
   builder_backend_pull_db
 }
 
-if [ "$E2E_RUN_TESTS" = "true" ]; then
+configure_database_urls() {
+  local db_port="$PGPORT"
+  if [ "$db_port" = 0 ]; then
+    db_port="$(builder_compose port db 5432)"
+    db_port="${db_port##*:}"
+  fi
+  export DATABASE_URL="${E2E_DATABASE_URL:-postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@localhost:${db_port}/${POSTGRES_DB}?pgbouncer=true}"
+  export DIRECT_URL="${E2E_DIRECT_URL:-postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@localhost:${db_port}/${POSTGRES_DB}}"
+}
+
+if [ "$E2E_RUN_TESTS" = "true" ] && [[ "$mode" != ci-shard-* ]]; then
   run_step "validate builder e2e test selection" \
     "$E2E_TEST_SELECTION_TIMEOUT_SECONDS" validate_builder_e2e_selection
 fi
 
-run_step "prepare e2e database image" "$E2E_DOCKER_PULL_TIMEOUT_SECONDS" \
-  prepare_e2e_database_image
+if [ "$mode" = "ci-shard-prepare" ]; then
+  run_step "generate prisma client" "$E2E_MIGRATIONS_TIMEOUT_SECONDS" \
+    builder_generate_prisma_client "$E2E_GENERATE_PRISMA"
+  run_step "install playwright chromium" "$E2E_PLAYWRIGHT_INSTALL_TIMEOUT_SECONDS" \
+    install_playwright_chromium
+  exit 0
+fi
 
-run_step "start e2e database" "$E2E_DOCKER_TIMEOUT_SECONDS" \
-  builder_backend_start_db
+if [ "$mode" = "ci-shard-test" ]; then
+  # The preparation step left these services running on Compose-assigned ports.
+  configure_database_urls
+else
+  builder_backend_init_schema_snapshot
+  run_step "prepare e2e database image" "$E2E_DOCKER_PULL_TIMEOUT_SECONDS" \
+    prepare_e2e_database_image
 
-run_step "generate prisma client" "$E2E_MIGRATIONS_TIMEOUT_SECONDS" \
-  builder_generate_prisma_client "$E2E_GENERATE_PRISMA"
+  run_step "start e2e database" "$E2E_DOCKER_TIMEOUT_SECONDS" \
+    builder_backend_start_db
+  configure_database_urls
 
-run_step "wait for e2e database" "$E2E_DOCKER_TIMEOUT_SECONDS" \
-  builder_backend_wait_for_db "$E2E_DOCKER_TIMEOUT_SECONDS"
+  if [ "$mode" != "ci-shard-backend" ]; then
+    run_step "generate prisma client" "$E2E_MIGRATIONS_TIMEOUT_SECONDS" \
+      builder_generate_prisma_client "$E2E_GENERATE_PRISMA"
+  fi
 
-run_step "bootstrap database schema" "$E2E_MIGRATIONS_TIMEOUT_SECONDS" \
-  bootstrap_database
+  run_step "wait for e2e database" "$E2E_DOCKER_TIMEOUT_SECONDS" \
+    builder_backend_wait_for_db "$E2E_DOCKER_TIMEOUT_SECONDS"
 
-if [ "$E2E_START_POSTGREST" = "true" ]; then
-  run_step "start e2e postgrest" "$E2E_DOCKER_TIMEOUT_SECONDS" \
-    builder_backend_start_postgrest
+  run_step "bootstrap database schema" "$E2E_MIGRATIONS_TIMEOUT_SECONDS" \
+    bootstrap_database
+
+  if [ "$E2E_START_POSTGREST" = "true" ]; then
+    run_step "start e2e postgrest" "$E2E_DOCKER_TIMEOUT_SECONDS" \
+      builder_backend_start_postgrest
+  fi
+fi
+postgrest_port="$POSTGREST_PORT"
+if [ "$E2E_START_POSTGREST" = "true" ] && [ "$postgrest_port" = 0 ]; then
+  postgrest_port="$(builder_compose port postgrest 3000)"
+  postgrest_port="${postgrest_port##*:}"
+fi
+export POSTGREST_URL="${E2E_POSTGREST_URL:-http://localhost:${postgrest_port}}"
+
+if [ "$mode" = "ci-shard-backend" ]; then
+  run_step "wait for e2e postgrest" "$E2E_DOCKER_TIMEOUT_SECONDS" \
+    builder_backend_wait_for_postgrest "$E2E_DOCKER_TIMEOUT_SECONDS"
 fi
 
 if [ "$E2E_RUN_TESTS" = "true" ]; then
-  run_step "install playwright chromium" "$E2E_PLAYWRIGHT_INSTALL_TIMEOUT_SECONDS" \
-    install_playwright_chromium
+  if [ "$mode" != "ci-shard-test" ]; then
+    run_step "install playwright chromium" "$E2E_PLAYWRIGHT_INSTALL_TIMEOUT_SECONDS" \
+      install_playwright_chromium
+  fi
 
   if [ "${E2E_BUILDER_URL:-}" = "" ]; then
     if [ "${E2E_SKIP_BUILDER_BUILD:-false}" = "true" ]; then

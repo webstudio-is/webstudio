@@ -1,9 +1,4 @@
-import { useEffect, useState } from "react";
-import {
-  LanguageDescription,
-  type LanguageSupport,
-} from "@codemirror/language";
-import { languages } from "@codemirror/language-data";
+import { useState } from "react";
 import {
   Button,
   cssVar,
@@ -18,7 +13,9 @@ import {
   theme,
 } from "@webstudio-is/design-system";
 import { InfoCircleIcon } from "@webstudio-is/icons";
+import { codeTextDefaultLanguage } from "@webstudio-is/sdk";
 import { CodeEditor } from "~/shared/code-editor";
+import { useCodeEditorLanguageSupport } from "~/shared/code-editor-base";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
 import {
   validateHtmlEmbedCode,
@@ -50,48 +47,6 @@ export type CodeControlBehavior = {
     value: unknown,
     label: string
   ) => { success: true; value: string } | { success: false; message: string };
-};
-
-export const matchCodeTextEditorLanguage = (selectedLanguage: unknown) => {
-  if (typeof selectedLanguage !== "string") {
-    return;
-  }
-
-  return (
-    LanguageDescription.matchLanguageName(languages, selectedLanguage, false) ??
-    undefined
-  );
-};
-
-export const useCodeTextLanguageSupport = (selectedLanguage: unknown) => {
-  const [languageSupport, setLanguageSupport] = useState<LanguageSupport>();
-
-  useEffect(() => {
-    let canceled = false;
-    setLanguageSupport(undefined);
-
-    const description = matchCodeTextEditorLanguage(selectedLanguage);
-    if (description === undefined) {
-      return;
-    }
-
-    void description.load().then(
-      (support) => {
-        if (canceled === false) {
-          setLanguageSupport(support);
-        }
-      },
-      () => {
-        // Keep the editor in plain-text mode when a language fails to load.
-      }
-    );
-
-    return () => {
-      canceled = true;
-    };
-  }, [selectedLanguage]);
-
-  return languageSupport;
 };
 
 const ErrorInfo = ({
@@ -156,8 +111,10 @@ export const CodeControl = ({
     control: "text" as const,
   };
   const lang = meta.control === "code" ? meta.language : undefined;
-  const codeTextLanguageSupport = useCodeTextLanguageSupport(
-    meta.control === "codetext" ? computedProps?.get("language") : undefined
+  const codeTextLanguageSupport = useCodeEditorLanguageSupport(
+    meta.control === "codetext"
+      ? (computedProps?.get("language") ?? codeTextDefaultLanguage)
+      : undefined
   );
   const label = humanizeAttribute(metaOverride.label || propName);
   const editorValue = behavior

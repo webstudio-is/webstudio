@@ -12,10 +12,15 @@ import {
   Tooltip,
   toast,
 } from "@webstudio-is/design-system";
-import type { ExpressionBindingMode, Instance } from "@webstudio-is/sdk";
+import {
+  codeTextDefaultLanguage,
+  type ExpressionBindingMode,
+  type Instance,
+} from "@webstudio-is/sdk";
 import { AlertIcon } from "@webstudio-is/icons";
 import { $instances } from "~/shared/sync/data-stores";
 import {
+  computeExpressionWithinScope,
   getEditableTextTarget,
   validatePrimitiveValue,
 } from "@webstudio-is/project-build/runtime";
@@ -26,9 +31,8 @@ import { CodeEditor } from "~/shared/code-editor";
 import { type ControlProps, VerticalLayout } from "../shared";
 import { FieldLabel, useIsBindingResetForbidden } from "../property-label";
 import { useBindableControl } from "./use-bindable-control";
-import { evaluateExpressionWithinScope } from "~/builder/shared/binding-popover";
 import { getTextContentUpdateOperation } from "./text-content-utils";
-import { useCodeTextLanguageSupport } from "./code";
+import { useCodeEditorLanguageSupport } from "~/shared/code-editor-base";
 import { parseError } from "~/shared/error/error-parse";
 import { useAsyncValue } from "~/shared/use-async-value";
 
@@ -47,8 +51,10 @@ export const TextContent = ({
 }: ControlProps<"textContent">) => {
   const instance = useInstance(instanceId);
   const languageProp = meta.editor?.languageProp;
-  const languageSupport = useCodeTextLanguageSupport(
-    languageProp === undefined ? undefined : computedProps?.get(languageProp)
+  const languageSupport = useCodeEditorLanguageSupport(
+    languageProp === undefined
+      ? undefined
+      : (computedProps?.get(languageProp) ?? codeTextDefaultLanguage)
   );
   const childrenCount = instance?.children.length ?? 0;
   const hasChildren = childrenCount > 0;
@@ -83,7 +89,7 @@ export const TextContent = ({
           const value =
             childIndex === target.childIndex
               ? evaluatedValue
-              : await evaluateExpressionWithinScope(child.value, binding.scope);
+              : await computeExpressionWithinScope(child.value, binding.scope);
           return { childIndex, expression: child.value, text: String(value) };
         })
       )
@@ -111,7 +117,7 @@ export const TextContent = ({
   const evaluatedChildValue = useAsyncValue(
     () =>
       child.type === "expression"
-        ? evaluateExpressionWithinScope(child.value, binding.scope)
+        ? computeExpressionWithinScope(child.value, binding.scope)
         : Promise.resolve(undefined),
     [binding.scope, child],
     undefined

@@ -1,9 +1,10 @@
+import { pageCopyGuards } from "./page-copy-guards";
 import { Store, type Change } from "immerhin";
 import { enableMapSet, setAutoFreeze } from "immer";
 import { useEffect } from "react";
 import { batched } from "nanostores";
 import { createId } from "@webstudio-is/sdk";
-import { $project } from "./data-stores";
+import { $project, $publisherHost } from "./data-stores";
 import {
   $selectedPageHash,
   $selectedInstanceSizes,
@@ -11,9 +12,11 @@ import {
   $toastErrors,
   $selectedStyleSources,
   $selectedStyleState,
+  $temporaryTagStyleId,
   $dataSourceVariables,
   $dragAndDropState,
   $selectedInstanceStates,
+  $selectedInstanceStatesByInstanceId,
   $canvasIframeState,
   $uploadingFilesDataStore,
   $memoryProps,
@@ -78,7 +81,7 @@ import {
   selectInstance,
   selectInstances,
 } from "../nano-states/instance-selection";
-import { $selectedPageId } from "../nano-states/pages";
+import { $pageNavigation, $selectedPageId } from "../nano-states/pages";
 import { areSelectorListsEqual } from "../instance-utils/selection";
 import { $systemDataByPage } from "../system";
 import { $resourcesCache, $resourcesState } from "../resources";
@@ -86,7 +89,10 @@ import {
   areInstanceSelectorsEqual,
   type InstanceSelector,
 } from "@webstudio-is/project-build/runtime";
-import { $externalContentRoots } from "../external-content-mutations";
+import {
+  $externalContentRoots,
+  $externalContentAssetStatuses,
+} from "../external-content-mutations";
 import { $externalContentHistory } from "../external-content-history";
 
 enableMapSet();
@@ -327,6 +333,14 @@ export const __testing__ = {
 export const createObjectPool = () => {
   return new SyncObjectPool([
     new ImmerhinSyncObject("server", serverSyncStore, {
+      decorateTransaction: (transaction) => {
+        const pageCopyGuard = pageCopyGuards.get(transaction.id);
+        if (pageCopyGuard === undefined) {
+          return transaction;
+        }
+        pageCopyGuards.delete(transaction.id);
+        return { ...transaction, pageCopyGuard };
+      },
       onRevert: (changes) => {
         for (const listener of serverSyncRevertListeners) {
           listener(changes);
@@ -340,10 +354,12 @@ export const createObjectPool = () => {
     new NanostoresSyncObject("temporaryInstances", $temporaryInstances),
 
     new NanostoresSyncObject("project", $project),
+    new NanostoresSyncObject("publisherHost", $publisherHost),
     new NanostoresSyncObject("dataSourceVariables", $dataSourceVariables),
     new NanostoresSyncObject("resourcesCache", $resourcesCache),
     new NanostoresSyncObject("resourcesState", $resourcesState),
     new NanostoresSyncObject("selectedPageHash", $selectedPageHash),
+    new NanostoresSyncObject("pageNavigation", $pageNavigation),
     new NanostoresSyncObject("selectedInstanceSizes", $selectedInstanceSizes),
     new NanostoresSyncObject(
       "selectedInstanceRenderState",
@@ -367,9 +383,14 @@ export const createObjectPool = () => {
     new NanostoresSyncObject("toastErrors", $toastErrors),
     new NanostoresSyncObject("selectedStyleSources", $selectedStyleSources),
     new NanostoresSyncObject("selectedStyleState", $selectedStyleState),
+    new NanostoresSyncObject("temporaryTagStyleId", $temporaryTagStyleId),
     new NanostoresSyncObject("dragAndDropState", $dragAndDropState),
     new NanostoresSyncObject("ephemeralStyles", $ephemeralStyles),
     new NanostoresSyncObject("selectedInstanceStates", $selectedInstanceStates),
+    new NanostoresSyncObject(
+      "selectedInstanceStatesByInstanceId",
+      $selectedInstanceStatesByInstanceId
+    ),
     new NanostoresSyncObject("canvasIframeState", $canvasIframeState),
     new NanostoresSyncObject(
       "uploadingFilesDataStore",
@@ -409,6 +430,10 @@ export const createObjectPool = () => {
     new NanostoresSyncObject("canvasScrollbarWidth", $canvasScrollbarSize),
     new NanostoresSyncObject("systemDataByPage", $systemDataByPage),
     new NanostoresSyncObject("externalContentRoots", $externalContentRoots),
+    new NanostoresSyncObject(
+      "externalContentAssetStatuses",
+      $externalContentAssetStatuses
+    ),
     new NanostoresSyncObject("externalContentHistory", $externalContentHistory),
   ]);
 };

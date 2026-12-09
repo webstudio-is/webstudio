@@ -12,6 +12,7 @@ import {
   projectMeta,
   prop,
   instance,
+  presetStyleDecl,
   contentBlockDiagnostic,
 } from "@webstudio-is/sdk";
 import {
@@ -163,7 +164,7 @@ const declaration = looseObject({
   value: styleValue,
   breakpoint: id,
   state: z.string().optional(),
-  source: z.enum(["local", "token"]),
+  source: z.enum(["local", "token", "tag"]),
 });
 const declarationSummary = declaration.omit({ value: true }).extend({
   valueType: z.string(),
@@ -175,6 +176,21 @@ const token = looseObject({
   declarationCount: z.number().int(),
   styles: z.record(z.string(), styleValue).optional(),
   usageCount: z.number().int().optional(),
+});
+const tagStyle = looseObject({
+  id,
+  tag: z.string(),
+  declarationCount: z.number().int(),
+  declarations: z
+    .array(
+      looseObject({
+        property: z.string(),
+        value: styleValue,
+        breakpoint: id,
+        state: z.string().optional(),
+      })
+    )
+    .optional(),
 });
 const cssVariable = looseObject({
   name: z.string(),
@@ -494,6 +510,7 @@ export const runtimeOutputSchemas = {
     ancestors: z.array(instanceSummary).optional(),
     props: z.array(prop).optional(),
     styles: z.array(declaration).optional(),
+    presetStyles: z.array(presetStyleDecl).optional(),
     children: z.array(instanceSummary).optional(),
     bindings: z.array(prop).optional(),
     sources: stringArray.optional(),
@@ -657,6 +674,15 @@ export const runtimeOutputSchemas = {
   "styles.deleteSelectedDeclarations": styleKeysResult,
   "styles.replaceValues": styleKeysResult,
   "designTokens.list": looseObject({ tokens: z.array(token), ...outputPage }),
+  "tagStyles.list": looseObject({
+    tagStyles: z.array(tagStyle),
+    ...outputPage,
+  }),
+  "designTokens.copy": looseObject({ data: z.string() }),
+  "designTokens.paste": z.union([
+    looseObject({ tokenId: id }),
+    looseObject({ styleSourceId: id }),
+  ]),
   "designTokens.create": looseObject({ tokenIds: stringArray }),
   "designTokens.import": looseObject({
     plan: z.array(designTokenImportPlanEntrySchema),

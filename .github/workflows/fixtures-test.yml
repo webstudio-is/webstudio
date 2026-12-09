@@ -54,11 +54,48 @@ jobs:
       - name: Testing cli link command
         run: pnpm --filter='./fixtures/*' --sequential run fixtures:link
 
+      - name: Wait for Builder deployment
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const url = `https://${process.env.BUILDER_HOST}/rest/cli-compatibility`;
+
+          for (let attempt = 1; attempt <= 30; attempt++) {
+            try {
+              const response = await fetch(url, {
+                headers: { "x-webstudio-automation": "webstudio" },
+                signal: AbortSignal.timeout(5_000),
+              });
+              await response.body?.cancel();
+
+              if (response.ok) {
+                console.log(`Builder is ready at ${url}`);
+                process.exit(0);
+              }
+
+              console.log(
+                `Builder returned HTTP ${response.status} (attempt ${attempt}/30)`
+              );
+            } catch (error) {
+              console.log(
+                `Builder is not reachable yet (attempt ${attempt}/30): ${error.cause?.code ?? error.message}`
+              );
+            }
+
+            if (attempt < 30) {
+              await new Promise((resolve) => setTimeout(resolve, 5_000));
+            }
+          }
+
+          throw new Error(`Builder did not become ready at ${url} within 5 minutes`);
+          NODE
+
       - name: Testing cli sync command
         shell: bash
         run: |
           set +e
-          pnpm --filter='./fixtures/*' --sequential run fixtures:sync 2>&1 | tee fixtures-sync.log
+          # Build webstudio-features from its checked-in snapshot; its remote data is mutable.
+          pnpm --filter='./fixtures/*' --filter='!./fixtures/webstudio-features' --sequential run fixtures:sync 2>&1 | tee fixtures-sync.log
           sync_status=${PIPESTATUS[0]}
           if [ "$sync_status" -ne 0 ]; then
             message=$(tail -n 40 fixtures-sync.log | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/$/%0A/' | tr -d '\n')
@@ -75,12 +112,16 @@ jobs:
           find . -type f -path "./fixtures/*/.webstudio/data.json" -exec sed -i 's|"origin": ".*"|"origin": "https://main.development.webstudio.is"|g' {} +
 
       - name: Test git diff
-        # This command will fail if there are uncommitted changes, i.e something has broken
-        run: git diff --name-only HEAD --exit-code
+        # Submodule checkout can move the pinned commit to its current branch.
+        run: |
+          git diff --name-only HEAD --exit-code -- . ':(exclude)packages/sdk-components-animation/private-src'
+          git -C packages/sdk-components-animation/private-src diff --name-only HEAD --exit-code
 
       - name: Show changed files and diff
         if: ${{ failure() }}
         run: |
           echo "Changed files are:"
-          git diff --name-only HEAD
-          git diff HEAD | head -n 1000
+          git diff --name-only HEAD -- . ':(exclude)packages/sdk-components-animation/private-src'
+          git -C packages/sdk-components-animation/private-src diff --name-only HEAD
+          git diff HEAD -- . ':(exclude)packages/sdk-components-animation/private-src' | head -n 1000
+          git -C packages/sdk-components-animation/private-src diff HEAD | head -n 1000

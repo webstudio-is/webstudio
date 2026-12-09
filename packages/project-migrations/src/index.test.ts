@@ -1,7 +1,12 @@
 import { expect, test } from "vitest";
 import type { StyleProperty } from "@webstudio-is/css-engine";
 import type { Pages, WebstudioData } from "@webstudio-is/sdk";
-import { migrateWebstudioDataMutable } from "./index";
+import {
+  migrateWebstudioDataMutable,
+  serializePages,
+  migratePages,
+  migrateCodeTextContentMutable,
+} from "./index";
 
 const emptyData: WebstudioData = {
   pages: {
@@ -101,6 +106,82 @@ test("migrates legacy pages inside webstudio data", () => {
   });
 });
 
+test("migrates unmarked historical and mixed form identities exactly once", () => {
+  const data = structuredClone(emptyData);
+  data.instances.set("native", {
+    type: "instance",
+    id: "native",
+    component: "NativeForm",
+    children: [],
+  });
+  data.instances.set("managed", {
+    type: "instance",
+    id: "managed",
+    component: "ResourceForm",
+    children: [],
+  });
+  data.instances.set("legacy", {
+    type: "instance",
+    id: "legacy",
+    component: "Form",
+    children: [],
+  });
+  data.instances.set("webhook", {
+    type: "instance",
+    id: "webhook",
+    component: "WebhookForm",
+    children: [],
+  });
+
+  migrateWebstudioDataMutable(data);
+
+  expect(data.instances.get("native")?.component).toBe("ResourceForm");
+  expect(data.instances.get("managed")?.component).toBe("ResourceForm");
+  expect(data.instances.get("legacy")?.component).toBe("WebhookForm");
+  expect(data.instances.get("webhook")?.component).toBe("WebhookForm");
+  expect("formComponentIdentityVersion" in data.pages).toBe(false);
+  data.instances.set("new", {
+    type: "instance",
+    id: "new",
+    component: "ResourceForm",
+    children: [],
+  });
+  migrateWebstudioDataMutable(data);
+  expect(data.instances.get("native")?.component).toBe("ResourceForm");
+  expect(data.instances.get("managed")?.component).toBe("ResourceForm");
+  expect(data.instances.get("legacy")?.component).toBe("WebhookForm");
+  expect(data.instances.get("webhook")?.component).toBe("WebhookForm");
+  expect(data.instances.get("new")?.component).toBe("ResourceForm");
+  const reloaded = structuredClone(data);
+  reloaded.pages = migratePages(serializePages(data.pages));
+  expect("formComponentIdentityVersion" in reloaded.pages).toBe(false);
+  migrateWebstudioDataMutable(reloaded);
+  expect(reloaded.instances.get("new")?.component).toBe("ResourceForm");
+});
+
+test("migrates marked modern Form and preserves all instance data", () => {
+  const data = structuredClone(emptyData);
+  (
+    data.pages as Pages & { formComponentIdentityVersion: number }
+  ).formComponentIdentityVersion = 1;
+  data.instances.set("modern", {
+    type: "instance",
+    id: "modern",
+    component: "Form",
+    children: [{ type: "text", value: "keep" }],
+  });
+  migrateWebstudioDataMutable(data);
+  expect(data.instances.get("modern")).toEqual({
+    type: "instance",
+    id: "modern",
+    component: "ResourceForm",
+    children: [{ type: "text", value: "keep" }],
+  });
+  expect("formComponentIdentityVersion" in data.pages).toBe(false);
+  migrateWebstudioDataMutable(data);
+  expect(data.instances.get("modern")?.component).toBe("ResourceForm");
+});
+
 test("migrates styles inside webstudio data", () => {
   const data = structuredClone(emptyData);
   data.styles.set("base:local:overflow::hover", {
@@ -176,6 +257,40 @@ test("moves legacy Code Text properties into text content", () => {
     { type: "expression", value: "$ws$dataSource$code" },
   ]);
   expect(Array.from(data.props.values())).toEqual([]);
+});
+
+test("normalizes only CodeText content without changing default props", () => {
+  const data = structuredClone(emptyData);
+  data.instances.set("code", {
+    id: "code",
+    type: "instance",
+    component: "CodeText",
+    children: [{ type: "text", value: "ignored legacy child" }],
+  });
+  data.props.set("code", {
+    id: "code",
+    instanceId: "code",
+    name: "code",
+    type: "expression",
+    value: '"protected"',
+    mode: "read",
+  });
+  data.props.set("theme", {
+    id: "theme",
+    instanceId: "code",
+    name: "theme",
+    type: "string",
+    value: "github-light",
+  });
+  const theme = data.props.get("theme");
+
+  migrateCodeTextContentMutable(data, { codeOnly: true });
+  migrateCodeTextContentMutable(data, { codeOnly: true });
+
+  expect(data.instances.get("code")?.children).toEqual([
+    { type: "expression", value: '"protected"', mode: "read" },
+  ]);
+  expect([...data.props.values()]).toEqual([theme]);
 });
 
 test("removes redundant Code Text defaults and preserves custom selections", () => {

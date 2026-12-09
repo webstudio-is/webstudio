@@ -12,7 +12,7 @@ Webstudio 101 Playlist
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/builder-overview-dark.png">
-  <img src="../../.gitbook/assets/builder-overview-light.png" alt="Webstudio Builder with the Navigator on the left, canvas in the center, and Style panel on the right">
+  <img src="../../.gitbook/assets/builder-overview-light.png" alt="Webstudio Builder with the Navigator on the left, canvas in the center, and Style panel on the right" width="756">
 </picture>
 
 ## Canvas
@@ -26,11 +26,10 @@ The Navigator Panel is a hierarchical overview of all instances on your page. It
 ### Rename instances
 
 Double-click any instance in the Navigator to rename it. Use semantic names like "Hero Section" or "Contact Form" to make your project structure easier to understand and maintain.
-In the bottom half of the navigator, you will find the CSS Preview section, which is a real-time preview of the CSS styles applied to your selected instance.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/navigator-panel-dark.png">
-  <img src="../../.gitbook/assets/navigator-panel-light.png" alt="Navigator panel showing Global root, Body, and a nested Content Block instance">
+  <img src="../../.gitbook/assets/navigator-panel-light.png" alt="Navigator panel with Global root, Body, and expanded Form (Beta) showing Form content, Success message, and Error message" width="241">
 </picture>
 
 ### Global root
@@ -43,7 +42,7 @@ Global Root uses the`:root` [CSS selector](https://developer.mozilla.org/en-US/d
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/navigator-panel-dark.png">
-  <img src="../../.gitbook/assets/navigator-panel-light.png" alt="Navigator with Global root above Body and the page instance tree">
+  <img src="../../.gitbook/assets/navigator-panel-light.png" alt="Navigator panel with Global root, Body, and expanded Form (Beta) showing Form content, Success message, and Error message" width="241">
 </picture>
 
 ## Breakpoints
@@ -60,7 +59,7 @@ Adding too many breakpoints or mixing and matching `min-width` and `max-width` w
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/breakpoints-dark.png">
-  <img src="../../.gitbook/assets/breakpoints-light.png" alt="Breakpoint menu listing desktop, tablet, and mobile breakpoint conditions">
+  <img src="../../.gitbook/assets/breakpoints-light.png" alt="Breakpoint menu listing desktop, tablet, and mobile breakpoint conditions" width="244">
 </picture>
 
 By defining how components should behave at different screen sizes, you can ensure your website looks great on various devices, including desktops, tablets, and smartphones.
@@ -77,7 +76,7 @@ Components are grouped into sections like General, Text, Media, Forms, and [Radi
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/components-panel-dark.png">
-  <img src="../../.gitbook/assets/components-panel-light.png" alt="Components panel with a search field and expanded General, Typography, and Media groups">
+  <img src="../../.gitbook/assets/components-panel-light.png" alt="Components panel with a search field and expanded General, Typography, and Media groups" width="224">
 </picture>
 
 ## Assets panel
@@ -86,7 +85,7 @@ The Assets Panel is the second panel to the left of your canvas, and this is whe
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/assets-panel-dark.png">
-  <img src="../../.gitbook/assets/assets-panel-light.png" alt="Assets panel with search, filter and sort controls above folders and files">
+  <img src="../../.gitbook/assets/assets-panel-light.png" alt="Assets panel filtered to screenshot-demo.mdx, with search, type filter, and date sort controls" width="240">
 </picture>
 
 ### Asset types
@@ -140,7 +139,7 @@ You can use this panel to add new pages to your Webstudio site, set the homepage
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/pages-panel-dark.png">
-  <img src="../../.gitbook/assets/pages-panel-light.png" alt="Pages panel with Home and an expanded Blog folder containing Post, Author, and Posts pages">
+  <img src="../../.gitbook/assets/pages-panel-light.png" alt="Pages panel with Home and an expanded Screenshot demos and Blog folder with a nested page" width="241">
 </picture>
 
 ### Page folders
@@ -153,15 +152,16 @@ The Style Panel is located to the right of the canvas, and you can use it to cus
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/style-panel-dark.png">
-  <img src="../../.gitbook/assets/style-panel-light.png" alt="Style panel showing style sources, layout, grid child, spacing, and size controls">
+  <img src="../../.gitbook/assets/style-panel-light.png" alt="Style panel showing style sources, layout, grid child, and spacing controls" width="240">
 </picture>
 
-There are three methods for adding styles:
+There are four methods for adding styles:
 
 1.  Local - By default, the Local icon is active, meaning any styles you apply to that instance are for that instance only. The dot in the middle of the Local icon indicates that it has styles, whereas no dot indicates that there are no styles applied, making it easy to identify which ones have styles applied.
 
 2.  [CSS variables](css-variables.md) - Instead of pasting in your colors, sizes, and other styles, you can create a variable for each style and access the variables in each input field. For example, you can define a variable called "color-primary," and in your border color field, you can enter the variable name instead of the color itself.
 3.  [Tokens](design-tokens.md) - These enable reusing groupings of styles across your site. You can either create a new Token and apply styles to it or start with Local and convert it to a Token. Tokens are typically comprised of CSS variables and one-off styles.
+4.  [Tag styles](tag-styles.md) - Set styles for every instance of an HTML tag, such as `h1` or `button`.
 
 ### Label colors
 
@@ -180,7 +180,7 @@ The order of tokens in the Style Source Input matters. When multiple Tokens have
 
 ## Settings panel
 
-The Settings Panel is on the right side of your canvas. You can use this panel to access and edit component-specific properties (such as ID or class) and [Data variables](variables.md) for a selected instance, enabling you to store reusable content and fetch APIs — a building block of [CMS](cms.md).
+The Settings Panel is on the right side of your canvas. You can use this panel to access and edit component-specific properties (such as ID or class) and [Variables](variables.md) for a selected instance, enabling you to store reusable content and fetch APIs — a building block of [CMS](cms.md).
 
 ---
 
@@ -190,7 +190,7 @@ The Settings Panel is on the right side of your canvas. You can use this panel t
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/builder-modes-dark.png">
-  <img src="../../.gitbook/assets/builder-modes-light.png" alt="Mode menu with Design and Content options and their keyboard shortcuts">
+  <img src="../../.gitbook/assets/builder-modes-light.png" alt="Mode menu with Design and Content options and their keyboard shortcuts" width="189">
 </picture>
 
 ## Interface theme
@@ -214,7 +214,7 @@ You can enable Hide UI from **Menu > View > Hide UI** or with `⌘ + \` on Mac a
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../.gitbook/assets/builder-hide-ui-menu-dark.png">
-  <img src="../../.gitbook/assets/builder-hide-ui-menu-light.png" alt="Builder menu with the View submenu open and Hide UI available with its keyboard shortcut">
+  <img src="../../.gitbook/assets/builder-hide-ui-menu-light.png" alt="Builder menu with the View submenu open and Hide UI available with its keyboard shortcut" width="435">
 </picture>
 
 ## Share dialog
