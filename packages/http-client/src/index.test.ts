@@ -2239,6 +2239,75 @@ test("reports an asset update failure when the stable revision is unchanged", as
   expect(request).toHaveBeenCalledTimes(4);
 });
 
+test.each([
+  {
+    scenario: "gateway failures stay uncertain",
+    status: 502,
+    beforeName: "old_hash.json",
+    afterName: "old_hash.json",
+    storedContent: '{"theme":"light"}',
+  },
+  {
+    scenario: "matching stored content stays uncertain",
+    status: 500,
+    beforeName: "old_hash.json",
+    afterName: "old_hash.json",
+    storedContent: '{"theme":"dark"}',
+  },
+  {
+    scenario: "a changed revision with different bytes stays uncertain",
+    status: 500,
+    beforeName: "new_hash.json",
+    afterName: "new_hash.json",
+    storedContent: '{"theme":"light"}',
+  },
+  {
+    scenario: "network failures stay uncertain",
+    status: undefined,
+    beforeName: "old_hash.json",
+    afterName: "old_hash.json",
+    storedContent: '{"theme":"light"}',
+  },
+])("$scenario", async ({ status, beforeName, afterName, storedContent }) => {
+  const names = [beforeName, afterName];
+  const request = vi.fn(
+    async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = new URL(input.toString());
+      if (init?.method === "PUT") {
+        if (status === undefined) {
+          throw new TypeError("fetch failed");
+        }
+        return new Response("update failed", { status });
+      }
+      if (url.pathname.endsWith("/content")) {
+        return new Response(storedContent);
+      }
+      const name = names.shift() ?? afterName;
+      return new Response(
+        JSON.stringify({
+          asset: {
+            ...createImageAssetFixture({ id: "asset-id", name }),
+            type: "file",
+            format: "json",
+            meta: {},
+          },
+        }),
+        { headers: { "content-type": "application/json" } }
+      );
+    }
+  );
+
+  await expect(
+    updateProjectAssetContent({
+      ...apiParams,
+      assetId: "asset-id",
+      expectedName: "old_hash.json",
+      readAssetData: async () => '{"theme":"dark"}',
+      request,
+    })
+  ).rejects.toMatchObject({ code: "ASSET_UPDATE_COMMIT_UNCERTAIN" });
+});
+
 test("updates asset metadata through the unified Assets endpoint", async () => {
   const updated = createImageAssetFixture({ id: "asset-id" });
   const request = vi.fn(
