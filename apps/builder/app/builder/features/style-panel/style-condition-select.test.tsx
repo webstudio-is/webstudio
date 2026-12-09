@@ -279,7 +279,22 @@ test("clicking a searched condition selects it without treating the description 
   await openSearch();
   await userEvent.fill(getSearch()!, ":hover");
   const item = getMenuItem(":hover");
-  await userEvent.hover(item);
+  const focusEvents: string[] = [];
+  const trackFocus = (event: FocusEvent) => {
+    const target = event.target as HTMLElement;
+    focusEvents.push(
+      `${target.tagName} ${target.getAttribute("role")} ${target.textContent?.slice(0, 80)}`
+    );
+  };
+  document.addEventListener("focusin", trackFocus);
+  try {
+    await userEvent.hover(item);
+  } catch (error) {
+    throw new Error(`${error}
+Focus transitions: ${JSON.stringify(focusEvents)}`);
+  } finally {
+    document.removeEventListener("focusin", trackFocus);
+  }
   expect(
     Array.from(document.querySelectorAll('[role="menuitem"]')).filter(
       (element) => element.textContent === ":hover"
