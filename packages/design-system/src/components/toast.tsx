@@ -404,11 +404,20 @@ export const toast = {
   info: (value: JSX.Element | string, options?: Options) =>
     hotToast(value, { ...options, copyText: options?.copyText } as Options),
   error: (value: JSX.Element | string, options?: Options) =>
-    hotToast.error(value, { ...options, copyText: options?.copyText } as Options),
+    hotToast.error(value, {
+      ...options,
+      copyText: options?.copyText,
+    } as Options),
   warn: (value: JSX.Element | string, options?: Options) =>
-    hotToast.custom(value, { ...options, copyText: options?.copyText } as Options),
+    hotToast.custom(value, {
+      ...options,
+      copyText: options?.copyText,
+    } as Options),
   success: (value: JSX.Element | string, options?: Options) =>
-    hotToast.success(value, { ...options, copyText: options?.copyText } as Options),
+    hotToast.success(value, {
+      ...options,
+      copyText: options?.copyText,
+    } as Options),
   dismiss: hotToast.dismiss,
 };
 
