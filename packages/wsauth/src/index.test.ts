@@ -2,10 +2,13 @@ import { describe, expect, test } from "vitest";
 import {
   authenticateProjectRequest,
   authenticateRequest,
+  authenticateWithFallback,
   buildWsAuth,
   createBasicAuthRoute,
   createWsAuthResources,
   findWsAuthRoute,
+  getAuthDocumentHeaders,
+  getAuthLoaderHeaders,
   getBasicAuthCredentials,
   matchPathnamePattern,
   matchPathnameRoutes,
@@ -645,5 +648,189 @@ describe("wsauth", () => {
         projectDomain
       )
     ).toThrow(Response);
+  });
+
+  test("authenticateWithFallback returns fallback only for 401 challenges with WWW-Authenticate", () => {
+    const authRoutes = [
+      createBasicAuthRoute({
+        route: "/private",
+        login: "admin",
+        password: "secret",
+      }),
+    ];
+    const fallback = { page: "custom-401" };
+
+    expect(
+      authenticateWithFallback(
+        () =>
+          authenticateRequest(
+            new Request("https://example.com/public"),
+            authRoutes
+          ),
+        fallback
+      )
+    ).toEqual({
+      unauthorized: false,
+      authRoute: undefined,
+      wwwAuthenticate: undefined,
+    });
+
+    expect(
+      authenticateWithFallback(
+        () =>
+          authenticateRequest(
+            new Request("https://example.com/private", {
+              headers: {
+                Authorization: `Basic ${btoa("admin:secret")}`,
+              },
+            }),
+            authRoutes
+          ),
+        fallback
+      )
+    ).toEqual({
+      unauthorized: false,
+      authRoute: authRoutes[0],
+      wwwAuthenticate: undefined,
+    });
+
+    expect(
+      authenticateWithFallback(
+        () =>
+          authenticateRequest(
+            new Request("https://example.com/private"),
+            authRoutes
+          ),
+        fallback
+      )
+    ).toEqual({
+      unauthorized: true,
+      authRoute: undefined,
+      wwwAuthenticate: 'Basic realm="Webstudio"',
+      fallback,
+    });
+
+    expect(() =>
+      authenticateWithFallback(
+        () =>
+          authenticateRequest(
+            new Request("https://example.com/private"),
+            authRoutes
+          ),
+        undefined
+      )
+    ).toThrow(Response);
+
+    expect(() =>
+      authenticateWithFallback(() => {
+        throw new Response("Unauthorized", { status: 401 });
+      }, fallback)
+    ).toThrow(Response);
+
+    expect(() =>
+      authenticateWithFallback(() => {
+        throw new Response("Forbidden", {
+          status: 403,
+          headers: { "WWW-Authenticate": 'Basic realm="Webstudio"' },
+        });
+      }, fallback)
+    ).toThrow(Response);
+  });
+
+  test("builds loader and document headers with auth cache and challenge semantics", () => {
+    const authRoute = createBasicAuthRoute({
+      route: "/private",
+      login: "admin",
+      password: "secret",
+    });
+
+    expect(
+      getAuthLoaderHeaders({
+        unauthorized: false,
+        authRoute: undefined,
+        wwwAuthenticate: undefined,
+      })
+    ).toEqual({
+      "Cache-Control": "public, max-age=600",
+    });
+
+    expect(
+      getAuthLoaderHeaders({
+        unauthorized: false,
+        authRoute,
+        wwwAuthenticate: undefined,
+      })
+    ).toEqual({
+      "Cache-Control": "private, no-store",
+    });
+
+    expect(
+      getAuthLoaderHeaders({
+        unauthorized: true,
+        authRoute: undefined,
+        wwwAuthenticate: 'Basic realm="Webstudio"',
+      })
+    ).toEqual({
+      "Cache-Control": "private, no-store",
+      "WWW-Authenticate": 'Basic realm="Webstudio"',
+    });
+
+    const errorHeaders = new Headers({
+      "Cache-Control": "private, no-store",
+      "WWW-Authenticate": 'Basic realm="Webstudio"',
+    });
+    expect(
+      getAuthDocumentHeaders({
+        errorHeaders,
+        loaderHeaders: new Headers({ "Cache-Control": "public, max-age=600" }),
+      })
+    ).toBe(errorHeaders);
+
+    expect(
+      getAuthDocumentHeaders({
+        errorHeaders: undefined,
+        loaderHeaders: new Headers({
+          "Cache-Control": "private, no-store",
+          "WWW-Authenticate": 'Basic realm="Webstudio"',
+        }),
+      })
+    ).toEqual({
+      "Cache-Control": "private, no-store",
+      "WWW-Authenticate": 'Basic realm="Webstudio"',
+    });
+
+    expect(
+      getAuthDocumentHeaders({
+        errorHeaders: undefined,
+        loaderHeaders: new Headers({
+          "WWW-Authenticate": 'Basic realm="Webstudio"',
+        }),
+      })
+    ).toEqual({
+      "Cache-Control": "private, no-store",
+      "WWW-Authenticate": 'Basic realm="Webstudio"',
+    });
+
+    expect(
+      getAuthDocumentHeaders({
+        errorHeaders: undefined,
+        loaderHeaders: new Headers({
+          "Cache-Control": "private, no-store",
+        }),
+      })
+    ).toEqual({
+      "Cache-Control": "private, no-store",
+    });
+
+    expect(
+      getAuthDocumentHeaders({
+        errorHeaders: undefined,
+        loaderHeaders: new Headers({
+          "Cache-Control": "public, max-age=600",
+        }),
+      })
+    ).toEqual({
+      "Cache-Control": "public, max-age=0, must-revalidate",
+    });
   });
 });

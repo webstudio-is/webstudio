@@ -29,7 +29,12 @@ import {
   formIdFieldName,
   managedFormIdFieldName,
 } from "@webstudio-is/sdk/form";
-import { authenticateProjectRequest } from "@webstudio-is/wsauth";
+import {
+  authenticateProjectRequest,
+  authenticateWithFallback,
+  getAuthDocumentHeaders,
+  getAuthLoaderHeaders,
+} from "@webstudio-is/wsauth";
 import {
   ReactSdkContext,
   PageSettingsMeta,
@@ -109,34 +114,22 @@ export const loader = async (arg: LoaderFunctionArgs) => {
     throw new Response(null, { status: 508 });
   }
 
-  let authRoute: ReturnType<typeof authenticateProjectRequest>;
-  let wwwAuthenticate: string | undefined;
-  let activeResources = getResources;
-  let activePageMeta = getPageMeta;
-  try {
-    authRoute = authenticateProjectRequest(
-      arg.request,
-      authRoutes,
-      projectDomain
-    );
-  } catch (error) {
-    const header =
-      error instanceof Response && error.status === 401
-        ? error.headers.get("WWW-Authenticate")
-        : null;
-    if (
-      header !== null &&
-      getUnauthorizedResources !== undefined &&
+  const auth = authenticateWithFallback(
+    () => authenticateProjectRequest(arg.request, authRoutes, projectDomain),
+    getUnauthorizedResources !== undefined &&
       getUnauthorizedPageMeta !== undefined
-    ) {
-      wwwAuthenticate = header;
-      activeResources = getUnauthorizedResources;
-      activePageMeta = getUnauthorizedPageMeta;
-    } else {
-      throw error;
-    }
-  }
-  const unauthorized = wwwAuthenticate !== undefined;
+      ? {
+          getResources: getUnauthorizedResources,
+          getPageMeta: getUnauthorizedPageMeta,
+        }
+      : undefined
+  );
+  const activeResources = auth.unauthorized
+    ? auth.fallback.getResources
+    : getResources;
+  const activePageMeta = auth.unauthorized
+    ? auth.fallback.getPageMeta
+    : getPageMeta;
 
   const url = new URL(arg.request.url);
   const host =
@@ -146,7 +139,7 @@ export const loader = async (arg: LoaderFunctionArgs) => {
   url.host = host;
   url.protocol = "https";
 
-  const params = unauthorized ? {} : getRemixParams(arg.params);
+  const params = auth.unauthorized ? {} : getRemixParams(arg.params);
   const system = {
     params,
     ...getSystemSearch(url.searchParams),
@@ -176,7 +169,7 @@ export const loader = async (arg: LoaderFunctionArgs) => {
   );
   const pageMeta = activePageMeta({ system, resources });
 
-  if (unauthorized === false && pageMeta.redirect) {
+  if (auth.unauthorized === false && pageMeta.redirect) {
     const status =
       pageMeta.status === 301 || pageMeta.status === 302
         ? pageMeta.status
@@ -198,44 +191,18 @@ export const loader = async (arg: LoaderFunctionArgs) => {
       system,
       resources,
       pageMeta,
-      unauthorized,
+      unauthorized: auth.unauthorized,
     },
     // No way for current information to change, so add cache for 10 minutes
     // In case of CRM Data, this should be set to 0
     {
-      status: unauthorized ? 401 : pageMeta.status,
-      headers: {
-        "Cache-Control":
-          authRoute === undefined && unauthorized === false
-            ? "public, max-age=600"
-            : "private, no-store",
-        ...(wwwAuthenticate !== undefined && {
-          "WWW-Authenticate": wwwAuthenticate,
-        }),
-      },
+      status: auth.unauthorized ? 401 : pageMeta.status,
+      headers: getAuthLoaderHeaders(auth),
     }
   );
 };
 
-export const headers: HeadersFunction = ({ errorHeaders, loaderHeaders }) => {
-  if (errorHeaders) {
-    return errorHeaders;
-  }
-  const wwwAuthenticate = loaderHeaders.get("WWW-Authenticate");
-  const cacheControl = loaderHeaders.get("Cache-Control");
-  if (wwwAuthenticate !== null || cacheControl === "private, no-store") {
-    return {
-      "Cache-Control": cacheControl ?? "private, no-store",
-      ...(wwwAuthenticate !== null && {
-        "WWW-Authenticate": wwwAuthenticate,
-      }),
-    };
-  }
-
-  return {
-    "Cache-Control": "public, max-age=0, must-revalidate",
-  };
-};
+export const headers: HeadersFunction = (args) => getAuthDocumentHeaders(args);
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
   const metas: ReturnType<MetaFunction> = [];
