@@ -546,6 +546,21 @@ export const findWsAuthRoute = (authRoutes: WsAuthRoute[], pathname: string) =>
     ({ route }) => matchPathnamePattern(route, pathname) !== undefined
   );
 
+const privateNoStoreCacheControl = "private, no-store";
+
+export type WsAuthFallbackResult<Fallback> =
+  | {
+      unauthorized: false;
+      authRoute: WsAuthRoute | undefined;
+      wwwAuthenticate: undefined;
+    }
+  | {
+      unauthorized: true;
+      authRoute: undefined;
+      wwwAuthenticate: string;
+      fallback: Fallback;
+    };
+
 export const authenticateRequest = (
   request: Request,
   authRoutes: WsAuthRoute[]
@@ -565,7 +580,7 @@ export const authenticateRequest = (
       status: 401,
       headers: {
         "WWW-Authenticate": `Basic realm="Webstudio"`,
-        "Cache-Control": "private, no-store",
+        "Cache-Control": privateNoStoreCacheControl,
       },
     });
   }
@@ -585,4 +600,82 @@ export const authenticateProjectRequest = (
     return;
   }
   return authenticateRequest(request, authRoutes);
+};
+
+/** Catch a 401 auth challenge when a custom unauthorized fallback is configured. */
+export const authenticateWithFallback = <Fallback>(
+  authenticate: () => WsAuthRoute | undefined,
+  fallback: Fallback | undefined
+): WsAuthFallbackResult<Fallback> => {
+  try {
+    return {
+      unauthorized: false,
+      authRoute: authenticate(),
+      wwwAuthenticate: undefined,
+    };
+  } catch (error) {
+    const wwwAuthenticate =
+      error instanceof Response && error.status === 401
+        ? error.headers.get("WWW-Authenticate")
+        : null;
+    if (wwwAuthenticate !== null && fallback !== undefined) {
+      return {
+        unauthorized: true,
+        authRoute: undefined,
+        wwwAuthenticate,
+        fallback,
+      };
+    }
+    throw error;
+  }
+};
+
+/** Build loader response headers that keep authenticated and 401 responses private. */
+export const getAuthLoaderHeaders = (
+  auth: {
+    authRoute: WsAuthRoute | undefined;
+    unauthorized: boolean;
+    wwwAuthenticate: string | undefined;
+  },
+  publicCacheControl = "public, max-age=600"
+): Record<string, string> => {
+  const headers: Record<string, string> = {
+    "Cache-Control":
+      auth.authRoute === undefined && auth.unauthorized === false
+        ? publicCacheControl
+        : privateNoStoreCacheControl,
+  };
+  if (auth.wwwAuthenticate !== undefined) {
+    headers["WWW-Authenticate"] = auth.wwwAuthenticate;
+  }
+  return headers;
+};
+
+/** Preserve auth privacy and challenge headers on document responses. */
+export const getAuthDocumentHeaders = <ErrorHeaders = never>({
+  errorHeaders,
+  loaderHeaders,
+  defaultCacheControl = "public, max-age=0, must-revalidate",
+}: {
+  errorHeaders?: ErrorHeaders | undefined;
+  loaderHeaders: { get: (name: string) => string | null };
+  defaultCacheControl?: string;
+}): NonNullable<ErrorHeaders> | Record<string, string> => {
+  if (errorHeaders !== undefined && errorHeaders !== null) {
+    return errorHeaders;
+  }
+  const wwwAuthenticate = loaderHeaders.get("WWW-Authenticate");
+  const cacheControl = loaderHeaders.get("Cache-Control");
+  if (wwwAuthenticate !== null || cacheControl === privateNoStoreCacheControl) {
+    const headers: Record<string, string> = {
+      "Cache-Control": cacheControl ?? privateNoStoreCacheControl,
+    };
+    if (wwwAuthenticate !== null) {
+      headers["WWW-Authenticate"] = wwwAuthenticate;
+    }
+    return headers;
+  }
+  return {
+    "Cache-Control": defaultCacheControl,
+  };
 };

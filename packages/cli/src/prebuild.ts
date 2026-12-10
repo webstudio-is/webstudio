@@ -12,6 +12,7 @@ import { rm, cp, readFile, writeFile, readdir } from "node:fs/promises";
 import { cwd, exit } from "node:process";
 import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
+import { findWsAuthRoute, type WsAuthRoute } from "@webstudio-is/wsauth";
 import { transform as transformCss } from "esbuild";
 import { transform as transformLightningCss } from "lightningcss";
 import { log, spinner } from "@clack/prompts";
@@ -30,6 +31,7 @@ import {
   createScope,
   getAllPages,
   isAssetsResource,
+  isPathnamePattern,
   getPagePath,
   getPublishablePages,
   managedFormEndpointPrefix,
@@ -772,13 +774,41 @@ const writeWsAuthResources = async (
     | undefined,
   writeGeneratedFile: (file: string, content: string) => Promise<unknown>
 ) => {
-  const { content, module } = createAuthConfigResources(pages, projectSettings);
+  const { routes, content, module } = createAuthConfigResources(
+    pages,
+    projectSettings
+  );
   await createFolderIfNotExists(dirname(LOCAL_AUTH_FILE));
   await writeFileIfChanged(LOCAL_AUTH_FILE, content);
   await writeGeneratedFile(
     join(generatedDir, "$resources.wsauth.server.ts"),
     module
   );
+  return routes;
+};
+
+const findPublicUnauthorizedPage = ({
+  pages,
+  generatedPages,
+  authRoutes,
+}: {
+  pages: Pages;
+  generatedPages: readonly Page[];
+  authRoutes: WsAuthRoute[];
+}) => {
+  if (authRoutes.length === 0) {
+    return;
+  }
+  return generatedPages.find((page) => {
+    const pagePath = getPagePath(page.id, pages);
+    return (
+      (page.meta.documentType ?? "html") === "html" &&
+      page.meta.status?.trim() === "401" &&
+      page.meta.auth === undefined &&
+      isPathnamePattern(pagePath) === false &&
+      findWsAuthRoute(authRoutes, pagePath) === undefined
+    );
+  });
 };
 
 const isGeneratedOutputPath = (path: string) =>
@@ -1246,12 +1276,34 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
   const generatedPages = options.includeDraftPages
     ? getAllPages(pages)
     : publishablePages;
-  await writeWsAuthResources(
+  const authRoutes = await writeWsAuthResources(
     generatedDir,
     pages,
     siteData.build.projectSettings,
     writeGeneratedFile
   );
+  if (isStaticBuild === false) {
+    const unauthorizedPage = findPublicUnauthorizedPage({
+      pages,
+      generatedPages,
+      authRoutes,
+    });
+    const unauthorizedBasename = unauthorizedPage
+      ? generateRemixRoute(getPagePath(unauthorizedPage.id, pages))
+      : undefined;
+    await writeGeneratedFile(
+      join(generatedDir, "$resources.unauthorized.ts"),
+      unauthorizedBasename === undefined
+        ? 'import type { ReactNode } from "react";\nimport type { System } from "@webstudio-is/sdk";\nexport const UnauthorizedPage:\n  | undefined\n  | ((props: { system: System }) => ReactNode) = undefined;\n'
+        : `export { Page as UnauthorizedPage } from ${JSON.stringify(`./${unauthorizedBasename}`)};\n`
+    );
+    await writeGeneratedFile(
+      join(generatedDir, "$resources.unauthorized.server.ts"),
+      unauthorizedBasename === undefined
+        ? "export const getUnauthorizedResources = undefined;\nexport const getUnauthorizedPageMeta = undefined;\n"
+        : `export {\n  getResources as getUnauthorizedResources,\n  getPageMeta as getUnauthorizedPageMeta,\n} from ${JSON.stringify(`./${unauthorizedBasename}.server`)};\n`
+    );
+  }
   await writeGeneratedFile(
     join(generatedDir, "$resources.headers.server.ts"),
     generateResponseHeadersModule(siteData.build.projectSettings)
@@ -2160,6 +2212,14 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
         .replaceAll(
           "__AUTH__",
           importFrom(`./app/__generated__/$resources.wsauth.server`, file)
+        )
+        .replaceAll(
+          "__UNAUTHORIZED_CLIENT__",
+          importFrom(`./app/__generated__/$resources.unauthorized`, file)
+        )
+        .replaceAll(
+          "__UNAUTHORIZED_SERVER__",
+          importFrom(`./app/__generated__/$resources.unauthorized.server`, file)
         )
         .replaceAll(
           "__CLIENT__",
