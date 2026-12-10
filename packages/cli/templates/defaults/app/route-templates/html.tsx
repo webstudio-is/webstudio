@@ -130,6 +130,8 @@ export const loader = async (arg: LoaderFunctionArgs) => {
 
   let authRoute: ReturnType<typeof authenticateProductionRequest>;
   let wwwAuthenticate: string | undefined;
+  let activeResources = getResources;
+  let activePageMeta = getPageMeta;
   try {
     authRoute = authenticateProductionRequest(arg.request);
   } catch (error) {
@@ -143,6 +145,8 @@ export const loader = async (arg: LoaderFunctionArgs) => {
       getUnauthorizedPageMeta !== undefined
     ) {
       wwwAuthenticate = header;
+      activeResources = getUnauthorizedResources;
+      activePageMeta = getUnauthorizedPageMeta;
     } else {
       throw error;
     }
@@ -157,7 +161,7 @@ export const loader = async (arg: LoaderFunctionArgs) => {
   url.host = host;
   url.protocol = "https";
 
-  const params = getRemixParams(arg.params);
+  const params = unauthorized ? {} : getRemixParams(arg.params);
   const system = {
     params,
     ...getSystemSearch(url.searchParams),
@@ -165,8 +169,6 @@ export const loader = async (arg: LoaderFunctionArgs) => {
     pathname: url.pathname,
   };
 
-  const activeResources = unauthorized ? getUnauthorizedResources! : getResources;
-  const activePageMeta = unauthorized ? getUnauthorizedPageMeta! : getPageMeta;
   const generatedFetch = await createGeneratedAssetResourceFetch({
     request: arg.request,
     context: arg.context,
@@ -234,8 +236,15 @@ export const headers: HeadersFunction = ({ errorHeaders, loaderHeaders }) => {
   if (errorHeaders) {
     return errorHeaders;
   }
-  if (loaderHeaders.has("WWW-Authenticate")) {
-    return loaderHeaders;
+  const wwwAuthenticate = loaderHeaders.get("WWW-Authenticate");
+  const cacheControl = loaderHeaders.get("Cache-Control");
+  if (wwwAuthenticate !== null || cacheControl === "private, no-store") {
+    return {
+      "Cache-Control": cacheControl ?? "private, no-store",
+      ...(wwwAuthenticate !== null && {
+        "WWW-Authenticate": wwwAuthenticate,
+      }),
+    };
   }
 
   return {
@@ -416,10 +425,13 @@ const PageBoundary = memo(
     system,
     unauthorized,
   }: ComponentProps<typeof Page> & { url: string; unauthorized: boolean }) => {
-    const ActivePage =
-      unauthorized && UnauthorizedPage !== undefined ? UnauthorizedPage : Page;
+    if (unauthorized) {
+      return UnauthorizedPage === undefined ? null : (
+        <UnauthorizedPage key={url} system={system} />
+      );
+    }
     // Use the URL as the key to force scripts in HTML Embed to reload on dynamic pages
-    return <ActivePage key={url} system={system} />;
+    return <Page key={url} system={system} />;
   },
   // React Router can rerender the current route while the next route loaders are
   // still pending. Keep the generated page out of that pending-navigation render

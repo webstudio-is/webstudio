@@ -2968,6 +2968,93 @@ sitemap.map((page) => page.path);`
     await expectGeneratedRedirectFallback("app/routes/$.tsx");
   });
 
+  const buildAndRequestAuthRoute = async ({
+    template,
+    requests,
+  }: {
+    template: "defaults" | "react-router";
+    requests: Array<{
+      path: string;
+      headers: Record<string, string>;
+    }>;
+  }) => {
+    if (template === "react-router") {
+      await linkPackagedPreviewDependencies();
+      await runGeneratedCommand("react-router", ["build"]);
+    } else {
+      await symlink(join(originalCwd, "node_modules"), "node_modules", "dir");
+      const viteConfig = await readFile("vite.config.ts", "utf8");
+      await writeFile(
+        "vite.config.ts",
+        viteConfig
+          .replaceAll(
+            'conditions: ["browser", "development|production"]',
+            'conditions: ["webstudio", "browser", "development|production"]'
+          )
+          .replaceAll(
+            'conditions: ["node", "development|production"]',
+            'conditions: ["webstudio", "node", "development|production"]'
+          )
+      );
+      await runGeneratedCommand("remix", ["vite:build"]);
+    }
+
+    const serverEntry = pathToFileURL(
+      join(tempDir, "build/server/index.js")
+    ).href;
+    const handlerPackage =
+      template === "react-router"
+        ? "react-router"
+        : "@remix-run/server-runtime";
+    const runner = `
+      import { createRequestHandler } from ${JSON.stringify(handlerPackage)};
+      const serverBuild = await import(${JSON.stringify(serverEntry)});
+      const handleRequest = createRequestHandler(serverBuild, "production");
+      const responses = [];
+      for (const { path, headers } of ${JSON.stringify(requests)}) {
+        const response = await handleRequest(
+          new Request(new URL(path, "https://custom.example"), { headers }),
+          { EXCLUDE_FROM_SEARCH: false }
+        );
+        responses.push({
+          status: response.status,
+          contentType: response.headers.get("Content-Type"),
+          wwwAuthenticate: response.headers.get("WWW-Authenticate"),
+          cacheControl: response.headers.get("Cache-Control"),
+          html: await response.text(),
+        });
+      }
+      process.stdout.write(JSON.stringify(responses));
+    `;
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [
+        "--import",
+        pathToFileURL(
+          join(originalCwd, "../../node_modules/tsx/dist/loader.mjs")
+        ).href,
+        "--import",
+        pathToFileURL(
+          join(originalCwd, "../../scripts/register-react-global.ts")
+        ).href,
+        "--input-type=module",
+        "-e",
+        runner,
+      ],
+      {
+        cwd: tempDir,
+        env: { ...process.env, NODE_OPTIONS: "--conditions=webstudio" },
+      }
+    );
+    return JSON.parse(stdout) as Array<{
+      status: number;
+      contentType: string | null;
+      wwwAuthenticate: string | null;
+      cacheControl: string | null;
+      html: string;
+    }>;
+  };
+
   test.each(["defaults", "react-router"] as const)(
     "renders configured custom 401 page when basic auth is missing or canceled (%s)",
     async (template) => {
@@ -3038,97 +3125,34 @@ sitemap.map((page) => page.path);`
       );
 
       await prebuild({ assets: false, template: [template] });
-
-      if (template === "react-router") {
-        await linkPackagedPreviewDependencies();
-        await runGeneratedCommand("react-router", ["build"]);
-      } else {
-        await symlink(join(originalCwd, "node_modules"), "node_modules", "dir");
-        const viteConfig = await readFile("vite.config.ts", "utf8");
-        await writeFile(
-          "vite.config.ts",
-          viteConfig
-            .replaceAll(
-              'conditions: ["browser", "development|production"]',
-              'conditions: ["webstudio", "browser", "development|production"]'
-            )
-            .replaceAll(
-              'conditions: ["node", "development|production"]',
-              'conditions: ["webstudio", "node", "development|production"]'
-            )
-        );
-        await runGeneratedCommand("remix", ["vite:build"]);
-      }
-
-      const serverEntry = pathToFileURL(
-        join(tempDir, "build/server/index.js")
-      ).href;
-      const handlerPackage =
-        template === "react-router"
-          ? "react-router"
-          : "@remix-run/server-runtime";
-      const runner = `
-        import { createRequestHandler } from ${JSON.stringify(handlerPackage)};
-        const serverBuild = await import(${JSON.stringify(serverEntry)});
-        const handleRequest = createRequestHandler(serverBuild, "production");
-        const responses = [];
-        for (const headers of [
-          { host: "custom.example" },
-          {
-            host: "custom.example",
-            authorization: "Basic " + btoa("me:wrong"),
-          },
-          {
-            host: "custom.example",
-            authorization: "Basic " + btoa("me:secret"),
-          },
-        ]) {
-          const response = await handleRequest(
-            new Request("https://custom.example/secure", { headers }),
-            { EXCLUDE_FROM_SEARCH: false }
-          );
-          responses.push({
-            status: response.status,
-            wwwAuthenticate: response.headers.get("WWW-Authenticate"),
-            cacheControl: response.headers.get("Cache-Control"),
-            html: await response.text(),
-          });
-        }
-        process.stdout.write(JSON.stringify(responses));
-      `;
-      const { stdout } = await execFileAsync(
-        process.execPath,
-        [
-          "--import",
-          pathToFileURL(
-            join(originalCwd, "../../node_modules/tsx/dist/loader.mjs")
-          ).href,
-          "--import",
-          pathToFileURL(
-            join(originalCwd, "../../scripts/register-react-global.ts")
-          ).href,
-          "--input-type=module",
-          "-e",
-          runner,
-        ],
-        {
-          cwd: tempDir,
-          env: { ...process.env, NODE_OPTIONS: "--conditions=webstudio" },
-        }
-      );
       const [missingAuthResponse, wrongAuthResponse, authorizedResponse] =
-        JSON.parse(stdout) as {
-          status: number;
-          wwwAuthenticate: string | null;
-          cacheControl: string | null;
-          html: string;
-        }[];
+        await buildAndRequestAuthRoute({
+          template,
+          requests: [
+            { path: "/secure", headers: { host: "custom.example" } },
+            {
+              path: "/secure",
+              headers: {
+                host: "custom.example",
+                authorization: `Basic ${btoa("me:wrong")}`,
+              },
+            },
+            {
+              path: "/secure",
+              headers: {
+                host: "custom.example",
+                authorization: `Basic ${btoa("me:secret")}`,
+              },
+            },
+          ],
+        });
 
       for (const unauthorizedResponse of [
         missingAuthResponse,
         wrongAuthResponse,
       ]) {
         expect(unauthorizedResponse?.status).toBe(401);
+        expect(unauthorizedResponse?.contentType).toContain("text/html");
         expect(unauthorizedResponse?.wwwAuthenticate).toBe(
           'Basic realm="Webstudio"'
         );
@@ -3141,215 +3165,278 @@ sitemap.map((page) => page.path);`
       }
 
       expect(authorizedResponse?.status).toBe(200);
+      expect(authorizedResponse?.cacheControl).toBe("private, no-store");
       expect(authorizedResponse?.html).toContain("Secret content");
       expect(authorizedResponse?.html).not.toContain("Custom 401 content");
     },
     60_000
   );
 
-  test("does not disclose a 401 page protected by page-level or project-level auth, and falls back cleanly when none is configured", async () => {
-    const runUnauthorizedCheck = async ({
-      pages,
-      pageMeta,
-    }: {
-      pages: NonNullable<Parameters<typeof createSiteData>[0]>["pages"];
-      pageMeta?: Record<string, unknown>;
-    }) => {
-      await rm(join(tempDir, "app"), { recursive: true, force: true });
-      await rm(join(tempDir, "build"), { recursive: true, force: true });
-      await rm(join(tempDir, "node_modules"), { recursive: true, force: true });
-      await writeSiteData(
-        createSiteData({
-          pages,
-          pageMeta,
-          instances: [
-            [
-              "root-home",
-              {
-                id: "root-home",
-                component: elementComponent,
-                tag: "body",
-                children: [{ type: "text", value: "Home content" }],
-              },
-            ],
-            [
-              "root-secure",
-              {
-                id: "root-secure",
-                component: elementComponent,
-                tag: "body",
-                children: [{ type: "text", value: "Secret content" }],
-              },
-            ],
-            [
-              "root-401",
-              {
-                id: "root-401",
-                component: elementComponent,
-                tag: "body",
-                children: [{ type: "text", value: "Protected 401 content" }],
-              },
-            ],
-          ],
-        })
-      );
-
-      await prebuild({ assets: false, template: ["react-router"] });
-      await linkPackagedPreviewDependencies();
-      await runGeneratedCommand("react-router", ["build"]);
-
-      const serverEntry = pathToFileURL(
-        join(tempDir, "build/server/index.js")
-      ).href;
-      const runner = `
-        import { createRequestHandler } from "react-router";
-        const serverBuild = await import(${JSON.stringify(serverEntry)});
-        const handleRequest = createRequestHandler(serverBuild, "production");
-        const response = await handleRequest(
-          new Request("https://custom.example/secure", {
-            headers: { host: "custom.example" },
-          }),
-          { EXCLUDE_FROM_SEARCH: false }
-        );
-        process.stdout.write(JSON.stringify({
-          status: response.status,
-          wwwAuthenticate: response.headers.get("WWW-Authenticate"),
-          cacheControl: response.headers.get("Cache-Control"),
-          html: await response.text(),
-        }));
-      `;
-      const { stdout } = await execFileAsync(
-        process.execPath,
-        [
-          "--import",
-          pathToFileURL(
-            join(originalCwd, "../../node_modules/tsx/dist/loader.mjs")
-          ).href,
-          "--import",
-          pathToFileURL(
-            join(originalCwd, "../../scripts/register-react-global.ts")
-          ).href,
-          "--input-type=module",
-          "-e",
-          runner,
+  test("falls back cleanly to thrown 401 response when no public custom 401 page is configured", async () => {
+    await writeSiteData(
+      createSiteData({
+        pages: [
+          {
+            id: "home",
+            name: "Home",
+            title: "Home",
+            path: "",
+            rootInstanceId: "root-home",
+            meta: {},
+          },
+          {
+            id: "secure",
+            name: "Secure",
+            title: "Secure",
+            path: "/secure",
+            rootInstanceId: "root-secure",
+            meta: { auth: { type: "basic", login: "me", password: "secret" } },
+          },
         ],
-        {
-          cwd: tempDir,
-          env: { ...process.env, NODE_OPTIONS: "--conditions=webstudio" },
-        }
-      );
-      return JSON.parse(stdout) as {
-        status: number;
-        wwwAuthenticate: string | null;
-        cacheControl: string | null;
-        html: string;
-      };
-    };
-
-    const no401Result = await runUnauthorizedCheck({
-      pages: [
-        {
-          id: "home",
-          name: "Home",
-          title: "Home",
-          path: "",
-          rootInstanceId: "root-home",
-          meta: {},
-        },
-        {
-          id: "secure",
-          name: "Secure",
-          title: "Secure",
-          path: "/secure",
-          rootInstanceId: "root-secure",
-          meta: { auth: { type: "basic", login: "me", password: "secret" } },
-        },
-      ],
-    });
-    expect(no401Result.status).toBe(401);
-    expect(no401Result.wwwAuthenticate).toBe('Basic realm="Webstudio"');
-    expect(no401Result.cacheControl).toBe("private, no-store");
-    expect(no401Result.html).not.toContain("Secret content");
-
-    const pageAuth401Result = await runUnauthorizedCheck({
-      pages: [
-        {
-          id: "home",
-          name: "Home",
-          title: "Home",
-          path: "",
-          rootInstanceId: "root-home",
-          meta: {},
-        },
-        {
-          id: "secure",
-          name: "Secure",
-          title: "Secure",
-          path: "/secure",
-          rootInstanceId: "root-secure",
-          meta: { auth: { type: "basic", login: "me", password: "secret" } },
-        },
-        {
-          id: "unauthorized",
-          name: "Unauthorized",
-          title: "Unauthorized",
-          path: "/401",
-          rootInstanceId: "root-401",
-          meta: {
-            status: "401",
-            auth: { type: "basic", login: "me", password: "secret" },
-          },
-        },
-      ],
-    });
-    expect(pageAuth401Result.status).toBe(401);
-    expect(pageAuth401Result.wwwAuthenticate).toBe('Basic realm="Webstudio"');
-    expect(pageAuth401Result.html).not.toContain("Protected 401 content");
-    expect(pageAuth401Result.html).not.toContain("Secret content");
-
-    const projectAuth401Result = await runUnauthorizedCheck({
-      pageMeta: {
-        auth: JSON.stringify({
-          version: 1,
-          routes: {
-            "/*": { method: "basic", login: "me", password: "secret" },
-          },
-        }),
-      },
-      pages: [
-        {
-          id: "home",
-          name: "Home",
-          title: "Home",
-          path: "",
-          rootInstanceId: "root-home",
-          meta: {},
-        },
-        {
-          id: "secure",
-          name: "Secure",
-          title: "Secure",
-          path: "/secure",
-          rootInstanceId: "root-secure",
-          meta: {},
-        },
-        {
-          id: "unauthorized",
-          name: "Unauthorized",
-          title: "Unauthorized",
-          path: "/401",
-          rootInstanceId: "root-401",
-          meta: { status: "401" },
-        },
-      ],
-    });
-    expect(projectAuth401Result.status).toBe(401);
-    expect(projectAuth401Result.wwwAuthenticate).toBe(
-      'Basic realm="Webstudio"'
+        instances: [
+          [
+            "root-home",
+            {
+              id: "root-home",
+              component: elementComponent,
+              tag: "body",
+              children: [{ type: "text", value: "Home content" }],
+            },
+          ],
+          [
+            "root-secure",
+            {
+              id: "root-secure",
+              component: elementComponent,
+              tag: "body",
+              children: [{ type: "text", value: "Secret content" }],
+            },
+          ],
+        ],
+      })
     );
-    expect(projectAuth401Result.html).not.toContain("Protected 401 content");
-    expect(projectAuth401Result.html).not.toContain("Secret content");
-  }, 120_000);
+
+    await prebuild({ assets: false, template: ["react-router"] });
+    const [result] = await buildAndRequestAuthRoute({
+      template: "react-router",
+      requests: [{ path: "/secure", headers: { host: "custom.example" } }],
+    });
+    expect(result?.status).toBe(401);
+    expect(result?.wwwAuthenticate).toBe('Basic realm="Webstudio"');
+    expect(result?.cacheControl).toBe("private, no-store");
+    expect(result?.html).not.toContain("Secret content");
+  }, 60_000);
+
+  test("selects only static, public HTML 401 pages when auth routes exist and omits unauthorized stubs in SSG", async () => {
+    const readUnauthorizedModules = async () => ({
+      client: await readFile(
+        "app/__generated__/$resources.unauthorized.ts",
+        "utf8"
+      ),
+      server: await readFile(
+        "app/__generated__/$resources.unauthorized.server.ts",
+        "utf8"
+      ),
+    });
+
+    const basePages = [
+      {
+        id: "home",
+        name: "Home",
+        title: "Home",
+        path: "",
+        rootInstanceId: "root-home",
+        meta: {},
+      },
+      {
+        id: "secure",
+        name: "Secure",
+        title: "Secure",
+        path: "/secure",
+        rootInstanceId: "root-secure",
+        meta: {
+          auth: { type: "basic" as const, login: "me", password: "secret" },
+        },
+      },
+    ];
+    const baseInstances: NonNullable<
+      Parameters<typeof createSiteData>[0]
+    >["instances"] = [
+      [
+        "root-home",
+        {
+          id: "root-home",
+          component: elementComponent,
+          tag: "body",
+          children: [{ type: "text", value: "Home content" }],
+        },
+      ],
+      [
+        "root-secure",
+        {
+          id: "root-secure",
+          component: elementComponent,
+          tag: "body",
+          children: [{ type: "text", value: "Secret content" }],
+        },
+      ],
+      [
+        "root-401",
+        {
+          id: "root-401",
+          component: elementComponent,
+          tag: "body",
+          children: [{ type: "text", value: "401 content" }],
+        },
+      ],
+    ];
+
+    // Page-level auth on the 401 page itself must not be exposed.
+    await writeSiteData(
+      createSiteData({
+        pages: [
+          ...basePages,
+          {
+            id: "unauthorized",
+            name: "Unauthorized",
+            title: "Unauthorized",
+            path: "/401",
+            rootInstanceId: "root-401",
+            meta: {
+              status: "401",
+              auth: { type: "basic", login: "me", password: "secret" },
+            },
+          },
+        ],
+        instances: baseInstances,
+      })
+    );
+    await prebuild({ assets: false, template: ["react-router"] });
+    const pageAuthModules = await readUnauthorizedModules();
+    expect(pageAuthModules.client).toContain("= undefined;");
+    expect(pageAuthModules.server).toContain("= undefined;");
+
+    // Project-level wildcard auth covering the 401 page must not be exposed.
+    await writeSiteData(
+      createSiteData({
+        pageMeta: {
+          auth: JSON.stringify({
+            version: 1,
+            routes: {
+              "/*": { method: "basic", login: "me", password: "secret" },
+            },
+          }),
+        },
+        pages: [
+          basePages[0],
+          { ...basePages[1], meta: {} },
+          {
+            id: "unauthorized",
+            name: "Unauthorized",
+            title: "Unauthorized",
+            path: "/401",
+            rootInstanceId: "root-401",
+            meta: { status: "401" },
+          },
+        ],
+        instances: baseInstances,
+      })
+    );
+    await prebuild({ assets: false, template: ["react-router"] });
+    const projectAuthModules = await readUnauthorizedModules();
+    expect(projectAuthModules.client).toContain("= undefined;");
+    expect(projectAuthModules.server).toContain("= undefined;");
+
+    // Dynamic 401 page routes cannot be proven public against concrete rules and are ignored.
+    await writeSiteData(
+      createSiteData({
+        pageMeta: {
+          auth: JSON.stringify({
+            version: 1,
+            routes: {
+              "/private/secret": {
+                method: "basic",
+                login: "me",
+                password: "secret",
+              },
+            },
+          }),
+        },
+        pages: [
+          ...basePages,
+          {
+            id: "unauthorized",
+            name: "Unauthorized",
+            title: "Unauthorized",
+            path: "/private/:id",
+            rootInstanceId: "root-401",
+            meta: { status: "401" },
+          },
+        ],
+        instances: baseInstances,
+      })
+    );
+    await prebuild({ assets: false, template: ["react-router"] });
+    const dynamicModules = await readUnauthorizedModules();
+    expect(dynamicModules.client).toContain("= undefined;");
+    expect(dynamicModules.server).toContain("= undefined;");
+
+    // Sites without any auth routes must not wire a 401 page into every route bundle.
+    await writeSiteData(
+      createSiteData({
+        pages: [
+          basePages[0],
+          {
+            id: "unauthorized",
+            name: "Unauthorized",
+            title: "Unauthorized",
+            path: "/401",
+            rootInstanceId: "root-401",
+            meta: { status: "401" },
+          },
+        ],
+        instances: baseInstances,
+      })
+    );
+    await prebuild({ assets: false, template: ["react-router"] });
+    const noAuthModules = await readUnauthorizedModules();
+    expect(noAuthModules.client).toContain("= undefined;");
+    expect(noAuthModules.server).toContain("= undefined;");
+
+    // Trimmed status expression " 401 " on a static public HTML page is selected when auth exists.
+    await writeSiteData(
+      createSiteData({
+        pages: [
+          ...basePages,
+          {
+            id: "unauthorized",
+            name: "Unauthorized",
+            title: "Unauthorized",
+            path: "/401",
+            rootInstanceId: "root-401",
+            meta: { status: " 401 " },
+          },
+        ],
+        instances: baseInstances,
+      })
+    );
+    await prebuild({ assets: false, template: ["react-router"] });
+    const publicModules = await readUnauthorizedModules();
+    expect(publicModules.client).toContain('from "./[401]._index"');
+    expect(publicModules.server).toContain('from "./[401]._index.server"');
+
+    // SSG builds do not emit unused unauthorized modules.
+    await prebuild({ assets: false, template: ["ssg"] });
+    await expect(
+      stat("app/__generated__/$resources.unauthorized.ts")
+    ).rejects.toThrow();
+    await expect(
+      stat("app/__generated__/$resources.unauthorized.tsx")
+    ).rejects.toThrow();
+    await expect(
+      stat("app/__generated__/$resources.unauthorized.server.ts")
+    ).rejects.toThrow();
+  });
 
   test("omits the default canonical from a 404 response", async () => {
     await writeSiteData(
