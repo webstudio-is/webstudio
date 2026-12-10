@@ -83,25 +83,49 @@ export const parseSingleCssDeclaration = (
   };
 };
 
-export const hasCssSyntaxError = (css: string): boolean => {
+export const getCssSyntaxError = (css: string): string | undefined => {
+  if (css.trim().length === 0) {
+    return;
+  }
   const endRule = ".__webstudio_css_end__{--webstudio-css-end:1}";
-  let parseError = false;
+  let message: string | undefined;
   try {
     const stylesheet = csstree.parse(`${css}\n${endRule}`, {
-      onParseError: () => {
-        parseError = true;
+      onParseError: (
+        error: { message: string },
+        fallbackNode?: csstree.CssNode | null
+      ) => {
+        // css-tree's Condition parser speculatively tries SupportsDeclaration
+        // with fallbackNode === null before parsing selector()/nested Condition.
+        if (fallbackNode === null) {
+          return;
+        }
+        message ??= error.message;
       },
     });
-    const lastRule = stylesheet.children.toArray().at(-1);
-    return (
-      parseError ||
+    if (message !== undefined) {
+      return message;
+    }
+    const lastRule =
+      stylesheet.type === "StyleSheet"
+        ? stylesheet.children.toArray().at(-1)
+        : undefined;
+    if (
       lastRule?.type !== "Rule" ||
       csstree.generate(lastRule) !== endRule
-    );
-  } catch {
-    return true;
+    ) {
+      return "Unexpected end of input";
+    }
+    return;
+  } catch (error) {
+    return error instanceof Error && error.message.length > 0
+      ? error.message
+      : "Unexpected input";
   }
 };
+
+export const hasCssSyntaxError = (css: string): boolean =>
+  getCssSyntaxError(css) !== undefined;
 
 export const hasUnsupportedCssTemplateRules = (source: string): boolean => {
   try {

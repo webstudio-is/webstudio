@@ -1785,6 +1785,73 @@ describe("api router permits", () => {
     }
   });
 
+  test("validates project custom code in publish.validate without bypassing existing checks", async () => {
+    vi.spyOn(authorizeProject, "hasProjectPermit").mockResolvedValue(true);
+    vi.spyOn(authDb, "getTokenInfo").mockResolvedValue(
+      createToken({ canPublish: true })
+    );
+    vi.spyOn(projectApi, "loadById").mockResolvedValue({
+      domain: "project.wstd.dev",
+      domainsVirtual: [],
+    } as never);
+    const build = createEditableContentBuild();
+    build.projectSettings = {
+      meta: { code: "<style>body { color }</style>" },
+      compiler: {},
+    };
+    vi.spyOn(projectBuild, "loadDevBuildByProjectId").mockResolvedValue(build);
+    vi.spyOn(assetUploader, "loadAssetDataByProject").mockResolvedValue({
+      assets: [],
+      assetFolders: [],
+    });
+    vi.spyOn(db, "loadProjectBundleByProjectId").mockResolvedValue(
+      createPublishedProjectBundleFixture()
+    );
+    const caller = createCaller(createContext(true));
+
+    await expect(
+      caller.publish.validate({ projectId: "project-1", target: "staging" })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Cannot publish: Colon is expected",
+      cause: {
+        issues: [
+          {
+            type: "projectCustomCode",
+            code: "project-custom-code",
+            id: "style-css:0",
+            inputHash: expect.any(String),
+          },
+        ],
+      },
+    });
+
+    build.projectSettings.meta.code = "body { color: red; }";
+    await expect(
+      caller.publish.validate({ projectId: "project-1", target: "staging" })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message:
+        "Cannot publish: Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
+      cause: {
+        issues: [
+          {
+            type: "projectCustomCode",
+            code: "bare-css-in-custom-code",
+            id: "bare-css",
+            inputHash: expect.any(String),
+          },
+        ],
+      },
+    });
+
+    build.projectSettings.meta.code =
+      '<style>.card { color: red; &:hover { color: blue; } } @supports (selector(:has(a))) { a { color: blue; } } @import url("https://example.com/a.css");</style><template><p>First<p>Second</template>';
+    await expect(
+      caller.publish.validate({ projectId: "project-1", target: "staging" })
+    ).resolves.toMatchObject({ valid: true, cssValid: true });
+  });
+
   test.each(
     [
       [],

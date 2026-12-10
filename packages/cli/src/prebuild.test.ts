@@ -45,6 +45,7 @@ import {
   type Resource,
   type ResourceRequest,
 } from "@webstudio-is/sdk";
+import { PrePublishAuditError } from "@webstudio-is/project-build/runtime";
 import { generateRemixRoute, showAttribute } from "@webstudio-is/react-sdk";
 import { submitManagedForm } from "@webstudio-is/sdk-components-react";
 import {
@@ -8725,6 +8726,105 @@ export const createManagedFormResourceFetch = () => {
     await expect(
       readFile("app/__generated__/[about]._index.tsx", "utf8")
     ).resolves.not.toContain("CustomCode");
+  });
+
+  test("rejects invalid project custom code before touching generated files and allows preview mode", async () => {
+    await writeSiteData(
+      createSiteData({
+        pageMeta: {
+          code: '<style>.card { color: red; &:hover { color: blue; } } @supports (selector(:has(a))) { a { color: blue; } } @import url("https://example.com/a.css");</style><template><p>First<p>Second</template>',
+        },
+      })
+    );
+
+    await prebuild({
+      assets: false,
+      template: ["defaults"],
+    });
+
+    const previousIndex = await readFile(
+      "app/__generated__/_index.tsx",
+      "utf8"
+    );
+    expect(previousIndex).toContain("CustomCode");
+
+    await writeSiteData(
+      createSiteData({
+        pageMeta: {
+          code: "<style>body { color }</style>",
+        },
+      })
+    );
+
+    await expect(
+      prebuild({
+        assets: false,
+        template: ["defaults"],
+      })
+    ).rejects.toMatchObject({
+      name: "PrePublishAuditError",
+      code: "project-custom-code",
+      message: "Cannot publish: Colon is expected",
+      findings: [
+        {
+          ruleId: "project-custom-code",
+          severity: "error",
+          message: "Colon is expected",
+          location: {},
+        },
+      ],
+    });
+
+    // Existing generated files must remain untouched when prebuild rejects early.
+    await expect(
+      readFile("app/__generated__/_index.tsx", "utf8")
+    ).resolves.toBe(previousIndex);
+
+    await writeSiteData(
+      createSiteData({
+        pageMeta: {
+          code: "body { color: red; }",
+        },
+      })
+    );
+
+    const bareCssError = await prebuild({
+      assets: false,
+      template: ["defaults"],
+    }).catch((error: unknown) => error);
+    expect(bareCssError).toBeInstanceOf(PrePublishAuditError);
+    expect(bareCssError).toMatchObject({
+      code: "bare-css-in-custom-code",
+      message:
+        "Cannot publish: Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
+      findings: [
+        {
+          ruleId: "bare-css-in-custom-code",
+          severity: "error",
+          message:
+            "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
+          location: {},
+        },
+      ],
+    });
+
+    await writeSiteData(
+      createSiteData({
+        pageMeta: {
+          code: "<style>body { color }</style>",
+        },
+      })
+    );
+
+    // Local preview mode must not be blocked by publish custom-code validation.
+    await prebuild({
+      assets: false,
+      template: ["defaults"],
+      previewIdentity: true,
+    });
+    await expect(
+      readFile("app/__generated__/_index.tsx", "utf8")
+    ).resolves.toContain("body { color }");
   });
 
   test(

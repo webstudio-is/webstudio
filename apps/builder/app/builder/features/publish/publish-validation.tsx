@@ -17,6 +17,7 @@ import {
   $assetFolders,
   $assets,
   $pages,
+  $projectSettings,
   $instances,
   $props,
   $dataSources,
@@ -30,6 +31,10 @@ import { flushExternalContentProject } from "~/shared/external-content-roots";
 import { nativeClient } from "~/shared/trpc/trpc-client";
 import { getContentDatabasePublishFindings } from "./content-database-publish-warning";
 import { getPublishValidationErrorMessage } from "./publish-error";
+import {
+  getMissingResourceIssueSources,
+  queryServerPublishValidation,
+} from "./publish-validation-issues";
 import type { DiagnosticFinding } from "./diagnostics";
 
 const getPrePublishInstanceTarget = (
@@ -186,6 +191,7 @@ export const getPublishAuditFindings = (
 const getPrePublishAudit = () =>
   runPrePublishAudit({
     pages: $pages.get(),
+    projectSettings: $projectSettings.get(),
     instances: $instances.get(),
     props: $props.get(),
     dataSources: $dataSources.get(),
@@ -193,60 +199,6 @@ const getPrePublishAudit = () =>
     assets: $assets.get(),
     metas: $registeredComponentMetas.get(),
   });
-
-const getMissingResourceIssueSources = (error: unknown) => {
-  if (typeof error !== "object" || error === null || !("data" in error)) {
-    return [];
-  }
-  const data = error.data;
-  if (typeof data !== "object" || data === null || !("issues" in data)) {
-    return [];
-  }
-  const issues = data.issues;
-  if (Array.isArray(issues) === false) {
-    return [];
-  }
-  const issueSources = issues.flatMap(
-    (
-      issue
-    ): { source: "dataSource" | "prop"; id: string; resourceId: string }[] => {
-      if (
-        typeof issue !== "object" ||
-        issue === null ||
-        !("type" in issue) ||
-        issue.type !== "missingResource"
-      ) {
-        return [];
-      }
-      if (
-        "dataSourceId" in issue &&
-        typeof issue.dataSourceId === "string" &&
-        "resourceId" in issue &&
-        typeof issue.resourceId === "string"
-      ) {
-        return [
-          {
-            source: "dataSource",
-            id: issue.dataSourceId,
-            resourceId: issue.resourceId,
-          },
-        ];
-      }
-      if (
-        "propId" in issue &&
-        typeof issue.propId === "string" &&
-        "resourceId" in issue &&
-        typeof issue.resourceId === "string"
-      ) {
-        return [
-          { source: "prop", id: issue.propId, resourceId: issue.resourceId },
-        ];
-      }
-      return [];
-    }
-  );
-  return issueSources.length === issues.length ? issueSources : [];
-};
 
 export const runPublishDiagnostics = async (
   projectId: Project["id"],
@@ -256,35 +208,23 @@ export const runPublishDiagnostics = async (
     "Some project styles cannot be processed for publishing. Publishing can continue using base and font styles.";
   const audit = getPrePublishAudit();
   const auditFindings = getPublishAuditFindings(audit);
+  const customCode = ($projectSettings.get()?.meta ?? $pages.get()?.meta)?.code;
   let validation;
-  try {
-    validation =
-      domains === undefined
-        ? undefined
-        : await nativeClient.build.validatePublish.query({
-            projectId,
-            target: "staging",
-            domains,
-          });
-  } catch (error) {
-    const issueSources = getMissingResourceIssueSources(error);
-    if (
-      issueSources.length > 0 &&
-      issueSources.every(({ source, id, resourceId }) =>
-        audit.some(
-          (finding) =>
-            finding.severity === "error" &&
-            finding.ruleId === "resource-integrity" &&
-            finding.location.resourceId === resourceId &&
-            (source === "dataSource"
-              ? finding.location.dataSourceId === id
-              : finding.location.propId === id)
-        )
-      )
-    ) {
+  if (domains !== undefined) {
+    const serverValidation = await queryServerPublishValidation({
+      audit,
+      customCode,
+      query: () =>
+        nativeClient.build.validatePublish.query({
+          projectId,
+          target: "staging",
+          domains,
+        }),
+    });
+    if (serverValidation.matchedAuditError) {
       return { passed: false, findings: auditFindings };
     }
-    throw error;
+    validation = serverValidation.result;
   }
   const diagnostics =
     validation?.diagnostics ??

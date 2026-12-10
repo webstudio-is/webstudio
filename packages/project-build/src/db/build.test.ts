@@ -1078,6 +1078,45 @@ describe("createProductionBuild (msw)", () => {
     );
     expect(didCreateProductionBuild).toBe(false);
   });
+
+  test("blocks production build when project settings custom code is invalid", async () => {
+    let didCreateProductionBuild = false;
+    server.use(
+      ownershipHandler,
+      db.get("Build", () =>
+        json([
+          {
+            ...buildRow,
+            projectSettings: JSON.stringify({
+              meta: { code: "<style>body { color }</style>" },
+              compiler: {},
+            }),
+          },
+        ])
+      ),
+      db.get("Asset", () => json([])),
+      db.post("rpc/create_production_build_expected", () => {
+        didCreateProductionBuild = true;
+        return json("build-prod");
+      })
+    );
+
+    await expect(
+      createProductionBuild(
+        {
+          projectId: "proj-1",
+          deployment: {
+            destination: "saas",
+            domains: ["project-domain"],
+            assetsDomain: "project-domain",
+            excludeWstdDomainFromSearch: false,
+          },
+        },
+        createContext()
+      )
+    ).rejects.toThrow("Cannot publish: Colon is expected");
+    expect(didCreateProductionBuild).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------

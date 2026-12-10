@@ -445,6 +445,7 @@ export const createProductionBuild = async (
     );
     const findings = runPrePublishAudit({
       pages: devBuild.pages,
+      projectSettings: devBuild.projectSettings,
       instances: new Map(devBuild.instances.map((item) => [item.id, item])),
       props: new Map(devBuild.props.map((item) => [item.id, item])),
       dataSources: new Map(devBuild.dataSources.map((item) => [item.id, item])),

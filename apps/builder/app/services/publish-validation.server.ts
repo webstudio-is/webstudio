@@ -7,7 +7,9 @@ import type { CompactBuild } from "@webstudio-is/project-build";
 import { loadDevBuildByProjectId } from "@webstudio-is/project-build/server";
 import {
   formatBuildIntegrityError,
+  formatPrePublishAuditFinding,
   getBuildIntegrityIssues,
+  getProjectCustomCodeValidation,
 } from "@webstudio-is/project-build/runtime";
 import { parseGeneratedStyleDeclaration } from "@webstudio-is/project-build/persistence";
 import {
@@ -136,6 +138,21 @@ export const validatePublish = async ({
       "BAD_REQUEST",
       formatBuildIntegrityError(issues[0], "Cannot publish"),
       { issues }
+    );
+  }
+  const customCodeValidation = getProjectCustomCodeValidation(
+    (build.projectSettings?.meta ?? build.pages.meta)?.code
+  );
+  const customCodeFindings = customCodeValidation.findings.filter(
+    ({ severity }) => severity === "error"
+  );
+  if (customCodeFindings[0] !== undefined) {
+    throwApiError(
+      "BAD_REQUEST",
+      formatPrePublishAuditFinding(customCodeFindings[0]),
+      {
+        issues: customCodeValidation.issues,
+      }
     );
   }
   const diagnostics = await loadContentDatabasePublishDiagnostics(
