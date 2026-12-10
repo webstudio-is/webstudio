@@ -533,3 +533,35 @@ describe("listMembers", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// getPendingProjectTransfer
+// ---------------------------------------------------------------------------
+
+describe("getPendingProjectTransfer", () => {
+  test("returns pending transfer for project owner", async () => {
+    server.use(
+      db.get("Project", () => json({ id: "proj-1", userId: "owner-1" })),
+      db.get("Notification", () =>
+        json({
+          id: "notif-1",
+          recipientId: "user-2",
+        })
+      ),
+      db.get("User", () => json({ email: "recipient@test.com" }))
+    );
+
+    const caller = createCaller(createContext({ userId: "owner-1" }));
+    const result = await caller.getPendingProjectTransfer({
+      projectId: "proj-1",
+    });
+
+    expect(result).toEqual({
+      success: true,
+      data: {
+        notificationId: "notif-1",
+        recipientEmail: "recipient@test.com",
+      },
+    });
+  });
+});
