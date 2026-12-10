@@ -57,6 +57,11 @@ import * as constants from "../constants.mjs";
 import css from "../__generated__/index.css?url";
 import { sitemap } from "../__generated__/$resources.sitemap.xml";
 import { authRoutes } from "../__generated__/$resources.wsauth.server";
+import { UnauthorizedPage } from "../__generated__/$resources.unauthorized";
+import {
+  getUnauthorizedPageMeta,
+  getUnauthorizedResources,
+} from "../__generated__/$resources.unauthorized.server";
 import { createGeneratedAssetResourceFetch } from "../__generated__/$resources.asset-query-runtime";
 import {
   createManagedFormEmailSender,
@@ -104,11 +109,30 @@ export const loader = async (arg: LoaderFunctionArgs) => {
     throw new Response(null, { status: 508 });
   }
 
-  const authRoute = authenticateProjectRequest(
-    arg.request,
-    authRoutes,
-    projectDomain
-  );
+  let authRoute: ReturnType<typeof authenticateProjectRequest>;
+  let wwwAuthenticate: string | undefined;
+  try {
+    authRoute = authenticateProjectRequest(
+      arg.request,
+      authRoutes,
+      projectDomain
+    );
+  } catch (error) {
+    const header =
+      error instanceof Response && error.status === 401
+        ? error.headers.get("WWW-Authenticate")
+        : null;
+    if (
+      header !== null &&
+      getUnauthorizedResources !== undefined &&
+      getUnauthorizedPageMeta !== undefined
+    ) {
+      wwwAuthenticate = header;
+    } else {
+      throw error;
+    }
+  }
+  const unauthorized = wwwAuthenticate !== undefined;
 
   const url = new URL(arg.request.url);
   const host =
@@ -126,6 +150,10 @@ export const loader = async (arg: LoaderFunctionArgs) => {
     pathname: url.pathname,
   };
 
+  const activeResources = unauthorized
+    ? getUnauthorizedResources!
+    : getResources;
+  const activePageMeta = unauthorized ? getUnauthorizedPageMeta! : getPageMeta;
   const generatedFetch = await createGeneratedAssetResourceFetch({
     request: arg.request,
     context: arg.context,
@@ -133,7 +161,7 @@ export const loader = async (arg: LoaderFunctionArgs) => {
   });
   const resources = await loadResources(
     generatedFetch,
-    getResources({ system }).data,
+    activeResources({ system }).data,
     url,
     { signal: arg.request.signal }
   );
@@ -141,14 +169,14 @@ export const loader = async (arg: LoaderFunctionArgs) => {
     resources,
     await loadResources(
       generatedFetch,
-      getResources({ system, resources }).contentData ?? new Map(),
+      activeResources({ system, resources }).contentData ?? new Map(),
       url,
       { signal: arg.request.signal }
     )
   );
-  const pageMeta = getPageMeta({ system, resources });
+  const pageMeta = activePageMeta({ system, resources });
 
-  if (pageMeta.redirect) {
+  if (unauthorized === false && pageMeta.redirect) {
     const status =
       pageMeta.status === 301 || pageMeta.status === 302
         ? pageMeta.status
@@ -170,22 +198,31 @@ export const loader = async (arg: LoaderFunctionArgs) => {
       system,
       resources,
       pageMeta,
+      unauthorized,
     },
     // No way for current information to change, so add cache for 10 minutes
     // In case of CRM Data, this should be set to 0
     {
-      status: pageMeta.status,
+      status: unauthorized ? 401 : pageMeta.status,
       headers: {
         "Cache-Control":
-          authRoute === undefined ? "public, max-age=600" : "private, no-store",
+          authRoute === undefined && unauthorized === false
+            ? "public, max-age=600"
+            : "private, no-store",
+        ...(wwwAuthenticate !== undefined && {
+          "WWW-Authenticate": wwwAuthenticate,
+        }),
       },
     }
   );
 };
 
-export const headers: HeadersFunction = ({ errorHeaders }) => {
+export const headers: HeadersFunction = ({ errorHeaders, loaderHeaders }) => {
   if (errorHeaders) {
     return errorHeaders;
+  }
+  if (loaderHeaders.has("WWW-Authenticate")) {
+    return loaderHeaders;
   }
 
   return {
@@ -361,18 +398,26 @@ export const action = async ({
 };
 
 const PageBoundary = memo(
-  ({ url, system }: ComponentProps<typeof Page> & { url: string }) => {
+  ({
+    url,
+    system,
+    unauthorized,
+  }: ComponentProps<typeof Page> & { url: string; unauthorized: boolean }) => {
+    const ActivePage =
+      unauthorized && UnauthorizedPage !== undefined ? UnauthorizedPage : Page;
     // Use the URL as the key to force scripts in HTML Embed to reload on dynamic pages
-    return <Page key={url} system={system} />;
+    return <ActivePage key={url} system={system} />;
   },
   // React Router can rerender the current route while the next route loaders are
   // still pending. Keep the generated page out of that pending-navigation render
   // path, but let URL changes remount it.
-  (prevProps, nextProps) => prevProps.url === nextProps.url
+  (prevProps, nextProps) =>
+    prevProps.url === nextProps.url &&
+    prevProps.unauthorized === nextProps.unauthorized
 );
 
 const Outlet = () => {
-  const { system, resources, url, pageMeta, host } =
+  const { system, resources, url, pageMeta, host, unauthorized } =
     useLoaderData<typeof loader>();
   const canonicalUrl = `${system.origin}${system.pathname}`;
   const sdkContext = useMemo(
@@ -388,7 +433,7 @@ const Outlet = () => {
 
   return (
     <ReactSdkContext.Provider value={sdkContext}>
-      <PageBoundary url={url} system={system} />
+      <PageBoundary url={url} system={system} unauthorized={unauthorized} />
       <PageSettingsMeta
         url={canonicalUrl}
         pageMeta={pageMeta}
