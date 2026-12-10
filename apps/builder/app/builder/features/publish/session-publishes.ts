@@ -3,6 +3,7 @@ import type { DiagnosticFinding } from "./diagnostics";
 export type SessionPublish = {
   buildId: string;
   domains: string[];
+  pathname?: string;
   target: "site" | "static";
   staticName?: string;
   findings: DiagnosticFinding[];

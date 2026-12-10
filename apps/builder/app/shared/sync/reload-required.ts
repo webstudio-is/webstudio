@@ -23,6 +23,7 @@ export const requireBuilderReload = ({
     toast.error("Synchronization has been paused. Please reload to continue.", {
       id: toastId,
       duration: Number.POSITIVE_INFINITY,
+      copyText: error,
     });
   }
 };

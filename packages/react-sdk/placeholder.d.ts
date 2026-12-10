@@ -99,3 +99,27 @@ declare module "__REDIRECT__" {
   export const url: string;
   export const status: number;
 }
+
+declare module "__UNAUTHORIZED_CLIENT__" {
+  import type { System } from "@webstudio-is/sdk";
+  export const UnauthorizedPage:
+    | undefined
+    | ((props: { system: System }) => ReactNode);
+}
+
+declare module "__UNAUTHORIZED_SERVER__" {
+  import type { PageMeta, System, ResourceRequest } from "@webstudio-is/sdk";
+  import type { ResourceRequestGraph } from "@webstudio-is/sdk/runtime";
+
+  export const getUnauthorizedResources:
+    | undefined
+    | ((props: { system: System; resources?: Record<string, any> }) => {
+        data: ResourceRequestGraph;
+        action: Map<string, { id: string; outputName: string }>;
+        contentData?: Map<string, ResourceRequest>;
+      });
+
+  export const getUnauthorizedPageMeta:
+    | undefined
+    | ((props: { system: System; resources: Record<string, any> }) => PageMeta);
+}

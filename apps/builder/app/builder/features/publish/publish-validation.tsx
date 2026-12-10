@@ -290,7 +290,11 @@ export const reportPublishValidationFailure = (
     : diagnosticMessage;
   const visibleMessage = hideDetails ? failureTitle : message;
   if (showToast) {
-    toast.error(visibleMessage.slice(0, 200));
+    if (visibleMessage.length > 200) {
+      toast.error(visibleMessage.slice(0, 200), { copyText: visibleMessage });
+    } else {
+      toast.error(visibleMessage);
+    }
   }
   const mcpUrl = "https://wstd.us/mcp";
   const mcpUrlIndex = message.indexOf(mcpUrl);

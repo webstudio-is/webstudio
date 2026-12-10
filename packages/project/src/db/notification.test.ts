@@ -6,9 +6,12 @@ import {
   empty,
   testContext,
 } from "@webstudio-is/postgrest/testing";
-import type { AppContext } from "@webstudio-is/trpc-interface/index.server";
+import {
+  AuthorizationError,
+  type AppContext,
+} from "@webstudio-is/trpc-interface/index.server";
 import { defaultPlanFeatures } from "@webstudio-is/plans";
-import { accept, __testing__ } from "./notification";
+import { accept, cancel, create, __testing__ } from "./notification";
 
 const { describeNotification } = __testing__;
 
@@ -186,5 +189,194 @@ describe("accept — domain guard (msw)", () => {
     await expect(
       accept({ notificationId: "notif-1" }, ctx)
     ).resolves.toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// cancel() — owner-scoped, non-expired, race-safe (MSW integration)
+// ---------------------------------------------------------------------------
+
+const makeSenderCtx = (userId = "sender-1"): AppContext =>
+  ({
+    ...makeAcceptCtx(),
+    authorization: { type: "user", userId },
+  }) as unknown as AppContext;
+
+describe("cancel (msw)", () => {
+  test("throws AuthorizationError for non-user auth", async () => {
+    const ctx = {
+      ...makeSenderCtx(),
+      authorization: { type: "anonymous" },
+    } as unknown as AppContext;
+
+    await expect(cancel({ notificationId: "notif-1" }, ctx)).rejects.toThrow(
+      AuthorizationError
+    );
+  });
+
+  test("cancels sender's own pending notification with atomic filters", async () => {
+    let capturedUrl: URL | undefined;
+    let capturedBody: Record<string, unknown> | undefined;
+
+    server.use(
+      db.patch("Notification", async ({ request }) => {
+        capturedUrl = new URL(request.url);
+        capturedBody = (await request.json()) as Record<string, unknown>;
+        return json({ id: "notif-1" });
+      })
+    );
+
+    await expect(
+      cancel({ notificationId: "notif-1" }, makeSenderCtx("sender-1"))
+    ).resolves.toBeUndefined();
+
+    expect(capturedUrl?.searchParams.get("id")).toBe("eq.notif-1");
+    expect(capturedUrl?.searchParams.get("senderId")).toBe("eq.sender-1");
+    expect(capturedUrl?.searchParams.get("status")).toBe("eq.pending");
+    expect(capturedBody?.status).toBe("declined");
+    expect(typeof capturedBody?.respondedAt).toBe("string");
+  });
+
+  test("throws when notification is not owned by sender or already acted on", async () => {
+    server.use(db.patch("Notification", () => json(null)));
+
+    await expect(
+      cancel({ notificationId: "notif-1" }, makeSenderCtx("other-user"))
+    ).rejects.toThrow("Notification not found or already acted on");
+  });
+
+  test("does not allow both accept and cancel to succeed in a race", async () => {
+    const state: {
+      status: "pending" | "accepted" | "declined";
+      projectReassigned: boolean;
+    } = {
+      status: "pending",
+      projectReassigned: false,
+    };
+
+    server.use(
+      db.get("Notification", () =>
+        json({ ...notificationRow, status: state.status })
+      ),
+      db.patch("Notification", async ({ request }) => {
+        const url = new URL(request.url);
+        const body = (await request.json()) as { status?: string };
+        // Enforce the atomic WHERE status = 'pending' check in the mock DB
+        if (url.searchParams.get("status") === "eq.pending") {
+          if (state.status !== "pending") {
+            return json(null);
+          }
+          if (body.status === "accepted" || body.status === "declined") {
+            state.status = body.status;
+          }
+          return json({ id: notificationRow.id });
+        }
+        return json({ id: notificationRow.id });
+      }),
+      db.get("Project", () => json({ id: "proj-1", userId: "sender-1" })),
+      db.head("Project", () => empty({ headers: { "Content-Range": "*/0" } })),
+      db.get("Workspace", () => json({ id: "ws-1" })),
+      db.patch("Project", () => {
+        state.projectReassigned = true;
+        return json({ id: "proj-1" });
+      })
+    );
+
+    const [cancelOutcome, acceptOutcome] = await Promise.allSettled([
+      cancel({ notificationId: "notif-1" }, makeSenderCtx("sender-1")),
+      accept(
+        { notificationId: "notif-1" },
+        makeAcceptCtx({ maxDomainsAllowedPerUser: 5 })
+      ),
+    ]);
+
+    const fulfilled = [cancelOutcome, acceptOutcome].filter(
+      (r) => r.status === "fulfilled"
+    );
+    const rejected = [cancelOutcome, acceptOutcome].filter(
+      (r) => r.status === "rejected"
+    );
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    if (state.status === "declined") {
+      expect(state.projectReassigned).toBe(false);
+    } else {
+      expect(state.status).toBe("accepted");
+      expect(state.projectReassigned).toBe(true);
+    }
+  });
+
+  test("canceled transfer no longer blocks creating a new transfer for the project", async () => {
+    const rows = [
+      {
+        id: "notif-1",
+        type: "projectTransfer",
+        status: "pending",
+        senderId: "sender-1",
+        recipientId: "recipient-1",
+        createdAt: new Date(Date.now() - 1000).toISOString(),
+        payload: { projectId: "proj-1" },
+      },
+    ];
+
+    server.use(
+      db.patch("Notification", async ({ request }) => {
+        const url = new URL(request.url);
+        const body = (await request.json()) as { status?: string };
+        const id = url.searchParams.get("id")?.replace(/^eq\./, "");
+        const senderId = url.searchParams.get("senderId")?.replace(/^eq\./, "");
+        const statusFilter = url.searchParams
+          .get("status")
+          ?.replace(/^eq\./, "");
+        const match = rows.find(
+          (r) =>
+            r.id === id &&
+            r.senderId === senderId &&
+            (statusFilter === undefined || r.status === statusFilter)
+        );
+        if (!match) {
+          return json(null);
+        }
+        if (body.status !== undefined) {
+          match.status = body.status;
+        }
+        return json({ id: match.id });
+      }),
+      db.get("Notification", ({ request }) => {
+        const url = new URL(request.url);
+        const statusFilter = url.searchParams
+          .get("status")
+          ?.replace(/^eq\./, "");
+        const matched =
+          statusFilter === undefined
+            ? rows
+            : rows.filter((r) => r.status === statusFilter);
+        if (url.searchParams.get("select") === "id") {
+          return json(matched[0] ?? null);
+        }
+        return json(matched);
+      }),
+      db.post("Notification", async ({ request }) => {
+        const body = (await request.json()) as (typeof rows)[number];
+        const inserted = { ...body, createdAt: new Date().toISOString() };
+        rows.push(inserted);
+        return json(inserted, { status: 201 });
+      })
+    );
+
+    const ctx = makeSenderCtx("sender-1");
+    await cancel({ notificationId: "notif-1" }, ctx);
+
+    const newNotificationId = await create(
+      {
+        type: "projectTransfer",
+        recipientId: "recipient-2",
+        payload: { projectId: "proj-1" },
+      },
+      ctx
+    );
+
+    expect(newNotificationId).toBeTruthy();
+    expect(newNotificationId).not.toBe("notif-1");
   });
 });

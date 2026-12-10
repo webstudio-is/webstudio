@@ -29,7 +29,12 @@ import {
   formIdFieldName,
   managedFormIdFieldName,
 } from "@webstudio-is/sdk/form";
-import { authenticateRequest } from "@webstudio-is/wsauth";
+import {
+  authenticateRequest,
+  authenticateWithFallback,
+  getAuthDocumentHeaders,
+  getAuthLoaderHeaders,
+} from "@webstudio-is/wsauth";
 import {
   ReactSdkContext,
   PageSettingsMeta,
@@ -58,6 +63,11 @@ import * as constants from "__CONSTANTS__";
 import css from "__CSS__?url";
 import { sitemap } from "__SITEMAP__";
 import { authRoutes } from "__AUTH__";
+import { UnauthorizedPage } from "__UNAUTHORIZED_CLIENT__";
+import {
+  getUnauthorizedPageMeta,
+  getUnauthorizedResources,
+} from "__UNAUTHORIZED_SERVER__";
 import { createGeneratedAssetResourceFetch } from "__ASSET_QUERY_RUNTIME__";
 import {
   createManagedFormEmailSender,
@@ -123,7 +133,22 @@ export const loader = async (arg: LoaderFunctionArgs) => {
     throw new Response(null, { status: 508 });
   }
 
-  const authRoute = authenticateProductionRequest(arg.request);
+  const auth = authenticateWithFallback(
+    () => authenticateProductionRequest(arg.request),
+    getUnauthorizedResources !== undefined &&
+      getUnauthorizedPageMeta !== undefined
+      ? {
+          getResources: getUnauthorizedResources,
+          getPageMeta: getUnauthorizedPageMeta,
+        }
+      : undefined
+  );
+  const activeResources = auth.unauthorized
+    ? auth.fallback.getResources
+    : getResources;
+  const activePageMeta = auth.unauthorized
+    ? auth.fallback.getPageMeta
+    : getPageMeta;
 
   const url = new URL(arg.request.url);
   const host =
@@ -133,7 +158,7 @@ export const loader = async (arg: LoaderFunctionArgs) => {
   url.host = host;
   url.protocol = "https";
 
-  const params = getRemixParams(arg.params);
+  const params = auth.unauthorized ? {} : getRemixParams(arg.params);
   const system = {
     params,
     ...getSystemSearch(url.searchParams),
@@ -148,7 +173,7 @@ export const loader = async (arg: LoaderFunctionArgs) => {
   });
   const resources = await loadResources(
     generatedFetch,
-    getResources({ system }).data,
+    activeResources({ system }).data,
     url,
     { signal: arg.request.signal }
   );
@@ -156,14 +181,14 @@ export const loader = async (arg: LoaderFunctionArgs) => {
     resources,
     await loadResources(
       generatedFetch,
-      getResources({ system, resources }).contentData ?? new Map(),
+      activeResources({ system, resources }).contentData ?? new Map(),
       url,
       { signal: arg.request.signal }
     )
   );
-  const pageMeta = getPageMeta({ system, resources });
+  const pageMeta = activePageMeta({ system, resources });
 
-  if (pageMeta.redirect) {
+  if (auth.unauthorized === false && pageMeta.redirect) {
     const status =
       pageMeta.status === 301 || pageMeta.status === 302
         ? pageMeta.status
@@ -185,28 +210,18 @@ export const loader = async (arg: LoaderFunctionArgs) => {
       system,
       resources,
       pageMeta,
+      unauthorized: auth.unauthorized,
     },
     // No way for current information to change, so add cache for 10 minutes
     // In case of CRM Data, this should be set to 0
     {
-      status: pageMeta.status,
-      headers: {
-        "Cache-Control":
-          authRoute === undefined ? "public, max-age=600" : "private, no-store",
-      },
+      status: auth.unauthorized ? 401 : pageMeta.status,
+      headers: getAuthLoaderHeaders(auth),
     }
   );
 };
 
-export const headers: HeadersFunction = ({ errorHeaders }) => {
-  if (errorHeaders) {
-    return errorHeaders;
-  }
-
-  return {
-    "Cache-Control": "public, max-age=0, must-revalidate",
-  };
-};
+export const headers: HeadersFunction = (args) => getAuthDocumentHeaders(args);
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
   const metas: ReturnType<MetaFunction> = [];
@@ -376,18 +391,29 @@ export const action = async ({
 };
 
 const PageBoundary = memo(
-  ({ url, system }: ComponentProps<typeof Page> & { url: string }) => {
+  ({
+    url,
+    system,
+    unauthorized,
+  }: ComponentProps<typeof Page> & { url: string; unauthorized: boolean }) => {
+    if (unauthorized) {
+      return UnauthorizedPage === undefined ? null : (
+        <UnauthorizedPage key={url} system={system} />
+      );
+    }
     // Use the URL as the key to force scripts in HTML Embed to reload on dynamic pages
     return <Page key={url} system={system} />;
   },
   // React Router can rerender the current route while the next route loaders are
   // still pending. Keep the generated page out of that pending-navigation render
   // path, but let URL changes remount it.
-  (prevProps, nextProps) => prevProps.url === nextProps.url
+  (prevProps, nextProps) =>
+    prevProps.url === nextProps.url &&
+    prevProps.unauthorized === nextProps.unauthorized
 );
 
 const Outlet = () => {
-  const { system, resources, url, pageMeta, host } =
+  const { system, resources, url, pageMeta, host, unauthorized } =
     useLoaderData<typeof loader>();
   const canonicalUrl = `${system.origin}${system.pathname}`;
   const sdkContext = useMemo(
@@ -403,7 +429,7 @@ const Outlet = () => {
 
   return (
     <ReactSdkContext.Provider value={sdkContext}>
-      <PageBoundary url={url} system={system} />
+      <PageBoundary url={url} system={system} unauthorized={unauthorized} />
       <PageSettingsMeta
         url={canonicalUrl}
         pageMeta={pageMeta}
@@ -413,7 +439,7 @@ const Outlet = () => {
         assetBaseUrl={constants.assetBaseUrl}
       />
       <PageSettingsTitle>{pageMeta.title}</PageSettingsTitle>
-      {pageMeta.status !== 404 && (
+      {pageMeta.status !== 404 && unauthorized === false && (
         <PageSettingsCanonicalLink href={canonicalUrl} />
       )}
     </ReactSdkContext.Provider>
