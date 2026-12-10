@@ -113,10 +113,7 @@ declare module "__UNAUTHORIZED_SERVER__" {
 
   export const getUnauthorizedResources:
     | undefined
-    | ((props: {
-        system: System;
-        resources?: Record<string, any>;
-      }) => {
+    | ((props: { system: System; resources?: Record<string, any> }) => {
         data: ResourceRequestGraph;
         action: Map<string, { id: string; outputName: string }>;
         contentData?: Map<string, ResourceRequest>;
@@ -124,8 +121,5 @@ declare module "__UNAUTHORIZED_SERVER__" {
 
   export const getUnauthorizedPageMeta:
     | undefined
-    | ((props: {
-        system: System;
-        resources: Record<string, any>;
-      }) => PageMeta);
+    | ((props: { system: System; resources: Record<string, any> }) => PageMeta);
 }

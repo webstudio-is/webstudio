@@ -3344,7 +3344,9 @@ sitemap.map((page) => page.path);`
       ],
     });
     expect(projectAuth401Result.status).toBe(401);
-    expect(projectAuth401Result.wwwAuthenticate).toBe('Basic realm="Webstudio"');
+    expect(projectAuth401Result.wwwAuthenticate).toBe(
+      'Basic realm="Webstudio"'
+    );
     expect(projectAuth401Result.html).not.toContain("Protected 401 content");
     expect(projectAuth401Result.html).not.toContain("Secret content");
   }, 120_000);
