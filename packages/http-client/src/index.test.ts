@@ -2170,7 +2170,7 @@ test("reports recovery guidance when an asset update commit cannot be confirmed"
         });
       }
       if (url.pathname.endsWith("/content")) {
-        return new Response('{"theme":"light"}');
+        return new Response("Asset content is unavailable", { status: 503 });
       }
       return new Response(JSON.stringify({ asset: current }), {
         headers: { "content-type": "application/json" },
@@ -2193,6 +2193,119 @@ test("reports recovery guidance when an asset update commit cannot be confirmed"
       "Read the current asset and download its content"
     ),
   });
+});
+
+test("reports an asset update failure when the stable revision is unchanged", async () => {
+  const current = {
+    ...createImageAssetFixture({ id: "asset-id", name: "old_hash.json" }),
+    type: "file" as const,
+    format: "json",
+    meta: {},
+  };
+  const request = vi.fn(
+    async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = new URL(input.toString());
+      if (init?.method === "PUT") {
+        return new Response(
+          JSON.stringify({ errors: "Internal server error" }),
+          {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          }
+        );
+      }
+      if (url.pathname.endsWith("/content")) {
+        return new Response('{"theme":"light"}');
+      }
+      return new Response(JSON.stringify({ asset: current }), {
+        headers: { "content-type": "application/json" },
+      });
+    }
+  );
+
+  await expect(
+    updateProjectAssetContent({
+      ...apiParams,
+      assetId: "asset-id",
+      expectedName: "old_hash.json",
+      readAssetData: async () => '{"theme":"dark"}',
+      request,
+    })
+  ).rejects.toMatchObject({
+    code: "ASSET_UPDATE_NOT_COMMITTED",
+    message: "Internal server error",
+    status: 500,
+  });
+  expect(request).toHaveBeenCalledTimes(4);
+});
+
+test.each([
+  {
+    scenario: "gateway failures stay uncertain",
+    status: 502,
+    beforeName: "old_hash.json",
+    afterName: "old_hash.json",
+    storedContent: '{"theme":"light"}',
+  },
+  {
+    scenario: "matching stored content stays uncertain",
+    status: 500,
+    beforeName: "old_hash.json",
+    afterName: "old_hash.json",
+    storedContent: '{"theme":"dark"}',
+  },
+  {
+    scenario: "a changed revision with different bytes stays uncertain",
+    status: 500,
+    beforeName: "new_hash.json",
+    afterName: "new_hash.json",
+    storedContent: '{"theme":"light"}',
+  },
+  {
+    scenario: "network failures stay uncertain",
+    status: undefined,
+    beforeName: "old_hash.json",
+    afterName: "old_hash.json",
+    storedContent: '{"theme":"light"}',
+  },
+])("$scenario", async ({ status, beforeName, afterName, storedContent }) => {
+  const names = [beforeName, afterName];
+  const request = vi.fn(
+    async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = new URL(input.toString());
+      if (init?.method === "PUT") {
+        if (status === undefined) {
+          throw new TypeError("fetch failed");
+        }
+        return new Response("update failed", { status });
+      }
+      if (url.pathname.endsWith("/content")) {
+        return new Response(storedContent);
+      }
+      const name = names.shift() ?? afterName;
+      return new Response(
+        JSON.stringify({
+          asset: {
+            ...createImageAssetFixture({ id: "asset-id", name }),
+            type: "file",
+            format: "json",
+            meta: {},
+          },
+        }),
+        { headers: { "content-type": "application/json" } }
+      );
+    }
+  );
+
+  await expect(
+    updateProjectAssetContent({
+      ...apiParams,
+      assetId: "asset-id",
+      expectedName: "old_hash.json",
+      readAssetData: async () => '{"theme":"dark"}',
+      request,
+    })
+  ).rejects.toMatchObject({ code: "ASSET_UPDATE_COMMIT_UNCERTAIN" });
 });
 
 test("updates asset metadata through the unified Assets endpoint", async () => {
