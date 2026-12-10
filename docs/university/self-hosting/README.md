@@ -14,6 +14,21 @@ The Builder and Projects are hosted separately. The Builder is used to create Pr
 While both the Builder and the generated site are open-source, self-hosting the Builder in production is more difficult and currently not recommended. You can still [self-host the Builder for development](../../contributing/contributions.md#running-the-webstudio-project-using-vs-code), and of course, you can self-host the sites for production.
 {% endhint %}
 
+### Private certificate authorities
+
+If the Builder connects to your internal HTTPS services through a reverse proxy with a private certificate authority (CA), trusting that CA in your browser does not make the Builder's Node.js processes trust it. Mount the CA certificate bundle into the Builder container and set `NODE_EXTRA_CA_CERTS` to its path:
+
+```yaml
+services:
+  builder:
+    environment:
+      NODE_EXTRA_CA_CERTS: /certs/internal-ca.crt
+    volumes:
+      - /path/to/internal-ca.crt:/certs/internal-ca.crt:ro
+```
+
+Use the PEM-encoded CA certificate or CA bundle that signed the upstream service certificate, and adjust the service name and host path for your deployment. Recreate the Builder container after changing the environment so Node.js reads the variable at startup. This setting affects the Builder server, not visitors' browsers or exported project containers.
+
 ## Projects
 
 After building, export your Projects and host them on your own server or preferred platform.
