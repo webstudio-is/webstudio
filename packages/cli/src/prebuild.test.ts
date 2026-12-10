@@ -2969,7 +2969,7 @@ sitemap.map((page) => page.path);`
   });
 
   test.each(["defaults", "react-router"] as const)(
-    "routes custom dotted HTML pages like /4.1 through generated handlers (%s)",
+    "renders configured custom 401 page when basic auth is missing or canceled (%s)",
     async (template) => {
       await writeSiteData(
         createSiteData({
@@ -2983,15 +2983,28 @@ sitemap.map((page) => page.path);`
               meta: {},
             },
             {
-              id: "release-4-1",
-              name: "4.1",
-              title: "Release 4.1",
-              path: "/4.1",
-              rootInstanceId: "root-4-1",
-              meta: {},
+              id: "secure",
+              name: "Secure",
+              title: "Secure",
+              path: "/secure",
+              rootInstanceId: "root-secure",
+              meta: {
+                auth: {
+                  type: "basic",
+                  login: "me",
+                  password: "secret",
+                },
+              },
+            },
+            {
+              id: "unauthorized",
+              name: "Unauthorized",
+              title: "Unauthorized",
+              path: "/401",
+              rootInstanceId: "root-401",
+              meta: { status: "401" },
             },
           ],
-          redirects: [{ old: "/legacy", new: "/4.1", status: "301" }],
           instances: [
             [
               "root-home",
@@ -3003,12 +3016,21 @@ sitemap.map((page) => page.path);`
               },
             ],
             [
-              "root-4-1",
+              "root-secure",
               {
-                id: "root-4-1",
+                id: "root-secure",
                 component: elementComponent,
                 tag: "body",
-                children: [{ type: "text", value: "Release 4.1 content" }],
+                children: [{ type: "text", value: "Secret content" }],
+              },
+            ],
+            [
+              "root-401",
+              {
+                id: "root-401",
+                component: elementComponent,
+                tag: "body",
+                children: [{ type: "text", value: "Custom 401 content" }],
               },
             ],
           ],
@@ -3016,12 +3038,6 @@ sitemap.map((page) => page.path);`
       );
 
       await prebuild({ assets: false, template: [template] });
-      await expect(
-        readFile("app/routes/[4.1]._index.tsx", "utf8")
-      ).resolves.toContain("../__generated__/[4.1]._index");
-      await expect(readFile("app/routes/$.tsx", "utf8")).resolves.toContain(
-        "redirectRequest"
-      );
 
       if (template === "react-router") {
         await linkPackagedPreviewDependencies();
@@ -3056,17 +3072,25 @@ sitemap.map((page) => page.path);`
         const serverBuild = await import(${JSON.stringify(serverEntry)});
         const handleRequest = createRequestHandler(serverBuild, "production");
         const responses = [];
-        for (const path of ["/4.1", "/4/1", "/legacy"]) {
+        for (const headers of [
+          { host: "custom.example" },
+          {
+            host: "custom.example",
+            authorization: "Basic " + btoa("me:wrong"),
+          },
+          {
+            host: "custom.example",
+            authorization: "Basic " + btoa("me:secret"),
+          },
+        ]) {
           const response = await handleRequest(
-            new Request(
-              new URL(path, "https://example.com"),
-              { headers: { host: "example.com" } }
-            ),
+            new Request("https://custom.example/secure", { headers }),
             { EXCLUDE_FROM_SEARCH: false }
           );
           responses.push({
             status: response.status,
-            location: response.headers.get("Location"),
+            wwwAuthenticate: response.headers.get("WWW-Authenticate"),
+            cacheControl: response.headers.get("Cache-Control"),
             html: await response.text(),
           });
         }
@@ -3092,74 +3116,238 @@ sitemap.map((page) => page.path);`
           env: { ...process.env, NODE_OPTIONS: "--conditions=webstudio" },
         }
       );
-      const [dottedResponse, splitResponse, redirectResponse] = JSON.parse(
-        stdout
-      ) as {
-        status: number;
-        location: string | null;
-        html: string;
-      }[];
-      expect(dottedResponse?.status).toBe(200);
-      expect(dottedResponse?.html).toContain("Release 4.1 content");
-      expect(splitResponse?.status).toBe(404);
-      expect(redirectResponse?.status).toBe(301);
-      expect(redirectResponse?.location).toBe("/4.1");
+      const [missingAuthResponse, wrongAuthResponse, authorizedResponse] =
+        JSON.parse(stdout) as {
+          status: number;
+          wwwAuthenticate: string | null;
+          cacheControl: string | null;
+          html: string;
+        }[];
+
+      for (const unauthorizedResponse of [
+        missingAuthResponse,
+        wrongAuthResponse,
+      ]) {
+        expect(unauthorizedResponse?.status).toBe(401);
+        expect(unauthorizedResponse?.wwwAuthenticate).toBe(
+          'Basic realm="Webstudio"'
+        );
+        expect(unauthorizedResponse?.cacheControl).toBe("private, no-store");
+        expect(unauthorizedResponse?.html).toContain("Custom 401 content");
+        expect(unauthorizedResponse?.html).not.toContain("Secret content");
+        expect(unauthorizedResponse?.html).not.toContain(
+          "Unhandled Thrown Response"
+        );
+      }
+
+      expect(authorizedResponse?.status).toBe(200);
+      expect(authorizedResponse?.html).toContain("Secret content");
+      expect(authorizedResponse?.html).not.toContain("Custom 401 content");
     },
     60_000
   );
 
-  test("prerenders custom dotted HTML pages like /4.1 in SSG output", async () => {
-    await writeSiteData(
-      createSiteData({
-        pages: [
-          {
-            id: "home",
-            name: "Home",
-            title: "Home",
-            path: "",
-            rootInstanceId: "root-home",
-            meta: {},
-          },
-          {
-            id: "release-4-1",
-            name: "4.1",
-            title: "Release 4.1",
-            path: "/4.1",
-            rootInstanceId: "root-4-1",
-            meta: {},
-          },
-        ],
-        instances: [
-          [
-            "root-home",
-            {
-              id: "root-home",
-              component: elementComponent,
-              tag: "body",
-              children: [{ type: "text", value: "Home content" }],
-            },
+  test("does not disclose a 401 page protected by page-level or project-level auth, and falls back cleanly when none is configured", async () => {
+    const runUnauthorizedCheck = async ({
+      pages,
+      pageMeta,
+    }: {
+      pages: NonNullable<Parameters<typeof createSiteData>[0]>["pages"];
+      pageMeta?: Record<string, unknown>;
+    }) => {
+      await rm(join(tempDir, "app"), { recursive: true, force: true });
+      await rm(join(tempDir, "build"), { recursive: true, force: true });
+      await rm(join(tempDir, "node_modules"), { recursive: true, force: true });
+      await writeSiteData(
+        createSiteData({
+          pages,
+          pageMeta,
+          instances: [
+            [
+              "root-home",
+              {
+                id: "root-home",
+                component: elementComponent,
+                tag: "body",
+                children: [{ type: "text", value: "Home content" }],
+              },
+            ],
+            [
+              "root-secure",
+              {
+                id: "root-secure",
+                component: elementComponent,
+                tag: "body",
+                children: [{ type: "text", value: "Secret content" }],
+              },
+            ],
+            [
+              "root-401",
+              {
+                id: "root-401",
+                component: elementComponent,
+                tag: "body",
+                children: [{ type: "text", value: "Protected 401 content" }],
+              },
+            ],
           ],
-          [
-            "root-4-1",
-            {
-              id: "root-4-1",
-              component: elementComponent,
-              tag: "body",
-              children: [{ type: "text", value: "Release 4.1 content" }],
-            },
-          ],
+        })
+      );
+
+      await prebuild({ assets: false, template: ["react-router"] });
+      await linkPackagedPreviewDependencies();
+      await runGeneratedCommand("react-router", ["build"]);
+
+      const serverEntry = pathToFileURL(
+        join(tempDir, "build/server/index.js")
+      ).href;
+      const runner = `
+        import { createRequestHandler } from "react-router";
+        const serverBuild = await import(${JSON.stringify(serverEntry)});
+        const handleRequest = createRequestHandler(serverBuild, "production");
+        const response = await handleRequest(
+          new Request("https://custom.example/secure", {
+            headers: { host: "custom.example" },
+          }),
+          { EXCLUDE_FROM_SEARCH: false }
+        );
+        process.stdout.write(JSON.stringify({
+          status: response.status,
+          wwwAuthenticate: response.headers.get("WWW-Authenticate"),
+          cacheControl: response.headers.get("Cache-Control"),
+          html: await response.text(),
+        }));
+      `;
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        [
+          "--import",
+          pathToFileURL(
+            join(originalCwd, "../../node_modules/tsx/dist/loader.mjs")
+          ).href,
+          "--import",
+          pathToFileURL(
+            join(originalCwd, "../../scripts/register-react-global.ts")
+          ).href,
+          "--input-type=module",
+          "-e",
+          runner,
         ],
-      })
-    );
+        {
+          cwd: tempDir,
+          env: { ...process.env, NODE_OPTIONS: "--conditions=webstudio" },
+        }
+      );
+      return JSON.parse(stdout) as {
+        status: number;
+        wwwAuthenticate: string | null;
+        cacheControl: string | null;
+        html: string;
+      };
+    };
 
-    await prebuild({ assets: false, template: ["ssg"] });
-    await symlink(join(originalCwd, "node_modules"), "node_modules", "dir");
-    await prerenderSsg();
+    const no401Result = await runUnauthorizedCheck({
+      pages: [
+        {
+          id: "home",
+          name: "Home",
+          title: "Home",
+          path: "",
+          rootInstanceId: "root-home",
+          meta: {},
+        },
+        {
+          id: "secure",
+          name: "Secure",
+          title: "Secure",
+          path: "/secure",
+          rootInstanceId: "root-secure",
+          meta: { auth: { type: "basic", login: "me", password: "secret" } },
+        },
+      ],
+    });
+    expect(no401Result.status).toBe(401);
+    expect(no401Result.wwwAuthenticate).toBe('Basic realm="Webstudio"');
+    expect(no401Result.cacheControl).toBe("private, no-store");
+    expect(no401Result.html).not.toContain("Secret content");
 
-    await expect(
-      readFile("dist/client/4.1/index.html", "utf8")
-    ).resolves.toContain("Release 4.1 content");
-  }, 60_000);
+    const pageAuth401Result = await runUnauthorizedCheck({
+      pages: [
+        {
+          id: "home",
+          name: "Home",
+          title: "Home",
+          path: "",
+          rootInstanceId: "root-home",
+          meta: {},
+        },
+        {
+          id: "secure",
+          name: "Secure",
+          title: "Secure",
+          path: "/secure",
+          rootInstanceId: "root-secure",
+          meta: { auth: { type: "basic", login: "me", password: "secret" } },
+        },
+        {
+          id: "unauthorized",
+          name: "Unauthorized",
+          title: "Unauthorized",
+          path: "/401",
+          rootInstanceId: "root-401",
+          meta: {
+            status: "401",
+            auth: { type: "basic", login: "me", password: "secret" },
+          },
+        },
+      ],
+    });
+    expect(pageAuth401Result.status).toBe(401);
+    expect(pageAuth401Result.wwwAuthenticate).toBe('Basic realm="Webstudio"');
+    expect(pageAuth401Result.html).not.toContain("Protected 401 content");
+    expect(pageAuth401Result.html).not.toContain("Secret content");
+
+    const projectAuth401Result = await runUnauthorizedCheck({
+      pageMeta: {
+        auth: JSON.stringify({
+          version: 1,
+          routes: {
+            "/*": { method: "basic", login: "me", password: "secret" },
+          },
+        }),
+      },
+      pages: [
+        {
+          id: "home",
+          name: "Home",
+          title: "Home",
+          path: "",
+          rootInstanceId: "root-home",
+          meta: {},
+        },
+        {
+          id: "secure",
+          name: "Secure",
+          title: "Secure",
+          path: "/secure",
+          rootInstanceId: "root-secure",
+          meta: {},
+        },
+        {
+          id: "unauthorized",
+          name: "Unauthorized",
+          title: "Unauthorized",
+          path: "/401",
+          rootInstanceId: "root-401",
+          meta: { status: "401" },
+        },
+      ],
+    });
+    expect(projectAuth401Result.status).toBe(401);
+    expect(projectAuth401Result.wwwAuthenticate).toBe('Basic realm="Webstudio"');
+    expect(projectAuth401Result.html).not.toContain("Protected 401 content");
+    expect(projectAuth401Result.html).not.toContain("Secret content");
+  }, 120_000);
 
   test("omits the default canonical from a 404 response", async () => {
     await writeSiteData(

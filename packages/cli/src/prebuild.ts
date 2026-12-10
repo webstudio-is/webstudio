@@ -12,6 +12,7 @@ import { rm, cp, readFile, writeFile, readdir } from "node:fs/promises";
 import { cwd, exit } from "node:process";
 import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
+import { findWsAuthRoute } from "@webstudio-is/wsauth";
 import { transform as transformCss } from "esbuild";
 import { transform as transformLightningCss } from "lightningcss";
 import { log, spinner } from "@clack/prompts";
@@ -772,13 +773,17 @@ const writeWsAuthResources = async (
     | undefined,
   writeGeneratedFile: (file: string, content: string) => Promise<unknown>
 ) => {
-  const { content, module } = createAuthConfigResources(pages, projectSettings);
+  const { routes, content, module } = createAuthConfigResources(
+    pages,
+    projectSettings
+  );
   await createFolderIfNotExists(dirname(LOCAL_AUTH_FILE));
   await writeFileIfChanged(LOCAL_AUTH_FILE, content);
   await writeGeneratedFile(
     join(generatedDir, "$resources.wsauth.server.ts"),
     module
   );
+  return routes;
 };
 
 const isGeneratedOutputPath = (path: string) =>
@@ -1246,11 +1251,33 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
   const generatedPages = options.includeDraftPages
     ? getAllPages(pages)
     : publishablePages;
-  await writeWsAuthResources(
+  const authRoutes = await writeWsAuthResources(
     generatedDir,
     pages,
     siteData.build.projectSettings,
     writeGeneratedFile
+  );
+  const unauthorizedPage = generatedPages.find(
+    (page) =>
+      (page.meta.documentType ?? "html") === "html" &&
+      page.meta.status === "401" &&
+      page.meta.auth === undefined &&
+      findWsAuthRoute(authRoutes, getPagePath(page.id, pages)) === undefined
+  );
+  const unauthorizedBasename = unauthorizedPage
+    ? generateRemixRoute(getPagePath(unauthorizedPage.id, pages))
+    : undefined;
+  await writeGeneratedFile(
+    join(generatedDir, "$resources.unauthorized.tsx"),
+    unauthorizedBasename === undefined
+      ? "export const UnauthorizedPage = undefined;\n"
+      : `export { Page as UnauthorizedPage } from ${JSON.stringify(`./${unauthorizedBasename}`)};\n`
+  );
+  await writeGeneratedFile(
+    join(generatedDir, "$resources.unauthorized.server.ts"),
+    unauthorizedBasename === undefined
+      ? "export const getUnauthorizedResources = undefined;\nexport const getUnauthorizedPageMeta = undefined;\n"
+      : `export {\n  getResources as getUnauthorizedResources,\n  getPageMeta as getUnauthorizedPageMeta,\n} from ${JSON.stringify(`./${unauthorizedBasename}.server`)};\n`
   );
   await writeGeneratedFile(
     join(generatedDir, "$resources.headers.server.ts"),
@@ -2160,6 +2187,14 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
         .replaceAll(
           "__AUTH__",
           importFrom(`./app/__generated__/$resources.wsauth.server`, file)
+        )
+        .replaceAll(
+          "__UNAUTHORIZED_CLIENT__",
+          importFrom(`./app/__generated__/$resources.unauthorized`, file)
+        )
+        .replaceAll(
+          "__UNAUTHORIZED_SERVER__",
+          importFrom(`./app/__generated__/$resources.unauthorized.server`, file)
         )
         .replaceAll(
           "__CLIENT__",

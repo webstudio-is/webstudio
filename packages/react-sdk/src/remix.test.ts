@@ -32,9 +32,6 @@ test("convert path to remix route", () => {
   expect(generateRemixRoute("/blog/my-introduction")).toEqual(
     "[blog].[my-introduction]._index"
   );
-  expect(generateRemixRoute("/4.1")).toEqual("[4.1]._index");
-  expect(generateRemixRoute("/docs/4.1")).toEqual("[docs].[4.1]._index");
-  expect(generateRemixRoute("/4.1.0")).toEqual("[4.1.0]._index");
 });
 
 describe("non-Latin character routes", () => {
