@@ -110,10 +110,7 @@ export const getCssSyntaxError = (css: string): string | undefined => {
       stylesheet.type === "StyleSheet"
         ? stylesheet.children.toArray().at(-1)
         : undefined;
-    if (
-      lastRule?.type !== "Rule" ||
-      csstree.generate(lastRule) !== endRule
-    ) {
+    if (lastRule?.type !== "Rule" || csstree.generate(lastRule) !== endRule) {
       return "Unexpected end of input";
     }
     return;

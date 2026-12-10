@@ -329,9 +329,8 @@ const getAttributeValue = (
   node: DefaultTreeAdapterMap["element"],
   name: string
 ) =>
-  node.attrs.find(
-    (attr) => attr.namespace === undefined && attr.name === name
-  )?.value;
+  node.attrs.find((attr) => attr.namespace === undefined && attr.name === name)
+    ?.value;
 
 const trimAsciiWhitespace = (value: string) =>
   value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
@@ -339,10 +338,7 @@ const trimAsciiWhitespace = (value: string) =>
 // HTML Standard "update a style block": omitted type, empty type, or exact
 // ASCII case-insensitive match for "text/css" (no MIME parameters or trimming).
 const isCssStyleElement = (node: DefaultTreeAdapterMap["element"]) => {
-  if (
-    node.namespaceURI !== html.NS.HTML &&
-    node.namespaceURI !== html.NS.SVG
-  ) {
+  if (node.namespaceURI !== html.NS.HTML && node.namespaceURI !== html.NS.SVG) {
     return false;
   }
   const rawType = getAttributeValue(node, "type");
@@ -490,7 +486,8 @@ export const getProjectCustomCodeValidation = (
     defaultTreeAdapter.getNodeSourceCodeLocation(head)?.endTag?.startOffset ===
       expectedHeadEnd &&
     body.childNodes.length === 0 &&
-    defaultTreeAdapter.getNodeSourceCodeLocation(body)?.startTag?.startOffset ===
+    defaultTreeAdapter.getNodeSourceCodeLocation(body)?.startTag
+      ?.startOffset ===
       expectedHeadEnd + "</head>".length;
 
   if (headEndedNormally) {
