@@ -400,20 +400,15 @@ type Options = Pick<ToastOptions, "duration" | "id" | "icon"> & {
   copyText?: string;
 };
 
-const withCopyTextOption = (options?: Options): Options => ({
-  ...options,
-  copyText: options?.copyText,
-});
-
 export const toast = {
   info: (value: JSX.Element | string, options?: Options) =>
-    hotToast(value, withCopyTextOption(options)),
+    hotToast(value, { ...options, copyText: options?.copyText }),
   error: (value: JSX.Element | string, options?: Options) =>
-    hotToast.error(value, withCopyTextOption(options)),
+    hotToast.error(value, { ...options, copyText: options?.copyText }),
   warn: (value: JSX.Element | string, options?: Options) =>
-    hotToast.custom(value, withCopyTextOption(options)),
+    hotToast.custom(value, { ...options, copyText: options?.copyText }),
   success: (value: JSX.Element | string, options?: Options) =>
-    hotToast.success(value, withCopyTextOption(options)),
+    hotToast.success(value, { ...options, copyText: options?.copyText }),
   dismiss: hotToast.dismiss,
 };
 
