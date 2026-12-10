@@ -38,6 +38,7 @@ import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { subscribe } from "~/shared/pubsub";
 import { $selectedInstance } from "~/shared/nano-states";
 import { $instanceTags } from "./shared/model";
+import { StyleConditionSelect } from "./style-condition-select";
 import {
   copyToken,
   copyReusableStyleSource,
@@ -51,6 +52,30 @@ declare module "~/shared/pubsub" {
     focusStyleSourceInput: undefined;
   }
 }
+
+const defineSourceState = (
+  styleSourceId: string,
+  selector: string,
+  label?: string
+) => {
+  const instanceId = $selectedInstance.get()?.id;
+  if (!instanceId) {
+    return;
+  }
+  executeRuntimeMutation({
+    id: "styleSources.defineState",
+    input: {
+      instanceId,
+      styleSourceId:
+        $styleSources.get().has(styleSourceId) ||
+        getTagFromStyleId(styleSourceId)
+          ? styleSourceId
+          : undefined,
+      selector,
+      label,
+    },
+  });
+};
 
 const createStyleSource = (name: string) => {
   const instanceId = $selectedInstance.get()?.id;
@@ -311,6 +336,7 @@ type StyleSourceInputItem = {
   source: ItemSource;
   locked: boolean;
   states: string[];
+  stateMetadata?: StyleSource["states"];
 };
 
 const convertToInputItem = (
@@ -329,6 +355,7 @@ const convertToInputItem = (
     source: styleSource.type,
     locked: styleSource.type === "token" && styleSource.locked === true,
     states,
+    stateMetadata: styleSource.states,
   };
 };
 
@@ -486,12 +513,8 @@ export const StyleSourcesSection = () => {
         onSort={(items) => {
           reorderStyleSources(items.map((item) => item.id));
         }}
-        onSelectItem={(styleSourceSelector) => {
-          selectStyleSource(
-            styleSourceSelector.styleSourceId,
-            styleSourceSelector.state
-          );
-        }}
+        onSelectItem={({ styleSourceId }) => selectStyleSource(styleSourceId)}
+        onDefineState={defineSourceState}
         // style source renaming
         editingItemId={editingItemId}
         onEditItem={(id) => {
@@ -511,6 +534,7 @@ export const StyleSourcesSection = () => {
           setError(undefined);
         }}
       />
+      <StyleConditionSelect />
       <DeleteStyleSourceDialog
         styleSource={tokenToDelete}
         onClose={() => {

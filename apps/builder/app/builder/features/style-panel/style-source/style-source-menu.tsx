@@ -1,5 +1,6 @@
+import { tags, type StyleSource } from "@webstudio-is/sdk";
 import { Fragment, useRef, useState } from "react";
-import { tags } from "@webstudio-is/sdk";
+import { normalizeStateSelector } from "./normalize-state-selector";
 import {
   Box,
   Combobox,
@@ -12,12 +13,14 @@ import {
   DropdownMenuTrigger,
   Flex,
   InputErrorsTooltip,
+  InputField,
   styled,
   Text,
   theme,
 } from "@webstudio-is/design-system";
-import { CheckMarkIcon, ChevronDownIcon, DotIcon } from "@webstudio-is/icons";
+import { ChevronDownIcon, DotIcon } from "@webstudio-is/icons";
 import {
+  isPseudoElement,
   pseudoClassDescriptions,
   pseudoElementDescriptions,
   validateSelector,
@@ -47,6 +50,7 @@ type IntermediateItem = {
   locked: boolean;
   isAdded?: boolean;
   states: string[];
+  stateMetadata?: StyleSource["states"];
 };
 
 const visibility = cssVar(
@@ -187,10 +191,10 @@ const SelectorCombobox = ({
   const [error, setError] = useState<string>();
 
   const handleSubmit = (selector: string) => {
-    let normalizedSelector = selector;
+    let normalizedSelector = normalizeStateSelector(selector);
     let validation = validateSelector(normalizedSelector);
     if (validation.success === false) {
-      const tagSelector = ` ${selector}`;
+      const tagSelector = ` ${normalizedSelector}`;
       const tagValidation = validateSelector(tagSelector);
       if (tagValidation.success && tagValidation.type === "tag") {
         normalizedSelector = tagSelector;
@@ -261,7 +265,7 @@ type StyleSourceMenuProps = {
   hasStyles: boolean;
   states: SelectorConfig[];
   onAddSelector?: (itemId: IntermediateItem["id"], selector: string) => void;
-  onSelect?: (itemSelector: ItemSelector) => void;
+  onDefineState?: (id: string, selector: string, label?: string) => void;
   onEdit?: (itemId: IntermediateItem["id"]) => void;
   onDuplicate?: (itemId: IntermediateItem["id"]) => void;
   onCopy?: (itemId: IntermediateItem["id"]) => void;
@@ -275,7 +279,6 @@ type StyleSourceMenuProps = {
 };
 
 export const StyleSourceMenu = (props: StyleSourceMenuProps) => {
-  const availableStates = props.states;
   const [highlightedSelector, setHighlightedSelector] = useState<{
     selector: string;
     type: "state" | "pseudoElement" | "tag";
@@ -284,11 +287,35 @@ export const StyleSourceMenu = (props: StyleSourceMenuProps) => {
   const [highlightedAction, setHighlightedAction] = useState<MenuAction>();
   const escapePressed = useRef(false);
   const canEditStyles = canEditStyleSourceStyles(props.item);
+  const [editingSelector, setEditingSelector] = useState<string>();
+  const [label, setLabel] = useState("");
+  const authoredStates = new Map(
+    (props.item.stateMetadata ?? []).map((state) => [state.selector, state])
+  );
+  const sourceSelectors = new Set([
+    ...props.item.states,
+    ...authoredStates.keys(),
+  ]);
+  const sourceStates = Array.from(
+    sourceSelectors,
+    (selector): SelectorConfig => {
+      const known = props.states.find((state) => state.selector === selector);
+      const label = authoredStates.get(selector)?.label;
+      return {
+        type: isPseudoElement(selector) ? "pseudoElement" : "state",
+        source: "custom",
+        ...known,
+        selector,
+        label: label ?? selector,
+        description: label ? selector : known?.description,
+      };
+    }
+  );
 
   // Get description for highlighted or selected item
-  const selectedState = props.selectedItemSelector?.state;
+  const selectedState = editingSelector;
   const selectedConfig = selectedState
-    ? availableStates.find((s) => s.selector === selectedState)
+    ? sourceStates.find((s) => s.selector === selectedState)
     : undefined;
   const descriptionSelector =
     highlightedSelector ??
@@ -460,7 +487,7 @@ export const StyleSourceMenu = (props: StyleSourceMenuProps) => {
         )}
         {canEditStyles &&
           selectorLabels.map((currentCategory) => {
-            const categoryStates = availableStates.filter(
+            const categoryStates = sourceStates.filter(
               ({ type }) => type === currentCategory
             );
             if (categoryStates.length === 0) {
@@ -495,29 +522,11 @@ export const StyleSourceMenu = (props: StyleSourceMenuProps) => {
                               description,
                             });
                           }}
-                          icon={
-                            props.item.id ===
-                              props.selectedItemSelector?.styleSourceId &&
-                            selector === props.selectedItemSelector.state && (
-                              <CheckMarkIcon
-                                color={
-                                  props.item.states.includes(selector)
-                                    ? cssVar("--foreground-accent")
-                                    : cssVar("--foreground-primary")
-                                }
-                                size={12}
-                              />
-                            )
-                          }
-                          onSelect={() =>
-                            props.onSelect?.({
-                              styleSourceId: props.item.id,
-                              state:
-                                props.selectedItemSelector?.state === selector
-                                  ? undefined
-                                  : selector,
-                            })
-                          }
+                          onSelect={(event) => {
+                            event.preventDefault();
+                            setEditingSelector(selector);
+                            setLabel(authoredStates.get(selector)?.label ?? "");
+                          }}
                         >
                           <Flex justify="between" align="center" grow>
                             <Text variant="labels" truncate>
@@ -538,6 +547,29 @@ export const StyleSourceMenu = (props: StyleSourceMenuProps) => {
               </Fragment>
             );
           })}
+        {canEditStyles && editingSelector !== undefined && (
+          <Box css={{ padding: theme.spacing[4] }}>
+            <InputField
+              autoFocus
+              aria-label="Label"
+              placeholder="Label"
+              value={label}
+              onChange={(event) => setLabel(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  return;
+                }
+                event.stopPropagation();
+                if (event.key === "Enter") {
+                  event.currentTarget.blur();
+                }
+              }}
+              onBlur={() =>
+                props.onDefineState?.(props.item.id, editingSelector, label)
+              }
+            />
+          </Box>
+        )}
         {canEditStyles && (
           <>
             <DropdownMenuSeparator />
@@ -553,9 +585,7 @@ export const StyleSourceMenu = (props: StyleSourceMenuProps) => {
             >
               <Box css={{ padding: theme.spacing[4], margin: 0 }}>
                 <SelectorCombobox
-                  existingSelectors={availableStates.map(
-                    (state) => state.selector
-                  )}
+                  existingSelectors={[...sourceSelectors]}
                   onFocus={() => {
                     setHighlightedSelector(undefined);
                     setHighlightedAction("addMore");

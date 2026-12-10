@@ -57,7 +57,9 @@ export const selectStyleSource = (
   const selectedStyleSources = new Map($selectedStyleSources.get());
   selectedStyleSources.set(instanceId, styleSourceId);
   $selectedStyleSources.set(selectedStyleSources);
-  $selectedStyleState.set(state);
+  if (state !== undefined) {
+    $selectedStyleState.set(state);
+  }
 };
 
 export const deselectMatchingStyleSource = (
@@ -69,9 +71,9 @@ export const deselectMatchingStyleSource = (
   }
   const selectedStyleSources = new Map($selectedStyleSources.get());
   if (selectedStyleSources.get(instanceId) === styleSourceId) {
+    // the selected condition is kept and applies to the fallback source
     selectedStyleSources.delete(instanceId);
     $selectedStyleSources.set(selectedStyleSources);
-    $selectedStyleState.set(undefined);
   }
 };
 

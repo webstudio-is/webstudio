@@ -707,6 +707,7 @@ export const runtimeOutputSchemas = {
     designTokenId: id,
     styleKeys: stringArray,
   }),
+  "styleSources.defineState": looseObject({ styleSourceId: id }),
   "styleSources.rename": looseObject({ styleSourceId: id }),
   "styleSources.delete": looseObject({ styleSourceIds: stringArray }),
   "styleSources.setLock": looseObject({
