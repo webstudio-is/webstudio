@@ -2979,7 +2979,10 @@ sitemap.map((page) => page.path);`
       routes: Object.fromEntries(
         paths.map(
           (path) =>
-            [path, { method: "basic", login: "me", password: "secret" }] as const
+            [
+              path,
+              { method: "basic", login: "me", password: "secret" },
+            ] as const
         )
       ),
     }),
