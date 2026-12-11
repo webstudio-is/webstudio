@@ -19,7 +19,11 @@ import {
 } from "../build-integrity";
 import type { ProjectSettings } from "../shared/project-settings";
 import { isTreeSatisfyingContentModel } from "./content-model";
-import { getHtmlChildNodes, inspectHtmlFragment } from "./html-fragment";
+import {
+  getHtmlChildNodes,
+  htmlCodeMaxChars,
+  inspectHtmlFragment,
+} from "./html-fragment";
 
 export type PrePublishAuditFinding = {
   ruleId: string;
@@ -423,6 +427,11 @@ export const getProjectCustomCodeValidation = (
       });
     }
   };
+
+  if (code.length > htmlCodeMaxChars) {
+    addFinding("max-length", "Custom code exceeds 50,000 characters.");
+    return { findings, issues };
+  }
 
   if (isBareCssStylesheet(code)) {
     addFinding("bare-css", bareCssInProjectCustomCodeMessage, {

@@ -1841,6 +1841,24 @@ describe("api router permits", () => {
       },
     });
 
+    build.projectSettings.meta.code = `<!-- ${"a".repeat(50_001 - 9)} -->`;
+    await expect(
+      caller.publish.validate({ projectId: "project-1", target: "staging" })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Cannot publish: Custom code exceeds 50,000 characters.",
+      cause: {
+        issues: [
+          {
+            type: "projectCustomCode",
+            code: "project-custom-code",
+            id: "max-length",
+            inputHash: expect.any(String),
+          },
+        ],
+      },
+    });
+
     build.projectSettings.meta.code =
       '<style>.card { color: red; &:hover { color: blue; } } @supports (selector(:has(a))) { a { color: blue; } } @import url("https://example.com/a.css");</style><template><p>First<p>Second</template>';
     await expect(

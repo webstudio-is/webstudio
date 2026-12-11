@@ -10,6 +10,8 @@ import { voidHtmlTags } from "@webstudio-is/html-data";
 
 export type HtmlFragmentContext = "body" | "head";
 
+export const htmlCodeMaxChars = 50_000;
+
 const headFragmentContext = defaultTreeAdapter.createElement(
   "head",
   html.NS.HTML,

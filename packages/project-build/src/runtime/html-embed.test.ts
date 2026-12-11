@@ -86,6 +86,7 @@ describe("validateHtmlEmbedCode", () => {
   });
 
   test("enforces the html embed size limit", () => {
+    expect(validateHtmlEmbedCode("a".repeat(50_000))).toBeUndefined();
     const value = "a".repeat(50_001);
     expect(validateHtmlEmbedCode(value)).toEqual({
       message: "The HTML Embed code exceeds 50000 character limit.",

@@ -17,6 +17,7 @@ import {
 import {
   formatPrePublishAuditFinding,
   getProjectCustomCodeFindings,
+  getProjectCustomCodeValidation,
   limitPrePublishAuditFindings,
   runPrePublishAudit,
 } from "./pre-publish-audit";
@@ -1144,5 +1145,35 @@ test("reports JS syntax warnings alongside balanced noscript, bare CSS, and uncl
     ruleId: "project-custom-code",
     severity: "warning",
     location: {},
+  });
+});
+
+test("enforces the shared 50,000-character limit for project custom code before parsing", () => {
+  const maxValidCode = `<!-- ${"a".repeat(50_000 - 9)} -->`;
+  expect(maxValidCode).toHaveLength(50_000);
+  expect(getProjectCustomCodeValidation(maxValidCode)).toEqual({
+    findings: [],
+    issues: [],
+  });
+
+  const oversizedCode = `<!-- ${"a".repeat(50_001 - 9)} -->`;
+  expect(oversizedCode).toHaveLength(50_001);
+  expect(getProjectCustomCodeValidation(oversizedCode)).toEqual({
+    findings: [
+      {
+        ruleId: "project-custom-code",
+        severity: "error",
+        message: "Custom code exceeds 50,000 characters.",
+        location: {},
+      },
+    ],
+    issues: [
+      {
+        type: "projectCustomCode",
+        code: "project-custom-code",
+        id: "max-length",
+        inputHash: expect.any(String),
+      },
+    ],
   });
 });

@@ -8,6 +8,7 @@ import type { WebstudioFragment } from "@webstudio-is/sdk";
 import { voidHtmlTags } from "@webstudio-is/html-data";
 import {
   getHtmlChildNodes,
+  htmlCodeMaxChars,
   isSelfClosingStartTag,
   parseHtmlFragment,
 } from "./html-fragment";
@@ -18,7 +19,6 @@ export type HtmlEmbedCodeError = {
   expected?: string;
 };
 
-const htmlEmbedCodeMaxChars = 50_000;
 const voidHtmlTagSet = new Set<string>(voidHtmlTags);
 
 type SourceRange = { start: number; end: number };
@@ -103,9 +103,9 @@ const isParserPreservedHtml = (
 export const validateHtmlEmbedCode = (
   value: string
 ): HtmlEmbedCodeError | undefined => {
-  if (value.length > htmlEmbedCodeMaxChars) {
+  if (value.length > htmlCodeMaxChars) {
     return {
-      message: `The HTML Embed code exceeds ${htmlEmbedCodeMaxChars} character limit.`,
+      message: `The HTML Embed code exceeds ${htmlCodeMaxChars} character limit.`,
       value,
       expected: "",
     };
