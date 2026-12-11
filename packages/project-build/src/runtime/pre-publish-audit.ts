@@ -603,7 +603,12 @@ const validateHtmlCode = (
   if (hasStructuralError) {
     addFinding("html-validation", htmlValidationErrorMessage, {
       getRange: () => structuralErrorRange,
-      getAutoFix: () => getSafeHtmlAutoFix(code, fragment),
+      getAutoFix: () =>
+        getSafeHtmlAutoFix(code, fragment, {
+          context,
+          ...(isHeadContext ? { scriptingEnabled: false } : {}),
+          parseErrors,
+        }),
     });
     return { findings, issues, diagnostics };
   }
@@ -652,7 +657,11 @@ const validateHtmlCode = (
               }),
         getAutoFix: () =>
           hasNonCssText === false && parseErrors.length > 0
-            ? getSafeHtmlAutoFix(code, fragment)
+            ? getSafeHtmlAutoFix(code, fragment, {
+                context,
+                scriptingEnabled: false,
+                parseErrors,
+              })
             : undefined,
       });
     }
@@ -671,7 +680,11 @@ const validateHtmlCode = (
         from: firstParseError.startOffset,
         to: firstParseError.endOffset,
       }),
-      getAutoFix: () => getSafeHtmlAutoFix(code, fragment),
+      getAutoFix: () =>
+        getSafeHtmlAutoFix(code, fragment, {
+          context,
+          parseErrors,
+        }),
     });
   }
 

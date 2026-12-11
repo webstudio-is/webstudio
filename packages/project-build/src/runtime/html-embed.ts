@@ -21,15 +21,21 @@ export const validateHtmlEmbedCode = (
     };
   }
 
-  const { fragment, hasStructuralError } = inspectHtmlFragment(value, {
-    context: "body",
-  });
+  const { fragment, hasStructuralError, parseErrors } = inspectHtmlFragment(
+    value,
+    {
+      context: "body",
+    }
+  );
 
   if (hasStructuralError === false) {
     return;
   }
 
-  const expected = getSafeHtmlAutoFix(value, fragment);
+  const expected = getSafeHtmlAutoFix(value, fragment, {
+    context: "body",
+    parseErrors,
+  });
   return {
     message: "Entered HTML has a validation error.",
     value,

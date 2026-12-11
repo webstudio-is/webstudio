@@ -300,14 +300,47 @@ export const inspectHtmlFragment = (
   };
 };
 
-// Returns parse5's serialized repair only when it is non-empty and differs
-// from the authored source, avoiding destructive empty-string autofixes.
+// Returns a parse5 repair only when it is non-empty, differs from the source,
+// and stays within the HTML code limit. A trailing incomplete start tag is
+// reparsed with its missing `>` only when parse5 accepts the completed input.
 export const getSafeHtmlAutoFix = (
   source: string,
-  fragment: DefaultTreeAdapterMap["documentFragment"]
+  fragment: DefaultTreeAdapterMap["documentFragment"],
+  options: {
+    context: HtmlFragmentContext;
+    scriptingEnabled?: boolean;
+    parseErrors: readonly HtmlFragmentParseError[];
+  }
 ): string | undefined => {
+  const trailingIncompleteTag = options.parseErrors.find(
+    ({ code, endOffset }) =>
+      code === "eof-in-tag" && endOffset === source.length
+  );
+  if (trailingIncompleteTag !== undefined) {
+    if (options.parseErrors.length !== 1) {
+      return;
+    }
+    const completed = parseHtmlFragment(`${source}>`, {
+      context: options.context,
+      ...(options.scriptingEnabled === undefined
+        ? {}
+        : { scriptingEnabled: options.scriptingEnabled }),
+    });
+    if (completed.parseErrors.length > 0) {
+      return;
+    }
+    const completedSource = serialize(completed.fragment);
+    return completedSource.trim().length > 0 &&
+      completedSource !== source &&
+      completedSource.length <= htmlCodeMaxChars
+      ? completedSource
+      : undefined;
+  }
+
   const serialized = serialize(fragment);
-  return serialized.trim().length > 0 && serialized !== source
+  return serialized.trim().length > 0 &&
+    serialized !== source &&
+    serialized.length <= htmlCodeMaxChars
     ? serialized
     : undefined;
 };

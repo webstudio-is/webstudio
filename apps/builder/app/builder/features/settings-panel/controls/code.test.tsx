@@ -128,6 +128,38 @@ test("uses native CodeMirror diagnostics and clickable Fix automatically without
   });
 });
 
+test("offers a CodeMirror fix for the incomplete HTML Embed tag `<a`", async () => {
+  renderHtmlCodeControl();
+  await replaceCodeEditorValue("<a");
+
+  await waitFor(() => {
+    expect(document.body.querySelector(".cm-lintRange-error")).not.toBeNull();
+  });
+  await userEvent.hover(
+    document.body.querySelector<HTMLElement>(".cm-lintRange-error")!
+  );
+
+  await waitFor(() => {
+    expect(
+      document.body.querySelector(".cm-tooltip-lint .cm-diagnosticAction")
+        ?.textContent
+    ).toBe("Fix automatically");
+  });
+  await userEvent.click(
+    document.body.querySelector<HTMLButtonElement>(
+      ".cm-tooltip-lint .cm-diagnosticAction"
+    )!
+  );
+
+  await waitFor(() => {
+    expect(onChange).toHaveBeenLastCalledWith({
+      type: "string",
+      value: "<a></a>",
+    });
+    expect(document.body.querySelector(".cm-lintRange-error")).toBeNull();
+  });
+});
+
 test("saves non-blocking HTML warnings (duplicate attributes, CSS syntax) while showing warning diagnostics", async () => {
   renderHtmlCodeControl("");
 

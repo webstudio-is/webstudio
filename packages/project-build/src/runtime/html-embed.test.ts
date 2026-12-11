@@ -67,6 +67,44 @@ describe("validateHtmlEmbedCode", () => {
     });
   });
 
+  test.each([
+    ["<a", "<a></a>"],
+    ["<div><a", "<div><a></a></div>"],
+    ["<input", "<input>"],
+  ])(
+    "offers a parser-checked fix for incomplete start tag %s",
+    (value, expected) => {
+      expect(validateHtmlEmbedCode(value)).toEqual({
+        message: "Entered HTML has a validation error.",
+        value,
+        expected,
+      });
+      for (const context of ["body", "head"] as const) {
+        expect(getHtmlCodeDiagnostics(value, { context })[0]?.autoFix).toBe(
+          expected
+        );
+      }
+    }
+  );
+
+  test.each([
+    { name: "missing attribute value", value: "<a href=" },
+    { name: "unclosed attribute value", value: '<a href="/destination' },
+    { name: "nested incomplete attribute", value: "<div><a href=" },
+    { name: "unmatched closing tag", value: "</a" },
+    {
+      name: "replacement would exceed the limit",
+      value: `${"x".repeat(49_998)}<a`,
+    },
+  ])("does not offer autofix when $name", ({ value }) => {
+    expect(validateHtmlEmbedCode(value)?.expected).toBeUndefined();
+    for (const context of ["body", "head"] as const) {
+      expect(getHtmlCodeDiagnostics(value, { context })[0]?.autoFix).toBe(
+        undefined
+      );
+    }
+  });
+
   test("allows balanced foster-parented html while blocking unclosed foster-parented tags", () => {
     expect(
       validateHtmlEmbedCode("<table><div>moved</div></table>")
