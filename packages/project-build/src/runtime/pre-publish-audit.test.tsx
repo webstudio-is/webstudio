@@ -717,8 +717,23 @@ test.each([
     "<noscript><style>body { color }</style></noscript>",
     "Colon is expected",
   ],
+  [
+    "CSS nesting without & (css-tree limitation)",
+    "<style>.card { .title { color: red; } }</style>",
+    "Identifier is expected",
+  ],
+  [
+    "missing optional semicolon at EOF",
+    '<style>@import url("https://example.com/a.css")</style>',
+    "Semicolon or block is expected",
+  ],
+  [
+    "typed @function syntax (css-tree limitation)",
+    "<style>@function --negate(--x <number>) returns <number> { result: calc(-1 * var(--x)); }</style>",
+    '")" is expected',
+  ],
 ])(
-  "rejects invalid CSS in style blocks with CSS parser message (%s)",
+  "warns without blocking on CSS syntax issues or parser limitations in style blocks (%s)",
   (_label, code, expectedMessage) => {
     const { instances, props } = renderData(<Body ws:id="body"></Body>);
 
@@ -736,7 +751,7 @@ test.each([
     expect(findings).toEqual([
       {
         ruleId: "project-custom-code",
-        severity: "error",
+        severity: "warning",
         message: expectedMessage,
         location: {},
       },
@@ -792,7 +807,7 @@ test.each([
     expect(findings).toEqual([
       {
         ruleId: "bare-css-in-custom-code",
-        severity: "error",
+        severity: "warning",
         message:
           "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
         location: {},
@@ -806,13 +821,22 @@ test.each([
   ["bare CSS declaration", "color: red;"],
   ["bare JS statement", "console.log(1);"],
   ["plain text with braces", "Hello {world}"],
+  ["plain text with less-than sign", "1 < 2"],
   ["plain text with @ and semicolon", "@support; please contact"],
+  [
+    "leading nbsp entity ending head before metadata",
+    '&nbsp;<meta name="description" content="Example">',
+  ],
+  [
+    "leading nbsp character ending head before metadata",
+    '\u00a0<meta name="description" content="Example">',
+  ],
   [
     "multiple non-CSS top-level text nodes deduplicated",
     '<meta name="a" content="b">\nHello {world}\n<link rel="preconnect" href="https://example.com">\n@support; please contact',
   ],
 ])(
-  "rejects non-CSS top-level non-whitespace text in head custom code (%s)",
+  "warns without blocking on non-CSS top-level text in head custom code (%s)",
   (_label, code) => {
     const { instances, props } = renderData(<Body ws:id="body"></Body>);
 
@@ -830,7 +854,7 @@ test.each([
     expect(findings).toEqual([
       {
         ruleId: "project-custom-code",
-        severity: "error",
+        severity: "warning",
         message: "Entered HTML has a validation error.",
         location: {},
       },
@@ -840,6 +864,7 @@ test.each([
 
 test.each([
   ["div element", "<div><span>Not allowed in head</span></div>", "div"],
+  ["custom element", "<custom-widget data-id=\"1\"></custom-widget>", "custom-widget"],
   ["misspelled style tag pair", "<styl>body { color: red; }</styl>", "styl"],
   ["misspelled script tag pair", "<scrip>console.log(1);</scrip>", "scrip"],
   [
@@ -858,7 +883,7 @@ test.each([
     "svg",
   ],
 ])(
-  "rejects invalid non-head elements in custom code (%s)",
+  "warns without blocking on balanced unknown or non-head elements in custom code (%s)",
   (_label, code, tag) => {
     const { instances, props } = renderData(<Body ws:id="body"></Body>);
 
@@ -876,8 +901,58 @@ test.each([
     expect(findings).toEqual([
       {
         ruleId: "project-custom-code",
-        severity: "error",
+        severity: "warning",
         message: `Placing <${tag}> element inside a <head> violates HTML spec.`,
+        location: {},
+      },
+    ]);
+  }
+);
+
+test.each([
+  [
+    "balanced noscript img ending head before metadata",
+    '<noscript><img src="/p"></noscript><meta name="description" content="Example">',
+  ],
+  [
+    "balanced noscript iframe",
+    '<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-XXXX"></iframe></noscript>',
+  ],
+  [
+    "duplicate attribute on metadata element",
+    '<meta name="description" name="duplicate" content="Example">',
+  ],
+  [
+    "missing whitespace between attributes",
+    '<meta name="description"content="Example">',
+  ],
+  [
+    "malformed attribute syntax on closed tag",
+    '<meta name="description" ="bad">',
+  ],
+  ["unclosed HTML comment", "<!-- unclosed"],
+  ["unclosed CDATA section in HTML", "<![CDATA[unclosed"],
+])(
+  "warns without blocking on non-critical HTML validation issues (%s)",
+  (_label, code) => {
+    const { instances, props } = renderData(<Body ws:id="body"></Body>);
+
+    const findings = runPrePublishAudit({
+      pages: createPages(marketEdgePage),
+      projectSettings: { meta: { code }, compiler: {} },
+      instances,
+      props,
+      dataSources: new Map(),
+      resources: new Map(),
+      assets: new Map(),
+      metas: componentMetas,
+    });
+
+    expect(findings).toEqual([
+      {
+        ruleId: "project-custom-code",
+        severity: "warning",
+        message: "Entered HTML has a validation error.",
         location: {},
       },
     ]);
@@ -894,24 +969,22 @@ test.each([
   ["stray script closing tag", "</script>"],
   ["self-closing script tag", '<script src="/app.js" />'],
   ["unclosed noscript tag", '<noscript><link rel="stylesheet" href="/a.css">'],
+  ["unclosed noscript img tag", '<noscript><img src="/p">'],
   ["unclosed template tag", "<template><p>First"],
   [
-    "noscript img ending head before metadata",
-    '<noscript><img src="/p"></noscript><meta name="description" content="Example">',
+    "unclosed inner span inside template",
+    "<template><div><span>unclosed</div></template>",
   ],
-  [
-    "noscript iframe ending head",
-    '<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-XXXX"></iframe></noscript>',
-  ],
-  [
-    "leading nbsp entity ending head before metadata",
-    '&nbsp;<meta name="description" content="Example">',
-  ],
-  [
-    "leading nbsp character ending head before metadata",
-    '\u00a0<meta name="description" content="Example">',
-  ],
-  ["unclosed HTML comment", "<!-- unclosed"],
+  ["unclosed inner span inside div", "<div><span>unclosed</div>"],
+  ["unclosed div tag", "<div>unclosed"],
+  ["self-closing non-void div tag", "<div />"],
+  ["unclosed unknown element", "<styl>body { color: red; }"],
+  ["stray void closing tag", "<meta></meta>"],
+  ["malformed empty end tag", "</>"],
+  ["premature closing head tag", "</head>"],
+  ["premature closing head and body tags", "</head><body><div>hi</div>"],
+  ["explicit body tag in head", "<body><div>hi</div></body>"],
+  ["duplicate head tag", '<head><meta name="a" content="b"></head>'],
 ])("rejects malformed HTML, style, or script markup (%s)", (_label, code) => {
   const { instances, props } = renderData(<Body ws:id="body"></Body>);
 
@@ -1001,7 +1074,7 @@ test("validates legacy pages.meta.code when projectSettings is absent", () => {
   });
 });
 
-test("handles SVG template inside HTML template without throwing and accepts ASCII whitespace before metadata", () => {
+test("handles SVG template inside HTML template without throwing, accepts unknown HTML attributes, and accepts ASCII whitespace before metadata", () => {
   expect(
     getProjectCustomCodeFindings(
       "<template><svg><template></template></svg></template>"
@@ -1009,7 +1082,63 @@ test("handles SVG template inside HTML template without throwing and accepts ASC
   ).toEqual([]);
   expect(
     getProjectCustomCodeFindings(
+      '<meta name="description" content="Example" data-custom="1" unknown-attr="ok">'
+    )
+  ).toEqual([]);
+  expect(
+    getProjectCustomCodeFindings(
       ' \t\n\f\r<meta name="description" content="Example">'
     )
   ).toEqual([]);
+});
+
+test("still blocks on JS syntax error after balanced noscript or bare CSS warning", () => {
+  const noscriptFindings = getProjectCustomCodeFindings(
+    '<noscript><img src="/p"></noscript><script>const x = ;</script>'
+  );
+  expect(noscriptFindings).toHaveLength(2);
+  expect(noscriptFindings[0]).toEqual({
+    ruleId: "project-custom-code",
+    severity: "warning",
+    message: "Entered HTML has a validation error.",
+    location: {},
+  });
+  expect(noscriptFindings[1]).toMatchObject({
+    ruleId: "project-custom-code",
+    severity: "error",
+    location: {},
+  });
+
+  const bareCssFindings = getProjectCustomCodeFindings(
+    "body { color: red; }<script>const x = ;</script>"
+  );
+  expect(bareCssFindings).toHaveLength(2);
+  expect(bareCssFindings[0]).toEqual({
+    ruleId: "bare-css-in-custom-code",
+    severity: "warning",
+    message:
+      "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
+    location: {},
+  });
+  expect(bareCssFindings[1]).toMatchObject({
+    ruleId: "project-custom-code",
+    severity: "error",
+    location: {},
+  });
+
+  const unclosedCommentWithJsError = getProjectCustomCodeFindings(
+    "<script>const x = ;</script><!-- unclosed"
+  );
+  expect(unclosedCommentWithJsError).toHaveLength(2);
+  expect(unclosedCommentWithJsError[0]).toEqual({
+    ruleId: "project-custom-code",
+    severity: "warning",
+    message: "Entered HTML has a validation error.",
+    location: {},
+  });
+  expect(unclosedCommentWithJsError[1]).toMatchObject({
+    ruleId: "project-custom-code",
+    severity: "error",
+    location: {},
+  });
 });

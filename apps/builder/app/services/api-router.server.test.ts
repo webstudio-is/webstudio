@@ -1811,15 +1811,20 @@ describe("api router permits", () => {
 
     await expect(
       caller.publish.validate({ projectId: "project-1", target: "staging" })
+    ).resolves.toMatchObject({ valid: true, cssValid: true });
+
+    build.projectSettings.meta.code = "<script>const x = ;</script>";
+    await expect(
+      caller.publish.validate({ projectId: "project-1", target: "staging" })
     ).rejects.toMatchObject({
       code: "BAD_REQUEST",
-      message: "Cannot publish: Colon is expected",
+      message: expect.stringContaining("Cannot publish: Unexpected token"),
       cause: {
         issues: [
           {
             type: "projectCustomCode",
             code: "project-custom-code",
-            id: "style-css:0",
+            id: "script-js:0",
             inputHash: expect.any(String),
           },
         ],
@@ -1829,16 +1834,20 @@ describe("api router permits", () => {
     build.projectSettings.meta.code = "body { color: red; }";
     await expect(
       caller.publish.validate({ projectId: "project-1", target: "staging" })
+    ).resolves.toMatchObject({ valid: true, cssValid: true });
+
+    build.projectSettings.meta.code = "<style>body { color: red; }";
+    await expect(
+      caller.publish.validate({ projectId: "project-1", target: "staging" })
     ).rejects.toMatchObject({
       code: "BAD_REQUEST",
-      message:
-        "Cannot publish: Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
+      message: "Cannot publish: Entered HTML has a validation error.",
       cause: {
         issues: [
           {
             type: "projectCustomCode",
-            code: "bare-css-in-custom-code",
-            id: "bare-css",
+            code: "project-custom-code",
+            id: "html-validation",
             inputHash: expect.any(String),
           },
         ],

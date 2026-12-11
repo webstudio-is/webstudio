@@ -1079,7 +1079,52 @@ describe("createProductionBuild (msw)", () => {
     expect(didCreateProductionBuild).toBe(false);
   });
 
-  test("blocks production build when project settings custom code is invalid", async () => {
+  test.each([
+    ["CSS syntax warning", "<style>body { color }</style>"],
+    ["bare CSS warning", "body { color: red; }"],
+  ])(
+    "allows production build when project settings custom code only has %s",
+    async (_label, code) => {
+      let didCreateProductionBuild = false;
+      server.use(
+        ownershipHandler,
+        db.get("Build", () =>
+          json([
+            {
+              ...buildRow,
+              projectSettings: JSON.stringify({
+                meta: { code },
+                compiler: {},
+              }),
+            },
+          ])
+        ),
+        db.get("Asset", () => json([])),
+        db.post("rpc/create_production_build_expected", () => {
+          didCreateProductionBuild = true;
+          return json("build-prod");
+        })
+      );
+
+      await expect(
+        createProductionBuild(
+          {
+            projectId: "proj-1",
+            deployment: {
+              destination: "saas",
+              domains: ["project-domain"],
+              assetsDomain: "project-domain",
+              excludeWstdDomainFromSearch: false,
+            },
+          },
+          createContext()
+        )
+      ).resolves.toMatchObject({ id: "build-prod" });
+      expect(didCreateProductionBuild).toBe(true);
+    }
+  );
+
+  test("blocks production build when project settings custom code has a fatal JS or HTML error", async () => {
     let didCreateProductionBuild = false;
     server.use(
       ownershipHandler,
@@ -1088,7 +1133,7 @@ describe("createProductionBuild (msw)", () => {
           {
             ...buildRow,
             projectSettings: JSON.stringify({
-              meta: { code: "<style>body { color }</style>" },
+              meta: { code: "<script>const x = ;</script>" },
               compiler: {},
             }),
           },
@@ -1114,7 +1159,7 @@ describe("createProductionBuild (msw)", () => {
         },
         createContext()
       )
-    ).rejects.toThrow("Cannot publish: Colon is expected");
+    ).rejects.toThrow("Cannot publish: Unexpected token");
     expect(didCreateProductionBuild).toBe(false);
   });
 });

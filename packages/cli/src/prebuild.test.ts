@@ -9092,6 +9092,25 @@ export const createManagedFormResourceFetch = () => {
       })
     );
 
+    // CSS syntax warnings must not block CLI prebuild.
+    await prebuild({
+      assets: false,
+      template: ["defaults"],
+    });
+    const cssWarningIndex = await readFile(
+      "app/__generated__/_index.tsx",
+      "utf8"
+    );
+    expect(cssWarningIndex).toContain("body { color }");
+
+    await writeSiteData(
+      createSiteData({
+        pageMeta: {
+          code: "<script>const x = ;</script>",
+        },
+      })
+    );
+
     await expect(
       prebuild({
         assets: false,
@@ -9100,12 +9119,12 @@ export const createManagedFormResourceFetch = () => {
     ).rejects.toMatchObject({
       name: "PrePublishAuditError",
       code: "project-custom-code",
-      message: "Cannot publish: Colon is expected",
+      message: expect.stringContaining("Cannot publish: Unexpected token"),
       findings: [
         {
           ruleId: "project-custom-code",
           severity: "error",
-          message: "Colon is expected",
+          message: expect.stringContaining("Unexpected token"),
           location: {},
         },
       ],
@@ -9114,7 +9133,7 @@ export const createManagedFormResourceFetch = () => {
     // Existing generated files must remain untouched when prebuild rejects early.
     await expect(
       readFile("app/__generated__/_index.tsx", "utf8")
-    ).resolves.toBe(previousIndex);
+    ).resolves.toBe(cssWarningIndex);
 
     await writeSiteData(
       createSiteData({
@@ -9124,21 +9143,35 @@ export const createManagedFormResourceFetch = () => {
       })
     );
 
-    const bareCssError = await prebuild({
+    // Bare CSS outside <style> is a warning and must not block CLI prebuild.
+    await prebuild({
+      assets: false,
+      template: ["defaults"],
+    });
+    const bareCssIndex = await readFile("app/__generated__/_index.tsx", "utf8");
+    expect(bareCssIndex).toContain("body { color: red; }");
+
+    await writeSiteData(
+      createSiteData({
+        pageMeta: {
+          code: "<style>body { color: red; }",
+        },
+      })
+    );
+
+    const malformedHtmlError = await prebuild({
       assets: false,
       template: ["defaults"],
     }).catch((error: unknown) => error);
-    expect(bareCssError).toBeInstanceOf(PrePublishAuditError);
-    expect(bareCssError).toMatchObject({
-      code: "bare-css-in-custom-code",
-      message:
-        "Cannot publish: Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
+    expect(malformedHtmlError).toBeInstanceOf(PrePublishAuditError);
+    expect(malformedHtmlError).toMatchObject({
+      code: "project-custom-code",
+      message: "Cannot publish: Entered HTML has a validation error.",
       findings: [
         {
-          ruleId: "bare-css-in-custom-code",
+          ruleId: "project-custom-code",
           severity: "error",
-          message:
-            "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
+          message: "Entered HTML has a validation error.",
           location: {},
         },
       ],
@@ -9147,7 +9180,7 @@ export const createManagedFormResourceFetch = () => {
     await writeSiteData(
       createSiteData({
         pageMeta: {
-          code: "<style>body { color }</style>",
+          code: "<script>const x = ;</script>",
         },
       })
     );
@@ -9160,7 +9193,7 @@ export const createManagedFormResourceFetch = () => {
     });
     await expect(
       readFile("app/__generated__/_index.tsx", "utf8")
-    ).resolves.toContain("body { color }");
+    ).resolves.toContain("const x = ;");
   });
 
   test(

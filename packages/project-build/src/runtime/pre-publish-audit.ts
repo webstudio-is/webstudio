@@ -424,6 +424,109 @@ const getScriptSourceType = (
   return javascriptMimeTypes.has(normalizedType) ? "script" : undefined;
 };
 
+// Only parse5 errors that establish missing/mismatched element tags or broken
+// document head/body structure may block publishing. Comment/CDATA/attribute/
+// character-reference recovery errors remain non-blocking warnings.
+const structuralHtmlParseErrors = new Set([
+  "abandoned-head-element-child",
+  "closing-of-element-with-open-child-elements",
+  "end-tag-without-matching-open-element",
+  "eof-before-tag-name",
+  "eof-in-element-that-can-contain-only-text",
+  "eof-in-script-html-comment-like-text",
+  "eof-in-tag",
+  "misplaced-start-tag-for-head-element",
+  "missing-end-tag-name",
+  "nested-noscript-in-head",
+  "open-elements-left-after-eof",
+]);
+
+// HTML Standard void elements and elements with optional end tags (§13.1.2.4).
+const htmlTagsAllowingOmittedEndTag = new Set([
+  "area",
+  "base",
+  "body",
+  "br",
+  "col",
+  "colgroup",
+  "dd",
+  "dt",
+  "embed",
+  "head",
+  "hr",
+  "html",
+  "img",
+  "input",
+  "li",
+  "link",
+  "meta",
+  "optgroup",
+  "option",
+  "param",
+  "p",
+  "rp",
+  "rt",
+  "source",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "tr",
+  "track",
+  "wbr",
+]);
+
+const hasUnclosedHtmlElement = (
+  nodes: DefaultTreeAdapterMap["childNode"][]
+): boolean => {
+  for (const node of nodes) {
+    if (defaultTreeAdapter.isElementNode(node) === false) {
+      continue;
+    }
+    if (isHtmlElement(node)) {
+      const location = defaultTreeAdapter.getNodeSourceCodeLocation(node);
+      if (
+        location?.startTag !== undefined &&
+        location.endTag === undefined &&
+        htmlTagsAllowingOmittedEndTag.has(node.tagName) === false
+      ) {
+        return true;
+      }
+    }
+    if (hasUnclosedHtmlElement(getHtmlChildNodes(node))) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const parseHeadDocument = (code: string, scriptingEnabled: boolean) => {
+  const parseErrors: { code: string; startOffset: number }[] = [];
+  const document = parse(`${headDocumentPrefix}${code}${headDocumentSuffix}`, {
+    scriptingEnabled,
+    sourceCodeLocationInfo: true,
+    onParseError: ({ code: errorCode, startOffset }) => {
+      parseErrors.push({ code: errorCode, startOffset });
+    },
+  });
+  const htmlElement = findHtmlElement(document.childNodes, "html");
+  const head = findHtmlElement(htmlElement?.childNodes, "head");
+  const body = findHtmlElement(htmlElement?.childNodes, "body");
+  if (head === undefined || body === undefined) {
+    return;
+  }
+  const expectedHeadEnd = headDocumentPrefix.length + code.length;
+  const headEndedNormally =
+    defaultTreeAdapter.getNodeSourceCodeLocation(head)?.endTag?.startOffset ===
+      expectedHeadEnd &&
+    body.childNodes.length === 0 &&
+    defaultTreeAdapter.getNodeSourceCodeLocation(body)?.startTag
+      ?.startOffset ===
+      expectedHeadEnd + "</head>".length;
+  return { head, body, expectedHeadEnd, headEndedNormally, parseErrors };
+};
+
 export const getProjectCustomCodeValidation = (
   code: string | undefined
 ): {
@@ -437,62 +540,88 @@ export const getProjectCustomCodeValidation = (
   const inputHash = hashProjectCustomCode(code);
   const findings: PrePublishAuditFinding[] = [];
   const issues: ProjectCustomCodeIssue[] = [];
-  const addError = (
+  const addFinding = (
     id: string,
     message: string,
-    ruleId: ProjectCustomCodeIssue["code"] = "project-custom-code"
+    options?: {
+      ruleId?: ProjectCustomCodeIssue["code"];
+      severity?: "error" | "warning";
+    }
   ) => {
+    const ruleId = options?.ruleId ?? "project-custom-code";
+    const severity = options?.severity ?? "error";
     findings.push({
       ruleId,
-      severity: "error",
+      severity,
       message,
       location: {},
     });
-    issues.push({
-      type: "projectCustomCode",
-      code: ruleId,
-      id,
-      inputHash,
-    });
+    if (severity === "error") {
+      issues.push({
+        type: "projectCustomCode",
+        code: ruleId,
+        id,
+        inputHash,
+      });
+    }
   };
 
   if (isBareCssStylesheet(code)) {
-    addError(
-      "bare-css",
-      bareCssInProjectCustomCodeMessage,
-      "bare-css-in-custom-code"
-    );
+    addFinding("bare-css", bareCssInProjectCustomCodeMessage, {
+      ruleId: "bare-css-in-custom-code",
+      severity: "warning",
+    });
     return { findings, issues };
   }
 
-  const parseErrors: { code: string; startOffset: number }[] = [];
-  const document = parse(`${headDocumentPrefix}${code}${headDocumentSuffix}`, {
-    scriptingEnabled: false,
-    sourceCodeLocationInfo: true,
-    onParseError: ({ code: errorCode, startOffset }) => {
-      parseErrors.push({ code: errorCode, startOffset });
-    },
-  });
-  const htmlElement = findHtmlElement(document.childNodes, "html");
-  const head = findHtmlElement(htmlElement?.childNodes, "head");
-  const body = findHtmlElement(htmlElement?.childNodes, "body");
-  if (head === undefined || body === undefined) {
-    addError("html-validation", htmlValidationErrorMessage);
+  let parsed = parseHeadDocument(code, false);
+  if (parsed === undefined) {
+    addFinding("html-validation", htmlValidationErrorMessage);
     return { findings, issues };
   }
 
-  const expectedHeadEnd = headDocumentPrefix.length + code.length;
-  const headEndedNormally =
-    defaultTreeAdapter.getNodeSourceCodeLocation(head)?.endTag?.startOffset ===
-      expectedHeadEnd &&
-    body.childNodes.length === 0 &&
-    defaultTreeAdapter.getNodeSourceCodeLocation(body)?.startTag
-      ?.startOffset ===
-      expectedHeadEnd + "</head>".length;
+  if (
+    parsed.headEndedNormally === false &&
+    parsed.parseErrors.length > 0 &&
+    parsed.parseErrors.every(
+      ({ code: errorCode }) =>
+        errorCode === "disallowed-content-in-noscript-in-head"
+    )
+  ) {
+    const scriptedParse = parseHeadDocument(code, true);
+    if (
+      scriptedParse === undefined ||
+      scriptedParse.parseErrors.some(({ code: errorCode }) =>
+        structuralHtmlParseErrors.has(errorCode)
+      )
+    ) {
+      addFinding("html-validation", htmlValidationErrorMessage);
+      return { findings, issues };
+    }
+    addFinding("html-validation", htmlValidationErrorMessage, {
+      severity: "warning",
+    });
+    parsed = scriptedParse;
+  }
+
+  const { head, body, expectedHeadEnd, headEndedNormally, parseErrors } =
+    parsed;
+  const topLevelNodes = [...head.childNodes, ...body.childNodes];
 
   if (headEndedNormally) {
     if (parseErrors.length > 0) {
-      addError("html-validation", htmlValidationErrorMessage);
+      const hasStructuralParseError = parseErrors.some(({ code: errorCode }) =>
+        structuralHtmlParseErrors.has(errorCode)
+      );
+      addFinding("html-validation", htmlValidationErrorMessage, {
+        severity: hasStructuralParseError ? "error" : "warning",
+      });
+      if (hasStructuralParseError) {
+        return { findings, issues };
+      }
+    }
+    if (hasUnclosedHtmlElement(topLevelNodes)) {
+      addFinding("html-validation", htmlValidationErrorMessage);
       return { findings, issues };
     }
   } else {
@@ -501,7 +630,35 @@ export const getProjectCustomCodeValidation = (
       lastBodyNode === undefined
         ? undefined
         : defaultTreeAdapter.getNodeSourceCodeLocation(lastBodyNode)?.endOffset;
-    const bareCssRanges: { startOffset: number; endOffset: number }[] = [];
+    const lastTrailingNode = lastBodyNode ?? head.childNodes.at(-1);
+    const endsWithUnclosedComment =
+      lastTrailingNode !== undefined &&
+      defaultTreeAdapter.isCommentNode(lastTrailingNode) &&
+      (defaultTreeAdapter.getNodeSourceCodeLocation(lastTrailingNode)
+        ?.endOffset ?? 0) > expectedHeadEnd;
+    const headEndTagOffset =
+      defaultTreeAdapter.getNodeSourceCodeLocation(head)?.endTag?.startOffset;
+    const bodyStartTagOffset =
+      defaultTreeAdapter.getNodeSourceCodeLocation(body)?.startTag?.startOffset;
+    const hasExplicitPrematureDocumentTag =
+      (headEndTagOffset !== undefined && headEndTagOffset < expectedHeadEnd) ||
+      (bodyStartTagOffset !== undefined &&
+        bodyStartTagOffset < expectedHeadEnd);
+    const hasStructuralParseError = parseErrors.some(({ code: errorCode }) =>
+      structuralHtmlParseErrors.has(errorCode)
+    );
+
+    if (
+      (lastBodyEnd !== expectedHeadEnd && endsWithUnclosedComment === false) ||
+      hasExplicitPrematureDocumentTag ||
+      hasStructuralParseError ||
+      hasUnclosedHtmlElement(topLevelNodes)
+    ) {
+      addFinding("html-validation", htmlValidationErrorMessage);
+      return { findings, issues };
+    }
+
+    let hasBareCss = false;
     let hasNonCssText = false;
     const nonHeadTags = new Set<string>();
     for (const child of body.childNodes) {
@@ -510,10 +667,7 @@ export const getProjectCustomCodeValidation = (
           continue;
         }
         if (isBareCssStylesheet(child.value)) {
-          const location = defaultTreeAdapter.getNodeSourceCodeLocation(child);
-          if (location != null) {
-            bareCssRanges.push(location);
-          }
+          hasBareCss = true;
         } else {
           hasNonCssText = true;
         }
@@ -525,39 +679,21 @@ export const getProjectCustomCodeValidation = (
       }
     }
 
-    const hasBareCssOnlyParseErrors =
-      parseErrors.length > 0 &&
-      bareCssRanges.length > 0 &&
-      parseErrors.every(
-        ({ code: errorCode, startOffset }) =>
-          errorCode === "invalid-first-character-of-tag-name" &&
-          bareCssRanges.some(
-            (range) =>
-              startOffset >= range.startOffset && startOffset < range.endOffset
-          )
-      );
-
-    if (
-      lastBodyEnd !== expectedHeadEnd ||
-      (parseErrors.length > 0 && hasBareCssOnlyParseErrors === false)
-    ) {
-      addError("html-validation", htmlValidationErrorMessage);
-      return { findings, issues };
-    }
-
-    if (bareCssRanges.length > 0) {
-      addError(
-        "bare-css",
-        bareCssInProjectCustomCodeMessage,
-        "bare-css-in-custom-code"
-      );
+    if (hasBareCss) {
+      addFinding("bare-css", bareCssInProjectCustomCodeMessage, {
+        ruleId: "bare-css-in-custom-code",
+        severity: "warning",
+      });
     } else if (hasNonCssText || nonHeadTags.size === 0) {
-      addError("html-validation", htmlValidationErrorMessage);
+      addFinding("html-validation", htmlValidationErrorMessage, {
+        severity: "warning",
+      });
     }
     for (const tagName of nonHeadTags) {
-      addError(
+      addFinding(
         `non-head-element:${tagName}`,
-        `Placing <${tagName}> element inside a <head> violates HTML spec.`
+        `Placing <${tagName}> element inside a <head> violates HTML spec.`,
+        { severity: "warning" }
       );
     }
   }
@@ -575,7 +711,9 @@ export const getProjectCustomCodeValidation = (
         if (isCssStyleElement(node)) {
           const cssError = getCssSyntaxError(getElementTextContent(node));
           if (cssError !== undefined) {
-            addError(`style-css:${currentStyleIndex}`, cssError);
+            addFinding(`style-css:${currentStyleIndex}`, cssError, {
+              severity: "warning",
+            });
           }
         }
       } else if (node.tagName === "script") {
@@ -590,7 +728,7 @@ export const getProjectCustomCodeValidation = (
               sourceType,
             });
           } catch (error) {
-            addError(
+            addFinding(
               `script-js:${currentScriptIndex}`,
               error instanceof Error && error.message.length > 0
                 ? error.message
@@ -603,7 +741,7 @@ export const getProjectCustomCodeValidation = (
     }
   };
 
-  visitNodes([...head.childNodes, ...body.childNodes]);
+  visitNodes(topLevelNodes);
   return { findings, issues };
 };
 
