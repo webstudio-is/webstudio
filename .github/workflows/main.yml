@@ -39,7 +39,7 @@ jobs:
 
   tests:
     name: tests (${{ matrix.environment }}, ${{ matrix.suite.name }})
-    timeout-minutes: ${{ (matrix.suite.name == 'builder-app' || matrix.suite.name == 'packages') && 12 || 7 }}
+    timeout-minutes: ${{ (matrix.suite.name == 'builder-app' || matrix.suite.name == 'packages') && 12 || (matrix.suite.name == 'cli' && 8) || 7 }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
