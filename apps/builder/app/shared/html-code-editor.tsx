@@ -117,7 +117,6 @@ export const HtmlCodeEditor = forwardRef<
       ref={ref}
       {...props}
       lang="html"
-      color={hasBlockingError ? "error" : undefined}
       invalid={hasBlockingError}
       languageExtensions={extensions}
     />

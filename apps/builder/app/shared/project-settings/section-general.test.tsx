@@ -258,12 +258,13 @@ test("applies native lint diagnostics and autofix inside the maximized editor di
     )
   );
 
-  const editorWrapper = document.body.querySelector<HTMLElement>(
-    '[aria-invalid="true"]'
+  const editorContent = document.body.querySelector<HTMLElement>(
+    '[data-invalid="true"]'
   );
-  const maximizeButton = editorWrapper?.querySelector<HTMLButtonElement>(
-    'button[type="button"]'
-  );
+  const maximizeButton =
+    editorContent?.parentElement?.querySelector<HTMLButtonElement>(
+      'button[type="button"]'
+    );
   expect(maximizeButton).not.toBeNull();
 
   await act(async () => {

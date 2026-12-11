@@ -94,6 +94,9 @@ test("uses native CodeMirror diagnostics and clickable Fix automatically without
       document.body.querySelector('.cm-content[aria-invalid="true"]')
     ).not.toBeNull();
   });
+  expect(document.body.querySelectorAll('[aria-invalid="true"]')).toHaveLength(
+    1
+  );
 
   // Separate InfoCircle tooltip button beside the label is removed for HTML code controls.
   const labelButtons = document.body.querySelectorAll("label ~ button");
