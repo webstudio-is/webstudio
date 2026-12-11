@@ -4,7 +4,10 @@ import { userEvent } from "@vitest/browser/context";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import { $projectSettings } from "~/shared/sync/data-stores";
-import { SectionGeneral } from "./section-general";
+import {
+  getCustomCodeEditorDiagnostics,
+  SectionGeneral,
+} from "./section-general";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -60,9 +63,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("shows blocking error on initial invalid custom code and clears when fixed while keeping draft saves", async () => {
+test("shows native CodeMirror error diagnostics on invalid custom code and clears when fixed while keeping draft saves", async () => {
   $projectSettings.set({
-    meta: { code: "<style>body { color: red; }" },
+    meta: { code: `<meta name="a">\n<div>unclosed` },
     compiler: {},
   });
 
@@ -77,26 +80,48 @@ test("shows blocking error on initial invalid custom code and clears when fixed 
     )
   );
 
-  const status = document.body.querySelector('[role="status"]');
-  expect(status?.textContent).toContain(
-    "Cannot publish: Entered HTML has a validation error."
-  );
-  expect(document.body.querySelector('[aria-invalid="true"]')).not.toBeNull();
+  // Uses native CodeMirror lint UI rather than a separate PanelBanner.
+  expect(document.body.querySelector('[role="status"]')).toBeNull();
+  expect(
+    document.body.querySelector('.cm-content[aria-invalid="true"]')
+  ).not.toBeNull();
 
-  await replaceCodeEditorValue("<style>body { color: red; }</style>");
+  await waitFor(() => {
+    const errorRange = document.body.querySelector<HTMLElement>(
+      ".cm-lintRange-error"
+    );
+    expect(errorRange).not.toBeNull();
+    // Underlines the unclosed <div> tag rather than the entire document.
+    expect(errorRange?.textContent).toBe("<div>");
+  });
+  await userEvent.hover(
+    document.body.querySelector<HTMLElement>(".cm-lintRange-error")!
+  );
+  await waitFor(() => {
+    expect(
+      document.body.querySelector(".cm-tooltip-lint")?.textContent
+    ).toContain("Cannot publish: Entered HTML has a validation error.");
+  });
+
+  await replaceCodeEditorValue(
+    `<meta name="a">\n<style>body { color: red; }</style>`
+  );
 
   expect(executeMutation).toHaveBeenLastCalledWith({
     id: "projectSettings.update",
-    input: { meta: { code: "<style>body { color: red; }</style>" } },
+    input: {
+      meta: { code: `<meta name="a">\n<style>body { color: red; }</style>` },
+    },
   });
 
   await waitFor(() => {
-    expect(document.body.querySelector('[role="status"]')).toBeNull();
+    expect(document.body.querySelector(".cm-lintRange-error")).toBeNull();
+    expect(document.body.querySelector(".cm-lintRange-warning")).toBeNull();
     expect(document.body.querySelector('[aria-invalid="true"]')).toBeNull();
   });
 });
 
-test("debounces validation while typing, shows warning-only findings without aria-invalid, and saves drafts regardless of findings", async () => {
+test("shows warning-only diagnostics without aria-invalid, uses local ranges for script/style errors, and saves drafts", async () => {
   act(() =>
     root.render(
       <TooltipProvider delayDuration={0}>
@@ -108,44 +133,47 @@ test("debounces validation while typing, shows warning-only findings without ari
     )
   );
 
-  expect(document.body.querySelector('[role="status"]')).toBeNull();
+  const scriptErrorCode = `<meta name="a"><script>const x = ;</script>`;
+  await replaceCodeEditorValue(scriptErrorCode);
+
+  // Draft saves immediately regardless of findings.
+  expect(executeMutation).toHaveBeenLastCalledWith({
+    id: "projectSettings.update",
+    input: { meta: { code: scriptErrorCode } },
+  });
+
+  await waitFor(() => {
+    const warningRange = document.body.querySelector(".cm-lintRange-warning");
+    expect(warningRange).not.toBeNull();
+    expect(warningRange?.textContent).toBe(";");
+  });
+  expect(document.body.querySelector(".cm-lintRange-error")).toBeNull();
+  expect(document.body.querySelector('[aria-invalid="true"]')).toBeNull();
 
   const bareCss = "body { color: red; }";
   await replaceCodeEditorValue(bareCss);
 
-  // Draft saves immediately even with findings, while validation is debounced.
-  expect(executeMutation).toHaveBeenLastCalledWith({
-    id: "projectSettings.update",
-    input: { meta: { code: bareCss } },
-  });
-  expect(document.body.querySelector('[role="status"]')).toBeNull();
-
   await waitFor(() => {
-    const status = document.body.querySelector('[role="status"]');
-    expect(status?.textContent).toContain(
+    const warningRange = document.body.querySelector<HTMLElement>(
+      ".cm-lintRange-warning"
+    );
+    expect(warningRange).not.toBeNull();
+    expect(warningRange?.textContent).toBe(bareCss);
+  });
+  await userEvent.hover(
+    document.body.querySelector<HTMLElement>(".cm-lintRange-warning")!
+  );
+  await waitFor(() => {
+    expect(
+      document.body.querySelector(".cm-tooltip-lint")?.textContent
+    ).toContain(
       "Publish warning: Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text."
     );
   });
   expect(document.body.querySelector('[aria-invalid="true"]')).toBeNull();
-
-  const brokenHtml = "<style>body { color: red; }";
-  await replaceCodeEditorValue(brokenHtml);
-
-  expect(executeMutation).toHaveBeenLastCalledWith({
-    id: "projectSettings.update",
-    input: { meta: { code: brokenHtml } },
-  });
-
-  await waitFor(() => {
-    const status = document.body.querySelector('[role="status"]');
-    expect(status?.textContent).toContain(
-      "Cannot publish: Entered HTML has a validation error."
-    );
-    expect(document.body.querySelector('[aria-invalid="true"]')).not.toBeNull();
-  });
 });
 
-test("validates asynchronously loaded projectSettings (dashboard mode) and over-limit custom code", async () => {
+test("validates asynchronously loaded projectSettings and over-limit custom code with native diagnostics", async () => {
   $projectSettings.set(undefined);
 
   act(() =>
@@ -159,7 +187,7 @@ test("validates asynchronously loaded projectSettings (dashboard mode) and over-
     )
   );
 
-  expect(document.body.querySelector('[role="status"]')).toBeNull();
+  expect(document.body.querySelector('[aria-invalid="true"]')).toBeNull();
 
   act(() => {
     $projectSettings.set({
@@ -168,58 +196,54 @@ test("validates asynchronously loaded projectSettings (dashboard mode) and over-
     });
   });
 
-  expect(document.body.querySelector('[role="status"]')?.textContent).toContain(
-    "Cannot publish: Entered HTML has a validation error."
-  );
-  expect(document.body.querySelector('[aria-invalid="true"]')).not.toBeNull();
+  await waitFor(() => {
+    expect(document.body.querySelector(".cm-lintRange-error")).not.toBeNull();
+    expect(
+      document.body.querySelector('.cm-content[aria-invalid="true"]')
+    ).not.toBeNull();
+  });
 
+  // Clear back to valid code first so the over-limit assertion cannot pass
+  // vacuously on the previous error state.
   act(() => {
     $projectSettings.set({
-      meta: { code: `<!-- ${"a".repeat(50_001 - 9)} -->` },
+      meta: { code: `<meta name="ok">` },
       compiler: {},
     });
   });
 
-  expect(document.body.querySelector('[role="status"]')?.textContent).toContain(
-    "Cannot publish: Custom code exceeds 50,000 characters."
-  );
-  expect(document.body.querySelector('[aria-invalid="true"]')).not.toBeNull();
-});
-
-test("flushes custom code validation immediately on editor blur", async () => {
-  act(() =>
-    root.render(
-      <TooltipProvider delayDuration={0}>
-        <SectionGeneral
-          projectId="project-1"
-          executeMutation={executeMutation}
-        />
-      </TooltipProvider>
-    )
-  );
-
-  await replaceCodeEditorValue("body { color: red; }");
-  // Still debounced immediately after edit.
-  expect(document.body.querySelector('[role="status"]')).toBeNull();
-
-  const cmContent = document.body.querySelector<HTMLElement>(".cm-content");
-  expect(cmContent).not.toBeNull();
-  act(() => {
-    cmContent?.blur();
+  await waitFor(() => {
+    expect(document.body.querySelector(".cm-lintRange-error")).toBeNull();
+    expect(document.body.querySelector('[aria-invalid="true"]')).toBeNull();
   });
 
-  expect(document.body.querySelector('[role="status"]')?.textContent).toContain(
-    "Publish warning: Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text."
-  );
-  expect(document.body.querySelector('[aria-invalid="true"]')).toBeNull();
+  const oversizedCode = `<!-- ${"a".repeat(50_001 - 9)} -->`;
+  act(() => {
+    $projectSettings.set({
+      meta: { code: oversizedCode },
+      compiler: {},
+    });
+  });
+
+  await waitFor(() => {
+    expect(document.body.querySelector(".cm-lintRange-error")).not.toBeNull();
+    expect(
+      document.body.querySelector('.cm-content[aria-invalid="true"]')
+    ).not.toBeNull();
+  });
+  expect(getCustomCodeEditorDiagnostics(oversizedCode)).toEqual([
+    {
+      from: 0,
+      to: oversizedCode.length,
+      severity: "error",
+      message: "Cannot publish: Custom code exceeds 50,000 characters.",
+    },
+  ]);
 });
 
-test("caps rendered custom code findings with the shared audit limit in a bounded scrollable banner", () => {
-  const manyWarningsCode = "<script>+</script>".repeat(505);
-  expect(manyWarningsCode.length).toBeLessThan(50_000);
-
+test("applies the same native lint diagnostics and invalid state inside the maximized editor dialog", async () => {
   $projectSettings.set({
-    meta: { code: manyWarningsCode },
+    meta: { code: `<meta name="a">\n<div>unclosed` },
     compiler: {},
   });
 
@@ -234,17 +258,41 @@ test("caps rendered custom code findings with the shared audit limit in a bounde
     )
   );
 
-  const status = document.body.querySelector<HTMLElement>('[role="status"]');
-  expect(status).not.toBeNull();
-  expect(status?.textContent).toContain(
-    "Publish warning: 6 additional audit findings were omitted from this report."
+  const editorWrapper = document.body.querySelector<HTMLElement>(
+    '[aria-invalid="true"]'
   );
+  const maximizeButton = editorWrapper?.querySelector<HTMLButtonElement>(
+    'button[type="button"]'
+  );
+  expect(maximizeButton).not.toBeNull();
 
-  const list = status?.querySelector<HTMLElement>("div");
-  expect(list).not.toBeNull();
-  expect(list?.children).toHaveLength(500);
-  const listStyle = list ? window.getComputedStyle(list) : undefined;
-  expect(listStyle?.maxHeight).toBe("160px");
-  expect(listStyle?.overflowY).toBe("auto");
-  expect(document.body.querySelector('[aria-invalid="true"]')).toBeNull();
+  await act(async () => {
+    maximizeButton?.click();
+  });
+
+  await waitFor(() => {
+    const dialog = document.body.querySelector("[data-editor-dialog-content]");
+    expect(dialog).not.toBeNull();
+    expect(
+      dialog?.querySelector('.cm-content[aria-invalid="true"]')
+    ).not.toBeNull();
+    expect(dialog?.querySelector(".cm-lintRange-error")?.textContent).toBe(
+      "<div>"
+    );
+  });
+});
+
+test("caps custom code editor diagnostics with the shared 500-finding audit limit", () => {
+  const manyWarningsCode = "<script>+</script>".repeat(505);
+  expect(manyWarningsCode.length).toBeLessThan(50_000);
+
+  const diagnostics = getCustomCodeEditorDiagnostics(manyWarningsCode);
+  expect(diagnostics).toHaveLength(500);
+  expect(diagnostics.at(-1)).toEqual({
+    from: 0,
+    to: manyWarningsCode.length,
+    severity: "warning",
+    message:
+      "Publish warning: 6 additional audit findings were omitted from this report.",
+  });
 });

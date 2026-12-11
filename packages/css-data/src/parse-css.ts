@@ -83,16 +83,23 @@ export const parseSingleCssDeclaration = (
   };
 };
 
-export const getCssSyntaxError = (css: string): string | undefined => {
+export type CssSyntaxError = {
+  message: string;
+  offset?: number;
+};
+
+export const getCssSyntaxErrorDetails = (
+  css: string
+): CssSyntaxError | undefined => {
   if (css.trim().length === 0) {
     return;
   }
   const endRule = ".__webstudio_css_end__{--webstudio-css-end:1}";
-  let message: string | undefined;
+  let syntaxError: CssSyntaxError | undefined;
   try {
     const stylesheet = csstree.parse(`${css}\n${endRule}`, {
       onParseError: (
-        error: { message: string },
+        error: { message: string; offset?: number },
         fallbackNode?: csstree.CssNode | null
       ) => {
         // css-tree's Condition parser speculatively tries SupportsDeclaration
@@ -100,26 +107,43 @@ export const getCssSyntaxError = (css: string): string | undefined => {
         if (fallbackNode === null) {
           return;
         }
-        message ??= error.message;
+        syntaxError ??= {
+          message: error.message,
+          offset:
+            typeof error.offset === "number"
+              ? Math.min(error.offset, css.length)
+              : undefined,
+        };
       },
     });
-    if (message !== undefined) {
-      return message;
+    if (syntaxError !== undefined) {
+      return syntaxError;
     }
     const lastRule =
       stylesheet.type === "StyleSheet"
         ? stylesheet.children.toArray().at(-1)
         : undefined;
     if (lastRule?.type !== "Rule" || csstree.generate(lastRule) !== endRule) {
-      return "Unexpected end of input";
+      return { message: "Unexpected end of input", offset: css.length };
     }
     return;
   } catch (error) {
-    return error instanceof Error && error.message.length > 0
-      ? error.message
-      : "Unexpected input";
+    const offset =
+      typeof (error as { offset?: unknown })?.offset === "number"
+        ? Math.min((error as { offset: number }).offset, css.length)
+        : undefined;
+    return {
+      message:
+        error instanceof Error && error.message.length > 0
+          ? error.message
+          : "Unexpected input",
+      offset,
+    };
   }
 };
+
+export const getCssSyntaxError = (css: string): string | undefined =>
+  getCssSyntaxErrorDetails(css)?.message;
 
 export const hasCssSyntaxError = (css: string): boolean =>
   getCssSyntaxError(css) !== undefined;

@@ -1,7 +1,10 @@
 import { parse as parseJavaScript } from "acorn";
 import * as csstree from "css-tree";
 import { defaultTreeAdapter, html, type DefaultTreeAdapterMap } from "parse5";
-import { getCssSyntaxError } from "@webstudio-is/css-data";
+import {
+  getCssSyntaxError,
+  getCssSyntaxErrorDetails,
+} from "@webstudio-is/css-data";
 import {
   getPagePath,
   getPublishablePages,
@@ -23,6 +26,7 @@ import {
   getHtmlChildNodes,
   htmlCodeMaxChars,
   inspectHtmlFragment,
+  type HtmlSourceRange,
 } from "./html-fragment";
 
 export type PrePublishAuditFinding = {
@@ -319,6 +323,102 @@ export type ProjectCustomCodeIssue = {
   inputHash: string;
 };
 
+export type ProjectCustomCodeDiagnostic = {
+  finding: PrePublishAuditFinding;
+  from: number;
+  to: number;
+};
+
+const normalizeDiagnosticRange = (
+  source: string,
+  range?: HtmlSourceRange,
+  bounds?: HtmlSourceRange
+): HtmlSourceRange => {
+  const min = bounds === undefined ? 0 : Math.max(0, bounds.from);
+  const max =
+    bounds === undefined ? source.length : Math.min(source.length, bounds.to);
+  if (max <= min) {
+    if (source.length === 0) {
+      return { from: 0, to: 0 };
+    }
+    const from = Math.max(0, Math.min(min, source.length - 1));
+    return { from, to: Math.min(source.length, from + 1) };
+  }
+  if (range === undefined) {
+    return { from: min, to: max };
+  }
+  const from = Math.max(min, Math.min(range.from, max));
+  const to = Math.max(from, Math.min(range.to, max));
+  if (from < to) {
+    return { from, to };
+  }
+  if (from < max) {
+    return { from, to: from + 1 };
+  }
+  let visibleEnd = max;
+  while (visibleEnd > min && /\s/.test(source[visibleEnd - 1])) {
+    visibleEnd -= 1;
+  }
+  if (visibleEnd > min) {
+    return { from: visibleEnd - 1, to: visibleEnd };
+  }
+  return { from: Math.max(min, max - 1), to: max };
+};
+
+const getTrimmedTextRange = (
+  source: string,
+  node: DefaultTreeAdapterMap["textNode"]
+): HtmlSourceRange | undefined => {
+  const location = defaultTreeAdapter.getNodeSourceCodeLocation(node);
+  if (location === undefined || location === null) {
+    return undefined;
+  }
+  let from = Math.max(0, location.startOffset);
+  let to = Math.min(source.length, location.endOffset);
+  while (from < to && /[\t\n\f\r ]/.test(source[from])) {
+    from += 1;
+  }
+  while (to > from && /[\t\n\f\r ]/.test(source[to - 1])) {
+    to -= 1;
+  }
+  return { from, to };
+};
+
+const getElementContentBounds = (
+  source: string,
+  node: DefaultTreeAdapterMap["element"]
+): HtmlSourceRange => {
+  const location = defaultTreeAdapter.getNodeSourceCodeLocation(node);
+  const from = location?.startTag?.endOffset ?? location?.startOffset ?? 0;
+  const to =
+    location?.endTag?.startOffset ?? location?.endOffset ?? source.length;
+  return {
+    from: Math.max(0, Math.min(from, source.length)),
+    to: Math.max(0, Math.min(to, source.length)),
+  };
+};
+
+const getCssDiagnosticRange = (
+  source: string,
+  bounds: HtmlSourceRange,
+  offset: number | undefined
+): HtmlSourceRange => {
+  if (offset === undefined) {
+    return normalizeDiagnosticRange(source, bounds, bounds);
+  }
+  const from = Math.min(bounds.from + offset, bounds.to);
+  let to = from;
+  while (
+    to < bounds.to &&
+    source[to] !== "\n" &&
+    source[to] !== ";" &&
+    source[to] !== "}"
+  ) {
+    to += 1;
+  }
+  return normalizeDiagnosticRange(source, { from, to }, bounds);
+};
+
 const hashProjectCustomCode = (code: string): string => {
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b1;
@@ -389,35 +489,48 @@ const getScriptSourceType = (
   return javascriptMimeTypes.has(normalizedType) ? "script" : undefined;
 };
 
-export const getProjectCustomCodeValidation = (
-  code: string | undefined
+const validateProjectCustomCode = (
+  code: string | undefined,
+  options?: { includeDiagnostics?: boolean }
 ): {
   findings: PrePublishAuditFinding[];
   issues: ProjectCustomCodeIssue[];
+  diagnostics: ProjectCustomCodeDiagnostic[];
 } => {
   if (code === undefined || trimAsciiWhitespace(code).length === 0) {
-    return { findings: [], issues: [] };
+    return { findings: [], issues: [], diagnostics: [] };
   }
 
+  const includeDiagnostics = options?.includeDiagnostics === true;
   const inputHash = hashProjectCustomCode(code);
   const findings: PrePublishAuditFinding[] = [];
   const issues: ProjectCustomCodeIssue[] = [];
+  const diagnostics: ProjectCustomCodeDiagnostic[] = [];
   const addFinding = (
     id: string,
     message: string,
-    options?: {
+    findingOptions?: {
       ruleId?: ProjectCustomCodeIssue["code"];
       severity?: "error" | "warning";
+      getRange?: () => HtmlSourceRange | undefined;
     }
   ) => {
-    const ruleId = options?.ruleId ?? "project-custom-code";
-    const severity = options?.severity ?? "error";
-    findings.push({
+    const ruleId = findingOptions?.ruleId ?? "project-custom-code";
+    const severity = findingOptions?.severity ?? "error";
+    const finding: PrePublishAuditFinding = {
       ruleId,
       severity,
       message,
       location: {},
-    });
+    };
+    findings.push(finding);
+    if (includeDiagnostics) {
+      const { from, to } = normalizeDiagnosticRange(
+        code,
+        findingOptions?.getRange?.()
+      );
+      diagnostics.push({ finding, from, to });
+    }
     if (severity === "error") {
       issues.push({
         type: "projectCustomCode",
@@ -429,31 +542,43 @@ export const getProjectCustomCodeValidation = (
   };
 
   if (code.length > htmlCodeMaxChars) {
-    addFinding("max-length", "Custom code exceeds 50,000 characters.");
-    return { findings, issues };
+    addFinding("max-length", "Custom code exceeds 50,000 characters.", {
+      getRange: () => ({ from: 0, to: code.length }),
+    });
+    return { findings, issues, diagnostics };
   }
 
   if (isBareCssStylesheet(code)) {
     addFinding("bare-css", bareCssInProjectCustomCodeMessage, {
       ruleId: "bare-css-in-custom-code",
       severity: "warning",
+      getRange: () => ({ from: 0, to: code.length }),
     });
-    return { findings, issues };
+    return { findings, issues, diagnostics };
   }
 
   // Parse as a <head> HTML fragment with scriptingEnabled: false to match
   // htmlToJsx while applying non-blocking head-placement warnings.
-  const { fragment, parseErrors, hasStructuralError, disallowedHeadTagNames } =
-    inspectHtmlFragment(code, {
-      context: "head",
-      scriptingEnabled: false,
-    });
+  const {
+    fragment,
+    parseErrors,
+    hasStructuralError,
+    structuralErrorRange,
+    disallowedHeadTags,
+  } = inspectHtmlFragment(code, {
+    context: "head",
+    scriptingEnabled: false,
+  });
 
   if (hasStructuralError) {
-    addFinding("html-validation", htmlValidationErrorMessage);
-    return { findings, issues };
+    addFinding("html-validation", htmlValidationErrorMessage, {
+      getRange: () => structuralErrorRange,
+    });
+    return { findings, issues, diagnostics };
   }
 
+  let bareCssRange: HtmlSourceRange | undefined;
+  let nonCssTextRange: HtmlSourceRange | undefined;
   let hasBareCss = false;
   let hasNonCssText = false;
   for (const child of fragment.childNodes) {
@@ -463,8 +588,14 @@ export const getProjectCustomCodeValidation = (
       }
       if (isBareCssStylesheet(child.value)) {
         hasBareCss = true;
+        if (includeDiagnostics) {
+          bareCssRange ??= getTrimmedTextRange(code, child);
+        }
       } else {
         hasNonCssText = true;
+        if (includeDiagnostics) {
+          nonCssTextRange ??= getTrimmedTextRange(code, child);
+        }
       }
     }
   }
@@ -473,17 +604,27 @@ export const getProjectCustomCodeValidation = (
     addFinding("bare-css", bareCssInProjectCustomCodeMessage, {
       ruleId: "bare-css-in-custom-code",
       severity: "warning",
+      getRange: () => bareCssRange,
     });
   } else if (hasNonCssText || parseErrors.length > 0) {
+    const firstParseError = parseErrors[0];
     addFinding("html-validation", htmlValidationErrorMessage, {
       severity: "warning",
+      getRange: () =>
+        nonCssTextRange ??
+        (firstParseError === undefined
+          ? undefined
+          : {
+              from: firstParseError.startOffset,
+              to: firstParseError.endOffset,
+            }),
     });
   }
-  for (const tagName of disallowedHeadTagNames) {
+  for (const { tagName, range } of disallowedHeadTags) {
     addFinding(
       `non-head-element:${tagName}`,
       `Placing <${tagName}> element inside a <head> violates HTML spec.`,
-      { severity: "warning" }
+      { severity: "warning", getRange: () => range }
     );
   }
 
@@ -498,10 +639,16 @@ export const getProjectCustomCodeValidation = (
         const currentStyleIndex = styleIndex;
         styleIndex += 1;
         if (isCssStyleElement(node)) {
-          const cssError = getCssSyntaxError(getElementTextContent(node));
+          const cssError = getCssSyntaxErrorDetails(
+            getElementTextContent(node)
+          );
           if (cssError !== undefined) {
-            addFinding(`style-css:${currentStyleIndex}`, cssError, {
+            addFinding(`style-css:${currentStyleIndex}`, cssError.message, {
               severity: "warning",
+              getRange: () => {
+                const bounds = getElementContentBounds(code, node);
+                return getCssDiagnosticRange(code, bounds, cssError.offset);
+              },
             });
           }
         }
@@ -522,7 +669,31 @@ export const getProjectCustomCodeValidation = (
               error instanceof Error && error.message.length > 0
                 ? error.message
                 : htmlValidationErrorMessage,
-              { severity: "warning" }
+              {
+                severity: "warning",
+                getRange: () => {
+                  const bounds = getElementContentBounds(code, node);
+                  const pos =
+                    typeof (error as { pos?: unknown })?.pos === "number"
+                      ? (error as { pos: number }).pos
+                      : undefined;
+                  const raisedAt =
+                    typeof (error as { raisedAt?: unknown })?.raisedAt ===
+                    "number"
+                      ? (error as { raisedAt: number }).raisedAt
+                      : undefined;
+                  return pos === undefined
+                    ? bounds
+                    : normalizeDiagnosticRange(
+                        code,
+                        {
+                          from: bounds.from + pos,
+                          to: bounds.from + (raisedAt ?? pos),
+                        },
+                        bounds
+                      );
+                },
+              }
             );
           }
         }
@@ -532,8 +703,23 @@ export const getProjectCustomCodeValidation = (
   };
 
   visitNodes(fragment.childNodes);
+  return { findings, issues, diagnostics };
+};
+
+export const getProjectCustomCodeValidation = (
+  code: string | undefined
+): {
+  findings: PrePublishAuditFinding[];
+  issues: ProjectCustomCodeIssue[];
+} => {
+  const { findings, issues } = validateProjectCustomCode(code);
   return { findings, issues };
 };
+
+export const getProjectCustomCodeDiagnostics = (
+  code: string | undefined
+): ProjectCustomCodeDiagnostic[] =>
+  validateProjectCustomCode(code, { includeDiagnostics: true }).diagnostics;
 
 export const getProjectCustomCodeFindings = (
   code: string | undefined

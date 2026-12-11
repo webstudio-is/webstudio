@@ -16,6 +16,7 @@ import {
 } from "@webstudio-is/template";
 import {
   formatPrePublishAuditFinding,
+  getProjectCustomCodeDiagnostics,
   getProjectCustomCodeFindings,
   getProjectCustomCodeValidation,
   limitPrePublishAuditFindings,
@@ -1176,4 +1177,83 @@ test("enforces the shared 50,000-character limit for project custom code before 
       },
     ],
   });
+});
+
+test("reports precise parser source ranges for local custom-code diagnostics and whole-snippet ranges for document-wide findings", () => {
+  const unclosedTagCode = `<meta name="a">\n<div>unclosed`;
+  const [unclosedDiagnostic] = getProjectCustomCodeDiagnostics(unclosedTagCode);
+  expect(unclosedDiagnostic?.finding.severity).toBe("error");
+  expect(
+    unclosedTagCode.slice(unclosedDiagnostic.from, unclosedDiagnostic.to)
+  ).toBe("<div>");
+
+  const strayClosingCode = `<meta name="a"></script>`;
+  const [strayDiagnostic] = getProjectCustomCodeDiagnostics(strayClosingCode);
+  expect(strayDiagnostic?.finding.severity).toBe("error");
+  expect(strayClosingCode.slice(strayDiagnostic.from, strayDiagnostic.to)).toBe(
+    "</script>"
+  );
+
+  const nonHeadTagCode = `<meta name="a">\n<div class="banner">ok</div>`;
+  const [nonHeadDiagnostic] = getProjectCustomCodeDiagnostics(nonHeadTagCode);
+  expect(nonHeadDiagnostic?.finding.severity).toBe("warning");
+  expect(
+    nonHeadTagCode.slice(nonHeadDiagnostic.from, nonHeadDiagnostic.to)
+  ).toBe('<div class="banner">');
+
+  const styleCode = `<meta name="a">\n<style>\n  body { color: red; }\n  a { color red; }\n</style>`;
+  const [styleDiagnostic] = getProjectCustomCodeDiagnostics(styleCode);
+  expect(styleDiagnostic?.finding.severity).toBe("warning");
+  expect(styleDiagnostic.from).toBeGreaterThan(styleCode.indexOf("<style>"));
+  expect(styleDiagnostic.to).toBeLessThanOrEqual(styleCode.indexOf("</style>"));
+  expect(styleDiagnostic.to - styleDiagnostic.from).toBeLessThan(
+    styleCode.length
+  );
+
+  const scriptCode = `<meta name="a">\n<script>\n  const ok = 1;\n  const broken = ;\n</script>`;
+  const [scriptDiagnostic] = getProjectCustomCodeDiagnostics(scriptCode);
+  expect(scriptDiagnostic?.finding.severity).toBe("warning");
+  expect(scriptCode.slice(scriptDiagnostic.from, scriptDiagnostic.to)).toBe(
+    ";"
+  );
+
+  const bareCssCode = "body { color: red; }";
+  const [bareCssDiagnostic] = getProjectCustomCodeDiagnostics(bareCssCode);
+  expect(bareCssDiagnostic?.finding.severity).toBe("warning");
+  expect({ from: bareCssDiagnostic.from, to: bareCssDiagnostic.to }).toEqual({
+    from: 0,
+    to: bareCssCode.length,
+  });
+
+  const oversizedCode = `<!-- ${"a".repeat(50_001 - 9)} -->`;
+  const [oversizedDiagnostic] = getProjectCustomCodeDiagnostics(oversizedCode);
+  expect(oversizedDiagnostic?.finding.severity).toBe("error");
+  expect({
+    from: oversizedDiagnostic.from,
+    to: oversizedDiagnostic.to,
+  }).toEqual({
+    from: 0,
+    to: oversizedCode.length,
+  });
+});
+
+test("underlines the preceding visible code character for HTML, CSS, and JS EOF errors followed by trailing newlines", () => {
+  const htmlEofCode = `<style>body { color: red; }\n`;
+  const [htmlEofDiagnostic] = getProjectCustomCodeDiagnostics(htmlEofCode);
+  expect(htmlEofDiagnostic?.finding.severity).toBe("error");
+  expect(htmlEofCode.slice(htmlEofDiagnostic.from, htmlEofDiagnostic.to)).toBe(
+    "}"
+  );
+
+  const cssEofCode = `<style>\n  body { color: red;\n</style>`;
+  const [cssEofDiagnostic] = getProjectCustomCodeDiagnostics(cssEofCode);
+  expect(cssEofDiagnostic?.finding.severity).toBe("warning");
+  expect(cssEofCode.slice(cssEofDiagnostic.from, cssEofDiagnostic.to)).toBe(
+    ";"
+  );
+
+  const jsEofCode = `<script>\n  function f() {\n    const a = 1;\n</script>`;
+  const [jsEofDiagnostic] = getProjectCustomCodeDiagnostics(jsEofCode);
+  expect(jsEofDiagnostic?.finding.severity).toBe("warning");
+  expect(jsEofCode.slice(jsEofDiagnostic.from, jsEofDiagnostic.to)).toBe(";");
 });

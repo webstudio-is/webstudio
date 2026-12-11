@@ -10,6 +10,17 @@ import { voidHtmlTags } from "@webstudio-is/html-data";
 
 export type HtmlFragmentContext = "body" | "head";
 
+export type HtmlSourceRange = {
+  from: number;
+  to: number;
+};
+
+export type HtmlFragmentParseError = {
+  code: string;
+  startOffset: number;
+  endOffset: number;
+};
+
 export const htmlCodeMaxChars = 50_000;
 
 const headFragmentContext = defaultTreeAdapter.createElement(
@@ -108,9 +119,9 @@ export const parseHtmlFragment = (
   }
 ): {
   fragment: DefaultTreeAdapterMap["documentFragment"];
-  parseErrors: { code: string; startOffset: number }[];
+  parseErrors: HtmlFragmentParseError[];
 } => {
-  const parseErrors: { code: string; startOffset: number }[] = [];
+  const parseErrors: HtmlFragmentParseError[] = [];
   const parseOptions = {
     ...(options?.scriptingEnabled === undefined
       ? {}
@@ -119,11 +130,13 @@ export const parseHtmlFragment = (
     onParseError: ({
       code,
       startOffset,
+      endOffset,
     }: {
       code: string;
       startOffset: number;
+      endOffset: number;
     }) => {
-      parseErrors.push({ code, startOffset });
+      parseErrors.push({ code, startOffset, endOffset });
     },
   };
   const fragment =
@@ -133,10 +146,10 @@ export const parseHtmlFragment = (
   return { fragment, parseErrors };
 };
 
-const hasUnclosedElement = (
+const findUnclosedElementRange = (
   source: string,
   nodes: DefaultTreeAdapterMap["childNode"][]
-): boolean => {
+): HtmlSourceRange | undefined => {
   for (const node of nodes) {
     if (defaultTreeAdapter.isElementNode(node) === false) {
       continue;
@@ -145,7 +158,10 @@ const hasUnclosedElement = (
     if (location?.startTag !== undefined && location.endTag === undefined) {
       if (node.namespaceURI === html.NS.HTML) {
         if (htmlTagsAllowingOmittedEndTag.has(node.tagName) === false) {
-          return true;
+          return {
+            from: location.startTag.startOffset,
+            to: location.startTag.endOffset,
+          };
         }
       } else if (
         isSelfClosingStartTag(
@@ -155,26 +171,40 @@ const hasUnclosedElement = (
           )
         ) === false
       ) {
-        return true;
+        return {
+          from: location.startTag.startOffset,
+          to: location.startTag.endOffset,
+        };
       }
     }
-    if (hasUnclosedElement(source, getHtmlChildNodes(node))) {
-      return true;
+    const childRange = findUnclosedElementRange(
+      source,
+      getHtmlChildNodes(node)
+    );
+    if (childRange !== undefined) {
+      return childRange;
     }
   }
-  return false;
+  return undefined;
 };
 
-const hasHtmlFragmentStructuralError = (
+const getHtmlFragmentStructuralErrorRange = (
   source: string,
   fragment: DefaultTreeAdapterMap["documentFragment"],
-  parseErrors: readonly { code: string }[]
-) => {
-  if (
-    parseErrors.some(({ code }) => structuralHtmlParseErrors.has(code)) ||
-    hasUnclosedElement(source, fragment.childNodes)
-  ) {
-    return true;
+  parseErrors: readonly HtmlFragmentParseError[]
+): HtmlSourceRange | undefined => {
+  const structuralParseError = parseErrors.find(({ code }) =>
+    structuralHtmlParseErrors.has(code)
+  );
+  if (structuralParseError !== undefined) {
+    return {
+      from: structuralParseError.startOffset,
+      to: structuralParseError.endOffset,
+    };
+  }
+  const unclosedRange = findUnclosedElementRange(source, fragment.childNodes);
+  if (unclosedRange !== undefined) {
+    return unclosedRange;
   }
   // Union top-level node ranges so balanced foster-parented markup (e.g.
   // <table><div>moved</div></table>) stays non-blocking while dropped stray
@@ -183,13 +213,13 @@ const hasHtmlFragmentStructuralError = (
   for (const node of fragment.childNodes) {
     const location = defaultTreeAdapter.getNodeSourceCodeLocation(node);
     if (location === undefined || location === null) {
-      return true;
+      return { from: 0, to: source.length };
     }
     const endOffset = defaultTreeAdapter.isCommentNode(node)
       ? Math.min(location.endOffset, source.length)
       : location.endOffset;
     if (endOffset > source.length) {
-      return true;
+      return { from: 0, to: source.length };
     }
     ranges.push({ start: location.startOffset, end: endOffset });
   }
@@ -199,13 +229,16 @@ const hasHtmlFragmentStructuralError = (
   let coveredEnd = 0;
   for (const range of ranges) {
     if (range.start > coveredEnd) {
-      return true;
+      return { from: coveredEnd, to: range.start };
     }
     if (range.end > coveredEnd) {
       coveredEnd = range.end;
     }
   }
-  return coveredEnd !== source.length;
+  if (coveredEnd !== source.length) {
+    return { from: coveredEnd, to: source.length };
+  }
+  return undefined;
 };
 
 export const inspectHtmlFragment = (
@@ -216,18 +249,22 @@ export const inspectHtmlFragment = (
   }
 ): {
   fragment: DefaultTreeAdapterMap["documentFragment"];
-  parseErrors: { code: string; startOffset: number }[];
+  parseErrors: HtmlFragmentParseError[];
   hasStructuralError: boolean;
+  structuralErrorRange?: HtmlSourceRange;
   disallowedHeadTagNames: string[];
+  disallowedHeadTags: { tagName: string; range?: HtmlSourceRange }[];
 } => {
   const context = options?.context ?? "body";
   const { fragment, parseErrors } = parseHtmlFragment(value, options);
-  const hasStructuralError = hasHtmlFragmentStructuralError(
+  const structuralErrorRange = getHtmlFragmentStructuralErrorRange(
     value,
     fragment,
     parseErrors
   );
+  const hasStructuralError = structuralErrorRange !== undefined;
   const disallowedHeadTagNames: string[] = [];
+  const disallowedHeadTags: { tagName: string; range?: HtmlSourceRange }[] = [];
   if (context === "head" && hasStructuralError === false) {
     const seen = new Set<string>();
     for (const child of fragment.childNodes) {
@@ -237,7 +274,18 @@ export const inspectHtmlFragment = (
         seen.has(child.tagName) === false
       ) {
         seen.add(child.tagName);
+        const location = defaultTreeAdapter.getNodeSourceCodeLocation(child);
+        const range =
+          location?.startTag !== undefined
+            ? {
+                from: location.startTag.startOffset,
+                to: location.startTag.endOffset,
+              }
+            : location !== undefined && location !== null
+              ? { from: location.startOffset, to: location.endOffset }
+              : undefined;
         disallowedHeadTagNames.push(child.tagName);
+        disallowedHeadTags.push({ tagName: child.tagName, range });
       }
     }
   }
@@ -245,6 +293,8 @@ export const inspectHtmlFragment = (
     fragment,
     parseErrors,
     hasStructuralError,
+    structuralErrorRange,
     disallowedHeadTagNames,
+    disallowedHeadTags,
   };
 };

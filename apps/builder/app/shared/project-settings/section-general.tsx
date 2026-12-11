@@ -1,11 +1,11 @@
-import { useId, useMemo, useRef, useState, useEffect } from "react";
+import { useId, useMemo, useState, useEffect } from "react";
+import { linter, type Diagnostic } from "@codemirror/lint";
 import { useStore } from "@nanostores/react";
 import {
   Grid,
   InputField,
   InfoTooltip,
   Label,
-  PanelBanner,
   theme,
   Text,
   Separator,
@@ -19,7 +19,8 @@ import { CopyIcon } from "@webstudio-is/icons";
 import { getImageAttributes, wsImageLoader } from "@webstudio-is/image";
 import {
   formatPrePublishAuditFinding,
-  getProjectCustomCodeFindings,
+  getProjectCustomCodeDiagnostics,
+  getProjectCustomCodeValidation,
   limitPrePublishAuditFindings,
 } from "@webstudio-is/project-build/runtime";
 import type { ProjectMeta } from "@webstudio-is/sdk";
@@ -47,7 +48,25 @@ const defaultMetaSettings: ProjectMeta = {
   code: "",
 };
 
-const customCodeValidationDebounceMs = 250;
+const customCodeLintDelayMs = 250;
+
+export const getCustomCodeEditorDiagnostics = (code: string): Diagnostic[] => {
+  const diagnostics = getProjectCustomCodeDiagnostics(code);
+  const rangeByFinding = new Map(
+    diagnostics.map(({ finding, from, to }) => [finding, { from, to }])
+  );
+  return limitPrePublishAuditFindings(
+    diagnostics.map(({ finding }) => finding)
+  ).map((finding) => {
+    const range = rangeByFinding.get(finding) ?? { from: 0, to: code.length };
+    return {
+      from: range.from,
+      to: range.to,
+      severity: finding.severity,
+      message: formatPrePublishAuditFinding(finding),
+    };
+  });
+};
 
 export const SectionGeneral = ({
   projectId,
@@ -62,44 +81,36 @@ export const SectionGeneral = ({
   const [meta, setMeta] = useState(
     () => projectSettings?.meta ?? defaultMetaSettings
   );
-  const [validatedCode, setValidatedCode] = useState(
-    () => projectSettings?.meta?.code ?? ""
+  const [hasCustomCodeError, setHasCustomCodeError] = useState(
+    () =>
+      getProjectCustomCodeValidation(projectSettings?.meta?.code).issues
+        .length > 0
   );
-  const lastLocalCodeRef = useRef<string | undefined>(undefined);
   const siteNameId = useId();
 
   // Update meta when project settings load (important for dashboard mode)
   useEffect(() => {
     if (projectSettings?.meta) {
       setMeta(projectSettings.meta);
-      if (projectSettings.meta.code !== lastLocalCodeRef.current) {
-        setValidatedCode(projectSettings.meta.code ?? "");
-      } else {
-        lastLocalCodeRef.current = undefined;
-      }
     }
   }, [projectSettings?.meta]);
 
-  useEffect(() => {
-    const nextCode = meta.code ?? "";
-    if (nextCode === validatedCode) {
-      return;
-    }
-    const timeoutId = window.setTimeout(() => {
-      setValidatedCode(nextCode);
-    }, customCodeValidationDebounceMs);
-    return () => {
-      window.clearTimeout(timeoutId);
-    };
-  }, [meta.code, validatedCode]);
-
-  const customCodeFindings = useMemo(
-    () =>
-      limitPrePublishAuditFindings(getProjectCustomCodeFindings(validatedCode)),
-    [validatedCode]
-  );
-  const hasCustomCodeError = customCodeFindings.some(
-    ({ severity }) => severity === "error"
+  const customCodeExtensions = useMemo(
+    () => [
+      linter(
+        (view) => {
+          const diagnostics = getCustomCodeEditorDiagnostics(
+            view.state.doc.toString()
+          );
+          setHasCustomCodeError(
+            diagnostics.some(({ severity }) => severity === "error")
+          );
+          return diagnostics;
+        },
+        { delay: customCodeLintDelayMs }
+      ),
+    ],
+    []
   );
 
   const asset = assets.get(meta.faviconAssetId ?? "");
@@ -112,10 +123,7 @@ export const SectionGeneral = ({
     name: keyof ProjectMeta
   ) => {
     return (value: ProjectMeta[Name]) => {
-      if (name === "code") {
-        lastLocalCodeRef.current = typeof value === "string" ? value : "";
-      }
-      setMeta({ ...meta, [name]: value });
+      setMeta((current) => ({ ...current, [name]: value }));
       executeMutation({
         id: "projectSettings.update",
         input: { meta: { [name]: value } },
@@ -199,27 +207,12 @@ export const SectionGeneral = ({
           title="Custom code"
           lang="html"
           color={hasCustomCodeError ? "error" : undefined}
+          invalid={hasCustomCodeError}
+          languageExtensions={customCodeExtensions}
           value={meta.code ?? ""}
           onChange={handleSave("code")}
-          onChangeComplete={(value) => {
-            setValidatedCode(value);
-            handleSave("code")(value);
-          }}
+          onChangeComplete={handleSave("code")}
         />
-        {customCodeFindings.length > 0 && (
-          <PanelBanner
-            variant={hasCustomCodeError ? "error" : "warning"}
-            role="status"
-          >
-            <Grid gap={1} css={{ maxHeight: 160, overflowY: "auto" }}>
-              {customCodeFindings.map((finding, index) => (
-                <Text key={`${finding.ruleId}-${finding.severity}-${index}`}>
-                  {formatPrePublishAuditFinding(finding)}
-                </Text>
-              ))}
-            </Grid>
-          </PanelBanner>
-        )}
       </Grid>
     </Grid>
   );
