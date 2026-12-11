@@ -864,7 +864,11 @@ test.each([
 
 test.each([
   ["div element", "<div><span>Not allowed in head</span></div>", "div"],
-  ["custom element", "<custom-widget data-id=\"1\"></custom-widget>", "custom-widget"],
+  [
+    "custom element",
+    '<custom-widget data-id="1"></custom-widget>',
+    "custom-widget",
+  ],
   ["misspelled style tag pair", "<styl>body { color: red; }</styl>", "styl"],
   ["misspelled script tag pair", "<scrip>console.log(1);</scrip>", "scrip"],
   [
