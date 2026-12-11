@@ -2,13 +2,15 @@ import {
   type DefaultTreeAdapterMap,
   defaultTreeAdapter,
   html,
-  parseFragment,
   serialize,
-  Tokenizer,
-  type TokenHandler,
 } from "parse5";
 import type { WebstudioFragment } from "@webstudio-is/sdk";
 import { voidHtmlTags } from "@webstudio-is/html-data";
+import {
+  getHtmlChildNodes,
+  isSelfClosingStartTag,
+  parseHtmlFragment,
+} from "./html-fragment";
 
 export type HtmlEmbedCodeError = {
   message: string;
@@ -19,36 +21,8 @@ export type HtmlEmbedCodeError = {
 const htmlEmbedCodeMaxChars = 50_000;
 const voidHtmlTagSet = new Set<string>(voidHtmlTags);
 
-const isSelfClosingStartTag = (source: string) => {
-  let isSelfClosing = false;
-  const ignoreToken = () => {};
-  const handler: TokenHandler = {
-    onStartTag: (token) => {
-      isSelfClosing = token.selfClosing;
-    },
-    onEndTag: ignoreToken,
-    onComment: ignoreToken,
-    onDoctype: ignoreToken,
-    onCharacter: ignoreToken,
-    onNullCharacter: ignoreToken,
-    onWhitespaceCharacter: ignoreToken,
-    onEof: ignoreToken,
-  };
-  new Tokenizer({}, handler).write(source, true);
-  return isSelfClosing;
-};
-
 type SourceRange = { start: number; end: number };
 type HtmlNode = DefaultTreeAdapterMap["childNode"];
-
-const getChildNodes = (node: DefaultTreeAdapterMap["element"]) => {
-  if (node.tagName === "template") {
-    return defaultTreeAdapter.getTemplateContent(
-      node as DefaultTreeAdapterMap["template"]
-    ).childNodes;
-  }
-  return node.childNodes;
-};
 
 const isParserPreservedHtml = (
   source: string,
@@ -106,7 +80,7 @@ const isParserPreservedHtml = (
       return false;
     }
     return inspectChildren(
-      getChildNodes(node),
+      getHtmlChildNodes(node),
       startTag.endOffset,
       endTag?.startOffset ?? location.endOffset
     );
@@ -137,16 +111,12 @@ export const validateHtmlEmbedCode = (
     };
   }
 
-  const parseErrors: string[] = [];
-  const parsed = parseFragment(value, {
-    sourceCodeLocationInfo: true,
-    onParseError: (error) => {
-      parseErrors.push(error.code);
-    },
+  const { fragment, parseErrors } = parseHtmlFragment(value, {
+    context: "body",
   });
-  const expected = serialize(parsed);
+  const expected = serialize(fragment);
 
-  if (parseErrors.length === 0 && isParserPreservedHtml(value, parsed)) {
+  if (parseErrors.length === 0 && isParserPreservedHtml(value, fragment)) {
     return;
   }
 

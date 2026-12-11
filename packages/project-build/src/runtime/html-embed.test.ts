@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { validateHtmlEmbedCode } from "./html-embed";
+import { inspectHtmlFragment } from "./html-fragment";
 
 describe("validateHtmlEmbedCode", () => {
   test("accepts html that serializes without repairs", () => {
@@ -91,5 +92,127 @@ describe("validateHtmlEmbedCode", () => {
       value,
       expected: "",
     });
+  });
+
+  test("handles SVG template inside HTML template without throwing", () => {
+    expect(
+      validateHtmlEmbedCode("<template><svg><template></template></svg></template>")
+    ).toBeUndefined();
+  });
+
+  test("shares fragment parsing while keeping HtmlEmbed strict preservation separate from context-parameterized structural checks", () => {
+    const optionalEndTag = "<template><p>First<p>Second</template>";
+    const duplicateAttr = '<meta name="a" name="b">';
+    const balancedDiv = "<div>Hello</div>";
+    const metaPixel = '<noscript><img src="/p" /></noscript>';
+    const unclosedSpan = "<template><div><span>unclosed</div></template>";
+
+    // HtmlEmbed remains strict on omitted optional tags and duplicate attributes,
+    // while accepting balanced body elements and Meta Pixel noscript markup.
+    expect(validateHtmlEmbedCode(optionalEndTag)).toEqual({
+      message: "Entered HTML has a validation error.",
+      value: optionalEndTag,
+      expected: "<template><p>First</p><p>Second</p></template>",
+    });
+    expect(validateHtmlEmbedCode(duplicateAttr)).toEqual({
+      message: "Entered HTML has a validation error.",
+      value: duplicateAttr,
+      expected: '<meta name="a">',
+    });
+    expect(validateHtmlEmbedCode(balancedDiv)).toBeUndefined();
+    expect(validateHtmlEmbedCode(metaPixel)).toBeUndefined();
+
+    // Shared inspector parameterized by context: balanced body elements never
+    // become structural errors in either context; head context only reports
+    // disallowedHeadTagNames for warning-only diagnostics.
+    expect(
+      inspectHtmlFragment(balancedDiv, { context: "body" })
+    ).toMatchObject({
+      hasStructuralError: false,
+      disallowedHeadTagNames: [],
+    });
+    expect(
+      inspectHtmlFragment(balancedDiv, {
+        context: "head",
+        scriptingEnabled: false,
+      })
+    ).toMatchObject({
+      hasStructuralError: false,
+      disallowedHeadTagNames: ["div"],
+    });
+    expect(
+      inspectHtmlFragment(metaPixel, {
+        context: "head",
+        scriptingEnabled: false,
+      })
+    ).toMatchObject({
+      hasStructuralError: false,
+      disallowedHeadTagNames: [],
+    });
+
+    expect(
+      inspectHtmlFragment(optionalEndTag, {
+        context: "head",
+        scriptingEnabled: false,
+      }).hasStructuralError
+    ).toBe(false);
+    expect(
+      inspectHtmlFragment(duplicateAttr, {
+        context: "head",
+        scriptingEnabled: false,
+      }).hasStructuralError
+    ).toBe(false);
+    expect(
+      inspectHtmlFragment(unclosedSpan, {
+        context: "body",
+      }).hasStructuralError
+    ).toBe(true);
+    expect(
+      inspectHtmlFragment(unclosedSpan, {
+        context: "head",
+        scriptingEnabled: false,
+      }).hasStructuralError
+    ).toBe(true);
+
+    // Unclosed foreign SVG elements block, while self-closed SVG elements pass.
+    const unclosedSvg = "<template><svg><path></svg></template>";
+    const selfClosedSvg = "<template><svg><path /></svg></template>";
+    expect(
+      inspectHtmlFragment(unclosedSvg, { context: "body" }).hasStructuralError
+    ).toBe(true);
+    expect(
+      inspectHtmlFragment(unclosedSvg, {
+        context: "head",
+        scriptingEnabled: false,
+      }).hasStructuralError
+    ).toBe(true);
+    expect(
+      inspectHtmlFragment(selfClosedSvg, {
+        context: "head",
+        scriptingEnabled: false,
+      })
+    ).toMatchObject({
+      hasStructuralError: false,
+      disallowedHeadTagNames: [],
+    });
+
+    // Balanced foster-parented markup stays non-blocking for structural head
+    // validation (warning-only), while HtmlEmbed still requires preservation.
+    const fosterParented = "<table><div>moved</div></table>";
+    expect(
+      inspectHtmlFragment(fosterParented, {
+        context: "head",
+        scriptingEnabled: false,
+      })
+    ).toMatchObject({
+      hasStructuralError: false,
+      disallowedHeadTagNames: ["div", "table"],
+    });
+    expect(
+      inspectHtmlFragment("<table><div>unclosed</table>", {
+        context: "head",
+        scriptingEnabled: false,
+      }).hasStructuralError
+    ).toBe(true);
   });
 });

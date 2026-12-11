@@ -3,7 +3,6 @@ import * as csstree from "css-tree";
 import {
   defaultTreeAdapter,
   html,
-  parse,
   type DefaultTreeAdapterMap,
 } from "parse5";
 import { getCssSyntaxError } from "@webstudio-is/css-data";
@@ -24,6 +23,10 @@ import {
 } from "../build-integrity";
 import type { ProjectSettings } from "../shared/project-settings";
 import { isTreeSatisfyingContentModel } from "./content-model";
+import {
+  getHtmlChildNodes,
+  inspectHtmlFragment,
+} from "./html-fragment";
 
 export type PrePublishAuditFinding = {
   ruleId: string;
@@ -239,20 +242,6 @@ const htmlValidationErrorMessage = "Entered HTML has a validation error.";
 const bareCssInProjectCustomCodeMessage =
   "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.";
 
-const allowedHeadTags = new Set([
-  "base",
-  "link",
-  "meta",
-  "noscript",
-  "script",
-  "style",
-  "template",
-  "title",
-]);
-
-const headDocumentPrefix = "<!doctype html><html><head>";
-const headDocumentSuffix = "</head><body></body></html>";
-
 const stylesheetAtrules = new Set([
   "charset",
   "color-profile",
@@ -297,27 +286,6 @@ const javascriptMimeTypes = new Set([
   "text/x-ecmascript",
   "text/x-javascript",
 ]);
-
-const isHtmlElement = (node: DefaultTreeAdapterMap["element"]) =>
-  node.namespaceURI === html.NS.HTML;
-
-const findHtmlElement = (
-  nodes: DefaultTreeAdapterMap["childNode"][] | undefined,
-  tagName: string
-) =>
-  nodes?.find(
-    (node): node is DefaultTreeAdapterMap["element"] =>
-      defaultTreeAdapter.isElementNode(node) &&
-      isHtmlElement(node) &&
-      node.tagName === tagName
-  );
-
-const getHtmlChildNodes = (node: DefaultTreeAdapterMap["element"]) =>
-  isHtmlElement(node) && node.tagName === "template"
-    ? defaultTreeAdapter.getTemplateContent(
-        node as DefaultTreeAdapterMap["template"]
-      ).childNodes
-    : node.childNodes;
 
 const getElementTextContent = (node: DefaultTreeAdapterMap["element"]) =>
   node.childNodes
@@ -424,109 +392,6 @@ const getScriptSourceType = (
   return javascriptMimeTypes.has(normalizedType) ? "script" : undefined;
 };
 
-// Only parse5 errors that establish missing/mismatched element tags or broken
-// document head/body structure may block publishing. Comment/CDATA/attribute/
-// character-reference recovery errors remain non-blocking warnings.
-const structuralHtmlParseErrors = new Set([
-  "abandoned-head-element-child",
-  "closing-of-element-with-open-child-elements",
-  "end-tag-without-matching-open-element",
-  "eof-before-tag-name",
-  "eof-in-element-that-can-contain-only-text",
-  "eof-in-script-html-comment-like-text",
-  "eof-in-tag",
-  "misplaced-start-tag-for-head-element",
-  "missing-end-tag-name",
-  "nested-noscript-in-head",
-  "open-elements-left-after-eof",
-]);
-
-// HTML Standard void elements and elements with optional end tags (§13.1.2.4).
-const htmlTagsAllowingOmittedEndTag = new Set([
-  "area",
-  "base",
-  "body",
-  "br",
-  "col",
-  "colgroup",
-  "dd",
-  "dt",
-  "embed",
-  "head",
-  "hr",
-  "html",
-  "img",
-  "input",
-  "li",
-  "link",
-  "meta",
-  "optgroup",
-  "option",
-  "param",
-  "p",
-  "rp",
-  "rt",
-  "source",
-  "tbody",
-  "td",
-  "tfoot",
-  "th",
-  "thead",
-  "tr",
-  "track",
-  "wbr",
-]);
-
-const hasUnclosedHtmlElement = (
-  nodes: DefaultTreeAdapterMap["childNode"][]
-): boolean => {
-  for (const node of nodes) {
-    if (defaultTreeAdapter.isElementNode(node) === false) {
-      continue;
-    }
-    if (isHtmlElement(node)) {
-      const location = defaultTreeAdapter.getNodeSourceCodeLocation(node);
-      if (
-        location?.startTag !== undefined &&
-        location.endTag === undefined &&
-        htmlTagsAllowingOmittedEndTag.has(node.tagName) === false
-      ) {
-        return true;
-      }
-    }
-    if (hasUnclosedHtmlElement(getHtmlChildNodes(node))) {
-      return true;
-    }
-  }
-  return false;
-};
-
-const parseHeadDocument = (code: string, scriptingEnabled: boolean) => {
-  const parseErrors: { code: string; startOffset: number }[] = [];
-  const document = parse(`${headDocumentPrefix}${code}${headDocumentSuffix}`, {
-    scriptingEnabled,
-    sourceCodeLocationInfo: true,
-    onParseError: ({ code: errorCode, startOffset }) => {
-      parseErrors.push({ code: errorCode, startOffset });
-    },
-  });
-  const htmlElement = findHtmlElement(document.childNodes, "html");
-  const head = findHtmlElement(htmlElement?.childNodes, "head");
-  const body = findHtmlElement(htmlElement?.childNodes, "body");
-  if (head === undefined || body === undefined) {
-    return;
-  }
-  const expectedHeadEnd = headDocumentPrefix.length + code.length;
-  const headEndedNormally =
-    defaultTreeAdapter.getNodeSourceCodeLocation(head)?.endTag?.startOffset ===
-      expectedHeadEnd &&
-    body.childNodes.length === 0 &&
-    defaultTreeAdapter.getNodeSourceCodeLocation(body)?.startTag
-      ?.startOffset ===
-      expectedHeadEnd + "</head>".length;
-  return { head, body, expectedHeadEnd, headEndedNormally, parseErrors };
-};
-
 export const getProjectCustomCodeValidation = (
   code: string | undefined
 ): {
@@ -574,132 +439,50 @@ export const getProjectCustomCodeValidation = (
     return { findings, issues };
   }
 
-  let parsed = parseHeadDocument(code, false);
-  if (parsed === undefined) {
+  // Parse as a <head> HTML fragment with scriptingEnabled: false to match
+  // htmlToJsx while applying non-blocking head-placement warnings.
+  const { fragment, parseErrors, hasStructuralError, disallowedHeadTagNames } =
+    inspectHtmlFragment(code, {
+      context: "head",
+      scriptingEnabled: false,
+    });
+
+  if (hasStructuralError) {
     addFinding("html-validation", htmlValidationErrorMessage);
     return { findings, issues };
   }
 
-  if (
-    parsed.headEndedNormally === false &&
-    parsed.parseErrors.some(
-      ({ code: errorCode }) =>
-        errorCode === "disallowed-content-in-noscript-in-head"
-    ) &&
-    parsed.parseErrors.every(
-      ({ code: errorCode }) =>
-        errorCode === "disallowed-content-in-noscript-in-head" ||
-        structuralHtmlParseErrors.has(errorCode) === false
-    )
-  ) {
-    const scriptedParse = parseHeadDocument(code, true);
-    if (
-      scriptedParse === undefined ||
-      scriptedParse.parseErrors.some(({ code: errorCode }) =>
-        structuralHtmlParseErrors.has(errorCode)
-      )
-    ) {
-      addFinding("html-validation", htmlValidationErrorMessage);
-      return { findings, issues };
+  let hasBareCss = false;
+  let hasNonCssText = false;
+  for (const child of fragment.childNodes) {
+    if (defaultTreeAdapter.isTextNode(child)) {
+      if (trimAsciiWhitespace(child.value).length === 0) {
+        continue;
+      }
+      if (isBareCssStylesheet(child.value)) {
+        hasBareCss = true;
+      } else {
+        hasNonCssText = true;
+      }
     }
+  }
+
+  if (hasBareCss) {
+    addFinding("bare-css", bareCssInProjectCustomCodeMessage, {
+      ruleId: "bare-css-in-custom-code",
+      severity: "warning",
+    });
+  } else if (hasNonCssText || parseErrors.length > 0) {
     addFinding("html-validation", htmlValidationErrorMessage, {
       severity: "warning",
     });
-    parsed = scriptedParse;
   }
-
-  const { head, body, expectedHeadEnd, headEndedNormally, parseErrors } =
-    parsed;
-  const topLevelNodes = [...head.childNodes, ...body.childNodes];
-
-  if (headEndedNormally) {
-    if (parseErrors.length > 0) {
-      const hasStructuralParseError = parseErrors.some(({ code: errorCode }) =>
-        structuralHtmlParseErrors.has(errorCode)
-      );
-      addFinding("html-validation", htmlValidationErrorMessage, {
-        severity: hasStructuralParseError ? "error" : "warning",
-      });
-      if (hasStructuralParseError) {
-        return { findings, issues };
-      }
-    }
-    if (hasUnclosedHtmlElement(topLevelNodes)) {
-      addFinding("html-validation", htmlValidationErrorMessage);
-      return { findings, issues };
-    }
-  } else {
-    const lastBodyNode = body.childNodes.at(-1);
-    const lastBodyEnd =
-      lastBodyNode === undefined
-        ? undefined
-        : defaultTreeAdapter.getNodeSourceCodeLocation(lastBodyNode)?.endOffset;
-    const lastTrailingNode = lastBodyNode ?? head.childNodes.at(-1);
-    const endsWithUnclosedComment =
-      lastTrailingNode !== undefined &&
-      defaultTreeAdapter.isCommentNode(lastTrailingNode) &&
-      (defaultTreeAdapter.getNodeSourceCodeLocation(lastTrailingNode)
-        ?.endOffset ?? 0) > expectedHeadEnd;
-    const headEndTagOffset =
-      defaultTreeAdapter.getNodeSourceCodeLocation(head)?.endTag?.startOffset;
-    const bodyStartTagOffset =
-      defaultTreeAdapter.getNodeSourceCodeLocation(body)?.startTag?.startOffset;
-    const hasExplicitPrematureDocumentTag =
-      (headEndTagOffset !== undefined && headEndTagOffset < expectedHeadEnd) ||
-      (bodyStartTagOffset !== undefined &&
-        bodyStartTagOffset < expectedHeadEnd);
-    const hasStructuralParseError = parseErrors.some(({ code: errorCode }) =>
-      structuralHtmlParseErrors.has(errorCode)
+  for (const tagName of disallowedHeadTagNames) {
+    addFinding(
+      `non-head-element:${tagName}`,
+      `Placing <${tagName}> element inside a <head> violates HTML spec.`,
+      { severity: "warning" }
     );
-
-    if (
-      (lastBodyEnd !== expectedHeadEnd && endsWithUnclosedComment === false) ||
-      hasExplicitPrematureDocumentTag ||
-      hasStructuralParseError ||
-      hasUnclosedHtmlElement(topLevelNodes)
-    ) {
-      addFinding("html-validation", htmlValidationErrorMessage);
-      return { findings, issues };
-    }
-
-    let hasBareCss = false;
-    let hasNonCssText = false;
-    const nonHeadTags = new Set<string>();
-    for (const child of body.childNodes) {
-      if (defaultTreeAdapter.isTextNode(child)) {
-        if (trimAsciiWhitespace(child.value).length === 0) {
-          continue;
-        }
-        if (isBareCssStylesheet(child.value)) {
-          hasBareCss = true;
-        } else {
-          hasNonCssText = true;
-        }
-      } else if (
-        defaultTreeAdapter.isElementNode(child) &&
-        allowedHeadTags.has(child.tagName) === false
-      ) {
-        nonHeadTags.add(child.tagName);
-      }
-    }
-
-    if (hasBareCss) {
-      addFinding("bare-css", bareCssInProjectCustomCodeMessage, {
-        ruleId: "bare-css-in-custom-code",
-        severity: "warning",
-      });
-    } else if (hasNonCssText || nonHeadTags.size === 0) {
-      addFinding("html-validation", htmlValidationErrorMessage, {
-        severity: "warning",
-      });
-    }
-    for (const tagName of nonHeadTags) {
-      addFinding(
-        `non-head-element:${tagName}`,
-        `Placing <${tagName}> element inside a <head> violates HTML spec.`,
-        { severity: "warning" }
-      );
-    }
   }
 
   let styleIndex = 0;
@@ -746,7 +529,7 @@ export const getProjectCustomCodeValidation = (
     }
   };
 
-  visitNodes(topLevelNodes);
+  visitNodes(fragment.childNodes);
   return { findings, issues };
 };
 

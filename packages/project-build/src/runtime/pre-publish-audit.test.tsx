@@ -590,6 +590,8 @@ test("accepts valid mixed HTML, CSS, and JavaScript in project custom code", () 
     '<style type="text/css; charset=utf-8">invalid {</style>',
     '<style type=" text/css ">invalid {</style>',
     '<noscript><link rel="stylesheet" href="https://example.com/noscript.css"></noscript>',
+    '<noscript><img src="/p"></noscript><meta name="description" content="Example">',
+    '<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-XXXX"></iframe></noscript>',
     "<template><p>First paragraph<p>Second paragraph<ul><li>One<li>Two</ul></template>",
     "<template><table><tr><td>A<td>B</table></template>",
     "<template><pre>\nHello</pre></template>",
@@ -600,6 +602,9 @@ test("accepts valid mixed HTML, CSS, and JavaScript in project custom code", () 
     "<template><textarea>&#x0a;  hello</textarea></template>",
     "<template><textarea>\nhello</textarea></template>",
     "<template><svg><template></template></svg></template>",
+    "<template><svg><path /></svg></template>",
+    "<script><!-- const x = 1; --></script>",
+    '<meta name="x" content="1">\r\n<style>body { color: red; }</style>\r\n',
     '<template><svg><script href="/app.js">invalid +</script></svg></template>',
     '<template><svg><script xlink:href="/app.js">invalid +</script></svg></template>',
   ].join("\n");
@@ -909,14 +914,6 @@ test.each([
 
 test.each([
   [
-    "balanced noscript img ending head before metadata",
-    '<noscript><img src="/p"></noscript><meta name="description" content="Example">',
-  ],
-  [
-    "balanced noscript iframe",
-    '<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-XXXX"></iframe></noscript>',
-  ],
-  [
     "duplicate attribute on metadata element",
     '<meta name="description" name="duplicate" content="Example">',
   ],
@@ -934,6 +931,11 @@ test.each([
   ],
   ["unclosed HTML comment", "<!-- unclosed"],
   ["unclosed CDATA section in HTML", "<![CDATA[unclosed"],
+  [
+    "balanced foster-parented table markup",
+    "<table><div>moved</div></table>",
+  ],
+  ["self-closing solidus with matching closing tag", "<div /></div>"],
 ])(
   "warns without blocking on non-critical HTML validation issues (%s)",
   (_label, code) => {
@@ -961,8 +963,10 @@ test.each([
   ["stray style closing tag", "body { color: red; }</style>"],
   ["self-closing style tag", "<style />"],
   ["unclosed script tag", "<script>console.log(1);"],
+  ["unclosed script with HTML comment", "<script><!-- const x = 1;"],
   ["misspelled script closing tag", "<script>console.log(1);</scrip>"],
   ["stray script closing tag", "</script>"],
+  ["stray closing tag after comment", "<!-- ok --></script>"],
   ["self-closing script tag", '<script src="/app.js" />'],
   ["unclosed noscript tag", '<noscript><link rel="stylesheet" href="/a.css">'],
   ["unclosed noscript img tag", '<noscript><img src="/p">'],
@@ -971,7 +975,14 @@ test.each([
     "unclosed inner span inside template",
     "<template><div><span>unclosed</div></template>",
   ],
+  [
+    "unclosed foreign SVG path inside template",
+    "<template><svg><path></svg></template>",
+  ],
+  ["unclosed foreign SVG path at top level", "<svg><path></svg>"],
   ["unclosed inner span inside div", "<div><span>unclosed</div>"],
+  ["unclosed foster-parented div in table", "<table><div>unclosed</table>"],
+  ["pasted doctype before metadata", '<!doctype html><meta name="a" content="b">'],
   ["unclosed div tag", "<div>unclosed"],
   ["self-closing non-void div tag", "<div />"],
   ["unclosed unknown element", "<styl>body { color: red; }"],
@@ -1095,14 +1106,8 @@ test("reports JS syntax warnings alongside balanced noscript, bare CSS, and uncl
   const noscriptFindings = getProjectCustomCodeFindings(
     '<noscript><img src="/p"></noscript><script>const x = ;</script>'
   );
-  expect(noscriptFindings).toHaveLength(2);
-  expect(noscriptFindings[0]).toEqual({
-    ruleId: "project-custom-code",
-    severity: "warning",
-    message: "Entered HTML has a validation error.",
-    location: {},
-  });
-  expect(noscriptFindings[1]).toMatchObject({
+  expect(noscriptFindings).toHaveLength(1);
+  expect(noscriptFindings[0]).toMatchObject({
     ruleId: "project-custom-code",
     severity: "warning",
     location: {},
