@@ -241,7 +241,7 @@ test("validates asynchronously loaded projectSettings and over-limit custom code
   ]);
 });
 
-test("applies the same native lint diagnostics and invalid state inside the maximized editor dialog", async () => {
+test("applies native lint diagnostics and autofix inside the maximized editor dialog", async () => {
   $projectSettings.set({
     meta: { code: `<meta name="a">\n<div>unclosed` },
     compiler: {},
@@ -280,6 +280,40 @@ test("applies the same native lint diagnostics and invalid state inside the maxi
       "<div>"
     );
   });
+
+  const dialog = document.body.querySelector<HTMLElement>(
+    "[data-editor-dialog-content]"
+  );
+  const errorRange = dialog?.querySelector<HTMLElement>(".cm-lintRange-error");
+  expect(errorRange).not.toBeNull();
+  await userEvent.hover(errorRange!);
+
+  await waitFor(() => {
+    expect(
+      document.body.querySelector(".cm-tooltip-lint .cm-diagnosticAction")
+        ?.textContent
+    ).toBe("Fix automatically");
+  });
+  await userEvent.click(
+    document.body.querySelector<HTMLButtonElement>(
+      ".cm-tooltip-lint .cm-diagnosticAction"
+    )!
+  );
+
+  await waitFor(() => {
+    expect(
+      document.body.querySelector("[data-editor-dialog-content]")
+    ).not.toBeNull();
+    expect(
+      document.body.querySelector(
+        "[data-editor-dialog-content] .cm-lintRange-error"
+      )
+    ).toBeNull();
+    expect(executeMutation).toHaveBeenLastCalledWith({
+      id: "projectSettings.update",
+      input: { meta: { code: `<meta name="a">\n<div>unclosed</div>` } },
+    });
+  });
 });
 
 test("caps custom code editor diagnostics with the shared 500-finding audit limit", () => {
@@ -295,4 +329,54 @@ test("caps custom code editor diagnostics with the shared 500-finding audit limi
     message:
       "Publish warning: 6 additional audit findings were omitted from this report.",
   });
+});
+
+test("applies clickable native Fix automatically action in Project Settings and omits autofix for over-limit code", async () => {
+  $projectSettings.set({
+    meta: { code: `<meta name="a">\n<div>unclosed` },
+    compiler: {},
+  });
+
+  act(() =>
+    root.render(
+      <TooltipProvider delayDuration={0}>
+        <SectionGeneral
+          projectId="project-1"
+          executeMutation={executeMutation}
+        />
+      </TooltipProvider>
+    )
+  );
+
+  await waitFor(() => {
+    expect(document.body.querySelector(".cm-lintRange-error")).not.toBeNull();
+  });
+
+  await userEvent.hover(
+    document.body.querySelector<HTMLElement>(".cm-lintRange-error")!
+  );
+  await waitFor(() => {
+    const fixButton = document.body.querySelector<HTMLButtonElement>(
+      ".cm-tooltip-lint .cm-diagnosticAction"
+    );
+    expect(fixButton?.textContent).toBe("Fix automatically");
+  });
+
+  await userEvent.click(
+    document.body.querySelector<HTMLButtonElement>(
+      ".cm-tooltip-lint .cm-diagnosticAction"
+    )!
+  );
+
+  await waitFor(() => {
+    expect(executeMutation).toHaveBeenLastCalledWith({
+      id: "projectSettings.update",
+      input: { meta: { code: `<meta name="a">\n<div>unclosed</div>` } },
+    });
+    expect(document.body.querySelector(".cm-lintRange-error")).toBeNull();
+    expect(document.body.querySelector('[aria-invalid="true"]')).toBeNull();
+  });
+
+  const oversized = `<!-- ${"a".repeat(50_001 - 9)} -->`;
+  expect(getCustomCodeEditorDiagnostics(oversized)[0]?.actions).toBeUndefined();
 });

@@ -1163,7 +1163,7 @@ describe("updateProps", () => {
               instanceId: htmlEmbed.id,
               name: "code",
               type: "string",
-              value: '<section></section attribute="value">',
+              value: "<div><span></div>",
             },
           ],
         },

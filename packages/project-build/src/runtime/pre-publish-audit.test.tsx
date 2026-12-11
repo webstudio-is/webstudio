@@ -1177,6 +1177,38 @@ test("enforces the shared 50,000-character limit for project custom code before 
       },
     ],
   });
+
+  const oversizedWhitespace = " ".repeat(50_001);
+  expect(getProjectCustomCodeValidation(oversizedWhitespace)).toEqual({
+    findings: [
+      {
+        ruleId: "project-custom-code",
+        severity: "error",
+        message: "Custom code exceeds 50,000 characters.",
+        location: {},
+      },
+    ],
+    issues: [
+      {
+        type: "projectCustomCode",
+        code: "project-custom-code",
+        id: "max-length",
+        inputHash: expect.any(String),
+      },
+    ],
+  });
+  expect(getProjectCustomCodeDiagnostics(oversizedWhitespace)).toEqual([
+    {
+      finding: {
+        ruleId: "project-custom-code",
+        severity: "error",
+        message: "Custom code exceeds 50,000 characters.",
+        location: {},
+      },
+      from: 0,
+      to: oversizedWhitespace.length,
+    },
+  ]);
 });
 
 test("reports precise parser source ranges for local custom-code diagnostics and whole-snippet ranges for document-wide findings", () => {

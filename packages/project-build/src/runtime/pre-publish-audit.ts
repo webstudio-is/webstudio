@@ -24,8 +24,10 @@ import type { ProjectSettings } from "../shared/project-settings";
 import { isTreeSatisfyingContentModel } from "./content-model";
 import {
   getHtmlChildNodes,
+  getSafeHtmlAutoFix,
   htmlCodeMaxChars,
   inspectHtmlFragment,
+  type HtmlFragmentContext,
   type HtmlSourceRange,
 } from "./html-fragment";
 
@@ -323,11 +325,14 @@ export type ProjectCustomCodeIssue = {
   inputHash: string;
 };
 
-export type ProjectCustomCodeDiagnostic = {
+export type HtmlCodeDiagnostic = {
   finding: PrePublishAuditFinding;
   from: number;
   to: number;
+  autoFix?: string;
 };
+
+export type ProjectCustomCodeDiagnostic = HtmlCodeDiagnostic;
 
 const normalizeDiagnosticRange = (
   source: string,
@@ -489,23 +494,28 @@ const getScriptSourceType = (
   return javascriptMimeTypes.has(normalizedType) ? "script" : undefined;
 };
 
-const validateProjectCustomCode = (
+const validateHtmlCode = (
   code: string | undefined,
-  options?: { includeDiagnostics?: boolean }
+  options?: {
+    context?: HtmlFragmentContext;
+    includeDiagnostics?: boolean;
+  }
 ): {
   findings: PrePublishAuditFinding[];
   issues: ProjectCustomCodeIssue[];
-  diagnostics: ProjectCustomCodeDiagnostic[];
+  diagnostics: HtmlCodeDiagnostic[];
 } => {
-  if (code === undefined || trimAsciiWhitespace(code).length === 0) {
+  if (code === undefined) {
     return { findings: [], issues: [], diagnostics: [] };
   }
 
+  const context = options?.context ?? "head";
+  const isHeadContext = context === "head";
   const includeDiagnostics = options?.includeDiagnostics === true;
   const inputHash = hashProjectCustomCode(code);
   const findings: PrePublishAuditFinding[] = [];
   const issues: ProjectCustomCodeIssue[] = [];
-  const diagnostics: ProjectCustomCodeDiagnostic[] = [];
+  const diagnostics: HtmlCodeDiagnostic[] = [];
   const addFinding = (
     id: string,
     message: string,
@@ -513,6 +523,7 @@ const validateProjectCustomCode = (
       ruleId?: ProjectCustomCodeIssue["code"];
       severity?: "error" | "warning";
       getRange?: () => HtmlSourceRange | undefined;
+      getAutoFix?: () => string | undefined;
     }
   ) => {
     const ruleId = findingOptions?.ruleId ?? "project-custom-code";
@@ -529,7 +540,13 @@ const validateProjectCustomCode = (
         code,
         findingOptions?.getRange?.()
       );
-      diagnostics.push({ finding, from, to });
+      const autoFix = findingOptions?.getAutoFix?.();
+      diagnostics.push({
+        finding,
+        from,
+        to,
+        ...(autoFix === undefined ? {} : { autoFix }),
+      });
     }
     if (severity === "error") {
       issues.push({
@@ -542,9 +559,19 @@ const validateProjectCustomCode = (
   };
 
   if (code.length > htmlCodeMaxChars) {
-    addFinding("max-length", "Custom code exceeds 50,000 characters.", {
-      getRange: () => ({ from: 0, to: code.length }),
-    });
+    addFinding(
+      "max-length",
+      isHeadContext
+        ? "Custom code exceeds 50,000 characters."
+        : `The HTML Embed code exceeds ${htmlCodeMaxChars} character limit.`,
+      {
+        getRange: () => ({ from: 0, to: code.length }),
+      }
+    );
+    return { findings, issues, diagnostics };
+  }
+
+  if (trimAsciiWhitespace(code).length === 0) {
     return { findings, issues, diagnostics };
   }
 
@@ -553,12 +580,15 @@ const validateProjectCustomCode = (
       ruleId: "bare-css-in-custom-code",
       severity: "warning",
       getRange: () => ({ from: 0, to: code.length }),
+      getAutoFix: () =>
+        /<\/style/i.test(code) ? undefined : `<style>\n${code}\n</style>`,
     });
     return { findings, issues, diagnostics };
   }
 
-  // Parse as a <head> HTML fragment with scriptingEnabled: false to match
-  // htmlToJsx while applying non-blocking head-placement warnings.
+  // Parse as a <head> or <body> HTML fragment. Head context uses
+  // scriptingEnabled: false to match htmlToJsx and enables warning-only
+  // head-placement checks.
   const {
     fragment,
     parseErrors,
@@ -566,66 +596,83 @@ const validateProjectCustomCode = (
     structuralErrorRange,
     disallowedHeadTags,
   } = inspectHtmlFragment(code, {
-    context: "head",
-    scriptingEnabled: false,
+    context,
+    ...(isHeadContext ? { scriptingEnabled: false } : {}),
   });
 
   if (hasStructuralError) {
     addFinding("html-validation", htmlValidationErrorMessage, {
       getRange: () => structuralErrorRange,
+      getAutoFix: () => getSafeHtmlAutoFix(code, fragment),
     });
     return { findings, issues, diagnostics };
   }
 
-  let bareCssRange: HtmlSourceRange | undefined;
-  let nonCssTextRange: HtmlSourceRange | undefined;
-  let hasBareCss = false;
-  let hasNonCssText = false;
-  for (const child of fragment.childNodes) {
-    if (defaultTreeAdapter.isTextNode(child)) {
-      if (trimAsciiWhitespace(child.value).length === 0) {
-        continue;
-      }
-      if (isBareCssStylesheet(child.value)) {
-        hasBareCss = true;
-        if (includeDiagnostics) {
-          bareCssRange ??= getTrimmedTextRange(code, child);
+  if (isHeadContext) {
+    let bareCssRange: HtmlSourceRange | undefined;
+    let nonCssTextRange: HtmlSourceRange | undefined;
+    let hasBareCss = false;
+    let hasNonCssText = false;
+    for (const child of fragment.childNodes) {
+      if (defaultTreeAdapter.isTextNode(child)) {
+        if (trimAsciiWhitespace(child.value).length === 0) {
+          continue;
         }
-      } else {
-        hasNonCssText = true;
-        if (includeDiagnostics) {
-          nonCssTextRange ??= getTrimmedTextRange(code, child);
+        if (isBareCssStylesheet(child.value)) {
+          hasBareCss = true;
+          if (includeDiagnostics) {
+            bareCssRange ??= getTrimmedTextRange(code, child);
+          }
+        } else {
+          hasNonCssText = true;
+          if (includeDiagnostics) {
+            nonCssTextRange ??= getTrimmedTextRange(code, child);
+          }
         }
       }
     }
-  }
 
-  if (hasBareCss) {
-    addFinding("bare-css", bareCssInProjectCustomCodeMessage, {
-      ruleId: "bare-css-in-custom-code",
-      severity: "warning",
-      getRange: () => bareCssRange,
-    });
-  } else if (hasNonCssText || parseErrors.length > 0) {
+    if (hasBareCss) {
+      addFinding("bare-css", bareCssInProjectCustomCodeMessage, {
+        ruleId: "bare-css-in-custom-code",
+        severity: "warning",
+        getRange: () => bareCssRange,
+      });
+    } else if (hasNonCssText || parseErrors.length > 0) {
+      const firstParseError = parseErrors[0];
+      addFinding("html-validation", htmlValidationErrorMessage, {
+        severity: "warning",
+        getRange: () =>
+          nonCssTextRange ??
+          (firstParseError === undefined
+            ? undefined
+            : {
+                from: firstParseError.startOffset,
+                to: firstParseError.endOffset,
+              }),
+        getAutoFix: () =>
+          hasNonCssText === false && parseErrors.length > 0
+            ? getSafeHtmlAutoFix(code, fragment)
+            : undefined,
+      });
+    }
+    for (const { tagName, range } of disallowedHeadTags) {
+      addFinding(
+        `non-head-element:${tagName}`,
+        `Placing <${tagName}> element inside a <head> violates HTML spec.`,
+        { severity: "warning", getRange: () => range }
+      );
+    }
+  } else if (parseErrors.length > 0) {
     const firstParseError = parseErrors[0];
     addFinding("html-validation", htmlValidationErrorMessage, {
       severity: "warning",
-      getRange: () =>
-        nonCssTextRange ??
-        (firstParseError === undefined
-          ? undefined
-          : {
-              from: firstParseError.startOffset,
-              to: firstParseError.endOffset,
-            }),
+      getRange: () => ({
+        from: firstParseError.startOffset,
+        to: firstParseError.endOffset,
+      }),
+      getAutoFix: () => getSafeHtmlAutoFix(code, fragment),
     });
-  }
-  for (const { tagName, range } of disallowedHeadTags) {
-    addFinding(
-      `non-head-element:${tagName}`,
-      `Placing <${tagName}> element inside a <head> violates HTML spec.`,
-      { severity: "warning", getRange: () => range }
-    );
   }
 
   let styleIndex = 0;
@@ -712,14 +759,23 @@ export const getProjectCustomCodeValidation = (
   findings: PrePublishAuditFinding[];
   issues: ProjectCustomCodeIssue[];
 } => {
-  const { findings, issues } = validateProjectCustomCode(code);
+  const { findings, issues } = validateHtmlCode(code, { context: "head" });
   return { findings, issues };
 };
+
+export const getHtmlCodeDiagnostics = (
+  code: string | undefined,
+  options?: { context?: HtmlFragmentContext }
+): HtmlCodeDiagnostic[] =>
+  validateHtmlCode(code, {
+    context: options?.context ?? "body",
+    includeDiagnostics: true,
+  }).diagnostics;
 
 export const getProjectCustomCodeDiagnostics = (
   code: string | undefined
 ): ProjectCustomCodeDiagnostic[] =>
-  validateProjectCustomCode(code, { includeDiagnostics: true }).diagnostics;
+  getHtmlCodeDiagnostics(code, { context: "head" });
 
 export const getProjectCustomCodeFindings = (
   code: string | undefined

@@ -3,6 +3,7 @@ import {
   defaultTreeAdapter,
   html,
   parseFragment,
+  serialize,
   Tokenizer,
   type TokenHandler,
 } from "parse5";
@@ -297,4 +298,16 @@ export const inspectHtmlFragment = (
     disallowedHeadTagNames,
     disallowedHeadTags,
   };
+};
+
+// Returns parse5's serialized repair only when it is non-empty and differs
+// from the authored source, avoiding destructive empty-string autofixes.
+export const getSafeHtmlAutoFix = (
+  source: string,
+  fragment: DefaultTreeAdapterMap["documentFragment"]
+): string | undefined => {
+  const serialized = serialize(fragment);
+  return serialized.trim().length > 0 && serialized !== source
+    ? serialized
+    : undefined;
 };

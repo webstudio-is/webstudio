@@ -1,5 +1,4 @@
-import { useId, useMemo, useState, useEffect } from "react";
-import { linter, type Diagnostic } from "@codemirror/lint";
+import { useId, useState, useEffect } from "react";
 import { useStore } from "@nanostores/react";
 import {
   Grid,
@@ -17,18 +16,15 @@ import {
 } from "@webstudio-is/design-system";
 import { CopyIcon } from "@webstudio-is/icons";
 import { getImageAttributes, wsImageLoader } from "@webstudio-is/image";
-import {
-  formatPrePublishAuditFinding,
-  getProjectCustomCodeDiagnostics,
-  getProjectCustomCodeValidation,
-  limitPrePublishAuditFindings,
-} from "@webstudio-is/project-build/runtime";
 import type { ProjectMeta } from "@webstudio-is/sdk";
 import { ImageControl } from "./image-control";
 import { $assets, $project } from "~/shared/sync/data-stores";
 import { $projectSettings } from "~/shared/sync/data-stores";
 import { sectionSpacing } from "./utils";
-import { CodeEditor } from "~/shared/code-editor";
+import {
+  getHtmlCodeEditorDiagnostics,
+  HtmlCodeEditor,
+} from "~/shared/html-code-editor";
 import { CopyToClipboard } from "~/shared/copy-to-clipboard";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 
@@ -48,25 +44,8 @@ const defaultMetaSettings: ProjectMeta = {
   code: "",
 };
 
-const customCodeLintDelayMs = 250;
-
-export const getCustomCodeEditorDiagnostics = (code: string): Diagnostic[] => {
-  const diagnostics = getProjectCustomCodeDiagnostics(code);
-  const rangeByFinding = new Map(
-    diagnostics.map(({ finding, from, to }) => [finding, { from, to }])
-  );
-  return limitPrePublishAuditFindings(
-    diagnostics.map(({ finding }) => finding)
-  ).map((finding) => {
-    const range = rangeByFinding.get(finding) ?? { from: 0, to: code.length };
-    return {
-      from: range.from,
-      to: range.to,
-      severity: finding.severity,
-      message: formatPrePublishAuditFinding(finding),
-    };
-  });
-};
+export const getCustomCodeEditorDiagnostics = (code: string) =>
+  getHtmlCodeEditorDiagnostics(code, "head");
 
 export const SectionGeneral = ({
   projectId,
@@ -81,11 +60,6 @@ export const SectionGeneral = ({
   const [meta, setMeta] = useState(
     () => projectSettings?.meta ?? defaultMetaSettings
   );
-  const [hasCustomCodeError, setHasCustomCodeError] = useState(
-    () =>
-      getProjectCustomCodeValidation(projectSettings?.meta?.code).issues
-        .length > 0
-  );
   const siteNameId = useId();
 
   // Update meta when project settings load (important for dashboard mode)
@@ -94,24 +68,6 @@ export const SectionGeneral = ({
       setMeta(projectSettings.meta);
     }
   }, [projectSettings?.meta]);
-
-  const customCodeExtensions = useMemo(
-    () => [
-      linter(
-        (view) => {
-          const diagnostics = getCustomCodeEditorDiagnostics(
-            view.state.doc.toString()
-          );
-          setHasCustomCodeError(
-            diagnostics.some(({ severity }) => severity === "error")
-          );
-          return diagnostics;
-        },
-        { delay: customCodeLintDelayMs }
-      ),
-    ],
-    []
-  );
 
   const asset = assets.get(meta.faviconAssetId ?? "");
   const favIconUrl = asset ? `${asset.name}` : undefined;
@@ -203,12 +159,9 @@ export const SectionGeneral = ({
           tag to every page across the published project and will run{" "}
           <strong>only</strong> on the published site.
         </Text>
-        <CodeEditor
+        <HtmlCodeEditor
+          context="head"
           title="Custom code"
-          lang="html"
-          color={hasCustomCodeError ? "error" : undefined}
-          invalid={hasCustomCodeError}
-          languageExtensions={customCodeExtensions}
           value={meta.code ?? ""}
           onChange={handleSave("code")}
           onChangeComplete={handleSave("code")}
