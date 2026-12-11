@@ -1816,20 +1816,7 @@ describe("api router permits", () => {
     build.projectSettings.meta.code = "<script>const x = ;</script>";
     await expect(
       caller.publish.validate({ projectId: "project-1", target: "staging" })
-    ).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-      message: expect.stringContaining("Cannot publish: Unexpected token"),
-      cause: {
-        issues: [
-          {
-            type: "projectCustomCode",
-            code: "project-custom-code",
-            id: "script-js:0",
-            inputHash: expect.any(String),
-          },
-        ],
-      },
-    });
+    ).resolves.toMatchObject({ valid: true, cssValid: true });
 
     build.projectSettings.meta.code = "body { color: red; }";
     await expect(

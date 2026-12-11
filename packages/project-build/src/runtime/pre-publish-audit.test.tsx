@@ -1032,33 +1032,36 @@ test.each([
     "SVG script with src still validates inline JS",
     '<template><svg><script src="/app.js">invalid +</script></svg></template>',
   ],
-])("rejects invalid JavaScript in script blocks (%s)", (_label, code) => {
-  const { instances, props } = renderData(<Body ws:id="body"></Body>);
+])(
+  "warns without blocking on invalid JavaScript in script blocks (%s)",
+  (_label, code) => {
+    const { instances, props } = renderData(<Body ws:id="body"></Body>);
 
-  const findings = runPrePublishAudit({
-    pages: createPages(marketEdgePage),
-    projectSettings: { meta: { code }, compiler: {} },
-    instances,
-    props,
-    dataSources: new Map(),
-    resources: new Map(),
-    assets: new Map(),
-    metas: componentMetas,
-  });
+    const findings = runPrePublishAudit({
+      pages: createPages(marketEdgePage),
+      projectSettings: { meta: { code }, compiler: {} },
+      instances,
+      props,
+      dataSources: new Map(),
+      resources: new Map(),
+      assets: new Map(),
+      metas: componentMetas,
+    });
 
-  expect(findings).toHaveLength(1);
-  expect(findings[0]).toMatchObject({
-    ruleId: "project-custom-code",
-    severity: "error",
-    location: {},
-  });
-  expect(findings[0]?.message.length).toBeGreaterThan(0);
-});
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      ruleId: "project-custom-code",
+      severity: "warning",
+      location: {},
+    });
+    expect(findings[0]?.message.length).toBeGreaterThan(0);
+  }
+);
 
 test("validates legacy pages.meta.code when projectSettings is absent", () => {
   const { instances, props } = renderData(<Body ws:id="body"></Body>);
   const pages = createPages(marketEdgePage);
-  pages.meta = { code: "<script>const broken = ;</script>" };
+  pages.meta = { code: "<style>body { color: red; }" };
 
   const findings = runAudit({ pages, instances, props });
 
@@ -1088,7 +1091,7 @@ test("handles SVG template inside HTML template without throwing, accepts unknow
   ).toEqual([]);
 });
 
-test("still blocks on JS syntax error after balanced noscript or bare CSS warning", () => {
+test("reports JS syntax warnings alongside balanced noscript, bare CSS, and unclosed comment warnings without blocking", () => {
   const noscriptFindings = getProjectCustomCodeFindings(
     '<noscript><img src="/p"></noscript><script>const x = ;</script>'
   );
@@ -1101,7 +1104,7 @@ test("still blocks on JS syntax error after balanced noscript or bare CSS warnin
   });
   expect(noscriptFindings[1]).toMatchObject({
     ruleId: "project-custom-code",
-    severity: "error",
+    severity: "warning",
     location: {},
   });
 
@@ -1118,23 +1121,23 @@ test("still blocks on JS syntax error after balanced noscript or bare CSS warnin
   });
   expect(bareCssFindings[1]).toMatchObject({
     ruleId: "project-custom-code",
-    severity: "error",
+    severity: "warning",
     location: {},
   });
 
-  const unclosedCommentWithJsError = getProjectCustomCodeFindings(
+  const unclosedCommentWithJsWarning = getProjectCustomCodeFindings(
     "<script>const x = ;</script><!-- unclosed"
   );
-  expect(unclosedCommentWithJsError).toHaveLength(2);
-  expect(unclosedCommentWithJsError[0]).toEqual({
+  expect(unclosedCommentWithJsWarning).toHaveLength(2);
+  expect(unclosedCommentWithJsWarning[0]).toEqual({
     ruleId: "project-custom-code",
     severity: "warning",
     message: "Entered HTML has a validation error.",
     location: {},
   });
-  expect(unclosedCommentWithJsError[1]).toMatchObject({
+  expect(unclosedCommentWithJsWarning[1]).toMatchObject({
     ruleId: "project-custom-code",
-    severity: "error",
+    severity: "warning",
     location: {},
   });
 });

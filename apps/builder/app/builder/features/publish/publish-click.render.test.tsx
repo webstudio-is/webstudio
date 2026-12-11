@@ -998,8 +998,7 @@ test("Validate reports invalid project custom code and passes valid mixed HTML, 
     ...nanoStates.$planFeatures.get(),
     allowPublishLogs: true,
   });
-  const invalidCustomCode =
-    "<style>body { color }</style><script>const x = ;</script>";
+  const invalidCustomCode = "<style>body { color: red; }";
   stores.$projectSettings.set({
     meta: { code: invalidCustomCode },
     compiler: {},
@@ -1045,18 +1044,13 @@ test("Validate reports invalid project custom code and passes valid mixed HTML, 
     expect(document.body.textContent).toContain("See issues")
   );
   expect(document.body.textContent).toContain("1 error");
-  expect(document.body.textContent).toContain("1 warning");
 
   const seeIssues = Array.from(
     document.body.querySelectorAll<HTMLButtonElement>("button")
   ).find((button) => button.textContent?.trim() === "See issues");
   await act(async () => seeIssues?.click());
   expect(document.body.textContent).toContain(
-    "Cannot publish: Unexpected token"
-  );
-  await selectTab("Warnings");
-  expect(document.body.textContent).toContain(
-    "Publish warning: Colon is expected"
+    "Cannot publish: Entered HTML has a validation error."
   );
 
   await act(async () =>
@@ -1069,7 +1063,7 @@ test("Validate reports invalid project custom code and passes valid mixed HTML, 
 
   stores.$projectSettings.set({
     meta: {
-      code: '<meta name="theme-color" content="#fff"><style>body { color }</style><script>console.log(1);</script>',
+      code: "<style>body { color }</style><script>const x = ;</script>",
     },
     compiler: {},
   });
@@ -1079,6 +1073,8 @@ test("Validate reports invalid project custom code and passes valid mixed HTML, 
   };
   await act(async () => builderStates.$publishDialog.set("publish"));
   await act(async () => getValidateButton()?.click());
-  await waitFor(() => expect(document.body.textContent).toContain("1 warning"));
+  await waitFor(() =>
+    expect(document.body.textContent).toContain("2 warnings")
+  );
   expect(document.body.textContent).not.toContain("1 error");
 });

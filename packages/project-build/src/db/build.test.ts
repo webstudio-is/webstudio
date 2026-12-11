@@ -1082,6 +1082,7 @@ describe("createProductionBuild (msw)", () => {
   test.each([
     ["CSS syntax warning", "<style>body { color }</style>"],
     ["bare CSS warning", "body { color: red; }"],
+    ["JS syntax warning", "<script>const x = ;</script>"],
   ])(
     "allows production build when project settings custom code only has %s",
     async (_label, code) => {
@@ -1124,7 +1125,7 @@ describe("createProductionBuild (msw)", () => {
     }
   );
 
-  test("blocks production build when project settings custom code has a fatal JS or HTML error", async () => {
+  test("blocks production build when project settings custom code has malformed HTML tag structure", async () => {
     let didCreateProductionBuild = false;
     server.use(
       ownershipHandler,
@@ -1133,7 +1134,7 @@ describe("createProductionBuild (msw)", () => {
           {
             ...buildRow,
             projectSettings: JSON.stringify({
-              meta: { code: "<script>const x = ;</script>" },
+              meta: { code: "<style>body { color: red; }" },
               compiler: {},
             }),
           },
@@ -1159,7 +1160,7 @@ describe("createProductionBuild (msw)", () => {
         },
         createContext()
       )
-    ).rejects.toThrow("Cannot publish: Unexpected token");
+    ).rejects.toThrow("Cannot publish: Entered HTML has a validation error.");
     expect(didCreateProductionBuild).toBe(false);
   });
 });

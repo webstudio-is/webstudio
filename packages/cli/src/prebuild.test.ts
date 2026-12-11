@@ -9111,29 +9111,16 @@ export const createManagedFormResourceFetch = () => {
       })
     );
 
-    await expect(
-      prebuild({
-        assets: false,
-        template: ["defaults"],
-      })
-    ).rejects.toMatchObject({
-      name: "PrePublishAuditError",
-      code: "project-custom-code",
-      message: expect.stringContaining("Cannot publish: Unexpected token"),
-      findings: [
-        {
-          ruleId: "project-custom-code",
-          severity: "error",
-          message: expect.stringContaining("Unexpected token"),
-          location: {},
-        },
-      ],
+    // Inline JS syntax errors are warnings and must not block CLI prebuild.
+    await prebuild({
+      assets: false,
+      template: ["defaults"],
     });
-
-    // Existing generated files must remain untouched when prebuild rejects early.
-    await expect(
-      readFile("app/__generated__/_index.tsx", "utf8")
-    ).resolves.toBe(cssWarningIndex);
+    const jsWarningIndex = await readFile(
+      "app/__generated__/_index.tsx",
+      "utf8"
+    );
+    expect(jsWarningIndex).toContain("const x = ;");
 
     await writeSiteData(
       createSiteData({
@@ -9177,13 +9164,10 @@ export const createManagedFormResourceFetch = () => {
       ],
     });
 
-    await writeSiteData(
-      createSiteData({
-        pageMeta: {
-          code: "<script>const x = ;</script>",
-        },
-      })
-    );
+    // Existing generated files must remain untouched when prebuild rejects early.
+    await expect(
+      readFile("app/__generated__/_index.tsx", "utf8")
+    ).resolves.toBe(bareCssIndex);
 
     // Local preview mode must not be blocked by publish custom-code validation.
     await prebuild({
@@ -9193,7 +9177,7 @@ export const createManagedFormResourceFetch = () => {
     });
     await expect(
       readFile("app/__generated__/_index.tsx", "utf8")
-    ).resolves.toContain("const x = ;");
+    ).resolves.toContain('<Style>{"body { color: red; }"}</Style>');
   });
 
   test(

@@ -736,7 +736,8 @@ export const getProjectCustomCodeValidation = (
               `script-js:${currentScriptIndex}`,
               error instanceof Error && error.message.length > 0
                 ? error.message
-                : htmlValidationErrorMessage
+                : htmlValidationErrorMessage,
+              { severity: "warning" }
             );
           }
         }
