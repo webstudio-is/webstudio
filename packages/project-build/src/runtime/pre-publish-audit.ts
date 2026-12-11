@@ -582,10 +582,14 @@ export const getProjectCustomCodeValidation = (
 
   if (
     parsed.headEndedNormally === false &&
-    parsed.parseErrors.length > 0 &&
-    parsed.parseErrors.every(
+    parsed.parseErrors.some(
       ({ code: errorCode }) =>
         errorCode === "disallowed-content-in-noscript-in-head"
+    ) &&
+    parsed.parseErrors.every(
+      ({ code: errorCode }) =>
+        errorCode === "disallowed-content-in-noscript-in-head" ||
+        structuralHtmlParseErrors.has(errorCode) === false
     )
   ) {
     const scriptedParse = parseHeadDocument(code, true);
