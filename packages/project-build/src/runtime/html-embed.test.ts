@@ -166,10 +166,7 @@ describe("validateHtmlEmbedCode", () => {
     ]);
   });
 
-  test.each([
-    "body { color: red; }",
-    'a::before { content: "<span>"; }',
-  ])(
+  test.each(["body { color: red; }", 'a::before { content: "<span>"; }'])(
     "warns on whole-input bare CSS with safe autofix in both body and head contexts without blocking save: %s",
     (bareCss) => {
       expect(validateHtmlEmbedCode(bareCss)).toBeUndefined();
