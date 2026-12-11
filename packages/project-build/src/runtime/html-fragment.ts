@@ -147,7 +147,10 @@ const hasUnclosedElement = (
         }
       } else if (
         isSelfClosingStartTag(
-          source.slice(location.startTag.startOffset, location.startTag.endOffset)
+          source.slice(
+            location.startTag.startOffset,
+            location.startTag.endOffset
+          )
         ) === false
       ) {
         return true;

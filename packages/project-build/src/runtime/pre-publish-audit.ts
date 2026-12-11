@@ -1,10 +1,6 @@
 import { parse as parseJavaScript } from "acorn";
 import * as csstree from "css-tree";
-import {
-  defaultTreeAdapter,
-  html,
-  type DefaultTreeAdapterMap,
-} from "parse5";
+import { defaultTreeAdapter, html, type DefaultTreeAdapterMap } from "parse5";
 import { getCssSyntaxError } from "@webstudio-is/css-data";
 import {
   getPagePath,
@@ -23,10 +19,7 @@ import {
 } from "../build-integrity";
 import type { ProjectSettings } from "../shared/project-settings";
 import { isTreeSatisfyingContentModel } from "./content-model";
-import {
-  getHtmlChildNodes,
-  inspectHtmlFragment,
-} from "./html-fragment";
+import { getHtmlChildNodes, inspectHtmlFragment } from "./html-fragment";
 
 export type PrePublishAuditFinding = {
   ruleId: string;

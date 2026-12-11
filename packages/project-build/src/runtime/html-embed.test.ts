@@ -96,7 +96,9 @@ describe("validateHtmlEmbedCode", () => {
 
   test("handles SVG template inside HTML template without throwing", () => {
     expect(
-      validateHtmlEmbedCode("<template><svg><template></template></svg></template>")
+      validateHtmlEmbedCode(
+        "<template><svg><template></template></svg></template>"
+      )
     ).toBeUndefined();
   });
 
@@ -125,12 +127,12 @@ describe("validateHtmlEmbedCode", () => {
     // Shared inspector parameterized by context: balanced body elements never
     // become structural errors in either context; head context only reports
     // disallowedHeadTagNames for warning-only diagnostics.
-    expect(
-      inspectHtmlFragment(balancedDiv, { context: "body" })
-    ).toMatchObject({
-      hasStructuralError: false,
-      disallowedHeadTagNames: [],
-    });
+    expect(inspectHtmlFragment(balancedDiv, { context: "body" })).toMatchObject(
+      {
+        hasStructuralError: false,
+        disallowedHeadTagNames: [],
+      }
+    );
     expect(
       inspectHtmlFragment(balancedDiv, {
         context: "head",

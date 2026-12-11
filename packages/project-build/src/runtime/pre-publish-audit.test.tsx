@@ -931,10 +931,7 @@ test.each([
   ],
   ["unclosed HTML comment", "<!-- unclosed"],
   ["unclosed CDATA section in HTML", "<![CDATA[unclosed"],
-  [
-    "balanced foster-parented table markup",
-    "<table><div>moved</div></table>",
-  ],
+  ["balanced foster-parented table markup", "<table><div>moved</div></table>"],
   ["self-closing solidus with matching closing tag", "<div /></div>"],
 ])(
   "warns without blocking on non-critical HTML validation issues (%s)",
@@ -982,7 +979,10 @@ test.each([
   ["unclosed foreign SVG path at top level", "<svg><path></svg>"],
   ["unclosed inner span inside div", "<div><span>unclosed</div>"],
   ["unclosed foster-parented div in table", "<table><div>unclosed</table>"],
-  ["pasted doctype before metadata", '<!doctype html><meta name="a" content="b">'],
+  [
+    "pasted doctype before metadata",
+    '<!doctype html><meta name="a" content="b">',
+  ],
   ["unclosed div tag", "<div>unclosed"],
   ["self-closing non-void div tag", "<div />"],
   ["unclosed unknown element", "<styl>body { color: red; }"],
