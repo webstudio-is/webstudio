@@ -166,26 +166,31 @@ describe("validateHtmlEmbedCode", () => {
     ]);
   });
 
-  test("warns on whole-input bare CSS with safe autofix in both body and head contexts", () => {
-    const bareCss = "body { color: red; }";
-    expect(validateHtmlEmbedCode(bareCss)).toBeUndefined();
-    for (const context of ["body", "head"] as const) {
-      expect(getHtmlCodeDiagnostics(bareCss, { context })).toEqual([
-        {
-          finding: {
-            ruleId: "bare-css-in-custom-code",
-            severity: "warning",
-            message:
-              "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
-            location: {},
+  test.each([
+    "body { color: red; }",
+    'a::before { content: "<span>"; }',
+  ])(
+    "warns on whole-input bare CSS with safe autofix in both body and head contexts without blocking save: %s",
+    (bareCss) => {
+      expect(validateHtmlEmbedCode(bareCss)).toBeUndefined();
+      for (const context of ["body", "head"] as const) {
+        expect(getHtmlCodeDiagnostics(bareCss, { context })).toEqual([
+          {
+            finding: {
+              ruleId: "bare-css-in-custom-code",
+              severity: "warning",
+              message:
+                "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
+              location: {},
+            },
+            from: 0,
+            to: bareCss.length,
+            autoFix: `<style>\n${bareCss}\n</style>`,
           },
-          from: 0,
-          to: bareCss.length,
-          autoFix: `<style>\n${bareCss}\n</style>`,
-        },
-      ]);
+        ]);
+      }
     }
-  });
+  );
 
   test("handles SVG template inside HTML template without throwing", () => {
     expect(

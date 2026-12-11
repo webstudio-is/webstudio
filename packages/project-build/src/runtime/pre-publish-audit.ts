@@ -1,10 +1,6 @@
 import { parse as parseJavaScript } from "acorn";
-import * as csstree from "css-tree";
 import { defaultTreeAdapter, html, type DefaultTreeAdapterMap } from "parse5";
-import {
-  getCssSyntaxError,
-  getCssSyntaxErrorDetails,
-} from "@webstudio-is/css-data";
+import { getCssSyntaxErrorDetails } from "@webstudio-is/css-data";
 import {
   getPagePath,
   getPublishablePages,
@@ -27,6 +23,8 @@ import {
   getSafeHtmlAutoFix,
   htmlCodeMaxChars,
   inspectHtmlFragment,
+  isBareCssStylesheet,
+  trimAsciiWhitespace,
   type HtmlFragmentContext,
   type HtmlSourceRange,
 } from "./html-fragment";
@@ -245,32 +243,6 @@ const htmlValidationErrorMessage = "Entered HTML has a validation error.";
 const bareCssInProjectCustomCodeMessage =
   "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.";
 
-const stylesheetAtrules = new Set([
-  "charset",
-  "color-profile",
-  "container",
-  "counter-style",
-  "document",
-  "font-face",
-  "font-feature-values",
-  "font-features-values",
-  "font-palette-values",
-  "function",
-  "import",
-  "keyframes",
-  "layer",
-  "media",
-  "namespace",
-  "page",
-  "position-try",
-  "property",
-  "scope",
-  "starting-style",
-  "supports",
-  "view-transition",
-  "viewport",
-]);
-
 const javascriptMimeTypes = new Set([
   "application/ecmascript",
   "application/javascript",
@@ -302,9 +274,6 @@ const getAttributeValue = (
 ) =>
   node.attrs.find((attr) => attr.namespace === undefined && attr.name === name)
     ?.value;
-
-const trimAsciiWhitespace = (value: string) =>
-  value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
 
 // HTML Standard "update a style block": omitted type, empty type, or exact
 // ASCII case-insensitive match for "text/css" (no MIME parameters or trimming).
@@ -433,28 +402,6 @@ const hashProjectCustomCode = (code: string): string => {
     h2 = Math.imul(h2 ^ (charCode + index), 0x85ebca6b);
   }
   return `v1:${code.length}:${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
-};
-
-const isBareCssStylesheet = (source: string) => {
-  if (source.trim().length === 0 || getCssSyntaxError(source) !== undefined) {
-    return false;
-  }
-  try {
-    const ast = csstree.parse(source, { onParseError: () => {} });
-    return (
-      ast.type === "StyleSheet" &&
-      ast.children
-        .toArray()
-        .some(
-          (node) =>
-            node.type === "Rule" ||
-            (node.type === "Atrule" &&
-              stylesheetAtrules.has(csstree.keyword(node.name).basename))
-        )
-    );
-  } catch {
-    return false;
-  }
 };
 
 // HTML Standard "prepare the script element" and SVG 2 script semantics:

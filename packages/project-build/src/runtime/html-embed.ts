@@ -3,6 +3,8 @@ import {
   getSafeHtmlAutoFix,
   htmlCodeMaxChars,
   inspectHtmlFragment,
+  isBareCssStylesheet,
+  trimAsciiWhitespace,
 } from "./html-fragment";
 
 export type HtmlEmbedCodeError = {
@@ -19,6 +21,10 @@ export const validateHtmlEmbedCode = (
       message: `The HTML Embed code exceeds ${htmlCodeMaxChars} character limit.`,
       value,
     };
+  }
+
+  if (trimAsciiWhitespace(value).length === 0 || isBareCssStylesheet(value)) {
+    return;
   }
 
   const { fragment, hasStructuralError, parseErrors } = inspectHtmlFragment(

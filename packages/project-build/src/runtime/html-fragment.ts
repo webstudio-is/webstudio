@@ -1,3 +1,4 @@
+import * as csstree from "css-tree";
 import {
   type DefaultTreeAdapterMap,
   defaultTreeAdapter,
@@ -7,6 +8,7 @@ import {
   Tokenizer,
   type TokenHandler,
 } from "parse5";
+import { getCssSyntaxError } from "@webstudio-is/css-data";
 import { voidHtmlTags } from "@webstudio-is/html-data";
 
 export type HtmlFragmentContext = "body" | "head";
@@ -343,4 +345,55 @@ export const getSafeHtmlAutoFix = (
     serialized.length <= htmlCodeMaxChars
     ? serialized
     : undefined;
+};
+
+const stylesheetAtrules = new Set([
+  "charset",
+  "color-profile",
+  "container",
+  "counter-style",
+  "document",
+  "font-face",
+  "font-feature-values",
+  "font-features-values",
+  "font-palette-values",
+  "function",
+  "import",
+  "keyframes",
+  "layer",
+  "media",
+  "namespace",
+  "page",
+  "position-try",
+  "property",
+  "scope",
+  "starting-style",
+  "supports",
+  "view-transition",
+  "viewport",
+]);
+
+export const trimAsciiWhitespace = (value: string) =>
+  value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
+
+export const isBareCssStylesheet = (source: string) => {
+  if (source.trim().length === 0 || getCssSyntaxError(source) !== undefined) {
+    return false;
+  }
+  try {
+    const ast = csstree.parse(source, { onParseError: () => {} });
+    return (
+      ast.type === "StyleSheet" &&
+      ast.children
+        .toArray()
+        .some(
+          (node) =>
+            node.type === "Rule" ||
+            (node.type === "Atrule" &&
+              stylesheetAtrules.has(csstree.keyword(node.name).basename))
+        )
+    );
+  } catch {
+    return false;
+  }
 };

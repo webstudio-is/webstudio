@@ -211,11 +211,16 @@ test("blocks oversized whitespace-only code in editor state and warns on bare CS
     ).not.toBeNull();
   });
 
-  const bareCss = "body { color: red; }";
+  const bareCss = 'a::before { content: "<span>"; }';
   await replaceCodeEditorValue(bareCss);
 
   await waitFor(() => {
+    expect(onChange).toHaveBeenLastCalledWith({
+      type: "string",
+      value: bareCss,
+    });
     expect(document.body.querySelector(".cm-lintRange-warning")).not.toBeNull();
+    expect(document.body.querySelector(".cm-lintRange-error")).toBeNull();
     expect(document.body.querySelector('[aria-invalid="true"]')).toBeNull();
   });
 
