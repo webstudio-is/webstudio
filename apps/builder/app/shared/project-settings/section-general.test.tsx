@@ -81,9 +81,7 @@ test("shows blocking error on initial invalid custom code and clears when fixed 
   expect(status?.textContent).toContain(
     "Cannot publish: Entered HTML has a validation error."
   );
-  expect(
-    document.body.querySelector('[aria-invalid="true"]')
-  ).not.toBeNull();
+  expect(document.body.querySelector('[aria-invalid="true"]')).not.toBeNull();
 
   await replaceCodeEditorValue("<style>body { color: red; }</style>");
 
@@ -143,9 +141,7 @@ test("debounces validation while typing, shows warning-only findings without ari
     expect(status?.textContent).toContain(
       "Cannot publish: Entered HTML has a validation error."
     );
-    expect(
-      document.body.querySelector('[aria-invalid="true"]')
-    ).not.toBeNull();
+    expect(document.body.querySelector('[aria-invalid="true"]')).not.toBeNull();
   });
 });
 
@@ -175,9 +171,7 @@ test("validates asynchronously loaded projectSettings (dashboard mode) and over-
   expect(document.body.querySelector('[role="status"]')?.textContent).toContain(
     "Cannot publish: Entered HTML has a validation error."
   );
-  expect(
-    document.body.querySelector('[aria-invalid="true"]')
-  ).not.toBeNull();
+  expect(document.body.querySelector('[aria-invalid="true"]')).not.toBeNull();
 
   act(() => {
     $projectSettings.set({
@@ -189,9 +183,7 @@ test("validates asynchronously loaded projectSettings (dashboard mode) and over-
   expect(document.body.querySelector('[role="status"]')?.textContent).toContain(
     "Cannot publish: Custom code exceeds 50,000 characters."
   );
-  expect(
-    document.body.querySelector('[aria-invalid="true"]')
-  ).not.toBeNull();
+  expect(document.body.querySelector('[aria-invalid="true"]')).not.toBeNull();
 });
 
 test("flushes custom code validation immediately on editor blur", async () => {
