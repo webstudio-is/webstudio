@@ -11,6 +11,7 @@ import { Heading as Heading, Text as Text, Image as Image } from "@webstudio-is/
       export const projectId = "d845c167-ea07-4875-b08d-83e97c09dcce";
 
       export const projectVersion = 43;
+      export const activeTheme: string | undefined = undefined;
 
       export const projectDomain = "cli-basic-test-d0osr";
 

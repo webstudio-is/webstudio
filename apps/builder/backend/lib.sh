@@ -183,14 +183,21 @@ builder_backend_bootstrap_if_empty() {
 builder_backend_write_schema_snapshot() {
   mkdir -p "$(dirname "$SCHEMA_SNAPSHOT")"
   local temporary_snapshot="${SCHEMA_SNAPSHOT}.tmp.$$"
+  local normalized_snapshot="${SCHEMA_SNAPSHOT}.norm.$$"
   # Dump only the application-owned public schema so the snapshot can be
   # restored without replacing database-owned schemas.
   if builder_compose exec -T db \
     sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --schema=public --schema-only --clean --if-exists --no-owner --no-privileges' \
-    >"$temporary_snapshot"; then
-    mv "$temporary_snapshot" "$SCHEMA_SNAPSHOT"
-  else
+    >"$temporary_snapshot" &&
+    # pg_dump writes an extra trailing blank line after \unrestrict; drop
+    # trailing blank lines at EOF while keeping internal blank lines and a
+    # single final newline so git diff --check stays clean.
+    awk '{ if ($0 == "") { blank = blank "\n" } else { printf "%s%s\n", blank, $0; blank = "" } }' \
+      "$temporary_snapshot" >"$normalized_snapshot"; then
     rm -f "$temporary_snapshot"
+    mv "$normalized_snapshot" "$SCHEMA_SNAPSHOT"
+  else
+    rm -f "$temporary_snapshot" "$normalized_snapshot"
     return 1
   fi
   echo "Wrote $SCHEMA_SNAPSHOT"

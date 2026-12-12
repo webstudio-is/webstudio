@@ -138,6 +138,14 @@ test("prints compact mcp tool summaries as json by default", () => {
   schema({ topic: "mcp", json: true, limit: 200 });
 
   const output = JSON.parse(vi.mocked(console.info).mock.calls.at(-1)?.[0]);
+  const allTools = [...output.tools];
+  let nextCursor: string | null | undefined = output.nextCursor;
+  while (typeof nextCursor === "string") {
+    schema({ topic: "mcp", json: true, limit: 200, cursor: nextCursor });
+    const nextPage = JSON.parse(vi.mocked(console.info).mock.calls.at(-1)?.[0]);
+    allTools.push(...nextPage.tools);
+    nextCursor = nextPage.nextCursor;
+  }
   const expectedTools = listProjectSessionMcpTools(publicApiOperations, {
     includeImport: true,
     includeCopyPage: true,
@@ -152,6 +160,7 @@ test("prints compact mcp tool summaries as json by default", () => {
   expect(output).not.toHaveProperty("callCommand");
   expect(output.resources).toEqual(listProjectSessionMcpResources());
   expect(output.toolCount).toBe(expectedTools.length);
+  expect(allTools).toHaveLength(expectedTools.length);
   const handshakePayload = expectedTools.map(
     ({ name, description, inputSchema }) => ({
       name,
@@ -192,7 +201,7 @@ test("prints compact mcp tool summaries as json by default", () => {
         ?.inputSchema
     ).length
   ).toBeLessThan(1_000);
-  expect(output.tools).toEqual(
+  expect(allTools).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         name: "meta.index",
@@ -216,14 +225,14 @@ test("prints compact mcp tool summaries as json by default", () => {
       }),
     ])
   );
-  expect(output.tools).not.toEqual(
+  expect(allTools).not.toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         name: "append-instance",
       }),
     ])
   );
-  expect(output.tools).not.toEqual(
+  expect(allTools).not.toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         inputSchema: expect.any(Object),
@@ -389,6 +398,21 @@ test("prints deferred schemas in full for focused discovery", () => {
       inputSchema: expect.objectContaining({
         properties: expect.objectContaining({
           item: expect.objectContaining({ anyOf: expect.any(Array) }),
+        }),
+      }),
+    })
+  );
+
+  schema({ topic: "import-design-tokens", json: true });
+  const importTokensOutput = JSON.parse(
+    vi.mocked(console.info).mock.calls.at(-1)?.[0]
+  );
+  expect(importTokensOutput.tools[0]).toEqual(
+    expect.objectContaining({
+      name: "import-design-tokens",
+      inputSchema: expect.objectContaining({
+        properties: expect.objectContaining({
+          source: expect.objectContaining({ oneOf: expect.any(Array) }),
         }),
       }),
     })

@@ -8,6 +8,7 @@ import {
   prop,
   resource,
   styleDecl,
+  styleManagerData,
   styleSource,
   styleSourceSelection,
 } from "@webstudio-is/sdk/schema";
@@ -51,6 +52,7 @@ const serializedBuildShape = {
   pages: serializedPages,
   breakpoints: z.array(entry(breakpoint)),
   styles: z.array(entry(styleDecl)),
+  styleManager: styleManagerData.optional(),
   styleSources: z.array(entry(styleSource)),
   styleSourceSelections: z.array(entry(styleSourceSelection)),
   props: z.array(entry(prop)),

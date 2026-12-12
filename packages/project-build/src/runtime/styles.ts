@@ -15,15 +15,18 @@ import {
 } from "@webstudio-is/css-engine";
 import {
   createId,
+  cssVariableType,
   getStyleDeclKey,
   getTagFromStyleId,
   ROOT_INSTANCE_ID,
   styleDecl as styleDeclSchema,
   type Breakpoint,
   type Breakpoints,
+  type CssVariableType,
   type Instance,
   type Prop,
   type StyleDecl,
+  type StyleManagerTheme,
   type StyleSource,
   type StyleSourceSelection,
   type StyleSourceSelections,
@@ -44,6 +47,7 @@ import { addZodValidationIssue, throwBuilderRuntimeError } from "./errors";
 import { runtimeGeneratedIdInput } from "./generated-id-input";
 import { createRuntimeMutation } from "./mutation";
 import {
+  createStyleManagerTokenPrunePatches,
   mapCssValueVariables,
   serializeStyleDeclarations,
 } from "./style-utils";
@@ -390,6 +394,40 @@ const typedStyleValueInput = z
   .transform((value) => value as StyleValue)
   .describe("Typed CSS StyleValue object.");
 
+const cssVariableTypeInput = cssVariableType
+  .nullable()
+  .optional()
+  .describe(
+    "Optional type metadata for CSS custom property definitions; pass null to clear."
+  );
+
+const resolveCssVariableType = ({
+  property,
+  inputType,
+  existingType,
+}: {
+  property: string;
+  inputType?: CssVariableType | null;
+  existingType?: CssVariableType;
+}): CssVariableType | undefined => {
+  if (property.startsWith("--") === false) {
+    if (inputType !== undefined && inputType !== null) {
+      return throwBuilderRuntimeError(
+        "BAD_REQUEST",
+        "Style declaration type metadata is only allowed on CSS custom property definitions"
+      );
+    }
+    return undefined;
+  }
+  if (inputType === null) {
+    return undefined;
+  }
+  if (inputType !== undefined) {
+    return inputType;
+  }
+  return existingType;
+};
+
 export const styleUpdateInput = z
   .object({
     instanceId: z.string(),
@@ -401,6 +439,7 @@ export const styleUpdateInput = z
       .describe("Breakpoint id from list-breakpoints; omit for the base."),
     state: styleStateInput.optional(),
     listed: z.boolean().optional(),
+    type: cssVariableTypeInput,
     createLocalIfMissing: z.boolean().optional(),
   })
   .strict();
@@ -571,6 +610,7 @@ export const cssVariableValueInput = z
 
 export const cssVariableDefineInput = z.object({
   vars: z.record(z.string(), cssVariableValueInput),
+  types: z.record(z.string(), cssVariableType.nullable()).optional(),
   overwrite: z.boolean().optional(),
   breakpoint: z.string().optional(),
 });
@@ -812,27 +852,32 @@ const createCssVariableDeclaration = ({
   property,
   value,
   breakpointId,
+  type,
 }: {
   styleSourceId: string;
   property: string;
   value: string | StyleValue;
   breakpointId: string;
+  type?: CssVariableType;
 }) =>
   createStyleDecl({
     styleSourceId,
     breakpointId,
     property,
     value: toCssVariableStyleValue(value),
+    type,
   });
 
 const createCssVariableDefinePayload = ({
   vars,
+  types,
   rootStyleSourceId,
   styles,
   overwrite,
   breakpointId = DEFAULT_BREAKPOINT_ID,
 }: {
   vars: Record<string, string | StyleValue>;
+  types?: Record<string, CssVariableType | null>;
   rootStyleSourceId: string;
   styles: Iterable<StyleDecl>;
   overwrite?: boolean;
@@ -848,10 +893,15 @@ const createCssVariableDefinePayload = ({
   const conflicts = [];
 
   for (const [property, value] of Object.entries(vars)) {
+    const inputType =
+      types !== undefined && Object.hasOwn(types, property)
+        ? types[property]
+        : undefined;
     const existingDeclarations = stylesList.filter(
       (declaration) =>
         declaration.styleSourceId === rootStyleSourceId &&
         declaration.breakpointId === breakpointId &&
+        declaration.state === undefined &&
         declaration.property === property
     );
     if (existingDeclarations.length > 0 && overwrite !== true) {
@@ -866,11 +916,20 @@ const createCssVariableDefinePayload = ({
               property,
               value,
               breakpointId,
+              type: resolveCssVariableType({
+                property,
+                inputType,
+              }),
             }),
           ]
         : existingDeclarations.map((declaration) =>
             updateStyleDecl(declaration, {
               value: toCssVariableStyleValue(value),
+              type: resolveCssVariableType({
+                property,
+                inputType,
+                existingType: declaration.type,
+              }),
             })
           );
     const existingStyleKeys = new Set(
@@ -902,6 +961,7 @@ const createCssVariableDefinePayload = ({
 export const createCssVariableRootDefinePayload = ({
   rootInstanceId,
   vars,
+  types,
   styleSources,
   styleSourceSelections,
   styles,
@@ -911,6 +971,7 @@ export const createCssVariableRootDefinePayload = ({
 }: {
   rootInstanceId: Instance["id"];
   vars: Record<string, string | StyleValue>;
+  types?: Record<string, CssVariableType | null>;
   styleSources: Map<StyleSource["id"], StyleSource>;
   styleSourceSelections: Iterable<StyleSourceSelection>;
   styles: Iterable<StyleDecl>;
@@ -939,6 +1000,7 @@ export const createCssVariableRootDefinePayload = ({
   }
   const result = createCssVariableDefinePayload({
     vars,
+    types,
     rootStyleSourceId: rootStyleSourceResult.styleSourceId,
     styles,
     overwrite,
@@ -1294,6 +1356,7 @@ export const designTokenStyleInput = z.object({
   value: designTokenStyleValueInput,
   breakpoint: z.string().optional(),
   state: styleStateInput.optional(),
+  type: cssVariableTypeInput,
 });
 type DesignTokenStyleInput = z.infer<typeof designTokenStyleInput>;
 
@@ -1931,6 +1994,7 @@ export const createStyleDecl = ({
   value,
   state,
   listed,
+  type,
 }: {
   styleSourceId: StyleDecl["styleSourceId"];
   breakpointId: StyleDecl["breakpointId"];
@@ -1938,6 +2002,7 @@ export const createStyleDecl = ({
   value: unknown;
   state?: StyleDecl["state"];
   listed?: StyleDecl["listed"];
+  type?: StyleDecl["type"];
 }) =>
   styleDeclSchema.parse({
     styleSourceId,
@@ -1946,6 +2011,7 @@ export const createStyleDecl = ({
     property: normalizeStyleProperty(property),
     value,
     listed,
+    ...(type !== undefined ? { type } : {}),
   });
 
 export const createStyleDeclsFromInput = ({
@@ -1955,6 +2021,7 @@ export const createStyleDeclsFromInput = ({
   breakpoint = DEFAULT_BREAKPOINT_ID,
   state,
   listed,
+  type,
 }: {
   styleSourceId: StyleSource["id"];
   property: unknown;
@@ -1962,6 +2029,7 @@ export const createStyleDeclsFromInput = ({
   breakpoint?: string;
   state?: StyleDecl["state"];
   listed?: StyleDecl["listed"];
+  type?: StyleDecl["type"];
 }): StyleDecl[] => {
   const createStyleDeclWithInput = (property: unknown, value: unknown) =>
     createStyleDecl({
@@ -1971,6 +2039,7 @@ export const createStyleDeclsFromInput = ({
       value,
       state,
       listed,
+      type,
     });
   const normalizedProperty = normalizeStyleProperty(property);
   const cssProperty = hyphenateProperty(String(normalizedProperty));
@@ -2068,19 +2137,25 @@ const getExistingStyleDeletionKeys = <
 
 export const updateStyleDecl = (
   declaration: StyleDecl,
-  values: Partial<Omit<StyleDecl, "property" | "value">> & {
+  values: Partial<Omit<StyleDecl, "property" | "value" | "type">> & {
     property?: unknown;
     value?: unknown;
+    type?: StyleDecl["type"] | null;
   }
-) =>
-  styleDeclSchema.parse({
+) => {
+  const next = {
     ...declaration,
     ...values,
     property:
       values.property === undefined
         ? declaration.property
         : normalizeStyleProperty(values.property),
-  });
+  };
+  if ("type" in values && (values.type === undefined || values.type === null)) {
+    delete next.type;
+  }
+  return styleDeclSchema.parse(next);
+};
 
 export const setStyleDeclMutable = ({
   styles,
@@ -2090,6 +2165,7 @@ export const setStyleDeclMutable = ({
   value,
   state,
   listed,
+  type,
 }: {
   styles: Styles;
   styleSourceId: StyleDecl["styleSourceId"];
@@ -2098,14 +2174,29 @@ export const setStyleDeclMutable = ({
   value: unknown;
   state?: StyleDecl["state"];
   listed?: StyleDecl["listed"];
+  type?: StyleDecl["type"] | null;
 }) => {
+  const normalizedProperty = normalizeStyleProperty(property);
+  const existingKey = getStyleDeclKey({
+    styleSourceId,
+    breakpointId,
+    state,
+    property: normalizedProperty,
+  });
+  const existingDecl = styles.get(existingKey);
+  const nextType = resolveCssVariableType({
+    property: String(normalizedProperty),
+    inputType: type,
+    existingType: existingDecl?.type,
+  });
   const styleDecl = createStyleDecl({
     styleSourceId,
     breakpointId,
-    property,
+    property: normalizedProperty,
     value,
     state,
-    listed,
+    listed: listed ?? existingDecl?.listed,
+    type: nextType,
   });
   const styleKey = getStyleDeclKey(styleDecl);
   styles.set(styleKey, styleDecl);
@@ -2162,15 +2253,26 @@ export const deleteStyleSourceMutable = ({
 export const findUnusedTokens = ({
   styleSources,
   styleSourceUsages,
+  themes,
 }: {
   styleSources: StyleSources;
   styleSourceUsages: Map<StyleSource["id"], Set<Instance["id"]>>;
+  themes?: ReadonlyArray<Pick<StyleManagerTheme, "tokenIds">>;
 }): StyleSource["id"][] => {
+  const themeTokenIds = new Set<StyleSource["id"]>();
+  for (const theme of themes ?? []) {
+    for (const tokenId of theme.tokenIds) {
+      themeTokenIds.add(tokenId);
+    }
+  }
   const unusedTokenIds: StyleSource["id"][] = [];
   for (const styleSource of styleSources.values()) {
     if (styleSource.type === "token") {
       const usages = styleSourceUsages.get(styleSource.id);
-      if (usages === undefined || usages.size === 0) {
+      if (
+        (usages === undefined || usages.size === 0) &&
+        themeTokenIds.has(styleSource.id) === false
+      ) {
         unusedTokenIds.push(styleSource.id);
       }
     }
@@ -2284,7 +2386,7 @@ export const createStyleSourceDeletePayload = ({
 export const deleteStyleSources = (
   state: Pick<
     BuilderState,
-    "styles" | "styleSources" | "styleSourceSelections"
+    "styles" | "styleManager" | "styleSources" | "styleSourceSelections"
   >,
   input: z.infer<typeof styleSourceDeleteInput>
 ) => {
@@ -2304,10 +2406,27 @@ export const deleteStyleSources = (
     styleSourceSelections: styleState.styleSourceSelections,
     styles: styleState.styles,
   });
+  const styleManagerPatches =
+    state.styleManager === undefined
+      ? []
+      : createStyleManagerTokenPrunePatches({
+          styleManager: state.styleManager,
+          deletedTokenIds: new Set(input.styleSourceIds),
+        });
+  const fullPayload =
+    styleManagerPatches.length === 0
+      ? payload
+      : [
+          ...payload,
+          { namespace: "styleManager" as const, patches: styleManagerPatches },
+        ];
   return createRuntimeMutation({
-    payload,
+    payload: fullPayload,
     result: { styleSourceIds },
-    invalidatesNamespaces: ["styles", "styleSources", "styleSourceSelections"],
+    invalidatesNamespaces:
+      styleManagerPatches.length === 0
+        ? ["styles", "styleSources", "styleSourceSelections"]
+        : ["styles", "styleManager", "styleSources", "styleSourceSelections"],
   });
 };
 
@@ -2810,12 +2929,20 @@ export const createDesignTokenCreatePayload = ({
       value: styleSource,
     });
     for (const declaration of createDesignTokenStyleInputs(token)) {
+      const normalizedProperty = String(
+        normalizeStyleProperty(declaration.property)
+      );
+      const nextType = resolveCssVariableType({
+        property: normalizedProperty,
+        inputType: declaration.type,
+      });
       for (const style of createStyleDeclsFromInput({
         styleSourceId: tokenId,
         breakpoint: declaration.breakpoint,
         property: declaration.property,
         value: declaration.value,
         state: declaration.state,
+        type: nextType,
       })) {
         stylePatches.push({
           op: "add" as const,
@@ -2854,27 +2981,44 @@ export const createDesignTokenStyleUpdatePayload = ({
   updates: Array<z.infer<typeof designTokenStyleInput>>;
   styles: Iterable<StyleDecl>;
 }) => {
-  const styleKeys = new Set(
-    Array.from(styles, (styleDecl) => getStyleDeclKey(styleDecl))
+  const existingStylesByKey = new Map(
+    Array.from(styles, (styleDecl) => [getStyleDeclKey(styleDecl), styleDecl])
   );
-  const patches = updates.flatMap((update) =>
-    createStyleDeclsFromInput({
+  const patches = updates.flatMap((update) => {
+    const normalizedProperty = String(normalizeStyleProperty(update.property));
+    const lookupKey = getStyleDeclKeyFromInput({
+      styleSourceId: designTokenId,
+      breakpoint: update.breakpoint,
+      state: update.state,
+      property: update.property,
+    });
+    const existingDecl = existingStylesByKey.get(lookupKey);
+    const nextType = resolveCssVariableType({
+      property: normalizedProperty,
+      inputType: update.type,
+      existingType: existingDecl?.type,
+    });
+    return createStyleDeclsFromInput({
       styleSourceId: designTokenId,
       breakpoint: update.breakpoint,
       property: update.property,
       value: update.value,
       state: update.state,
+      listed: existingDecl?.listed,
+      type: nextType,
     }).map((style) => {
       const key = getStyleDeclKey(style);
       const patch = {
-        op: styleKeys.has(key) ? ("replace" as const) : ("add" as const),
+        op: existingStylesByKey.has(key)
+          ? ("replace" as const)
+          : ("add" as const),
         path: [key],
         value: style,
       };
-      styleKeys.add(key);
+      existingStylesByKey.set(key, style);
       return patch;
-    })
-  );
+    });
+  });
 
   return {
     payload:
@@ -3044,9 +3188,10 @@ export const createStyleDeclarationUpdatePayload = ({
       value: StyleDecl;
     }
   >();
-  const existingStyleKeys = new Set(
-    Array.from(styles, (styleDecl) => getStyleDeclKey(styleDecl))
+  const existingStylesByKey = new Map(
+    Array.from(styles, (styleDecl) => [getStyleDeclKey(styleDecl), styleDecl])
   );
+  const existingStyleKeys = new Set(existingStylesByKey.keys());
   const styleSourceSelectionByInstanceId = new Map(
     Array.from(styleSourceSelections, (selection) => [
       selection.instanceId,
@@ -3071,13 +3216,27 @@ export const createStyleDeclarationUpdatePayload = ({
       continue;
     }
     payload.push(...result.payload);
+    const normalizedProperty = String(normalizeStyleProperty(update.property));
+    const lookupKey = getStyleDeclKeyFromInput({
+      styleSourceId: result.styleSourceId,
+      breakpoint: update.breakpoint,
+      state: update.state,
+      property: update.property,
+    });
+    const existingDecl = existingStylesByKey.get(lookupKey);
+    const nextType = resolveCssVariableType({
+      property: normalizedProperty,
+      inputType: update.type,
+      existingType: existingDecl?.type,
+    });
     for (const nextStyleDecl of createStyleDeclsFromInput({
       styleSourceId: result.styleSourceId,
       breakpoint: update.breakpoint,
       property: update.property,
       value: update.value,
       state: update.state,
-      listed: update.listed,
+      listed: update.listed ?? existingDecl?.listed,
+      type: nextType,
     })) {
       const key = getStyleDeclKey(nextStyleDecl);
       stylePatches.set(key, {
@@ -3085,6 +3244,7 @@ export const createStyleDeclarationUpdatePayload = ({
         path: [key],
         value: nextStyleDecl,
       });
+      existingStylesByKey.set(key, nextStyleDecl);
     }
   }
 
@@ -3167,8 +3327,8 @@ export const createSelectedStyleDeclarationUpdatePayload = ({
   const styleSourcePatches: BuilderPatchChange["patches"] = [];
   const styleSelectionPatches: BuilderPatchChange["patches"] = [];
   const stylePatches: BuilderPatchChange["patches"] = [];
-  const existingStyleKeys = new Set(
-    Array.from(styles, (styleDecl) => getStyleDeclKey(styleDecl))
+  const existingStylesByKey = new Map(
+    Array.from(styles, (styleDecl) => [getStyleDeclKey(styleDecl), styleDecl])
   );
   const nextStyleSourceIds = new Set<string>();
   const styleSourceSelectionByInstanceId = new Map(
@@ -3228,23 +3388,38 @@ export const createSelectedStyleDeclarationUpdatePayload = ({
       }
     }
 
+    const normalizedProperty = String(normalizeStyleProperty(update.property));
+    const lookupKey = getStyleDeclKeyFromInput({
+      styleSourceId: update.styleSourceId,
+      breakpoint: update.breakpoint,
+      state: update.state,
+      property: update.property,
+    });
+    const existingDecl = existingStylesByKey.get(lookupKey);
+    const nextType = resolveCssVariableType({
+      property: normalizedProperty,
+      inputType: update.type,
+      existingType: existingDecl?.type,
+    });
+
     for (const styleDecl of createStyleDeclsFromInput({
       styleSourceId: update.styleSourceId,
       breakpoint: update.breakpoint,
       property: update.property,
       value: update.value,
       state: update.state,
-      listed: update.listed,
+      listed: update.listed ?? existingDecl?.listed,
+      type: nextType,
     })) {
       const styleKey = getStyleDeclKey(styleDecl);
       stylePatches.push({
-        op: existingStyleKeys.has(styleKey)
+        op: existingStylesByKey.has(styleKey)
           ? ("replace" as const)
           : ("add" as const),
         path: [styleKey],
         value: styleDecl,
       });
-      existingStyleKeys.add(styleKey);
+      existingStylesByKey.set(styleKey, styleDecl);
     }
   }
 
@@ -3656,10 +3831,20 @@ export const defineCssVariables = (
   for (const [property] of Object.entries(input.vars)) {
     assertCssVariableName(property);
   }
+  for (const property of Object.keys(input.types ?? {})) {
+    assertCssVariableName(property);
+    if (Object.hasOwn(input.vars, property) === false) {
+      return throwBuilderRuntimeError(
+        "BAD_REQUEST",
+        `CSS variable "${property}" in types must also be present in vars`
+      );
+    }
+  }
   const styleState = getRequiredStyleState(state);
   const resultPayload = createCssVariableRootDefinePayload({
     rootInstanceId: target.rootInstanceId,
     vars: input.vars,
+    types: input.types,
     styleSources: styleState.styleSources,
     styleSourceSelections: styleState.styleSourceSelections.values(),
     styles: styleState.styles.values(),

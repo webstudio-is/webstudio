@@ -12,7 +12,9 @@ import {
   type BuilderNamespace,
 } from "../contracts/namespaces";
 import {
+  createEmptyStyleManagerData,
   getStyleDeclKey,
+  parseStyleManagerData,
   type Asset,
   type AssetFolder,
   type Breakpoint,
@@ -22,6 +24,7 @@ import {
   type Prop,
   type Resource,
   type StyleDecl,
+  type StyleManagerData,
   type StyleSource,
   type StyleSourceSelection,
 } from "@webstudio-is/sdk";
@@ -54,6 +57,7 @@ export type BuilderBuildDataSnapshot = Partial<{
   instances: Instance[];
   props: Prop[];
   styles: StyleDecl[];
+  styleManager: StyleManagerData;
   styleSources: StyleSource[];
   styleSourceSelections: StyleSourceSelection[];
   dataSources: DataSource[];
@@ -80,6 +84,7 @@ export type BuilderCompactBuildDataSnapshot = Pick<
 > & {
   assets?: Asset[];
   assetFolders?: AssetFolder[];
+  styleManager?: StyleManagerData;
   projectSettings?: ProjectSettings;
 };
 
@@ -127,7 +132,11 @@ const setClonedBuilderStateValue = <Namespace extends BuilderNamespace>(
     state.pages = migratePages(serializePages(value as Pages));
     return;
   }
-  if (namespace === "marketplaceProduct" || namespace === "projectSettings") {
+  if (
+    namespace === "marketplaceProduct" ||
+    namespace === "projectSettings" ||
+    namespace === "styleManager"
+  ) {
     (state as Record<string, unknown>)[namespace] = structuredClone(value);
     return;
   }
@@ -212,6 +221,9 @@ export const createBuilderStateFromBuildData = (
       styleDecl,
     ]);
   }
+  if (build.styleManager !== undefined) {
+    snapshot.styleManager = parseStyleManagerData(build.styleManager);
+  }
   if (build.styleSources !== undefined) {
     snapshot.styleSources = mapEntriesById(build.styleSources);
   }
@@ -252,6 +264,7 @@ export const createBuilderStateFromCompactBuild = (
     pages: build.pages,
     breakpoints: build.breakpoints,
     styles: build.styles,
+    styleManager: parseStyleManagerData(build.styleManager),
     styleSources: build.styleSources,
     styleSourceSelections: build.styleSourceSelections,
     props: build.props,
@@ -277,6 +290,7 @@ export const createBuilderBuildDataSnapshotFromState = (
     }
     if (
       namespace === "pages" ||
+      namespace === "styleManager" ||
       namespace === "projectSettings" ||
       namespace === "marketplaceProduct"
     ) {
@@ -304,6 +318,7 @@ export const createBuilderStateSnapshotFromState = (
     }
     if (
       namespace === "pages" ||
+      namespace === "styleManager" ||
       namespace === "projectSettings" ||
       namespace === "marketplaceProduct"
     ) {
@@ -345,6 +360,7 @@ export const createSerializedBuilderBuildDataFromState = (
     pages: snapshot.pages,
     breakpoints: toMutableEntries(snapshot.breakpoints),
     styles: toMutableEntries(snapshot.styles),
+    styleManager: snapshot.styleManager ?? createEmptyStyleManagerData(),
     styleSources: toMutableEntries(snapshot.styleSources),
     styleSourceSelections: toMutableEntries(snapshot.styleSourceSelections),
     props: toMutableEntries(snapshot.props),

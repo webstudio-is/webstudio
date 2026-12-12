@@ -35,6 +35,10 @@ describe("project search", () => {
         issues: "",
         description: "A marketplace product used to verify project search.",
       },
+      styleManager: {
+        groups: [{ id: "group-brand", name: "Brand group", tokenIds: [] }],
+        themes: [],
+      },
     };
 
     const result = searchProject(searchableState, {
@@ -69,6 +73,7 @@ describe("project search", () => {
       props: "Heading label",
       styles: "brand-color",
       styleSources: "Brand",
+      styleManager: "Brand group",
       styleSourceSelections: "token",
       dataSources: "Title",
       resources: "/posts",

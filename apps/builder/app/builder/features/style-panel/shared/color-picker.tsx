@@ -19,6 +19,8 @@ type ColorPickerProps = {
   currentColor: StyleValue;
   getOptions?: () => Array<KeywordValue | VarValue>;
   property: CssProperty;
+  id?: string;
+  "aria-label"?: string;
   disabled?: boolean;
   "aria-disabled"?: boolean;
 };
@@ -28,6 +30,8 @@ export const ColorPickerControl = ({
   currentColor,
   getOptions,
   property,
+  id,
+  "aria-label": ariaLabel,
   disabled,
   ["aria-disabled"]: ariaDisabled,
   onChange,
@@ -43,6 +47,8 @@ export const ColorPickerControl = ({
 
   return (
     <CssValueInput
+      id={id}
+      aria-label={ariaLabel}
       disabled={isDisabled}
       aria-disabled={isDisabled}
       styleSource="default"

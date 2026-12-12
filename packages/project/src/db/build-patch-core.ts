@@ -32,6 +32,9 @@ import {
   styleSources,
   type StyleSource,
   type Styles,
+  type StyleManagerData,
+  styleManagerData,
+  parseStyleManagerData,
   getHomePage,
 } from "@webstudio-is/sdk";
 import {
@@ -207,6 +210,7 @@ export const createBuildPatchUpdate = async ({
     styleSources?: StyleSources;
     styleSourceSelections?: StyleSourceSelections;
     styles?: Styles;
+    styleManager?: StyleManagerData;
     marketplaceProduct?: MarketplaceProduct;
     projectSettings?: ProjectSettings;
   } = {};
@@ -405,6 +409,22 @@ export const createBuildPatchUpdate = async ({
         continue;
       }
 
+      if (namespace === "styleManager") {
+        const styleManager =
+          buildData.styleManager ??
+          parseStyleManagerData(
+            build.styleManager === undefined || build.styleManager === null
+              ? undefined
+              : parseConfig<unknown>(build.styleManager)
+          );
+        buildData.styleManager = applyBuildNamespacePatches(
+          "styleManager",
+          styleManager,
+          patches
+        );
+        continue;
+      }
+
       if (namespace === "dataSources") {
         addTouchedPatchKeys(touchedDataSources, patches);
         const dataSources =
@@ -573,6 +593,12 @@ export const createBuildPatchUpdate = async ({
     const stylesData = buildData.styles;
     validateTouchedMap(writableStyles, stylesData, touchedStyles);
     update.styles = serializeStyles(stylesData);
+  }
+
+  if (buildData.styleManager) {
+    update.styleManager = serializeConfig<StyleManagerData>(
+      styleManagerData.parse(buildData.styleManager)
+    );
   }
 
   if (Object.hasOwn(buildData, "marketplaceProduct")) {

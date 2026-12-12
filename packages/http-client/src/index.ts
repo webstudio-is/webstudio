@@ -2321,6 +2321,91 @@ export const extractDesignToken = projectMutationInput<
   }
 >("extract-design-token");
 
+export const createStyleManagerGroup = projectMutationInput<
+  AuthProjectParams & {
+    name: string;
+    tokenIds?: string[];
+  },
+  {
+    version: number;
+    groupId: string;
+  }
+>("create-style-manager-group");
+
+export const updateStyleManagerGroup = projectMutationInput<
+  AuthProjectParams & {
+    groupId: string;
+    name?: string;
+    tokenIds?: string[];
+  },
+  {
+    version: number;
+    groupId: string;
+  }
+>("update-style-manager-group");
+
+export const deleteStyleManagerGroup = projectConfirmedMutationInput<
+  AuthProjectParams & {
+    groupId: string;
+  },
+  {
+    version: number;
+    groupId: string;
+  }
+>("delete-style-manager-group");
+
+export const createStyleManagerTheme = projectMutationInput<
+  AuthProjectParams & {
+    name: string;
+    tokenIds?: string[];
+  },
+  {
+    version: number;
+    themeId: string;
+    name: string;
+  }
+>("create-style-manager-theme");
+
+export const updateStyleManagerTheme = projectMutationInput<
+  AuthProjectParams & {
+    themeId: string;
+    name?: string;
+    tokenIds?: string[];
+  },
+  {
+    version: number;
+    themeId: string;
+    name: string;
+  }
+>("update-style-manager-theme");
+
+export const deleteStyleManagerTheme = projectConfirmedMutationInput<
+  AuthProjectParams & {
+    themeId: string;
+    deleteTokens?: boolean;
+  },
+  {
+    version: number;
+    themeId: string;
+    deletedTokenIds: string[];
+    sharedTokenIds: string[];
+  }
+>("delete-style-manager-theme");
+
+export const setStyleManagerActiveTheme = projectMutationInput<
+  AuthProjectParams & {
+    themeId: string | null;
+    instanceId?: string;
+  },
+  {
+    version: number;
+    target: "document" | "instance";
+    instanceId?: string;
+    themeId: string | null;
+    themeName: string | null;
+  }
+>("set-style-manager-active-theme");
+
 export const listCssVariables = projectQueryInput<
   AuthProjectParams &
     PaginatedQueryInput & {

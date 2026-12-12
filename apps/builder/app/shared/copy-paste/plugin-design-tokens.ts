@@ -7,7 +7,10 @@ import {
   getWebstudioData,
 } from "../instance-utils/data";
 import { builderApi } from "../builder-api";
-import { resolveTokenConflicts } from "../resolve-token-conflicts";
+import {
+  designTokenCollisionByResolution,
+  resolveTokenConflicts,
+} from "../resolve-token-conflicts";
 import {
   pasteHandled,
   pasteIgnored,
@@ -22,12 +25,6 @@ const parseJson = (value: string) => {
     return;
   }
 };
-
-const collisionByResolution = {
-  ours: "skip",
-  theirs: "rename",
-  merge: "overwrite",
-} as const;
 
 const designTokenMapping = {
   color: { target: "design-token", property: "color" },
@@ -65,7 +62,7 @@ const handlePasteDesignTokens = async (value: string): Promise<PasteResult> => {
     if (resolution === "cancel") {
       return pasteHandled;
     }
-    const collision = collisionByResolution[resolution];
+    const collision = designTokenCollisionByResolution[resolution];
     const mutation = executeRuntimeMutation({
       id: "designTokens.import",
       input: { ...importInput, collision },

@@ -12,6 +12,11 @@ import type { Instance, Instances } from "./schema/instances";
 import type { Props } from "./schema/props";
 import type { Breakpoints } from "./schema/breakpoints";
 import type { Styles } from "./schema/styles";
+import {
+  getThemeAttributeSelector,
+  type StyleManagerData,
+} from "./schema/style-manager";
+import { isSafeThemeAttributeValue } from "./theme-runtime";
 import type { StyleSourceSelections } from "./schema/style-source-selections";
 import type { StyleSources } from "./schema/style-sources";
 import type { WsComponentMeta } from "./schema/component-meta";
@@ -53,6 +58,7 @@ export type CssConfig = {
   styles: Styles;
   styleSources: StyleSources;
   styleSourceSelections: StyleSourceSelections;
+  styleManager?: StyleManagerData;
   componentMetas: Map<string, WsComponentMeta>;
   assetBaseUrl: string;
   atomic: boolean;
@@ -94,6 +100,7 @@ export const generateCss = ({
   styles,
   styleSources,
   styleSourceSelections,
+  styleManager,
   componentMetas,
   assetBaseUrl,
   atomic,
@@ -208,13 +215,32 @@ export const generateCss = ({
 
   const instanceByRule = new Map<NestingRule, Instance["id"]>();
   for (const selection of styleSourceSelections.values()) {
-    let { instanceId } = selection;
-    const { values } = selection;
+    const { instanceId, values } = selection;
     // special case for :root styles
     if (instanceId === ROOT_INSTANCE_ID) {
       const rule = userSheet.addNestingRule(`:root`);
       rule.applyMixins(values);
       // avoid storing in instanceByRule to prevent conversion into atomic styles
+    }
+  }
+
+  for (const theme of styleManager?.themes ?? []) {
+    const themeName = theme.name.trim();
+    if (
+      isSafeThemeAttributeValue(themeName) === false ||
+      theme.tokenIds.length === 0
+    ) {
+      continue;
+    }
+    const rule = userSheet.addNestingRule(getThemeAttributeSelector(themeName));
+    rule.applyMixins(theme.tokenIds);
+    // avoid storing in instanceByRule to prevent conversion into atomic styles
+  }
+
+  for (const selection of styleSourceSelections.values()) {
+    let { instanceId } = selection;
+    const { values } = selection;
+    if (instanceId === ROOT_INSTANCE_ID) {
       continue;
     }
     let descendantSuffix = "";

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createId } from "@webstudio-is/sdk";
+import { createEmptyStyleManagerData, createId } from "@webstudio-is/sdk";
 import { loadById, patchBuild } from "@webstudio-is/project/index.server";
 import type { CompactBuild } from "@webstudio-is/project-build";
 import {
@@ -111,6 +111,7 @@ export const createBuildSnapshot = ({
   add("instances", build.instances);
   add("props", build.props);
   add("styles", build.styles);
+  add("styleManager", build.styleManager ?? createEmptyStyleManagerData());
   add("styleSources", build.styleSources);
   add("styleSourceSelections", build.styleSourceSelections);
   if (include.has("designTokens")) {

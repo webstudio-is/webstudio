@@ -128,6 +128,7 @@ Supported namespaces:
 - instances: component instances and children, including text/expression children
 - props: instance props, bindings, page references, resource bindings
 - styles: CSS declarations keyed by style declaration key
+- styleManager: token groups, themes, and active site theme
 - styleSources: local style sources and reusable design tokens
 - styleSourceSelections: instance-to-style-source connections
 - dataSources: data variables, parameters, and resource data sources

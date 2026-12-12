@@ -11,6 +11,7 @@ import type {
   HeadersFunction,
   LoaderFunctionArgs,
 } from "@remix-run/server-runtime";
+import { registerThemeRuntimeApi } from "@webstudio-is/sdk/theme-runtime";
 import {
   redirectRequest,
   shouldCheckRedirectsOnNavigation,
@@ -19,6 +20,7 @@ import {
 // @ts-ignore
 import {
   CustomCode,
+  activeTheme,
   projectId,
   projectVersion,
   lastPublished,
@@ -27,6 +29,10 @@ import {
 import { redirects } from "./__generated__/$resources.redirects";
 // @ts-ignore
 import { hasRedirects } from "./__generated__/$resources.has-redirects";
+
+if (typeof window !== "undefined") {
+  registerThemeRuntimeApi();
+}
 
 export const loader = ({ request }: LoaderFunctionArgs) => {
   const redirectResponse = redirectRequest(request, redirects);
@@ -69,6 +75,7 @@ const Root = () => {
   return (
     <html
       lang={lang}
+      data-theme={activeTheme}
       data-ws-project={projectId}
       data-ws-version={projectVersion}
       data-ws-last-published={lastPublished}

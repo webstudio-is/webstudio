@@ -464,6 +464,7 @@ export const useCombobox = <Item,>({
 type ComboboxProps<Item> = UseComboboxProps<Item> &
   Pick<
     ComponentProps<typeof InputField>,
+    | "aria-label"
     | "inputRef"
     | "autoFocus"
     | "placeholder"
@@ -478,6 +479,9 @@ type ComboboxProps<Item> = UseComboboxProps<Item> &
 export const Combobox = <Item,>({
   getDescription,
   // input props
+  id,
+  inputId,
+  "aria-label": ariaLabel,
   inputRef,
   autoFocus,
   placeholder,
@@ -490,7 +494,11 @@ export const Combobox = <Item,>({
   modal,
   ...props
 }: ComboboxProps<Item>) => {
-  const combobox = useCombobox<Item>(props);
+  const combobox = useCombobox<Item>({
+    ...props,
+    id,
+    inputId: inputId ?? id,
+  });
 
   const descriptionItem =
     combobox.highlightedIndex === -1
@@ -506,6 +514,7 @@ export const Combobox = <Item,>({
         <ComboboxAnchor>
           <InputField
             {...combobox.getInputProps()}
+            aria-label={ariaLabel}
             inputRef={inputRef}
             autoFocus={autoFocus}
             placeholder={placeholder}

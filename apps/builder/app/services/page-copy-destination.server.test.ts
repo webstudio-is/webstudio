@@ -119,6 +119,7 @@ const fixture = ({
     styleSources: [],
     styleSourceSelections: [],
     styles: [],
+    styleManager: { groups: [], themes: [] },
     dataSources: [],
     resources: [],
     projectSettings: { meta: {}, compiler: {} },
