@@ -5,6 +5,7 @@ import {
   serialize,
   Tokenizer,
   type DefaultTreeAdapterMap,
+  type ParserError,
   type TokenHandler,
 } from "parse5";
 import {
@@ -20,11 +21,6 @@ import {
 export type HtmlFragmentContext = "body" | "head";
 
 type HtmlSourceRange = { from: number; to: number };
-type HtmlFragmentParseError = {
-  code: string;
-  startOffset: number;
-  endOffset: number;
-};
 
 export type ProjectCustomCodeIssue = {
   type: "projectCustomCode";
@@ -116,22 +112,18 @@ const getHtmlChildNodes = (
 // context element with scriptingEnabled: false (matching htmlToJsx) and
 // enables warning-only head-placement checks.
 const parseHtmlFragment = (value: string, context: HtmlFragmentContext) => {
-  const parseErrors: HtmlFragmentParseError[] = [];
-  const parseOptions = {
-    scriptingEnabled: context !== "head",
-    sourceCodeLocationInfo: true,
-    onParseError: ({
-      code,
-      startOffset,
-      endOffset,
-    }: HtmlFragmentParseError) => {
-      parseErrors.push({ code, startOffset, endOffset });
-    },
-  };
-  const fragment =
-    context === "head"
-      ? parseFragment(headFragmentContext, value, parseOptions)
-      : parseFragment(value, parseOptions);
+  const parseErrors: ParserError[] = [];
+  const fragment = parseFragment(
+    context === "head" ? headFragmentContext : null,
+    value,
+    {
+      scriptingEnabled: context !== "head",
+      sourceCodeLocationInfo: true,
+      onParseError: (error) => {
+        parseErrors.push(error);
+      },
+    }
+  );
   return { fragment, parseErrors };
 };
 
@@ -153,7 +145,7 @@ const hashProjectCustomCode = (code: string): string => {
 const getHtmlFragmentStructuralErrorRange = (
   source: string,
   fragment: DefaultTreeAdapterMap["documentFragment"],
-  parseErrors: readonly HtmlFragmentParseError[],
+  parseErrors: readonly ParserError[],
   styleElements?: DefaultTreeAdapterMap["element"][]
 ): HtmlSourceRange | undefined => {
   const structuralParseError = parseErrors.find(({ code }) =>
@@ -283,7 +275,7 @@ const getSafeHtmlAutoFix = (
   source: string,
   fragment: DefaultTreeAdapterMap["documentFragment"],
   context: HtmlFragmentContext,
-  parseErrors: readonly HtmlFragmentParseError[]
+  parseErrors: readonly ParserError[]
 ): string | undefined => {
   let targetFragment = fragment;
   if (
@@ -427,18 +419,14 @@ const validateHtmlCode = (
       });
     } else {
       result.findings.push(finding);
-    }
-    if (
-      severity === "error" &&
-      includeDiagnostics === false &&
-      findingOptions?.id !== undefined
-    ) {
-      result.issues.push({
-        type: "projectCustomCode",
-        code: ruleId,
-        id: findingOptions.id,
-        inputHash: hashProjectCustomCode(code),
-      });
+      if (severity === "error" && findingOptions?.id !== undefined) {
+        result.issues.push({
+          type: "projectCustomCode",
+          code: ruleId,
+          id: findingOptions.id,
+          inputHash: hashProjectCustomCode(code),
+        });
+      }
     }
   };
 
@@ -499,9 +487,11 @@ const validateHtmlCode = (
 
   let bareCssNode: DefaultTreeAdapterMap["textNode"] | undefined;
   let nonCssTextNode: DefaultTreeAdapterMap["textNode"] | undefined;
-  const disallowedHeadElements: DefaultTreeAdapterMap["element"][] = [];
+  const disallowedHeadElements = new Map<
+    string,
+    DefaultTreeAdapterMap["element"]
+  >();
   if (isHeadContext) {
-    const seenDisallowedTags = new Set<string>();
     for (const child of fragment.childNodes) {
       if (
         defaultTreeAdapter.isTextNode(child) &&
@@ -515,10 +505,9 @@ const validateHtmlCode = (
       } else if (
         defaultTreeAdapter.isElementNode(child) &&
         headAllowedHtmlTags.has(child.tagName) === false &&
-        seenDisallowedTags.has(child.tagName) === false
+        disallowedHeadElements.has(child.tagName) === false
       ) {
-        seenDisallowedTags.add(child.tagName);
-        disallowedHeadElements.push(child);
+        disallowedHeadElements.set(child.tagName, child);
       }
     }
   }
@@ -544,7 +533,7 @@ const validateHtmlCode = (
     });
   }
 
-  for (const element of disallowedHeadElements) {
+  for (const element of disallowedHeadElements.values()) {
     addFinding(
       `Placing <${element.tagName}> element inside a <head> violates HTML spec.`,
       {
@@ -571,8 +560,9 @@ const validateHtmlCode = (
       /^text\/css$/i.test(rawType)
     ) {
       const cssText = node.childNodes
-        .filter((child) => defaultTreeAdapter.isTextNode(child))
-        .map((child) => (child as DefaultTreeAdapterMap["textNode"]).value)
+        .map((child) =>
+          defaultTreeAdapter.isTextNode(child) ? child.value : ""
+        )
         .join("");
       const cssError = getCssSyntaxErrorDetails(cssText);
       if (cssError !== undefined) {
@@ -598,21 +588,12 @@ export const getProjectCustomCodeValidation = (
   return { findings, issues };
 };
 
-export const getHtmlCodeBlockingDiagnostic = (
-  code: string | undefined,
-  options?: { context?: HtmlFragmentContext }
-): HtmlCodeDiagnostic | undefined =>
-  validateHtmlCode(code, {
-    context: options?.context ?? "body",
-    includeDiagnostics: true,
-    blockingOnly: true,
-  }).diagnostics[0];
-
 export const getHtmlCodeDiagnostics = (
   code: string | undefined,
-  options?: { context?: HtmlFragmentContext }
+  options?: { context?: HtmlFragmentContext; blockingOnly?: boolean }
 ): HtmlCodeDiagnostic[] =>
   validateHtmlCode(code, {
     context: options?.context ?? "body",
     includeDiagnostics: true,
+    blockingOnly: options?.blockingOnly,
   }).diagnostics;

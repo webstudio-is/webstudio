@@ -80,7 +80,7 @@ import {
   collectFontFamiliesFromStyleDecls,
   createWebstudioDataFromFragment,
   createPublishedMdxMaterializationCache,
-  getHtmlCodeBlockingDiagnostic,
+  getProjectCustomCodeValidation,
   getUnsafeDynamicPublishedMdxDiagnostic,
   materializePublishedMdx,
   PrePublishAuditError,
@@ -1065,12 +1065,12 @@ export const prebuild = async (options: {
     );
   }
   if (options.previewIdentity !== true) {
-    const blockingCustomCode = getHtmlCodeBlockingDiagnostic(
+    const blockingCustomCode = getProjectCustomCodeValidation(
       (siteData.build.projectSettings?.meta ?? pages.meta)?.code,
-      { context: "head" }
-    );
+      { blockingOnly: true }
+    ).findings[0];
     if (blockingCustomCode !== undefined) {
-      throw new PrePublishAuditError([blockingCustomCode.finding]);
+      throw new PrePublishAuditError([blockingCustomCode]);
     }
   }
 

@@ -1,19 +1,17 @@
 import { forwardRef, useMemo, useState, type ComponentProps } from "react";
 import { linter, type Diagnostic } from "@codemirror/lint";
 import {
-  getHtmlCodeBlockingDiagnostic,
   getHtmlCodeDiagnostics,
+  type HtmlFragmentContext,
 } from "@webstudio-is/project-build/runtime";
 import { CodeEditor } from "./code-editor";
-
-export type HtmlCodeEditorContext = "body" | "head";
 
 const htmlCodeLintDelayMs = 250;
 const maxEditorDiagnostics = 500;
 
 export const getHtmlCodeEditorDiagnostics = (
   code: string,
-  context: HtmlCodeEditorContext
+  context: HtmlFragmentContext
 ): Diagnostic[] => {
   const allDiagnostics = getHtmlCodeDiagnostics(code, { context });
   const isTruncated = allDiagnostics.length > maxEditorDiagnostics;
@@ -69,11 +67,13 @@ export const getHtmlCodeEditorDiagnostics = (
 export const HtmlCodeEditor = forwardRef<
   HTMLDivElement,
   Omit<ComponentProps<typeof CodeEditor>, "lang" | "color" | "invalid"> & {
-    context: HtmlCodeEditorContext;
+    context: HtmlFragmentContext;
   }
 >(({ context, languageExtensions, ...props }, ref) => {
   const [hasBlockingError, setHasBlockingError] = useState(
-    () => getHtmlCodeBlockingDiagnostic(props.value, { context }) !== undefined
+    () =>
+      getHtmlCodeDiagnostics(props.value, { context, blockingOnly: true })
+        .length > 0
   );
 
   const extensions = useMemo(

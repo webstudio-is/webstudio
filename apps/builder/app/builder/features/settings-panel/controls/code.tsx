@@ -20,9 +20,9 @@ import { HtmlCodeEditor } from "~/shared/html-code-editor";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
 import {
   validateHtmlEmbedCode,
+  validatePrimitiveValue,
   type HtmlEmbedCodeError,
 } from "@webstudio-is/project-build/runtime";
-import { validatePrimitiveValue } from "@webstudio-is/project-build/runtime";
 import { useDraftValue } from "~/builder/shared/use-draft-value";
 import {
   type ControlProps,
@@ -144,10 +144,8 @@ export const CodeControl = ({
         storedValue = result.value;
       }
 
-      if (isHtmlCode) {
-        if (validateHtmlEmbedCode(value) !== undefined) {
-          return;
-        }
+      if (isHtmlCode && validateHtmlEmbedCode(value) !== undefined) {
+        return;
       }
 
       onChange({ type: "string", value: storedValue });

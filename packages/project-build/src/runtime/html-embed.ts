@@ -1,5 +1,5 @@
 import type { WebstudioFragment } from "@webstudio-is/sdk";
-import { getHtmlCodeBlockingDiagnostic } from "./html-code-validation";
+import { getHtmlCodeDiagnostics } from "./html-code-validation";
 
 export type HtmlEmbedCodeError = {
   message: string;
@@ -10,7 +10,10 @@ export type HtmlEmbedCodeError = {
 export const validateHtmlEmbedCode = (
   value: string
 ): HtmlEmbedCodeError | undefined => {
-  const diagnostic = getHtmlCodeBlockingDiagnostic(value, { context: "body" });
+  const [diagnostic] = getHtmlCodeDiagnostics(value, {
+    context: "body",
+    blockingOnly: true,
+  });
   if (diagnostic === undefined) {
     return;
   }

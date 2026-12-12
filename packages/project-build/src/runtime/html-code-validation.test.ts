@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 import {
-  getHtmlCodeBlockingDiagnostic,
   getHtmlCodeDiagnostics,
   getProjectCustomCodeValidation,
 } from "./html-code-validation";
@@ -47,18 +46,14 @@ describe("html-code-validation", () => {
         from: 0,
         to: oversized.length,
       };
-      expect(getHtmlCodeDiagnostics(oversized, { context: "body" })).toEqual([
-        expectedBody,
-      ]);
-      expect(
-        getHtmlCodeBlockingDiagnostic(oversized, { context: "body" })
-      ).toEqual(expectedBody);
-      expect(getHtmlCodeDiagnostics(oversized, { context: "head" })).toEqual([
-        expectedHead,
-      ]);
-      expect(
-        getHtmlCodeBlockingDiagnostic(oversized, { context: "head" })
-      ).toEqual(expectedHead);
+      for (const blockingOnly of [false, true]) {
+        expect(
+          getHtmlCodeDiagnostics(oversized, { context: "body", blockingOnly })
+        ).toEqual([expectedBody]);
+        expect(
+          getHtmlCodeDiagnostics(oversized, { context: "head", blockingOnly })
+        ).toEqual([expectedHead]);
+      }
       const validation = getProjectCustomCodeValidation(oversized);
       expect(validation).toEqual({
         findings: [
@@ -429,25 +424,31 @@ describe("html-code-validation", () => {
     expect(mixedDiagnostic?.autoFix).toBeUndefined();
   });
 
-  test("getHtmlCodeBlockingDiagnostic reports only blocking structural errors across body and head", () => {
-    for (const context of ["body", "head"] as const) {
-      for (const nonBlocking of [
-        undefined,
-        "",
-        "   \n\t ",
-        "<div>ok</div>",
-        'a::before { content: "<span>"; }',
-        '<meta name="a" name="b">',
-        "<style>body { color: }</style>",
-        "<script>const x = ;</script>",
-      ]) {
+  test("blockingOnly skips non-blocking warnings and reports only blocking structural errors across body and head", () => {
+    for (const nonBlocking of [
+      undefined,
+      "",
+      "   \n\t ",
+      "<div>ok</div>",
+      'a::before { content: "<span>"; }',
+      '<meta name="a" name="b">',
+      "<style>body { color: }</style>",
+      "<script>const x = ;</script>",
+    ]) {
+      for (const context of ["body", "head"] as const) {
         expect(
-          getHtmlCodeBlockingDiagnostic(nonBlocking, { context })
-        ).toBeUndefined();
+          getHtmlCodeDiagnostics(nonBlocking, { context, blockingOnly: true })
+        ).toEqual([]);
       }
+      expect(
+        getProjectCustomCodeValidation(nonBlocking, { blockingOnly: true })
+      ).toEqual({ findings: [], issues: [] });
+    }
 
-      const structural = getHtmlCodeBlockingDiagnostic("<div><span></div>", {
+    for (const context of ["body", "head"] as const) {
+      const [structural] = getHtmlCodeDiagnostics("<div><span></div>", {
         context,
+        blockingOnly: true,
       });
       expect(structural?.finding.severity).toBe("error");
       expect(structural?.finding.message).toBe(
@@ -455,6 +456,11 @@ describe("html-code-validation", () => {
       );
       expect(structural?.autoFix).toBe("<div><span></span></div>");
     }
+    const blockingHead = getProjectCustomCodeValidation("<div><span></div>", {
+      blockingOnly: true,
+    });
+    expect(blockingHead.findings).toHaveLength(1);
+    expect(blockingHead.issues).toHaveLength(1);
   });
 
   test("covers additional head/CSS/HTML edge cases (style types, css-tree limitations, nbsp text, document-wrapper tags, non-blocking quirks)", () => {
