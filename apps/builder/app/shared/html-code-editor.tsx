@@ -19,14 +19,7 @@ export const getHtmlCodeEditorDiagnostics = (
   const visibleDiagnostics =
     allDiagnostics.length <= maxEditorDiagnostics
       ? allDiagnostics
-      : [
-          ...allDiagnostics.filter(
-            ({ finding }) => finding.severity === "error"
-          ),
-          ...allDiagnostics.filter(
-            ({ finding }) => finding.severity !== "error"
-          ),
-        ].slice(0, maxEditorDiagnostics - 1);
+      : allDiagnostics.slice(0, maxEditorDiagnostics - 1);
   const editorDiagnostics: Diagnostic[] = visibleDiagnostics.map(
     ({ finding, from, to, autoFix }) => ({
       from,

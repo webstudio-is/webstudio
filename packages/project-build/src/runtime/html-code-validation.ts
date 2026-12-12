@@ -84,8 +84,6 @@ export type HtmlCodeDiagnostic = {
   autoFix?: string;
 };
 
-export type ProjectCustomCodeDiagnostic = HtmlCodeDiagnostic;
-
 const normalizeDiagnosticRange = (
   source: string,
   range?: HtmlSourceRange,
@@ -360,51 +358,44 @@ const validateHtmlCode = (
     return { findings, issues, diagnostics };
   }
 
-  let bareCssRange: HtmlSourceRange | undefined;
-  let nonCssTextRange: HtmlSourceRange | undefined;
-  let hasBareCss = false;
-  let hasNonCssText = false;
+  let bareCssNode: DefaultTreeAdapterMap["textNode"] | undefined;
+  let nonCssTextNode: DefaultTreeAdapterMap["textNode"] | undefined;
   if (isHeadContext) {
     for (const child of fragment.childNodes) {
-      if (defaultTreeAdapter.isTextNode(child)) {
-        if (trimAsciiWhitespace(child.value).length === 0) {
-          continue;
-        }
+      if (
+        defaultTreeAdapter.isTextNode(child) &&
+        trimAsciiWhitespace(child.value).length > 0
+      ) {
         if (isBareCssStylesheet(child.value)) {
-          hasBareCss = true;
-          if (includeDiagnostics) {
-            bareCssRange ??= getTrimmedTextRange(code, child);
-          }
+          bareCssNode ??= child;
         } else {
-          hasNonCssText = true;
-          if (includeDiagnostics) {
-            nonCssTextRange ??= getTrimmedTextRange(code, child);
-          }
+          nonCssTextNode ??= child;
         }
       }
     }
   }
 
-  if (hasBareCss) {
+  if (bareCssNode !== undefined) {
     addFinding("bare-css", bareCssInProjectCustomCodeMessage, {
       ruleId: "bare-css-in-custom-code",
       severity: "warning",
-      getRange: () => bareCssRange,
+      getRange: () => getTrimmedTextRange(code, bareCssNode),
     });
-  } else if (hasNonCssText || parseErrors.length > 0) {
+  } else if (nonCssTextNode !== undefined || parseErrors.length > 0) {
     const firstParseError = parseErrors[0];
     addFinding("html-validation", htmlValidationErrorMessage, {
       severity: "warning",
       getRange: () =>
-        nonCssTextRange ??
-        (firstParseError === undefined
-          ? undefined
-          : {
-              from: firstParseError.startOffset,
-              to: firstParseError.endOffset,
-            }),
+        nonCssTextNode !== undefined
+          ? getTrimmedTextRange(code, nonCssTextNode)
+          : firstParseError === undefined
+            ? undefined
+            : {
+                from: firstParseError.startOffset,
+                to: firstParseError.endOffset,
+              },
       getAutoFix: () =>
-        hasNonCssText === false && parseErrors.length > 0
+        nonCssTextNode === undefined && parseErrors.length > 0
           ? getSafeHtmlAutoFix(code, fragment, {
               ...parseOptions,
               parseErrors,
@@ -526,11 +517,6 @@ export const getHtmlCodeDiagnostics = (
     context: options?.context ?? "body",
     includeDiagnostics: true,
   }).diagnostics;
-
-export const getProjectCustomCodeDiagnostics = (
-  code: string | undefined
-): ProjectCustomCodeDiagnostic[] =>
-  getHtmlCodeDiagnostics(code, { context: "head" });
 
 export const getProjectCustomCodeFindings = (
   code: string | undefined

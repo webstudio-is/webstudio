@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest";
 import {
   getHtmlCodeBlockingDiagnostic,
   getHtmlCodeDiagnostics,
-  getProjectCustomCodeDiagnostics,
   getProjectCustomCodeFindings,
   getProjectCustomCodeValidation,
 } from "./html-code-validation";
@@ -41,7 +40,7 @@ describe("html-code-validation", () => {
           to: oversized.length,
         },
       ]);
-      expect(getProjectCustomCodeDiagnostics(oversized)).toEqual([
+      expect(getHtmlCodeDiagnostics(oversized, { context: "head" })).toEqual([
         {
           finding: {
             ruleId: "project-custom-code",
@@ -255,7 +254,9 @@ describe("html-code-validation", () => {
     expect(getHtmlCodeDiagnostics(bodyTagCode, { context: "body" })).toEqual(
       []
     );
-    const [headTagDiag] = getProjectCustomCodeDiagnostics(bodyTagCode);
+    const [headTagDiag] = getHtmlCodeDiagnostics(bodyTagCode, {
+      context: "head",
+    });
     expect(headTagDiag?.finding).toEqual({
       ruleId: "project-custom-code",
       severity: "warning",
@@ -270,7 +271,9 @@ describe("html-code-validation", () => {
     expect(getHtmlCodeDiagnostics(plainTextCode, { context: "body" })).toEqual(
       []
     );
-    const [textDiag] = getProjectCustomCodeDiagnostics(plainTextCode);
+    const [textDiag] = getHtmlCodeDiagnostics(plainTextCode, {
+      context: "head",
+    });
     expect(textDiag?.finding.severity).toBe("warning");
     expect(plainTextCode.slice(textDiag.from, textDiag.to)).toBe("hello world");
 
@@ -424,7 +427,9 @@ describe("html-code-validation", () => {
     }
 
     const mixedBareCss = '<meta name="a">\n  body { color: red; }  ';
-    const [mixedDiagnostic] = getProjectCustomCodeDiagnostics(mixedBareCss);
+    const [mixedDiagnostic] = getHtmlCodeDiagnostics(mixedBareCss, {
+      context: "head",
+    });
     expect(mixedDiagnostic?.finding.ruleId).toBe("bare-css-in-custom-code");
     expect(mixedDiagnostic?.finding.severity).toBe("warning");
     expect(mixedBareCss.slice(mixedDiagnostic.from, mixedDiagnostic.to)).toBe(
@@ -436,7 +441,7 @@ describe("html-code-validation", () => {
   test("deduplicates repeated disallowed head tags and leaves them clean in body context", () => {
     const code = "<div>first</div><div>second</div><span>third</span>";
     expect(getHtmlCodeDiagnostics(code, { context: "body" })).toEqual([]);
-    const headDiagnostics = getProjectCustomCodeDiagnostics(code);
+    const headDiagnostics = getHtmlCodeDiagnostics(code, { context: "head" });
     expect(headDiagnostics.map((d) => d.finding.message)).toEqual([
       "Placing <div> element inside a <head> violates HTML spec.",
       "Placing <span> element inside a <head> violates HTML spec.",

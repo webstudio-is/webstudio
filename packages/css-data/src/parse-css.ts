@@ -142,11 +142,8 @@ export const getCssSyntaxErrorDetails = (
   }
 };
 
-export const getCssSyntaxError = (css: string): string | undefined =>
-  getCssSyntaxErrorDetails(css)?.message;
-
 export const hasCssSyntaxError = (css: string): boolean =>
-  getCssSyntaxError(css) !== undefined;
+  getCssSyntaxErrorDetails(css) !== undefined;
 
 export const hasUnsupportedCssTemplateRules = (source: string): boolean => {
   try {

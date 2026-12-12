@@ -8,7 +8,7 @@ import {
   Tokenizer,
   type TokenHandler,
 } from "parse5";
-import { getCssSyntaxError } from "@webstudio-is/css-data";
+import { hasCssSyntaxError } from "@webstudio-is/css-data";
 import { voidHtmlTags } from "@webstudio-is/html-data";
 
 export type HtmlFragmentContext = "body" | "head";
@@ -78,7 +78,7 @@ const htmlTagsAllowingOmittedEndTag = new Set([
   "tr",
 ]);
 
-export const isSelfClosingStartTag = (source: string) => {
+const isSelfClosingStartTag = (source: string) => {
   let isSelfClosing = false;
   const ignoreToken = () => {};
   const handler: TokenHandler = {
@@ -112,7 +112,7 @@ export const getHtmlChildNodes = (
 // a <head> context element (HTML5 §13.4 resets insertion mode to "in body", so
 // balanced body tags remain non-fatal) and enables warning-only head-placement
 // checks in inspectHtmlFragment.
-export const parseHtmlFragment = (
+const parseHtmlFragment = (
   value: string,
   options?: {
     context?: HtmlFragmentContext;
@@ -433,7 +433,7 @@ export const trimAsciiWhitespace = (value: string) =>
   value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
 
 export const isBareCssStylesheet = (source: string) => {
-  if (source.trim().length === 0 || getCssSyntaxError(source) !== undefined) {
+  if (source.trim().length === 0 || hasCssSyntaxError(source)) {
     return false;
   }
   try {
