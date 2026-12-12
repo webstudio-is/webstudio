@@ -191,6 +191,81 @@ const findUnclosedElementRange = (
   return undefined;
 };
 
+// HTML5 strips one leading newline token immediately after these start tags.
+const htmlLeadingNewlineTags = new Set(["listing", "pre", "textarea"]);
+
+const collectCoveredRanges = (
+  source: string,
+  nodes: DefaultTreeAdapterMap["childNode"][],
+  ranges: { start: number; end: number }[]
+): boolean => {
+  for (const node of nodes) {
+    const location = defaultTreeAdapter.getNodeSourceCodeLocation(node);
+    if (defaultTreeAdapter.isElementNode(node) === false) {
+      const endOffset =
+        location && defaultTreeAdapter.isCommentNode(node)
+          ? Math.min(location.endOffset, source.length)
+          : location?.endOffset;
+      if (!location || endOffset === undefined || endOffset > source.length) {
+        return false;
+      }
+      ranges.push({ start: location.startOffset, end: endOffset });
+      continue;
+    }
+
+    const children = getHtmlChildNodes(node);
+    if (location) {
+      if (location.endOffset > source.length) {
+        return false;
+      }
+      if (location.startTag) {
+        ranges.push({
+          start: location.startTag.startOffset,
+          end: location.startTag.endOffset,
+        });
+      }
+      if (location.endTag) {
+        ranges.push({
+          start: location.endTag.startOffset,
+          end: location.endTag.endOffset,
+        });
+      }
+      if (
+        node.namespaceURI === html.NS.HTML &&
+        htmlLeadingNewlineTags.has(node.tagName) &&
+        location.startTag
+      ) {
+        const contentStart =
+          (children[0] &&
+            defaultTreeAdapter.getNodeSourceCodeLocation(children[0])
+              ?.startOffset) ??
+          location.endTag?.startOffset ??
+          location.endOffset;
+        if (contentStart > location.startTag.endOffset) {
+          const { childNodes } = parseFragment(
+            source.slice(location.startTag.endOffset, contentStart)
+          );
+          if (
+            childNodes.length === 1 &&
+            defaultTreeAdapter.isTextNode(childNodes[0]) &&
+            childNodes[0].value === "\n"
+          ) {
+            ranges.push({
+              start: location.startTag.endOffset,
+              end: contentStart,
+            });
+          }
+        }
+      }
+    }
+
+    if (collectCoveredRanges(source, children, ranges) === false) {
+      return false;
+    }
+  }
+  return true;
+};
+
 const getHtmlFragmentStructuralErrorRange = (
   source: string,
   fragment: DefaultTreeAdapterMap["documentFragment"],
@@ -209,22 +284,13 @@ const getHtmlFragmentStructuralErrorRange = (
   if (unclosedRange !== undefined) {
     return unclosedRange;
   }
-  // Union top-level node ranges so balanced foster-parented markup (e.g.
-  // <table><div>moved</div></table>) stays non-blocking while dropped stray
-  // closing tags or wrapper tags (e.g. </script>, </head>, <body>) still block.
+  // Union element start/end tag and leaf node ranges across the full tree so
+  // balanced foster-parented markup (e.g. <table><div>moved</div></table>)
+  // stays non-blocking while dropped stray closing or wrapper tags at top
+  // level or inside explicit elements (e.g. <div></script></div>) still block.
   const ranges: { start: number; end: number }[] = [];
-  for (const node of fragment.childNodes) {
-    const location = defaultTreeAdapter.getNodeSourceCodeLocation(node);
-    if (location === undefined || location === null) {
-      return { from: 0, to: source.length };
-    }
-    const endOffset = defaultTreeAdapter.isCommentNode(node)
-      ? Math.min(location.endOffset, source.length)
-      : location.endOffset;
-    if (endOffset > source.length) {
-      return { from: 0, to: source.length };
-    }
-    ranges.push({ start: location.startOffset, end: endOffset });
+  if (collectCoveredRanges(source, fragment.childNodes, ranges) === false) {
+    return { from: 0, to: source.length };
   }
   ranges.sort(
     (left, right) => left.start - right.start || left.end - right.end

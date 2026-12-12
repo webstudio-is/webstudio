@@ -68,6 +68,58 @@ describe("validateHtmlEmbedCode", () => {
   });
 
   test.each([
+    ["<div></script></div>", 5, 14, "<div></div>"],
+    ["<pre>\n<div></script></div></pre>", 11, 20, "<pre><div></div></pre>"],
+    [
+      "<svg><g></script><path /></g></svg>",
+      8,
+      17,
+      "<svg><g><path></path></g></svg>",
+    ],
+  ])(
+    "blocks nested discarded closing tag in %s with precise source range",
+    (value, from, to, expected) => {
+      expect(validateHtmlEmbedCode(value)).toEqual({
+        message: "Entered HTML has a validation error.",
+        value,
+        expected,
+      });
+      for (const context of ["body", "head"] as const) {
+        expect(getHtmlCodeDiagnostics(value, { context })).toEqual([
+          {
+            finding: {
+              ruleId: "project-custom-code",
+              severity: "error",
+              message: "Entered HTML has a validation error.",
+              location: {},
+            },
+            from,
+            to,
+            autoFix: expected,
+          },
+        ]);
+      }
+    }
+  );
+
+  test.each([
+    "<table><tr><td>ok</td></tr></table>",
+    "<pre>\n  indented</pre>",
+    "<pre>&#10;indented</pre>",
+    "<textarea>\nhello</textarea>",
+    "<textarea>&#10;hello</textarea>",
+    "<textarea>\n</textarea>",
+    "<svg><g><path /></g></svg>",
+  ])("accepts valid nested HTML edge case: %s", (value) => {
+    expect(validateHtmlEmbedCode(value)).toBeUndefined();
+    expect(
+      getHtmlCodeDiagnostics(value, { context: "body" }).filter(
+        ({ finding }) => finding.severity === "error"
+      )
+    ).toEqual([]);
+  });
+
+  test.each([
     ["<a", "<a></a>"],
     ["<div><a", "<div><a></a></div>"],
     ["<input", "<input>"],
