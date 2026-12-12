@@ -322,4 +322,127 @@ describe("html-code-validation", () => {
       location: {},
     });
   });
+
+  test.each([
+    [
+      "JSON-LD script",
+      '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization"}</script>',
+    ],
+    [
+      "importmap script",
+      '<script type="importmap">{"imports":{"lit":"/lit.js"}}</script>',
+    ],
+    [
+      "non-JS script template",
+      '<script type="text/html"><div><span></div></script>',
+    ],
+    [
+      "external HTML script with invalid body",
+      '<script src="/analytics.js">invalid +</script>',
+    ],
+    [
+      "external SVG script with xlink:href inside template",
+      '<template><svg><script xlink:href="/app.js">invalid +</script></svg></template>',
+    ],
+    [
+      "non-CSS style type with MIME parameter",
+      '<style type="text/css; charset=utf-8">not valid css {{{</style>',
+    ],
+    [
+      "GTM noscript iframe",
+      '<noscript><iframe src="https://example.com/ns.html" height="0" width="0"></iframe></noscript>',
+    ],
+    [
+      "modern CSS in style block",
+      "<style>@layer base; .card { color: red; &:hover { color: blue; } } @supports selector(:has(a)) { @media (width < 600px) { a { color: green; } } }</style>",
+    ],
+    [
+      "self-closed MathML element inside template",
+      "<template><math><mspace /></math></template>",
+    ],
+  ])(
+    "accepts realistic valid custom code without errors or warnings (%s)",
+    (_label, code) => {
+      for (const context of ["body", "head"] as const) {
+        expect(getHtmlCodeDiagnostics(code, { context })).toEqual([]);
+      }
+    }
+  );
+
+  test("blocks unclosed MathML foreign element and unclosed script comment-like text in both contexts", () => {
+    for (const [code, highlightedSlice] of [
+      ["<math><mrow></math>", "<mrow>"],
+      ["<script><!-- const x = 1;", ";"],
+    ] as const) {
+      for (const context of ["body", "head"] as const) {
+        const [diagnostic] = getHtmlCodeDiagnostics(code, { context });
+        expect(diagnostic?.finding.severity).toBe("error");
+        expect(code.slice(diagnostic.from, diagnostic.to)).toBe(
+          highlightedSlice
+        );
+      }
+    }
+  });
+
+  test("reports nested <style> and <script> warnings inside <template> and across multiple blocks with distinct spans", () => {
+    const templateCode =
+      "<template><style>a { color red; }</style><script>const x = ;</script></template>";
+    for (const context of ["body", "head"] as const) {
+      const diagnostics = getHtmlCodeDiagnostics(templateCode, { context });
+      expect(diagnostics).toHaveLength(2);
+      expect(diagnostics.every((d) => d.finding.severity === "warning")).toBe(
+        true
+      );
+      expect(diagnostics[0]!.from).toBeGreaterThan(
+        templateCode.indexOf("<style>")
+      );
+      expect(diagnostics[0]!.to).toBeLessThanOrEqual(
+        templateCode.indexOf("</style>")
+      );
+      expect(templateCode.slice(diagnostics[1]!.from, diagnostics[1]!.to)).toBe(
+        ";"
+      );
+    }
+
+    const multiBlockCode =
+      "<style>a { color red; }</style>\n<style>b { width 10px; }</style>\n<script>const a = ;</script>\n<script>const b = ;</script>";
+    const multiDiagnostics = getHtmlCodeDiagnostics(multiBlockCode, {
+      context: "body",
+    });
+    expect(multiDiagnostics).toHaveLength(4);
+    expect(multiDiagnostics[0]!.to).toBeLessThan(multiDiagnostics[1]!.from);
+    expect(multiDiagnostics[2]!.to).toBeLessThan(multiDiagnostics[3]!.from);
+  });
+
+  test("offers safe autofix for non-structural duplicate-attribute warnings in both head and body, but omits autofix for mixed head bare CSS", () => {
+    const duplicateAttr = '<meta name="a" name="b">';
+    for (const context of ["body", "head"] as const) {
+      const [diagnostic] = getHtmlCodeDiagnostics(duplicateAttr, { context });
+      expect(diagnostic?.finding.severity).toBe("warning");
+      expect(diagnostic?.autoFix).toBe('<meta name="a">');
+    }
+
+    const mixedBareCss = '<meta name="a">\n  body { color: red; }  ';
+    const [mixedDiagnostic] = getProjectCustomCodeDiagnostics(mixedBareCss);
+    expect(mixedDiagnostic?.finding.ruleId).toBe("bare-css-in-custom-code");
+    expect(mixedDiagnostic?.finding.severity).toBe("warning");
+    expect(mixedBareCss.slice(mixedDiagnostic.from, mixedDiagnostic.to)).toBe(
+      "body { color: red; }"
+    );
+    expect(mixedDiagnostic?.autoFix).toBeUndefined();
+  });
+
+  test("deduplicates repeated disallowed head tags and leaves them clean in body context", () => {
+    const code = "<div>first</div><div>second</div><span>third</span>";
+    expect(getHtmlCodeDiagnostics(code, { context: "body" })).toEqual([]);
+    const headDiagnostics = getProjectCustomCodeDiagnostics(code);
+    expect(headDiagnostics.map((d) => d.finding.message)).toEqual([
+      "Placing <div> element inside a <head> violates HTML spec.",
+      "Placing <span> element inside a <head> violates HTML spec.",
+    ]);
+    expect(headDiagnostics.map((d) => code.slice(d.from, d.to))).toEqual([
+      "<div>",
+      "<span>",
+    ]);
+  });
 });
