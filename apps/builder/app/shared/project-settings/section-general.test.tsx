@@ -4,7 +4,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import { getHtmlCodeEditorDiagnostics } from "~/shared/html-code-editor";
 import { $projectSettings } from "~/shared/sync/data-stores";
-import { createBrowserTestRenderer } from "~/shared/test-utils";
+import {
+  clickCodeEditorLintAction,
+  createBrowserTestRenderer,
+  replaceCodeEditorValue,
+} from "~/shared/test-utils";
 import { SectionGeneral } from "./section-general";
 
 let renderer: ReturnType<typeof createBrowserTestRenderer>;
@@ -17,21 +21,6 @@ const renderSectionGeneral = () =>
       <SectionGeneral projectId="project-1" executeMutation={executeMutation} />
     </TooltipProvider>
   );
-
-const replaceCodeEditorValue = async (value: string) => {
-  const cmContent = document.body.querySelector<HTMLElement>(".cm-content");
-  if (cmContent === null) {
-    throw new Error("CodeEditor .cm-content not found");
-  }
-  await act(async () => {
-    cmContent.focus();
-    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
-    await userEvent.keyboard("{Backspace}");
-    if (value.length > 0) {
-      document.execCommand("insertText", false, value);
-    }
-  });
-};
 
 beforeEach(() => {
   previousSettings = $projectSettings.get();
@@ -67,23 +56,10 @@ test("shows native CodeMirror error diagnostics, applies Fix automatically, and 
     // Underlines the unclosed <div> tag rather than the entire document.
     expect(errorRange?.textContent).toBe("<div>");
   });
-  await userEvent.hover(
-    document.body.querySelector<HTMLElement>(".cm-lintRange-error")!
-  );
-  await vi.waitFor(() => {
-    const tooltip = document.body.querySelector(".cm-tooltip-lint");
-    expect(tooltip?.textContent).toContain(
-      "Entered HTML has a validation error."
-    );
-    expect(tooltip?.querySelector(".cm-diagnosticAction")?.textContent).toBe(
-      "Fix automatically"
-    );
-  });
-
-  await userEvent.click(
-    document.body.querySelector<HTMLButtonElement>(
-      ".cm-tooltip-lint .cm-diagnosticAction"
-    )!
+  await clickCodeEditorLintAction(
+    ".cm-lintRange-error",
+    "Fix automatically",
+    "Entered HTML has a validation error."
   );
   await vi.waitFor(() => {
     expect(executeMutation).toHaveBeenLastCalledWith({
@@ -243,21 +219,9 @@ test("applies native lint diagnostics and autofix inside the maximized editor di
     );
   });
 
-  await userEvent.hover(
-    document.body.querySelector<HTMLElement>(
-      "[data-editor-dialog-content] .cm-lintRange-error"
-    )!
-  );
-  await vi.waitFor(() => {
-    expect(
-      document.body.querySelector(".cm-tooltip-lint .cm-diagnosticAction")
-        ?.textContent
-    ).toBe("Fix automatically");
-  });
-  await userEvent.click(
-    document.body.querySelector<HTMLButtonElement>(
-      ".cm-tooltip-lint .cm-diagnosticAction"
-    )!
+  await clickCodeEditorLintAction(
+    "[data-editor-dialog-content] .cm-lintRange-error",
+    "Fix automatically"
   );
 
   await vi.waitFor(() => {

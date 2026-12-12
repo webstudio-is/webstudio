@@ -588,9 +588,13 @@ const validateHtmlCode = (
 };
 
 export const getProjectCustomCodeValidation = (
-  code: string | undefined
+  code: string | undefined,
+  options?: { blockingOnly?: boolean }
 ): { findings: HtmlCodeFinding[]; issues: ProjectCustomCodeIssue[] } => {
-  const { findings, issues } = validateHtmlCode(code, { context: "head" });
+  const { findings, issues } = validateHtmlCode(code, {
+    context: "head",
+    blockingOnly: options?.blockingOnly,
+  });
   return { findings, issues };
 };
 

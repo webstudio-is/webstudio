@@ -68,9 +68,13 @@ const isMatchedServerValidationError = (
   }
 
   const serverIssues = getErrorIssues(error);
-  const localIssues = getProjectCustomCodeValidation(customCode).issues;
+  if (serverIssues.length === 0) {
+    return false;
+  }
+  const localIssues = getProjectCustomCodeValidation(customCode, {
+    blockingOnly: true,
+  }).issues;
   return (
-    serverIssues.length > 0 &&
     serverIssues.length === localIssues.length &&
     serverIssues.every((issue, index) => {
       const local = localIssues[index];

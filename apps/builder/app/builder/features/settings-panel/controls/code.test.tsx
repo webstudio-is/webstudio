@@ -1,27 +1,15 @@
-import { act } from "react-dom/test-utils";
 import { userEvent } from "@vitest/browser/context";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
-import { createBrowserTestRenderer } from "~/shared/test-utils";
+import {
+  clickCodeEditorLintAction,
+  createBrowserTestRenderer,
+  replaceCodeEditorValue,
+} from "~/shared/test-utils";
 import { CodeControl } from "./code";
 
 let renderer: ReturnType<typeof createBrowserTestRenderer>;
 const onChange = vi.fn();
-
-const replaceCodeEditorValue = async (value: string) => {
-  const cmContent = document.body.querySelector<HTMLElement>(".cm-content");
-  if (cmContent === null) {
-    throw new Error("CodeEditor .cm-content not found");
-  }
-  await act(async () => {
-    cmContent.focus();
-    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
-    await userEvent.keyboard("{Backspace}");
-    if (value.length > 0) {
-      document.execCommand("insertText", false, value);
-    }
-  });
-};
 
 const renderHtmlCodeControl = (computedValue = "") =>
   renderer.render(
@@ -41,29 +29,6 @@ const renderHtmlCodeControl = (computedValue = "") =>
       />
     </TooltipProvider>
   );
-
-const hoverAndClickFix = async (
-  rangeSelector: ".cm-lintRange-error" | ".cm-lintRange-warning",
-  expectedMessage?: string
-) => {
-  await userEvent.hover(
-    document.body.querySelector<HTMLElement>(rangeSelector)!
-  );
-  await vi.waitFor(() => {
-    const tooltip = document.body.querySelector(".cm-tooltip-lint");
-    if (expectedMessage !== undefined) {
-      expect(tooltip?.textContent).toContain(expectedMessage);
-    }
-    expect(tooltip?.querySelector(".cm-diagnosticAction")?.textContent).toBe(
-      "Fix automatically"
-    );
-  });
-  await userEvent.click(
-    document.body.querySelector<HTMLButtonElement>(
-      ".cm-tooltip-lint .cm-diagnosticAction"
-    )!
-  );
-};
 
 beforeEach(() => {
   onChange.mockReset();
@@ -95,8 +60,9 @@ test("uses native CodeMirror diagnostics and clickable Fix automatically without
   // Separate InfoCircle tooltip button beside the label is removed for HTML code controls.
   expect(document.body.querySelectorAll("label ~ button")).toHaveLength(0);
 
-  await hoverAndClickFix(
+  await clickCodeEditorLintAction(
     ".cm-lintRange-error",
+    "Fix automatically",
     "Entered HTML has a validation error."
   );
 
@@ -117,7 +83,7 @@ test("offers a CodeMirror fix for the incomplete HTML Embed tag `<a`", async () 
   await vi.waitFor(() => {
     expect(document.body.querySelector(".cm-lintRange-error")).not.toBeNull();
   });
-  await hoverAndClickFix(".cm-lintRange-error");
+  await clickCodeEditorLintAction(".cm-lintRange-error", "Fix automatically");
 
   await vi.waitFor(() => {
     expect(onChange).toHaveBeenLastCalledWith({
@@ -188,7 +154,7 @@ test("blocks oversized whitespace-only code in editor state and warns on bare CS
     expect(document.body.querySelector('[aria-invalid="true"]')).toBeNull();
   });
 
-  await hoverAndClickFix(".cm-lintRange-warning");
+  await clickCodeEditorLintAction(".cm-lintRange-warning", "Fix automatically");
 
   await vi.waitFor(() => {
     expect(onChange).toHaveBeenLastCalledWith({

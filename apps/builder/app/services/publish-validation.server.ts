@@ -141,18 +141,14 @@ export const validatePublish = async ({
     );
   }
   const customCodeValidation = getProjectCustomCodeValidation(
-    (build.projectSettings?.meta ?? build.pages.meta)?.code
+    (build.projectSettings?.meta ?? build.pages.meta)?.code,
+    { blockingOnly: true }
   );
-  const customCodeFindings = customCodeValidation.findings.filter(
-    ({ severity }) => severity === "error"
-  );
-  if (customCodeFindings[0] !== undefined) {
+  if (customCodeValidation.findings[0] !== undefined) {
     throwApiError(
       "BAD_REQUEST",
-      formatPrePublishAuditFinding(customCodeFindings[0]),
-      {
-        issues: customCodeValidation.issues,
-      }
+      formatPrePublishAuditFinding(customCodeValidation.findings[0]),
+      { issues: customCodeValidation.issues }
     );
   }
   const diagnostics = await loadContentDatabasePublishDiagnostics(
