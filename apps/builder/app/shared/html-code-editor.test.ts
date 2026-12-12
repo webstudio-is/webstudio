@@ -54,20 +54,42 @@ describe("getHtmlCodeEditorDiagnostics", () => {
     }
   });
 
-  test("stale Fix automatically action does not apply a fix when the current document changed to a different rule or severity", () => {
+  test("stale Fix automatically action guards valid edits, rule/severity changes, and recomputes against newer matching edits", () => {
+    const [staleHtmlDiag] = getHtmlCodeEditorDiagnostics(
+      "<div><span></div>",
+      "body"
+    );
+    const valid = createStubView("<div>fixed</div>");
+    staleHtmlDiag!.actions![0]!.apply(
+      valid.view,
+      staleHtmlDiag!.from,
+      staleHtmlDiag!.to
+    );
+    expect(valid.dispatch).not.toHaveBeenCalled();
+    expect(valid.getDoc()).toBe("<div>fixed</div>");
+
+    const edited = createStubView("<div><span>newer</div>");
+    staleHtmlDiag!.actions![0]!.apply(
+      edited.view,
+      staleHtmlDiag!.from,
+      staleHtmlDiag!.to
+    );
+    expect(edited.getDoc()).toBe("<div><span>newer</span></div>");
+
+    // Document changed from bare-CSS warning to structurally broken HTML error:
+    // ruleId and severity no longer match, so the stale bare-CSS action must no-op.
     const [staleBareCssDiag] = getHtmlCodeEditorDiagnostics(
       "body { color: red; }",
       "head"
     );
-    const action = staleBareCssDiag?.actions?.[0];
-    expect(action).toBeDefined();
-
-    // Document changed from bare-CSS warning to structurally broken HTML error:
-    // ruleId and severity no longer match, so the stale bare-CSS action must no-op.
-    const { view, dispatch, getDoc } = createStubView("<div><span></div>");
-    action!.apply(view, staleBareCssDiag!.from, staleBareCssDiag!.to);
-    expect(dispatch).not.toHaveBeenCalled();
-    expect(getDoc()).toBe("<div><span></div>");
+    const mismatched = createStubView("<div><span></div>");
+    staleBareCssDiag!.actions![0]!.apply(
+      mismatched.view,
+      staleBareCssDiag!.from,
+      staleBareCssDiag!.to
+    );
+    expect(mismatched.dispatch).not.toHaveBeenCalled();
+    expect(mismatched.getDoc()).toBe("<div><span></div>");
   });
 
   test("caps diagnostics at 500 findings with plain truncation message in both body and head contexts", () => {

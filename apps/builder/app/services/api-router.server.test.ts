@@ -1795,10 +1795,7 @@ describe("api router permits", () => {
       domainsVirtual: [],
     } as never);
     const build = createEditableContentBuild();
-    build.projectSettings = {
-      meta: { code: "<style>body { color }</style>" },
-      compiler: {},
-    };
+    build.projectSettings = { meta: { code: "" }, compiler: {} };
     vi.spyOn(projectBuild, "loadDevBuildByProjectId").mockResolvedValue(build);
     vi.spyOn(assetUploader, "loadAssetDataByProject").mockResolvedValue({
       assets: [],
@@ -1809,61 +1806,48 @@ describe("api router permits", () => {
     );
     const caller = createCaller(createContext(true));
 
-    await expect(
-      caller.publish.validate({ projectId: "project-1", target: "staging" })
-    ).resolves.toMatchObject({ valid: true, cssValid: true });
+    for (const code of [
+      "<style>body { color }</style>",
+      "<script>const x = ;</script>",
+      "body { color: red; }",
+      '<style>.card { color: red; &:hover { color: blue; } } @supports (selector(:has(a))) { a { color: blue; } } @import url("https://example.com/a.css");</style><template><p>First<p>Second</template>',
+    ]) {
+      build.projectSettings.meta.code = code;
+      await expect(
+        caller.publish.validate({ projectId: "project-1", target: "staging" })
+      ).resolves.toMatchObject({ valid: true, cssValid: true });
+    }
 
-    build.projectSettings.meta.code = "<script>const x = ;</script>";
-    await expect(
-      caller.publish.validate({ projectId: "project-1", target: "staging" })
-    ).resolves.toMatchObject({ valid: true, cssValid: true });
-
-    build.projectSettings.meta.code = "body { color: red; }";
-    await expect(
-      caller.publish.validate({ projectId: "project-1", target: "staging" })
-    ).resolves.toMatchObject({ valid: true, cssValid: true });
-
-    build.projectSettings.meta.code = "<style>body { color: red; }";
-    await expect(
-      caller.publish.validate({ projectId: "project-1", target: "staging" })
-    ).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-      message: "Cannot publish: Entered HTML has a validation error.",
-      cause: {
-        issues: [
-          {
-            type: "projectCustomCode",
-            code: "project-custom-code",
-            id: "html-validation",
-            inputHash: expect.any(String),
-          },
-        ],
-      },
-    });
-
-    build.projectSettings.meta.code = `<!-- ${"a".repeat(50_001 - 9)} -->`;
-    await expect(
-      caller.publish.validate({ projectId: "project-1", target: "staging" })
-    ).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-      message: "Cannot publish: Custom code exceeds 50,000 characters.",
-      cause: {
-        issues: [
-          {
-            type: "projectCustomCode",
-            code: "project-custom-code",
-            id: "max-length",
-            inputHash: expect.any(String),
-          },
-        ],
-      },
-    });
-
-    build.projectSettings.meta.code =
-      '<style>.card { color: red; &:hover { color: blue; } } @supports (selector(:has(a))) { a { color: blue; } } @import url("https://example.com/a.css");</style><template><p>First<p>Second</template>';
-    await expect(
-      caller.publish.validate({ projectId: "project-1", target: "staging" })
-    ).resolves.toMatchObject({ valid: true, cssValid: true });
+    for (const [code, id, message] of [
+      [
+        "<style>body { color: red; }",
+        "html-validation",
+        "Cannot publish: Entered HTML has a validation error.",
+      ],
+      [
+        `<!-- ${"a".repeat(50_001 - 9)} -->`,
+        "max-length",
+        "Cannot publish: Custom code exceeds 50,000 characters.",
+      ],
+    ]) {
+      build.projectSettings.meta.code = code;
+      await expect(
+        caller.publish.validate({ projectId: "project-1", target: "staging" })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message,
+        cause: {
+          issues: [
+            {
+              type: "projectCustomCode",
+              code: "project-custom-code",
+              id,
+              inputHash: expect.any(String),
+            },
+          ],
+        },
+      });
+    }
   });
 
   test.each(

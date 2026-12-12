@@ -1080,12 +1080,17 @@ describe("createProductionBuild (msw)", () => {
   });
 
   test.each([
-    ["CSS syntax warning", "<style>body { color }</style>"],
-    ["bare CSS warning", "body { color: red; }"],
-    ["invalid inline JS", "<script>const x = ;</script>"],
+    ["CSS syntax warning", "<style>body { color }</style>", undefined],
+    ["bare CSS warning", "body { color: red; }", undefined],
+    ["invalid inline JS", "<script>const x = ;</script>", undefined],
+    [
+      "malformed HTML tag structure",
+      "<style>body { color: red; }",
+      "Cannot publish: Entered HTML has a validation error.",
+    ],
   ])(
-    "allows production build when project settings custom code only has %s",
-    async (_label, code) => {
+    "validates project settings custom code during production build (%s)",
+    async (_label, code, expectedError) => {
       let didCreateProductionBuild = false;
       server.use(
         ownershipHandler,
@@ -1107,48 +1112,7 @@ describe("createProductionBuild (msw)", () => {
         })
       );
 
-      await expect(
-        createProductionBuild(
-          {
-            projectId: "proj-1",
-            deployment: {
-              destination: "saas",
-              domains: ["project-domain"],
-              assetsDomain: "project-domain",
-              excludeWstdDomainFromSearch: false,
-            },
-          },
-          createContext()
-        )
-      ).resolves.toMatchObject({ id: "build-prod" });
-      expect(didCreateProductionBuild).toBe(true);
-    }
-  );
-
-  test("blocks production build when project settings custom code has malformed HTML tag structure", async () => {
-    let didCreateProductionBuild = false;
-    server.use(
-      ownershipHandler,
-      db.get("Build", () =>
-        json([
-          {
-            ...buildRow,
-            projectSettings: JSON.stringify({
-              meta: { code: "<style>body { color: red; }" },
-              compiler: {},
-            }),
-          },
-        ])
-      ),
-      db.get("Asset", () => json([])),
-      db.post("rpc/create_production_build_expected", () => {
-        didCreateProductionBuild = true;
-        return json("build-prod");
-      })
-    );
-
-    await expect(
-      createProductionBuild(
+      const promise = createProductionBuild(
         {
           projectId: "proj-1",
           deployment: {
@@ -1159,10 +1123,16 @@ describe("createProductionBuild (msw)", () => {
           },
         },
         createContext()
-      )
-    ).rejects.toThrow("Cannot publish: Entered HTML has a validation error.");
-    expect(didCreateProductionBuild).toBe(false);
-  });
+      );
+      if (expectedError === undefined) {
+        await expect(promise).resolves.toMatchObject({ id: "build-prod" });
+        expect(didCreateProductionBuild).toBe(true);
+      } else {
+        await expect(promise).rejects.toThrow(expectedError);
+        expect(didCreateProductionBuild).toBe(false);
+      }
+    }
+  );
 });
 
 // ---------------------------------------------------------------------------

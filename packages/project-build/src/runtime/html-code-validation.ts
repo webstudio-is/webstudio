@@ -431,7 +431,6 @@ const validateHtmlCode = (
     if (
       severity === "error" &&
       includeDiagnostics === false &&
-      blockingOnly === false &&
       findingOptions?.id !== undefined
     ) {
       result.issues.push({

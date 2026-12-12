@@ -27,30 +27,38 @@ describe("html-code-validation", () => {
       " ".repeat(50_001),
     ]) {
       expect(oversized).toHaveLength(50_001);
+      const expectedBody = {
+        finding: {
+          ruleId: "project-custom-code",
+          severity: "error",
+          message: "The HTML Embed code exceeds 50000 character limit.",
+          location: {},
+        },
+        from: 0,
+        to: oversized.length,
+      };
+      const expectedHead = {
+        finding: {
+          ruleId: "project-custom-code",
+          severity: "error",
+          message: "Custom code exceeds 50,000 characters.",
+          location: {},
+        },
+        from: 0,
+        to: oversized.length,
+      };
       expect(getHtmlCodeDiagnostics(oversized, { context: "body" })).toEqual([
-        {
-          finding: {
-            ruleId: "project-custom-code",
-            severity: "error",
-            message: "The HTML Embed code exceeds 50000 character limit.",
-            location: {},
-          },
-          from: 0,
-          to: oversized.length,
-        },
+        expectedBody,
       ]);
+      expect(
+        getHtmlCodeBlockingDiagnostic(oversized, { context: "body" })
+      ).toEqual(expectedBody);
       expect(getHtmlCodeDiagnostics(oversized, { context: "head" })).toEqual([
-        {
-          finding: {
-            ruleId: "project-custom-code",
-            severity: "error",
-            message: "Custom code exceeds 50,000 characters.",
-            location: {},
-          },
-          from: 0,
-          to: oversized.length,
-        },
+        expectedHead,
       ]);
+      expect(
+        getHtmlCodeBlockingDiagnostic(oversized, { context: "head" })
+      ).toEqual(expectedHead);
       const validation = getProjectCustomCodeValidation(oversized);
       expect(validation).toEqual({
         findings: [
@@ -113,6 +121,13 @@ describe("html-code-validation", () => {
       "<path>",
       "<template><svg><path></path></svg></template>",
     ],
+    [
+      "<table><div>unclosed</table>",
+      "<div>",
+      "<div>unclosed</div><table></table>",
+    ],
+    ["<math><mrow></math>", "<mrow>", "<math><mrow></mrow></math>"],
+    ["<script><!-- const x = 1;", ";", "<script><!-- const x = 1;</script>"],
   ])(
     "blocks structural HTML failure %s with exact span and safe autofix in body and head",
     (code, highlightedSlice, expectedAutoFix) => {
@@ -169,20 +184,14 @@ describe("html-code-validation", () => {
     }
   });
 
-  test("blocks unclosed foster-parented table markup in both body and head", () => {
-    const code = "<table><div>unclosed</table>";
-    for (const context of ["body", "head"] as const) {
-      const [diagnostic] = getHtmlCodeDiagnostics(code, { context });
-      expect(diagnostic?.finding.severity).toBe("error");
-      expect(diagnostic?.autoFix).toBe("<div>unclosed</div><table></table>");
-    }
-  });
-
   test("warns on whole-input bare CSS in both contexts and guards autofix against </style> and 50k limit", () => {
     for (const bareCss of [
       "body { color: red; }",
       'a::before { content: "<span>"; }',
       "@media (width < 600px) { body { color: red; } }",
+      "@-webkit-keyframes spin { from { opacity: 0 } to { opacity: 1 } }",
+      "@function --foo() { result: 1; }",
+      "@future-rule { body { color: red; } }",
     ]) {
       for (const context of ["body", "head"] as const) {
         expect(getHtmlCodeDiagnostics(bareCss, { context })).toEqual([
@@ -241,23 +250,32 @@ describe("html-code-validation", () => {
     }
   });
 
-  test("applies head-only placement and top-level text warnings only in head context", () => {
-    const bodyTagCode = `<meta name="a">\n<div class="banner">ok</div>`;
+  test("applies head-only placement (deduplicated) and top-level text warnings only in head context", () => {
+    const bodyTagCode = `<meta name="a">\n<div class="banner">ok</div><div>second</div><span>third</span>`;
     expect(getHtmlCodeDiagnostics(bodyTagCode, { context: "body" })).toEqual(
       []
     );
-    const [headTagDiag] = getHtmlCodeDiagnostics(bodyTagCode, {
+    const headTagDiags = getHtmlCodeDiagnostics(bodyTagCode, {
       context: "head",
     });
-    expect(headTagDiag?.finding).toEqual({
-      ruleId: "project-custom-code",
-      severity: "warning",
-      message: "Placing <div> element inside a <head> violates HTML spec.",
-      location: {},
-    });
-    expect(bodyTagCode.slice(headTagDiag.from, headTagDiag.to)).toBe(
-      '<div class="banner">'
-    );
+    expect(headTagDiags.map((d) => d.finding)).toEqual([
+      {
+        ruleId: "project-custom-code",
+        severity: "warning",
+        message: "Placing <div> element inside a <head> violates HTML spec.",
+        location: {},
+      },
+      {
+        ruleId: "project-custom-code",
+        severity: "warning",
+        message: "Placing <span> element inside a <head> violates HTML spec.",
+        location: {},
+      },
+    ]);
+    expect(headTagDiags.map((d) => bodyTagCode.slice(d.from, d.to))).toEqual([
+      '<div class="banner">',
+      "<span>",
+    ]);
 
     const plainTextCode = `<meta name="a">\n  hello world  `;
     expect(getHtmlCodeDiagnostics(plainTextCode, { context: "body" })).toEqual(
@@ -272,7 +290,7 @@ describe("html-code-validation", () => {
     // Non-blocking head warnings produce findings without blocking publish issues.
     expect(getProjectCustomCodeValidation(bodyTagCode).issues).toEqual([]);
     expect(getProjectCustomCodeValidation(bodyTagCode).findings).toHaveLength(
-      1
+      2
     );
   });
 
@@ -367,21 +385,6 @@ describe("html-code-validation", () => {
     }
   );
 
-  test("blocks unclosed MathML foreign element and unclosed script comment-like text in both contexts", () => {
-    for (const [code, highlightedSlice] of [
-      ["<math><mrow></math>", "<mrow>"],
-      ["<script><!-- const x = 1;", ";"],
-    ] as const) {
-      for (const context of ["body", "head"] as const) {
-        const [diagnostic] = getHtmlCodeDiagnostics(code, { context });
-        expect(diagnostic?.finding.severity).toBe("error");
-        expect(code.slice(diagnostic.from, diagnostic.to)).toBe(
-          highlightedSlice
-        );
-      }
-    }
-  });
-
   test("reports nested <style> warnings inside <template> and across multiple blocks with distinct spans while ignoring inline <script> JS", () => {
     const templateCode =
       "<template><style>a { color red; }</style><script>const x = ;</script></template>";
@@ -426,21 +429,7 @@ describe("html-code-validation", () => {
     expect(mixedDiagnostic?.autoFix).toBeUndefined();
   });
 
-  test("deduplicates repeated disallowed head tags and leaves them clean in body context", () => {
-    const code = "<div>first</div><div>second</div><span>third</span>";
-    expect(getHtmlCodeDiagnostics(code, { context: "body" })).toEqual([]);
-    const headDiagnostics = getHtmlCodeDiagnostics(code, { context: "head" });
-    expect(headDiagnostics.map((d) => d.finding.message)).toEqual([
-      "Placing <div> element inside a <head> violates HTML spec.",
-      "Placing <span> element inside a <head> violates HTML spec.",
-    ]);
-    expect(headDiagnostics.map((d) => code.slice(d.from, d.to))).toEqual([
-      "<div>",
-      "<span>",
-    ]);
-  });
-
-  test("getHtmlCodeBlockingDiagnostic reports only blocking structural or over-limit errors across body and head", () => {
+  test("getHtmlCodeBlockingDiagnostic reports only blocking structural errors across body and head", () => {
     for (const context of ["body", "head"] as const) {
       for (const nonBlocking of [
         undefined,
@@ -466,32 +455,6 @@ describe("html-code-validation", () => {
       );
       expect(structural?.autoFix).toBe("<div><span></span></div>");
     }
-
-    const overLimit = "a".repeat(50_001);
-    expect(
-      getHtmlCodeBlockingDiagnostic(overLimit, { context: "body" })
-    ).toEqual({
-      finding: {
-        ruleId: "project-custom-code",
-        severity: "error",
-        message: "The HTML Embed code exceeds 50000 character limit.",
-        location: {},
-      },
-      from: 0,
-      to: overLimit.length,
-    });
-    expect(
-      getHtmlCodeBlockingDiagnostic(overLimit, { context: "head" })
-    ).toEqual({
-      finding: {
-        ruleId: "project-custom-code",
-        severity: "error",
-        message: "Custom code exceeds 50,000 characters.",
-        location: {},
-      },
-      from: 0,
-      to: overLimit.length,
-    });
   });
 
   test("covers additional head/CSS/HTML edge cases (style types, css-tree limitations, nbsp text, document-wrapper tags, non-blocking quirks)", () => {
@@ -525,17 +488,6 @@ describe("html-code-validation", () => {
           location: {},
         },
       ]);
-    }
-
-    // Vendor-prefixed, @function, and future bare at-rules warn as bare CSS.
-    for (const bareAtRule of [
-      "@-webkit-keyframes spin { from { opacity: 0 } to { opacity: 1 } }",
-      "@function --foo() { result: 1; }",
-      "@future-rule { body { color: red; } }",
-    ]) {
-      expect(
-        getProjectCustomCodeValidation(bareAtRule).findings[0]?.ruleId
-      ).toBe("bare-css-in-custom-code");
     }
 
     // Non-ASCII nbsp, unclosed CDATA, and <div /></div> warn without blocking.
