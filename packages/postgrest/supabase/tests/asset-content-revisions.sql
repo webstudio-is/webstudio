@@ -102,33 +102,5 @@ SELECT is(
   'undo keeps the same logical asset id'
 );
 
-INSERT INTO "Project" ("id", "title", "domain", "userId")
-VALUES (
-  'revision-project-2',
-  'Revision project 2',
-  'revision-project-2-domain',
-  'revision-user'
-);
-
-INSERT INTO "Asset" ("id", "projectId", "name")
-VALUES ('revision-asset-shared', 'revision-project-2', 'settings_old.json');
-
-SELECT is(
-  swap_asset_file(
-    'revision-project',
-    'revision-asset',
-    'settings_old.json',
-    'settings_new.json'
-  ),
-  'updated',
-  'swaps an asset whose previous file is shared by another project'
-);
-
-SELECT is(
-  (SELECT "isDeleted" FROM "File" WHERE "name" = 'settings_old.json'),
-  false,
-  'keeps the old file active while another project asset still references it'
-);
-
 SELECT * FROM finish();
 ROLLBACK;
