@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { validateHtmlEmbedCode } from "./html-embed";
 import { inspectHtmlFragment } from "./html-fragment";
-import { getHtmlCodeDiagnostics } from "./pre-publish-audit";
+import { getHtmlCodeDiagnostics } from "./html-code-validation";
 
 describe("validateHtmlEmbedCode", () => {
   test("accepts html that serializes without repairs", () => {

@@ -5,6 +5,7 @@ import {
   getProjectCustomCodeValidation,
   limitPrePublishAuditFindings,
   validateHtmlEmbedCode,
+  type PrePublishAuditFinding,
 } from "@webstudio-is/project-build/runtime";
 import { CodeEditor } from "./code-editor";
 
@@ -17,7 +18,10 @@ export const getHtmlCodeEditorDiagnostics = (
   context: HtmlCodeEditorContext
 ): Diagnostic[] => {
   const diagnostics = getHtmlCodeDiagnostics(code, { context });
-  const detailsByFinding = new Map(
+  const detailsByFinding = new Map<
+    PrePublishAuditFinding,
+    { from: number; to: number; autoFix?: string }
+  >(
     diagnostics.map(({ finding, from, to, autoFix }) => [
       finding,
       { from, to, autoFix },
