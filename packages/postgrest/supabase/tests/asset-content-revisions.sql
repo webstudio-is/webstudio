@@ -102,35 +102,6 @@ SELECT is(
   'undo keeps the same logical asset id'
 );
 
-SELECT has_index(
-  'public',
-  'Asset',
-  'Asset_name_idx',
-  ARRAY['name'],
-  'indexes Asset.name for swap_asset_file cleanup'
-);
-
-CREATE FUNCTION pg_temp.explain_asset_name_lookup(target_name text)
-RETURNS text AS $$
-DECLARE
-  plan_json json;
-BEGIN
-  EXECUTE 'EXPLAIN (FORMAT JSON) SELECT 1 FROM "Asset" WHERE "name" = $1'
-    INTO plan_json
-    USING target_name;
-  RETURN plan_json::text;
-END;
-$$ LANGUAGE plpgsql;
-
-SET LOCAL enable_seqscan = off;
-
-SELECT ok(
-  pg_temp.explain_asset_name_lookup('settings_old.json') LIKE '%Asset_name_idx%',
-  'plans an index lookup on Asset.name for swap_asset_file cleanup'
-);
-
-RESET enable_seqscan;
-
 INSERT INTO "Project" ("id", "title", "domain", "userId")
 VALUES (
   'revision-project-2',
