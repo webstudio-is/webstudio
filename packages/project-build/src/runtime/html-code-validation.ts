@@ -19,11 +19,7 @@ import {
 
 export type HtmlFragmentContext = "body" | "head";
 
-type HtmlSourceRange = {
-  from: number;
-  to: number;
-};
-
+type HtmlSourceRange = { from: number; to: number };
 type HtmlFragmentParseError = {
   code: string;
   startOffset: number;
@@ -76,6 +72,14 @@ const structuralHtmlParseErrors = new Set([
   "missing-end-tag-name",
 ]);
 
+const toRange = ({
+  startOffset,
+  endOffset,
+}: {
+  startOffset: number;
+  endOffset: number;
+}): HtmlSourceRange => ({ from: startOffset, to: endOffset });
+
 const trimAsciiWhitespace = (value: string) =>
   value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
 
@@ -108,30 +112,10 @@ const getHtmlChildNodes = (
       ).childNodes
     : node.childNodes;
 
-// HTML Standard "update a style block": omitted type, empty type, or exact
-// ASCII case-insensitive match for "text/css" (no MIME parameters or trimming).
-const isCssStyleElement = (node: DefaultTreeAdapterMap["element"]) => {
-  if (node.namespaceURI !== html.NS.HTML && node.namespaceURI !== html.NS.SVG) {
-    return false;
-  }
-  const rawType = node.attrs.find(
-    (attr) => attr.namespace === undefined && attr.name === "type"
-  )?.value;
-  return (
-    rawType === undefined || rawType === "" || /^text\/css$/i.test(rawType)
-  );
-};
-
 // Parses HTML using parse5's fragment algorithm. Head context uses a <head>
 // context element with scriptingEnabled: false (matching htmlToJsx) and
 // enables warning-only head-placement checks.
-const parseHtmlFragment = (
-  value: string,
-  context: HtmlFragmentContext
-): {
-  fragment: DefaultTreeAdapterMap["documentFragment"];
-  parseErrors: HtmlFragmentParseError[];
-} => {
+const parseHtmlFragment = (value: string, context: HtmlFragmentContext) => {
   const parseErrors: HtmlFragmentParseError[] = [];
   const parseOptions = {
     scriptingEnabled: context !== "head",
@@ -166,100 +150,6 @@ const hashProjectCustomCode = (code: string): string => {
     .padStart(8, "0")}`;
 };
 
-const inspectNodeCoverage = (
-  source: string,
-  nodes: DefaultTreeAdapterMap["childNode"][],
-  ranges: HtmlSourceRange[],
-  state: { invalid: boolean }
-): HtmlSourceRange | undefined => {
-  for (const node of nodes) {
-    const location = defaultTreeAdapter.getNodeSourceCodeLocation(node);
-    if (defaultTreeAdapter.isElementNode(node) === false) {
-      const endOffset =
-        location && defaultTreeAdapter.isCommentNode(node)
-          ? Math.min(location.endOffset, source.length)
-          : location?.endOffset;
-      if (!location || endOffset === undefined || endOffset > source.length) {
-        state.invalid = true;
-      } else {
-        ranges.push({ from: location.startOffset, to: endOffset });
-      }
-      continue;
-    }
-
-    if (location?.startTag !== undefined && location.endTag === undefined) {
-      const isAllowedUnclosed =
-        node.namespaceURI === html.NS.HTML
-          ? htmlTagsAllowingOmittedEndTag.has(node.tagName)
-          : isSelfClosingStartTag(
-              source.slice(
-                location.startTag.startOffset,
-                location.startTag.endOffset
-              )
-            );
-      if (isAllowedUnclosed === false) {
-        return {
-          from: location.startTag.startOffset,
-          to: location.startTag.endOffset,
-        };
-      }
-    }
-
-    const children = getHtmlChildNodes(node);
-    if (location) {
-      if (location.endOffset > source.length) {
-        state.invalid = true;
-      } else {
-        if (location.startTag) {
-          ranges.push({
-            from: location.startTag.startOffset,
-            to: location.startTag.endOffset,
-          });
-        }
-        if (location.endTag) {
-          ranges.push({
-            from: location.endTag.startOffset,
-            to: location.endTag.endOffset,
-          });
-        }
-        if (
-          node.namespaceURI === html.NS.HTML &&
-          leadingNewlineHtmlTags.has(node.tagName) &&
-          location.startTag
-        ) {
-          const contentStart =
-            (children[0] &&
-              defaultTreeAdapter.getNodeSourceCodeLocation(children[0])
-                ?.startOffset) ??
-            location.endTag?.startOffset ??
-            location.endOffset;
-          if (contentStart > location.startTag.endOffset) {
-            const { childNodes } = parseFragment(
-              source.slice(location.startTag.endOffset, contentStart)
-            );
-            if (
-              childNodes.length === 1 &&
-              defaultTreeAdapter.isTextNode(childNodes[0]) &&
-              childNodes[0].value === "\n"
-            ) {
-              ranges.push({
-                from: location.startTag.endOffset,
-                to: contentStart,
-              });
-            }
-          }
-        }
-      }
-    }
-
-    const childUnclosed = inspectNodeCoverage(source, children, ranges, state);
-    if (childUnclosed !== undefined) {
-      return childUnclosed;
-    }
-  }
-  return undefined;
-};
-
 const getHtmlFragmentStructuralErrorRange = (
   source: string,
   fragment: DefaultTreeAdapterMap["documentFragment"],
@@ -269,27 +159,96 @@ const getHtmlFragmentStructuralErrorRange = (
     structuralHtmlParseErrors.has(code)
   );
   if (structuralParseError !== undefined) {
-    return {
-      from: structuralParseError.startOffset,
-      to: structuralParseError.endOffset,
-    };
+    return toRange(structuralParseError);
   }
   // Single pass checks for unclosed elements (taking precedence over coverage
   // gaps) and unions element tag + leaf ranges across the full tree so balanced
   // foster-parented markup stays non-blocking while dropped stray closing tags
   // still block.
   const ranges: HtmlSourceRange[] = [];
-  const state = { invalid: false };
-  const unclosedRange = inspectNodeCoverage(
-    source,
-    fragment.childNodes,
-    ranges,
-    state
-  );
+  let hasInvalidCoverage = false;
+  const inspectNodes = (
+    nodes: DefaultTreeAdapterMap["childNode"][]
+  ): HtmlSourceRange | undefined => {
+    for (const node of nodes) {
+      const location = defaultTreeAdapter.getNodeSourceCodeLocation(node);
+      if (defaultTreeAdapter.isElementNode(node) === false) {
+        const endOffset =
+          location && defaultTreeAdapter.isCommentNode(node)
+            ? Math.min(location.endOffset, source.length)
+            : location?.endOffset;
+        if (!location || endOffset === undefined || endOffset > source.length) {
+          hasInvalidCoverage = true;
+        } else {
+          ranges.push({ from: location.startOffset, to: endOffset });
+        }
+        continue;
+      }
+
+      const { startTag, endTag } = location ?? {};
+      if (startTag !== undefined && endTag === undefined) {
+        const isAllowedUnclosed =
+          node.namespaceURI === html.NS.HTML
+            ? htmlTagsAllowingOmittedEndTag.has(node.tagName)
+            : isSelfClosingStartTag(
+                source.slice(startTag.startOffset, startTag.endOffset)
+              );
+        if (isAllowedUnclosed === false) {
+          return toRange(startTag);
+        }
+      }
+
+      const children = getHtmlChildNodes(node);
+      if (location) {
+        if (location.endOffset > source.length) {
+          hasInvalidCoverage = true;
+        } else {
+          if (startTag) {
+            ranges.push(toRange(startTag));
+          }
+          if (endTag) {
+            ranges.push(toRange(endTag));
+          }
+          if (
+            node.namespaceURI === html.NS.HTML &&
+            leadingNewlineHtmlTags.has(node.tagName) &&
+            startTag
+          ) {
+            const contentStart =
+              (children[0] &&
+                defaultTreeAdapter.getNodeSourceCodeLocation(children[0])
+                  ?.startOffset) ??
+              endTag?.startOffset ??
+              location.endOffset;
+            if (contentStart > startTag.endOffset) {
+              const { childNodes } = parseFragment(
+                source.slice(startTag.endOffset, contentStart)
+              );
+              if (
+                childNodes.length === 1 &&
+                defaultTreeAdapter.isTextNode(childNodes[0]) &&
+                childNodes[0].value === "\n"
+              ) {
+                ranges.push({ from: startTag.endOffset, to: contentStart });
+              }
+            }
+          }
+        }
+      }
+
+      const childUnclosed = inspectNodes(children);
+      if (childUnclosed !== undefined) {
+        return childUnclosed;
+      }
+    }
+    return undefined;
+  };
+
+  const unclosedRange = inspectNodes(fragment.childNodes);
   if (unclosedRange !== undefined) {
     return unclosedRange;
   }
-  if (state.invalid) {
+  if (hasInvalidCoverage) {
     return { from: 0, to: source.length };
   }
   ranges.sort((left, right) => left.from - right.from || left.to - right.to);
@@ -305,7 +264,6 @@ const getHtmlFragmentStructuralErrorRange = (
   if (coveredEnd !== source.length) {
     return { from: coveredEnd, to: source.length };
   }
-  return undefined;
 };
 
 // Returns a parse5 repair only when it is non-empty, differs from the source,
@@ -318,11 +276,12 @@ const getSafeHtmlAutoFix = (
   parseErrors: readonly HtmlFragmentParseError[]
 ): string | undefined => {
   let targetFragment = fragment;
-  const hasTrailingIncompleteTag = parseErrors.some(
-    ({ code, endOffset }) =>
-      code === "eof-in-tag" && endOffset === source.length
-  );
-  if (hasTrailingIncompleteTag) {
+  if (
+    parseErrors.some(
+      ({ code, endOffset }) =>
+        code === "eof-in-tag" && endOffset === source.length
+    )
+  ) {
     if (parseErrors.length !== 1) {
       return;
     }
@@ -332,7 +291,6 @@ const getSafeHtmlAutoFix = (
     }
     targetFragment = completed.fragment;
   }
-
   const serialized = serialize(targetFragment);
   return serialized.trim().length > 0 &&
     serialized !== source &&
@@ -346,13 +304,9 @@ const normalizeDiagnosticRange = (
   range?: HtmlSourceRange,
   bounds?: HtmlSourceRange
 ): HtmlSourceRange => {
-  const min = bounds === undefined ? 0 : Math.max(0, bounds.from);
-  const max =
-    bounds === undefined ? source.length : Math.min(source.length, bounds.to);
+  const min = bounds ? Math.max(0, bounds.from) : 0;
+  const max = bounds ? Math.min(source.length, bounds.to) : source.length;
   if (max <= min) {
-    if (source.length === 0) {
-      return { from: 0, to: 0 };
-    }
     const from = Math.max(0, Math.min(min, source.length - 1));
     return { from, to: Math.min(source.length, from + 1) };
   }
@@ -367,14 +321,12 @@ const normalizeDiagnosticRange = (
   if (from < max) {
     return { from, to: from + 1 };
   }
-  let visibleEnd = max;
-  while (visibleEnd > min && /\s/.test(source[visibleEnd - 1])) {
-    visibleEnd -= 1;
+  let end = max;
+  while (end > min && /\s/.test(source[end - 1])) {
+    end -= 1;
   }
-  if (visibleEnd > min) {
-    return { from: visibleEnd - 1, to: visibleEnd };
-  }
-  return { from: Math.max(min, max - 1), to: max };
+  const anchor = end > min ? end : max;
+  return { from: Math.max(min, anchor - 1), to: anchor };
 };
 
 const getTrimmedTextRange = (
@@ -383,7 +335,7 @@ const getTrimmedTextRange = (
 ): HtmlSourceRange | undefined => {
   const location = defaultTreeAdapter.getNodeSourceCodeLocation(node);
   if (!location) {
-    return undefined;
+    return;
   }
   const slice = source.slice(location.startOffset, location.endOffset);
   const trimmed = trimAsciiWhitespace(slice);
@@ -419,11 +371,7 @@ const validateHtmlCode = (
     includeDiagnostics?: boolean;
     blockingOnly?: boolean;
   }
-): {
-  findings: HtmlCodeFinding[];
-  issues: ProjectCustomCodeIssue[];
-  diagnostics: HtmlCodeDiagnostic[];
-} => {
+) => {
   const result = {
     findings: [] as HtmlCodeFinding[],
     issues: [] as ProjectCustomCodeIssue[],
@@ -490,10 +438,7 @@ const validateHtmlCode = (
       isHeadContext
         ? "Custom code exceeds 50,000 characters."
         : `The HTML Embed code exceeds ${htmlCodeMaxChars} character limit.`,
-      {
-        id: "max-length",
-        getRange: () => ({ from: 0, to: code.length }),
-      }
+      { id: "max-length", getRange: () => ({ from: 0, to: code.length }) }
     );
     return result;
   }
@@ -580,12 +525,7 @@ const validateHtmlCode = (
       getRange: () =>
         nonCssTextNode !== undefined
           ? getTrimmedTextRange(code, nonCssTextNode)
-          : firstParseError === undefined
-            ? undefined
-            : {
-                from: firstParseError.startOffset,
-                to: firstParseError.endOffset,
-              },
+          : firstParseError && toRange(firstParseError),
       getAutoFix: () =>
         nonCssTextNode === undefined && parseErrors.length > 0
           ? getSafeHtmlAutoFix(code, fragment, context, parseErrors)
@@ -602,9 +542,7 @@ const validateHtmlCode = (
           const location =
             defaultTreeAdapter.getNodeSourceCodeLocation(element);
           const tagRange = location?.startTag ?? location;
-          return tagRange
-            ? { from: tagRange.startOffset, to: tagRange.endOffset }
-            : undefined;
+          return tagRange ? toRange(tagRange) : undefined;
         },
       }
     );
@@ -615,17 +553,33 @@ const validateHtmlCode = (
       if (defaultTreeAdapter.isElementNode(node) === false) {
         continue;
       }
-      if (node.tagName === "style" && isCssStyleElement(node)) {
-        const cssText = node.childNodes
-          .filter((child) => defaultTreeAdapter.isTextNode(child))
-          .map((child) => (child as DefaultTreeAdapterMap["textNode"]).value)
-          .join("");
-        const cssError = getCssSyntaxErrorDetails(cssText);
-        if (cssError !== undefined) {
-          addFinding(cssError.message, {
-            severity: "warning",
-            getRange: () => getCssDiagnosticRange(code, node, cssError.offset),
-          });
+      if (
+        node.tagName === "style" &&
+        (node.namespaceURI === html.NS.HTML ||
+          node.namespaceURI === html.NS.SVG)
+      ) {
+        // HTML Standard "update a style block": omitted, empty, or exact
+        // ASCII case-insensitive "text/css" (no MIME parameters or trimming).
+        const rawType = node.attrs.find(
+          (attr) => attr.namespace === undefined && attr.name === "type"
+        )?.value;
+        if (
+          rawType === undefined ||
+          rawType === "" ||
+          /^text\/css$/i.test(rawType)
+        ) {
+          const cssText = node.childNodes
+            .filter((child) => defaultTreeAdapter.isTextNode(child))
+            .map((child) => (child as DefaultTreeAdapterMap["textNode"]).value)
+            .join("");
+          const cssError = getCssSyntaxErrorDetails(cssText);
+          if (cssError !== undefined) {
+            addFinding(cssError.message, {
+              severity: "warning",
+              getRange: () =>
+                getCssDiagnosticRange(code, node, cssError.offset),
+            });
+          }
         }
       }
       visitNodes(getHtmlChildNodes(node));
@@ -638,10 +592,7 @@ const validateHtmlCode = (
 
 export const getProjectCustomCodeValidation = (
   code: string | undefined
-): {
-  findings: HtmlCodeFinding[];
-  issues: ProjectCustomCodeIssue[];
-} => {
+): { findings: HtmlCodeFinding[]; issues: ProjectCustomCodeIssue[] } => {
   const { findings, issues } = validateHtmlCode(code, { context: "head" });
   return { findings, issues };
 };

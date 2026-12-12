@@ -1,7 +1,6 @@
 import {
   getProjectCustomCodeValidation,
   type PrePublishAuditFinding,
-  type ProjectCustomCodeIssue,
 } from "@webstudio-is/project-build/runtime";
 
 type MissingResourceIssueSource = {
@@ -22,7 +21,8 @@ export const getMissingResourceIssueSources = (
   error: unknown
 ): MissingResourceIssueSource[] => {
   const issues = getErrorIssues(error);
-  const issueSources = issues.flatMap((issue): MissingResourceIssueSource[] => {
+  const sources: MissingResourceIssueSource[] = [];
+  for (const issue of issues) {
     if (
       !isRecord(issue) ||
       issue.type !== "missingResource" ||
@@ -30,49 +30,18 @@ export const getMissingResourceIssueSources = (
     ) {
       return [];
     }
-    if (typeof issue.dataSourceId === "string") {
-      return [
-        {
-          source: "dataSource",
-          id: issue.dataSourceId,
-          resourceId: issue.resourceId,
-        },
-      ];
+    const source =
+      typeof issue.dataSourceId === "string"
+        ? { source: "dataSource" as const, id: issue.dataSourceId }
+        : typeof issue.propId === "string"
+          ? { source: "prop" as const, id: issue.propId }
+          : undefined;
+    if (source === undefined) {
+      return [];
     }
-    if (typeof issue.propId === "string") {
-      return [
-        { source: "prop", id: issue.propId, resourceId: issue.resourceId },
-      ];
-    }
-    return [];
-  });
-  return issueSources.length === issues.length ? issueSources : [];
-};
-
-const getProjectCustomCodeIssues = (
-  error: unknown
-): ProjectCustomCodeIssue[] => {
-  const issues = getErrorIssues(error);
-  const customCodeIssues = issues.flatMap((issue): ProjectCustomCodeIssue[] =>
-    isRecord(issue) &&
-    issue.type === "projectCustomCode" &&
-    (issue.code === "project-custom-code" ||
-      issue.code === "bare-css-in-custom-code") &&
-    typeof issue.id === "string" &&
-    issue.id.length > 0 &&
-    typeof issue.inputHash === "string" &&
-    issue.inputHash.length > 0
-      ? [
-          {
-            type: "projectCustomCode",
-            code: issue.code,
-            id: issue.id,
-            inputHash: issue.inputHash,
-          },
-        ]
-      : []
-  );
-  return customCodeIssues.length === issues.length ? customCodeIssues : [];
+    sources.push({ ...source, resourceId: issue.resourceId });
+  }
+  return sources;
 };
 
 const isMatchedServerValidationError = (
@@ -98,29 +67,26 @@ const isMatchedServerValidationError = (
     return true;
   }
 
-  const serverCustomCodeIssues = getProjectCustomCodeIssues(error);
-  if (serverCustomCodeIssues.length === 0) {
-    return false;
-  }
-  const localIssues = [...getProjectCustomCodeValidation(customCode).issues];
-  const localAuditErrors = audit.filter(({ severity }) => severity === "error");
-  return serverCustomCodeIssues.every((serverIssue) => {
-    const localIndex = localIssues.findIndex(
-      (local) =>
-        local.code === serverIssue.code &&
-        local.id === serverIssue.id &&
-        local.inputHash === serverIssue.inputHash
-    );
-    const auditIndex = localAuditErrors.findIndex(
-      ({ ruleId }) => ruleId === serverIssue.code
-    );
-    if (localIndex === -1 || auditIndex === -1) {
-      return false;
-    }
-    localIssues.splice(localIndex, 1);
-    localAuditErrors.splice(auditIndex, 1);
-    return true;
-  });
+  const serverIssues = getErrorIssues(error);
+  const localIssues = getProjectCustomCodeValidation(customCode).issues;
+  return (
+    serverIssues.length > 0 &&
+    serverIssues.length === localIssues.length &&
+    serverIssues.every((issue, index) => {
+      const local = localIssues[index];
+      return (
+        isRecord(issue) &&
+        issue.type === "projectCustomCode" &&
+        issue.code === local.code &&
+        issue.id === local.id &&
+        issue.inputHash === local.inputHash &&
+        audit.some(
+          (finding) =>
+            finding.severity === "error" && finding.ruleId === local.code
+        )
+      );
+    })
+  );
 };
 
 export const queryServerPublishValidation = async <Result>({

@@ -16,59 +16,54 @@ export const getHtmlCodeEditorDiagnostics = (
   context: HtmlCodeEditorContext
 ): Diagnostic[] => {
   const allDiagnostics = getHtmlCodeDiagnostics(code, { context });
-  const visibleDiagnostics =
-    allDiagnostics.length <= maxEditorDiagnostics
-      ? allDiagnostics
-      : allDiagnostics.slice(0, maxEditorDiagnostics - 1);
-  const editorDiagnostics: Diagnostic[] = visibleDiagnostics.map(
-    ({ finding, from, to, autoFix }) => ({
-      from,
-      to,
-      severity: finding.severity,
-      message: finding.message,
-      ...(autoFix === undefined
-        ? {}
-        : {
-            actions: [
-              {
-                name: "Fix automatically",
-                apply: (view) => {
-                  const currentCode = view.state.doc.toString();
-                  const nextCode =
-                    currentCode === code
-                      ? autoFix
-                      : getHtmlCodeDiagnostics(currentCode, { context }).find(
-                          (diagnostic) =>
-                            diagnostic.finding.ruleId === finding.ruleId &&
-                            diagnostic.finding.severity === finding.severity &&
-                            diagnostic.autoFix !== undefined
-                        )?.autoFix;
-                  if (nextCode === undefined || nextCode === currentCode) {
-                    return;
-                  }
-                  view.dispatch({
-                    changes: {
-                      from: 0,
-                      to: view.state.doc.length,
-                      insert: nextCode,
-                    },
-                  });
+  const isTruncated = allDiagnostics.length > maxEditorDiagnostics;
+  const diagnostics: Diagnostic[] = (
+    isTruncated
+      ? allDiagnostics.slice(0, maxEditorDiagnostics - 1)
+      : allDiagnostics
+  ).map(({ finding, from, to, autoFix }) => ({
+    from,
+    to,
+    severity: finding.severity,
+    message: finding.message,
+    ...(autoFix !== undefined && {
+      actions: [
+        {
+          name: "Fix automatically",
+          apply: (view) => {
+            const currentCode = view.state.doc.toString();
+            const nextCode =
+              currentCode === code
+                ? autoFix
+                : getHtmlCodeDiagnostics(currentCode, { context }).find(
+                    (diagnostic) =>
+                      diagnostic.finding.ruleId === finding.ruleId &&
+                      diagnostic.finding.severity === finding.severity &&
+                      diagnostic.autoFix !== undefined
+                  )?.autoFix;
+            if (nextCode !== undefined && nextCode !== currentCode) {
+              view.dispatch({
+                changes: {
+                  from: 0,
+                  to: view.state.doc.length,
+                  insert: nextCode,
                 },
-              },
-            ],
-          }),
-    })
-  );
-  if (allDiagnostics.length > maxEditorDiagnostics) {
-    const omittedCount = allDiagnostics.length - maxEditorDiagnostics + 1;
-    editorDiagnostics.push({
+              });
+            }
+          },
+        },
+      ],
+    }),
+  }));
+  if (isTruncated) {
+    diagnostics.push({
       from: 0,
       to: code.length,
       severity: "warning",
-      message: `${omittedCount} additional audit findings were omitted from this report.`,
+      message: `${allDiagnostics.length - maxEditorDiagnostics + 1} additional audit findings were omitted from this report.`,
     });
   }
-  return editorDiagnostics;
+  return diagnostics;
 };
 
 export const HtmlCodeEditor = forwardRef<
