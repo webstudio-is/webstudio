@@ -1,6 +1,14 @@
-import type { EditorView } from "@codemirror/view";
+import { createElement } from "react";
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { userEvent } from "@vitest/browser/context";
 import { describe, expect, test, vi } from "vitest";
-import { getHtmlCodeEditorDiagnostics } from "./html-code-editor";
+import { TooltipProvider } from "@webstudio-is/design-system";
+import { createBrowserTestRenderer } from "./test-utils";
+import {
+  getHtmlCodeEditorDiagnostics,
+  HtmlCodeEditor,
+} from "./html-code-editor";
 
 const createStubView = (initialDoc: string) => {
   let doc = initialDoc;
@@ -16,6 +24,8 @@ const createStubView = (initialDoc: string) => {
   );
   const view = {
     state: {
+      readOnly: false,
+      facet: () => true,
       doc: {
         toString: () => doc,
         get length() {
@@ -23,6 +33,7 @@ const createStubView = (initialDoc: string) => {
         },
       },
     },
+    dom: { closest: () => null },
     dispatch,
   } as unknown as EditorView;
   return { view, dispatch, getDoc: () => doc };
@@ -103,6 +114,90 @@ describe("getHtmlCodeEditorDiagnostics", () => {
         severity: "warning",
         message: "6 additional audit findings were omitted from this report.",
       });
+    }
+  });
+
+  test("suppresses Fix automatically when allowAutoFix is false and guards apply on read-only or disabled editors", () => {
+    const broken = "<div><span></div>";
+    const [withoutFix] = getHtmlCodeEditorDiagnostics(broken, "body", {
+      allowAutoFix: false,
+    });
+    expect(withoutFix).toMatchObject({
+      severity: "error",
+      message: "Entered HTML has a validation error.",
+    });
+    expect(withoutFix?.actions).toBeUndefined();
+
+    const [withFix] = getHtmlCodeEditorDiagnostics(broken, "body");
+    const action = withFix?.actions?.[0];
+    expect(action).toBeDefined();
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    try {
+      for (const extensions of [
+        [EditorState.readOnly.of(true)],
+        [EditorView.editable.of(false)],
+      ]) {
+        const view = new EditorView({
+          parent: container,
+          state: EditorState.create({ doc: broken, extensions }),
+        });
+        action!.apply(view, withFix!.from, withFix!.to);
+        expect(view.state.doc.toString()).toBe(broken);
+        view.destroy();
+      }
+
+      const fieldset = document.createElement("fieldset");
+      fieldset.disabled = true;
+      container.appendChild(fieldset);
+      const disabledView = new EditorView({
+        parent: fieldset,
+        state: EditorState.create({ doc: broken }),
+      });
+      action!.apply(disabledView, withFix!.from, withFix!.to);
+      expect(disabledView.state.doc.toString()).toBe(broken);
+      disabledView.destroy();
+    } finally {
+      container.remove();
+    }
+  });
+
+  test("omits Fix automatically in tooltip for readOnly HtmlCodeEditor while preserving diagnostics", async () => {
+    const onChange = vi.fn();
+    const renderer = createBrowserTestRenderer();
+    try {
+      await renderer.render(
+        createElement(TooltipProvider, {
+          delayDuration: 0,
+          children: createElement(HtmlCodeEditor, {
+            context: "body",
+            readOnly: true,
+            value: "<div><span></div>",
+            onChange,
+            onChangeComplete: onChange,
+          }),
+        })
+      );
+
+      await vi.waitFor(() => {
+        expect(
+          document.body.querySelector(".cm-lintRange-error")
+        ).not.toBeNull();
+      });
+      await userEvent.hover(
+        document.body.querySelector<HTMLElement>(".cm-lintRange-error")!
+      );
+      await vi.waitFor(() => {
+        const tooltip = document.body.querySelector(".cm-tooltip-lint");
+        expect(tooltip?.textContent).toContain(
+          "Entered HTML has a validation error."
+        );
+        expect(tooltip?.querySelector(".cm-diagnosticAction")).toBeNull();
+      });
+      expect(onChange).not.toHaveBeenCalled();
+    } finally {
+      renderer.unmount();
     }
   });
 });

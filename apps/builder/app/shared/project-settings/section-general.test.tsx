@@ -239,3 +239,38 @@ test("applies native lint diagnostics and autofix inside the maximized editor di
     });
   });
 });
+
+test("suppresses Fix automatically in content mode disabled fieldset while preserving lint diagnostics", async () => {
+  $projectSettings.set({
+    meta: { code: `<meta name="a">\n<div>unclosed` },
+    compiler: {},
+  });
+
+  await renderer.render(
+    <TooltipProvider delayDuration={0}>
+      <fieldset disabled style={{ display: "contents" }}>
+        <SectionGeneral
+          projectId="project-1"
+          executeMutation={executeMutation}
+        />
+      </fieldset>
+    </TooltipProvider>
+  );
+
+  await vi.waitFor(() => {
+    expect(
+      document.body.querySelector(".cm-lintRange-error")?.textContent
+    ).toBe("<div>");
+  });
+  await userEvent.hover(
+    document.body.querySelector<HTMLElement>(".cm-lintRange-error")!
+  );
+  await vi.waitFor(() => {
+    const tooltip = document.body.querySelector(".cm-tooltip-lint");
+    expect(tooltip?.textContent).toContain(
+      "Entered HTML has a validation error."
+    );
+    expect(tooltip?.querySelector(".cm-diagnosticAction")).toBeNull();
+  });
+  expect(executeMutation).not.toHaveBeenCalled();
+});

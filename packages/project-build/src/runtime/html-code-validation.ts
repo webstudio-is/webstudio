@@ -293,10 +293,22 @@ const getSafeHtmlAutoFix = (
     }
     targetFragment = completed.fragment;
   }
-  const serialized = serialize(targetFragment);
-  return serialized.trim().length > 0 &&
-    serialized !== source &&
-    serialized.length <= htmlCodeMaxChars
+  const serialized = serialize(targetFragment, {
+    scriptingEnabled: context !== "head",
+  });
+  if (
+    serialized.trim().length === 0 ||
+    serialized === source ||
+    serialized.length > htmlCodeMaxChars
+  ) {
+    return;
+  }
+  const reparsed = parseHtmlFragment(serialized, context);
+  return getHtmlFragmentStructuralErrorRange(
+    serialized,
+    reparsed.fragment,
+    reparsed.parseErrors
+  ) === undefined
     ? serialized
     : undefined;
 };

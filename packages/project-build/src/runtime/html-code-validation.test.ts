@@ -404,13 +404,33 @@ describe("html-code-validation", () => {
     expect(multiDiagnostics[0]!.to).toBeLessThan(multiDiagnostics[1]!.from);
   });
 
-  test("offers safe autofix for non-structural duplicate-attribute warnings in both head and body, but omits autofix for mixed head bare CSS", () => {
+  test("offers safe autofix for non-structural duplicate-attribute warnings in both head and body, preserves escaped noscript content, and omits autofix for mixed head bare CSS", () => {
     const duplicateAttr = '<meta name="a" name="b">';
     for (const context of ["body", "head"] as const) {
       const [diagnostic] = getHtmlCodeDiagnostics(duplicateAttr, { context });
       expect(diagnostic?.finding.severity).toBe("warning");
       expect(diagnostic?.autoFix).toBe('<meta name="a">');
     }
+
+    const noscriptDuplicateAttr =
+      '<meta name="a" name="b"><noscript>&lt;div&gt;</noscript>';
+    for (const context of ["body", "head"] as const) {
+      const [diagnostic] = getHtmlCodeDiagnostics(noscriptDuplicateAttr, {
+        context,
+      });
+      expect(diagnostic?.finding.severity).toBe("warning");
+      expect(diagnostic?.autoFix).toBe(
+        '<meta name="a"><noscript>&lt;div&gt;</noscript>'
+      );
+      expect(getHtmlCodeDiagnostics(diagnostic?.autoFix, { context })).toEqual(
+        []
+      );
+    }
+    expect(
+      getProjectCustomCodeValidation(
+        '<meta name="a"><noscript>&lt;div&gt;</noscript>'
+      )
+    ).toEqual({ findings: [], issues: [] });
 
     const mixedBareCss = '<meta name="a">\n  body { color: red; }  ';
     const [mixedDiagnostic] = getHtmlCodeDiagnostics(mixedBareCss, {

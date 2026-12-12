@@ -1,5 +1,6 @@
 import { forwardRef, useMemo, useState, type ComponentProps } from "react";
 import { linter, type Diagnostic } from "@codemirror/lint";
+import { EditorView } from "@codemirror/view";
 import {
   getHtmlCodeDiagnostics,
   type HtmlFragmentContext,
@@ -9,10 +10,17 @@ import { CodeEditor } from "./code-editor";
 const htmlCodeLintDelayMs = 250;
 const maxEditorDiagnostics = 500;
 
+const isEditorEditable = (view: EditorView) =>
+  view.state.readOnly === false &&
+  view.state.facet(EditorView.editable) &&
+  view.dom.closest("fieldset:disabled") === null;
+
 export const getHtmlCodeEditorDiagnostics = (
   code: string,
-  context: HtmlFragmentContext
+  context: HtmlFragmentContext,
+  options?: { allowAutoFix?: boolean }
 ): Diagnostic[] => {
+  const allowAutoFix = options?.allowAutoFix ?? true;
   const allDiagnostics = getHtmlCodeDiagnostics(code, { context });
   const isTruncated = allDiagnostics.length > maxEditorDiagnostics;
   const diagnostics: Diagnostic[] = (
@@ -24,34 +32,38 @@ export const getHtmlCodeEditorDiagnostics = (
     to,
     severity: finding.severity,
     message: finding.message,
-    ...(autoFix !== undefined && {
-      actions: [
-        {
-          name: "Fix automatically",
-          apply: (view) => {
-            const currentCode = view.state.doc.toString();
-            const nextCode =
-              currentCode === code
-                ? autoFix
-                : getHtmlCodeDiagnostics(currentCode, { context }).find(
-                    (diagnostic) =>
-                      diagnostic.finding.ruleId === finding.ruleId &&
-                      diagnostic.finding.severity === finding.severity &&
-                      diagnostic.autoFix !== undefined
-                  )?.autoFix;
-            if (nextCode !== undefined && nextCode !== currentCode) {
-              view.dispatch({
-                changes: {
-                  from: 0,
-                  to: view.state.doc.length,
-                  insert: nextCode,
-                },
-              });
-            }
+    ...(allowAutoFix &&
+      autoFix !== undefined && {
+        actions: [
+          {
+            name: "Fix automatically",
+            apply: (view) => {
+              if (isEditorEditable(view) === false) {
+                return;
+              }
+              const currentCode = view.state.doc.toString();
+              const nextCode =
+                currentCode === code
+                  ? autoFix
+                  : getHtmlCodeDiagnostics(currentCode, { context }).find(
+                      (diagnostic) =>
+                        diagnostic.finding.ruleId === finding.ruleId &&
+                        diagnostic.finding.severity === finding.severity &&
+                        diagnostic.autoFix !== undefined
+                    )?.autoFix;
+              if (nextCode !== undefined && nextCode !== currentCode) {
+                view.dispatch({
+                  changes: {
+                    from: 0,
+                    to: view.state.doc.length,
+                    insert: nextCode,
+                  },
+                });
+              }
+            },
           },
-        },
-      ],
-    }),
+        ],
+      }),
   }));
   if (isTruncated) {
     diagnostics.push({
@@ -83,7 +95,8 @@ export const HtmlCodeEditor = forwardRef<
         (view) => {
           const diagnostics = getHtmlCodeEditorDiagnostics(
             view.state.doc.toString(),
-            context
+            context,
+            { allowAutoFix: props.readOnly !== true && isEditorEditable(view) }
           );
           setHasBlockingError(
             diagnostics.some(({ severity }) => severity === "error")
@@ -93,7 +106,7 @@ export const HtmlCodeEditor = forwardRef<
         { delay: htmlCodeLintDelayMs }
       ),
     ],
-    [context, languageExtensions]
+    [context, languageExtensions, props.readOnly]
   );
 
   return (
