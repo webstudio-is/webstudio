@@ -98,7 +98,7 @@ test("shows native CodeMirror error diagnostics on invalid custom code and clear
   await waitFor(() => {
     expect(
       document.body.querySelector(".cm-tooltip-lint")?.textContent
-    ).toContain("Cannot publish: Entered HTML has a validation error.");
+    ).toContain("Entered HTML has a validation error.");
   });
 
   await replaceCodeEditorValue(
@@ -162,11 +162,12 @@ test("shows warning-only diagnostics without aria-invalid, uses local ranges for
     document.body.querySelector<HTMLElement>(".cm-lintRange-warning")!
   );
   await waitFor(() => {
-    expect(
-      document.body.querySelector(".cm-tooltip-lint")?.textContent
-    ).toContain(
-      "Publish warning: Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text."
+    const tooltip =
+      document.body.querySelector(".cm-tooltip-lint")?.textContent;
+    expect(tooltip).toContain(
+      "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text."
     );
+    expect(tooltip).not.toContain("Publish warning");
   });
   expect(document.body.querySelector('[aria-invalid="true"]')).toBeNull();
 });
@@ -234,7 +235,7 @@ test("validates asynchronously loaded projectSettings and over-limit custom code
       from: 0,
       to: oversizedCode.length,
       severity: "error",
-      message: "Cannot publish: Custom code exceeds 50,000 characters.",
+      message: "Custom code exceeds 50,000 characters.",
     },
   ]);
 });
@@ -325,8 +326,7 @@ test("caps custom code editor diagnostics with the shared 500-finding audit limi
     from: 0,
     to: manyWarningsCode.length,
     severity: "warning",
-    message:
-      "Publish warning: 6 additional audit findings were omitted from this report.",
+    message: "6 additional audit findings were omitted from this report.",
   });
 });
 

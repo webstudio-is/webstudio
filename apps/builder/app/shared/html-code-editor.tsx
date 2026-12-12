@@ -1,7 +1,6 @@
 import { forwardRef, useMemo, useState, type ComponentProps } from "react";
 import { linter, type Diagnostic } from "@codemirror/lint";
 import {
-  formatPrePublishAuditFinding,
   getHtmlCodeDiagnostics,
   getProjectCustomCodeValidation,
   limitPrePublishAuditFindings,
@@ -35,10 +34,7 @@ export const getHtmlCodeEditorDiagnostics = (
       from,
       to,
       severity: finding.severity,
-      message:
-        context === "head"
-          ? formatPrePublishAuditFinding(finding)
-          : finding.message,
+      message: finding.message,
       ...(autoFix === undefined
         ? {}
         : {
