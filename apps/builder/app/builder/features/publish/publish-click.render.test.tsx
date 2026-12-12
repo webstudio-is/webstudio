@@ -16,6 +16,7 @@ import { createDefaultPages } from "@webstudio-is/project-build";
 import {
   formatBuildIntegrityError,
   getBuildIntegrityIssues,
+  getProjectCustomCodeValidation,
 } from "@webstudio-is/project-build/runtime";
 import { ROOT_INSTANCE_ID, type Instance } from "@webstudio-is/sdk";
 import {
@@ -154,6 +155,7 @@ beforeEach(() => {
     ...nanoStates.$planFeatures.get(),
     allowPublishLogs: false,
   });
+  stores.$projectSettings.set(undefined);
 });
 
 const mount = async (dialog: "publish" | "export" = "publish") => {
@@ -978,3 +980,101 @@ test.each([
     ).toBe(expectedTab);
   }
 );
+
+test("Validate reports invalid project custom code and passes valid mixed HTML, CSS, and JS", async () => {
+  const pageId = "custom-code-page";
+  const instanceId = "custom-code-body";
+  const { instances, props } = renderData(<Body ws:id={instanceId} />);
+  stores.$pages.set(
+    createDefaultPages({ rootInstanceId: instanceId, homePageId: pageId })
+  );
+  stores.$instances.set(instances);
+  stores.$props.set(props);
+  stores.$dataSources.set(new Map());
+  stores.$resources.set(new Map());
+  stores.$assets.set(new Map());
+  nanoStates.$registeredComponentMetas.set(componentMetas);
+  nanoStates.$planFeatures.set({
+    ...nanoStates.$planFeatures.get(),
+    allowPublishLogs: true,
+  });
+  const invalidCustomCode = "<style>body { color: red; }";
+  stores.$projectSettings.set({
+    meta: { code: invalidCustomCode },
+    compiler: {},
+  });
+  validationResponse = Response.json(
+    [
+      {
+        error: {
+          message: "Cannot publish: Server parser wording differs",
+          code: -32600,
+          data: {
+            code: "BAD_REQUEST",
+            httpStatus: 400,
+            path: "build.validatePublish",
+            issues: getProjectCustomCodeValidation(invalidCustomCode).issues,
+          },
+        },
+      },
+    ],
+    { status: 400 }
+  );
+
+  await mount();
+  const domain = document.body.querySelector<HTMLInputElement>(
+    'input[name="domainToPublish[]"]'
+  );
+  if (domain?.checked === false) {
+    await act(async () =>
+      document.body.querySelector<HTMLElement>('[role="checkbox"]')?.click()
+    );
+  }
+
+  const getValidateButton = () =>
+    Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => {
+      const text = button.textContent?.trim();
+      return text === "Validate" || text === "Validated";
+    });
+
+  await act(async () => getValidateButton()?.click());
+  await waitFor(() =>
+    expect(document.body.textContent).toContain("See issues")
+  );
+  expect(document.body.textContent).toContain("1 error");
+
+  const seeIssues = Array.from(
+    document.body.querySelectorAll<HTMLButtonElement>("button")
+  ).find((button) => button.textContent?.trim() === "See issues");
+  await act(async () => seeIssues?.click());
+  expect(document.body.textContent).toContain(
+    "Cannot publish: Entered HTML has a validation error."
+  );
+
+  await act(async () =>
+    document.body
+      .querySelector<HTMLButtonElement>(
+        '[role="dialog"] button[aria-label="Close"]'
+      )
+      ?.click()
+  );
+
+  stores.$projectSettings.set({
+    meta: {
+      code: "<style>body { color }</style><script>const x = ;</script>",
+    },
+    compiler: {},
+  });
+  validationResponse = {
+    diagnostics: { mdxErrors: [], mdxOmissions: [] },
+    cssValid: true,
+  };
+  await act(async () => builderStates.$publishDialog.set("publish"));
+  await act(async () => getValidateButton()?.click());
+  await waitFor(() =>
+    expect(document.body.textContent).toContain("2 warnings")
+  );
+  expect(document.body.textContent).not.toContain("1 error");
+});

@@ -45,6 +45,7 @@ import {
   type Resource,
   type ResourceRequest,
 } from "@webstudio-is/sdk";
+import { PrePublishAuditError } from "@webstudio-is/project-build/runtime";
 import { generateRemixRoute, showAttribute } from "@webstudio-is/react-sdk";
 import { submitManagedForm } from "@webstudio-is/sdk-components-react";
 import {
@@ -9061,6 +9062,122 @@ export const createManagedFormResourceFetch = () => {
     await expect(
       readFile("app/__generated__/[about]._index.tsx", "utf8")
     ).resolves.not.toContain("CustomCode");
+  });
+
+  test("rejects invalid project custom code before touching generated files and allows preview mode", async () => {
+    await writeSiteData(
+      createSiteData({
+        pageMeta: {
+          code: '<style>.card { color: red; &:hover { color: blue; } } @supports (selector(:has(a))) { a { color: blue; } } @import url("https://example.com/a.css");</style><template><p>First<p>Second</template>',
+        },
+      })
+    );
+
+    await prebuild({
+      assets: false,
+      template: ["defaults"],
+    });
+
+    const previousIndex = await readFile(
+      "app/__generated__/_index.tsx",
+      "utf8"
+    );
+    expect(previousIndex).toContain("CustomCode");
+
+    await writeSiteData(
+      createSiteData({
+        pageMeta: {
+          code: "<style>body { color }</style>",
+        },
+      })
+    );
+
+    // CSS syntax warnings must not block CLI prebuild.
+    await prebuild({
+      assets: false,
+      template: ["defaults"],
+    });
+    const cssWarningIndex = await readFile(
+      "app/__generated__/_index.tsx",
+      "utf8"
+    );
+    expect(cssWarningIndex).toContain("body { color }");
+
+    await writeSiteData(
+      createSiteData({
+        pageMeta: {
+          code: "<script>const x = ;</script>",
+        },
+      })
+    );
+
+    // Inline JS syntax errors are warnings and must not block CLI prebuild.
+    await prebuild({
+      assets: false,
+      template: ["defaults"],
+    });
+    const jsWarningIndex = await readFile(
+      "app/__generated__/_index.tsx",
+      "utf8"
+    );
+    expect(jsWarningIndex).toContain("const x = ;");
+
+    await writeSiteData(
+      createSiteData({
+        pageMeta: {
+          code: "body { color: red; }",
+        },
+      })
+    );
+
+    // Bare CSS outside <style> is a warning and must not block CLI prebuild.
+    await prebuild({
+      assets: false,
+      template: ["defaults"],
+    });
+    const bareCssIndex = await readFile("app/__generated__/_index.tsx", "utf8");
+    expect(bareCssIndex).toContain("body { color: red; }");
+
+    await writeSiteData(
+      createSiteData({
+        pageMeta: {
+          code: "<style>body { color: red; }",
+        },
+      })
+    );
+
+    const malformedHtmlError = await prebuild({
+      assets: false,
+      template: ["defaults"],
+    }).catch((error: unknown) => error);
+    expect(malformedHtmlError).toBeInstanceOf(PrePublishAuditError);
+    expect(malformedHtmlError).toMatchObject({
+      code: "project-custom-code",
+      message: "Cannot publish: Entered HTML has a validation error.",
+      findings: [
+        {
+          ruleId: "project-custom-code",
+          severity: "error",
+          message: "Entered HTML has a validation error.",
+          location: {},
+        },
+      ],
+    });
+
+    // Existing generated files must remain untouched when prebuild rejects early.
+    await expect(
+      readFile("app/__generated__/_index.tsx", "utf8")
+    ).resolves.toBe(bareCssIndex);
+
+    // Local preview mode must not be blocked by publish custom-code validation.
+    await prebuild({
+      assets: false,
+      template: ["defaults"],
+      previewIdentity: true,
+    });
+    await expect(
+      readFile("app/__generated__/_index.tsx", "utf8")
+    ).resolves.toContain('<Style>{"body { color: red; }"}</Style>');
   });
 
   test(

@@ -25,7 +25,7 @@ The **Code** property is also available in Content mode when the HTML Embed is i
 ### Code
 
 
-The "Code" section has a text area for adding your custom code. After you paste your code here, it will be rendered on the canvas. You can add anything to your site including custom widgets, third-party services, API integrations, animations, and interactive content.
+The "Code" section has a text area for adding your custom code. After you paste your code here, it will be rendered on the canvas. You can add anything to your site including custom widgets, third-party services, API integrations, animations, and interactive content. HTML Embed shares a 50,000-character limit with [Project settings Custom Code](../foundations/project-settings.md#general).
 
 ### Use assets from your project
 

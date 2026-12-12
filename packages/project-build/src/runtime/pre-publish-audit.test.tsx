@@ -567,3 +567,518 @@ test("includes Content Block source integrity checks in the audit pipeline", () 
     },
   });
 });
+
+test("accepts valid mixed HTML, CSS, and JavaScript in project custom code", () => {
+  const { instances, props } = renderData(<Body ws:id="body"></Body>);
+  const code = [
+    "<!-- Analytics and metadata -->",
+    '<base href="https://example.com/">',
+    "<title>Example Site</title>",
+    '<meta name="theme-color" content="#ffffff" />',
+    '<link rel="stylesheet" href="https://example.com/theme.css">',
+    "<style>:root { --accent: #00f; } @media (min-width: 600px) { body { color: var(--accent); } }</style>",
+    '<script src="https://example.com/analytics.js" defer></script>',
+    "<script>const ok = 1 < 2 && 3 > 2; console.log(ok);</script>",
+    '<script language="JavaScript">const legacyOk = 1;</script>',
+    '<script language="VBScript">Dim ignored</script>',
+    '<script type="text/javascript; charset=utf-8">not executed by browsers {{{</script>',
+    '<script type="module">import { init } from "https://example.com/mod.js"; await init();</script>',
+    '<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite"}</script>',
+    '<script type="importmap">{"imports":{"app":"/app.js"}}</script>',
+    '<script type="speculationrules">{"prerender":[]}</script>',
+    '<style type="text/css; charset=utf-8">invalid {</style>',
+    '<style type=" text/css ">invalid {</style>',
+    '<noscript><link rel="stylesheet" href="https://example.com/noscript.css"></noscript>',
+    '<noscript><img src="/p"></noscript><meta name="description" content="Example">',
+    '<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-XXXX"></iframe></noscript>',
+    "<template><p>First paragraph<p>Second paragraph<ul><li>One<li>Two</ul></template>",
+    "<template><table><tr><td>A<td>B</table></template>",
+    "<template><pre>\nHello</pre></template>",
+    "<template><pre>\n  hello\n</pre></template>",
+    "<template><pre>\r\n  hello\r\n</pre></template>",
+    "<template><pre>\n  <span>hello</span>\n</pre></template>",
+    "<template><textarea>&#10;hello</textarea></template>",
+    "<template><textarea>&#x0a;  hello</textarea></template>",
+    "<template><textarea>\nhello</textarea></template>",
+    "<template><svg><template></template></svg></template>",
+    "<template><svg><path /></svg></template>",
+    "<script><!-- const x = 1; --></script>",
+    '<meta name="x" content="1">\r\n<style>body { color: red; }</style>\r\n',
+    '<template><svg><script href="/app.js">invalid +</script></svg></template>',
+    '<template><svg><script xlink:href="/app.js">invalid +</script></svg></template>',
+  ].join("\n");
+
+  const findings = runPrePublishAudit({
+    pages: createPages(marketEdgePage),
+    projectSettings: { meta: { code }, compiler: {} },
+    instances,
+    props,
+    dataSources: new Map(),
+    resources: new Map(),
+    assets: new Map(),
+    metas: componentMetas,
+  });
+
+  expect(findings).toEqual([]);
+});
+
+test.each([
+  [
+    "CSS nesting with &",
+    "<style>.card { color: red; &:hover { color: blue; } }</style>",
+  ],
+  [
+    "@supports selector()",
+    "<style>@supports selector(:has(a)) { a { color: red; } }</style>",
+  ],
+  [
+    "@supports (selector())",
+    "<style>@supports (selector(:has(a))) { a { color: red; } }</style>",
+  ],
+  [
+    "@import with semicolon",
+    '<style>@import url("https://example.com/a.css");</style>',
+  ],
+  [
+    "@layer statement with trailing comment",
+    "<style>@layer base; /* credits */</style>",
+  ],
+  [
+    "@media range syntax",
+    "<style>@media (width >= 600px) { body { color: red; } }</style>",
+  ],
+])("accepts valid modern CSS inside style blocks (%s)", (_label, code) => {
+  const { instances, props } = renderData(<Body ws:id="body"></Body>);
+
+  const findings = runPrePublishAudit({
+    pages: createPages(marketEdgePage),
+    projectSettings: { meta: { code }, compiler: {} },
+    instances,
+    props,
+    dataSources: new Map(),
+    resources: new Map(),
+    assets: new Map(),
+    metas: componentMetas,
+  });
+
+  expect(findings).toEqual([]);
+});
+
+test.each([
+  [
+    "extra closing brace",
+    "<style>body { color: red; }}</style>",
+    "Selector is expected",
+  ],
+  ["missing colon", "<style>body { color }</style>", "Colon is expected"],
+  [
+    "invalid @import prelude",
+    "<style>@import 123;</style>",
+    "String or url() is expected",
+  ],
+  [
+    "unclosed function",
+    "<style>body { color: rgb(1, 2, 3 }</style>",
+    '")" is expected',
+  ],
+  [
+    "unclosed block",
+    "<style>body { color: red;</style>",
+    "Identifier is expected",
+  ],
+  [
+    "unclosed media block",
+    "<style>@media (min-width: 600px) { a { color: red; }</style>",
+    "Unexpected end of input",
+  ],
+  [
+    "unclosed comment",
+    "<style>body { color: red /* }</style>",
+    "Unexpected end of input",
+  ],
+  [
+    "unclosed string",
+    '<style>a { color: "unclosed }</style>',
+    "Unexpected input",
+  ],
+  [
+    "nested selector inside @font-face",
+    "<style>@font-face { font-family: x; src: url(x.woff2); .child { color: red } }</style>",
+    "Identifier is expected",
+  ],
+  [
+    "uppercase TEXT/CSS style type validates CSS",
+    '<style type="TEXT/CSS">body { color }</style>',
+    "Colon is expected",
+  ],
+  [
+    "empty style type validates CSS",
+    '<style type="">body { color }</style>',
+    "Colon is expected",
+  ],
+  [
+    "invalid style inside noscript",
+    "<noscript><style>body { color }</style></noscript>",
+    "Colon is expected",
+  ],
+  [
+    "CSS nesting without & (css-tree limitation)",
+    "<style>.card { .title { color: red; } }</style>",
+    "Identifier is expected",
+  ],
+  [
+    "missing optional semicolon at EOF",
+    '<style>@import url("https://example.com/a.css")</style>',
+    "Semicolon or block is expected",
+  ],
+  [
+    "typed @function syntax (css-tree limitation)",
+    "<style>@function --negate(--x <number>) returns <number> { result: calc(-1 * var(--x)); }</style>",
+    '")" is expected',
+  ],
+])(
+  "warns without blocking on CSS syntax issues or parser limitations in style blocks (%s)",
+  (_label, code, expectedMessage) => {
+    const { instances, props } = renderData(<Body ws:id="body"></Body>);
+
+    const findings = runPrePublishAudit({
+      pages: createPages(marketEdgePage),
+      projectSettings: { meta: { code }, compiler: {} },
+      instances,
+      props,
+      dataSources: new Map(),
+      resources: new Map(),
+      assets: new Map(),
+      metas: componentMetas,
+    });
+
+    expect(findings).toEqual([
+      {
+        ruleId: "project-custom-code",
+        severity: "warning",
+        message: expectedMessage,
+        location: {},
+      },
+    ]);
+  }
+);
+
+test.each([
+  ["raw CSS rule", "body { color: red; }"],
+  ["raw @import with semicolon", '@import url("https://example.com/app.css");'],
+  ["raw @media rule", "@media (min-width: 600px) { body { color: red; } }"],
+  [
+    "raw @media range rule with <",
+    "@media (width < 600px) { body { color: red } }",
+  ],
+  [
+    "mixed metadata and bare @media range rule with <",
+    '<meta name="a" content="b">\n@media (width < 600px) { body { color: red } }',
+  ],
+  [
+    "raw CSS rule with < inside string content",
+    'body::before { content: "<hello>"; }',
+  ],
+  [
+    "raw CSS rule with balanced HTML tag inside string content",
+    'body::before { content: "<b>hi</b>"; }',
+  ],
+  ["raw @layer with trailing comment", "@layer base; /* credits */"],
+  [
+    "vendor-prefixed @-webkit-keyframes",
+    "@-webkit-keyframes spin { from { opacity: 0 } to { opacity: 1 } }",
+  ],
+  [
+    "multiple bare CSS text nodes deduplicated",
+    '<meta name="a" content="b">\nbody { color: red; }\n<link rel="preconnect" href="https://example.com">\n.card { padding: 8px; }',
+  ],
+])(
+  "flags bare CSS in head custom code with wrap-in-style guidance (%s)",
+  (_label, code) => {
+    const { instances, props } = renderData(<Body ws:id="body"></Body>);
+
+    const findings = runPrePublishAudit({
+      pages: createPages(marketEdgePage),
+      projectSettings: { meta: { code }, compiler: {} },
+      instances,
+      props,
+      dataSources: new Map(),
+      resources: new Map(),
+      assets: new Map(),
+      metas: componentMetas,
+    });
+
+    expect(findings).toEqual([
+      {
+        ruleId: "bare-css-in-custom-code",
+        severity: "warning",
+        message:
+          "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
+        location: {},
+      },
+    ]);
+  }
+);
+
+test.each([
+  ["raw invalid CSS rule", "body { color: red"],
+  ["bare CSS declaration", "color: red;"],
+  ["bare JS statement", "console.log(1);"],
+  ["plain text with braces", "Hello {world}"],
+  ["plain text with less-than sign", "1 < 2"],
+  ["plain text with @ and semicolon", "@support; please contact"],
+  [
+    "leading nbsp entity ending head before metadata",
+    '&nbsp;<meta name="description" content="Example">',
+  ],
+  [
+    "leading nbsp character ending head before metadata",
+    '\u00a0<meta name="description" content="Example">',
+  ],
+  [
+    "multiple non-CSS top-level text nodes deduplicated",
+    '<meta name="a" content="b">\nHello {world}\n<link rel="preconnect" href="https://example.com">\n@support; please contact',
+  ],
+])(
+  "warns without blocking on non-CSS top-level text in head custom code (%s)",
+  (_label, code) => {
+    const { instances, props } = renderData(<Body ws:id="body"></Body>);
+
+    const findings = runPrePublishAudit({
+      pages: createPages(marketEdgePage),
+      projectSettings: { meta: { code }, compiler: {} },
+      instances,
+      props,
+      dataSources: new Map(),
+      resources: new Map(),
+      assets: new Map(),
+      metas: componentMetas,
+    });
+
+    expect(findings.length).toBeGreaterThan(0);
+    expect(findings.every(({ severity }) => severity === "warning")).toBe(true);
+  }
+);
+
+test.each([
+  ["div element", "<div><span>Not allowed in head</span></div>", "div"],
+  [
+    "custom element",
+    '<custom-widget data-id="1"></custom-widget>',
+    "custom-widget",
+  ],
+  ["misspelled style tag pair", "<styl>body { color: red; }</styl>", "styl"],
+  ["misspelled script tag pair", "<scrip>console.log(1);</scrip>", "scrip"],
+  [
+    "bare tracking img outside noscript",
+    '<img src="/pixel.gif" alt="" />',
+    "img",
+  ],
+  [
+    "duplicate non-head tag deduplicated",
+    "<div>One</div><div>Two</div>",
+    "div",
+  ],
+  [
+    "top-level svg with external href script only reports non-head svg",
+    '<svg><script href="/app.js">invalid +</script></svg>',
+    "svg",
+  ],
+])(
+  "warns without blocking on balanced unknown or non-head elements in custom code (%s)",
+  (_label, code, tag) => {
+    const { instances, props } = renderData(<Body ws:id="body"></Body>);
+
+    const findings = runPrePublishAudit({
+      pages: createPages(marketEdgePage),
+      projectSettings: { meta: { code }, compiler: {} },
+      instances,
+      props,
+      dataSources: new Map(),
+      resources: new Map(),
+      assets: new Map(),
+      metas: componentMetas,
+    });
+
+    expect(findings).toEqual([
+      {
+        ruleId: "project-custom-code",
+        severity: "warning",
+        message: `Placing <${tag}> element inside a <head> violates HTML spec.`,
+        location: {},
+      },
+    ]);
+  }
+);
+
+test.each([
+  [
+    "duplicate attribute on metadata element",
+    '<meta name="description" name="duplicate" content="Example">',
+  ],
+  [
+    "balanced noscript with duplicate attribute",
+    '<meta name="a" name="b"><noscript><img src="/p"></noscript>',
+  ],
+  [
+    "missing whitespace between attributes",
+    '<meta name="description"content="Example">',
+  ],
+  [
+    "malformed attribute syntax on closed tag",
+    '<meta name="description" ="bad">',
+  ],
+  ["unclosed HTML comment", "<!-- unclosed"],
+  ["unclosed CDATA section in HTML", "<![CDATA[unclosed"],
+  ["balanced foster-parented table markup", "<table><div>moved</div></table>"],
+  ["self-closing solidus with matching closing tag", "<div /></div>"],
+])(
+  "warns without blocking on non-critical HTML validation issues (%s)",
+  (_label, code) => {
+    const { instances, props } = renderData(<Body ws:id="body"></Body>);
+
+    const findings = runPrePublishAudit({
+      pages: createPages(marketEdgePage),
+      projectSettings: { meta: { code }, compiler: {} },
+      instances,
+      props,
+      dataSources: new Map(),
+      resources: new Map(),
+      assets: new Map(),
+      metas: componentMetas,
+    });
+
+    expect(findings.length).toBeGreaterThan(0);
+    expect(findings.every(({ severity }) => severity === "warning")).toBe(true);
+  }
+);
+
+test.each([
+  ["unclosed style tag", "<style>body { color: red; }"],
+  ["misspelled style closing tag", "<style>body { color: red; }</styl>"],
+  ["stray style closing tag", "body { color: red; }</style>"],
+  ["self-closing style tag", "<style />"],
+  ["unclosed script tag", "<script>console.log(1);"],
+  ["unclosed script with HTML comment", "<script><!-- const x = 1;"],
+  ["misspelled script closing tag", "<script>console.log(1);</scrip>"],
+  ["stray script closing tag", "</script>"],
+  ["stray closing tag after comment", "<!-- ok --></script>"],
+  ["self-closing script tag", '<script src="/app.js" />'],
+  ["unclosed noscript tag", '<noscript><link rel="stylesheet" href="/a.css">'],
+  ["unclosed noscript img tag", '<noscript><img src="/p">'],
+  ["unclosed template tag", "<template><p>First"],
+  [
+    "unclosed inner span inside template",
+    "<template><div><span>unclosed</div></template>",
+  ],
+  [
+    "unclosed foreign SVG path inside template",
+    "<template><svg><path></svg></template>",
+  ],
+  ["unclosed foreign SVG path at top level", "<svg><path></svg>"],
+  ["unclosed inner span inside div", "<div><span>unclosed</div>"],
+  ["unclosed foster-parented div in table", "<table><div>unclosed</table>"],
+  [
+    "pasted doctype before metadata",
+    '<!doctype html><meta name="a" content="b">',
+  ],
+  ["unclosed div tag", "<div>unclosed"],
+  ["self-closing non-void div tag", "<div />"],
+  ["unclosed unknown element", "<styl>body { color: red; }"],
+  ["stray void closing tag", "<meta></meta>"],
+  ["malformed empty end tag", "</>"],
+  ["premature closing head tag", "</head>"],
+  ["premature closing head and body tags", "</head><body><div>hi</div>"],
+  ["explicit body tag in head", "<body><div>hi</div></body>"],
+  ["duplicate head tag", '<head><meta name="a" content="b"></head>'],
+])("rejects malformed HTML, style, or script markup (%s)", (_label, code) => {
+  const { instances, props } = renderData(<Body ws:id="body"></Body>);
+
+  const findings = runPrePublishAudit({
+    pages: createPages(marketEdgePage),
+    projectSettings: { meta: { code }, compiler: {} },
+    instances,
+    props,
+    dataSources: new Map(),
+    resources: new Map(),
+    assets: new Map(),
+    metas: componentMetas,
+  });
+
+  expect(findings).toEqual([
+    {
+      ruleId: "project-custom-code",
+      severity: "error",
+      message: "Entered HTML has a validation error.",
+      location: {},
+    },
+  ]);
+});
+
+test.each([
+  ["classic script syntax error", "<script>const x = ;</script>"],
+  [
+    "unclosed classic script block",
+    "<script>if (true) { console.log(1);</script>",
+  ],
+  ["import in classic script", '<script>import x from "./x.js";</script>'],
+  [
+    "module script syntax error",
+    '<script type="module">import { x from "./x.js";</script>',
+  ],
+  [
+    "legacy language=JavaScript syntax error",
+    '<script language="JavaScript">function (</script>',
+  ],
+  [
+    "empty type attribute classic script syntax error",
+    '<script type="">const broken = ;</script>',
+  ],
+  [
+    "HTML script with href still validates inline JS",
+    '<script href="/app.js">const broken = ;</script>',
+  ],
+  [
+    "SVG script with src still validates inline JS",
+    '<template><svg><script src="/app.js">invalid +</script></svg></template>',
+  ],
+])(
+  "warns without blocking on invalid JavaScript in script blocks (%s)",
+  (_label, code) => {
+    const { instances, props } = renderData(<Body ws:id="body"></Body>);
+
+    const findings = runPrePublishAudit({
+      pages: createPages(marketEdgePage),
+      projectSettings: { meta: { code }, compiler: {} },
+      instances,
+      props,
+      dataSources: new Map(),
+      resources: new Map(),
+      assets: new Map(),
+      metas: componentMetas,
+    });
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      ruleId: "project-custom-code",
+      severity: "warning",
+      location: {},
+    });
+    expect(findings[0]?.message.length).toBeGreaterThan(0);
+  }
+);
+
+test("validates legacy pages.meta.code when projectSettings is absent", () => {
+  const { instances, props } = renderData(<Body ws:id="body"></Body>);
+  const pages = createPages(marketEdgePage);
+  pages.meta = { code: "<style>body { color: red; }" };
+
+  const findings = runAudit({ pages, instances, props });
+
+  expect(findings).toHaveLength(1);
+  expect(findings[0]).toMatchObject({
+    ruleId: "project-custom-code",
+    severity: "error",
+    location: {},
+  });
+});

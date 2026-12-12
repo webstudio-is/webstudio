@@ -234,13 +234,13 @@ export const CodeEditor = forwardRef<
       (!(languageSupport instanceof LanguageSupport) ||
         languageSupport.language.name !== "markdown"));
 
-  // prevent clicking on autocomplete options propagating to body
-  // and closing dialogs and popovers
+  // prevent clicking on autocomplete options or lint actions propagating to
+  // body and closing dialogs and popovers
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
       if (
         event.target instanceof HTMLElement &&
-        event.target.closest(".cm-tooltip-autocomplete")
+        event.target.closest(".cm-tooltip-autocomplete, .cm-tooltip-lint")
       ) {
         event.stopPropagation();
       }

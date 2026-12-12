@@ -21,7 +21,7 @@ import { ImageControl } from "./image-control";
 import { $assets, $project } from "~/shared/sync/data-stores";
 import { $projectSettings } from "~/shared/sync/data-stores";
 import { sectionSpacing } from "./utils";
-import { CodeEditor } from "~/shared/code-editor";
+import { HtmlCodeEditor } from "~/shared/html-code-editor";
 import { CopyToClipboard } from "~/shared/copy-to-clipboard";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 
@@ -41,17 +41,13 @@ const defaultMetaSettings: ProjectMeta = {
   code: "",
 };
 
-const saveSetting = <Name extends keyof ProjectMeta>(
-  name: keyof ProjectMeta,
-  value: ProjectMeta[Name]
-) => {
-  executeRuntimeMutation({
-    id: "projectSettings.update",
-    input: { meta: { [name]: value } },
-  });
-};
-
-export const SectionGeneral = ({ projectId }: { projectId?: string }) => {
+export const SectionGeneral = ({
+  projectId,
+  executeMutation = executeRuntimeMutation,
+}: {
+  projectId?: string;
+  executeMutation?: typeof executeRuntimeMutation;
+}) => {
   const projectSettings = useStore($projectSettings);
   const project = useStore($project);
   const assets = useStore($assets);
@@ -77,8 +73,11 @@ export const SectionGeneral = ({ projectId }: { projectId?: string }) => {
     name: keyof ProjectMeta
   ) => {
     return (value: ProjectMeta[Name]) => {
-      setMeta({ ...meta, [name]: value });
-      saveSetting(name, value);
+      setMeta((current) => ({ ...current, [name]: value }));
+      executeMutation({
+        id: "projectSettings.update",
+        input: { meta: { [name]: value } },
+      });
     };
   };
 
@@ -154,9 +153,9 @@ export const SectionGeneral = ({ projectId }: { projectId?: string }) => {
           tag to every page across the published project and will run{" "}
           <strong>only</strong> on the published site.
         </Text>
-        <CodeEditor
+        <HtmlCodeEditor
+          context="head"
           title="Custom code"
-          lang="html"
           value={meta.code ?? ""}
           onChange={handleSave("code")}
           onChangeComplete={handleSave("code")}

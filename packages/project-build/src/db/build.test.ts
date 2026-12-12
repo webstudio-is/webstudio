@@ -1078,6 +1078,91 @@ describe("createProductionBuild (msw)", () => {
     );
     expect(didCreateProductionBuild).toBe(false);
   });
+
+  test.each([
+    ["CSS syntax warning", "<style>body { color }</style>"],
+    ["bare CSS warning", "body { color: red; }"],
+    ["JS syntax warning", "<script>const x = ;</script>"],
+  ])(
+    "allows production build when project settings custom code only has %s",
+    async (_label, code) => {
+      let didCreateProductionBuild = false;
+      server.use(
+        ownershipHandler,
+        db.get("Build", () =>
+          json([
+            {
+              ...buildRow,
+              projectSettings: JSON.stringify({
+                meta: { code },
+                compiler: {},
+              }),
+            },
+          ])
+        ),
+        db.get("Asset", () => json([])),
+        db.post("rpc/create_production_build_expected", () => {
+          didCreateProductionBuild = true;
+          return json("build-prod");
+        })
+      );
+
+      await expect(
+        createProductionBuild(
+          {
+            projectId: "proj-1",
+            deployment: {
+              destination: "saas",
+              domains: ["project-domain"],
+              assetsDomain: "project-domain",
+              excludeWstdDomainFromSearch: false,
+            },
+          },
+          createContext()
+        )
+      ).resolves.toMatchObject({ id: "build-prod" });
+      expect(didCreateProductionBuild).toBe(true);
+    }
+  );
+
+  test("blocks production build when project settings custom code has malformed HTML tag structure", async () => {
+    let didCreateProductionBuild = false;
+    server.use(
+      ownershipHandler,
+      db.get("Build", () =>
+        json([
+          {
+            ...buildRow,
+            projectSettings: JSON.stringify({
+              meta: { code: "<style>body { color: red; }" },
+              compiler: {},
+            }),
+          },
+        ])
+      ),
+      db.get("Asset", () => json([])),
+      db.post("rpc/create_production_build_expected", () => {
+        didCreateProductionBuild = true;
+        return json("build-prod");
+      })
+    );
+
+    await expect(
+      createProductionBuild(
+        {
+          projectId: "proj-1",
+          deployment: {
+            destination: "saas",
+            domains: ["project-domain"],
+            assetsDomain: "project-domain",
+            excludeWstdDomainFromSearch: false,
+          },
+        },
+        createContext()
+      )
+    ).rejects.toThrow("Cannot publish: Entered HTML has a validation error.");
+    expect(didCreateProductionBuild).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------

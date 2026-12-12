@@ -16,6 +16,7 @@ import { InfoCircleIcon } from "@webstudio-is/icons";
 import { codeTextDefaultLanguage } from "@webstudio-is/sdk";
 import { CodeEditor } from "~/shared/code-editor";
 import { useCodeEditorLanguageSupport } from "~/shared/code-editor-base";
+import { HtmlCodeEditor } from "~/shared/html-code-editor";
 import { BindableExpressionControl } from "~/builder/shared/bindable-expression";
 import {
   validateHtmlEmbedCode,
@@ -111,6 +112,8 @@ export const CodeControl = ({
     control: "text" as const,
   };
   const lang = meta.control === "code" ? meta.language : undefined;
+  const isHtmlCode =
+    behavior === undefined && meta.control === "code" && lang === "html";
   const codeTextLanguageSupport = useCodeEditorLanguageSupport(
     meta.control === "codetext"
       ? (computedProps?.get("language") ?? codeTextDefaultLanguage)
@@ -141,15 +144,8 @@ export const CodeControl = ({
         storedValue = result.value;
       }
 
-      if (
-        behavior === undefined &&
-        meta.control === "code" &&
-        lang === "html"
-      ) {
-        const error = validateHtmlEmbedCode(value);
-        setError(error);
-
-        if (error) {
+      if (isHtmlCode) {
+        if (validateHtmlEmbedCode(value) !== undefined) {
           return;
         }
       }
@@ -159,7 +155,7 @@ export const CodeControl = ({
     { autoSave: behavior?.autoSave ?? true }
   );
 
-  const errorInfo = (
+  const errorInfo = isHtmlCode ? undefined : (
     <ErrorInfo
       error={error}
       onAutoFix={() => {
@@ -169,6 +165,23 @@ export const CodeControl = ({
         }
       }}
     />
+  );
+
+  const dialogTitle = (
+    <DialogTitle
+      maximizable
+      suffix={
+        <DialogTitleActions>
+          <DialogMaximize />
+          <DialogClose />
+        </DialogTitleActions>
+      }
+    >
+      <Flex gap="1" align="center">
+        <Text variant="labels">Code editor</Text>
+        {errorInfo}
+      </Flex>
+    </DialogTitle>
   );
 
   return (
@@ -208,36 +221,32 @@ export const CodeControl = ({
           }
           onChange({ type: "string", value: String(value) });
         }}
-        renderControl={({ readOnly }) => (
-          <CodeEditor
-            lang={lang}
-            languageSupport={codeTextLanguageSupport}
-            title={
-              <DialogTitle
-                maximizable
-                suffix={
-                  <DialogTitleActions>
-                    <DialogMaximize />
-                    <DialogClose />
-                  </DialogTitleActions>
-                }
-              >
-                <Flex gap="1" align="center">
-                  <Text variant="labels">Code editor</Text>
-                  {errorInfo}
-                </Flex>
-              </DialogTitle>
-            }
-            readOnly={readOnly}
-            invalid={error !== undefined && error.severity !== "warning"}
-            value={localValue.value}
-            onChange={(value) => {
-              setError(undefined);
-              localValue.set(value);
-            }}
-            onChangeComplete={localValue.save}
-          />
-        )}
+        renderControl={({ readOnly }) =>
+          isHtmlCode ? (
+            <HtmlCodeEditor
+              context="body"
+              title={dialogTitle}
+              readOnly={readOnly}
+              value={localValue.value}
+              onChange={localValue.set}
+              onChangeComplete={localValue.save}
+            />
+          ) : (
+            <CodeEditor
+              lang={lang}
+              languageSupport={codeTextLanguageSupport}
+              title={dialogTitle}
+              readOnly={readOnly}
+              invalid={error !== undefined && error.severity !== "warning"}
+              value={localValue.value}
+              onChange={(value) => {
+                setError(undefined);
+                localValue.set(value);
+              }}
+              onChangeComplete={localValue.save}
+            />
+          )
+        }
       />
     </VerticalLayout>
   );

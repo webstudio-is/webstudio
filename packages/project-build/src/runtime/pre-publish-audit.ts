@@ -13,7 +13,9 @@ import {
   formatBuildIntegrityIssue,
   getBuildIntegrityIssues,
 } from "../build-integrity";
+import type { ProjectSettings } from "../shared/project-settings";
 import { isTreeSatisfyingContentModel } from "./content-model";
+import { getProjectCustomCodeFindings } from "./html-code-validation";
 
 export type PrePublishAuditFinding = {
   ruleId: string;
@@ -33,6 +35,7 @@ export type PrePublishAuditFinding = {
 };
 
 export class PrePublishAuditError extends Error {
+  code?: string;
   findings: PrePublishAuditFinding[];
 
   constructor(findings: PrePublishAuditFinding[]) {
@@ -43,12 +46,14 @@ export class PrePublishAuditError extends Error {
         : formatPrePublishAuditFinding(firstError)
     );
     this.name = "PrePublishAuditError";
+    this.code = firstError?.ruleId;
     this.findings = findings;
   }
 }
 
 type PrePublishAuditContext = {
   pages: Pages;
+  projectSettings?: ProjectSettings;
   instances: Instances;
   props: Props;
   dataSources: DataSources;
@@ -219,10 +224,16 @@ const checkDeprecatedWebhookForms: PrePublishAuditCheck = ({
   return findings;
 };
 
+const checkProjectCustomCode: PrePublishAuditCheck = ({
+  pages,
+  projectSettings,
+}) => getProjectCustomCodeFindings((projectSettings?.meta ?? pages.meta)?.code);
+
 const prePublishAuditChecks: PrePublishAuditCheck[] = [
   checkHtmlContentModel,
   checkDeprecatedWebhookForms,
   checkJsonPropValues,
+  checkProjectCustomCode,
   checkBuildIntegrity,
 ];
 
