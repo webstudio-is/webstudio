@@ -153,7 +153,8 @@ const hashProjectCustomCode = (code: string): string => {
 const getHtmlFragmentStructuralErrorRange = (
   source: string,
   fragment: DefaultTreeAdapterMap["documentFragment"],
-  parseErrors: readonly HtmlFragmentParseError[]
+  parseErrors: readonly HtmlFragmentParseError[],
+  styleElements?: DefaultTreeAdapterMap["element"][]
 ): HtmlSourceRange | undefined => {
   const structuralParseError = parseErrors.find(({ code }) =>
     structuralHtmlParseErrors.has(code)
@@ -162,9 +163,9 @@ const getHtmlFragmentStructuralErrorRange = (
     return toRange(structuralParseError);
   }
   // Single pass checks for unclosed elements (taking precedence over coverage
-  // gaps) and unions element tag + leaf ranges across the full tree so balanced
-  // foster-parented markup stays non-blocking while dropped stray closing tags
-  // still block.
+  // gaps), collects <style> elements for CSS linting, and unions element tag +
+  // leaf ranges across the full tree so balanced foster-parented markup stays
+  // non-blocking while dropped stray closing tags still block.
   const ranges: HtmlSourceRange[] = [];
   let hasInvalidCoverage = false;
   const inspectNodes = (
@@ -183,6 +184,15 @@ const getHtmlFragmentStructuralErrorRange = (
           ranges.push({ from: location.startOffset, to: endOffset });
         }
         continue;
+      }
+
+      if (
+        styleElements !== undefined &&
+        node.tagName === "style" &&
+        (node.namespaceURI === html.NS.HTML ||
+          node.namespaceURI === html.NS.SVG)
+      ) {
+        styleElements.push(node);
       }
 
       const { startTag, endTag } = location ?? {};
@@ -466,10 +476,12 @@ const validateHtmlCode = (
   }
 
   const { fragment, parseErrors } = parseHtmlFragment(code, context);
+  const styleElements: DefaultTreeAdapterMap["element"][] = [];
   const structuralErrorRange = getHtmlFragmentStructuralErrorRange(
     code,
     fragment,
-    parseErrors
+    parseErrors,
+    blockingOnly ? undefined : styleElements
   );
 
   if (structuralErrorRange !== undefined) {
@@ -548,45 +560,31 @@ const validateHtmlCode = (
     );
   }
 
-  const visitNodes = (nodes: DefaultTreeAdapterMap["childNode"][]) => {
-    for (const node of nodes) {
-      if (defaultTreeAdapter.isElementNode(node) === false) {
-        continue;
+  for (const node of styleElements) {
+    // HTML Standard "update a style block": omitted, empty, or exact
+    // ASCII case-insensitive "text/css" (no MIME parameters or trimming).
+    const rawType = node.attrs.find(
+      (attr) => attr.namespace === undefined && attr.name === "type"
+    )?.value;
+    if (
+      rawType === undefined ||
+      rawType === "" ||
+      /^text\/css$/i.test(rawType)
+    ) {
+      const cssText = node.childNodes
+        .filter((child) => defaultTreeAdapter.isTextNode(child))
+        .map((child) => (child as DefaultTreeAdapterMap["textNode"]).value)
+        .join("");
+      const cssError = getCssSyntaxErrorDetails(cssText);
+      if (cssError !== undefined) {
+        addFinding(cssError.message, {
+          severity: "warning",
+          getRange: () => getCssDiagnosticRange(code, node, cssError.offset),
+        });
       }
-      if (
-        node.tagName === "style" &&
-        (node.namespaceURI === html.NS.HTML ||
-          node.namespaceURI === html.NS.SVG)
-      ) {
-        // HTML Standard "update a style block": omitted, empty, or exact
-        // ASCII case-insensitive "text/css" (no MIME parameters or trimming).
-        const rawType = node.attrs.find(
-          (attr) => attr.namespace === undefined && attr.name === "type"
-        )?.value;
-        if (
-          rawType === undefined ||
-          rawType === "" ||
-          /^text\/css$/i.test(rawType)
-        ) {
-          const cssText = node.childNodes
-            .filter((child) => defaultTreeAdapter.isTextNode(child))
-            .map((child) => (child as DefaultTreeAdapterMap["textNode"]).value)
-            .join("");
-          const cssError = getCssSyntaxErrorDetails(cssText);
-          if (cssError !== undefined) {
-            addFinding(cssError.message, {
-              severity: "warning",
-              getRange: () =>
-                getCssDiagnosticRange(code, node, cssError.offset),
-            });
-          }
-        }
-      }
-      visitNodes(getHtmlChildNodes(node));
     }
-  };
+  }
 
-  visitNodes(fragment.childNodes);
   return result;
 };
 
