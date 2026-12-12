@@ -401,7 +401,11 @@ const hashProjectCustomCode = (code: string): string => {
     h1 = Math.imul(h1 ^ charCode, 0x01000193);
     h2 = Math.imul(h2 ^ (charCode + index), 0x85ebca6b);
   }
-  return `v1:${code.length}:${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+  return `v1:${code.length}:${(h1 >>> 0).toString(16).padStart(8, "0")}${(
+    h2 >>> 0
+  )
+    .toString(16)
+    .padStart(8, "0")}`;
 };
 
 // HTML Standard "prepare the script element" and SVG 2 script semantics:
@@ -527,8 +531,13 @@ const validateHtmlCode = (
       ruleId: "bare-css-in-custom-code",
       severity: "warning",
       getRange: () => ({ from: 0, to: code.length }),
-      getAutoFix: () =>
-        /<\/style/i.test(code) ? undefined : `<style>\n${code}\n</style>`,
+      getAutoFix: () => {
+        if (/<\/style/i.test(code)) {
+          return;
+        }
+        const wrapped = `<style>\n${code}\n</style>`;
+        return wrapped.length <= htmlCodeMaxChars ? wrapped : undefined;
+      },
     });
     return { findings, issues, diagnostics };
   }
@@ -536,35 +545,35 @@ const validateHtmlCode = (
   // Parse as a <head> or <body> HTML fragment. Head context uses
   // scriptingEnabled: false to match htmlToJsx and enables warning-only
   // head-placement checks.
+  const parseOptions = {
+    context,
+    ...(isHeadContext ? { scriptingEnabled: false } : {}),
+  };
   const {
     fragment,
     parseErrors,
     hasStructuralError,
     structuralErrorRange,
     disallowedHeadTags,
-  } = inspectHtmlFragment(code, {
-    context,
-    ...(isHeadContext ? { scriptingEnabled: false } : {}),
-  });
+  } = inspectHtmlFragment(code, parseOptions);
 
   if (hasStructuralError) {
     addFinding("html-validation", htmlValidationErrorMessage, {
       getRange: () => structuralErrorRange,
       getAutoFix: () =>
         getSafeHtmlAutoFix(code, fragment, {
-          context,
-          ...(isHeadContext ? { scriptingEnabled: false } : {}),
+          ...parseOptions,
           parseErrors,
         }),
     });
     return { findings, issues, diagnostics };
   }
 
+  let bareCssRange: HtmlSourceRange | undefined;
+  let nonCssTextRange: HtmlSourceRange | undefined;
+  let hasBareCss = false;
+  let hasNonCssText = false;
   if (isHeadContext) {
-    let bareCssRange: HtmlSourceRange | undefined;
-    let nonCssTextRange: HtmlSourceRange | undefined;
-    let hasBareCss = false;
-    let hasNonCssText = false;
     for (const child of fragment.childNodes) {
       if (defaultTreeAdapter.isTextNode(child)) {
         if (trimAsciiWhitespace(child.value).length === 0) {
@@ -583,56 +592,41 @@ const validateHtmlCode = (
         }
       }
     }
+  }
 
-    if (hasBareCss) {
-      addFinding("bare-css", bareCssInProjectCustomCodeMessage, {
-        ruleId: "bare-css-in-custom-code",
-        severity: "warning",
-        getRange: () => bareCssRange,
-      });
-    } else if (hasNonCssText || parseErrors.length > 0) {
-      const firstParseError = parseErrors[0];
-      addFinding("html-validation", htmlValidationErrorMessage, {
-        severity: "warning",
-        getRange: () =>
-          nonCssTextRange ??
-          (firstParseError === undefined
-            ? undefined
-            : {
-                from: firstParseError.startOffset,
-                to: firstParseError.endOffset,
-              }),
-        getAutoFix: () =>
-          hasNonCssText === false && parseErrors.length > 0
-            ? getSafeHtmlAutoFix(code, fragment, {
-                context,
-                scriptingEnabled: false,
-                parseErrors,
-              })
-            : undefined,
-      });
-    }
-    for (const { tagName, range } of disallowedHeadTags) {
-      addFinding(
-        `non-head-element:${tagName}`,
-        `Placing <${tagName}> element inside a <head> violates HTML spec.`,
-        { severity: "warning", getRange: () => range }
-      );
-    }
-  } else if (parseErrors.length > 0) {
+  if (hasBareCss) {
+    addFinding("bare-css", bareCssInProjectCustomCodeMessage, {
+      ruleId: "bare-css-in-custom-code",
+      severity: "warning",
+      getRange: () => bareCssRange,
+    });
+  } else if (hasNonCssText || parseErrors.length > 0) {
     const firstParseError = parseErrors[0];
     addFinding("html-validation", htmlValidationErrorMessage, {
       severity: "warning",
-      getRange: () => ({
-        from: firstParseError.startOffset,
-        to: firstParseError.endOffset,
-      }),
+      getRange: () =>
+        nonCssTextRange ??
+        (firstParseError === undefined
+          ? undefined
+          : {
+              from: firstParseError.startOffset,
+              to: firstParseError.endOffset,
+            }),
       getAutoFix: () =>
-        getSafeHtmlAutoFix(code, fragment, {
-          context,
-          parseErrors,
-        }),
+        hasNonCssText === false && parseErrors.length > 0
+          ? getSafeHtmlAutoFix(code, fragment, {
+              ...parseOptions,
+              parseErrors,
+            })
+          : undefined,
     });
+  }
+  for (const { tagName, range } of disallowedHeadTags) {
+    addFinding(
+      `non-head-element:${tagName}`,
+      `Placing <${tagName}> element inside a <head> violates HTML spec.`,
+      { severity: "warning", getRange: () => range }
+    );
   }
 
   let styleIndex = 0;

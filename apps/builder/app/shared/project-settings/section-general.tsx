@@ -21,10 +21,7 @@ import { ImageControl } from "./image-control";
 import { $assets, $project } from "~/shared/sync/data-stores";
 import { $projectSettings } from "~/shared/sync/data-stores";
 import { sectionSpacing } from "./utils";
-import {
-  getHtmlCodeEditorDiagnostics,
-  HtmlCodeEditor,
-} from "~/shared/html-code-editor";
+import { HtmlCodeEditor } from "~/shared/html-code-editor";
 import { CopyToClipboard } from "~/shared/copy-to-clipboard";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 
@@ -43,9 +40,6 @@ const defaultMetaSettings: ProjectMeta = {
   faviconAssetId: "",
   code: "",
 };
-
-export const getCustomCodeEditorDiagnostics = (code: string) =>
-  getHtmlCodeEditorDiagnostics(code, "head");
 
 export const SectionGeneral = ({
   projectId,

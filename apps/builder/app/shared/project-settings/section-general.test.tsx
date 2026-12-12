@@ -3,11 +3,9 @@ import { act } from "react-dom/test-utils";
 import { userEvent } from "@vitest/browser/context";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
+import { getHtmlCodeEditorDiagnostics } from "~/shared/html-code-editor";
 import { $projectSettings } from "~/shared/sync/data-stores";
-import {
-  getCustomCodeEditorDiagnostics,
-  SectionGeneral,
-} from "./section-general";
+import { SectionGeneral } from "./section-general";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -231,7 +229,7 @@ test("validates asynchronously loaded projectSettings and over-limit custom code
       document.body.querySelector('.cm-content[aria-invalid="true"]')
     ).not.toBeNull();
   });
-  expect(getCustomCodeEditorDiagnostics(oversizedCode)).toEqual([
+  expect(getHtmlCodeEditorDiagnostics(oversizedCode, "head")).toEqual([
     {
       from: 0,
       to: oversizedCode.length,
@@ -321,7 +319,7 @@ test("caps custom code editor diagnostics with the shared 500-finding audit limi
   const manyWarningsCode = "<script>+</script>".repeat(505);
   expect(manyWarningsCode.length).toBeLessThan(50_000);
 
-  const diagnostics = getCustomCodeEditorDiagnostics(manyWarningsCode);
+  const diagnostics = getHtmlCodeEditorDiagnostics(manyWarningsCode, "head");
   expect(diagnostics).toHaveLength(500);
   expect(diagnostics.at(-1)).toEqual({
     from: 0,
@@ -379,5 +377,7 @@ test("applies clickable native Fix automatically action in Project Settings and 
   });
 
   const oversized = `<!-- ${"a".repeat(50_001 - 9)} -->`;
-  expect(getCustomCodeEditorDiagnostics(oversized)[0]?.actions).toBeUndefined();
+  expect(
+    getHtmlCodeEditorDiagnostics(oversized, "head")[0]?.actions
+  ).toBeUndefined();
 });

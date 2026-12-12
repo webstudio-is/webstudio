@@ -189,6 +189,31 @@ describe("validateHtmlEmbedCode", () => {
     }
   );
 
+  test("omits bare-CSS autofix when wrapping in <style> would exceed 50,000 characters", () => {
+    const prefix = "body { color: red; } /* ";
+    const suffix = " */";
+    const maxBareCss = `${prefix}${"a".repeat(
+      50_000 - prefix.length - suffix.length
+    )}${suffix}`;
+    expect(maxBareCss).toHaveLength(50_000);
+    expect(validateHtmlEmbedCode(maxBareCss)).toBeUndefined();
+    for (const context of ["body", "head"] as const) {
+      expect(getHtmlCodeDiagnostics(maxBareCss, { context })).toEqual([
+        {
+          finding: {
+            ruleId: "bare-css-in-custom-code",
+            severity: "warning",
+            message:
+              "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
+            location: {},
+          },
+          from: 0,
+          to: maxBareCss.length,
+        },
+      ]);
+    }
+  });
+
   test("handles SVG template inside HTML template without throwing", () => {
     expect(
       validateHtmlEmbedCode(
@@ -231,31 +256,28 @@ describe("validateHtmlEmbedCode", () => {
 
     // Shared inspector parameterized by context: balanced body elements never
     // become structural errors in either context; head context only reports
-    // disallowedHeadTagNames for warning-only diagnostics.
-    expect(inspectHtmlFragment(balancedDiv, { context: "body" })).toMatchObject(
-      {
-        hasStructuralError: false,
-        disallowedHeadTagNames: [],
-      }
-    );
-    expect(
-      inspectHtmlFragment(balancedDiv, {
-        context: "head",
-        scriptingEnabled: false,
-      })
-    ).toMatchObject({
-      hasStructuralError: false,
-      disallowedHeadTagNames: ["div"],
+    // disallowedHeadTags for warning-only diagnostics.
+    const bodyBalancedDiv = inspectHtmlFragment(balancedDiv, {
+      context: "body",
     });
-    expect(
-      inspectHtmlFragment(metaPixel, {
-        context: "head",
-        scriptingEnabled: false,
-      })
-    ).toMatchObject({
-      hasStructuralError: false,
-      disallowedHeadTagNames: [],
+    expect(bodyBalancedDiv.hasStructuralError).toBe(false);
+    expect(bodyBalancedDiv.disallowedHeadTags).toEqual([]);
+
+    const headBalancedDiv = inspectHtmlFragment(balancedDiv, {
+      context: "head",
+      scriptingEnabled: false,
     });
+    expect(headBalancedDiv.hasStructuralError).toBe(false);
+    expect(
+      headBalancedDiv.disallowedHeadTags.map((tag) => tag.tagName)
+    ).toEqual(["div"]);
+
+    const headMetaPixel = inspectHtmlFragment(metaPixel, {
+      context: "head",
+      scriptingEnabled: false,
+    });
+    expect(headMetaPixel.hasStructuralError).toBe(false);
+    expect(headMetaPixel.disallowedHeadTags).toEqual([]);
 
     expect(
       inspectHtmlFragment(optionalEndTag, {
@@ -293,28 +315,24 @@ describe("validateHtmlEmbedCode", () => {
         scriptingEnabled: false,
       }).hasStructuralError
     ).toBe(true);
-    expect(
-      inspectHtmlFragment(selfClosedSvg, {
-        context: "head",
-        scriptingEnabled: false,
-      })
-    ).toMatchObject({
-      hasStructuralError: false,
-      disallowedHeadTagNames: [],
+    const headSelfClosedSvg = inspectHtmlFragment(selfClosedSvg, {
+      context: "head",
+      scriptingEnabled: false,
     });
+    expect(headSelfClosedSvg.hasStructuralError).toBe(false);
+    expect(headSelfClosedSvg.disallowedHeadTags).toEqual([]);
 
     // Balanced foster-parented markup stays non-blocking for structural head
-    // validation (warning-only), while HtmlEmbed still requires preservation.
+    // validation (warning-only).
     const fosterParented = "<table><div>moved</div></table>";
-    expect(
-      inspectHtmlFragment(fosterParented, {
-        context: "head",
-        scriptingEnabled: false,
-      })
-    ).toMatchObject({
-      hasStructuralError: false,
-      disallowedHeadTagNames: ["div", "table"],
+    const headFosterParented = inspectHtmlFragment(fosterParented, {
+      context: "head",
+      scriptingEnabled: false,
     });
+    expect(headFosterParented.hasStructuralError).toBe(false);
+    expect(
+      headFosterParented.disallowedHeadTags.map((tag) => tag.tagName)
+    ).toEqual(["div", "table"]);
     expect(
       inspectHtmlFragment("<table><div>unclosed</table>", {
         context: "head",

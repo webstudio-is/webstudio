@@ -255,7 +255,6 @@ export const inspectHtmlFragment = (
   parseErrors: HtmlFragmentParseError[];
   hasStructuralError: boolean;
   structuralErrorRange?: HtmlSourceRange;
-  disallowedHeadTagNames: string[];
   disallowedHeadTags: { tagName: string; range?: HtmlSourceRange }[];
 } => {
   const context = options?.context ?? "body";
@@ -266,7 +265,6 @@ export const inspectHtmlFragment = (
     parseErrors
   );
   const hasStructuralError = structuralErrorRange !== undefined;
-  const disallowedHeadTagNames: string[] = [];
   const disallowedHeadTags: { tagName: string; range?: HtmlSourceRange }[] = [];
   if (context === "head" && hasStructuralError === false) {
     const seen = new Set<string>();
@@ -287,7 +285,6 @@ export const inspectHtmlFragment = (
             : location !== undefined && location !== null
               ? { from: location.startOffset, to: location.endOffset }
               : undefined;
-        disallowedHeadTagNames.push(child.tagName);
         disallowedHeadTags.push({ tagName: child.tagName, range });
       }
     }
@@ -297,7 +294,6 @@ export const inspectHtmlFragment = (
     parseErrors,
     hasStructuralError,
     structuralErrorRange,
-    disallowedHeadTagNames,
     disallowedHeadTags,
   };
 };
@@ -314,6 +310,7 @@ export const getSafeHtmlAutoFix = (
     parseErrors: readonly HtmlFragmentParseError[];
   }
 ): string | undefined => {
+  let targetFragment = fragment;
   const trailingIncompleteTag = options.parseErrors.find(
     ({ code, endOffset }) =>
       code === "eof-in-tag" && endOffset === source.length
@@ -331,15 +328,10 @@ export const getSafeHtmlAutoFix = (
     if (completed.parseErrors.length > 0) {
       return;
     }
-    const completedSource = serialize(completed.fragment);
-    return completedSource.trim().length > 0 &&
-      completedSource !== source &&
-      completedSource.length <= htmlCodeMaxChars
-      ? completedSource
-      : undefined;
+    targetFragment = completed.fragment;
   }
 
-  const serialized = serialize(fragment);
+  const serialized = serialize(targetFragment);
   return serialized.trim().length > 0 &&
     serialized !== source &&
     serialized.length <= htmlCodeMaxChars
