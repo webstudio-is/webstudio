@@ -1,40 +1,34 @@
 import { forwardRef, useMemo, useState, type ComponentProps } from "react";
 import { linter, type Diagnostic } from "@codemirror/lint";
 import {
+  getHtmlCodeBlockingDiagnostic,
   getHtmlCodeDiagnostics,
-  getProjectCustomCodeValidation,
-  limitPrePublishAuditFindings,
-  validateHtmlEmbedCode,
-  type PrePublishAuditFinding,
 } from "@webstudio-is/project-build/runtime";
 import { CodeEditor } from "./code-editor";
 
 export type HtmlCodeEditorContext = "body" | "head";
 
 const htmlCodeLintDelayMs = 250;
+const maxEditorDiagnostics = 500;
 
 export const getHtmlCodeEditorDiagnostics = (
   code: string,
   context: HtmlCodeEditorContext
 ): Diagnostic[] => {
-  const diagnostics = getHtmlCodeDiagnostics(code, { context });
-  const detailsByFinding = new Map<
-    PrePublishAuditFinding,
-    { from: number; to: number; autoFix?: string }
-  >(
-    diagnostics.map(({ finding, from, to, autoFix }) => [
-      finding,
-      { from, to, autoFix },
-    ])
-  );
-  return limitPrePublishAuditFindings(
-    diagnostics.map(({ finding }) => finding)
-  ).map((finding) => {
-    const details = detailsByFinding.get(finding);
-    const from = details?.from ?? 0;
-    const to = details?.to ?? code.length;
-    const autoFix = details?.autoFix;
-    return {
+  const allDiagnostics = getHtmlCodeDiagnostics(code, { context });
+  const visibleDiagnostics =
+    allDiagnostics.length <= maxEditorDiagnostics
+      ? allDiagnostics
+      : [
+          ...allDiagnostics.filter(
+            ({ finding }) => finding.severity === "error"
+          ),
+          ...allDiagnostics.filter(
+            ({ finding }) => finding.severity !== "error"
+          ),
+        ].slice(0, maxEditorDiagnostics - 1);
+  const editorDiagnostics: Diagnostic[] = visibleDiagnostics.map(
+    ({ finding, from, to, autoFix }) => ({
       from,
       to,
       severity: finding.severity,
@@ -70,17 +64,19 @@ export const getHtmlCodeEditorDiagnostics = (
               },
             ],
           }),
-    };
-  });
+    })
+  );
+  if (allDiagnostics.length > maxEditorDiagnostics) {
+    const omittedCount = allDiagnostics.length - maxEditorDiagnostics + 1;
+    editorDiagnostics.push({
+      from: 0,
+      to: code.length,
+      severity: "warning",
+      message: `${omittedCount} additional audit findings were omitted from this report.`,
+    });
+  }
+  return editorDiagnostics;
 };
-
-const hasInitialBlockingError = (
-  value: string | undefined,
-  context: HtmlCodeEditorContext
-) =>
-  context === "head"
-    ? getProjectCustomCodeValidation(value).issues.length > 0
-    : validateHtmlEmbedCode(value ?? "") !== undefined;
 
 export const HtmlCodeEditor = forwardRef<
   HTMLDivElement,
@@ -88,8 +84,8 @@ export const HtmlCodeEditor = forwardRef<
     context: HtmlCodeEditorContext;
   }
 >(({ context, languageExtensions, ...props }, ref) => {
-  const [hasBlockingError, setHasBlockingError] = useState(() =>
-    hasInitialBlockingError(props.value, context)
+  const [hasBlockingError, setHasBlockingError] = useState(
+    () => getHtmlCodeBlockingDiagnostic(props.value, { context }) !== undefined
   );
 
   const extensions = useMemo(

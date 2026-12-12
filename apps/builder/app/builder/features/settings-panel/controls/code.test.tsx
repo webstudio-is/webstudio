@@ -278,3 +278,19 @@ test("stale Fix automatically action does not overwrite newer valid edits and re
   expect(editedView.state.doc.toString()).toBe("<div><span>newer</span></div>");
   editedView.destroy();
 });
+
+test("sets initial aria-invalid immediately on mount only for blocking HTML Embed errors", () => {
+  renderHtmlCodeControl("<div><span></div>");
+  expect(
+    document.body.querySelector('.cm-content[aria-invalid="true"]')
+  ).not.toBeNull();
+
+  act(() => root.unmount());
+  document.body.innerHTML = "";
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+
+  renderHtmlCodeControl('a::before { content: "<span>"; }');
+  expect(document.body.querySelector('[aria-invalid="true"]')).toBeNull();
+});

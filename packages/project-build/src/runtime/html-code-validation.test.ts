@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  getHtmlCodeBlockingDiagnostic,
   getHtmlCodeDiagnostics,
   getProjectCustomCodeDiagnostics,
   getProjectCustomCodeFindings,
@@ -444,5 +445,59 @@ describe("html-code-validation", () => {
       "<div>",
       "<span>",
     ]);
+  });
+
+  test("getHtmlCodeBlockingDiagnostic reports only blocking structural or over-limit errors across body and head", () => {
+    for (const context of ["body", "head"] as const) {
+      for (const nonBlocking of [
+        undefined,
+        "",
+        "   \n\t ",
+        "<div>ok</div>",
+        'a::before { content: "<span>"; }',
+        '<meta name="a" name="b">',
+        "<style>body { color: }</style>",
+        "<script>const x = ;</script>",
+      ]) {
+        expect(
+          getHtmlCodeBlockingDiagnostic(nonBlocking, { context })
+        ).toBeUndefined();
+      }
+
+      const structural = getHtmlCodeBlockingDiagnostic("<div><span></div>", {
+        context,
+      });
+      expect(structural?.finding.severity).toBe("error");
+      expect(structural?.finding.message).toBe(
+        "Entered HTML has a validation error."
+      );
+      expect(structural?.autoFix).toBe("<div><span></span></div>");
+    }
+
+    const overLimit = "a".repeat(50_001);
+    expect(
+      getHtmlCodeBlockingDiagnostic(overLimit, { context: "body" })
+    ).toEqual({
+      finding: {
+        ruleId: "project-custom-code",
+        severity: "error",
+        message: "The HTML Embed code exceeds 50000 character limit.",
+        location: {},
+      },
+      from: 0,
+      to: overLimit.length,
+    });
+    expect(
+      getHtmlCodeBlockingDiagnostic(overLimit, { context: "head" })
+    ).toEqual({
+      finding: {
+        ruleId: "project-custom-code",
+        severity: "error",
+        message: "Custom code exceeds 50,000 characters.",
+        location: {},
+      },
+      from: 0,
+      to: overLimit.length,
+    });
   });
 });

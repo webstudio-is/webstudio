@@ -1,11 +1,5 @@
 import type { WebstudioFragment } from "@webstudio-is/sdk";
-import {
-  getSafeHtmlAutoFix,
-  htmlCodeMaxChars,
-  inspectHtmlFragment,
-  isBareCssStylesheet,
-  trimAsciiWhitespace,
-} from "./html-fragment";
+import { getHtmlCodeBlockingDiagnostic } from "./html-code-validation";
 
 export type HtmlEmbedCodeError = {
   message: string;
@@ -16,36 +10,16 @@ export type HtmlEmbedCodeError = {
 export const validateHtmlEmbedCode = (
   value: string
 ): HtmlEmbedCodeError | undefined => {
-  if (value.length > htmlCodeMaxChars) {
-    return {
-      message: `The HTML Embed code exceeds ${htmlCodeMaxChars} character limit.`,
-      value,
-    };
-  }
-
-  if (trimAsciiWhitespace(value).length === 0 || isBareCssStylesheet(value)) {
+  const diagnostic = getHtmlCodeBlockingDiagnostic(value, { context: "body" });
+  if (diagnostic === undefined) {
     return;
   }
-
-  const { fragment, hasStructuralError, parseErrors } = inspectHtmlFragment(
-    value,
-    {
-      context: "body",
-    }
-  );
-
-  if (hasStructuralError === false) {
-    return;
-  }
-
-  const expected = getSafeHtmlAutoFix(value, fragment, {
-    context: "body",
-    parseErrors,
-  });
   return {
-    message: "Entered HTML has a validation error.",
+    message: diagnostic.finding.message,
     value,
-    ...(expected === undefined ? {} : { expected }),
+    ...(diagnostic.autoFix === undefined
+      ? {}
+      : { expected: diagnostic.autoFix }),
   };
 };
 

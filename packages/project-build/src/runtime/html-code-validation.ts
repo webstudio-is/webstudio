@@ -233,6 +233,7 @@ const validateHtmlCode = (
   options?: {
     context?: HtmlFragmentContext;
     includeDiagnostics?: boolean;
+    blockingOnly?: boolean;
   }
 ): {
   findings: HtmlCodeFinding[];
@@ -246,7 +247,8 @@ const validateHtmlCode = (
   const context = options?.context ?? "head";
   const isHeadContext = context === "head";
   const includeDiagnostics = options?.includeDiagnostics === true;
-  const inputHash = hashProjectCustomCode(code);
+  const blockingOnly = options?.blockingOnly === true;
+  const inputHash = blockingOnly ? "" : hashProjectCustomCode(code);
   const findings: HtmlCodeFinding[] = [];
   const issues: ProjectCustomCodeIssue[] = [];
   const diagnostics: HtmlCodeDiagnostic[] = [];
@@ -310,18 +312,20 @@ const validateHtmlCode = (
   }
 
   if (isBareCssStylesheet(code)) {
-    addFinding("bare-css", bareCssInProjectCustomCodeMessage, {
-      ruleId: "bare-css-in-custom-code",
-      severity: "warning",
-      getRange: () => ({ from: 0, to: code.length }),
-      getAutoFix: () => {
-        if (/<\/style/i.test(code)) {
-          return;
-        }
-        const wrapped = `<style>\n${code}\n</style>`;
-        return wrapped.length <= htmlCodeMaxChars ? wrapped : undefined;
-      },
-    });
+    if (blockingOnly === false) {
+      addFinding("bare-css", bareCssInProjectCustomCodeMessage, {
+        ruleId: "bare-css-in-custom-code",
+        severity: "warning",
+        getRange: () => ({ from: 0, to: code.length }),
+        getAutoFix: () => {
+          if (/<\/style/i.test(code)) {
+            return;
+          }
+          const wrapped = `<style>\n${code}\n</style>`;
+          return wrapped.length <= htmlCodeMaxChars ? wrapped : undefined;
+        },
+      });
+    }
     return { findings, issues, diagnostics };
   }
 
@@ -349,6 +353,10 @@ const validateHtmlCode = (
           parseErrors,
         }),
     });
+    return { findings, issues, diagnostics };
+  }
+
+  if (blockingOnly) {
     return { findings, issues, diagnostics };
   }
 
@@ -499,6 +507,16 @@ export const getProjectCustomCodeValidation = (
   const { findings, issues } = validateHtmlCode(code, { context: "head" });
   return { findings, issues };
 };
+
+export const getHtmlCodeBlockingDiagnostic = (
+  code: string | undefined,
+  options?: { context?: HtmlFragmentContext }
+): HtmlCodeDiagnostic | undefined =>
+  validateHtmlCode(code, {
+    context: options?.context ?? "body",
+    includeDiagnostics: true,
+    blockingOnly: true,
+  }).diagnostics[0];
 
 export const getHtmlCodeDiagnostics = (
   code: string | undefined,
