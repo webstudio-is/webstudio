@@ -10,16 +10,13 @@ export type MissingResourceIssueSource = {
   resourceId: string;
 };
 
-const getErrorIssues = (error: unknown): unknown[] => {
-  if (typeof error !== "object" || error === null || !("data" in error)) {
-    return [];
-  }
-  const data = error.data;
-  if (typeof data !== "object" || data === null || !("issues" in data)) {
-    return [];
-  }
-  return Array.isArray(data.issues) ? data.issues : [];
-};
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+const getErrorIssues = (error: unknown): unknown[] =>
+  isRecord(error) && isRecord(error.data) && Array.isArray(error.data.issues)
+    ? error.data.issues
+    : [];
 
 export const getMissingResourceIssueSources = (
   error: unknown
@@ -27,19 +24,13 @@ export const getMissingResourceIssueSources = (
   const issues = getErrorIssues(error);
   const issueSources = issues.flatMap((issue): MissingResourceIssueSource[] => {
     if (
-      typeof issue !== "object" ||
-      issue === null ||
-      !("type" in issue) ||
-      issue.type !== "missingResource"
+      !isRecord(issue) ||
+      issue.type !== "missingResource" ||
+      typeof issue.resourceId !== "string"
     ) {
       return [];
     }
-    if (
-      "dataSourceId" in issue &&
-      typeof issue.dataSourceId === "string" &&
-      "resourceId" in issue &&
-      typeof issue.resourceId === "string"
-    ) {
+    if (typeof issue.dataSourceId === "string") {
       return [
         {
           source: "dataSource",
@@ -48,12 +39,7 @@ export const getMissingResourceIssueSources = (
         },
       ];
     }
-    if (
-      "propId" in issue &&
-      typeof issue.propId === "string" &&
-      "resourceId" in issue &&
-      typeof issue.resourceId === "string"
-    ) {
+    if (typeof issue.propId === "string") {
       return [
         { source: "prop", id: issue.propId, resourceId: issue.resourceId },
       ];
@@ -67,33 +53,25 @@ export const getProjectCustomCodeIssues = (
   error: unknown
 ): ProjectCustomCodeIssue[] => {
   const issues = getErrorIssues(error);
-  const customCodeIssues = issues.flatMap((issue): ProjectCustomCodeIssue[] => {
-    if (
-      typeof issue === "object" &&
-      issue !== null &&
-      "type" in issue &&
-      issue.type === "projectCustomCode" &&
-      "code" in issue &&
-      (issue.code === "project-custom-code" ||
-        issue.code === "bare-css-in-custom-code") &&
-      "id" in issue &&
-      typeof issue.id === "string" &&
-      issue.id.length > 0 &&
-      "inputHash" in issue &&
-      typeof issue.inputHash === "string" &&
-      issue.inputHash.length > 0
-    ) {
-      return [
-        {
-          type: "projectCustomCode",
-          code: issue.code,
-          id: issue.id,
-          inputHash: issue.inputHash,
-        },
-      ];
-    }
-    return [];
-  });
+  const customCodeIssues = issues.flatMap((issue): ProjectCustomCodeIssue[] =>
+    isRecord(issue) &&
+    issue.type === "projectCustomCode" &&
+    (issue.code === "project-custom-code" ||
+      issue.code === "bare-css-in-custom-code") &&
+    typeof issue.id === "string" &&
+    issue.id.length > 0 &&
+    typeof issue.inputHash === "string" &&
+    issue.inputHash.length > 0
+      ? [
+          {
+            type: "projectCustomCode",
+            code: issue.code,
+            id: issue.id,
+            inputHash: issue.inputHash,
+          },
+        ]
+      : []
+  );
   return customCodeIssues.length === issues.length ? customCodeIssues : [];
 };
 
@@ -124,38 +102,25 @@ export const isMatchedServerValidationError = (
   if (serverCustomCodeIssues.length === 0) {
     return false;
   }
-  const localCustomCodeIssues =
-    getProjectCustomCodeValidation(customCode).issues;
-  if (localCustomCodeIssues.length === 0) {
-    return false;
-  }
-  const remainingLocalIssues = [...localCustomCodeIssues];
-  const matchedCodes = new Map<string, number>();
-  for (const serverIssue of serverCustomCodeIssues) {
-    const matchIndex = remainingLocalIssues.findIndex(
-      (localIssue) =>
-        localIssue.code === serverIssue.code &&
-        localIssue.id === serverIssue.id &&
-        localIssue.inputHash === serverIssue.inputHash
+  const localIssues = [...getProjectCustomCodeValidation(customCode).issues];
+  const localAuditErrors = audit.filter(({ severity }) => severity === "error");
+  return serverCustomCodeIssues.every((serverIssue) => {
+    const localIndex = localIssues.findIndex(
+      (local) =>
+        local.code === serverIssue.code &&
+        local.id === serverIssue.id &&
+        local.inputHash === serverIssue.inputHash
     );
-    if (matchIndex === -1) {
+    const auditIndex = localAuditErrors.findIndex(
+      ({ ruleId }) => ruleId === serverIssue.code
+    );
+    if (localIndex === -1 || auditIndex === -1) {
       return false;
     }
-    remainingLocalIssues.splice(matchIndex, 1);
-    matchedCodes.set(
-      serverIssue.code,
-      (matchedCodes.get(serverIssue.code) ?? 0) + 1
-    );
-  }
-  for (const [code, requiredCount] of matchedCodes) {
-    const localAuditCount = audit.filter(
-      (finding) => finding.severity === "error" && finding.ruleId === code
-    ).length;
-    if (localAuditCount < requiredCount) {
-      return false;
-    }
-  }
-  return true;
+    localIssues.splice(localIndex, 1);
+    localAuditErrors.splice(auditIndex, 1);
+    return true;
+  });
 };
 
 export const queryServerPublishValidation = async <Result>({

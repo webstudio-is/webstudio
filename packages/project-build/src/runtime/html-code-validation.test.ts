@@ -67,7 +67,7 @@ describe("html-code-validation", () => {
             type: "projectCustomCode",
             code: "project-custom-code",
             id: "max-length",
-            inputHash: expect.any(String),
+            inputHash: expect.stringMatching(/^v1:50001:[0-9a-f]{16}$/),
           },
         ],
       });
@@ -78,6 +78,9 @@ describe("html-code-validation", () => {
       seenHashes.add(validation.issues[0]!.inputHash);
     }
     expect(seenHashes.size).toBe(2);
+    expect(
+      getProjectCustomCodeValidation(" ".repeat(50_001)).issues[0]?.inputHash
+    ).toBe("v1:50001:3039903fa00e3f5b");
   });
 
   test.each([

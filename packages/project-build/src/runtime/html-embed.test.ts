@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { validateHtmlEmbedCode } from "./html-embed";
-import { inspectHtmlFragment } from "./html-fragment";
-import { getHtmlCodeDiagnostics } from "./html-code-validation";
+import {
+  getHtmlCodeBlockingDiagnostic,
+  getHtmlCodeDiagnostics,
+} from "./html-code-validation";
 
 describe("validateHtmlEmbedCode", () => {
   test("accepts html that serializes without repairs", () => {
@@ -306,90 +308,67 @@ describe("validateHtmlEmbedCode", () => {
       },
     ]);
 
-    // Shared inspector parameterized by context: balanced body elements never
+    // Shared validator parameterized by context: balanced body elements never
     // become structural errors in either context; head context only reports
-    // disallowedHeadTags for warning-only diagnostics.
-    const bodyBalancedDiv = inspectHtmlFragment(balancedDiv, {
-      context: "body",
-    });
-    expect(bodyBalancedDiv.hasStructuralError).toBe(false);
-    expect(bodyBalancedDiv.disallowedHeadTags).toEqual([]);
-
-    const headBalancedDiv = inspectHtmlFragment(balancedDiv, {
+    // warning-only head-placement diagnostics.
+    expect(getHtmlCodeDiagnostics(balancedDiv, { context: "body" })).toEqual(
+      []
+    );
+    const headBalancedDiv = getHtmlCodeDiagnostics(balancedDiv, {
       context: "head",
-      scriptingEnabled: false,
     });
-    expect(headBalancedDiv.hasStructuralError).toBe(false);
     expect(
-      headBalancedDiv.disallowedHeadTags.map((tag) => tag.tagName)
-    ).toEqual(["div"]);
+      headBalancedDiv.filter(({ finding }) => finding.severity === "error")
+    ).toEqual([]);
+    expect(headBalancedDiv.map(({ finding }) => finding.message)).toEqual([
+      "Placing <div> element inside a <head> violates HTML spec.",
+    ]);
 
-    const headMetaPixel = inspectHtmlFragment(metaPixel, {
-      context: "head",
-      scriptingEnabled: false,
-    });
-    expect(headMetaPixel.hasStructuralError).toBe(false);
-    expect(headMetaPixel.disallowedHeadTags).toEqual([]);
+    expect(getHtmlCodeDiagnostics(metaPixel, { context: "head" })).toEqual([]);
 
     expect(
-      inspectHtmlFragment(optionalEndTag, {
-        context: "head",
-        scriptingEnabled: false,
-      }).hasStructuralError
-    ).toBe(false);
+      getHtmlCodeBlockingDiagnostic(optionalEndTag, { context: "head" })
+    ).toBeUndefined();
     expect(
-      inspectHtmlFragment(duplicateAttr, {
-        context: "head",
-        scriptingEnabled: false,
-      }).hasStructuralError
-    ).toBe(false);
+      getHtmlCodeBlockingDiagnostic(duplicateAttr, { context: "head" })
+    ).toBeUndefined();
     expect(
-      inspectHtmlFragment(unclosedSpan, {
-        context: "body",
-      }).hasStructuralError
-    ).toBe(true);
+      getHtmlCodeBlockingDiagnostic(unclosedSpan, { context: "body" })
+    ).toBeDefined();
     expect(
-      inspectHtmlFragment(unclosedSpan, {
-        context: "head",
-        scriptingEnabled: false,
-      }).hasStructuralError
-    ).toBe(true);
+      getHtmlCodeBlockingDiagnostic(unclosedSpan, { context: "head" })
+    ).toBeDefined();
 
     // Unclosed foreign SVG elements block, while self-closed SVG elements pass.
     const unclosedSvg = "<template><svg><path></svg></template>";
     const selfClosedSvg = "<template><svg><path /></svg></template>";
     expect(
-      inspectHtmlFragment(unclosedSvg, { context: "body" }).hasStructuralError
-    ).toBe(true);
+      getHtmlCodeBlockingDiagnostic(unclosedSvg, { context: "body" })
+    ).toBeDefined();
     expect(
-      inspectHtmlFragment(unclosedSvg, {
-        context: "head",
-        scriptingEnabled: false,
-      }).hasStructuralError
-    ).toBe(true);
-    const headSelfClosedSvg = inspectHtmlFragment(selfClosedSvg, {
-      context: "head",
-      scriptingEnabled: false,
-    });
-    expect(headSelfClosedSvg.hasStructuralError).toBe(false);
-    expect(headSelfClosedSvg.disallowedHeadTags).toEqual([]);
+      getHtmlCodeBlockingDiagnostic(unclosedSvg, { context: "head" })
+    ).toBeDefined();
+    expect(getHtmlCodeDiagnostics(selfClosedSvg, { context: "head" })).toEqual(
+      []
+    );
 
     // Balanced foster-parented markup stays non-blocking for structural head
     // validation (warning-only).
     const fosterParented = "<table><div>moved</div></table>";
-    const headFosterParented = inspectHtmlFragment(fosterParented, {
+    const headFosterParented = getHtmlCodeDiagnostics(fosterParented, {
       context: "head",
-      scriptingEnabled: false,
     });
-    expect(headFosterParented.hasStructuralError).toBe(false);
     expect(
-      headFosterParented.disallowedHeadTags.map((tag) => tag.tagName)
-    ).toEqual(["div", "table"]);
+      headFosterParented.filter(({ finding }) => finding.severity === "error")
+    ).toEqual([]);
+    expect(headFosterParented.map(({ finding }) => finding.message)).toEqual([
+      "Placing <div> element inside a <head> violates HTML spec.",
+      "Placing <table> element inside a <head> violates HTML spec.",
+    ]);
     expect(
-      inspectHtmlFragment("<table><div>unclosed</table>", {
+      getHtmlCodeBlockingDiagnostic("<table><div>unclosed</table>", {
         context: "head",
-        scriptingEnabled: false,
-      }).hasStructuralError
-    ).toBe(true);
+      })
+    ).toBeDefined();
   });
 });
