@@ -88,31 +88,10 @@ export type CssSyntaxError = {
   offset?: number;
 };
 
-const stylesheetAtrules = new Set([
-  "charset",
-  "color-profile",
-  "container",
-  "counter-style",
-  "document",
-  "font-face",
-  "font-feature-values",
-  "font-features-values",
-  "font-palette-values",
-  "function",
-  "import",
-  "keyframes",
-  "layer",
-  "media",
-  "namespace",
-  "page",
-  "position-try",
-  "property",
-  "scope",
-  "starting-style",
-  "supports",
-  "view-transition",
-  "viewport",
-]);
+const getCssErrorOffset = (error: unknown, maxOffset: number) =>
+  typeof (error as { offset?: unknown })?.offset === "number"
+    ? Math.min((error as { offset: number }).offset, maxOffset)
+    : undefined;
 
 const parseValidatedCssStylesheet = (
   css: string
@@ -135,10 +114,7 @@ const parseValidatedCssStylesheet = (
         }
         syntaxError ??= {
           message: error.message,
-          offset:
-            typeof error.offset === "number"
-              ? Math.min(error.offset, css.length)
-              : undefined,
+          offset: getCssErrorOffset(error, css.length),
         };
       },
     });
@@ -155,17 +131,13 @@ const parseValidatedCssStylesheet = (
     }
     return { children: children.slice(0, -1) };
   } catch (error) {
-    const offset =
-      typeof (error as { offset?: unknown })?.offset === "number"
-        ? Math.min((error as { offset: number }).offset, css.length)
-        : undefined;
     return {
       error: {
         message:
           error instanceof Error && error.message.length > 0
             ? error.message
             : "Unexpected input",
-        offset,
+        offset: getCssErrorOffset(error, css.length),
       },
     };
   }
@@ -182,12 +154,7 @@ export const isBareCssStylesheet = (source: string): boolean => {
   const { children, error } = parseValidatedCssStylesheet(source);
   return (
     error === undefined &&
-    (children?.some(
-      (node) =>
-        node.type === "Rule" ||
-        (node.type === "Atrule" &&
-          stylesheetAtrules.has(csstree.keyword(node.name).basename))
-    ) ??
+    (children?.some((node) => node.type === "Rule" || node.type === "Atrule") ??
       false)
   );
 };

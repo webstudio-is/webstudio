@@ -4,7 +4,7 @@ import {
   type ProjectCustomCodeIssue,
 } from "@webstudio-is/project-build/runtime";
 
-export type MissingResourceIssueSource = {
+type MissingResourceIssueSource = {
   source: "dataSource" | "prop";
   id: string;
   resourceId: string;
@@ -49,7 +49,7 @@ export const getMissingResourceIssueSources = (
   return issueSources.length === issues.length ? issueSources : [];
 };
 
-export const getProjectCustomCodeIssues = (
+const getProjectCustomCodeIssues = (
   error: unknown
 ): ProjectCustomCodeIssue[] => {
   const issues = getErrorIssues(error);
@@ -75,7 +75,7 @@ export const getProjectCustomCodeIssues = (
   return customCodeIssues.length === issues.length ? customCodeIssues : [];
 };
 
-export const isMatchedServerValidationError = (
+const isMatchedServerValidationError = (
   error: unknown,
   audit: readonly PrePublishAuditFinding[],
   customCode?: string

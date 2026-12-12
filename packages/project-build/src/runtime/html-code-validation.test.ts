@@ -527,12 +527,16 @@ describe("html-code-validation", () => {
       ]);
     }
 
-    // Vendor-prefixed bare at-rule warns as bare CSS.
-    expect(
-      getProjectCustomCodeValidation(
-        "@-webkit-keyframes spin { from { opacity: 0 } to { opacity: 1 } }"
-      ).findings[0]?.ruleId
-    ).toBe("bare-css-in-custom-code");
+    // Vendor-prefixed, @function, and future bare at-rules warn as bare CSS.
+    for (const bareAtRule of [
+      "@-webkit-keyframes spin { from { opacity: 0 } to { opacity: 1 } }",
+      "@function --foo() { result: 1; }",
+      "@future-rule { body { color: red; } }",
+    ]) {
+      expect(
+        getProjectCustomCodeValidation(bareAtRule).findings[0]?.ruleId
+      ).toBe("bare-css-in-custom-code");
+    }
 
     // Non-ASCII nbsp, unclosed CDATA, and <div /></div> warn without blocking.
     for (const warningCode of [

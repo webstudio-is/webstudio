@@ -3,6 +3,7 @@ import {
   camelCaseProperty,
   hasUnsupportedCssTemplateRules,
   hasCssSyntaxError,
+  isBareCssStylesheet,
   parseClassBasedSelector,
   parseCss,
   parseSingleCssDeclaration,
@@ -54,6 +55,19 @@ test.each([
   ["@layer base { color: red; }", true],
 ] as const)("detects stylesheet syntax errors in %s", (css, expected) => {
   expect(hasCssSyntaxError(css)).toBe(expected);
+});
+
+test.each([
+  ["body { color: red; }", true],
+  ["@function --foo() { result: 1; }", true],
+  ["@future-rule { body { color: red; } }", true],
+  ["@-webkit-keyframes spin { from { opacity: 0 } to { opacity: 1 } }", true],
+  ["@support; please contact", false],
+  ["Hello {world}", false],
+  ["body { color: red", false],
+  ["", false],
+] as const)("detects bare CSS stylesheets in %s", (source, expected) => {
+  expect(isBareCssStylesheet(source)).toBe(expected);
 });
 
 describe("Parse CSS", () => {
