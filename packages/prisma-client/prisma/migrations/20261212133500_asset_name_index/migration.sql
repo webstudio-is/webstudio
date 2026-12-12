@@ -1,1 +1,1 @@
-CREATE INDEX CONCURRENTLY IF NOT EXISTS "Asset_name_idx" ON "Asset"("name");
+CREATE INDEX CONCURRENTLY "Asset_name_idx" ON "Asset"("name");
