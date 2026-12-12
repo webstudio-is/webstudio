@@ -57,15 +57,13 @@ const structuralHtmlParseErrors = new Set([
   "open-elements-left-after-eof",
 ]);
 
-// HTML Standard void elements and elements with optional end tags (§13.1.2.4).
+// HTML Standard void elements (from @webstudio-is/html-data) and fragment-
+// reachable elements with optional end tags (§13.1.2.4).
 const htmlTagsAllowingOmittedEndTag = new Set([
   ...voidHtmlTags,
-  "body",
   "colgroup",
   "dd",
   "dt",
-  "head",
-  "html",
   "li",
   "optgroup",
   "option",
