@@ -80,8 +80,10 @@ import {
   collectFontFamiliesFromStyleDecls,
   createWebstudioDataFromFragment,
   createPublishedMdxMaterializationCache,
+  getProjectCustomCodeValidation,
   getUnsafeDynamicPublishedMdxDiagnostic,
   materializePublishedMdx,
+  PrePublishAuditError,
   getZodValidationIssues,
   createAssetUrlsByPath,
 } from "@webstudio-is/project-build/runtime";
@@ -1061,6 +1063,15 @@ export const prebuild = async (options: {
     throw new Error(
       "Assets queries require a content database. Sync the project again before building."
     );
+  }
+  if (options.previewIdentity !== true) {
+    const blockingCustomCode = getProjectCustomCodeValidation(
+      (siteData.build.projectSettings?.meta ?? pages.meta)?.code,
+      { blockingOnly: true }
+    ).findings[0];
+    if (blockingCustomCode !== undefined) {
+      throw new PrePublishAuditError([blockingCustomCode]);
+    }
   }
 
   feedback.step("Scaffolding the project files");

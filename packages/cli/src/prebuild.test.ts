@@ -45,6 +45,7 @@ import {
   type Resource,
   type ResourceRequest,
 } from "@webstudio-is/sdk";
+import { PrePublishAuditError } from "@webstudio-is/project-build/runtime";
 import { generateRemixRoute, showAttribute } from "@webstudio-is/react-sdk";
 import { submitManagedForm } from "@webstudio-is/sdk-components-react";
 import {
@@ -9061,6 +9062,60 @@ export const createManagedFormResourceFetch = () => {
     await expect(
       readFile("app/__generated__/[about]._index.tsx", "utf8")
     ).resolves.not.toContain("CustomCode");
+  });
+
+  test("rejects invalid project custom code before touching generated files and allows preview mode", async () => {
+    let lastValidIndex = "";
+    for (const [code, expectedSnippet] of [
+      [
+        '<style>.card { color: red; &:hover { color: blue; } } @supports (selector(:has(a))) { a { color: blue; } } @import url("https://example.com/a.css");</style><template><p>First<p>Second</template>',
+        "CustomCode",
+      ],
+      ["<style>body { color }</style>", "body { color }"],
+      ["<script>const x = ;</script>", "const x = ;"],
+      ["body { color: red; }", "body { color: red; }"],
+    ]) {
+      await writeSiteData(createSiteData({ pageMeta: { code } }));
+      await prebuild({ assets: false, template: ["defaults"] });
+      lastValidIndex = await readFile("app/__generated__/_index.tsx", "utf8");
+      expect(lastValidIndex).toContain(expectedSnippet);
+    }
+
+    await writeSiteData(
+      createSiteData({ pageMeta: { code: "<style>body { color: red; }" } })
+    );
+    const malformedHtmlError = await prebuild({
+      assets: false,
+      template: ["defaults"],
+    }).catch((error: unknown) => error);
+    expect(malformedHtmlError).toBeInstanceOf(PrePublishAuditError);
+    expect(malformedHtmlError).toMatchObject({
+      code: "project-custom-code",
+      message: "Cannot publish: Entered HTML has a validation error.",
+      findings: [
+        {
+          ruleId: "project-custom-code",
+          severity: "error",
+          message: "Entered HTML has a validation error.",
+          location: {},
+        },
+      ],
+    });
+
+    // Existing generated files must remain untouched when prebuild rejects early.
+    await expect(
+      readFile("app/__generated__/_index.tsx", "utf8")
+    ).resolves.toBe(lastValidIndex);
+
+    // Local preview mode must not be blocked by publish custom-code validation.
+    await prebuild({
+      assets: false,
+      template: ["defaults"],
+      previewIdentity: true,
+    });
+    await expect(
+      readFile("app/__generated__/_index.tsx", "utf8")
+    ).resolves.toContain('<Style>{"body { color: red; }"}</Style>');
   });
 
   test(

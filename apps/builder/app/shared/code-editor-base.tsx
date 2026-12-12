@@ -355,6 +355,9 @@ export const linterTooltipTheme = EditorView.theme({
     paddingBottom: rawTheme.spacing[5],
     pointerEvents: "none",
   },
+  ".cm-tooltip:has(.cm-diagnosticAction)": {
+    pointerEvents: "auto",
+  },
   ".cm-tooltip-lint": {
     backgroundColor: cssVar("--background-inverse"),
     color: cssVar("--foreground-on-inverse"),
@@ -365,6 +368,17 @@ export const linterTooltipTheme = EditorView.theme({
     borderWidth: 0,
     padding: 0,
     margin: 0,
+    ...textVariants.regular,
+  },
+  ".cm-tooltip-lint .cm-diagnosticAction": {
+    display: "inline-block",
+    marginLeft: rawTheme.spacing[5],
+    padding: `${rawTheme.spacing[2]} ${rawTheme.spacing[4]}`,
+    borderWidth: 0,
+    borderRadius: rawTheme.borderRadius[4],
+    backgroundColor: cssVar("--background-secondary"),
+    color: cssVar("--foreground-primary"),
+    cursor: "pointer",
     ...textVariants.regular,
   },
 });
