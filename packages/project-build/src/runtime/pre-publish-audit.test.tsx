@@ -1034,16 +1034,13 @@ test.each([
     "empty type attribute classic script syntax error",
     '<script type="">const broken = ;</script>',
   ],
+  ["HTML script with href", '<script href="/app.js">const broken = ;</script>'],
   [
-    "HTML script with href still validates inline JS",
-    '<script href="/app.js">const broken = ;</script>',
-  ],
-  [
-    "SVG script with src still validates inline JS",
+    "SVG script with src",
     '<template><svg><script src="/app.js">invalid +</script></svg></template>',
   ],
 ])(
-  "warns without blocking on invalid JavaScript in script blocks (%s)",
+  "ignores invalid JavaScript inside balanced script blocks (%s)",
   (_label, code) => {
     const { instances, props } = renderData(<Body ws:id="body"></Body>);
 
@@ -1058,13 +1055,7 @@ test.each([
       metas: componentMetas,
     });
 
-    expect(findings).toHaveLength(1);
-    expect(findings[0]).toMatchObject({
-      ruleId: "project-custom-code",
-      severity: "warning",
-      location: {},
-    });
-    expect(findings[0]?.message.length).toBeGreaterThan(0);
+    expect(findings).toEqual([]);
   }
 );
 

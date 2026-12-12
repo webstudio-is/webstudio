@@ -1082,7 +1082,7 @@ describe("createProductionBuild (msw)", () => {
   test.each([
     ["CSS syntax warning", "<style>body { color }</style>"],
     ["bare CSS warning", "body { color: red; }"],
-    ["JS syntax warning", "<script>const x = ;</script>"],
+    ["invalid inline JS", "<script>const x = ;</script>"],
   ])(
     "allows production build when project settings custom code only has %s",
     async (_label, code) => {

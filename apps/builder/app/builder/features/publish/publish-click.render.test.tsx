@@ -1073,8 +1073,6 @@ test("Validate reports invalid project custom code and passes valid mixed HTML, 
   };
   await act(async () => builderStates.$publishDialog.set("publish"));
   await act(async () => getValidateButton()?.click());
-  await waitFor(() =>
-    expect(document.body.textContent).toContain("2 warnings")
-  );
+  await waitFor(() => expect(document.body.textContent).toContain("1 warning"));
   expect(document.body.textContent).not.toContain("1 error");
 });

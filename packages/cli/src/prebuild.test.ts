@@ -9111,7 +9111,7 @@ export const createManagedFormResourceFetch = () => {
       })
     );
 
-    // Inline JS syntax errors are warnings and must not block CLI prebuild.
+    // Inline JS syntax is not validated and must not block CLI prebuild.
     await prebuild({
       assets: false,
       template: ["defaults"],

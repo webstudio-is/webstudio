@@ -1,4 +1,3 @@
-import { parse as parseJavaScript } from "acorn";
 import * as csstree from "css-tree";
 import {
   defaultTreeAdapter,
@@ -104,25 +103,6 @@ const stylesheetAtrules = new Set([
   "viewport",
 ]);
 
-const javascriptMimeTypes = new Set([
-  "application/ecmascript",
-  "application/javascript",
-  "application/x-ecmascript",
-  "application/x-javascript",
-  "text/ecmascript",
-  "text/javascript",
-  "text/javascript1.0",
-  "text/javascript1.1",
-  "text/javascript1.2",
-  "text/javascript1.3",
-  "text/javascript1.4",
-  "text/javascript1.5",
-  "text/jscript",
-  "text/livescript",
-  "text/x-ecmascript",
-  "text/x-javascript",
-]);
-
 const trimAsciiWhitespace = (value: string) =>
   value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
 
@@ -200,42 +180,6 @@ const isCssStyleElement = (node: DefaultTreeAdapterMap["element"]) => {
   return (
     rawType === undefined || rawType === "" || /^text\/css$/i.test(rawType)
   );
-};
-
-// HTML Standard "prepare the script element" and SVG 2 script semantics:
-// HTML scripts are external via `src` (and support legacy `language`);
-// SVG scripts are external via `href` or `xlink:href` (not `src`).
-const getScriptSourceType = (
-  node: DefaultTreeAdapterMap["element"]
-): "script" | "module" | undefined => {
-  const isHtml = node.namespaceURI === html.NS.HTML;
-  if (isHtml === false && node.namespaceURI !== html.NS.SVG) {
-    return;
-  }
-  const isExternal = node.attrs.some((attr) =>
-    isHtml
-      ? attr.namespace === undefined && attr.name === "src"
-      : attr.name === "href" &&
-        (attr.namespace === undefined || attr.namespace === html.NS.XLINK)
-  );
-  if (isExternal) {
-    return;
-  }
-  const typeAttr = getAttributeValue(node, "type");
-  const languageAttr = isHtml ? getAttributeValue(node, "language") : undefined;
-  const typeString =
-    typeAttr === "" ||
-    (typeAttr === undefined &&
-      (languageAttr === undefined || languageAttr === ""))
-      ? "text/javascript"
-      : typeAttr !== undefined
-        ? trimAsciiWhitespace(typeAttr)
-        : `text/${languageAttr}`;
-  const normalizedType = typeString.toLowerCase();
-  if (normalizedType === "module") {
-    return "module";
-  }
-  return javascriptMimeTypes.has(normalizedType) ? "script" : undefined;
 };
 
 // Parses HTML using parse5's fragment algorithm. Passing context: "head" uses
@@ -776,48 +720,6 @@ const validateHtmlCode = (
                 cssError.offset
               ),
           });
-        }
-      } else if (node.tagName === "script") {
-        const sourceType = getScriptSourceType(node);
-        const scriptText = getElementTextContent(node);
-        if (sourceType !== undefined && scriptText.trim().length > 0) {
-          try {
-            parseJavaScript(scriptText, {
-              ecmaVersion: "latest",
-              sourceType,
-            });
-          } catch (error) {
-            addFinding(
-              error instanceof Error && error.message.length > 0
-                ? error.message
-                : htmlValidationErrorMessage,
-              {
-                severity: "warning",
-                getRange: () => {
-                  const bounds = getElementContentBounds(code, node);
-                  const pos =
-                    typeof (error as { pos?: unknown })?.pos === "number"
-                      ? (error as { pos: number }).pos
-                      : undefined;
-                  const raisedAt =
-                    typeof (error as { raisedAt?: unknown })?.raisedAt ===
-                    "number"
-                      ? (error as { raisedAt: number }).raisedAt
-                      : undefined;
-                  return pos === undefined
-                    ? bounds
-                    : normalizeDiagnosticRange(
-                        code,
-                        {
-                          from: bounds.from + pos,
-                          to: bounds.from + (raisedAt ?? pos),
-                        },
-                        bounds
-                      );
-                },
-              }
-            );
-          }
         }
       }
       visitNodes(getHtmlChildNodes(node));

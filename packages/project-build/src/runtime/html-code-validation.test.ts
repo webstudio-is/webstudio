@@ -219,7 +219,7 @@ describe("html-code-validation", () => {
     }
   });
 
-  test("emits warning-only CSS and JS diagnostics with local and EOF ranges in both contexts", () => {
+  test("emits warning-only CSS diagnostics with local and EOF ranges and ignores invalid JS inside balanced <script> blocks in both contexts", () => {
     const styleCode = `<style>\n  body { color: red; }\n  a { color red; }\n</style>`;
     const scriptCode = `<script>\n  const ok = 1;\n  const broken = ;\n</script>`;
     const moduleScriptCode = `<script type="module">export const x = ;</script>`;
@@ -233,22 +233,12 @@ describe("html-code-validation", () => {
       expect(styleDiag.to).toBeLessThanOrEqual(styleCode.indexOf("</style>"));
       expect(styleDiag.autoFix).toBeUndefined();
 
-      const [scriptDiag] = getHtmlCodeDiagnostics(scriptCode, { context });
-      expect(scriptDiag?.finding.severity).toBe("warning");
-      expect(scriptCode.slice(scriptDiag.from, scriptDiag.to)).toBe(";");
-      expect(scriptDiag.autoFix).toBeUndefined();
-
-      const [moduleDiag] = getHtmlCodeDiagnostics(moduleScriptCode, {
-        context,
-      });
-      expect(moduleDiag?.finding.severity).toBe("warning");
-      expect(moduleScriptCode.slice(moduleDiag.from, moduleDiag.to)).toBe(";");
-
       const [cssEofDiag] = getHtmlCodeDiagnostics(cssEofCode, { context });
       expect(cssEofCode.slice(cssEofDiag.from, cssEofDiag.to)).toBe(";");
 
-      const [jsEofDiag] = getHtmlCodeDiagnostics(jsEofCode, { context });
-      expect(jsEofCode.slice(jsEofDiag.from, jsEofDiag.to)).toBe(";");
+      expect(getHtmlCodeDiagnostics(scriptCode, { context })).toEqual([]);
+      expect(getHtmlCodeDiagnostics(moduleScriptCode, { context })).toEqual([]);
+      expect(getHtmlCodeDiagnostics(jsEofCode, { context })).toEqual([]);
     }
   });
 
@@ -285,9 +275,9 @@ describe("html-code-validation", () => {
     expect(getProjectCustomCodeFindings(bodyTagCode)).toHaveLength(1);
   });
 
-  test("reports JS syntax warnings alongside balanced noscript, bare CSS, and unclosed comment warnings without blocking", () => {
+  test("reports CSS syntax warnings alongside balanced noscript, bare CSS, and unclosed comment warnings without blocking", () => {
     const noscriptFindings = getProjectCustomCodeFindings(
-      '<noscript><img src="/p"></noscript><script>const x = ;</script>'
+      '<noscript><img src="/p"></noscript><style>a { color red; }</style>'
     );
     expect(noscriptFindings).toHaveLength(1);
     expect(noscriptFindings[0]).toMatchObject({
@@ -297,7 +287,7 @@ describe("html-code-validation", () => {
     });
 
     const bareCssFindings = getProjectCustomCodeFindings(
-      "body { color: red; }<script>const x = ;</script>"
+      "body { color: red; }<style>a { color red; }</style>"
     );
     expect(bareCssFindings).toHaveLength(2);
     expect(bareCssFindings[0]).toEqual({
@@ -313,17 +303,17 @@ describe("html-code-validation", () => {
       location: {},
     });
 
-    const unclosedCommentWithJsWarning = getProjectCustomCodeFindings(
-      "<script>const x = ;</script><!-- unclosed"
+    const unclosedCommentWithCssWarning = getProjectCustomCodeFindings(
+      "<style>a { color red; }</style><!-- unclosed"
     );
-    expect(unclosedCommentWithJsWarning).toHaveLength(2);
-    expect(unclosedCommentWithJsWarning[0]).toEqual({
+    expect(unclosedCommentWithCssWarning).toHaveLength(2);
+    expect(unclosedCommentWithCssWarning[0]).toEqual({
       ruleId: "project-custom-code",
       severity: "warning",
       message: "Entered HTML has a validation error.",
       location: {},
     });
-    expect(unclosedCommentWithJsWarning[1]).toMatchObject({
+    expect(unclosedCommentWithCssWarning[1]).toMatchObject({
       ruleId: "project-custom-code",
       severity: "warning",
       location: {},
@@ -391,23 +381,18 @@ describe("html-code-validation", () => {
     }
   });
 
-  test("reports nested <style> and <script> warnings inside <template> and across multiple blocks with distinct spans", () => {
+  test("reports nested <style> warnings inside <template> and across multiple blocks with distinct spans while ignoring inline <script> JS", () => {
     const templateCode =
       "<template><style>a { color red; }</style><script>const x = ;</script></template>";
     for (const context of ["body", "head"] as const) {
       const diagnostics = getHtmlCodeDiagnostics(templateCode, { context });
-      expect(diagnostics).toHaveLength(2);
-      expect(diagnostics.every((d) => d.finding.severity === "warning")).toBe(
-        true
-      );
+      expect(diagnostics).toHaveLength(1);
+      expect(diagnostics[0]?.finding.severity).toBe("warning");
       expect(diagnostics[0]!.from).toBeGreaterThan(
         templateCode.indexOf("<style>")
       );
       expect(diagnostics[0]!.to).toBeLessThanOrEqual(
         templateCode.indexOf("</style>")
-      );
-      expect(templateCode.slice(diagnostics[1]!.from, diagnostics[1]!.to)).toBe(
-        ";"
       );
     }
 
@@ -416,9 +401,8 @@ describe("html-code-validation", () => {
     const multiDiagnostics = getHtmlCodeDiagnostics(multiBlockCode, {
       context: "body",
     });
-    expect(multiDiagnostics).toHaveLength(4);
+    expect(multiDiagnostics).toHaveLength(2);
     expect(multiDiagnostics[0]!.to).toBeLessThan(multiDiagnostics[1]!.from);
-    expect(multiDiagnostics[2]!.to).toBeLessThan(multiDiagnostics[3]!.from);
   });
 
   test("offers safe autofix for non-structural duplicate-attribute warnings in both head and body, but omits autofix for mixed head bare CSS", () => {

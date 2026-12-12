@@ -155,8 +155,8 @@ test("rethrows HTTP 400 server custom-code rejection when saved and local inputs
   }
 });
 
-test("rethrows HTTP 400 server custom-code rejection when local custom code only has non-blocking JS or CSS warnings", async () => {
-  const localCode = "<style>body { color }</style><script>const x = ;</script>";
+test("rethrows HTTP 400 server custom-code rejection when local custom code only has non-blocking CSS warnings", async () => {
+  const localCode = "<style>body { color }</style>";
   const localValidation = getProjectCustomCodeValidation(localCode);
   const serverValidation = getProjectCustomCodeValidation(
     "<style>body { color: red; }"

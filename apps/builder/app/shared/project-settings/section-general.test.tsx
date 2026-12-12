@@ -119,7 +119,7 @@ test("shows native CodeMirror error diagnostics on invalid custom code and clear
   });
 });
 
-test("shows warning-only diagnostics without aria-invalid, uses local ranges for script/style errors, and saves drafts", async () => {
+test("shows warning-only diagnostics without aria-invalid, uses local ranges for style errors, and saves drafts", async () => {
   act(() =>
     root.render(
       <TooltipProvider delayDuration={0}>
@@ -131,19 +131,19 @@ test("shows warning-only diagnostics without aria-invalid, uses local ranges for
     )
   );
 
-  const scriptErrorCode = `<meta name="a"><script>const x = ;</script>`;
-  await replaceCodeEditorValue(scriptErrorCode);
+  const styleErrorCode = `<meta name="a"><style>a { color red; }</style>`;
+  await replaceCodeEditorValue(styleErrorCode);
 
   // Draft saves immediately regardless of findings.
   expect(executeMutation).toHaveBeenLastCalledWith({
     id: "projectSettings.update",
-    input: { meta: { code: scriptErrorCode } },
+    input: { meta: { code: styleErrorCode } },
   });
 
   await waitFor(() => {
     const warningRange = document.body.querySelector(".cm-lintRange-warning");
     expect(warningRange).not.toBeNull();
-    expect(warningRange?.textContent).toBe(";");
+    expect(warningRange?.textContent).toBe("red");
   });
   expect(document.body.querySelector(".cm-lintRange-error")).toBeNull();
   expect(document.body.querySelector('[aria-invalid="true"]')).toBeNull();
@@ -317,7 +317,7 @@ test("applies native lint diagnostics and autofix inside the maximized editor di
 });
 
 test("caps custom code editor diagnostics with the shared 500-finding audit limit", () => {
-  const manyWarningsCode = "<script>+</script>".repeat(505);
+  const manyWarningsCode = "<style>a{color red;}</style>".repeat(505);
   expect(manyWarningsCode.length).toBeLessThan(50_000);
 
   const diagnostics = getHtmlCodeEditorDiagnostics(manyWarningsCode, "head");

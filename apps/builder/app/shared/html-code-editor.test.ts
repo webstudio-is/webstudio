@@ -71,7 +71,7 @@ describe("getHtmlCodeEditorDiagnostics", () => {
   });
 
   test("caps diagnostics at 500 findings with plain truncation message in both body and head contexts", () => {
-    const manyWarnings = "<script>+</script>".repeat(505);
+    const manyWarnings = "<style>a{color red;}</style>".repeat(505);
     for (const context of ["body", "head"] as const) {
       const diagnostics = getHtmlCodeEditorDiagnostics(manyWarnings, context);
       expect(diagnostics).toHaveLength(500);
