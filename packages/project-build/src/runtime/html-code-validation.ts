@@ -1,4 +1,3 @@
-import * as csstree from "css-tree";
 import {
   defaultTreeAdapter,
   html,
@@ -10,7 +9,7 @@ import {
 } from "parse5";
 import {
   getCssSyntaxErrorDetails,
-  hasCssSyntaxError,
+  isBareCssStylesheet,
 } from "@webstudio-is/css-data";
 import {
   headAllowedHtmlTags,
@@ -77,56 +76,8 @@ const structuralHtmlParseErrors = new Set([
   "missing-end-tag-name",
 ]);
 
-const stylesheetAtrules = new Set([
-  "charset",
-  "color-profile",
-  "container",
-  "counter-style",
-  "document",
-  "font-face",
-  "font-feature-values",
-  "font-features-values",
-  "font-palette-values",
-  "function",
-  "import",
-  "keyframes",
-  "layer",
-  "media",
-  "namespace",
-  "page",
-  "position-try",
-  "property",
-  "scope",
-  "starting-style",
-  "supports",
-  "view-transition",
-  "viewport",
-]);
-
 const trimAsciiWhitespace = (value: string) =>
   value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
-
-const isBareCssStylesheet = (source: string) => {
-  if (source.trim().length === 0 || hasCssSyntaxError(source)) {
-    return false;
-  }
-  try {
-    const ast = csstree.parse(source, { onParseError: () => {} });
-    return (
-      ast.type === "StyleSheet" &&
-      ast.children
-        .toArray()
-        .some(
-          (node) =>
-            node.type === "Rule" ||
-            (node.type === "Atrule" &&
-              stylesheetAtrules.has(csstree.keyword(node.name).basename))
-        )
-    );
-  } catch {
-    return false;
-  }
-};
 
 const noop = () => {};
 
@@ -157,26 +108,15 @@ const getHtmlChildNodes = (
       ).childNodes
     : node.childNodes;
 
-const getElementTextContent = (node: DefaultTreeAdapterMap["element"]) =>
-  node.childNodes
-    .filter((child) => defaultTreeAdapter.isTextNode(child))
-    .map((child) => (child as DefaultTreeAdapterMap["textNode"]).value)
-    .join("");
-
-const getAttributeValue = (
-  node: DefaultTreeAdapterMap["element"],
-  name: string
-) =>
-  node.attrs.find((attr) => attr.namespace === undefined && attr.name === name)
-    ?.value;
-
 // HTML Standard "update a style block": omitted type, empty type, or exact
 // ASCII case-insensitive match for "text/css" (no MIME parameters or trimming).
 const isCssStyleElement = (node: DefaultTreeAdapterMap["element"]) => {
   if (node.namespaceURI !== html.NS.HTML && node.namespaceURI !== html.NS.SVG) {
     return false;
   }
-  const rawType = getAttributeValue(node, "type");
+  const rawType = node.attrs.find(
+    (attr) => attr.namespace === undefined && attr.name === "type"
+  )?.value;
   return (
     rawType === undefined || rawType === "" || /^text\/css$/i.test(rawType)
   );
@@ -461,36 +401,22 @@ const getTrimmedTextRange = (
   return { from, to: from + trimmed.length };
 };
 
-const getElementContentBounds = (
-  source: string,
-  node: DefaultTreeAdapterMap["element"]
-): HtmlSourceRange => {
-  const location = defaultTreeAdapter.getNodeSourceCodeLocation(node);
-  const from = location?.startTag?.endOffset ?? location?.startOffset ?? 0;
-  const to =
-    location?.endTag?.startOffset ?? location?.endOffset ?? source.length;
-  return {
-    from: Math.max(0, Math.min(from, source.length)),
-    to: Math.max(0, Math.min(to, source.length)),
-  };
-};
-
 const getCssDiagnosticRange = (
   source: string,
-  bounds: HtmlSourceRange,
+  node: DefaultTreeAdapterMap["element"],
   offset: number | undefined
 ): HtmlSourceRange => {
+  const location = defaultTreeAdapter.getNodeSourceCodeLocation(node);
+  const bounds: HtmlSourceRange = {
+    from: location?.startTag?.endOffset ?? location?.startOffset ?? 0,
+    to: location?.endTag?.startOffset ?? location?.endOffset ?? source.length,
+  };
   if (offset === undefined) {
     return normalizeDiagnosticRange(source, bounds, bounds);
   }
   const from = Math.min(bounds.from + offset, bounds.to);
   let to = from;
-  while (
-    to < bounds.to &&
-    source[to] !== "\n" &&
-    source[to] !== ";" &&
-    source[to] !== "}"
-  ) {
+  while (to < bounds.to && !/[\n;}]/.test(source[to])) {
     to += 1;
   }
   return normalizeDiagnosticRange(source, { from, to }, bounds);
@@ -537,7 +463,6 @@ const validateHtmlCode = (
       message,
       location: {},
     };
-    findings.push(finding);
     if (includeDiagnostics) {
       const { from, to } = normalizeDiagnosticRange(
         code,
@@ -550,13 +475,20 @@ const validateHtmlCode = (
         to,
         ...(autoFix === undefined ? {} : { autoFix }),
       });
+    } else {
+      findings.push(finding);
     }
-    if (severity === "error" && findingOptions?.id !== undefined) {
+    if (
+      severity === "error" &&
+      includeDiagnostics === false &&
+      blockingOnly === false &&
+      findingOptions?.id !== undefined
+    ) {
       issues.push({
         type: "projectCustomCode",
         code: ruleId,
         id: findingOptions.id,
-        inputHash: blockingOnly ? "" : hashProjectCustomCode(code),
+        inputHash: hashProjectCustomCode(code),
       });
     }
   };
@@ -709,16 +641,15 @@ const validateHtmlCode = (
         continue;
       }
       if (node.tagName === "style" && isCssStyleElement(node)) {
-        const cssError = getCssSyntaxErrorDetails(getElementTextContent(node));
+        const cssText = node.childNodes
+          .filter((child) => defaultTreeAdapter.isTextNode(child))
+          .map((child) => (child as DefaultTreeAdapterMap["textNode"]).value)
+          .join("");
+        const cssError = getCssSyntaxErrorDetails(cssText);
         if (cssError !== undefined) {
           addFinding(cssError.message, {
             severity: "warning",
-            getRange: () =>
-              getCssDiagnosticRange(
-                code,
-                getElementContentBounds(code, node),
-                cssError.offset
-              ),
+            getRange: () => getCssDiagnosticRange(code, node, cssError.offset),
           });
         }
       }
@@ -758,7 +689,3 @@ export const getHtmlCodeDiagnostics = (
     context: options?.context ?? "body",
     includeDiagnostics: true,
   }).diagnostics;
-
-export const getProjectCustomCodeFindings = (
-  code: string | undefined
-): HtmlCodeFinding[] => getProjectCustomCodeValidation(code).findings;

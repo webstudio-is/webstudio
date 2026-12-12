@@ -1,110 +1,15 @@
 import { describe, expect, test } from "vitest";
 import { validateHtmlEmbedCode } from "./html-embed";
-import {
-  getHtmlCodeBlockingDiagnostic,
-  getHtmlCodeDiagnostics,
-} from "./html-code-validation";
 
 describe("validateHtmlEmbedCode", () => {
-  test("accepts html that serializes without repairs", () => {
-    expect(validateHtmlEmbedCode("<div><span>Label</span></div>")).toBe(
-      undefined
-    );
-  });
-
-  test("accepts self-closing svg elements", () => {
-    expect(
-      validateHtmlEmbedCode(
-        '<svg xmlns="http://www.w3.org/2000/svg"><path /></svg>'
-      )
-    ).toBeUndefined();
-  });
-
-  test.each(["<input />", "<meta />"])(
-    "accepts self-closing html void element: %s",
-    (value) => {
-      expect(validateHtmlEmbedCode(value)).toBeUndefined();
-    }
-  );
-
-  test("accepts svg syntax that the html serializer normalizes", () => {
-    expect(
-      validateHtmlEmbedCode(
-        '<svg viewBox="0 0 24 24"><linearGradient id="paint"><stop offset="0%" stop-color="#fff" /></linearGradient><path fill="url(#paint)" d="M0 0h24v24H0z" /></svg>'
-      )
-    ).toBeUndefined();
-  });
-
-  test("accepts parser-preserved comments, entities, and template content", () => {
-    expect(
-      validateHtmlEmbedCode(
-        "<!-- note --><template><span>Tom &amp; Jerry</span></template>"
-      )
-    ).toBeUndefined();
-  });
-
-  test("treats recoverable non-structural html parser quirks as warnings with safe autofix", () => {
-    const value = '<section></section attribute="value">';
-    expect(validateHtmlEmbedCode(value)).toBeUndefined();
-    expect(getHtmlCodeDiagnostics(value, { context: "body" })).toEqual([
-      {
-        finding: {
-          ruleId: "project-custom-code",
-          severity: "warning",
-          message: "Entered HTML has a validation error.",
-          location: {},
-        },
-        from: expect.any(Number),
-        to: expect.any(Number),
-        autoFix: "<section></section>",
-      },
-    ]);
-  });
-
-  test("reports unclosed nested html tags with autofix output", () => {
-    expect(validateHtmlEmbedCode("<div><span></div>")).toEqual({
-      message: "Entered HTML has a validation error.",
-      value: "<div><span></div>",
-      expected: "<div><span></span></div>",
-    });
-  });
-
   test.each([
-    ["<div></script></div>", 5, 14, "<div></div>"],
-    ["<pre>\n<div></script></div></pre>", 11, 20, "<pre><div></div></pre>"],
-    [
-      "<svg><g></script><path /></g></svg>",
-      8,
-      17,
-      "<svg><g><path></path></g></svg>",
-    ],
-  ])(
-    "blocks nested discarded closing tag in %s with precise source range",
-    (value, from, to, expected) => {
-      expect(validateHtmlEmbedCode(value)).toEqual({
-        message: "Entered HTML has a validation error.",
-        value,
-        expected,
-      });
-      for (const context of ["body", "head"] as const) {
-        expect(getHtmlCodeDiagnostics(value, { context })).toEqual([
-          {
-            finding: {
-              ruleId: "project-custom-code",
-              severity: "error",
-              message: "Entered HTML has a validation error.",
-              location: {},
-            },
-            from,
-            to,
-            autoFix: expected,
-          },
-        ]);
-      }
-    }
-  );
-
-  test.each([
+    "<div><span>Label</span></div>",
+    '<svg xmlns="http://www.w3.org/2000/svg"><path /></svg>',
+    "<input />",
+    "<meta />",
+    '<svg viewBox="0 0 24 24"><linearGradient id="paint"><stop offset="0%" stop-color="#fff" /></linearGradient><path fill="url(#paint)" d="M0 0h24v24H0z" /></svg>',
+    "<!-- note --><template><span>Tom &amp; Jerry</span></template>",
+    '<section></section attribute="value">',
     "<table><tr><td>ok</td></tr></table>",
     "<pre>\n  indented</pre>",
     "<pre>&#10;indented</pre>",
@@ -112,263 +17,65 @@ describe("validateHtmlEmbedCode", () => {
     "<textarea>&#10;hello</textarea>",
     "<textarea>\n</textarea>",
     "<svg><g><path /></g></svg>",
-  ])("accepts valid nested HTML edge case: %s", (value) => {
+    "<table><div>moved</div></table>",
+    "body { color: red; }",
+    'a::before { content: "<span>"; }',
+    "<template><svg><template></template></svg></template>",
+    "<template><p>First<p>Second</template>",
+    '<meta name="a" name="b">',
+    '<noscript><img src="/p" /></noscript>',
+    "a".repeat(50_000),
+  ])("accepts non-blocking HTML Embed code: %s", (value) => {
     expect(validateHtmlEmbedCode(value)).toBeUndefined();
-    expect(
-      getHtmlCodeDiagnostics(value, { context: "body" }).filter(
-        ({ finding }) => finding.severity === "error"
-      )
-    ).toEqual([]);
   });
 
   test.each([
+    ["<div><span></div>", "<div><span></span></div>"],
+    ["<div></script></div>", "<div></div>"],
+    ["<pre>\n<div></script></div></pre>", "<pre><div></div></pre>"],
+    ["<svg><g></script><path /></g></svg>", "<svg><g><path></path></g></svg>"],
     ["<a", "<a></a>"],
     ["<div><a", "<div><a></a></div>"],
     ["<input", "<input>"],
+    ["<table><div>unclosed</table>", "<div>unclosed</div><table></table>"],
+    ["<svg><path></svg>", "<svg><path></path></svg>"],
+    [
+      "<template><div><span>unclosed</div></template>",
+      "<template><div><span>unclosed</span></div></template>",
+    ],
   ])(
-    "offers a parser-checked fix for incomplete start tag %s",
+    "blocks structurally invalid HTML Embed code %s with autofix",
     (value, expected) => {
       expect(validateHtmlEmbedCode(value)).toEqual({
         message: "Entered HTML has a validation error.",
         value,
         expected,
       });
-      for (const context of ["body", "head"] as const) {
-        expect(getHtmlCodeDiagnostics(value, { context })[0]?.autoFix).toBe(
-          expected
-        );
-      }
     }
   );
 
   test.each([
-    { name: "missing attribute value", value: "<a href=" },
-    { name: "unclosed attribute value", value: '<a href="/destination' },
-    { name: "nested incomplete attribute", value: "<div><a href=" },
-    { name: "unmatched closing tag", value: "</a" },
-    {
-      name: "replacement would exceed the limit",
-      value: `${"x".repeat(49_998)}<a`,
-    },
-  ])("does not offer autofix when $name", ({ value }) => {
-    expect(validateHtmlEmbedCode(value)?.expected).toBeUndefined();
-    for (const context of ["body", "head"] as const) {
-      expect(getHtmlCodeDiagnostics(value, { context })[0]?.autoFix).toBe(
-        undefined
-      );
-    }
-  });
-
-  test("allows balanced foster-parented html while blocking unclosed foster-parented tags", () => {
-    expect(
-      validateHtmlEmbedCode("<table><div>moved</div></table>")
-    ).toBeUndefined();
-    expect(validateHtmlEmbedCode("<table><div>unclosed</table>")).toEqual({
-      message: "Entered HTML has a validation error.",
-      value: "<table><div>unclosed</table>",
-      expected: "<div>unclosed</div><table></table>",
-    });
-  });
-
-  test("reports an unclosed SVG child", () => {
-    const value = "<svg><path></svg>";
-    expect(validateHtmlEmbedCode(value)).toEqual({
-      message: "Entered HTML has a validation error.",
-      value,
-      expected: "<svg><path></path></svg>",
-    });
-  });
-
-  test("enforces the html embed size limit without exposing a destructive empty autofix", () => {
-    expect(validateHtmlEmbedCode("a".repeat(50_000))).toBeUndefined();
-    const value = "a".repeat(50_001);
-    expect(validateHtmlEmbedCode(value)).toEqual({
-      message: "The HTML Embed code exceeds 50000 character limit.",
-      value,
-    });
-    expect(getHtmlCodeDiagnostics(value, { context: "body" })).toEqual([
-      {
-        finding: {
-          ruleId: "project-custom-code",
-          severity: "error",
-          message: "The HTML Embed code exceeds 50000 character limit.",
-          location: {},
-        },
-        from: 0,
-        to: value.length,
-      },
-    ]);
-
-    const oversizedWhitespace = " ".repeat(50_001);
-    expect(validateHtmlEmbedCode(oversizedWhitespace)).toEqual({
-      message: "The HTML Embed code exceeds 50000 character limit.",
-      value: oversizedWhitespace,
-    });
-    expect(
-      getHtmlCodeDiagnostics(oversizedWhitespace, { context: "body" })
-    ).toEqual([
-      {
-        finding: {
-          ruleId: "project-custom-code",
-          severity: "error",
-          message: "The HTML Embed code exceeds 50000 character limit.",
-          location: {},
-        },
-        from: 0,
-        to: oversizedWhitespace.length,
-      },
-    ]);
-  });
-
-  test.each(["body { color: red; }", 'a::before { content: "<span>"; }'])(
-    "warns on whole-input bare CSS with safe autofix in both body and head contexts without blocking save: %s",
-    (bareCss) => {
-      expect(validateHtmlEmbedCode(bareCss)).toBeUndefined();
-      for (const context of ["body", "head"] as const) {
-        expect(getHtmlCodeDiagnostics(bareCss, { context })).toEqual([
-          {
-            finding: {
-              ruleId: "bare-css-in-custom-code",
-              severity: "warning",
-              message:
-                "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
-              location: {},
-            },
-            from: 0,
-            to: bareCss.length,
-            autoFix: `<style>\n${bareCss}\n</style>`,
-          },
-        ]);
-      }
+    "<a href=",
+    '<a href="/destination',
+    "<div><a href=",
+    "</a",
+    `${"x".repeat(49_998)}<a`,
+  ])(
+    "blocks structurally invalid HTML Embed code without unsafe autofix: %s",
+    (value) => {
+      expect(validateHtmlEmbedCode(value)).toEqual({
+        message: "Entered HTML has a validation error.",
+        value,
+      });
     }
   );
 
-  test("omits bare-CSS autofix when wrapping in <style> would exceed 50,000 characters", () => {
-    const prefix = "body { color: red; } /* ";
-    const suffix = " */";
-    const maxBareCss = `${prefix}${"a".repeat(
-      50_000 - prefix.length - suffix.length
-    )}${suffix}`;
-    expect(maxBareCss).toHaveLength(50_000);
-    expect(validateHtmlEmbedCode(maxBareCss)).toBeUndefined();
-    for (const context of ["body", "head"] as const) {
-      expect(getHtmlCodeDiagnostics(maxBareCss, { context })).toEqual([
-        {
-          finding: {
-            ruleId: "bare-css-in-custom-code",
-            severity: "warning",
-            message:
-              "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
-            location: {},
-          },
-          from: 0,
-          to: maxBareCss.length,
-        },
-      ]);
+  test("enforces the 50,000-character HTML Embed limit without destructive autofix", () => {
+    for (const value of ["a".repeat(50_001), " ".repeat(50_001)]) {
+      expect(validateHtmlEmbedCode(value)).toEqual({
+        message: "The HTML Embed code exceeds 50000 character limit.",
+        value,
+      });
     }
-  });
-
-  test("handles SVG template inside HTML template without throwing", () => {
-    expect(
-      validateHtmlEmbedCode(
-        "<template><svg><template></template></svg></template>"
-      )
-    ).toBeUndefined();
-  });
-
-  test("shares the same blocking policy across body and head contexts, differing only by head-specific warnings", () => {
-    const optionalEndTag = "<template><p>First<p>Second</template>";
-    const duplicateAttr = '<meta name="a" name="b">';
-    const balancedDiv = "<div>Hello</div>";
-    const metaPixel = '<noscript><img src="/p" /></noscript>';
-    const unclosedSpan = "<template><div><span>unclosed</div></template>";
-
-    // Non-structural quirks and balanced body markup do not block in either context.
-    expect(validateHtmlEmbedCode(optionalEndTag)).toBeUndefined();
-    expect(validateHtmlEmbedCode(duplicateAttr)).toBeUndefined();
-    expect(validateHtmlEmbedCode(balancedDiv)).toBeUndefined();
-    expect(validateHtmlEmbedCode(metaPixel)).toBeUndefined();
-    expect(validateHtmlEmbedCode(unclosedSpan)).toEqual({
-      message: "Entered HTML has a validation error.",
-      value: unclosedSpan,
-      expected: "<template><div><span>unclosed</span></div></template>",
-    });
-
-    expect(getHtmlCodeDiagnostics(duplicateAttr, { context: "body" })).toEqual([
-      {
-        finding: {
-          ruleId: "project-custom-code",
-          severity: "warning",
-          message: "Entered HTML has a validation error.",
-          location: {},
-        },
-        from: expect.any(Number),
-        to: expect.any(Number),
-        autoFix: '<meta name="a">',
-      },
-    ]);
-
-    // Shared validator parameterized by context: balanced body elements never
-    // become structural errors in either context; head context only reports
-    // warning-only head-placement diagnostics.
-    expect(getHtmlCodeDiagnostics(balancedDiv, { context: "body" })).toEqual(
-      []
-    );
-    const headBalancedDiv = getHtmlCodeDiagnostics(balancedDiv, {
-      context: "head",
-    });
-    expect(
-      headBalancedDiv.filter(({ finding }) => finding.severity === "error")
-    ).toEqual([]);
-    expect(headBalancedDiv.map(({ finding }) => finding.message)).toEqual([
-      "Placing <div> element inside a <head> violates HTML spec.",
-    ]);
-
-    expect(getHtmlCodeDiagnostics(metaPixel, { context: "head" })).toEqual([]);
-
-    expect(
-      getHtmlCodeBlockingDiagnostic(optionalEndTag, { context: "head" })
-    ).toBeUndefined();
-    expect(
-      getHtmlCodeBlockingDiagnostic(duplicateAttr, { context: "head" })
-    ).toBeUndefined();
-    expect(
-      getHtmlCodeBlockingDiagnostic(unclosedSpan, { context: "body" })
-    ).toBeDefined();
-    expect(
-      getHtmlCodeBlockingDiagnostic(unclosedSpan, { context: "head" })
-    ).toBeDefined();
-
-    // Unclosed foreign SVG elements block, while self-closed SVG elements pass.
-    const unclosedSvg = "<template><svg><path></svg></template>";
-    const selfClosedSvg = "<template><svg><path /></svg></template>";
-    expect(
-      getHtmlCodeBlockingDiagnostic(unclosedSvg, { context: "body" })
-    ).toBeDefined();
-    expect(
-      getHtmlCodeBlockingDiagnostic(unclosedSvg, { context: "head" })
-    ).toBeDefined();
-    expect(getHtmlCodeDiagnostics(selfClosedSvg, { context: "head" })).toEqual(
-      []
-    );
-
-    // Balanced foster-parented markup stays non-blocking for structural head
-    // validation (warning-only).
-    const fosterParented = "<table><div>moved</div></table>";
-    const headFosterParented = getHtmlCodeDiagnostics(fosterParented, {
-      context: "head",
-    });
-    expect(
-      headFosterParented.filter(({ finding }) => finding.severity === "error")
-    ).toEqual([]);
-    expect(headFosterParented.map(({ finding }) => finding.message)).toEqual([
-      "Placing <div> element inside a <head> violates HTML spec.",
-      "Placing <table> element inside a <head> violates HTML spec.",
-    ]);
-    expect(
-      getHtmlCodeBlockingDiagnostic("<table><div>unclosed</table>", {
-        context: "head",
-      })
-    ).toBeDefined();
   });
 });

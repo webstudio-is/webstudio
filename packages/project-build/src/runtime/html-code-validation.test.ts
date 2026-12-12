@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest";
 import {
   getHtmlCodeBlockingDiagnostic,
   getHtmlCodeDiagnostics,
-  getProjectCustomCodeFindings,
   getProjectCustomCodeValidation,
 } from "./html-code-validation";
 
@@ -272,13 +271,15 @@ describe("html-code-validation", () => {
 
     // Non-blocking head warnings produce findings without blocking publish issues.
     expect(getProjectCustomCodeValidation(bodyTagCode).issues).toEqual([]);
-    expect(getProjectCustomCodeFindings(bodyTagCode)).toHaveLength(1);
+    expect(getProjectCustomCodeValidation(bodyTagCode).findings).toHaveLength(
+      1
+    );
   });
 
   test("reports CSS syntax warnings alongside balanced noscript, bare CSS, and unclosed comment warnings without blocking", () => {
-    const noscriptFindings = getProjectCustomCodeFindings(
+    const noscriptFindings = getProjectCustomCodeValidation(
       '<noscript><img src="/p"></noscript><style>a { color red; }</style>'
-    );
+    ).findings;
     expect(noscriptFindings).toHaveLength(1);
     expect(noscriptFindings[0]).toMatchObject({
       ruleId: "project-custom-code",
@@ -286,9 +287,9 @@ describe("html-code-validation", () => {
       location: {},
     });
 
-    const bareCssFindings = getProjectCustomCodeFindings(
+    const bareCssFindings = getProjectCustomCodeValidation(
       "body { color: red; }<style>a { color red; }</style>"
-    );
+    ).findings;
     expect(bareCssFindings).toHaveLength(2);
     expect(bareCssFindings[0]).toEqual({
       ruleId: "bare-css-in-custom-code",
@@ -303,9 +304,9 @@ describe("html-code-validation", () => {
       location: {},
     });
 
-    const unclosedCommentWithCssWarning = getProjectCustomCodeFindings(
+    const unclosedCommentWithCssWarning = getProjectCustomCodeValidation(
       "<style>a { color red; }</style><!-- unclosed"
-    );
+    ).findings;
     expect(unclosedCommentWithCssWarning).toHaveLength(2);
     expect(unclosedCommentWithCssWarning[0]).toEqual({
       ruleId: "project-custom-code",
@@ -491,5 +492,75 @@ describe("html-code-validation", () => {
       from: 0,
       to: overLimit.length,
     });
+  });
+
+  test("covers additional head/CSS/HTML edge cases (style types, css-tree limitations, nbsp text, document-wrapper tags, non-blocking quirks)", () => {
+    // Non-CSS style type with surrounding spaces is ignored; uppercase/empty style types and <noscript><style> validate CSS.
+    expect(
+      getProjectCustomCodeValidation(
+        '<style type=" text/css ">invalid {</style>'
+      ).findings
+    ).toEqual([]);
+    for (const [code, expectedMessage] of [
+      ['<style type="TEXT/CSS">body { color }</style>', "Colon is expected"],
+      ['<style type="">body { color }</style>', "Colon is expected"],
+      [
+        "<noscript><style>body { color }</style></noscript>",
+        "Colon is expected",
+      ],
+      [
+        "<style>@font-face { font-family: x; src: url(x.woff2); .child { color: red } }</style>",
+        "Identifier is expected",
+      ],
+      [
+        "<style>@function --negate(--x <number>) returns <number> { result: calc(-1 * var(--x)); }</style>",
+        '")" is expected',
+      ],
+    ] as const) {
+      expect(getProjectCustomCodeValidation(code).findings).toEqual([
+        {
+          ruleId: "project-custom-code",
+          severity: "warning",
+          message: expectedMessage,
+          location: {},
+        },
+      ]);
+    }
+
+    // Vendor-prefixed bare at-rule warns as bare CSS.
+    expect(
+      getProjectCustomCodeValidation(
+        "@-webkit-keyframes spin { from { opacity: 0 } to { opacity: 1 } }"
+      ).findings[0]?.ruleId
+    ).toBe("bare-css-in-custom-code");
+
+    // Non-ASCII nbsp, unclosed CDATA, and <div /></div> warn without blocking.
+    for (const warningCode of [
+      '&nbsp;<meta name="description" content="Example">',
+      '\u00a0<meta name="description" content="Example">',
+      "<![CDATA[unclosed",
+      "<div /></div>",
+    ]) {
+      const { findings } = getProjectCustomCodeValidation(warningCode);
+      expect(findings.length).toBeGreaterThan(0);
+      expect(findings.every(({ severity }) => severity === "warning")).toBe(
+        true
+      );
+    }
+
+    // Document-wrapper and self-closing raw-text tags block structurally.
+    for (const blockingCode of [
+      '<!doctype html><meta name="a" content="b">',
+      '<head><meta name="a" content="b"></head>',
+      "</head><body><div>hi</div>",
+      "<body><div>hi</div></body>",
+      "<style />",
+      '<script src="/app.js" />',
+      "<meta></meta>",
+    ]) {
+      expect(getProjectCustomCodeValidation(blockingCode).issues).toHaveLength(
+        1
+      );
+    }
   });
 });

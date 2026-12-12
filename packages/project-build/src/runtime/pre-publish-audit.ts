@@ -15,7 +15,7 @@ import {
 } from "../build-integrity";
 import type { ProjectSettings } from "../shared/project-settings";
 import { isTreeSatisfyingContentModel } from "./content-model";
-import { getProjectCustomCodeFindings } from "./html-code-validation";
+import { getProjectCustomCodeValidation } from "./html-code-validation";
 
 export type PrePublishAuditFinding = {
   ruleId: string;
@@ -227,7 +227,9 @@ const checkDeprecatedWebhookForms: PrePublishAuditCheck = ({
 const checkProjectCustomCode: PrePublishAuditCheck = ({
   pages,
   projectSettings,
-}) => getProjectCustomCodeFindings((projectSettings?.meta ?? pages.meta)?.code);
+}) =>
+  getProjectCustomCodeValidation((projectSettings?.meta ?? pages.meta)?.code)
+    .findings;
 
 const prePublishAuditChecks: PrePublishAuditCheck[] = [
   checkHtmlContentModel,

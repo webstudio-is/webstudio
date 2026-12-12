@@ -316,20 +316,6 @@ test("applies native lint diagnostics and autofix inside the maximized editor di
   });
 });
 
-test("caps custom code editor diagnostics with the shared 500-finding audit limit", () => {
-  const manyWarningsCode = "<style>a{color red;}</style>".repeat(505);
-  expect(manyWarningsCode.length).toBeLessThan(50_000);
-
-  const diagnostics = getHtmlCodeEditorDiagnostics(manyWarningsCode, "head");
-  expect(diagnostics).toHaveLength(500);
-  expect(diagnostics.at(-1)).toEqual({
-    from: 0,
-    to: manyWarningsCode.length,
-    severity: "warning",
-    message: "6 additional audit findings were omitted from this report.",
-  });
-});
-
 test("applies clickable native Fix automatically action in Project Settings and omits autofix for over-limit code", async () => {
   $projectSettings.set({
     meta: { code: `<meta name="a">\n<div>unclosed` },
