@@ -1,6 +1,7 @@
 import { createElement } from "react";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import type { Diagnostic } from "@codemirror/lint";
 import { userEvent } from "@vitest/browser/context";
 import { describe, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
@@ -10,33 +11,36 @@ import {
   HtmlCodeEditor,
 } from "./html-code-editor";
 
-const createStubView = (initialDoc: string) => {
-  let doc = initialDoc;
-  const dispatch = vi.fn(
-    (spec: { changes?: { from: number; to: number; insert: string } }) => {
-      if (spec.changes) {
-        doc =
-          doc.slice(0, spec.changes.from) +
-          spec.changes.insert +
-          doc.slice(spec.changes.to);
-      }
-    }
+const applyDiagnosticAction = (
+  diagnostic: Diagnostic,
+  initialDoc: string,
+  options?: { extensions?: Extension[]; disabledFieldset?: boolean }
+) => {
+  const host = document.createElement(
+    options?.disabledFieldset ? "fieldset" : "div"
   );
-  const view = {
-    state: {
-      readOnly: false,
-      facet: () => true,
-      doc: {
-        toString: () => doc,
-        get length() {
-          return doc.length;
-        },
-      },
-    },
-    dom: { closest: () => null },
-    dispatch,
-  } as unknown as EditorView;
-  return { view, dispatch, getDoc: () => doc };
+  if (host instanceof HTMLFieldSetElement) {
+    host.disabled = true;
+  }
+  document.body.appendChild(host);
+  const view = new EditorView({
+    parent: host,
+    state: EditorState.create({
+      doc: initialDoc,
+      extensions: options?.extensions,
+    }),
+  });
+  const dispatch = vi.spyOn(view, "dispatch");
+  try {
+    diagnostic.actions![0]!.apply(view, diagnostic.from, diagnostic.to);
+    return {
+      doc: view.state.doc.toString(),
+      dispatched: dispatch.mock.calls.length,
+    };
+  } finally {
+    view.destroy();
+    host.remove();
+  }
 };
 
 describe("getHtmlCodeEditorDiagnostics", () => {
@@ -47,10 +51,9 @@ describe("getHtmlCodeEditorDiagnostics", () => {
       expect(diagnostic?.severity).toBe("warning");
       expect(diagnostic?.message).toBe("Entered HTML has a validation error.");
       expect(diagnostic?.actions?.[0]?.name).toBe("Fix automatically");
-
-      const { view, getDoc } = createStubView(duplicateAttr);
-      diagnostic!.actions![0]!.apply(view, diagnostic!.from, diagnostic!.to);
-      expect(getDoc()).toBe('<meta name="a">');
+      expect(applyDiagnosticAction(diagnostic!, duplicateAttr).doc).toBe(
+        '<meta name="a">'
+      );
     }
 
     const bareCss = "body { color: red; }";
@@ -58,10 +61,9 @@ describe("getHtmlCodeEditorDiagnostics", () => {
       const [diagnostic] = getHtmlCodeEditorDiagnostics(bareCss, context);
       expect(diagnostic?.severity).toBe("warning");
       expect(diagnostic?.message).not.toContain("Publish warning");
-
-      const { view, getDoc } = createStubView(bareCss);
-      diagnostic!.actions![0]!.apply(view, diagnostic!.from, diagnostic!.to);
-      expect(getDoc()).toBe(`<style>\n${bareCss}\n</style>`);
+      expect(applyDiagnosticAction(diagnostic!, bareCss).doc).toBe(
+        `<style>\n${bareCss}\n</style>`
+      );
     }
   });
 
@@ -70,22 +72,13 @@ describe("getHtmlCodeEditorDiagnostics", () => {
       "<div><span></div>",
       "body"
     );
-    const valid = createStubView("<div>fixed</div>");
-    staleHtmlDiag!.actions![0]!.apply(
-      valid.view,
-      staleHtmlDiag!.from,
-      staleHtmlDiag!.to
-    );
-    expect(valid.dispatch).not.toHaveBeenCalled();
-    expect(valid.getDoc()).toBe("<div>fixed</div>");
-
-    const edited = createStubView("<div><span>newer</div>");
-    staleHtmlDiag!.actions![0]!.apply(
-      edited.view,
-      staleHtmlDiag!.from,
-      staleHtmlDiag!.to
-    );
-    expect(edited.getDoc()).toBe("<div><span>newer</span></div>");
+    expect(applyDiagnosticAction(staleHtmlDiag!, "<div>fixed</div>")).toEqual({
+      doc: "<div>fixed</div>",
+      dispatched: 0,
+    });
+    expect(
+      applyDiagnosticAction(staleHtmlDiag!, "<div><span>newer</div>").doc
+    ).toBe("<div><span>newer</span></div>");
 
     // Document changed from bare-CSS warning to structurally broken HTML error:
     // ruleId and severity no longer match, so the stale bare-CSS action must no-op.
@@ -93,14 +86,12 @@ describe("getHtmlCodeEditorDiagnostics", () => {
       "body { color: red; }",
       "head"
     );
-    const mismatched = createStubView("<div><span></div>");
-    staleBareCssDiag!.actions![0]!.apply(
-      mismatched.view,
-      staleBareCssDiag!.from,
-      staleBareCssDiag!.to
-    );
-    expect(mismatched.dispatch).not.toHaveBeenCalled();
-    expect(mismatched.getDoc()).toBe("<div><span></div>");
+    expect(
+      applyDiagnosticAction(staleBareCssDiag!, "<div><span></div>")
+    ).toEqual({
+      doc: "<div><span></div>",
+      dispatched: 0,
+    });
   });
 
   test("caps diagnostics at 500 findings with plain truncation message in both body and head contexts", () => {
@@ -129,37 +120,16 @@ describe("getHtmlCodeEditorDiagnostics", () => {
     expect(withoutFix?.actions).toBeUndefined();
 
     const [withFix] = getHtmlCodeEditorDiagnostics(broken, "body");
-    const action = withFix?.actions?.[0];
-    expect(action).toBeDefined();
-
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    try {
-      for (const extensions of [
-        [EditorState.readOnly.of(true)],
-        [EditorView.editable.of(false)],
-      ]) {
-        const view = new EditorView({
-          parent: container,
-          state: EditorState.create({ doc: broken, extensions }),
-        });
-        action!.apply(view, withFix!.from, withFix!.to);
-        expect(view.state.doc.toString()).toBe(broken);
-        view.destroy();
-      }
-
-      const fieldset = document.createElement("fieldset");
-      fieldset.disabled = true;
-      container.appendChild(fieldset);
-      const disabledView = new EditorView({
-        parent: fieldset,
-        state: EditorState.create({ doc: broken }),
+    expect(withFix?.actions?.[0]).toBeDefined();
+    for (const options of [
+      { extensions: [EditorState.readOnly.of(true)] },
+      { extensions: [EditorView.editable.of(false)] },
+      { disabledFieldset: true },
+    ]) {
+      expect(applyDiagnosticAction(withFix!, broken, options)).toEqual({
+        doc: broken,
+        dispatched: 0,
       });
-      action!.apply(disabledView, withFix!.from, withFix!.to);
-      expect(disabledView.state.doc.toString()).toBe(broken);
-      disabledView.destroy();
-    } finally {
-      container.remove();
     }
   });
 
