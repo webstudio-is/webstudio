@@ -23,14 +23,23 @@ const pressedStateStyle = {
   backgroundColor: cssVar("--overlay-interaction-pressed"),
 };
 
-const disabledVariantStyles = {
+const selectedStateSelector =
+  "&[data-state=on], &[aria-pressed=true], &[aria-selected=true], &[aria-checked=true]";
+
+const createDisabledVariantStyles = (selectedBackground: string) => ({
   "&:disabled, &[aria-disabled=true]": {
     color: cssVar("--foreground-disabled"),
-    "&:hover, &:active": {
+    "&:hover, &[data-hovered=true], &:active": {
       background: "transparent",
     },
+    [selectedStateSelector]: {
+      background: selectedBackground,
+      "&:hover, &[data-hovered=true], &:active": {
+        background: selectedBackground,
+      },
+    },
   },
-};
+});
 
 export const IconButton = styled("button", {
   // reset styles
@@ -83,22 +92,21 @@ export const IconButton = styled("button", {
         // According to the design https://www.figma.com/file/sfCE7iLS0k25qCxiifQNLE/%F0%9F%93%9A-Webstudio-Library?node-id=4-3199&t=lpT9jFuaiUnz1Foa-0
         // only the default variant has different toggle state
         // https://www.radix-ui.com/docs/primitives/components/toggle#root
-        "&[data-state=on], &[aria-pressed=true], &[aria-selected=true], &[aria-checked=true]":
-          {
-            backgroundColor: cssVar("--overlay-interaction-hover"),
-            borderColor: "transparent",
+        [selectedStateSelector]: {
+          backgroundColor: cssVar("--overlay-interaction-hover"),
+          borderColor: "transparent",
 
-            "&:hover, &[data-hovered=true]": {
-              background: cssVar("--overlay-interaction-pressed"),
-            },
-            "&:active": {
-              background: cssVar("--overlay-interaction-pressed"),
-            },
+          "&:hover, &[data-hovered=true]": {
+            background: cssVar("--overlay-interaction-pressed"),
           },
+          "&:active": {
+            background: cssVar("--overlay-interaction-pressed"),
+          },
+        },
         "&[data-focused=true], &:focus-visible": {
           borderColor: cssVar("--border-focus"),
         },
-        ...disabledVariantStyles,
+        ...createDisabledVariantStyles(cssVar("--overlay-interaction-hover")),
       },
 
       preset: {
@@ -111,7 +119,7 @@ export const IconButton = styled("button", {
         "&:active": {
           background: selectedControlPressedBackground,
         },
-        ...disabledVariantStyles,
+        ...createDisabledVariantStyles(selectedControlBackground),
       },
 
       local: {
@@ -127,7 +135,7 @@ export const IconButton = styled("button", {
             cssVar("--overlay-interaction-pressed")
           ),
         },
-        ...disabledVariantStyles,
+        ...createDisabledVariantStyles(styleSourceColor.local.background),
       },
 
       overwritten: {
@@ -145,7 +153,7 @@ export const IconButton = styled("button", {
             cssVar("--overlay-interaction-pressed")
           ),
         },
-        ...disabledVariantStyles,
+        ...createDisabledVariantStyles(styleSourceColor.overwritten.background),
       },
 
       remote: {
@@ -163,7 +171,7 @@ export const IconButton = styled("button", {
             cssVar("--overlay-interaction-pressed")
           ),
         },
-        ...disabledVariantStyles,
+        ...createDisabledVariantStyles(styleSourceColor.remote.background),
       },
     },
     state: {
