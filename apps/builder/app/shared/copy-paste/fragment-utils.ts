@@ -1,4 +1,4 @@
-import type { WebstudioFragment } from "@webstudio-is/sdk";
+import { ROOT_INSTANCE_ID, type WebstudioFragment } from "@webstudio-is/sdk";
 import {
   breakpointPasteLimitWarning,
   resolveFragmentRootStyleConflicts,
@@ -15,6 +15,29 @@ import { resolveRootStyleConflicts } from "../resolve-root-style-conflicts";
 
 export const hasFragmentData = (fragment: WebstudioFragment) =>
   fragment.children.length > 0 || fragment.styleSources.length > 0;
+
+const hasFragmentRootLocalStyles = (fragment: WebstudioFragment) => {
+  const rootSelection = fragment.styleSourceSelections.find(
+    (selection) => selection.instanceId === ROOT_INSTANCE_ID
+  );
+  if (rootSelection === undefined || rootSelection.values.length === 0) {
+    return false;
+  }
+  const localStyleSourceIds = new Set(
+    fragment.styleSources
+      .filter((styleSource) => styleSource.type === "local")
+      .map((styleSource) => styleSource.id)
+  );
+  const rootLocalStyleSourceIds = new Set(
+    rootSelection.values.filter((id) => localStyleSourceIds.has(id))
+  );
+  if (rootLocalStyleSourceIds.size === 0) {
+    return false;
+  }
+  return fragment.styles.some((style) =>
+    rootLocalStyleSourceIds.has(style.styleSourceId)
+  );
+};
 
 export const reportFragmentContentModelWarnings = (
   warnings: FragmentContentModelWarning[]
@@ -41,19 +64,22 @@ export const insertFragmentWithBreakpointWarning = async (
   if (conflictResolution === "cancel") {
     return false;
   }
-  const targetData = getWebstudioData();
-  const rootStyleConflictResolution = await resolveRootStyleConflicts({
-    fragment,
-    targetData,
-  });
-  if (rootStyleConflictResolution === "cancel") {
-    return false;
+  let resolvedFragment = fragment;
+  if (hasFragmentRootLocalStyles(fragment)) {
+    const targetData = getWebstudioData();
+    const rootStyleConflictResolution = await resolveRootStyleConflicts({
+      fragment,
+      targetData,
+    });
+    if (rootStyleConflictResolution === "cancel") {
+      return false;
+    }
+    resolvedFragment = resolveFragmentRootStyleConflicts({
+      fragment,
+      targetData,
+      resolution: rootStyleConflictResolution,
+    });
   }
-  const resolvedFragment = resolveFragmentRootStyleConflicts({
-    fragment,
-    targetData,
-    resolution: rootStyleConflictResolution,
-  });
   return insertWebstudioFragmentAt(
     resolvedFragment,
     insertable,

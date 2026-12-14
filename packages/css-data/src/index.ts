@@ -1,3 +1,4 @@
+/// <reference path="./css-tree.d.ts" />
 import type { KeyframesProperty } from "@webstudio-is/css-engine";
 import { keywordValues as generatedKeywordValues } from "./__generated__/keyword-values";
 import { properties as generatedProperties } from "./__generated__/properties";
