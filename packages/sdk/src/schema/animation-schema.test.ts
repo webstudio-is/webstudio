@@ -36,3 +36,47 @@ test("normalizes authored animation actions", () => {
     ],
   });
 });
+
+test("accepts infinitely repeating view animations", () => {
+  const animationActionInput = createAnimationActionInput({ parseCssValue });
+
+  expect(
+    animationActionInput.parse({
+      type: "view",
+      animations: [
+        {
+          timing: {
+            duration: { type: "unit", value: 11, unit: "s" },
+            iterations: "infinite",
+          },
+          keyframes: [
+            { styles: { transform: "translateX(0%)" } },
+            { styles: { transform: "translateX(-50%)" } },
+          ],
+        },
+      ],
+    })
+  ).toMatchObject({
+    type: "view",
+    animations: [
+      {
+        timing: {
+          duration: { type: "unit", value: 11, unit: "s" },
+          iterations: "infinite",
+        },
+        keyframes: [
+          {
+            styles: {
+              transform: parseCssValue("transform", "translateX(0%)"),
+            },
+          },
+          {
+            styles: {
+              transform: parseCssValue("transform", "translateX(-50%)"),
+            },
+          },
+        ],
+      },
+    ],
+  });
+});

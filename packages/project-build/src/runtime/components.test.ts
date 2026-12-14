@@ -1859,7 +1859,7 @@ test("rejects unsupported css rules after interpolation", async () => {
       '<ws.element ws:tag="div" ws:style={css`${"@keyframes pulse { 0% { opacity: 0; } 100% { opacity: 1; } }"} animation-name: pulse;`} />'
     )
   ).rejects.toThrow(
-    "css templates do not support selectors or at-rules such as @keyframes"
+    'For keyframe animations, search components with {"brief":"animation"}, then inspect @webstudio-is/sdk-components-animation:AnimateChildren with components.get.'
   );
 });
 
