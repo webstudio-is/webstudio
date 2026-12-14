@@ -1,5 +1,6 @@
 import {
   FontFaceRule,
+  KeyframesRule,
   MediaRule,
   MixinRule,
   NestingRule,
@@ -10,6 +11,7 @@ import {
 import { compareMedia } from "./compare-media";
 import { StyleElement, FakeStyleElement } from "./style-element";
 import type { TransformValue } from "./to-value";
+import type { KeyframesValue } from "../schema";
 
 export class StyleSheet {
   #cssText = "";
@@ -18,6 +20,7 @@ export class StyleSheet {
   #mixinRules: Map<string, MixinRule> = new Map();
   nestingRules: Map<string, NestingRule> = new Map();
   #fontFaceRules: Array<FontFaceRule> = [];
+  #keyframesRules: Map<string, KeyframesRule> = new Map();
   #transformValue?: TransformValue;
   #element: StyleElement | FakeStyleElement;
   constructor(element: StyleElement | FakeStyleElement) {
@@ -72,6 +75,14 @@ export class StyleSheet {
   addFontFaceRule(options: FontFaceOptions) {
     return this.#fontFaceRules.push(new FontFaceRule(options));
   }
+  setKeyframesRule(id: string, name: string, value: KeyframesValue) {
+    const rule = new KeyframesRule(name, value);
+    this.#keyframesRules.set(id, rule);
+    return rule;
+  }
+  deleteKeyframesRule(id: string) {
+    this.#keyframesRules.delete(id);
+  }
   generateWith({
     nestingRules,
     transformValue,
@@ -84,6 +95,12 @@ export class StyleSheet {
     css.push(...this.#fontFaceRules.map((rule) => rule.cssText));
     for (const plaintextRule of this.#plainRules.values()) {
       css.push(plaintextRule.cssText);
+    }
+    for (const keyframesRule of this.#keyframesRules.values()) {
+      const cssText = keyframesRule.toString({ transformValue });
+      if (cssText !== "") {
+        css.push(cssText);
+      }
     }
 
     const sortedMediaRules = Array.from(this.#mediaRules.values()).sort(
@@ -117,6 +134,7 @@ export class StyleSheet {
     this.nestingRules.clear();
     this.#plainRules.clear();
     this.#fontFaceRules = [];
+    this.#keyframesRules.clear();
   }
   render() {
     this.#element.mount();

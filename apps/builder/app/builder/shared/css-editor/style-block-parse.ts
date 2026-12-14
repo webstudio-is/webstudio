@@ -37,7 +37,8 @@ export const cssBlockLanguage = cssLanguage.configure({ top: "Styles" });
 export const blockCompletionSource =
   (
     availableVariables: ReadonlyArray<{ value: string }>,
-    cssVars: Map<string, string>
+    cssVars: Map<string, string>,
+    availableAnimations: ReadonlyArray<string> = []
   ): CompletionSource =>
   async (context) => {
     const completion = await cssCompletionSource(context);
@@ -95,7 +96,8 @@ export const blockCompletionSource =
       });
       const result = await blockCompletionSource(
         availableVariables,
-        cssVars
+        cssVars,
+        availableAnimations
       )(new CompletionContext(lineState, pos - line.from, context.explicit));
       return (
         result && {
@@ -114,6 +116,13 @@ export const blockCompletionSource =
         ? state.doc.sliceString(propertyNode.from, propertyNode.to)
         : "";
       const keywords = keywordValues[property as CssProperty] ?? [];
+      const animationOptions =
+        property === "animation-name" || property === "animation"
+          ? availableAnimations.map((name) => ({
+              label: name,
+              type: "keyword",
+            }))
+          : [];
       return {
         from:
           node.name === "VariableName"
@@ -126,6 +135,7 @@ export const blockCompletionSource =
             ? node.to
             : undefined,
         options: [
+          ...animationOptions,
           ...keywords.map((value) => ({ label: value, type: "keyword" })),
           ...availableVariables.map(({ value }) => ({
             label: `var(--${value})`,

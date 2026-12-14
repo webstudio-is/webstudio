@@ -9,6 +9,7 @@ import {
 import {
   createRegularStyleSheet,
   FakeStyleElement,
+  getScopedKeyframesCssName,
 } from "@webstudio-is/css-engine";
 
 // polyfill CSS.escape for Node environment
@@ -20,8 +21,14 @@ import {
   $temporaryTagStyleId,
 } from "~/shared/nano-states";
 import { $allSelectedInstanceSelectors } from "~/shared/nano-states/instance-selection";
-import { $breakpoints, $instances, $styles } from "~/shared/sync/data-stores";
-import { __testing__, mountStyles } from "./styles";
+import {
+  $breakpoints,
+  $instances,
+  $styles,
+  $styleSources,
+  $styleSourceSelections,
+} from "~/shared/sync/data-stores";
+import { __testing__, mountStyles, subscribeStyles } from "./styles";
 
 const {
   getEphemeralProperty,
@@ -1242,4 +1249,689 @@ describe("simulateConditionBreakpoints", () => {
     // Empty condition doesn't parse, so it passes through unchanged
     expect(result.get("empty")).toEqual(emptyCondition);
   });
+});
+
+test("canvas user-styles emits scoped @keyframes and rewrites animation-name", async () => {
+  const previous = {
+    breakpoints: $breakpoints.get(),
+    styleSources: $styleSources.get(),
+    styleSourceSelections: $styleSourceSelections.get(),
+    styles: $styles.get(),
+  };
+  mountStyles();
+  const unsubscribe = subscribeStyles();
+  try {
+    const kfDecl = createStyleDecl({
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fadeIn",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    });
+    const animDecl = createStyleDecl({
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    });
+    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+    $styleSources.set(
+      new Map([
+        ["root-local", { type: "local", id: "root-local" }],
+        ["box-local", { type: "local", id: "box-local" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+        ["box-1", { instanceId: "box-1", values: ["box-local"] }],
+      ])
+    );
+    $styles.set(
+      new Map([
+        ["root-local:base:@keyframes fadeIn:", kfDecl],
+        ["box-local:base:animationName:", animDecl],
+      ])
+    );
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    const scopedName = getScopedKeyframesCssName({
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      name: "fadeIn",
+    });
+    const cssText =
+      document.querySelector('style[data-webstudio="user-styles"]')
+        ?.textContent ?? "";
+    expect(cssText).toContain(`@keyframes ${scopedName}`);
+    expect(cssText).toContain(`--ws-kf-fadeIn: ${scopedName}`);
+    expect(cssText).toContain("var(--ws-kf-fadeIn, fadeIn)");
+  } finally {
+    unsubscribe();
+    $styles.set(previous.styles);
+    $styleSourceSelections.set(previous.styleSourceSelections);
+    $styleSources.set(previous.styleSources);
+    $breakpoints.set(previous.breakpoints);
+  }
+});
+
+test("canvas styles rewrite animation shorthand only for in-scope keyframes and isolate siblings", async () => {
+  const previous = {
+    instances: $instances.get(),
+    styles: $styles.get(),
+    styleSourceSelections: $styleSourceSelections.get(),
+    styleSources: $styleSources.get(),
+    breakpoints: $breakpoints.get(),
+  };
+  mountStyles();
+  const unsubscribe = subscribeStyles();
+  try {
+    const pulseKfDecl = createStyleDecl({
+      styleSourceId: "cardA-local",
+      breakpointId: "base",
+      property: "@keyframes pulse",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.4 } },
+          },
+        ],
+      },
+    });
+    const sharedTokenAnimDecl = {
+      styleSourceId: "shared-token",
+      breakpointId: "base",
+      property: "animation",
+      value: {
+        type: "unparsed",
+        value: "pulse 1s ease-in, externalSpin 2s linear",
+      },
+    } as unknown as StyleDecl;
+    const childAAnimDecl = {
+      styleSourceId: "childA-local",
+      breakpointId: "base",
+      property: "animation",
+      value: {
+        type: "unparsed",
+        value: "pulse 500ms ease-out",
+      },
+    } as unknown as StyleDecl;
+    const cardBAnimNameDecl = createStyleDecl({
+      styleSourceId: "cardB-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "pulse" },
+    });
+
+    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+    $instances.set(
+      new Map([
+        [
+          "page",
+          {
+            type: "instance",
+            id: "page",
+            component: "Body",
+            children: [
+              { type: "id", value: "cardA" },
+              { type: "id", value: "cardB" },
+            ],
+          },
+        ],
+        [
+          "cardA",
+          {
+            type: "instance",
+            id: "cardA",
+            component: "Box",
+            children: [{ type: "id", value: "childA" }],
+          },
+        ],
+        [
+          "childA",
+          {
+            type: "instance",
+            id: "childA",
+            component: "Box",
+            children: [],
+          },
+        ],
+        [
+          "cardB",
+          {
+            type: "instance",
+            id: "cardB",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ])
+    );
+    $styleSources.set(
+      new Map([
+        ["cardA-local", { type: "local", id: "cardA-local" }],
+        ["childA-local", { type: "local", id: "childA-local" }],
+        ["cardB-local", { type: "local", id: "cardB-local" }],
+        ["shared-token", { type: "token", id: "shared-token", name: "Shared" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          "cardA",
+          { instanceId: "cardA", values: ["shared-token", "cardA-local"] },
+        ],
+        ["childA", { instanceId: "childA", values: ["childA-local"] }],
+        [
+          "cardB",
+          { instanceId: "cardB", values: ["shared-token", "cardB-local"] },
+        ],
+      ])
+    );
+    $styles.set(
+      new Map([
+        ["cardA-local:base:@keyframes pulse:", pulseKfDecl],
+        ["shared-token:base:animation:", sharedTokenAnimDecl],
+        ["childA-local:base:animation:", childAAnimDecl],
+        ["cardB-local:base:animationName:", cardBAnimNameDecl],
+      ])
+    );
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    const cssText =
+      document.querySelector('style[data-webstudio="user-styles"]')
+        ?.textContent ?? "";
+
+    const getBlock = (id: string) => {
+      const marker = `[data-ws-id="${id}"] {`;
+      const start = cssText.indexOf(marker);
+      const end = start === -1 ? -1 : cssText.indexOf("}", start);
+      return start === -1 || end === -1 ? "" : cssText.slice(start, end + 1);
+    };
+
+    const cardABlock = getBlock("cardA");
+    const childABlock = getBlock("childA");
+    const cardBBlock = getBlock("cardB");
+
+    // cardA and childA bind in-scope pulse and keep externalSpin raw
+    expect(cardABlock).toContain(
+      "var(--ws-kf-pulse, pulse) 1s ease-in, externalSpin 2s linear"
+    );
+    expect(childABlock).toContain("var(--ws-kf-pulse, pulse) 500ms ease-out");
+
+    // Sibling cardB must NOT bind out-of-scope pulse in either shorthand or animation-name
+    expect(cardBBlock).toContain("pulse 1s ease-in, externalSpin 2s linear");
+    expect(cardBBlock).not.toContain("var(--ws-kf-pulse");
+
+    // Moving cardB inside cardA brings pulse into scope; moving it back reverts
+    $instances.set(
+      new Map([
+        [
+          "page",
+          {
+            type: "instance",
+            id: "page",
+            component: "Body",
+            children: [{ type: "id", value: "cardA" }],
+          },
+        ],
+        [
+          "cardA",
+          {
+            type: "instance",
+            id: "cardA",
+            component: "Box",
+            children: [
+              { type: "id", value: "childA" },
+              { type: "id", value: "cardB" },
+            ],
+          },
+        ],
+        [
+          "childA",
+          {
+            type: "instance",
+            id: "childA",
+            component: "Box",
+            children: [],
+          },
+        ],
+        [
+          "cardB",
+          {
+            type: "instance",
+            id: "cardB",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ])
+    );
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    const movedCssText =
+      document.querySelector('style[data-webstudio="user-styles"]')
+        ?.textContent ?? "";
+    const movedStart = movedCssText.indexOf('[data-ws-id="cardB"] {');
+    const movedEnd =
+      movedStart === -1 ? -1 : movedCssText.indexOf("}", movedStart);
+    const movedCardBBlock =
+      movedStart === -1 || movedEnd === -1
+        ? ""
+        : movedCssText.slice(movedStart, movedEnd + 1);
+    expect(movedCardBBlock).toContain(
+      "var(--ws-kf-pulse, pulse) 1s ease-in, externalSpin 2s linear"
+    );
+    expect(movedCardBBlock).toContain("var(--ws-kf-pulse, pulse)");
+  } finally {
+    unsubscribe();
+    $instances.set(previous.instances);
+    $styles.set(previous.styles);
+    $styleSourceSelections.set(previous.styleSourceSelections);
+    $styleSources.set(previous.styleSources);
+    $breakpoints.set(previous.breakpoints);
+  }
+});
+
+test("canvas styles bind overlapping mobile/hover/ancestor-state keyframes with fallback and isolate disjoint contexts", async () => {
+  const previous = {
+    instances: $instances.get(),
+    styles: $styles.get(),
+    styleSourceSelections: $styleSourceSelections.get(),
+    styleSources: $styleSources.get(),
+    breakpoints: $breakpoints.get(),
+  };
+  mountStyles();
+  const unsubscribe = subscribeStyles();
+  try {
+    const kfValue: StyleDecl["value"] = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    };
+
+    $breakpoints.set(
+      new Map([
+        ["base", { id: "base", label: "Base" }],
+        ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+        ["desktop", { id: "desktop", label: "Desktop", minWidth: 1280 }],
+      ])
+    );
+    $instances.set(
+      new Map([
+        [
+          "box",
+          {
+            type: "instance",
+            id: "box",
+            component: "Box",
+            children: [{ type: "id", value: "child" }],
+          },
+        ],
+        [
+          "child",
+          {
+            type: "instance",
+            id: "child",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ])
+    );
+    $styleSources.set(
+      new Map([
+        ["root-local", { type: "local", id: "root-local" }],
+        ["box-local", { type: "local", id: "box-local" }],
+        ["child-local", { type: "local", id: "child-local" }],
+        ["tag-div", { type: "tag", id: "tag-div", tag: "div" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+        ["box", { instanceId: "box", values: ["box-local"] }],
+        ["child", { instanceId: "child", values: ["child-local"] }],
+      ])
+    );
+    $styles.set(
+      new Map<string, StyleDecl>([
+        [
+          "root-local:base:@keyframes baseFade:",
+          createStyleDecl({
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes baseFade",
+            value: kfValue,
+          }),
+        ],
+        [
+          "box-local:base:@keyframes hoverGlow::hover",
+          createStyleDecl({
+            styleSourceId: "box-local",
+            breakpointId: "base",
+            state: ":hover",
+            property: "@keyframes hoverGlow",
+            value: kfValue,
+          }),
+        ],
+        [
+          "box-local:mobile:@keyframes mobilePop:",
+          createStyleDecl({
+            styleSourceId: "box-local",
+            breakpointId: "mobile",
+            property: "@keyframes mobilePop",
+            value: kfValue,
+          }),
+        ],
+        [
+          "box-local:base:@keyframes beforeOnly:::before",
+          createStyleDecl({
+            styleSourceId: "box-local",
+            breakpointId: "base",
+            state: "::before",
+            property: "@keyframes beforeOnly",
+            value: kfValue,
+          }),
+        ],
+        // Box base binds baseFade, hoverGlow (on hover), mobilePop (on mobile); does NOT bind beforeOnly
+        [
+          "box-local:base:animation:",
+          {
+            styleSourceId: "box-local",
+            breakpointId: "base",
+            property: "animation",
+            value: {
+              type: "unparsed",
+              value:
+                "baseFade 1s, hoverGlow 300ms ease, mobilePop 200ms, beforeOnly 100ms",
+            },
+          } as unknown as StyleDecl,
+        ],
+        // Child base inherits ancestor box:hover hoverGlow and box mobile mobilePop, not box::before
+        [
+          "child-local:base:animation:",
+          {
+            styleSourceId: "child-local",
+            breakpointId: "base",
+            property: "animation",
+            value: {
+              type: "unparsed",
+              value: "hoverGlow 300ms, mobilePop 200ms, beforeOnly 100ms",
+            },
+          } as unknown as StyleDecl,
+        ],
+        // Child desktop (min 1280) is disjoint from mobilePop (max 767)
+        [
+          "child-local:desktop:animationName:",
+          createStyleDecl({
+            styleSourceId: "child-local",
+            breakpointId: "desktop",
+            property: "animationName",
+            value: { type: "unparsed", value: "baseFade, mobilePop" },
+          }),
+        ],
+        // Tag div: mobile-only keyframe binds on base tag rule, NOT on disjoint desktop tag rule
+        [
+          "tag-div:mobile:@keyframes tagMobile:",
+          createStyleDecl({
+            styleSourceId: "tag-div",
+            breakpointId: "mobile",
+            property: "@keyframes tagMobile",
+            value: kfValue,
+          }),
+        ],
+        [
+          "tag-div:base:animationName:",
+          createStyleDecl({
+            styleSourceId: "tag-div",
+            breakpointId: "base",
+            property: "animationName",
+            value: { type: "unparsed", value: "baseFade, tagMobile" },
+          }),
+        ],
+        [
+          "tag-div:desktop:animationName:",
+          createStyleDecl({
+            styleSourceId: "tag-div",
+            breakpointId: "desktop",
+            property: "animationName",
+            value: { type: "unparsed", value: "baseFade, tagMobile" },
+          }),
+        ],
+      ])
+    );
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    const userCss =
+      document.querySelector('style[data-webstudio="user-styles"]')
+        ?.textContent ?? "";
+    const tagCss =
+      document.querySelector('style[data-webstudio="tag-style-styles"]')
+        ?.textContent ?? "";
+
+    // Box base binds overlapping baseFade, hoverGlow, mobilePop; keeps beforeOnly raw
+    expect(userCss).toContain(
+      "var(--ws-kf-baseFade, baseFade) 1s, var(--ws-kf-hoverGlow, hoverGlow) 300ms ease, var(--ws-kf-mobilePop, mobilePop) 200ms, beforeOnly 100ms"
+    );
+    // Child base inherits box:hover and mobilePop; keeps beforeOnly raw
+    expect(userCss).toContain(
+      "var(--ws-kf-hoverGlow, hoverGlow) 300ms, var(--ws-kf-mobilePop, mobilePop) 200ms, beforeOnly 100ms"
+    );
+    // Child desktop is disjoint from mobilePop
+    expect(userCss).toContain("var(--ws-kf-baseFade, baseFade), mobilePop");
+    // Tag div: base binds tagMobile, desktop keeps tagMobile raw
+    expect(tagCss).toContain(
+      "animation-name: var(--ws-kf-baseFade, baseFade), var(--ws-kf-tagMobile, tagMobile)"
+    );
+    expect(tagCss).toContain(
+      "animation-name: var(--ws-kf-baseFade, baseFade), tagMobile"
+    );
+  } finally {
+    unsubscribe();
+    $instances.set(previous.instances);
+    $styles.set(previous.styles);
+    $styleSourceSelections.set(previous.styleSourceSelections);
+    $styleSources.set(previous.styleSources);
+    $breakpoints.set(previous.breakpoints);
+  }
+});
+
+test("canvas tag styles bind keyframes defined on an ancestor of any matching tag instance", async () => {
+  const previous = {
+    instances: $instances.get(),
+    styles: $styles.get(),
+    styleSourceSelections: $styleSourceSelections.get(),
+    styleSources: $styleSources.get(),
+    breakpoints: $breakpoints.get(),
+  };
+  mountStyles();
+  const unsubscribe = subscribeStyles();
+  try {
+    const pulseKf: StyleDecl["value"] = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    };
+
+    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+    $instances.set(
+      new Map([
+        [
+          "page",
+          {
+            type: "instance",
+            id: "page",
+            component: "ws:element",
+            tag: "body",
+            children: [
+              { type: "id", value: "sectionA" },
+              { type: "id", value: "sectionB" },
+            ],
+          },
+        ],
+        [
+          "sectionA",
+          {
+            type: "instance",
+            id: "sectionA",
+            component: "ws:element",
+            tag: "section",
+            children: [{ type: "id", value: "divInA" }],
+          },
+        ],
+        [
+          "divInA",
+          {
+            type: "instance",
+            id: "divInA",
+            component: "ws:element",
+            tag: "div",
+            children: [],
+          },
+        ],
+        [
+          "sectionB",
+          {
+            type: "instance",
+            id: "sectionB",
+            component: "ws:element",
+            tag: "section",
+            children: [
+              { type: "id", value: "divInB" },
+              { type: "id", value: "spanInB" },
+            ],
+          },
+        ],
+        [
+          "divInB",
+          {
+            type: "instance",
+            id: "divInB",
+            component: "ws:element",
+            tag: "div",
+            children: [],
+          },
+        ],
+        [
+          "spanInB",
+          {
+            type: "instance",
+            id: "spanInB",
+            component: "ws:element",
+            tag: "span",
+            children: [],
+          },
+        ],
+      ])
+    );
+    $styleSources.set(
+      new Map([
+        ["sectionA-local", { type: "local", id: "sectionA-local" }],
+        ["tag-div", { type: "tag", id: "tag-div", tag: "div" }],
+        ["tag-span", { type: "tag", id: "tag-span", tag: "span" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        ["sectionA", { instanceId: "sectionA", values: ["sectionA-local"] }],
+      ])
+    );
+    $styles.set(
+      new Map<string, StyleDecl>([
+        [
+          "sectionA-local:base:@keyframes pulse:",
+          createStyleDecl({
+            styleSourceId: "sectionA-local",
+            breakpointId: "base",
+            property: "@keyframes pulse",
+            value: pulseKf,
+          }),
+        ],
+        [
+          "tag-div:base:animationName:",
+          createStyleDecl({
+            styleSourceId: "tag-div",
+            breakpointId: "base",
+            property: "animationName",
+            value: { type: "unparsed", value: "pulse" },
+          }),
+        ],
+        [
+          "tag-span:base:animationName:",
+          createStyleDecl({
+            styleSourceId: "tag-span",
+            breakpointId: "base",
+            property: "animationName",
+            value: { type: "unparsed", value: "pulse" },
+          }),
+        ],
+      ])
+    );
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    const tagCss =
+      document.querySelector('style[data-webstudio="tag-style-styles"]')
+        ?.textContent ?? "";
+    expect(tagCss).toContain(
+      "div {\n    animation-name: var(--ws-kf-pulse, pulse)"
+    );
+    expect(tagCss).toContain("span {\n    animation-name: pulse");
+  } finally {
+    unsubscribe();
+    $instances.set(previous.instances);
+    $styles.set(previous.styles);
+    $styleSourceSelections.set(previous.styleSourceSelections);
+    $styleSources.set(previous.styleSources);
+    $breakpoints.set(previous.breakpoints);
+  }
 });

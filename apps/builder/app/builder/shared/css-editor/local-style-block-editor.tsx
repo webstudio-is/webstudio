@@ -22,6 +22,7 @@ type Props = {
   cssVars: Map<string, string>;
   availableVariables: ReadonlyArray<{ value: string }>;
   placeholderText?: string;
+  readonly?: boolean;
   onApply: (styles: CssStyleMap) => void;
   onPreview?: (styles?: CssStyleMap) => void;
 };
@@ -31,6 +32,7 @@ export const LocalStyleBlockEditor = ({
   cssVars,
   availableVariables,
   placeholderText = "Add local styles",
+  readonly = false,
   onApply,
   onPreview,
 }: Props) => {
@@ -169,6 +171,7 @@ export const LocalStyleBlockEditor = ({
     >
       <EditorContent
         ariaLabel="Styles"
+        readOnly={readonly}
         showLineNumbers={false}
         extensions={extensions}
         value={code}

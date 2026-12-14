@@ -1,7 +1,9 @@
 import { Fragment, useId, useRef, useState } from "react";
 import {
+  calcKeyframeOffsets,
   type StyleValue,
   type CssProperty,
+  type VarValue,
   toValue,
 } from "@webstudio-is/css-engine";
 import {
@@ -19,19 +21,13 @@ import {
 } from "@webstudio-is/design-system";
 import { MinusIcon, PlusIcon } from "@webstudio-is/icons";
 import type { AnimationKeyframe } from "@webstudio-is/sdk";
-import {
-  CssValueInput,
-  type IntermediateStyleValue,
-} from "~/builder/features/style-panel/shared/css-value-input";
 import { LocalStyleBlockEditor } from "~/builder/shared/css-editor/local-style-block-editor";
-import {
-  $availableVariables,
-  $cssVarsMap,
-} from "~/builder/features/style-panel/shared/model";
-import { calcOffsets, findInsertionIndex, moveItem } from "./keyframe-helpers";
+import { findInsertionIndex, moveItem } from "./keyframe-helpers";
 import {
   AnimationTransforms,
   transformProperties,
+  type KeyframeCssValueInputComponent,
+  type KeyframeIntermediateStyleValue,
 } from "./animation-transforms";
 
 const unitOptions = [
@@ -48,20 +44,25 @@ const OffsetInput = ({
   id,
   value,
   placeholder,
+  disabled,
+  CssValueInput,
   onChange,
 }: {
   id: string;
   value: number | undefined;
   placeholder: number;
+  disabled?: boolean;
+  CssValueInput: KeyframeCssValueInputComponent;
   onChange: (value: number | undefined) => void;
 }) => {
   const [intermediateValue, setIntermediateValue] = useState<
-    StyleValue | IntermediateStyleValue
+    StyleValue | KeyframeIntermediateStyleValue
   >();
 
   return (
     <CssValueInput
       id={id}
+      disabled={disabled}
       placeholder={
         value === undefined ? `auto (${roundOffset(placeholder)}%)` : "auto"
       }
@@ -126,6 +127,11 @@ const Keyframe = ({
   value,
   index,
   offsetPlaceholder,
+  disabled,
+  CssValueInput,
+  getCssVars,
+  getAvailableVariables,
+  getAvailableUnitVariables,
   onChange,
   onResetPreview,
   onDelete,
@@ -133,6 +139,11 @@ const Keyframe = ({
   value: AnimationKeyframe;
   index: number;
   offsetPlaceholder: number;
+  disabled?: boolean;
+  CssValueInput: KeyframeCssValueInputComponent;
+  getCssVars: () => Map<string, string>;
+  getAvailableVariables: () => ReadonlyArray<{ value: string }>;
+  getAvailableUnitVariables: () => VarValue[];
   onChange: (value: AnimationKeyframe, isEphemeral: boolean) => void;
   onResetPreview: () => void;
   onDelete: () => void;
@@ -170,6 +181,8 @@ const Keyframe = ({
               id={offsetId}
               value={value.offset}
               placeholder={offsetPlaceholder}
+              disabled={disabled}
+              CssValueInput={CssValueInput}
               onChange={(offset) => {
                 onChange({ ...value, offset }, false);
               }}
@@ -178,6 +191,9 @@ const Keyframe = ({
 
           <AnimationTransforms
             styles={value.styles}
+            disabled={disabled}
+            CssValueInput={CssValueInput}
+            getAvailableUnitVariables={getAvailableUnitVariables}
             onUpdate={(property, newValue, options) => {
               const styles = { ...value.styles, [property]: newValue };
               onChange({ ...value, styles }, options?.isEphemeral ?? false);
@@ -195,8 +211,9 @@ const Keyframe = ({
           <LocalStyleBlockEditor
             styles={localStyles}
             placeholderText="Add styles"
-            cssVars={$cssVarsMap.get()}
-            availableVariables={$availableVariables.get()}
+            readonly={disabled}
+            cssVars={getCssVars()}
+            availableVariables={getAvailableVariables()}
             onPreview={(styles) => {
               if (styles === undefined) {
                 onResetPreview();
@@ -216,7 +233,7 @@ const Keyframe = ({
         index={index}
         label={
           <Label truncate>
-            {value.offset
+            {value.offset !== undefined
               ? `${roundOffset(value.offset)}%`
               : `auto (${roundOffset(offsetPlaceholder)}%)`}
           </Label>
@@ -225,6 +242,7 @@ const Keyframe = ({
           <Tooltip content="Remove keyframe">
             <SmallIconButton
               variant="destructive"
+              disabled={disabled}
               tabIndex={-1}
               icon={<MinusIcon />}
               onClick={onDelete}
@@ -238,9 +256,19 @@ const Keyframe = ({
 
 export const Keyframes = ({
   value: keyframes,
+  disabled,
+  CssValueInput,
+  getCssVars,
+  getAvailableVariables,
+  getAvailableUnitVariables,
   onChange,
 }: {
   value: AnimationKeyframe[];
+  disabled?: boolean;
+  CssValueInput: KeyframeCssValueInputComponent;
+  getCssVars: () => Map<string, string>;
+  getAvailableVariables: () => ReadonlyArray<{ value: string }>;
+  getAvailableUnitVariables: () => VarValue[];
   onChange: ((value: undefined, isEphemeral: true) => void) &
     ((value: AnimationKeyframe[], isEphemeral: boolean) => void);
 }) => {
@@ -256,7 +284,7 @@ export const Keyframes = ({
     );
   }
 
-  const offsets = calcOffsets(keyframes);
+  const offsets = calcKeyframeOffsets(keyframes);
 
   return (
     <div>
@@ -264,6 +292,7 @@ export const Keyframes = ({
         collapsible={false}
         suffix={
           <SectionTitleButton
+            disabled={disabled}
             tabIndex={0}
             prefix={<PlusIcon />}
             onClick={() => {
@@ -285,6 +314,11 @@ export const Keyframes = ({
               value={value}
               index={index}
               offsetPlaceholder={offsets[index]}
+              disabled={disabled}
+              CssValueInput={CssValueInput}
+              getCssVars={getCssVars}
+              getAvailableVariables={getAvailableVariables}
+              getAvailableUnitVariables={getAvailableUnitVariables}
               onChange={(newValue, isEphemeral) => {
                 let newValues = [...keyframes];
                 newValues[index] = newValue;

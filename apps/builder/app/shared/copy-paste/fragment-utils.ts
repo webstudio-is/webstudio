@@ -1,14 +1,17 @@
 import type { WebstudioFragment } from "@webstudio-is/sdk";
 import {
   breakpointPasteLimitWarning,
+  resolveFragmentRootStyleConflicts,
   type FragmentContentModelWarning,
 } from "@webstudio-is/project-build/runtime";
 import {
   insertWebstudioFragmentAt,
   type Insertable,
 } from "../instance-utils/insert";
+import { getWebstudioData } from "../instance-utils/data";
 import { builderApi } from "../builder-api";
 import { resolveFragmentTokenConflicts } from "../resolve-token-conflicts";
+import { resolveRootStyleConflicts } from "../resolve-root-style-conflicts";
 
 export const hasFragmentData = (fragment: WebstudioFragment) =>
   fragment.children.length > 0 || fragment.styleSources.length > 0;
@@ -38,11 +41,29 @@ export const insertFragmentWithBreakpointWarning = async (
   if (conflictResolution === "cancel") {
     return false;
   }
-  return insertWebstudioFragmentAt(fragment, insertable, conflictResolution, {
-    allowContentModelWarnings: true,
-    onContentModelWarnings: reportFragmentContentModelWarnings,
-    onBreakpointLimitMerge: () => {
-      builderApi.toast.warn(breakpointPasteLimitWarning);
-    },
+  const targetData = getWebstudioData();
+  const rootStyleConflictResolution = await resolveRootStyleConflicts({
+    fragment,
+    targetData,
   });
+  if (rootStyleConflictResolution === "cancel") {
+    return false;
+  }
+  const resolvedFragment = resolveFragmentRootStyleConflicts({
+    fragment,
+    targetData,
+    resolution: rootStyleConflictResolution,
+  });
+  return insertWebstudioFragmentAt(
+    resolvedFragment,
+    insertable,
+    conflictResolution,
+    {
+      allowContentModelWarnings: true,
+      onContentModelWarnings: reportFragmentContentModelWarnings,
+      onBreakpointLimitMerge: () => {
+        builderApi.toast.warn(breakpointPasteLimitWarning);
+      },
+    }
+  );
 };

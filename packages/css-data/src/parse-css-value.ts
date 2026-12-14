@@ -14,6 +14,7 @@ import {
 import warnOnce from "warn-once";
 import {
   color,
+  isKeyframesProperty,
   toColorSpace,
   toColorComponent,
   cssWideKeywords,
@@ -836,6 +837,10 @@ export const parseCssValue = (
       }
     }
     return { type: "unparsed", value: input };
+  }
+
+  if (isKeyframesProperty(property)) {
+    return invalidValue;
   }
 
   // parse single var() without wrapping with layers or tuples

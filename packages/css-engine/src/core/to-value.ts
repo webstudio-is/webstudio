@@ -1,5 +1,7 @@
 import { DEFAULT_FONT_FALLBACK, SYSTEM_FONTS } from "@webstudio-is/fonts";
 import type { StyleValue } from "../schema";
+import { calcKeyframeOffsets, formatKeyframeOffset } from "./keyframes";
+import { hyphenateProperty } from "./to-property";
 
 export type TransformValue = (styleValue: StyleValue) => undefined | StyleValue;
 
@@ -206,6 +208,28 @@ export const toValue = (
     }
 
     return `${value.name}(${toValue(value.args, transformValue)})`;
+  }
+
+  if (value.type === "keyframes") {
+    if (value.hidden === true) {
+      return "";
+    }
+    const offsets = calcKeyframeOffsets(value.value);
+    return value.value
+      .map((keyframe, index) => {
+        const offsetLabel = formatKeyframeOffset(offsets[index]);
+        const declarations = Object.entries(keyframe.styles)
+          .sort(([left], [right]) => left.localeCompare(right))
+          .map(
+            ([property, styleVal]) =>
+              `${hyphenateProperty(property)}: ${toValue(styleVal, transformValue)}`
+          )
+          .join("; ");
+        return declarations === ""
+          ? `${offsetLabel} {}`
+          : `${offsetLabel} { ${declarations} }`;
+      })
+      .join(" ");
   }
 
   // https://www.w3.org/TR/css-variables-1/#guaranteed-invalid

@@ -6,7 +6,11 @@ import {
   token,
   ws,
 } from "@webstudio-is/template";
-import type { WebstudioFragment } from "@webstudio-is/sdk";
+import {
+  generateCss,
+  getStyleDeclKey,
+  type WebstudioFragment,
+} from "@webstudio-is/sdk";
 import { generateFragmentFromHtml as _generateFragmentFromHtml } from "./html";
 
 const HtmlEmbed = createTemplateComponentFixture("HtmlEmbed");
@@ -1576,7 +1580,7 @@ describe("style tag to tokens", () => {
   });
 
   describe("at-rules and special CSS", () => {
-    test("@keyframes stays as html embed", () => {
+    test("@keyframes is imported into style sources instead of html embed", () => {
       const fragment = generateFragmentFromHtml(`
         <style>
           @keyframes spin {
@@ -1587,23 +1591,59 @@ describe("style tag to tokens", () => {
         </style>
         <div class="spinner">Loading</div>
       `);
-      // .spinner class should still become a token
+      // .spinner class should become a token
       const tokenSource = fragment.styleSources.find(
         (s) => s.type === "token" && s.name === "spinner"
       );
       expect(tokenSource).toBeDefined();
-      // @keyframes should remain as html embed
-      const htmlEmbed = fragment.instances.find(
-        (i) => i.component === "HtmlEmbed"
+      // @keyframes should NOT create an html embed
+      expect(fragment.instances.some((i) => i.component === "HtmlEmbed")).toBe(
+        false
       );
-      expect(htmlEmbed).toBeDefined();
-      const codeProp = fragment.props.find(
-        (p) => p.instanceId === htmlEmbed!.id && p.name === "code"
+      // @keyframes should be stored on ROOT_INSTANCE_ID local style source
+      const rootSelection = fragment.styleSourceSelections.find(
+        (sel) => sel.instanceId === ":root"
       );
-      expect(codeProp).toBeDefined();
-      expect(codeProp!.type === "string" && codeProp!.value).toContain(
-        "@keyframes"
+      expect(rootSelection).toBeDefined();
+      const rootStyleSourceId = rootSelection!.values[0];
+      const keyframesDecl = fragment.styles.find(
+        (s) =>
+          s.styleSourceId === rootStyleSourceId &&
+          s.property === "@keyframes spin"
       );
+      expect(keyframesDecl).toBeDefined();
+      expect(keyframesDecl!.value.type).toBe("keyframes");
+      if (keyframesDecl!.value.type === "keyframes") {
+        expect(keyframesDecl!.value.value).toHaveLength(2);
+        expect(keyframesDecl!.value.value[0].offset).toBe(0);
+        expect(keyframesDecl!.value.value[1].offset).toBe(1);
+      }
+    });
+
+    test("standalone <style> with only @keyframes imports without html embed", () => {
+      const fragment = generateFragmentFromHtml(`
+        <style>
+          @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+          }
+        </style>
+      `);
+      expect(fragment.instances).toHaveLength(0);
+      const rootSelection = fragment.styleSourceSelections.find(
+        (sel) => sel.instanceId === ":root"
+      );
+      expect(rootSelection).toBeDefined();
+      const keyframesDecl = fragment.styles.find(
+        (s) => s.property === "@keyframes pulse"
+      );
+      expect(keyframesDecl).toBeDefined();
+      expect(keyframesDecl!.value.type).toBe("keyframes");
+      if (keyframesDecl!.value.type === "keyframes") {
+        expect(keyframesDecl!.value.value.map((item) => item.offset)).toEqual([
+          0, 0.5, 1,
+        ]);
+      }
     });
 
     test("@font-face stays as html embed", () => {
@@ -2920,7 +2960,18 @@ describe("style tag to tokens", () => {
           (s) => s.type === "token" && s.name === "fade-in"
         )
       ).toBeDefined();
-      // @keyframes and #app should remain as html embed
+      // @keyframes should be imported into :root style source, only #app stays as html embed
+      const rootSelection = fragment.styleSourceSelections.find(
+        (sel) => sel.instanceId === ":root"
+      );
+      expect(rootSelection).toBeDefined();
+      expect(
+        fragment.styles.find(
+          (s) =>
+            s.styleSourceId === rootSelection!.values[0] &&
+            s.property === "@keyframes fadeIn"
+        )
+      ).toBeDefined();
       const htmlEmbed = fragment.instances.find(
         (i) => i.component === "HtmlEmbed"
       );
@@ -2928,10 +2979,196 @@ describe("style tag to tokens", () => {
       const codeProp = fragment.props.find(
         (p) => p.instanceId === htmlEmbed!.id && p.name === "code"
       );
-      expect(codeProp!.type === "string" && codeProp!.value).toContain(
+      expect(codeProp!.type === "string" && codeProp!.value).not.toContain(
         "@keyframes"
       );
       expect(codeProp!.type === "string" && codeProp!.value).toContain("#app");
+    });
+
+    test("rewrites leftover HtmlEmbed animation references to extracted @keyframes while preserving unrelated rules", () => {
+      const fragment = generateFragmentFromHtml(`
+        <style>
+          div { animation: pulse 1s infinite, externalSpin 2s linear; color: red; }
+          #app { display: grid; }
+          @keyframes pulse {
+            from { opacity: 0; }
+            to { opacity: 1; }
+          }
+        </style>
+        <style>
+          span { animation-name: pulse; font-weight: bold; }
+        </style>
+        <div>Hello</div>
+      `);
+
+      // @keyframes pulse should be imported on :root
+      const rootSelection = fragment.styleSourceSelections.find(
+        (sel) => sel.instanceId === ":root"
+      );
+      expect(rootSelection).toBeDefined();
+      expect(
+        fragment.styles.some(
+          (s) =>
+            s.styleSourceId === rootSelection!.values[0] &&
+            s.property === "@keyframes pulse"
+        )
+      ).toBe(true);
+
+      // Both leftover HtmlEmbed style blocks should bind extracted pulse via var(--ws-kf-pulse, pulse)
+      // while leaving externalSpin and unrelated rules intact
+      const embedCodes = fragment.instances
+        .filter((i) => i.component === "HtmlEmbed")
+        .map((embed) => {
+          const prop = fragment.props.find(
+            (p) => p.instanceId === embed.id && p.name === "code"
+          );
+          return prop?.type === "string" ? prop.value : "";
+        });
+
+      expect(embedCodes).toHaveLength(2);
+      expect(embedCodes[0]).not.toContain("@keyframes");
+      expect(embedCodes[0]).toContain("var(--ws-kf-pulse, pulse) 1s infinite");
+      expect(embedCodes[0]).toContain("externalSpin 2s linear");
+      expect(embedCodes[0]).toContain("color:red");
+      expect(embedCodes[0]).toContain("#app{display:grid}");
+      expect(embedCodes[1]).toContain(
+        "animation-name:var(--ws-kf-pulse, pulse)"
+      );
+      expect(embedCodes[1]).toContain("font-weight:bold");
+    });
+
+    test("preserves @keyframes inside unrepresentable @media queries (such as range syntax) in HtmlEmbed", () => {
+      const standalone = generateFragmentFromHtml(`
+        <style>
+          @media (width > 600px) {
+            @keyframes pulse {
+              from { opacity: 0; }
+              to { opacity: 1; }
+            }
+          }
+        </style>
+      `);
+      expect(standalone.styles).toHaveLength(0);
+      expect(standalone.breakpoints).toHaveLength(0);
+      const standaloneEmbed = standalone.instances.find(
+        (i) => i.component === "HtmlEmbed"
+      );
+      expect(standaloneEmbed).toBeDefined();
+      const standaloneCode = standalone.props.find(
+        (p) => p.instanceId === standaloneEmbed!.id && p.name === "code"
+      );
+      expect(
+        standaloneCode?.type === "string" && standaloneCode.value
+      ).toContain("@media (width > 600px)");
+      expect(
+        standaloneCode?.type === "string" && standaloneCode.value
+      ).toContain("@keyframes pulse");
+
+      const mixed = generateFragmentFromHtml(`
+        <style>
+          .card { color: red; }
+          @media (width > 600px) {
+            @keyframes pulse {
+              from { opacity: 0; }
+              to { opacity: 1; }
+            }
+          }
+          div { animation: pulse 1s; }
+        </style>
+        <div class="card">Hello</div>
+      `);
+      expect(
+        mixed.styleSources.some((s) => s.type === "token" && s.name === "card")
+      ).toBe(true);
+      expect(mixed.styles.some((s) => s.property === "@keyframes pulse")).toBe(
+        false
+      );
+      const mixedEmbed = mixed.instances.find(
+        (i) => i.component === "HtmlEmbed"
+      );
+      expect(mixedEmbed).toBeDefined();
+      const mixedCode = mixed.props.find(
+        (p) => p.instanceId === mixedEmbed!.id && p.name === "code"
+      );
+      expect(mixedCode?.type === "string" && mixedCode.value).toContain(
+        "@keyframes pulse"
+      );
+      expect(mixedCode?.type === "string" && mixedCode.value).toContain(
+        "animation:pulse 1s"
+      );
+    });
+
+    test("keeps every definition of a @keyframes name in HtmlEmbed when also defined in an unsupported context like @supports", () => {
+      const fragment = generateFragmentFromHtml(`
+        <style>
+          @keyframes pulse {
+            from { opacity: 0; }
+            to { opacity: 1; }
+          }
+          @supports (display: grid) {
+            @keyframes pulse {
+              from { opacity: 0.2; }
+              to { opacity: 0.8; }
+            }
+          }
+          @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+          }
+          .box { animation: pulse 1s infinite; }
+          .fade { animation: fadeIn 500ms ease; }
+          div { animation-name: pulse; }
+        </style>
+        <div class="box">Pulse</div>
+        <div class="fade">Fade</div>
+      `);
+
+      // Conflicting `pulse` must NOT be extracted; non-conflicting `fadeIn` IS extracted
+      expect(
+        fragment.styles.some((s) => s.property === "@keyframes pulse")
+      ).toBe(false);
+      expect(
+        fragment.styles.some((s) => s.property === "@keyframes fadeIn")
+      ).toBe(true);
+
+      // HtmlEmbed retains BOTH base @keyframes pulse and @supports @keyframes pulse,
+      // strips extracted @keyframes fadeIn, and keeps div's raw pulse reference intact
+      const embed = fragment.instances.find((i) => i.component === "HtmlEmbed");
+      expect(embed).toBeDefined();
+      const embedCodeProp = fragment.props.find(
+        (p) => p.instanceId === embed!.id && p.name === "code"
+      );
+      const embedCode =
+        embedCodeProp?.type === "string" ? embedCodeProp.value : "";
+      expect(embedCode).toContain(
+        "@keyframes pulse{from{opacity:0}to{opacity:1}}"
+      );
+      expect(embedCode).toContain("@supports (display:grid){@keyframes pulse");
+      expect(embedCode).toContain("animation-name:pulse");
+      expect(embedCode).not.toContain("@keyframes fadeIn");
+      expect(embedCode).not.toContain("--ws-kf-pulse");
+
+      // End-to-end build CSS: `.box` keeps raw `pulse` so @supports override works,
+      // while `.fade` binds scoped `fadeIn`
+      const { cssText } = generateCss({
+        assets: new Map(),
+        instances: new Map(fragment.instances.map((i) => [i.id, i])),
+        props: new Map(fragment.props.map((p) => [p.id, p])),
+        breakpoints: new Map(fragment.breakpoints.map((b) => [b.id, b])),
+        styles: new Map(fragment.styles.map((s) => [getStyleDeclKey(s), s])),
+        styleSources: new Map(fragment.styleSources.map((s) => [s.id, s])),
+        styleSourceSelections: new Map(
+          fragment.styleSourceSelections.map((s) => [s.instanceId, s])
+        ),
+        componentMetas: new Map(),
+        assetBaseUrl: "/",
+        atomic: false,
+      });
+
+      expect(cssText).not.toContain("--ws-kf-pulse");
+      expect(cssText).toContain("animation-name: pulse");
+      expect(cssText).toContain("--ws-kf-fadeIn:");
+      expect(cssText).toContain("animation-name: var(--ws-kf-fadeIn, fadeIn)");
     });
 
     test("navigation component with multiple states and breakpoints", () => {

@@ -1,4 +1,11 @@
-import { generateStyleMap, hyphenateProperty } from "@webstudio-is/css-engine";
+import {
+  generateStyleMap,
+  getKeyframesName,
+  hyphenateProperty,
+  isKeyframesProperty,
+  isValidKeyframesName,
+  toValue,
+} from "@webstudio-is/css-engine";
 import {
   parseSingleCssDeclaration,
   validateSelector,
@@ -17,6 +24,43 @@ export const parseGeneratedStyleDeclaration = ({
   declaration?: { property: string; value: string };
   errors: string[];
 } => {
+  if (isKeyframesProperty(property)) {
+    const name = getKeyframesName(property);
+    if (isValidKeyframesName(name) === false) {
+      return { errors: ["Invalid keyframes name"] };
+    }
+    if (value.type !== "keyframes") {
+      return { errors: ["Expected keyframes style value"] };
+    }
+    for (const keyframe of value.value) {
+      if (
+        keyframe.offset !== undefined &&
+        (Number.isFinite(keyframe.offset) === false ||
+          keyframe.offset < 0 ||
+          keyframe.offset > 1)
+      ) {
+        return { errors: ["Invalid keyframe offset"] };
+      }
+      for (const [stopProperty, stopValue] of Object.entries(keyframe.styles)) {
+        if (isKeyframesProperty(stopProperty)) {
+          return { errors: ["Nested keyframes are not allowed"] };
+        }
+        const stopResult = parseGeneratedStyleDeclaration({
+          styleSourceId: "",
+          breakpointId: "",
+          property: stopProperty as StyleDecl["property"],
+          value: stopValue,
+        });
+        if (stopResult.errors.length > 0) {
+          return stopResult;
+        }
+      }
+    }
+    return {
+      declaration: { property, value: toValue(value) },
+      errors: [],
+    };
+  }
   const declarationCss = generateStyleMap(new Map([[property, value]]));
   return parseSingleCssDeclaration(declarationCss, hyphenateProperty(property));
 };

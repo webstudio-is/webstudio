@@ -13,6 +13,7 @@ import {
 import { EllipsesIcon } from "@webstudio-is/icons";
 import {
   hyphenateProperty,
+  isKeyframesProperty,
   toValue,
   type CssStyleMap,
 } from "@webstudio-is/css-engine";
@@ -115,6 +116,7 @@ export const Section = () => {
       : Array.from(styles.values())
           .filter(
             (declaration) =>
+              !isKeyframesProperty(declaration.property) &&
               declaration.styleSourceId === styleSourceSelector.styleSourceId &&
               declaration.breakpointId === selectedBreakpoint.id &&
               declaration.state === styleSourceSelector.state

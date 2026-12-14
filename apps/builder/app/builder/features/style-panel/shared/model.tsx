@@ -5,14 +5,19 @@ import { useStore } from "@nanostores/react";
 import { propertiesData } from "@webstudio-is/css-data";
 import {
   compareMedia,
+  getKeyframesName,
   hyphenateProperty,
+  isKeyframesProperty,
   toValue,
   toVarFallback,
   type CssProperty,
+  type KeyframesProperty,
+  type KeyframesValue,
   type StyleValue,
   type VarValue,
 } from "@webstudio-is/css-engine";
 import {
+  doesBreakpointApplyTo,
   getHtmlTagFromInstance,
   ROOT_INSTANCE_ID,
   type Styles,
@@ -346,6 +351,91 @@ export const $computedStyleDeclarations = computed(
     }
     return Array.from(computedStyles.values());
   }
+);
+
+export type AvailableKeyframe = {
+  name: string;
+  property: KeyframesProperty;
+  value: KeyframesValue;
+  declaration: ComputedStyleDecl;
+};
+
+export const $availableKeyframes = computed(
+  [
+    $styleObjectModel,
+    $selectedInstancePathWithRoot,
+    $selectedOrLastStyleSourceSelector,
+    $matchingBreakpoints,
+    $breakpoints,
+    $selectedBreakpoint,
+    $styles,
+  ],
+  (
+    model,
+    instancePath,
+    styleSourceSelector,
+    matchingBreakpoints,
+    breakpoints,
+    selectedBreakpoint,
+    styles
+  ): AvailableKeyframe[] => {
+    if (instancePath === undefined) {
+      return [];
+    }
+    const applicableBreakpoints =
+      selectedBreakpoint === undefined
+        ? matchingBreakpoints
+        : matchingBreakpoints.filter((bpId) =>
+            doesBreakpointApplyTo(bpId, selectedBreakpoint.id, breakpoints)
+          );
+    const applicableBreakpointSet = new Set(applicableBreakpoints);
+    const keyframeProperties = new Set<KeyframesProperty>();
+    for (const styleDecl of styles.values()) {
+      if (
+        isKeyframesProperty(styleDecl.property) &&
+        applicableBreakpointSet.has(styleDecl.breakpointId)
+      ) {
+        keyframeProperties.add(styleDecl.property);
+      }
+    }
+    if (keyframeProperties.size === 0) {
+      return [];
+    }
+    const contextModel: StyleObjectModel =
+      applicableBreakpoints.length === model.matchingBreakpoints.length
+        ? model
+        : { ...model, matchingBreakpoints: applicableBreakpoints };
+    const sortedProperties = Array.from(keyframeProperties).sort((a, b) =>
+      propertyNameCollator.compare(a, b)
+    );
+    const availableKeyframes: AvailableKeyframe[] = [];
+    for (const property of sortedProperties) {
+      const styleDecl = getComputedStyleDecl({
+        model: contextModel,
+        instanceSelector: instancePath[0].instanceSelector,
+        styleSourceId: styleSourceSelector?.styleSourceId,
+        state: styleSourceSelector?.state,
+        property,
+      });
+      if (styleDecl.cascadedValue.type === "keyframes") {
+        availableKeyframes.push({
+          name: getKeyframesName(property),
+          property,
+          value: styleDecl.cascadedValue,
+          declaration: styleDecl,
+        });
+      }
+    }
+    return availableKeyframes;
+  }
+);
+
+export const $availableKeyframeNames = computed(
+  $availableKeyframes,
+  (availableKeyframes): string[] =>
+    availableKeyframes
+      .filter((item) => item.value.hidden !== true)
+      .map((item) => item.name)
 );
 
 export const $availableVariables = computed(

@@ -173,6 +173,13 @@ export const traverseStyleValue = (
         traverseStyleValue(value.alpha, callback);
       }
       return;
+    case "keyframes":
+      for (const keyframe of value.value) {
+        for (const stopValue of Object.values(keyframe.styles)) {
+          traverseStyleValue(stopValue, callback);
+        }
+      }
+      return;
     case "fontFamily":
     case "image":
     case "unit":

@@ -23914,6 +23914,40 @@ export const runtimeOperationContractData = [
               },
               required: ["type", "position", "offsetX", "offsetY"],
             },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyframes",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      offset: {
+                        type: "number",
+                      },
+                      styles: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {
+                          $ref: "#/$defs/__schema0",
+                        },
+                      },
+                    },
+                    required: ["styles"],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
           ],
         },
         __schema1: {
@@ -38821,6 +38855,40 @@ export const runtimeOperationContractData = [
               },
               required: ["type", "position", "offsetX", "offsetY"],
             },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyframes",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      offset: {
+                        type: "number",
+                      },
+                      styles: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {
+                          $ref: "#/$defs/__schema0",
+                        },
+                      },
+                    },
+                    required: ["styles"],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
           ],
         },
         __schema1: {
@@ -51886,6 +51954,40 @@ export const runtimeOperationContractData = [
               },
               required: ["type", "position", "offsetX", "offsetY"],
             },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyframes",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      offset: {
+                        type: "number",
+                      },
+                      styles: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {
+                          $ref: "#/$defs/__schema0",
+                        },
+                      },
+                    },
+                    required: ["styles"],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
           ],
         },
         __schema1: {
@@ -58735,6 +58837,40 @@ export const runtimeOperationContractData = [
               },
               required: ["type", "position", "offsetX", "offsetY"],
             },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyframes",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      offset: {
+                        type: "number",
+                      },
+                      styles: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {
+                          $ref: "#/$defs/__schema0",
+                        },
+                      },
+                    },
+                    required: ["styles"],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
           ],
         },
         __schema1: {
@@ -64747,6 +64883,40 @@ export const runtimeOperationContractData = [
                 },
               },
               required: ["type", "position", "offsetX", "offsetY"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyframes",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      offset: {
+                        type: "number",
+                      },
+                      styles: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {
+                          $ref: "#/$defs/__schema0",
+                        },
+                      },
+                    },
+                    required: ["styles"],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
             },
           ],
         },
@@ -74026,6 +74196,40 @@ export const runtimeOperationContractData = [
                 },
               },
               required: ["type", "position", "offsetX", "offsetY"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyframes",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      offset: {
+                        type: "number",
+                      },
+                      styles: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {
+                          $ref: "#/$defs/__schema0",
+                        },
+                      },
+                    },
+                    required: ["styles"],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
             },
           ],
         },

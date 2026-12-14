@@ -587,6 +587,13 @@ const createTokenFragmentInsertPayload = ({
       }),
     },
     {
+      namespace: "styleSourceSelections",
+      patches: createRecordUpsertPatches({
+        before: before.styleSourceSelections,
+        after: after.styleSourceSelections,
+      }),
+    },
+    {
       namespace: "styles",
       patches: createRecordUpsertPatches({
         before: before.styles,

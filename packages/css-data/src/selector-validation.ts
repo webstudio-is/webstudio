@@ -9,6 +9,7 @@ export type SelectorValidationResult =
       type: "pseudo-class" | "pseudo-element" | "attribute";
       scopedState: string;
       descendant: string;
+      pseudoElement?: string;
     }
   | {
       success: true;
@@ -17,6 +18,7 @@ export type SelectorValidationResult =
       condition: string;
       scopedState: string;
       descendant: string;
+      pseudoElement?: string;
     };
 
 /**
@@ -164,6 +166,17 @@ export const validateSelector = (
       return { success: false, error: "Invalid pseudo-class" };
     }
 
+    const legacyPseudoElementName = pseudoClassNames.find((name) =>
+      isKnownSelector(name, pseudoElements)
+    );
+    const resolvedPseudoElement = (
+      pseudoElementNames.at(-1) ?? legacyPseudoElementName
+    )?.toLowerCase();
+    const pseudoElementField =
+      resolvedPseudoElement !== undefined
+        ? { pseudoElement: resolvedPseudoElement }
+        : {};
+
     if (
       isTagSelector &&
       stateNodes[0]?.type === "TypeSelector" &&
@@ -172,7 +185,12 @@ export const validateSelector = (
       pseudoClassNames.every((name) => isKnownSelector(name, pseudoElements))
     ) {
       // Keep the legacy single-colon pseudo-element classification.
-      return { success: true, type: "pseudo-element", ...parts };
+      return {
+        success: true,
+        type: "pseudo-element",
+        ...parts,
+        ...pseudoElementField,
+      };
     }
     if (isTagSelector && stateNodes[0]?.type === "TypeSelector") {
       return {
@@ -181,6 +199,7 @@ export const validateSelector = (
         tag: stateNodes[0].name,
         condition: selector.slice(stateNodes[0].loc?.end.offset),
         ...parts,
+        ...pseudoElementField,
       };
     }
 
@@ -188,7 +207,12 @@ export const validateSelector = (
       // Validate that the pseudo-element actually exists
       // Some pseudo-elements are functional (e.g., ::part(), ::slotted())
       // The list includes both "part" and "part()" variants
-      return { success: true, type: "pseudo-element", ...parts };
+      return {
+        success: true,
+        type: "pseudo-element",
+        ...parts,
+        ...pseudoElementField,
+      };
     }
 
     if (pseudoClassNames.length > 0) {
@@ -197,13 +221,28 @@ export const validateSelector = (
       if (
         pseudoClassNames.every((name) => isKnownSelector(name, pseudoElements))
       ) {
-        return { success: true, type: "pseudo-element", ...parts };
+        return {
+          success: true,
+          type: "pseudo-element",
+          ...parts,
+          ...pseudoElementField,
+        };
       }
-      return { success: true, type: "pseudo-class", ...parts };
+      return {
+        success: true,
+        type: "pseudo-class",
+        ...parts,
+        ...pseudoElementField,
+      };
     }
 
     if (foundAttribute) {
-      return { success: true, type: "attribute", ...parts };
+      return {
+        success: true,
+        type: "attribute",
+        ...parts,
+        ...pseudoElementField,
+      };
     }
 
     // If we get here, something unexpected happened

@@ -1,6 +1,13 @@
+import type { KeyframesProperty } from "@webstudio-is/css-engine";
+import { keywordValues as generatedKeywordValues } from "./__generated__/keyword-values";
+import { properties as generatedProperties } from "./__generated__/properties";
+
 export { html } from "./__generated__/html";
 export * from "./html-elements";
-export * from "./__generated__/keyword-values";
+export const keywordValues: typeof generatedKeywordValues &
+  Record<KeyframesProperty, undefined> =
+  generatedKeywordValues as typeof generatedKeywordValues &
+    Record<KeyframesProperty, undefined>;
 export * from "./__generated__/units";
 export {
   properties as propertyDescriptions,
@@ -20,11 +27,15 @@ export * from "./property-parsers";
 // shorthand property parsers
 export * from "./parse-css-value";
 export * from "./parse-css";
+export * from "./keyframes";
 export * from "./shorthands";
 export * from "./media-condition-simulator";
 export { shorthandProperties } from "./__generated__/shorthand-properties";
 
-export { properties as propertiesData } from "./__generated__/properties";
+export const propertiesData: typeof generatedProperties &
+  Record<KeyframesProperty, undefined> =
+  generatedProperties as typeof generatedProperties &
+    Record<KeyframesProperty, undefined>;
 
 // Utility functions
 import { pseudoElements } from "./__generated__/pseudo-elements";

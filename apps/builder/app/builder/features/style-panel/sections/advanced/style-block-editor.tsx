@@ -82,7 +82,11 @@ import {
 } from "~/shared/code-editor-base";
 import { declarationLineBreak } from "~/builder/shared/css-editor/declaration-line-break";
 import { CssFragmentEditorContent } from "../../shared/css-fragment";
-import { $availableVariables, $cssVarsMap } from "../../shared/model";
+import {
+  $availableKeyframeNames,
+  $availableVariables,
+  $cssVarsMap,
+} from "../../shared/model";
 import { PropertyInfo } from "../../property-label";
 import { ReadonlyProvider } from "../../shared/readonly";
 import { createColorSwatches } from "~/builder/shared/css-editor/style-block-colors";
@@ -312,7 +316,8 @@ const styleBlockCompletionSource: CompletionSource = (context) => {
   return group?.source === "local"
     ? blockCompletionSource(
         $availableVariables.get(),
-        $cssVarsMap.get()
+        $cssVarsMap.get(),
+        $availableKeyframeNames.get()
       )(context)
     : null;
 };

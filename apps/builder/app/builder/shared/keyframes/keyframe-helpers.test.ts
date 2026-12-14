@@ -1,14 +1,15 @@
 import { describe, test, expect } from "vitest";
-import { calcOffsets, findInsertionIndex, moveItem } from "./keyframe-helpers";
+import { calcKeyframeOffsets } from "@webstudio-is/css-engine";
+import { findInsertionIndex, moveItem } from "./keyframe-helpers";
 
-describe("calcOffsets", () => {
+describe("calcKeyframeOffsets", () => {
   test("returns empty array for empty input", () => {
-    expect(calcOffsets([])).toEqual([]);
+    expect(calcKeyframeOffsets([])).toEqual([]);
   });
 
   test("handles array with all offsets defined", () => {
     const keyframes = [{ offset: 0 }, { offset: 0.5 }, { offset: 1 }];
-    expect(calcOffsets(keyframes)).toEqual([0, 0.5, 1]);
+    expect(calcKeyframeOffsets(keyframes)).toEqual([0, 0.5, 1]);
   });
 
   test("adds implicit start and end offsets", () => {
@@ -17,12 +18,12 @@ describe("calcOffsets", () => {
       { offset: 0.5 },
       { offset: undefined },
     ];
-    expect(calcOffsets(keyframes)).toEqual([0, 0.5, 1]);
+    expect(calcKeyframeOffsets(keyframes)).toEqual([0, 0.5, 1]);
   });
 
   test("interpolates missing middle offsets", () => {
     const keyframes = [{ offset: 0 }, { offset: undefined }, { offset: 1 }];
-    expect(calcOffsets(keyframes)).toEqual([0, 0.5, 1]);
+    expect(calcKeyframeOffsets(keyframes)).toEqual([0, 0.5, 1]);
   });
 
   test("handles multiple gaps in offsets", () => {
@@ -33,7 +34,7 @@ describe("calcOffsets", () => {
       { offset: undefined },
       { offset: 1 },
     ];
-    expect(calcOffsets(keyframes)).toEqual([0, 0.25, 0.5, 0.75, 1]);
+    expect(calcKeyframeOffsets(keyframes)).toEqual([0, 0.25, 0.5, 0.75, 1]);
   });
 
   test("handles multiple gaps in offsets", () => {
@@ -46,7 +47,9 @@ describe("calcOffsets", () => {
       { offset: 1 },
     ];
 
-    expect(calcOffsets(keyframes)).toEqual([0, 0.17, 0.34, 0.51, 0.755, 1]);
+    expect(calcKeyframeOffsets(keyframes)).toEqual([
+      0, 0.17, 0.34, 0.51, 0.755, 1,
+    ]);
   });
 
   test("handles multiple gaps in offsets", () => {
@@ -64,7 +67,7 @@ describe("calcOffsets", () => {
       { offset: 1 },
     ];
 
-    expect(calcOffsets(keyframes)).toEqual([
+    expect(calcKeyframeOffsets(keyframes)).toEqual([
       0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1,
     ]);
   });

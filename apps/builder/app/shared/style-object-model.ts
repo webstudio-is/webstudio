@@ -10,6 +10,7 @@ import {
   validateSelector,
 } from "@webstudio-is/css-data";
 import {
+  isKeyframesProperty,
   type StyleValue,
   type VarFallback,
   type VarValue,
@@ -509,9 +510,11 @@ export const getComputedStyleDecl = ({
   customPropertiesGraph?: Map<Instance["id"], Set<CssProperty>>;
 }): ComputedStyleDecl => {
   const isCustomProperty = property.startsWith("--");
-  const propertyData = isCustomProperty
-    ? customPropertyData
-    : (propertiesData[property] ?? invalidPropertyData);
+  const isKeyframes = isKeyframesProperty(property);
+  const propertyData =
+    isCustomProperty || isKeyframes
+      ? customPropertyData
+      : (propertiesData[property] ?? invalidPropertyData);
   const inherited = propertyData.inherited;
   const initialValue: StyleValue = propertyData.initial;
   let computedValue: StyleValue = initialValue;

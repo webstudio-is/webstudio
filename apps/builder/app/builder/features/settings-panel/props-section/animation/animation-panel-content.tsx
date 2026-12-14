@@ -33,7 +33,7 @@ import {
   toValue,
   type StyleValue,
 } from "@webstudio-is/css-engine";
-import { Keyframes } from "./animation-keyframes";
+import { Keyframes } from "~/builder/shared/keyframes/animation-keyframes";
 import { humanizeString } from "~/shared/string-utils";
 
 import {
@@ -42,7 +42,11 @@ import {
   RangeContainIcon,
   RangeCoverIcon,
 } from "@webstudio-is/icons";
-import { $availableUnitVariables } from "~/builder/features/style-panel/shared/model";
+import {
+  $availableUnitVariables,
+  $availableVariables,
+  $cssVarsMap,
+} from "~/builder/features/style-panel/shared/model";
 import isEqual from "fast-deep-equal";
 import { FieldLabel } from "../../property-label";
 
@@ -1021,6 +1025,10 @@ export const AnimationPanelContent = ({
 
       <Keyframes
         value={value.keyframes}
+        CssValueInput={CssValueInput}
+        getCssVars={() => $cssVarsMap.get()}
+        getAvailableVariables={() => $availableVariables.get()}
+        getAvailableUnitVariables={() => $availableUnitVariables.get()}
         onChange={(keyframes, isEphemeral) => {
           if (keyframes === undefined && isEphemeral) {
             handleChange(undefined, true);

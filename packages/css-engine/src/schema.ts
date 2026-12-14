@@ -8,9 +8,17 @@ import { toValue, type TransformValue } from "./core/to-value";
 
 export type CustomProperty = `--${string}`;
 
-export type StyleProperty = CamelCasedProperty | CustomProperty;
+export type KeyframesProperty = `@keyframes ${string}`;
 
-export type CssProperty = HyphenatedProperty | CustomProperty;
+export type StyleProperty =
+  | CamelCasedProperty
+  | CustomProperty
+  | KeyframesProperty;
+
+export type CssProperty =
+  | HyphenatedProperty
+  | CustomProperty
+  | KeyframesProperty;
 
 export type CssStyleMap = Map<CssProperty, StyleValue>;
 
@@ -263,6 +271,31 @@ export const layersValue = z.object({
 
 export type LayersValue = z.infer<typeof layersValue>;
 
+export type KeyframeItem = {
+  offset?: number;
+  styles: Record<string, StyleValue>;
+};
+
+export const keyframeItem: z.ZodType<KeyframeItem> = z.object({
+  offset: z.number().optional(),
+  styles: z.record(
+    z.string(),
+    z.lazy(() => styleValue)
+  ),
+});
+
+export type KeyframesValue = {
+  type: "keyframes";
+  value: KeyframeItem[];
+  hidden?: boolean;
+};
+
+export const keyframesValue: z.ZodType<KeyframesValue> = z.object({
+  type: z.literal("keyframes"),
+  value: z.array(keyframeItem),
+  hidden: z.boolean().optional(),
+});
+
 export const styleValue = z.union([
   imageValue,
   layersValue,
@@ -279,6 +312,7 @@ export const styleValue = z.union([
   unsetValue,
   varValue,
   shadowValue,
+  keyframesValue,
 ]);
 
 export type StyleValue = z.infer<typeof styleValue>;

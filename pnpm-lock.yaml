@@ -2608,6 +2608,9 @@ importers:
       '@webstudio-is/content-engine':
         specifier: workspace:*
         version: link:../content-engine
+      '@webstudio-is/css-data':
+        specifier: workspace:*
+        version: link:../css-data
       '@webstudio-is/css-engine':
         specifier: workspace:*
         version: link:../css-engine
@@ -2663,9 +2666,6 @@ importers:
       '@types/papaparse':
         specifier: ^5.5.2
         version: 5.5.2
-      '@webstudio-is/css-data':
-        specifier: workspace:*
-        version: link:../css-data
       '@webstudio-is/template':
         specifier: workspace:*
         version: link:../template
