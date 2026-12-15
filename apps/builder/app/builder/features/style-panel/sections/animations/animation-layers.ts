@@ -254,80 +254,11 @@ export const setLocalKeyframesValue = (
   );
 };
 
-export const getAnimationItemLabel = (
-  item: LayerValueItem | undefined
-): string | undefined => {
-  if (
-    item !== undefined &&
-    (item.type === "unparsed" ||
-      item.type === "keyword" ||
-      item.type === "var") &&
-    item.label !== undefined
-  ) {
-    const trimmed = item.label.trim();
-    return trimmed === "" ? undefined : trimmed;
-  }
-  return undefined;
-};
-
 export const getAnimationDefaultRowTitle = (
   rawName: string,
   index: number
 ): string =>
   isLocalKeyframesName(rawName) ? `Animation ${index + 1}` : rawName;
-
-export const getAnimationRowTitle = (
-  item: LayerValueItem | undefined,
-  index: number
-): string =>
-  getAnimationItemLabel(item) ??
-  getAnimationDefaultRowTitle(getAnimationItemName(item), index);
-
-export const setAnimationEntryLabel = (
-  animationNameDecl: ComputedStyleDecl,
-  index: number,
-  rawLabel: string
-) => {
-  const nameLayers = getAnimationNameLayers(animationNameDecl);
-  const currentItem = nameLayers[index];
-  if (
-    currentItem === undefined ||
-    (currentItem.type !== "unparsed" &&
-      currentItem.type !== "keyword" &&
-      currentItem.type !== "var")
-  ) {
-    return;
-  }
-  const trimmed = rawLabel.trim();
-  const nextLabel = trimmed === "" ? undefined : trimmed;
-  if (getAnimationItemLabel(currentItem) === nextLabel) {
-    return;
-  }
-  const nextItem: LayerValueItem = { ...currentItem };
-  if (nextLabel === undefined) {
-    delete nextItem.label;
-  } else {
-    nextItem.label = nextLabel;
-  }
-  const nextLayers = [...nameLayers];
-  nextLayers[index] = nextItem;
-  const nextValue: StyleValue =
-    animationNameDecl.cascadedValue.type === "var" &&
-    nextLayers.length === 1 &&
-    nextLayers[0].type === "var"
-      ? nextLayers[0]
-      : {
-          type: "layers",
-          value: nextLayers,
-        };
-  publishScopedUpdates([
-    {
-      operation: "set",
-      property: "animation-name",
-      value: nextValue,
-    },
-  ]);
-};
 
 export const getAnimationNameLayers = (
   animationNameDecl: ComputedStyleDecl
@@ -607,7 +538,6 @@ export const selectAnimationEntryName = (
   const nameLayers = getAnimationNameLayers(animationNameDecl);
   const currentItem = nameLayers[index];
   const currentName = getAnimationItemName(currentItem);
-  const currentLabel = getAnimationItemLabel(currentItem);
   const isHidden = currentItem?.hidden === true;
 
   if (selection.type === "local") {
@@ -620,7 +550,6 @@ export const selectAnimationEntryName = (
       type: "unparsed",
       value: localName,
       ...(isHidden ? { hidden: true } : {}),
-      ...(currentLabel !== undefined ? { label: currentLabel } : {}),
     };
     publishScopedUpdates([
       {
@@ -659,13 +588,11 @@ export const selectAnimationEntryName = (
           type: "keyword",
           value: "none",
           ...(isHidden ? { hidden: true } : {}),
-          ...(currentLabel !== undefined ? { label: currentLabel } : {}),
         }
       : {
           type: "unparsed",
           value: trimmed,
           ...(isHidden ? { hidden: true } : {}),
-          ...(currentLabel !== undefined ? { label: currentLabel } : {}),
         };
   const nextLayers = [...nameLayers];
   nextLayers[index] = nextItem;

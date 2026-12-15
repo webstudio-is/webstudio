@@ -4,10 +4,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { CompletionContext } from "@codemirror/autocomplete";
 import { TooltipProvider } from "@webstudio-is/design-system";
-import {
-  isLocalKeyframesName,
-  type CssStyleMap,
-} from "@webstudio-is/css-engine";
+import { isLocalKeyframesName } from "@webstudio-is/css-engine";
 import { renderData, ws } from "@webstudio-is/template";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import type { Project } from "@webstudio-is/project";
@@ -19,11 +16,9 @@ import {
 } from "@webstudio-is/sdk";
 import * as defaultMetas from "@webstudio-is/sdk-components-react/metas";
 import { CollapsibleProvider } from "~/builder/shared/collapsible-section";
-import { preserveAssetLayers } from "~/builder/shared/css-editor/preserve-asset-layers";
 import {
   blockCompletionSource,
   cssBlockLanguage,
-  parseBlock,
 } from "~/builder/shared/css-editor/style-block-parse";
 import { Keyframes } from "~/builder/shared/keyframes/animation-keyframes";
 import { registerContainers } from "~/shared/sync/sync-stores";
@@ -238,7 +233,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     ).toBe(false);
   });
 
-  test("adds local animation row with private generated keyframes, shared Keyframes editor, and separate editable row label", () => {
+  test("adds local animation row with private keyframes and transition-style row summary", () => {
     setupProject();
     selectInstance(["childId", "parentId", "bodyId"]);
     // Author inside :hover state to confirm local @keyframes is still stored stateless
@@ -287,16 +282,6 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(document.body.textContent).toContain("0%");
     expect(document.body.textContent).toContain("100%");
 
-    // The animation entry label is separate from the CSS animation-name.
-    const nameLabel = Array.from(document.body.querySelectorAll("label")).find(
-      (label) => label.textContent === "Label" && label.htmlFor !== ""
-    );
-    expect(nameLabel).toBeDefined();
-    const nameInput = document.getElementById(
-      nameLabel!.htmlFor
-    ) as HTMLInputElement | null;
-    expect(nameInput).not.toBeNull();
-
     const animationNameLabel = Array.from(
       document.body.querySelectorAll("button")
     ).find((button) => button.textContent === "Name");
@@ -319,13 +304,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
         'input[name="animation-name"]'
       )?.value
     ).toBe("local");
-
-    act(() => {
-      setInputValue(nameInput!, "Hero entrance");
-      nameInput!.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-      );
-    });
+    expect(container.textContent).not.toContain("Label");
 
     const updatedAnimName = Array.from($styles.get().values()).find(
       (decl) =>
@@ -335,15 +314,9 @@ describe("Animations and Global Keyframes style panel sections", () => {
     );
     expect(updatedAnimName?.value).toEqual({
       type: "layers",
-      value: [
-        {
-          type: "unparsed",
-          value: generatedLocalName,
-          label: "Hero entrance",
-        },
-      ],
+      value: [{ type: "unparsed", value: generatedLocalName }],
     });
-    expect(container.textContent).toContain("Hero entrance: 1s ease 0s");
+    expect(container.textContent).toContain("Animation 1: 1s ease 0s");
     expect(container.textContent).not.toContain(generatedLocalName);
   });
 
@@ -394,14 +367,14 @@ describe("Animations and Global Keyframes style panel sections", () => {
 
   test("Global Root Keyframes section reuses shared editor, renames across breakpoints and references, and protects referenced delete", async () => {
     setupProject();
-    // Add a labeled animation-name reference on childId pointing to global fadeIn
+    // Add an animation-name reference on childId pointing to global fadeIn.
     const childAnimDecl: StyleDecl = {
       styleSourceId: "child-local",
       breakpointId: "base",
       property: "animationName",
       value: {
         type: "layers",
-        value: [{ type: "unparsed", value: "fadeIn", label: "Card fade" }],
+        value: [{ type: "unparsed", value: "fadeIn" }],
       },
     };
     const nextStyles = new Map($styles.get());
@@ -460,7 +433,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(
       afterRename.some((decl) => decl.property === "@keyframes fadeIn")
     ).toBe(false);
-    // Child reference updated to fadeSlow while preserving its custom row label
+    // Child reference is updated to fadeSlow without adding display metadata.
     const updatedChildRef = afterRename.find(
       (decl) =>
         decl.styleSourceId === "child-local" &&
@@ -468,7 +441,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     );
     expect(updatedChildRef?.value).toEqual({
       type: "layers",
-      value: [{ type: "unparsed", value: "fadeSlow", label: "Card fade" }],
+      value: [{ type: "unparsed", value: "fadeSlow" }],
     });
 
     // Remove mobile breakpoint definition so base is the sole definition, then click Delete
@@ -515,7 +488,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     );
   });
 
-  test("autocompletes global animation names in Advanced styles and preserves row labels across Advanced CSS edits", async () => {
+  test("autocompletes global animation names in Advanced styles", async () => {
     const source = blockCompletionSource([], new Map(), ["fadeIn", "slideUp"]);
 
     const nameState = EditorState.create({
@@ -542,55 +515,6 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(shorthandResult?.options.map((option) => option.label)).toContain(
       "slideUp"
     );
-
-    // Editing animation-name or animation shorthand in Advanced CSS preserves labels by list position
-    const stored: CssStyleMap = new Map([
-      [
-        "animation-name",
-        {
-          type: "layers",
-          value: [
-            { type: "unparsed", value: "fadeIn", label: "First row" },
-            { type: "unparsed", value: "slideUp", label: "Second row" },
-          ],
-        },
-      ],
-    ]);
-    const initialParsed = parseBlock(
-      "animation-name: fadeIn, slideUp;"
-    ).styleMap;
-    const editedName = parseBlock(
-      "animation-name: bounce, pulse, spin;"
-    ).styleMap;
-    const preservedName = preserveAssetLayers(
-      stored,
-      initialParsed,
-      editedName
-    );
-    expect(preservedName.get("animation-name")).toEqual({
-      type: "layers",
-      value: [
-        { type: "unparsed", value: "bounce", label: "First row" },
-        { type: "unparsed", value: "pulse", label: "Second row" },
-        { type: "unparsed", value: "spin" },
-      ],
-    });
-
-    const editedShorthand = parseBlock(
-      "animation: bounce 1s ease, pulse 2s linear;"
-    ).styleMap;
-    const preservedShorthand = preserveAssetLayers(
-      stored,
-      initialParsed,
-      editedShorthand
-    );
-    expect(preservedShorthand.get("animation-name")).toEqual({
-      type: "layers",
-      value: [
-        { type: "unparsed", value: "bounce", label: "First row" },
-        { type: "unparsed", value: "pulse", label: "Second row" },
-      ],
-    });
   });
 
   test("disables real CssValueInput transform controls when shared Keyframes is rendered readonly", async () => {

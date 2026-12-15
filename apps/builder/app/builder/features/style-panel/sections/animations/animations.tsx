@@ -39,10 +39,10 @@ import {
   addAnimationEntry,
   animationLongHandProperties,
   deleteAnimationEntry,
+  getAnimationDefaultRowTitle,
   getAnimationItemName,
   getAnimationNameLayers,
   getAnimationPropertyLayers,
-  getAnimationRowTitle,
   swapAnimationEntries,
   toggleAnimationEntry,
 } from "./animation-layers";
@@ -52,9 +52,15 @@ export { animationLongHandProperties as properties };
 
 const label = "Animations";
 
-const getAnimationItemLabel = (styles: ComputedStyleDecl[], index: number) => {
+const getAnimationItemSummary = (
+  styles: ComputedStyleDecl[],
+  index: number
+) => {
   const nameLayer = getAnimationPropertyLayers(styles, "animation-name")[index];
-  const displayName = getAnimationRowTitle(nameLayer, index);
+  const displayName = getAnimationDefaultRowTitle(
+    getAnimationItemName(nameLayer),
+    index
+  );
   const durationLayer = getAnimationPropertyLayers(
     styles,
     "animation-duration"
@@ -167,12 +173,11 @@ export const Section = () => {
               const id = String(index);
               const isHidden = nameItem.hidden === true;
               const canBeChanged = canBeChangedForIndex(index);
-              const rowTitle = getAnimationRowTitle(nameItem, index);
-              const itemLabel = getAnimationItemLabel(styles, index);
+              const itemSummary = getAnimationItemSummary(styles, index);
               return (
                 <FloatingPanel
                   key={index}
-                  title={rowTitle}
+                  title={label}
                   open={openIndex === index}
                   onOpenChange={(open) => {
                     setOpenIndex(open ? index : undefined);
@@ -184,7 +189,7 @@ export const Section = () => {
                     draggable={readonly === false}
                     active={dragItemId === id}
                     index={index}
-                    label={<Label truncate>{itemLabel}</Label>}
+                    label={<Label truncate>{itemSummary}</Label>}
                     hidden={isHidden}
                     buttons={
                       <>

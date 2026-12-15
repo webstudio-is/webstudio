@@ -7,7 +7,7 @@ import {
 } from "./keyframes";
 
 describe("animation keyframes helpers", () => {
-  test("renames animation-name values while keeping keywords, vars, external names, and row labels intact", () => {
+  test("renames animation-name values while keeping keywords, vars, and external names intact", () => {
     const renameMap = new Map([
       ["fadeIn", "fadeIn-2"],
       ["slideUp", "slideUp-2"],
@@ -16,21 +16,20 @@ describe("animation keyframes helpers", () => {
     expect(
       renameAnimationNamesInStyleValue(
         "animation-name",
-        { type: "unparsed", value: "fadeIn", label: "Hero entrance" },
+        { type: "unparsed", value: "fadeIn" },
         new Map()
       )
-    ).toEqual({ type: "unparsed", value: "fadeIn", label: "Hero entrance" });
+    ).toEqual({ type: "unparsed", value: "fadeIn" });
 
     expect(
       renameAnimationNamesInStyleValue(
         "animationName",
-        { type: "unparsed", value: "fadeIn", label: "Hero entrance" },
+        { type: "unparsed", value: "fadeIn" },
         renameMap
       )
     ).toEqual({
       type: "unparsed",
       value: "fadeIn-2",
-      label: "Hero entrance",
     });
 
     expect(
@@ -58,10 +57,10 @@ describe("animation keyframes helpers", () => {
     expect(
       renameAnimationNamesInStyleValue(
         "animation-name",
-        { type: "var", value: "my-anim", label: "Var anim" },
+        { type: "var", value: "my-anim" },
         renameMap
       )
-    ).toEqual({ type: "var", value: "my-anim", label: "Var anim" });
+    ).toEqual({ type: "var", value: "my-anim" });
 
     expect(
       renameAnimationNamesInStyleValue(
@@ -69,8 +68,8 @@ describe("animation keyframes helpers", () => {
         {
           type: "layers",
           value: [
-            { type: "unparsed", value: "fadeIn", label: "First row" },
-            { type: "unparsed", value: "externalAnim", label: "External" },
+            { type: "unparsed", value: "fadeIn" },
+            { type: "unparsed", value: "externalAnim" },
           ],
         },
         renameMap
@@ -78,8 +77,8 @@ describe("animation keyframes helpers", () => {
     ).toEqual({
       type: "layers",
       value: [
-        { type: "unparsed", value: "fadeIn-2", label: "First row" },
-        { type: "unparsed", value: "externalAnim", label: "External" },
+        { type: "unparsed", value: "fadeIn-2" },
+        { type: "unparsed", value: "externalAnim" },
       ],
     });
   });

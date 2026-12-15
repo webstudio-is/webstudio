@@ -1,10 +1,7 @@
-import { useEffect, useId, useState } from "react";
 import { useStore } from "@nanostores/react";
 import {
   Flex,
   Grid,
-  InputField,
-  Label,
   PanelContent,
   ScrollArea,
   Separator,
@@ -39,12 +36,9 @@ import { resetEphemeralStyles } from "../../shared/use-style-data";
 import {
   animationLongHandProperties,
   defaultKeyframesValue,
-  getAnimationDefaultRowTitle,
-  getAnimationItemLabel,
   getAnimationItemName,
   getAnimationPropertyLayers,
   selectAnimationEntryName,
-  setAnimationEntryLabel,
   setAnimationLayerItem,
   setLocalKeyframesValue,
 } from "./animation-layers";
@@ -130,8 +124,8 @@ const AnimationKeyframesEditor = ({
 export const AnimationContent = ({ index }: { index: number }) => {
   const readonly = useReadonly();
   const styles = useComputedStyles(animationLongHandProperties);
+  const animationName = styles[0];
   const [
-    animationName,
     animationDuration,
     animationTimingFunction,
     animationDelay,
@@ -140,7 +134,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
     animationFillMode,
     animationPlayState,
     animationComposition,
-  ] = styles;
+  ] = styles.slice(1);
 
   const nameLayer = getAnimationPropertyLayers(styles, "animation-name")[index];
   const durationLayer = getAnimationPropertyLayers(
@@ -176,21 +170,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
   )[index];
 
   const keyframeName = getAnimationItemName(nameLayer);
-  const currentRowLabel = getAnimationItemLabel(nameLayer) ?? "";
-  const defaultRowTitle = getAnimationDefaultRowTitle(keyframeName, index);
   const hasLocalKeyframes = isLocalKeyframesName(keyframeName);
-  const rowNameInputId = useId();
-  const [rowLabelInput, setRowLabelInput] = useState(currentRowLabel);
-
-  useEffect(() => {
-    setRowLabelInput(currentRowLabel);
-  }, [currentRowLabel]);
-
-  const commitRowLabel = (rawLabel: string) => {
-    const trimmed = rawLabel.trim();
-    setRowLabelInput(trimmed);
-    setAnimationEntryLabel(animationName, index, trimmed);
-  };
 
   const resetLayerItem = (
     styleDecl: (typeof styles)[number],
@@ -215,29 +195,6 @@ export const AnimationContent = ({ index }: { index: number }) => {
             gridTemplateColumns: `1fr ${theme.spacing[23]}`,
           }}
         >
-          <Label htmlFor={rowNameInputId}>Label</Label>
-          <InputField
-            id={rowNameInputId}
-            disabled={readonly}
-            value={rowLabelInput}
-            placeholder={defaultRowTitle}
-            onChange={(event) => {
-              setRowLabelInput(event.target.value);
-            }}
-            onBlur={() => {
-              commitRowLabel(rowLabelInput);
-            }}
-            onKeyDown={(event) => {
-              event.stopPropagation();
-              if (event.key === "Enter") {
-                commitRowLabel(rowLabelInput);
-              }
-              if (event.key === "Escape") {
-                setRowLabelInput(currentRowLabel);
-              }
-            }}
-          />
-
           <PropertyInlineLabel
             label="Duration"
             description={propertyDescriptions.animationDuration}
