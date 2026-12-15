@@ -316,7 +316,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
       type: "layers",
       value: [{ type: "unparsed", value: generatedLocalName }],
     });
-    expect(container.textContent).toContain("Animation 1: 1s ease 0s");
+    expect(container.textContent).toContain("Animation 1: 0s ease 0s");
     expect(container.textContent).not.toContain(generatedLocalName);
   });
 

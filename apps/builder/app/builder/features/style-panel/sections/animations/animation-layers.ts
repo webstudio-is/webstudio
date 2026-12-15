@@ -52,31 +52,12 @@ export const animationLongHandProperties = [
 export type AnimationLonghandProperty =
   (typeof animationLongHandProperties)[number];
 
-type AnimationPlaybackProperty = Exclude<
-  AnimationLonghandProperty,
-  "animation-name"
->;
-
 export const defaultKeyframesValue: KeyframesValue = {
   type: "keyframes",
   value: [
     { offset: 0, styles: {} },
     { offset: 1, styles: {} },
   ],
-};
-
-const defaultAnimationLayerValues: Record<
-  AnimationPlaybackProperty,
-  LayerValueItem
-> = {
-  "animation-duration": { type: "unit", value: 1, unit: "s" },
-  "animation-timing-function": { type: "keyword", value: "ease" },
-  "animation-delay": { type: "unit", value: 0, unit: "s" },
-  "animation-iteration-count": { type: "unit", value: 1, unit: "number" },
-  "animation-direction": { type: "keyword", value: "normal" },
-  "animation-fill-mode": { type: "keyword", value: "none" },
-  "animation-play-state": { type: "keyword", value: "running" },
-  "animation-composition": { type: "keyword", value: "replace" },
 };
 
 type ScopedStyleUpdate =
@@ -356,31 +337,6 @@ export const addAnimationEntry = (
       },
     },
   ];
-
-  for (const styleDecl of styles.slice(1)) {
-    const property = styleDecl.property as AnimationPlaybackProperty;
-    const existingLayers = splitAnimationStyleValueLayers(
-      property,
-      styleDecl.cascadedValue
-    );
-    const aligned =
-      existingCount > 0
-        ? repeatUntil(
-            existingLayers.length > 0
-              ? existingLayers
-              : [propertiesData[property].initial as LayerValueItem],
-            existingCount
-          )
-        : [];
-    updates.push({
-      operation: "set",
-      property,
-      value: {
-        type: "layers",
-        value: [...aligned, defaultAnimationLayerValues[property]],
-      },
-    });
-  }
 
   publishScopedUpdates(updates);
   return { localName, nextIndex: existingCount };
