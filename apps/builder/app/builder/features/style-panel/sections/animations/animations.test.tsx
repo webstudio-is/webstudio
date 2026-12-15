@@ -248,7 +248,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(advancedStyles).not.toContain("@keyframes hiddenGlobal {");
   });
 
-  test("adds local animation row with private keyframes and transition-style row summary", () => {
+  test("adds local animation row with private keyframes and transition-style row summary", async () => {
     setupProject();
     selectInstance(["childId", "parentId", "bodyId"]);
     // Author inside :hover state to confirm local @keyframes is still stored stateless
@@ -291,6 +291,20 @@ describe("Animations and Global Keyframes style panel sections", () => {
     );
     expect(addedLocalKf).toBeDefined();
     expect(addedLocalKf?.state).toBeUndefined();
+
+    expect(
+      document.body.querySelector('input[name="animation-name"]')
+    ).toBeNull();
+    const animationTrigger = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-haspopup="dialog"]'
+      )
+    ).find((button) => button.textContent?.includes("Animation 1"));
+    expect(animationTrigger).toBeDefined();
+    await act(async () => {
+      animationTrigger!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
 
     // The animation-name value and editable keyframes share one always-visible section.
     expect(document.body.textContent).toContain("Keyframes");
@@ -401,6 +415,22 @@ describe("Animations and Global Keyframes style panel sections", () => {
     $selectedStyleState.set(":hover");
 
     const container = renderSection(<KeyframesSection />);
+
+    const addButton = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button")
+    ).find(
+      (button) =>
+        button.getAttribute("aria-expanded") === null &&
+        button.querySelector("svg") !== null
+    );
+    expect(addButton).toBeDefined();
+    act(() => addButton!.click());
+    expect(
+      Array.from($styles.get().values()).some(
+        (decl) => decl.property === "@keyframes animation"
+      )
+    ).toBe(true);
+    expect(document.body.textContent).not.toContain("Offset");
 
     // Open fadeIn item to rename it
     const fadeInTrigger = Array.from(

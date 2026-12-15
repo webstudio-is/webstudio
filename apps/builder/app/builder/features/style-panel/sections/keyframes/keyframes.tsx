@@ -646,7 +646,6 @@ export const Section = () => {
       toKeyframesProperty(nextName),
       defaultKeyframesValue
     );
-    setOpenDefinitionName(nextName);
   };
 
   const handleRename = (oldName: string, newName: string): boolean => {

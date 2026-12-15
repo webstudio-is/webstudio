@@ -130,10 +130,7 @@ export const Section = () => {
 
   const handleAdd = () => {
     setIsOpen(true);
-    const added = addAnimationEntry(styles);
-    if (added !== undefined) {
-      setOpenIndex(added.nextIndex);
-    }
+    addAnimationEntry(styles);
   };
 
   const canBeChangedForIndex = (index: number) =>
