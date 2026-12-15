@@ -31,7 +31,6 @@ import {
   $availableUnitVariables,
   $availableVariables,
   $cssVarsMap,
-  $globalKeyframes,
   useComputedStyleDecl,
   useComputedStyles,
 } from "../../shared/model";
@@ -67,16 +66,11 @@ const AnimationKeyframesEditor = ({
   const property = toKeyframesProperty(keyframeName);
   const styleDecl = useComputedStyleDecl(property, { stateless: true });
   const styleSourceSelector = useStore($selectedOrLastStyleSourceSelector);
-  const globalKeyframes = useStore($globalKeyframes);
-
-  const globalDefinition = hasLocalKeyframes
-    ? undefined
-    : globalKeyframes.find((keyframes) => keyframes.name === keyframeName);
 
   const currentValue: KeyframesValue =
     hasLocalKeyframes && styleDecl.cascadedValue.type === "keyframes"
       ? styleDecl.cascadedValue
-      : (globalDefinition?.value ?? defaultKeyframesValue);
+      : defaultKeyframesValue;
 
   const ownerStyleSourceId = styleDecl.source.styleSourceId;
   const isOwnedBySelectedSource =
@@ -85,7 +79,7 @@ const AnimationKeyframesEditor = ({
 
   return (
     <Keyframes
-      value={currentValue.value}
+      value={hasLocalKeyframes ? currentValue.value : []}
       disabled={
         readonly ||
         hasLocalKeyframes === false ||

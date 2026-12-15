@@ -347,7 +347,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(container.textContent).not.toContain(generatedLocalName);
   });
 
-  test("shows global keyframes in the animation editor without allowing edits", async () => {
+  test("hides local keyframe stops when a global keyframe name is selected", async () => {
     setupProject();
     const childAnimation: StyleDecl = {
       styleSourceId: "child-local",
@@ -378,8 +378,8 @@ describe("Animations and Global Keyframes style panel sections", () => {
         'input[name="animation-name"]'
       )?.value
     ).toBe("fadeIn");
-    expect(document.body.textContent).toContain("0%");
-    expect(document.body.textContent).toContain("100%");
+    expect(document.body.textContent).not.toContain("0%");
+    expect(document.body.textContent).not.toContain("100%");
 
     const keyframesTitle = Array.from(document.body.querySelectorAll("*")).find(
       (element) =>
