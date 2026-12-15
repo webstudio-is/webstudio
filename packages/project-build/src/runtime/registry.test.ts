@@ -2334,6 +2334,181 @@ describe("builder runtime read families", () => {
     });
   });
 
+  test("validates and normalizes keyframes through style and design token runtime operations", () => {
+    const rootState = {
+      ...state,
+      styleSources: new Map(state.styleSources).set("root-local", {
+        type: "local" as const,
+        id: "root-local",
+      }),
+      styleSourceSelections: new Map(state.styleSourceSelections).set(
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] }
+      ),
+    };
+    const validKeyframes = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            "background-color": { type: "keyword", value: "red" },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            "background-color": { type: "keyword", value: "blue" },
+          },
+        },
+      ],
+    };
+
+    const normalizedMutation = executeBuilderRuntimeOperation({
+      id: "styles.updateDeclarations",
+      state: rootState,
+      input: {
+        updates: [
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            property: "@keyframes fade-color",
+            value: validKeyframes,
+          },
+        ],
+      },
+      context,
+    }) as BuilderRuntimeMutation;
+    const normalizedState = applyBuilderPatchTransactions(rootState, [
+      { id: "add-normalized-keyframes", payload: normalizedMutation.payload },
+    ]).state;
+    expect(
+      executeBuilderRuntimeOperation({
+        id: "styles.getDeclarations",
+        state: normalizedState,
+        input: {
+          instanceIds: [ROOT_INSTANCE_ID],
+          property: "@keyframes fade-color",
+          verbose: true,
+        },
+        context,
+      })
+    ).toMatchObject({
+      declarations: [
+        {
+          property: "@keyframes fade-color",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { backgroundColor: { type: "keyword", value: "red" } },
+              },
+              {
+                offset: 1,
+                styles: { backgroundColor: { type: "keyword", value: "blue" } },
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    for (const [property, value, expectedError] of [
+      ["@keyframes none", validKeyframes, 'Invalid keyframes name "none"'],
+      [
+        "@keyframes bad name",
+        validKeyframes,
+        'Invalid keyframes name "bad name"',
+      ],
+      [
+        "@keyframes fade-in",
+        { type: "unparsed", value: "0% { opacity: 0 }" },
+        "Expected keyframes style value",
+      ],
+      [
+        "@keyframes fade-in",
+        {
+          type: "keyframes",
+          value: [
+            {
+              offset: 50,
+              styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+            },
+          ],
+        },
+        "Invalid keyframe offset",
+      ],
+      [
+        "@keyframes fade-in",
+        {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                "@keyframes inner": { type: "keyframes", value: [] },
+              },
+            },
+          ],
+        },
+        "Nested keyframes are not allowed",
+      ],
+      [
+        "@keyframes fade-in",
+        {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                color: { type: "unparsed", value: "red; width: 10px" },
+              },
+            },
+          ],
+        },
+        "Expected one CSS declaration",
+      ],
+    ] as const) {
+      expect(() =>
+        executeBuilderRuntimeOperation({
+          id: "styles.updateDeclarations",
+          state: rootState,
+          input: {
+            updates: [
+              {
+                instanceId: ROOT_INSTANCE_ID,
+                property,
+                value,
+              },
+            ],
+          },
+          context,
+        })
+      ).toThrow(expectedError);
+    }
+
+    expect(() =>
+      executeBuilderRuntimeOperation({
+        id: "designTokens.create",
+        state: rootState,
+        input: {
+          tokens: [
+            {
+              name: "Bad Global Keyframes Token",
+              declarations: [
+                {
+                  property: "@keyframes fade-in",
+                  value: validKeyframes,
+                },
+              ],
+            },
+          ],
+        },
+        context,
+      })
+    ).toThrow("Global keyframes can only be defined on Global Root");
+  });
+
   test("validates asset update mutations through the public runtime operation", () => {
     expect(
       executeBuilderRuntimeOperation({

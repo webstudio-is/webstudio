@@ -10,6 +10,15 @@ import { TooltipProvider } from "@webstudio-is/design-system";
 import { $availableVariables } from "../../shared/model";
 import { parseStyleInput } from "~/builder/shared/css-editor/parse-style-input";
 import type { ApplyChanges } from "~/builder/shared/css-editor/style-block-parse";
+import type { ApplyKeyframesChanges } from "./keyframes-css";
+import type { KeyframesValue } from "@webstudio-is/css-engine";
+import {
+  formatStyleSources,
+  getProtectedStyleSourceRanges,
+  getStyleSourceGroups,
+  parseKeyframesStyleGroup,
+  parseLocalStyleGroup,
+} from "./style-block-sources";
 import { StyleBlockEditor } from "./style-block-editor";
 import {
   parseBlock,
@@ -609,4 +618,320 @@ test.each([
   expect(result?.from).toBe(value.length - 2);
   expect(result?.options.some((option) => option.label === label)).toBe(true);
   vi.restoreAllMocks();
+});
+
+const sampleKeyframesValue: KeyframesValue = {
+  type: "keyframes",
+  value: [
+    {
+      offset: 0,
+      styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+    },
+    {
+      offset: 1,
+      styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+    },
+  ],
+};
+
+test("edits keyframes owned by the selected style source", async () => {
+  const previewedKeyframes: Array<Map<string, KeyframesValue> | undefined> = [];
+  let appliedKeyframes: ApplyKeyframesChanges | undefined;
+  let appliedStyles: ApplyChanges | undefined;
+
+  const container = render(
+    <StyleBlockEditor
+      inline
+      declarations={[
+        { property: "color", value: { type: "keyword", value: "red" } },
+      ]}
+      keyframes={[
+        { property: "@keyframes fadeIn", value: sampleKeyframesValue },
+      ]}
+      sourceDeclarations={[
+        {
+          property: "@keyframes otherSourcePulse",
+          source: { name: "remote", styleSourceId: "token-a" },
+          cascadedValue: sampleKeyframesValue,
+          computedValue: sampleKeyframesValue,
+          usedValue: sampleKeyframesValue,
+        },
+      ]}
+      readonly={false}
+      onApply={(next) => {
+        appliedStyles = next;
+        return next.newStyles;
+      }}
+      onApplyKeyframes={(next) => {
+        appliedKeyframes = next;
+        return next.newKeyframes;
+      }}
+      onPreviewKeyframes={(next) => {
+        previewedKeyframes.push(next);
+      }}
+    />
+  );
+
+  const editor = await vi.waitFor(() => {
+    const element = container.querySelector<HTMLElement>(".cm-content");
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  const view = EditorView.findFromDOM(editor)!;
+  const initialDoc = view.state.doc.toString();
+
+  expect(initialDoc).toContain("/* Keyframes */");
+  expect(initialDoc).toContain("@keyframes fadeIn {");
+  expect(initialDoc).not.toContain("@keyframes otherSourcePulse");
+
+  // Editing the owned keyframes block previews and applies cleanly without changing local styles.
+  const ownedOpacityOffset = initialDoc.indexOf("opacity: 0;");
+  act(() => {
+    view.dispatch({
+      changes: {
+        from: ownedOpacityOffset,
+        to: ownedOpacityOffset + "opacity: 0;".length,
+        insert: "opacity: 0.25;",
+      },
+    });
+  });
+  expect(
+    previewedKeyframes.at(-1)?.get("@keyframes fadeIn")?.value[0].styles.opacity
+  ).toEqual({
+    type: "unit",
+    unit: "number",
+    value: 0.25,
+  });
+
+  act(() => {
+    view.contentDOM.focus();
+    view.contentDOM.blur();
+  });
+
+  expect(appliedKeyframes?.canDelete).toBe(true);
+  expect(
+    appliedKeyframes?.newKeyframes.get("@keyframes fadeIn")?.value[0].styles
+      .opacity
+  ).toEqual({
+    type: "unit",
+    unit: "number",
+    value: 0.25,
+  });
+  expect(appliedStyles?.newStyles.get("color")).toEqual({
+    type: "keyword",
+    value: "red",
+  });
+  expect(previewedKeyframes.at(-1)).toBeUndefined();
+});
+
+test("malformed keyframes edit sets canDelete false without dropping existing definitions", async () => {
+  let appliedKeyframes: ApplyKeyframesChanges | undefined;
+  const container = render(
+    <StyleBlockEditor
+      inline
+      declarations={[]}
+      keyframes={[
+        { property: "@keyframes fadeIn", value: sampleKeyframesValue },
+      ]}
+      sourceDeclarations={[]}
+      readonly={false}
+      onApply={(next) => next.newStyles}
+      onApplyKeyframes={(next) => {
+        appliedKeyframes = next;
+        return next.oldKeyframes;
+      }}
+    />
+  );
+
+  const view = EditorView.findFromDOM(
+    container.querySelector<HTMLElement>(".cm-content")!
+  )!;
+  const before = view.state.doc.toString();
+  const closingBrace = before.lastIndexOf("}");
+  act(() => {
+    view.dispatch({
+      changes: { from: closingBrace, to: closingBrace + 1, insert: "" },
+    });
+    view.contentDOM.focus();
+    view.contentDOM.blur();
+  });
+
+  expect(appliedKeyframes?.canDelete).toBe(false);
+  expect(appliedKeyframes?.newKeyframes.size).toBe(0);
+});
+
+test("shows only keyframes owned by the selected style source", () => {
+  const code = formatStyleSources(
+    new Map([["color", { type: "keyword", value: "red" }]]),
+    [
+      {
+        property: "@keyframes fadeIn",
+        source: { name: "remote", styleSourceId: "root-local" },
+        cascadedValue: sampleKeyframesValue,
+        computedValue: sampleKeyframesValue,
+        usedValue: sampleKeyframesValue,
+      },
+      {
+        property: "@keyframes otherSourceAnim",
+        source: { name: "remote", styleSourceId: "token-a" },
+        cascadedValue: sampleKeyframesValue,
+        computedValue: sampleKeyframesValue,
+        usedValue: sampleKeyframesValue,
+      },
+    ],
+    new Map(),
+    {
+      localKeyframes: new Map([["@keyframes fadeIn", sampleKeyframesValue]]),
+      editableKeyframes: true,
+    }
+  );
+
+  const groups = getStyleSourceGroups(code);
+  expect(groups.map((group) => group.source)).toEqual(["local", "keyframes"]);
+
+  const protectedRanges = getProtectedStyleSourceRanges(groups, {
+    editableKeyframes: true,
+  });
+  expect(protectedRanges[0].inclusive).toBe(false);
+  expect(protectedRanges[1].inclusive).toBe(false);
+
+  expect(parseLocalStyleGroup(code).styleMap.has("color")).toBe(true);
+  expect(Array.from(parseKeyframesStyleGroup(code).keyframes.keys())).toEqual([
+    "@keyframes fadeIn",
+  ]);
+  expect(code).not.toContain("@keyframes otherSourceAnim");
+});
+
+test("centered modal editor applies keyframes on close and resets preview", async () => {
+  let appliedKeyframes: ApplyKeyframesChanges | undefined;
+  const previews: Array<Map<string, KeyframesValue> | undefined> = [];
+  const onOpenChange = vi.fn();
+
+  render(
+    <StyleBlockEditor
+      declarations={[]}
+      keyframes={[
+        { property: "@keyframes fadeIn", value: sampleKeyframesValue },
+      ]}
+      sourceDeclarations={[]}
+      readonly={false}
+      open
+      onOpenChange={onOpenChange}
+      onApply={(next) => next.newStyles}
+      onApplyKeyframes={(next) => {
+        appliedKeyframes = next;
+        return next.newKeyframes;
+      }}
+      onPreviewKeyframes={(next) => {
+        previews.push(next);
+      }}
+    />
+  );
+
+  const editor = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLElement>(".cm-content");
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  const view = EditorView.findFromDOM(editor)!;
+  const before = view.state.doc.toString();
+  const offset = before.indexOf("opacity: 0;");
+  act(() => {
+    view.dispatch({
+      changes: {
+        from: offset,
+        to: offset + "opacity: 0;".length,
+        insert: "opacity: 0.4;",
+      },
+    });
+  });
+
+  expect(
+    previews.at(-1)?.get("@keyframes fadeIn")?.value[0].styles.opacity
+  ).toEqual({
+    type: "unit",
+    unit: "number",
+    value: 0.4,
+  });
+
+  const closeButton = document.querySelector<HTMLButtonElement>(
+    '[data-floating-panel] button[aria-label="Close"]'
+  );
+  expect(closeButton).not.toBeNull();
+  act(() => {
+    closeButton!.click();
+  });
+
+  await vi.waitFor(() => {
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+  expect(
+    appliedKeyframes?.newKeyframes.get("@keyframes fadeIn")?.value[0].styles
+      .opacity
+  ).toEqual({
+    type: "unit",
+    unit: "number",
+    value: 0.4,
+  });
+  expect(previews.at(-1)).toBeUndefined();
+});
+
+test("hovering an owned @keyframes header offers Reset and deletes the rule", async () => {
+  let appliedKeyframes: ApplyKeyframesChanges | undefined;
+  const container = render(
+    <StyleBlockEditor
+      inline
+      declarations={[]}
+      keyframes={[
+        { property: "@keyframes fadeIn", value: sampleKeyframesValue },
+      ]}
+      sourceDeclarations={[
+        {
+          property: "@keyframes fadeIn",
+          source: { name: "local", styleSourceId: "root-local" },
+          cascadedValue: sampleKeyframesValue,
+          computedValue: sampleKeyframesValue,
+          usedValue: sampleKeyframesValue,
+        },
+      ]}
+      readonly={false}
+      onApply={(next) => next.newStyles}
+      onApplyKeyframes={(next) => {
+        appliedKeyframes = next;
+        return next.newKeyframes;
+      }}
+    />
+  );
+
+  const headerMark = await vi.waitFor(() => {
+    const element = container.querySelector<HTMLElement>(
+      ".cm-style-block-local"
+    );
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  await act(async () => {
+    await userEvent.hover(headerMark);
+  });
+
+  const resetButton = await vi.waitFor(() => {
+    const button = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        ".cm-style-block-property-tooltip button"
+      )
+    ).find((element) => element.textContent?.includes("Reset"));
+    expect(button).toBeDefined();
+    return button!;
+  });
+
+  act(() => {
+    resetButton.click();
+  });
+
+  const view = EditorView.findFromDOM(
+    container.querySelector<HTMLElement>(".cm-content")!
+  )!;
+  expect(appliedKeyframes?.canDelete).toBe(true);
+  expect(appliedKeyframes?.newKeyframes.size).toBe(0);
+  expect(view.state.doc.toString()).not.toContain("@keyframes fadeIn");
 });

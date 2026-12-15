@@ -1951,6 +1951,27 @@ source of truth. For tools with no required arguments, pass `{}`.
 }
 ```
 
+### get-styles
+
+```json
+{
+  "instanceIds": [
+    "instance-id"
+  ],
+  "verbose": true
+}
+```
+
+```json
+{
+  "instanceIds": [
+    ":root"
+  ],
+  "property": "@keyframes bounce",
+  "verbose": true
+}
+```
+
 ### update-styles
 
 ```json
@@ -1962,6 +1983,57 @@ source of truth. For tools with no required arguments, pass `{}`.
       "value": {
         "type": "keyword",
         "value": "red"
+      }
+    }
+  ]
+}
+```
+
+```json
+{
+  "updates": [
+    {
+      "instanceId": ":root",
+      "property": "@keyframes bounce",
+      "value": {
+        "type": "keyframes",
+        "value": [
+          {
+            "offset": 0,
+            "styles": {
+              "transform": {
+                "type": "unparsed",
+                "value": "translateY(0)"
+              }
+            }
+          },
+          {
+            "offset": 1,
+            "styles": {
+              "transform": {
+                "type": "unparsed",
+                "value": "translateY(-20px)"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "instanceId": "instance-id",
+      "property": "animation-name",
+      "value": {
+        "type": "unparsed",
+        "value": "bounce"
+      }
+    },
+    {
+      "instanceId": "instance-id",
+      "property": "animation-duration",
+      "value": {
+        "type": "unit",
+        "value": 1,
+        "unit": "s"
       }
     }
   ]

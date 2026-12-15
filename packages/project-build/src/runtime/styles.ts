@@ -12,8 +12,10 @@ import {
   hyphenateProperty,
   isKeyframesProperty,
   isLocalKeyframesName,
+  isValidKeyframesName,
   styleValue,
   toValue,
+  type KeyframesValue,
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
@@ -53,6 +55,7 @@ import {
 import { createPropValue } from "./props";
 import { getStyleSourceStylesSignature } from "./style-copy";
 import { isBaseWidthBreakpoint } from "./breakpoints";
+import { parseGeneratedStyleDeclaration } from "../db/styles";
 
 const createNanoId = () => createId("nano");
 
@@ -310,6 +313,30 @@ const normalizeStyleProperty = (property: unknown): StyleDecl["property"] =>
   typeof property === "string"
     ? camelCaseProperty(property as StyleDecl["property"])
     : (property as StyleDecl["property"]);
+
+const normalizeKeyframesValue = (value: unknown) => {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    (value as { type?: unknown }).type !== "keyframes" ||
+    Array.isArray((value as { value?: unknown }).value) === false
+  ) {
+    return value;
+  }
+  const keyframes = value as KeyframesValue;
+  return {
+    ...keyframes,
+    value: keyframes.value.map((keyframe) => ({
+      ...keyframe,
+      styles: Object.fromEntries(
+        Object.entries(keyframe.styles).map(([stopProperty, stopValue]) => [
+          normalizeStyleProperty(stopProperty),
+          stopValue,
+        ])
+      ),
+    })),
+  };
+};
 
 const getBaseBreakpointId = (breakpoints: Breakpoints | undefined) => {
   const breakpoint = Array.from(breakpoints?.values() ?? []).find(
@@ -1941,15 +1968,19 @@ export const createStyleDecl = ({
   value: unknown;
   state?: StyleDecl["state"];
   listed?: StyleDecl["listed"];
-}) =>
-  styleDeclSchema.parse({
+}) => {
+  const normalizedProperty = normalizeStyleProperty(property);
+  return styleDeclSchema.parse({
     styleSourceId,
     breakpointId,
     state,
-    property: normalizeStyleProperty(property),
-    value,
+    property: normalizedProperty,
+    value: isKeyframesProperty(normalizedProperty)
+      ? normalizeKeyframesValue(value)
+      : value,
     listed,
   });
+};
 
 export const createStyleDeclsFromInput = ({
   styleSourceId,
@@ -2075,15 +2106,22 @@ export const updateStyleDecl = (
     property?: unknown;
     value?: unknown;
   }
-) =>
-  styleDeclSchema.parse({
+) => {
+  const normalizedProperty =
+    values.property === undefined
+      ? declaration.property
+      : normalizeStyleProperty(values.property);
+  const nextValue =
+    values.value === undefined ? declaration.value : values.value;
+  return styleDeclSchema.parse({
     ...declaration,
     ...values,
-    property:
-      values.property === undefined
-        ? declaration.property
-        : normalizeStyleProperty(values.property),
+    property: normalizedProperty,
+    value: isKeyframesProperty(normalizedProperty)
+      ? normalizeKeyframesValue(nextValue)
+      : nextValue,
   });
+};
 
 export const setStyleDeclMutable = ({
   styles,
@@ -3393,10 +3431,12 @@ const assertStyleInstances = (
 
 const assertValidKeyframesUpdate = ({
   property,
+  value,
   state,
   isRootTarget,
 }: {
   property: string;
+  value: StyleValue;
   state?: string;
   isRootTarget: boolean;
 }) => {
@@ -3410,11 +3450,27 @@ const assertValidKeyframesUpdate = ({
     );
   }
   const name = getKeyframesName(property);
+  if (isValidKeyframesName(name) === false) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      `Invalid keyframes name "${name}"`
+    );
+  }
   if (isLocalKeyframesName(name) === false && isRootTarget === false) {
     return throwBuilderRuntimeError(
       "BAD_REQUEST",
       "Global keyframes can only be defined on Global Root"
     );
+  }
+  const parsed = parseGeneratedStyleDeclaration({
+    styleSourceId: "",
+    breakpointId: "",
+    property,
+    value: normalizeKeyframesValue(value) as StyleValue,
+    state,
+  });
+  if (parsed.errors.length > 0) {
+    return throwBuilderRuntimeError("BAD_REQUEST", parsed.errors[0]);
   }
 };
 
@@ -3438,6 +3494,7 @@ export const updateStyleDeclarations = (
   for (const update of input.updates) {
     assertValidKeyframesUpdate({
       property: update.property,
+      value: update.value,
       state: update.state,
       isRootTarget: update.instanceId === ROOT_INSTANCE_ID,
     });
@@ -3531,6 +3588,7 @@ export const updateSelectedStyleDeclarations = (
     }
     assertValidKeyframesUpdate({
       property: update.property,
+      value: update.value,
       state: update.state,
       isRootTarget:
         update.instanceId === ROOT_INSTANCE_ID && styleSource.type !== "tag",
@@ -3864,9 +3922,15 @@ export const createDesignTokens = (
     tokens: input.tokens.map((token) => ({
       ...token,
       styles: undefined,
-      declarations: createDesignTokenStyleInputs(token).map((declaration) =>
-        withValidatedBreakpoint(declaration, state.breakpoints)
-      ),
+      declarations: createDesignTokenStyleInputs(token).map((declaration) => {
+        assertValidKeyframesUpdate({
+          property: declaration.property,
+          value: declaration.value,
+          state: declaration.state,
+          isRootTarget: false,
+        });
+        return withValidatedBreakpoint(declaration, state.breakpoints);
+      }),
     })),
     styleSources: new Map(styleState.styleSources),
     createId: context.createId,
@@ -3908,6 +3972,7 @@ export const createAttachedDesignTokens = (
   const styleState = getRequiredStyleMutationState(state);
   assertStyleInstances(styleState.instances, input.instanceIds);
   const nextStyleSources = new Map(styleState.styleSources);
+  const isRootTarget = input.instanceIds.includes(ROOT_INSTANCE_ID);
   const {
     payload: createPayload,
     tokenIds,
@@ -3916,9 +3981,15 @@ export const createAttachedDesignTokens = (
     tokens: input.tokens.map((token) => ({
       ...token,
       styles: undefined,
-      declarations: createDesignTokenStyleInputs(token).map((declaration) =>
-        withValidatedBreakpoint(declaration, state.breakpoints)
-      ),
+      declarations: createDesignTokenStyleInputs(token).map((declaration) => {
+        assertValidKeyframesUpdate({
+          property: declaration.property,
+          value: declaration.value,
+          state: declaration.state,
+          isRootTarget,
+        });
+        return withValidatedBreakpoint(declaration, state.breakpoints);
+      }),
     })),
     styleSources: nextStyleSources,
     createId: context.createId,
@@ -3974,6 +4045,7 @@ export const updateDesignTokenStyles = (
   }).map((update) => {
     assertValidKeyframesUpdate({
       property: update.property,
+      value: update.value,
       state: update.state,
       isRootTarget,
     });

@@ -2984,6 +2984,14 @@ export const mcpArgumentExamples: Record<
       limit: 20,
     },
   ],
+  "get-styles": [
+    { instanceIds: ["instance-id"], verbose: true },
+    {
+      instanceIds: [":root"],
+      property: "@keyframes bounce",
+      verbose: true,
+    },
+  ],
   "update-styles": [
     {
       updates: [
@@ -2991,6 +2999,41 @@ export const mcpArgumentExamples: Record<
           instanceId: "instance-id",
           property: "color",
           value: { type: "keyword", value: "red" },
+        },
+      ],
+    },
+    {
+      updates: [
+        {
+          instanceId: ":root",
+          property: "@keyframes bounce",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: {
+                  transform: { type: "unparsed", value: "translateY(0)" },
+                },
+              },
+              {
+                offset: 1,
+                styles: {
+                  transform: { type: "unparsed", value: "translateY(-20px)" },
+                },
+              },
+            ],
+          },
+        },
+        {
+          instanceId: "instance-id",
+          property: "animation-name",
+          value: { type: "unparsed", value: "bounce" },
+        },
+        {
+          instanceId: "instance-id",
+          property: "animation-duration",
+          value: { type: "unit", value: 1, unit: "s" },
         },
       ],
     },

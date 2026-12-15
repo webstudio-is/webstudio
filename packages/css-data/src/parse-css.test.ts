@@ -2082,6 +2082,24 @@ test("transition with unresolved vars keeps the authored shorthand", () => {
   ]);
 });
 
+test("animation with unresolved vars keeps the authored shorthand", () => {
+  const result = parseCss(
+    ".box { animation: pendulum var(--time-1) ease-in-out infinite; }",
+    new Map()
+  );
+
+  expect(result.errors).toEqual([]);
+  expect(result.styles).toEqual([
+    expect.objectContaining({
+      property: "animation",
+      value: {
+        type: "unparsed",
+        value: "pendulum var(--time-1) ease-in-out infinite",
+      },
+    }),
+  ]);
+});
+
 // ─── Comprehensive var() substitution in shorthands ───────────────────────────
 
 const u = (value: number, unit: string) =>

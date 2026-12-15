@@ -2545,6 +2545,88 @@ describe("style declaration helpers", () => {
     );
   });
 
+  test("keeps unresolved animation variables together for browser parsing", () => {
+    const declarations = createStyleDeclsFromInput({
+      styleSourceId: "token",
+      property: "animation",
+      value: {
+        type: "unparsed",
+        value: "pendulum var(--time-1) ease-in-out infinite",
+      },
+    });
+    expect(declarations).toEqual([
+      expect.objectContaining({
+        styleSourceId: "token",
+        breakpointId: "base",
+        property: "animation",
+        value: {
+          type: "unparsed",
+          value: "pendulum var(--time-1) ease-in-out infinite",
+        },
+      }),
+    ]);
+
+    const sheet = createRegularStyleSheet();
+    const rule = sheet.addNestingRule(".box");
+    for (const declaration of declarations) {
+      rule.setDeclaration({
+        breakpoint: declaration.breakpointId,
+        selector: "",
+        property: declaration.property,
+        value: declaration.value,
+      });
+    }
+    expect(rule.toString({ breakpoint: "base" })).toContain(
+      "animation: pendulum var(--time-1) ease-in-out infinite"
+    );
+  });
+
+  test("normalizes kebab-case stop property names inside keyframes declarations", () => {
+    const declarations = createStyleDeclsFromInput({
+      styleSourceId: "root-local",
+      property: "@keyframes pendulum",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: {
+              "background-color": { type: "keyword", value: "red" },
+              "animation-timing-function": {
+                type: "keyword",
+                value: "ease-in-out",
+              },
+              "--phase": { type: "unit", value: 0, unit: "number" },
+            },
+          },
+        ],
+      },
+    });
+    expect(declarations).toEqual([
+      {
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes pendulum",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                backgroundColor: { type: "keyword", value: "red" },
+                animationTimingFunction: {
+                  type: "keyword",
+                  value: "ease-in-out",
+                },
+                "--phase": { type: "unit", value: 0, unit: "number" },
+              },
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
   test("creates style declaration keys from user input with base breakpoint default", () => {
     expect(
       getStyleDeclKeyFromInput({

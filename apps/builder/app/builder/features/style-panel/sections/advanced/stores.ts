@@ -1,5 +1,4 @@
 import { computed } from "nanostores";
-import { isKeyframesProperty } from "@webstudio-is/css-engine";
 import { ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
 import { $settings } from "~/builder/shared/client-settings";
 import type { ComputedStyleDecl } from "~/shared/style-object-model";
@@ -21,9 +20,6 @@ export const $visibleAdvancedStyleDeclarations = computed(
   [$computedStyleDeclarations, $settings],
   (declarations, settings) =>
     declarations.filter((declaration) => {
-      if (isKeyframesProperty(declaration.property)) {
-        return false;
-      }
       const source = getAdvancedStyleSource(declaration);
       return (
         (source !== "cascaded" || settings.showCascadedStyles) &&

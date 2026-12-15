@@ -68,8 +68,11 @@ import {
 } from "@webstudio-is/css-data";
 import {
   hyphenateProperty,
+  toValue,
   type CssProperty,
   type CssStyleMap,
+  type KeyframesProperty,
+  type KeyframesValue,
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import type { ComputedStyleDecl } from "~/shared/style-object-model";
@@ -100,10 +103,18 @@ import {
 import {
   formatStyleSources,
   getStyleSourceGroups,
+  getStyleSourceKeyframeRanges,
   getStyleSourcePropertyRanges,
   getProtectedStyleSourceRanges,
+  isEditableStyleSource,
+  parseKeyframesStyleGroup,
   parseLocalStyleGroup,
 } from "./style-block-sources";
+import {
+  formatKeyframesBlock,
+  parseKeyframesBlock,
+  type ApplyKeyframesChanges,
+} from "./keyframes-css";
 import { formatStyleBlock } from "~/builder/shared/css-editor/style-block-format";
 
 const blockedEditMessage =
@@ -184,62 +195,81 @@ const blockedEditTooltip = StateField.define<CodeMirrorTooltip | null>({
   provide: (field) => showTooltip.from(field),
 });
 
-const protectedEditFilter = EditorState.transactionFilter.of((transaction) => {
-  if (!transaction.docChanged || transaction.annotation(ExternalChange)) {
-    return transaction;
-  }
-  const currentGroups = getStyleSourceGroups(
-    transaction.startState.doc.toString()
-  );
-  const nextGroups = getStyleSourceGroups(transaction.newDoc.toString());
-  const changedGroups =
-    currentGroups.length !== nextGroups.length ||
-    nextGroups[0]?.from !== 0 ||
-    currentGroups.some(
-      (group, index) => group.source !== nextGroups[index]?.source
-    );
-  const protectedRanges = getProtectedStyleSourceRanges(currentGroups);
-  let blocked = changedGroups;
-  let blockedHeading = changedGroups;
-  let blockedPos = transaction.startState.selection.main.head;
-  transaction.changes.iterChangedRanges((from, to) => {
-    if (
-      protectedRanges.some(
-        (range) =>
+const createProtectedEditFilter = (editableKeyframes: boolean) =>
+  EditorState.transactionFilter.of((transaction) => {
+    if (!transaction.docChanged || transaction.annotation(ExternalChange)) {
+      return transaction;
+    }
+    const currentDoc = transaction.startState.doc.toString();
+    const currentGroups = getStyleSourceGroups(currentDoc);
+    const nextGroups = getStyleSourceGroups(transaction.newDoc.toString());
+    const changedGroups =
+      currentGroups.length !== nextGroups.length ||
+      nextGroups[0]?.from !== 0 ||
+      currentGroups.some(
+        (group, index) => group.source !== nextGroups[index]?.source
+      );
+    const protectedRanges = getProtectedStyleSourceRanges(currentGroups, {
+      editableKeyframes,
+    });
+    let blocked = changedGroups;
+    let blockedHeading = changedGroups;
+    let blockedPos = transaction.startState.selection.main.head;
+    transaction.changes.iterChangedRanges((from, to) => {
+      for (let index = 0; index < protectedRanges.length; index += 1) {
+        const range = protectedRanges[index];
+        const group = currentGroups[index];
+        const protectedFrom =
+          range.protectLeadingNewline && currentDoc[range.from - 1] === "\n"
+            ? range.from - 1
+            : range.from;
+        const hitsRange =
           (from === to &&
             (range.inclusive
               ? from >= range.from && from <= range.to
               : from > range.from && from < range.to)) ||
-          (from < to && from < range.to && to > range.from)
-      )
-    ) {
-      blocked = true;
-      blockedPos = from;
-      blockedHeading ||= currentGroups.some(
-        (group) =>
+          (from < to && from < range.to && to > protectedFrom);
+        if (!hitsRange) {
+          continue;
+        }
+        blocked = true;
+        blockedPos = from;
+        const hitsHeading =
           (from === to && from >= group.from && from < group.contentFrom) ||
-          (from < to && from < group.contentFrom && to > group.from)
-      );
-    }
-  });
-  const message = blockedHeading ? blockedHeadingMessage : blockedEditMessage;
-  return blocked
-    ? {
-        effects: [
-          blockedEdit.of({ pos: blockedPos, message }),
-          EditorView.announce.of(message),
-        ],
+          (from < to && from < group.contentFrom && to > protectedFrom);
+        blockedHeading ||= hitsHeading;
       }
-    : transaction;
-});
+    });
+    const message = blockedHeading ? blockedHeadingMessage : blockedEditMessage;
+    return blocked
+      ? {
+          effects: [
+            blockedEdit.of({ pos: blockedPos, message }),
+            EditorView.announce.of(message),
+          ],
+        }
+      : transaction;
+  });
 
 type Declaration = { property: CssProperty; value: StyleValue };
+type KeyframesDeclaration = {
+  property: KeyframesProperty;
+  value: KeyframesValue;
+};
 type Props = {
   declarations: Declaration[];
+  keyframes?: KeyframesDeclaration[];
+  allowGlobalKeyframes?: boolean;
   sourceDeclarations: ComputedStyleDecl[];
   readonly: boolean;
   onApply: (changes: ApplyChanges) => CssStyleMap | void;
   onPreview?: (styles?: CssStyleMap) => void;
+  onApplyKeyframes?: (
+    changes: ApplyKeyframesChanges
+  ) => Map<KeyframesProperty, KeyframesValue> | void;
+  onPreviewKeyframes?: (
+    keyframes?: Map<KeyframesProperty, KeyframesValue>
+  ) => void;
 } & (
   | {
       inline: true;
@@ -306,27 +336,71 @@ const getLocalStyles = (declarations: Declaration[]): CssStyleMap =>
     ])
   );
 
-const styleBlockCompletionSource: CompletionSource = (context) => {
-  const end = context.state.doc.length;
-  const group = getStyleSourceGroups(context.state.doc.toString()).find(
-    ({ contentFrom, to }) =>
-      context.pos >= contentFrom &&
-      (context.pos < to || (to === end && context.pos === end))
-  );
-  return group?.source === "local"
-    ? blockCompletionSource(
+const getLocalKeyframes = (
+  keyframes: KeyframesDeclaration[] | undefined
+): Map<KeyframesProperty, KeyframesValue> =>
+  new Map((keyframes ?? []).map(({ property, value }) => [property, value]));
+
+const getEffectiveCssVars = (code: string) => {
+  const vars = new Map($cssVarsMap.get());
+  for (const [property, value] of parseLocalStyleGroup(code, vars).styleMap) {
+    if (property.startsWith("--")) {
+      vars.set(property, toValue(value));
+    }
+  }
+  return vars;
+};
+
+const isInsideKeyframeStopBlock = (textBeforePos: string) => {
+  let depth = 0;
+  for (const char of textBeforePos) {
+    if (char === "{") {
+      depth += 1;
+    } else if (char === "}") {
+      depth = Math.max(0, depth - 1);
+    }
+  }
+  return depth >= 2;
+};
+
+const createStyleBlockCompletionSource =
+  (editableKeyframes: boolean): CompletionSource =>
+  (context) => {
+    const doc = context.state.doc.toString();
+    const end = context.state.doc.length;
+    const group = getStyleSourceGroups(doc).find(
+      ({ contentFrom, to }) =>
+        context.pos >= contentFrom &&
+        (context.pos < to || (to === end && context.pos === end))
+    );
+    if (group?.source === "local") {
+      return blockCompletionSource(
         $availableVariables.get(),
         $cssVarsMap.get(),
         $availableKeyframeNames.get()
-      )(context)
-    : null;
-};
+      )(context);
+    }
+    if (
+      editableKeyframes &&
+      group?.source === "keyframes" &&
+      isInsideKeyframeStopBlock(doc.slice(group.contentFrom, context.pos))
+    ) {
+      return blockCompletionSource(
+        $availableVariables.get(),
+        $cssVarsMap.get(),
+        $availableKeyframeNames.get()
+      )(context);
+    }
+    return null;
+  };
 
 type SearchNavigation = { hasPrevious: boolean; hasNext: boolean };
 
 const useStyleBlockExtensions = ({
   inline,
   readonly,
+  editableKeyframes,
+  allowGlobalKeyframesRef,
   colorSwatches,
   sourceDeclarationsRef,
   editorViewRef,
@@ -335,6 +409,8 @@ const useStyleBlockExtensions = ({
 }: {
   inline: boolean;
   readonly: boolean;
+  editableKeyframes: boolean;
+  allowGlobalKeyframesRef: MutableRefObject<boolean>;
   colorSwatches: Extension;
   sourceDeclarationsRef: MutableRefObject<ComputedStyleDecl[]>;
   editorViewRef: MutableRefObject<EditorView | undefined>;
@@ -363,18 +439,23 @@ const useStyleBlockExtensions = ({
           : { hasPrevious, hasNext }
       );
     };
-    const decorate = (value: string) =>
-      Decoration.set(
+    const decorate = (value: string) => {
+      const groups = getStyleSourceGroups(value);
+      const firstReadOnlyGroup = groups.find(
+        (group) => !isEditableStyleSource(group.source, editableKeyframes)
+      );
+      const effectiveCssVars = getEffectiveCssVars(value);
+      return Decoration.set(
         [
-          ...getStyleSourceGroups(value)
-            .slice(1, 2)
-            .map(({ from }) =>
-              Decoration.widget({
-                widget: readonlyDivider,
-                block: true,
-                side: -1,
-              }).range(from)
-            ),
+          ...(firstReadOnlyGroup !== undefined
+            ? [
+                Decoration.widget({
+                  widget: readonlyDivider,
+                  block: true,
+                  side: -1,
+                }).range(firstReadOnlyGroup.from),
+              ]
+            : []),
           ...getStyleSourcePropertyRanges(value).map((range) => {
             let source = range.source === "preset" ? "preset" : "remote";
             if (range.source === "local") {
@@ -398,6 +479,22 @@ const useStyleBlockExtensions = ({
               range.to
             );
           }),
+          ...getStyleSourceKeyframeRanges(value).map((range) => {
+            let source = "remote";
+            if (editableKeyframes && range.source === "keyframes") {
+              source = sourceDeclarationsRef.current.some(
+                (declaration) =>
+                  declaration.property === range.property &&
+                  declaration.source.name === "overwritten"
+              )
+                ? "overwritten"
+                : "local";
+            }
+            return Decoration.mark({ class: `cm-style-block-${source}` }).range(
+              range.headerFrom,
+              range.headerTo
+            );
+          }),
           ...parseLocalStyleGroup(
             value,
             $cssVarsMap.get()
@@ -407,9 +504,21 @@ const useStyleBlockExtensions = ({
               to
             )
           ),
+          ...(editableKeyframes
+            ? parseKeyframesStyleGroup(value, {
+                cssVars: effectiveCssVars,
+                allowGlobalNames: allowGlobalKeyframesRef.current,
+              }).overriddenRanges.map(({ from, to }) =>
+                Decoration.mark({ class: "cm-overridden-declaration" }).range(
+                  from,
+                  to
+                )
+              )
+            : []),
         ],
         true
       );
+    };
     const propertyField = StateField.define<ReturnType<typeof Decoration.set>>({
       create: (state) => decorate(state.doc.toString()),
       update: (decorations, transaction) =>
@@ -450,36 +559,152 @@ const useStyleBlockExtensions = ({
       ),
       sourceColorTheme,
       blockedEditTooltip,
-      protectedEditFilter,
+      createProtectedEditFilter(editableKeyframes),
       hoverTooltip((view, position) => {
-        const range = getStyleSourcePropertyRanges(
-          view.state.doc.toString()
-        ).find(({ from, to }) => position >= from && position <= to);
-        if (range === undefined) {
+        const docText = view.state.doc.toString();
+        const range = getStyleSourcePropertyRanges(docText).find(
+          ({ from, to }) => position >= from && position <= to
+        );
+        if (range !== undefined) {
+          const line = view.state.doc.sliceString(
+            range.declarationFrom,
+            range.declarationTo
+          );
+          const parsed = parseBlock(line, $cssVarsMap.get()).styleMap;
+          const source = sourceDeclarationsRef.current.find(
+            (declaration) => declaration.property === range.property
+          );
+          const value = parsed.values().next().value ?? source?.cascadedValue;
+          const styleDecl: ComputedStyleDecl | undefined =
+            value === undefined
+              ? undefined
+              : {
+                  property: range.property,
+                  source: {
+                    ...(source?.source ?? {}),
+                    name:
+                      range.source === "local"
+                        ? source?.source.name === "overwritten"
+                          ? "overwritten"
+                          : "local"
+                        : (source?.source.name ?? "remote"),
+                  },
+                  cascadedValue: value,
+                  computedValue: source?.computedValue ?? value,
+                  usedValue: source?.usedValue ?? value,
+                };
+          if (styleDecl === undefined) {
+            return null;
+          }
+          return {
+            pos: range.from,
+            end: range.to,
+            create: () => {
+              const isLocal = range.source === "local";
+              return renderTooltip(
+                "cm-style-block-property-tooltip",
+                <ReadonlyProvider value={readonly}>
+                  <MenuList
+                    onPointerDown={(event) => event.preventDefault()}
+                    css={{
+                      maxWidth: theme.spacing[29],
+                      padding: theme.spacing[4],
+                    }}
+                  >
+                    <PropertyInfo
+                      title={range.property}
+                      code={line}
+                      property={range.property}
+                      description={
+                        <>
+                          {
+                            propertyDescriptions[
+                              camelCaseProperty(range.property)
+                            ]
+                          }
+                          {!isLocal && <p>{blockedEditMessage}</p>}
+                        </>
+                      }
+                      styles={[styleDecl]}
+                      onReset={
+                        isLocal
+                          ? () => {
+                              const doc = view.state.doc;
+                              let from = range.declarationFrom;
+                              let to = range.declarationTo;
+                              if (doc.sliceString(to, to + 1) === ";") {
+                                to += 1;
+                              }
+                              const firstLine = doc.lineAt(from);
+                              const lastLine = doc.lineAt(
+                                Math.max(from, to - 1)
+                              );
+                              if (
+                                doc.sliceString(firstLine.from, from).trim() ===
+                                  "" &&
+                                doc.sliceString(to, lastLine.to).trim() === ""
+                              ) {
+                                from = firstLine.from;
+                                const local = getStyleSourceGroups(
+                                  doc.toString()
+                                ).find((group) => group.source === "local");
+                                const isLastLocalDeclaration =
+                                  firstLine.from === local?.contentFrom &&
+                                  lastLine.to + 1 === local.to;
+                                to = Math.min(
+                                  lastLine.to +
+                                    (isLastLocalDeclaration ? 0 : 1),
+                                  doc.length
+                                );
+                              }
+                              view.dispatch({
+                                changes: { from, to },
+                              });
+                              applyChangesRef.current();
+                            }
+                          : undefined
+                      }
+                    />
+                  </MenuList>
+                </ReadonlyProvider>
+              );
+            },
+          };
+        }
+
+        const keyframeRange = getStyleSourceKeyframeRanges(docText).find(
+          ({ headerFrom, headerTo }) =>
+            position >= headerFrom && position <= headerTo
+        );
+        if (keyframeRange === undefined) {
           return null;
         }
-        const line = view.state.doc.sliceString(
-          range.declarationFrom,
-          range.declarationTo
+        const ruleCode = view.state.doc.sliceString(
+          keyframeRange.from,
+          keyframeRange.to
         );
-        const parsed = parseBlock(line, $cssVarsMap.get()).styleMap;
+        const parsedRule = parseKeyframesBlock(ruleCode, {
+          cssVars: getEffectiveCssVars(docText),
+          allowGlobalNames: true,
+        }).keyframes.get(keyframeRange.property);
         const source = sourceDeclarationsRef.current.find(
-          (declaration) => declaration.property === range.property
+          (declaration) => declaration.property === keyframeRange.property
         );
-        const value = parsed.values().next().value ?? source?.cascadedValue;
+        const value = parsedRule ?? source?.cascadedValue;
+        const isEditableRule =
+          editableKeyframes && keyframeRange.source === "keyframes";
         const styleDecl: ComputedStyleDecl | undefined =
           value === undefined
             ? undefined
             : {
-                property: range.property,
+                property: keyframeRange.property,
                 source: {
                   ...(source?.source ?? {}),
-                  name:
-                    range.source === "local"
-                      ? source?.source.name === "overwritten"
-                        ? "overwritten"
-                        : "local"
-                      : (source?.source.name ?? "remote"),
+                  name: isEditableRule
+                    ? source?.source.name === "overwritten"
+                      ? "overwritten"
+                      : "local"
+                    : (source?.source.name ?? "remote"),
                 },
                 cascadedValue: value,
                 computedValue: source?.computedValue ?? value,
@@ -489,11 +714,10 @@ const useStyleBlockExtensions = ({
           return null;
         }
         return {
-          pos: range.from,
-          end: range.to,
-          create: () => {
-            const isLocal = range.source === "local";
-            return renderTooltip(
+          pos: keyframeRange.headerFrom,
+          end: keyframeRange.headerTo,
+          create: () =>
+            renderTooltip(
               "cm-style-block-property-tooltip",
               <ReadonlyProvider value={readonly}>
                 <MenuList
@@ -504,47 +728,41 @@ const useStyleBlockExtensions = ({
                   }}
                 >
                   <PropertyInfo
-                    title={range.property}
-                    code={line}
-                    property={range.property}
-                    description={
-                      <>
-                        {
-                          propertyDescriptions[
-                            camelCaseProperty(range.property)
-                          ]
-                        }
-                        {!isLocal && <p>{blockedEditMessage}</p>}
-                      </>
-                    }
+                    title={keyframeRange.property}
+                    code={ruleCode}
+                    property={keyframeRange.property}
+                    description={undefined}
                     styles={[styleDecl]}
                     onReset={
-                      isLocal
+                      isEditableRule
                         ? () => {
                             const doc = view.state.doc;
-                            let from = range.declarationFrom;
-                            let to = range.declarationTo;
-                            if (doc.sliceString(to, to + 1) === ";") {
+                            const text = doc.toString();
+                            const group = getStyleSourceGroups(text).find(
+                              (item) => item.source === "keyframes"
+                            );
+                            if (group === undefined) {
+                              return;
+                            }
+                            const groupContentEnd =
+                              group.to < doc.length ? group.to - 1 : group.to;
+                            let from = keyframeRange.from;
+                            let to = keyframeRange.to;
+                            while (
+                              to < groupContentEnd &&
+                              (text[to] === " " ||
+                                text[to] === "\t" ||
+                                text[to] === "\n")
+                            ) {
                               to += 1;
                             }
-                            const firstLine = doc.lineAt(from);
-                            const lastLine = doc.lineAt(Math.max(from, to - 1));
-                            if (
-                              doc.sliceString(firstLine.from, from).trim() ===
-                                "" &&
-                              doc.sliceString(to, lastLine.to).trim() === ""
-                            ) {
-                              from = firstLine.from;
-                              const local = getStyleSourceGroups(
-                                doc.toString()
-                              ).find((group) => group.source === "local");
-                              const isLastLocalDeclaration =
-                                firstLine.from === local?.contentFrom &&
-                                lastLine.to + 1 === local.to;
-                              to = Math.min(
-                                lastLine.to + (isLastLocalDeclaration ? 0 : 1),
-                                doc.length
-                              );
+                            if (to === groupContentEnd) {
+                              while (
+                                from > group.contentFrom &&
+                                text[from - 1] === "\n"
+                              ) {
+                                from -= 1;
+                              }
                             }
                             view.dispatch({
                               changes: { from, to },
@@ -556,15 +774,24 @@ const useStyleBlockExtensions = ({
                   />
                 </MenuList>
               </ReadonlyProvider>
-            );
-          },
+            ),
         };
       }),
-      linter(
-        (view) =>
-          parseLocalStyleGroup(view.state.doc.toString(), $cssVarsMap.get())
-            .diagnostics
-      ),
+      linter((view) => {
+        const docText = view.state.doc.toString();
+        const localDiagnostics = parseLocalStyleGroup(
+          docText,
+          $cssVarsMap.get()
+        ).diagnostics;
+        if (!editableKeyframes) {
+          return localDiagnostics;
+        }
+        const keyframesDiagnostics = parseKeyframesStyleGroup(docText, {
+          cssVars: getEffectiveCssVars(docText),
+          allowGlobalNames: allowGlobalKeyframesRef.current,
+        }).diagnostics;
+        return [...localDiagnostics, ...keyframesDiagnostics];
+      }),
       linterTooltipTheme,
       declarationLineBreak,
       ...(inline ? [placeholder("Add local styles")] : []),
@@ -573,6 +800,8 @@ const useStyleBlockExtensions = ({
     colorSwatches,
     inline,
     readonly,
+    editableKeyframes,
+    allowGlobalKeyframesRef,
     sourceDeclarationsRef,
     editorViewRef,
     applyChangesRef,
@@ -582,10 +811,14 @@ const useStyleBlockExtensions = ({
 
 export const StyleBlockEditor = ({
   declarations,
+  keyframes,
+  allowGlobalKeyframes = true,
   sourceDeclarations,
   readonly,
   onApply,
   onPreview,
+  onApplyKeyframes,
+  onPreviewKeyframes,
   open,
   onOpenChange,
   inline = false,
@@ -593,6 +826,7 @@ export const StyleBlockEditor = ({
   onMaximize,
 }: Props) => {
   const editorOpen = inline || open === true;
+  const editableKeyframes = onApplyKeyframes !== undefined;
   const [code, setCode] = useState("");
   const [searchTerm, setSearchTerm] = useState<string>();
   const [searchPopoverOpen, setSearchPopoverOpen] = useState(false);
@@ -605,6 +839,14 @@ export const StyleBlockEditor = ({
   const appliedCodeRef = useRef("");
   const oldStylesRef = useRef<CssStyleMap>(new Map());
   const initialParsedRef = useRef<CssStyleMap>(new Map());
+  const oldKeyframesRef = useRef<Map<KeyframesProperty, KeyframesValue>>(
+    new Map()
+  );
+  const initialParsedKeyframesRef = useRef<
+    Map<KeyframesProperty, KeyframesValue>
+  >(new Map());
+  const allowGlobalKeyframesRef = useRef(allowGlobalKeyframes);
+  allowGlobalKeyframesRef.current = allowGlobalKeyframes;
   const sourceDeclarationsRef = useRef(sourceDeclarations);
   const editorViewRef = useRef<EditorView>();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -612,8 +854,16 @@ export const StyleBlockEditor = ({
   const applyChangesRef = useRef<() => void>(() => {});
   const onPreviewRef = useRef(onPreview);
   onPreviewRef.current = onPreview;
+  const onPreviewKeyframesRef = useRef(onPreviewKeyframes);
+  onPreviewKeyframesRef.current = onPreviewKeyframes;
 
-  useEffect(() => () => onPreviewRef.current?.(undefined), []);
+  useEffect(
+    () => () => {
+      onPreviewRef.current?.(undefined);
+      onPreviewKeyframesRef.current?.(undefined);
+    },
+    []
+  );
 
   useEffect(() => {
     if (!inline && !editorOpen) {
@@ -684,13 +934,26 @@ export const StyleBlockEditor = ({
   }, [searchTerm]);
 
   const syncFromDeclarations = useCallback(
-    (localStyles: CssStyleMap, nextCode: string) => {
+    (
+      localStyles: CssStyleMap,
+      localKeyframes: Map<KeyframesProperty, KeyframesValue>,
+      nextCode: string
+    ) => {
       oldStylesRef.current = localStyles;
+      oldKeyframesRef.current = localKeyframes;
       sourceDeclarationsRef.current = sourceDeclarations;
+      const cssVars = $cssVarsMap.get();
       initialParsedRef.current = parseBlock(
-        formatStyleBlock(localStyles, $cssVarsMap.get()),
-        $cssVarsMap.get()
+        formatStyleBlock(localStyles, cssVars),
+        cssVars
       ).styleMap;
+      initialParsedKeyframesRef.current = parseKeyframesBlock(
+        formatKeyframesBlock(localKeyframes),
+        {
+          cssVars,
+          allowGlobalNames: allowGlobalKeyframesRef.current,
+        }
+      ).keyframes;
       codeRef.current = nextCode;
       lastValidCodeRef.current = nextCode;
       appliedCodeRef.current = nextCode;
@@ -709,15 +972,23 @@ export const StyleBlockEditor = ({
       return;
     }
     const localStyles = getLocalStyles(declarations);
+    const localKeyframes = getLocalKeyframes(keyframes);
     const nextCode = formatStyleSources(
       localStyles,
       sourceDeclarations,
-      $cssVarsMap.get()
+      $cssVarsMap.get(),
+      editableKeyframes
+        ? {
+            localKeyframes,
+            editableKeyframes: true,
+          }
+        : undefined
     );
     if (!wasOpen || nextCode !== lastValidCodeRef.current) {
-      syncFromDeclarations(localStyles, nextCode);
+      syncFromDeclarations(localStyles, localKeyframes, nextCode);
     } else {
       oldStylesRef.current = localStyles;
+      oldKeyframesRef.current = localKeyframes;
       sourceDeclarationsRef.current = sourceDeclarations;
       editorViewRef.current?.dispatch({
         effects: sourceDeclarationsChanged.of(),
@@ -727,6 +998,9 @@ export const StyleBlockEditor = ({
     editorOpen,
     inline,
     declarations,
+    keyframes,
+    editableKeyframes,
+    allowGlobalKeyframes,
     sourceDeclarations,
     syncFromDeclarations,
   ]);
@@ -734,9 +1008,11 @@ export const StyleBlockEditor = ({
   const applyChanges = () => {
     if (codeRef.current === appliedCodeRef.current) {
       onPreview?.(undefined);
+      onPreviewKeyframes?.(undefined);
       return;
     }
-    const parsed = parseLocalStyleGroup(codeRef.current, $cssVarsMap.get());
+    const cssVars = $cssVarsMap.get();
+    const parsed = parseLocalStyleGroup(codeRef.current, cssVars);
     const appliedStyles = onApply({
       oldStyles: oldStylesRef.current,
       initialParsedStyles: initialParsedRef.current,
@@ -748,17 +1024,53 @@ export const StyleBlockEditor = ({
       mentionedProperties: parsed.mentionedProperties,
       canDelete: parsed.canDelete,
     });
+    let appliedAny = appliedStyles !== undefined;
     if (appliedStyles !== undefined) {
       oldStylesRef.current = appliedStyles;
       initialParsedRef.current = parsed.styleMap;
+    }
+
+    let keyframesValid = true;
+    if (editableKeyframes && onApplyKeyframes !== undefined) {
+      const parsedKeyframes = parseKeyframesStyleGroup(codeRef.current, {
+        cssVars: getEffectiveCssVars(codeRef.current),
+        allowGlobalNames: allowGlobalKeyframesRef.current,
+      });
+      keyframesValid =
+        parsedKeyframes.canDelete && parsedKeyframes.diagnostics.length === 0;
+      const appliedKeyframes = onApplyKeyframes({
+        oldKeyframes: oldKeyframesRef.current,
+        initialParsedKeyframes: initialParsedKeyframesRef.current,
+        newKeyframes: parsedKeyframes.keyframes,
+        mentionedProperties: parsedKeyframes.mentionedProperties,
+        canDelete: parsedKeyframes.canDelete,
+      });
+      if (appliedKeyframes !== undefined) {
+        oldKeyframesRef.current = appliedKeyframes;
+        initialParsedKeyframesRef.current = parsedKeyframes.keyframes;
+        appliedAny = true;
+      }
+    }
+
+    if (appliedAny) {
       appliedCodeRef.current = codeRef.current;
-      if (parsed.canDelete && parsed.diagnostics.length === 0) {
+      if (
+        parsed.canDelete &&
+        parsed.diagnostics.length === 0 &&
+        keyframesValid
+      ) {
         lastValidCodeRef.current = codeRef.current;
       }
     }
     onPreview?.(undefined);
+    onPreviewKeyframes?.(undefined);
   };
   applyChangesRef.current = inline ? applyChanges : () => {};
+
+  const completionSource = useMemo(
+    () => createStyleBlockCompletionSource(editableKeyframes),
+    [editableKeyframes]
+  );
 
   const colorSwatches = useMemo(
     () =>
@@ -778,6 +1090,8 @@ export const StyleBlockEditor = ({
   const extensions = useStyleBlockExtensions({
     inline,
     readonly,
+    editableKeyframes,
+    allowGlobalKeyframesRef,
     colorSwatches,
     sourceDeclarationsRef,
     editorViewRef,
@@ -842,7 +1156,7 @@ export const StyleBlockEditor = ({
       <CssFragmentEditorContent
         ariaLabel="Styles"
         language={cssBlockLanguage}
-        completionSource={styleBlockCompletionSource}
+        completionSource={completionSource}
         autoFocus={!inline}
         initialSelection={getStyleSourceGroups(code)[0]?.contentFrom ?? 0}
         chromeless={inline}
@@ -861,6 +1175,17 @@ export const StyleBlockEditor = ({
               parseLocalStyleGroup(value, $cssVarsMap.get()).styleMap
             )
           );
+          if (editableKeyframes) {
+            const parsedKeyframes = parseKeyframesStyleGroup(value, {
+              cssVars: getEffectiveCssVars(value),
+              allowGlobalNames: allowGlobalKeyframesRef.current,
+            });
+            onPreviewKeyframes?.(
+              parsedKeyframes.canDelete
+                ? parsedKeyframes.keyframes
+                : oldKeyframesRef.current
+            );
+          }
         }}
         onChangeComplete={(_value, event) => {
           if (inline) {

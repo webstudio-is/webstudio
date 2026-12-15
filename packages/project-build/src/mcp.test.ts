@@ -3374,6 +3374,59 @@ describe("project session mcp adapter", () => {
     });
   });
 
+  test("surfaces global keyframes examples in meta.get-more-tools for update-styles and get-styles", async () => {
+    const adapter = createProjectSessionMcpCore({
+      operations: ["update-styles", "get-styles"].map((command) => {
+        const contract = runtimeOperationContracts.find(
+          (candidate) => candidate.command === command
+        )!;
+        return publicOperation({
+          ...contract,
+          description: contract.command,
+          method: command === "get-styles" ? "query" : "mutation",
+        });
+      }),
+      createProjectSession: createSessionFactory(),
+      executeOperation: async () =>
+        createEnvelope({ operationId: "styles.getDeclarations", result: {} }),
+    });
+    const discovery = await adapter.callTool({
+      name: "meta.get-more-tools",
+      input: { tools: ["update-styles", "get-styles"] },
+    });
+    const { tools } = discovery.structuredContent.data as {
+      tools: Array<{
+        name: string;
+        mcpExamples: Array<Record<string, unknown>>;
+      }>;
+    };
+
+    const updateStyles = tools.find((tool) => tool.name === "update-styles");
+    const getStyles = tools.find((tool) => tool.name === "get-styles");
+
+    expect(updateStyles?.mcpExamples).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          updates: expect.arrayContaining([
+            expect.objectContaining({
+              instanceId: ROOT_INSTANCE_ID,
+              property: "@keyframes bounce",
+              value: expect.objectContaining({ type: "keyframes" }),
+            }),
+          ]),
+        }),
+      ])
+    );
+    expect(getStyles?.mcpExamples).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          instanceIds: [ROOT_INSTANCE_ID],
+          property: "@keyframes bounce",
+        }),
+      ])
+    );
+  });
+
   test("bounds large style mutation results at the MCP boundary", async () => {
     const styleKeys = Array.from(
       { length: 100 },

@@ -41,6 +41,8 @@ import {
 import { $availableKeyframeNames, $globalKeyframes } from "../../shared/model";
 import { CssValueInput } from "../../shared/css-value-input";
 import { $visibleAdvancedStyleDeclarations } from "../advanced/stores";
+import { getOwnedEditableKeyframes } from "../advanced/keyframes-css";
+import { formatStyleSources } from "../advanced/style-block-sources";
 import { Section as KeyframesSection } from "../keyframes/keyframes";
 import { sections } from "../sections";
 import { Section as AnimationsSection } from "./animations";
@@ -199,7 +201,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(keyframesIndex).toBeGreaterThan(-1);
   });
 
-  test("exposes only stateless non-local Global Root keyframes in $globalKeyframes and excludes @keyframes from Advanced", () => {
+  test("shows global keyframes as CSS in Advanced and excludes them from animation suggestions", () => {
     setupProject();
     // Add invalid stateful root keyframe and non-root named keyframe to verify filtering
     const nextStyles = new Map($styles.get());
@@ -226,11 +228,24 @@ describe("Animations and Global Keyframes style panel sections", () => {
       "hiddenGlobal",
     ]);
     expect($availableKeyframeNames.get()).toEqual(["fadeIn"]);
-    expect(
-      $visibleAdvancedStyleDeclarations
-        .get()
-        .some((decl) => decl.property.startsWith("@keyframes "))
-    ).toBe(false);
+
+    selectInstance([ROOT_INSTANCE_ID]);
+    const rootKeyframes = new Map(
+      getOwnedEditableKeyframes($styles.get(), {
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        allowGlobalNames: true,
+      }).map(({ property, value }) => [property, value])
+    );
+    const advancedStyles = formatStyleSources(
+      new Map(),
+      $visibleAdvancedStyleDeclarations.get(),
+      new Map(),
+      { localKeyframes: rootKeyframes, editableKeyframes: true }
+    );
+    expect(advancedStyles).toContain("@keyframes fadeIn {");
+    expect(advancedStyles).toContain("0% {");
+    expect(advancedStyles).not.toContain("@keyframes hiddenGlobal {");
   });
 
   test("adds local animation row with private keyframes and transition-style row summary", () => {
