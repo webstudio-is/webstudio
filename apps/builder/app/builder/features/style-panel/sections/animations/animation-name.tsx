@@ -21,22 +21,22 @@ type KeyframeSourceOption =
   | { type: "local"; label: string }
   | { type: "global"; name: string; label: string };
 
-const LOCAL_LABEL = "local";
-
 export const AnimationNameControl = ({
   keyframeName,
+  localLabel,
   disabled,
   onSelectLocal,
   onSelectName,
 }: {
   keyframeName: string;
+  localLabel: string;
   disabled?: boolean;
   onSelectLocal: () => void;
   onSelectName: (name: string) => void;
 }) => {
   const globalKeyframeNames = useStore($availableKeyframeNames);
   const isLocal = isLocalKeyframesName(keyframeName);
-  const displayValue = isLocal ? LOCAL_LABEL : keyframeName;
+  const displayValue = isLocal ? localLabel : keyframeName;
   const [inputValue, setInputValue] = useState(displayValue);
 
   useEffect(() => {
@@ -44,7 +44,7 @@ export const AnimationNameControl = ({
   }, [displayValue]);
 
   const options: KeyframeSourceOption[] = [
-    { type: "local", label: LOCAL_LABEL },
+    { type: "local", label: localLabel },
     ...globalKeyframeNames.map((globalName) => ({
       type: "global" as const,
       name: globalName,
@@ -58,8 +58,8 @@ export const AnimationNameControl = ({
       setInputValue(displayValue);
       return;
     }
-    if (trimmed.toLowerCase() === "local") {
-      setInputValue(LOCAL_LABEL);
+    if (trimmed === localLabel) {
+      setInputValue(localLabel);
       onSelectLocal();
       return;
     }
@@ -94,7 +94,7 @@ export const AnimationNameControl = ({
     itemToString: (item) => item?.label ?? "",
     onItemSelect: (selected) => {
       if (selected.type === "local") {
-        setInputValue(LOCAL_LABEL);
+        setInputValue(localLabel);
         onSelectLocal();
       } else {
         setInputValue(selected.name);

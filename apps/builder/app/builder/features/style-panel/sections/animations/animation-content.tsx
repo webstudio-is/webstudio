@@ -46,12 +46,14 @@ import { AnimationNameControl } from "./animation-name";
 
 const AnimationKeyframesEditor = ({
   keyframeName,
+  localLabel,
   readonly,
   hasLocalKeyframes,
   onSelectLocal,
   onSelectName,
 }: {
   keyframeName: string;
+  localLabel: string;
   readonly: boolean;
   hasLocalKeyframes: boolean;
   onSelectLocal: () => void;
@@ -94,6 +96,7 @@ const AnimationKeyframesEditor = ({
           />
           <AnimationNameControl
             keyframeName={keyframeName}
+            localLabel={localLabel}
             disabled={readonly}
             onSelectLocal={onSelectLocal}
             onSelectName={onSelectName}
@@ -434,6 +437,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
         <Grid css={{ paddingBlock: theme.panel.paddingBlock }}>
           <AnimationKeyframesEditor
             keyframeName={keyframeName}
+            localLabel={`Animation ${index + 1}`}
             readonly={readonly}
             hasLocalKeyframes={hasLocalKeyframes}
             onSelectLocal={() =>

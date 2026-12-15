@@ -332,7 +332,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
       document.body.querySelector<HTMLInputElement>(
         'input[name="animation-name"]'
       )?.value
-    ).toBe("local");
+    ).toBe("Animation 1");
     expect(container.textContent).not.toContain("Label");
 
     const updatedAnimName = Array.from($styles.get().values()).find(
@@ -347,6 +347,25 @@ describe("Animations and Global Keyframes style panel sections", () => {
     });
     expect(container.textContent).toContain("Animation 1: 0s ease 0s");
     expect(container.textContent).not.toContain(generatedLocalName);
+
+    act(() => {
+      plusButton!.click();
+    });
+    const secondAnimationTrigger = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-haspopup="dialog"]'
+      )
+    ).find((button) => button.textContent?.includes("Animation 2"));
+    expect(secondAnimationTrigger).toBeDefined();
+    await act(async () => {
+      secondAnimationTrigger!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(
+      document.body.querySelector<HTMLInputElement>(
+        'input[name="animation-name"]'
+      )?.value
+    ).toBe("Animation 2");
   });
 
   test("hides local keyframe stops when a global keyframe name is selected", async () => {
