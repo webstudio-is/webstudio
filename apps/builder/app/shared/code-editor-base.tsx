@@ -723,10 +723,11 @@ export const EditorDialogButton = forwardRef<
       ref={ref}
       css={{
         position: "sticky",
-        top: 4,
+        top: 0,
         gridArea: "1 / 1",
         justifySelf: "end",
         alignSelf: "start",
+        marginTop: 4,
         marginRight: 4,
         zIndex: 1,
         visibility: cssVar(maximizeIconVisibilityVar, "hidden"),
