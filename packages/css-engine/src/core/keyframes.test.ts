@@ -40,6 +40,7 @@ describe("keyframes helpers", () => {
 
     const localName = createLocalKeyframesName("abc-123");
     expect(localName).toBe("ws-kf-abc-123");
+    expect(createLocalKeyframesName("abcdefghijklmnop")).toBe("ws-kf-abcdefgh");
     expect(isLocalKeyframesName(localName)).toBe(true);
     expect(isLocalKeyframesName("fadeIn")).toBe(false);
     expect(createLocalKeyframesName("!!!")).toBe("ws-kf-anim");

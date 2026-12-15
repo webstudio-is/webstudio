@@ -3,6 +3,7 @@ import type { KeyframesProperty } from "../schema";
 
 export const KEYFRAMES_PROPERTY_PREFIX = "@keyframes ";
 export const LOCAL_KEYFRAMES_PREFIX = "ws-kf-";
+const LOCAL_KEYFRAMES_ID_LENGTH = 8;
 
 export const isKeyframesProperty = (
   property: string
@@ -19,7 +20,9 @@ export const isLocalKeyframesName = (name: string): boolean =>
   name.startsWith(LOCAL_KEYFRAMES_PREFIX);
 
 export const createLocalKeyframesName = (id: string): string => {
-  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, "");
+  const safeId = id
+    .replace(/[^a-zA-Z0-9_-]/g, "")
+    .slice(0, LOCAL_KEYFRAMES_ID_LENGTH);
   return `${LOCAL_KEYFRAMES_PREFIX}${safeId || "anim"}`;
 };
 
