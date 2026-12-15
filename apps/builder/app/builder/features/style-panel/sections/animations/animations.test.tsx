@@ -310,6 +310,9 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(document.body.textContent).toContain("Keyframes");
     expect(document.body.textContent).toContain("0%");
     expect(document.body.textContent).toContain("100%");
+    expect(document.body.textContent).toContain(
+      "This animation uses a unique generated name. Create reusable global keyframes on Global Root."
+    );
 
     const animationNameLabel = Array.from(
       document.body.querySelectorAll("button")
@@ -399,6 +402,9 @@ describe("Animations and Global Keyframes style panel sections", () => {
         'input[name="animation-name"]'
       )?.value
     ).toBe("fadeIn");
+    expect(document.body.textContent).not.toContain(
+      "This animation uses a unique generated name."
+    );
     expect(document.body.textContent).not.toContain("0%");
     expect(document.body.textContent).not.toContain("100%");
 

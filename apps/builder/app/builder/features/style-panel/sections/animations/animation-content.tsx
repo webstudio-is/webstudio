@@ -5,6 +5,7 @@ import {
   PanelContent,
   ScrollArea,
   Separator,
+  Text,
   theme,
 } from "@webstudio-is/design-system";
 import {
@@ -94,13 +95,21 @@ const AnimationKeyframesEditor = ({
             description={propertyDescriptions.animationName}
             properties={["animation-name"]}
           />
-          <AnimationNameControl
-            keyframeName={keyframeName}
-            localLabel={localLabel}
-            disabled={readonly}
-            onSelectLocal={onSelectLocal}
-            onSelectName={onSelectName}
-          />
+          <Flex direction="column" gap="2">
+            <AnimationNameControl
+              keyframeName={keyframeName}
+              localLabel={localLabel}
+              disabled={readonly}
+              onSelectLocal={onSelectLocal}
+              onSelectName={onSelectName}
+            />
+            {hasLocalKeyframes && (
+              <Text variant="small" color="subtle">
+                This animation uses a unique generated name. Create reusable
+                global keyframes on Global Root.
+              </Text>
+            )}
+          </Flex>
         </PanelContent>
       }
       CssValueInput={CssValueInput}
