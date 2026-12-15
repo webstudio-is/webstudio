@@ -111,6 +111,7 @@ const AnimationNameControl = () => {
       styleSource={computedStyleDecl.source.name}
       property="animation-name"
       disabled={readonly}
+      placeholder="animation1, animation2"
       value={value}
       intermediateValue={intermediateValue}
       getOptions={() => [
