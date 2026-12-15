@@ -31,6 +31,7 @@ import {
   $availableUnitVariables,
   $availableVariables,
   $cssVarsMap,
+  $globalKeyframes,
   useComputedStyleDecl,
   useComputedStyles,
 } from "../../shared/model";
@@ -50,21 +51,32 @@ import {
 } from "./animation-layers";
 import { AnimationNameControl } from "./animation-name";
 
-const LocalKeyframesEditor = ({
-  localName,
+const AnimationKeyframesEditor = ({
+  keyframeName,
   readonly,
+  hasLocalKeyframes,
+  onSelectLocal,
+  onSelectName,
 }: {
-  localName: string;
+  keyframeName: string;
   readonly: boolean;
+  hasLocalKeyframes: boolean;
+  onSelectLocal: () => void;
+  onSelectName: (nextName: string) => void;
 }) => {
-  const property = toKeyframesProperty(localName);
+  const property = toKeyframesProperty(keyframeName);
   const styleDecl = useComputedStyleDecl(property, { stateless: true });
   const styleSourceSelector = useStore($selectedOrLastStyleSourceSelector);
+  const globalKeyframes = useStore($globalKeyframes);
+
+  const globalDefinition = hasLocalKeyframes
+    ? undefined
+    : globalKeyframes.find((keyframes) => keyframes.name === keyframeName);
 
   const currentValue: KeyframesValue =
-    styleDecl.cascadedValue.type === "keyframes"
+    hasLocalKeyframes && styleDecl.cascadedValue.type === "keyframes"
       ? styleDecl.cascadedValue
-      : defaultKeyframesValue;
+      : (globalDefinition?.value ?? defaultKeyframesValue);
 
   const ownerStyleSourceId = styleDecl.source.styleSourceId;
   const isOwnedBySelectedSource =
@@ -74,7 +86,32 @@ const LocalKeyframesEditor = ({
   return (
     <Keyframes
       value={currentValue.value}
-      disabled={readonly || isOwnedBySelectedSource === false}
+      disabled={
+        readonly ||
+        hasLocalKeyframes === false ||
+        isOwnedBySelectedSource === false
+      }
+      header={
+        <PanelContent
+          as={Grid}
+          gap="2"
+          css={{
+            gridTemplateColumns: `1fr ${theme.spacing[23]}`,
+          }}
+        >
+          <PropertyInlineLabel
+            label="Name"
+            description={propertyDescriptions.animationName}
+            properties={["animation-name"]}
+          />
+          <AnimationNameControl
+            keyframeName={keyframeName}
+            disabled={readonly}
+            onSelectLocal={onSelectLocal}
+            onSelectName={onSelectName}
+          />
+        </PanelContent>
+      }
       CssValueInput={CssValueInput}
       getCssVars={() => $cssVarsMap.get()}
       getAvailableVariables={() => $availableVariables.get()}
@@ -84,9 +121,9 @@ const LocalKeyframesEditor = ({
           resetEphemeralStyles();
           return;
         }
-        if (nextKeyframes !== undefined) {
+        if (nextKeyframes !== undefined && hasLocalKeyframes) {
           setLocalKeyframesValue(
-            localName,
+            keyframeName,
             { ...currentValue, value: nextKeyframes },
             { isEphemeral }
           );
@@ -144,10 +181,10 @@ export const AnimationContent = ({ index }: { index: number }) => {
     "animation-composition"
   )[index];
 
-  const currentName = getAnimationItemName(nameLayer);
+  const keyframeName = getAnimationItemName(nameLayer);
   const currentRowLabel = getAnimationItemLabel(nameLayer) ?? "";
-  const defaultRowTitle = getAnimationDefaultRowTitle(currentName, index);
-  const hasLocalKeyframes = isLocalKeyframesName(currentName);
+  const defaultRowTitle = getAnimationDefaultRowTitle(keyframeName, index);
+  const hasLocalKeyframes = isLocalKeyframesName(keyframeName);
   const rowNameInputId = useId();
   const [rowLabelInput, setRowLabelInput] = useState(currentRowLabel);
 
@@ -443,21 +480,11 @@ export const AnimationContent = ({ index }: { index: number }) => {
         </PanelContent>
 
         <Separator />
-        <PanelContent
-          as={Grid}
-          gap="2"
-          css={{
-            gridTemplateColumns: `1fr ${theme.spacing[23]}`,
-          }}
-        >
-          <PropertyInlineLabel
-            label="Name"
-            description={propertyDescriptions.animationName}
-            properties={["animation-name"]}
-          />
-          <AnimationNameControl
-            name={currentName}
-            disabled={readonly}
+        <Grid css={{ paddingBlock: theme.panel.paddingBlock }}>
+          <AnimationKeyframesEditor
+            keyframeName={keyframeName}
+            readonly={readonly}
+            hasLocalKeyframes={hasLocalKeyframes}
             onSelectLocal={() =>
               selectAnimationEntryName(animationName, index, { type: "local" })
             }
@@ -468,12 +495,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
               })
             }
           />
-        </PanelContent>
-        {hasLocalKeyframes && (
-          <Grid css={{ paddingBlock: theme.panel.paddingBlock }}>
-            <LocalKeyframesEditor localName={currentName} readonly={readonly} />
-          </Grid>
-        )}
+        </Grid>
       </Flex>
     </ScrollArea>
   );

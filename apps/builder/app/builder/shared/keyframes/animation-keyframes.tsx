@@ -1,4 +1,4 @@
-import { Fragment, useId, useRef, useState } from "react";
+import { Fragment, useId, useRef, useState, type ReactNode } from "react";
 import {
   calcKeyframeOffsets,
   type StyleValue,
@@ -257,6 +257,7 @@ const Keyframe = ({
 export const Keyframes = ({
   value: keyframes,
   disabled,
+  header,
   CssValueInput,
   getCssVars,
   getAvailableVariables,
@@ -265,6 +266,7 @@ export const Keyframes = ({
 }: {
   value: AnimationKeyframe[];
   disabled?: boolean;
+  header?: ReactNode;
   CssValueInput: KeyframeCssValueInputComponent;
   getCssVars: () => Map<string, string>;
   getAvailableVariables: () => ReadonlyArray<{ value: string }>;
@@ -307,6 +309,7 @@ export const Keyframes = ({
       >
         <SectionTitleLabel>Keyframes</SectionTitleLabel>
       </SectionTitle>
+      {header}
       <InteractiveListArrowFocus>
         {keyframes.map((value, index) => (
           <Fragment key={keyRefs.current[index]}>

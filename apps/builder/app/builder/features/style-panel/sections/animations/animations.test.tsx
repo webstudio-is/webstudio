@@ -282,7 +282,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(addedLocalKf).toBeDefined();
     expect(addedLocalKf?.state).toBeUndefined();
 
-    // Shared Keyframes editor renders inside the opened animation popover with no global/local switch
+    // The animation-name value and editable keyframes share one always-visible section.
     expect(document.body.textContent).toContain("Keyframes");
     expect(document.body.textContent).toContain("0%");
     expect(document.body.textContent).toContain("100%");
@@ -300,15 +300,25 @@ describe("Animations and Global Keyframes style panel sections", () => {
     const animationNameLabel = Array.from(
       document.body.querySelectorAll("button")
     ).find((button) => button.textContent === "Name");
-    const keyframesTitle = Array.from(
-      document.body.querySelectorAll("button")
-    ).find((button) => button.textContent === "Keyframes");
+    const keyframesTitle = Array.from(document.body.querySelectorAll("*")).find(
+      (element) =>
+        element.childElementCount === 0 && element.textContent === "Keyframes"
+    );
     expect(animationNameLabel).toBeDefined();
     expect(keyframesTitle).toBeDefined();
     expect(
-      animationNameLabel!.compareDocumentPosition(keyframesTitle!) &
+      keyframesTitle!.compareDocumentPosition(animationNameLabel!) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+    const keyframesAddButton = keyframesTitle!.parentElement?.querySelectorAll(
+      "button"
+    )[1] as HTMLButtonElement | undefined;
+    expect(keyframesAddButton?.disabled).toBe(false);
+    expect(
+      document.body.querySelector<HTMLInputElement>(
+        'input[name="animation-name"]'
+      )?.value
+    ).toBe("local");
 
     act(() => {
       setInputValue(nameInput!, "Hero entrance");
@@ -335,6 +345,51 @@ describe("Animations and Global Keyframes style panel sections", () => {
     });
     expect(container.textContent).toContain("Hero entrance: 1s ease 0s");
     expect(container.textContent).not.toContain(generatedLocalName);
+  });
+
+  test("shows global keyframes in the animation editor without allowing edits", async () => {
+    setupProject();
+    const childAnimation: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "layers", value: [{ type: "unparsed", value: "fadeIn" }] },
+    };
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey(childAnimation),
+        childAnimation
+      )
+    );
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    const animationTrigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]'
+    );
+    expect(animationTrigger).not.toBeNull();
+    await act(async () => {
+      animationTrigger!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    expect(
+      document.body.querySelector<HTMLInputElement>(
+        'input[name="animation-name"]'
+      )?.value
+    ).toBe("fadeIn");
+    expect(document.body.textContent).toContain("0%");
+    expect(document.body.textContent).toContain("100%");
+
+    const keyframesTitle = Array.from(document.body.querySelectorAll("*")).find(
+      (element) =>
+        element.childElementCount === 0 && element.textContent === "Keyframes"
+    );
+    expect(keyframesTitle).toBeDefined();
+    const keyframesAddButton = keyframesTitle!.parentElement?.querySelectorAll(
+      "button"
+    )[1] as HTMLButtonElement | undefined;
+    expect(keyframesAddButton?.disabled).toBe(true);
   });
 
   test("Global Root Keyframes section reuses shared editor, renames across breakpoints and references, and protects referenced delete", async () => {

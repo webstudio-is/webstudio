@@ -21,22 +21,22 @@ type KeyframeSourceOption =
   | { type: "local"; label: string }
   | { type: "global"; name: string; label: string };
 
-const LOCAL_LABEL = "Local";
+const LOCAL_LABEL = "local";
 
 export const AnimationNameControl = ({
-  name,
+  keyframeName,
   disabled,
   onSelectLocal,
   onSelectName,
 }: {
-  name: string;
+  keyframeName: string;
   disabled?: boolean;
   onSelectLocal: () => void;
   onSelectName: (name: string) => void;
 }) => {
   const globalKeyframeNames = useStore($availableKeyframeNames);
-  const isLocal = isLocalKeyframesName(name);
-  const displayValue = isLocal ? LOCAL_LABEL : name;
+  const isLocal = isLocalKeyframesName(keyframeName);
+  const displayValue = isLocal ? LOCAL_LABEL : keyframeName;
   const [inputValue, setInputValue] = useState(displayValue);
 
   useEffect(() => {
@@ -174,7 +174,7 @@ export const AnimationNameControl = ({
                         index: localItems.length + index,
                       })}
                       key={item.name}
-                      selected={!isLocal && item.name === name}
+                      selected={!isLocal && item.name === keyframeName}
                     >
                       {item.label}
                     </ComboboxListboxItem>
