@@ -432,27 +432,28 @@ describe("Advanced editable authored @keyframes", () => {
       )
     ).toBe(true);
 
-    // Authoring a valid local ws-kf-* name succeeds with state: undefined and preserves leakedGlobal
+    // Changing the generated local name is blocked and preserves the existing definition.
     replaceKeyframesBlockContent(
       view,
       "@keyframes ws-kf-local2 { 0% { opacity: 0.4; } 100% { opacity: 1; } }"
     );
     blurEditor(view);
 
-    const addedLocal2 = $styles.get().get(
-      getStyleDeclKey({
-        styleSourceId: "child-local",
-        breakpointId: "base",
-        property: "@keyframes ws-kf-local2",
-      })
-    );
-    expect(addedLocal2?.state).toBeUndefined();
     expect(
       $styles.get().has(
         getStyleDeclKey({
           styleSourceId: "child-local",
           breakpointId: "base",
           property: "@keyframes ws-kf-local1",
+        })
+      )
+    ).toBe(true);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "@keyframes ws-kf-local2",
         })
       )
     ).toBe(false);
