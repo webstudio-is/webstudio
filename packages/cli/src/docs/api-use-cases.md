@@ -702,6 +702,17 @@ Commands:
 
 - MCP tool: update-styles {"updates":"styles.json contents"}
 
+## Create and use keyframe animations
+
+Use the virtual root (`":root"`) to define a named keyframe animation for the whole project. Keyframes are style declarations with a property named `@keyframes <name>` and a value of type `keyframes`. Then set `animation-name` and other animation properties on the element that should animate.
+
+Commands:
+
+- MCP tool: update-styles {"updates":[{"instanceId":":root","property":"@keyframes bounce","value":{"type":"keyframes","value":[{"offset":0,"styles":{"transform":{"type":"unparsed","value":"translateY(0)"}}},{"offset":0.5,"styles":{"transform":{"type":"unparsed","value":"translateY(-20px)"}}},{"offset":1,"styles":{"transform":{"type":"unparsed","value":"translateY(0)"}}}]}},{"instanceId":"<instanceId>","property":"animation-name","value":{"type":"unparsed","value":"bounce"}},{"instanceId":"<instanceId>","property":"animation-duration","value":{"type":"unit","value":1,"unit":"s"}}]}
+- MCP tool: get-styles {"instanceIds":[":root"],"property":"@keyframes bounce","verbose":true}
+
+For a private animation, define `@keyframes ws-kf-<id>` on the element and use that same generated name for its `animation-name`. Non-local named keyframes belong on `":root"`. Use `get-styles` with the instance id and keyframe property to inspect local definitions.
+
 ## Delete local styles
 
 Commands:

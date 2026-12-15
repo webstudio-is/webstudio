@@ -2265,6 +2265,75 @@ describe("builder runtime read families", () => {
     ).toThrow();
   });
 
+  test("creates and reads global keyframes through style runtime operations", () => {
+    const rootState = {
+      ...state,
+      styleSources: new Map(state.styleSources).set("root-local", {
+        type: "local" as const,
+        id: "root-local",
+      }),
+      styleSourceSelections: new Map(state.styleSourceSelections).set(
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] }
+      ),
+    };
+    const keyframes = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit", value: 0, unit: "number" },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit", value: 1, unit: "number" },
+          },
+        },
+      ],
+    };
+    const mutation = executeBuilderRuntimeOperation({
+      id: "styles.updateDeclarations",
+      state: rootState,
+      input: {
+        updates: [
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            property: "@keyframes fade-in",
+            value: keyframes,
+          },
+        ],
+      },
+      context,
+    }) as BuilderRuntimeMutation;
+    const updatedState = applyBuilderPatchTransactions(rootState, [
+      { id: "add-global-keyframes", payload: mutation.payload },
+    ]).state;
+
+    expect(
+      executeBuilderRuntimeOperation({
+        id: "styles.getDeclarations",
+        state: updatedState,
+        input: {
+          instanceIds: [ROOT_INSTANCE_ID],
+          property: "@keyframes fade-in",
+          verbose: true,
+        },
+        context,
+      })
+    ).toMatchObject({
+      declarations: [
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          property: "@keyframes fade-in",
+          value: keyframes,
+        },
+      ],
+    });
+  });
+
   test("validates asset update mutations through the public runtime operation", () => {
     expect(
       executeBuilderRuntimeOperation({

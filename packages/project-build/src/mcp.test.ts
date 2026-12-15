@@ -3330,6 +3330,50 @@ describe("project session mcp adapter", () => {
     });
   });
 
+  test("passes global keyframe declarations through update-styles", async () => {
+    const updates = [
+      {
+        instanceId: ROOT_INSTANCE_ID,
+        property: "@keyframes bounce",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                transform: { type: "unparsed", value: "translateY(0)" },
+              },
+            },
+            {
+              offset: 1,
+              styles: {
+                transform: {
+                  type: "unparsed",
+                  value: "translateY(-20px)",
+                },
+              },
+            },
+          ],
+        },
+      },
+    ];
+    const { adapter, executeOperation } = createTestMcpCore({
+      operationId: "styles.updateDeclarations",
+      result: { styleKeys: [] },
+    });
+
+    await adapter.callTool({
+      name: "update-styles",
+      input: { updates },
+    });
+
+    expect(executeOperation).toHaveBeenCalledWith({
+      command: "update-styles",
+      input: { updates },
+      dryRun: false,
+    });
+  });
+
   test("bounds large style mutation results at the MCP boundary", async () => {
     const styleKeys = Array.from(
       { length: 100 },

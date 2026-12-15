@@ -477,8 +477,13 @@ const curatedPublicApiOperationDocumentation = [
   },
   {
     command: "get-styles",
-    description: "List style declarations",
-    examples: ["webstudio get-styles --instance instance-id --json"],
+    description:
+      "List style declarations, including local keyframes on an instance or global keyframes on the virtual root",
+    examples: [
+      "webstudio get-styles --instance instance-id --json",
+      'MCP tool: get-styles {"instanceIds":[":root"],"property":"@keyframes bounce","verbose":true}',
+      'MCP tool: get-styles {"instanceIds":["instance-id"],"property":"@keyframes ws-kf-example","verbose":true}',
+    ],
   },
   {
     command: "list-tag-styles",
@@ -490,9 +495,14 @@ const curatedPublicApiOperationDocumentation = [
   },
   {
     command: "update-styles",
-    description: "Create or update local style declarations",
+    description:
+      "Create or update style declarations, including global named keyframes on the virtual root and local keyframes on an instance",
     requiredOptions: ["input", "json"],
-    examples: ["webstudio update-styles --input styles.json --json"],
+    examples: [
+      "webstudio update-styles --input styles.json --json",
+      'MCP tool: update-styles {"updates":[{"instanceId":":root","property":"@keyframes bounce","value":{"type":"keyframes","value":[{"offset":0,"styles":{"transform":{"type":"unparsed","value":"translateY(0)"}}},{"offset":0.5,"styles":{"transform":{"type":"unparsed","value":"translateY(-20px)"}}},{"offset":1,"styles":{"transform":{"type":"unparsed","value":"translateY(0)"}}}]}},{"instanceId":"instance-id","property":"animation-name","value":{"type":"unparsed","value":"bounce"}}]}',
+      'MCP tool: update-styles {"updates":[{"instanceId":"instance-id","property":"@keyframes ws-kf-example","value":{"type":"keyframes","value":[{"offset":0,"styles":{"opacity":{"type":"unit","value":0,"unit":"number"}}},{"offset":1,"styles":{"opacity":{"type":"unit","value":1,"unit":"number"}}}]}},{"instanceId":"instance-id","property":"animation-name","value":{"type":"unparsed","value":"ws-kf-example"}}]}',
+    ],
   },
   {
     command: "update-selected-styles",
