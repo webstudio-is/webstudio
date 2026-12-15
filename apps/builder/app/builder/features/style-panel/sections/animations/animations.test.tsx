@@ -4,6 +4,10 @@ import { afterEach, describe, expect, test } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { CompletionContext } from "@codemirror/autocomplete";
 import { TooltipProvider } from "@webstudio-is/design-system";
+import {
+  isLocalKeyframesName,
+  type CssStyleMap,
+} from "@webstudio-is/css-engine";
 import { renderData, ws } from "@webstudio-is/template";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import type { Project } from "@webstudio-is/project";
@@ -15,10 +19,13 @@ import {
 } from "@webstudio-is/sdk";
 import * as defaultMetas from "@webstudio-is/sdk-components-react/metas";
 import { CollapsibleProvider } from "~/builder/shared/collapsible-section";
+import { preserveAssetLayers } from "~/builder/shared/css-editor/preserve-asset-layers";
 import {
   blockCompletionSource,
   cssBlockLanguage,
+  parseBlock,
 } from "~/builder/shared/css-editor/style-block-parse";
+import { Keyframes } from "~/builder/shared/keyframes/animation-keyframes";
 import { registerContainers } from "~/shared/sync/sync-stores";
 import {
   $breakpoints,
@@ -36,13 +43,10 @@ import {
   $selectedStyleState,
   selectInstance,
 } from "~/shared/nano-states";
-import {
-  $availableKeyframeNames,
-  $availableKeyframes,
-} from "../../shared/model";
+import { $availableKeyframeNames, $globalKeyframes } from "../../shared/model";
 import { CssValueInput } from "../../shared/css-value-input";
-import { Keyframes } from "~/builder/shared/keyframes/animation-keyframes";
 import { $visibleAdvancedStyleDeclarations } from "../advanced/stores";
+import { Section as KeyframesSection } from "../keyframes/keyframes";
 import { sections } from "../sections";
 import { Section as AnimationsSection } from "./animations";
 
@@ -60,8 +64,24 @@ let root: Root | undefined;
 afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
+  $selectedStyleState.set(undefined);
+  $selectedBreakpointId.set("base");
   document.body.innerHTML = "";
 });
+
+const kfValue: StyleDecl["value"] = {
+  type: "keyframes",
+  value: [
+    {
+      offset: 0,
+      styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+    },
+    {
+      offset: 1,
+      styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+    },
+  ],
+};
 
 const setupProject = () => {
   const data = renderData(
@@ -73,7 +93,13 @@ const setupProject = () => {
   );
   $project.set({ id: "projectId" } as Project);
   $instances.set(data.instances);
-  $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+  $breakpoints.set(
+    new Map([
+      ["base", { id: "base", label: "Base" }],
+      ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+      ["desktop", { id: "desktop", label: "Desktop", minWidth: 1280 }],
+    ])
+  );
   $selectedBreakpointId.set("base");
   $styleSources.set(
     new Map([
@@ -98,44 +124,18 @@ const setupProject = () => {
     styleSourceId: "root-local",
     breakpointId: "base",
     property: "@keyframes fadeIn",
-    value: {
-      type: "keyframes",
-      value: [
-        {
-          offset: 0,
-          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
-        },
-        {
-          offset: 1,
-          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
-        },
-      ],
-    },
+    value: kfValue,
   };
-  const bodySlideUp: StyleDecl = {
-    styleSourceId: "body-local",
-    breakpointId: "base",
-    property: "@keyframes slideUp",
-    value: {
-      type: "keyframes",
-      value: [
-        {
-          offset: 0,
-          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
-        },
-      ],
-    },
-  };
-  const parentFadeInOverride: StyleDecl = {
-    styleSourceId: "parent-local",
-    breakpointId: "base",
+  const rootMobileFadeIn: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "mobile",
     property: "@keyframes fadeIn",
     value: {
       type: "keyframes",
       value: [
         {
           offset: 0,
-          styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+          styles: { opacity: { type: "unit", unit: "number", value: 0.2 } },
         },
         {
           offset: 1,
@@ -144,11 +144,24 @@ const setupProject = () => {
       ],
     },
   };
+  const rootHidden: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes hiddenGlobal",
+    value: { ...kfValue, hidden: true },
+  };
+  const childLocalKf: StyleDecl = {
+    styleSourceId: "child-local",
+    breakpointId: "base",
+    property: "@keyframes ws-kf-local1",
+    value: kfValue,
+  };
   $styles.set(
     new Map([
       [getStyleDeclKey(rootFadeIn), rootFadeIn],
-      [getStyleDeclKey(bodySlideUp), bodySlideUp],
-      [getStyleDeclKey(parentFadeInOverride), parentFadeInOverride],
+      [getStyleDeclKey(rootMobileFadeIn), rootMobileFadeIn],
+      [getStyleDeclKey(rootHidden), rootHidden],
+      [getStyleDeclKey(childLocalKf), childLocalKf],
     ])
   );
   $pages.set(
@@ -157,199 +170,124 @@ const setupProject = () => {
   $selectedPageId.set("pageId");
 };
 
-const renderAnimationsSection = () => {
+const renderSection = (element: JSX.Element) => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
   act(() => {
     root!.render(
       <TooltipProvider>
-        <CollapsibleProvider initialOpen="*">
-          <AnimationsSection />
-        </CollapsibleProvider>
+        <CollapsibleProvider initialOpen="*">{element}</CollapsibleProvider>
       </TooltipProvider>
     );
   });
   return container;
 };
 
-describe("Animations style panel section", () => {
-  test("is registered directly after Transitions in style panel sections", () => {
+const setInputValue = (input: HTMLInputElement, value: string) => {
+  const nativeValueSetter = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value"
+  )?.set;
+  nativeValueSetter?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
+
+describe("Animations and Global Keyframes style panel sections", () => {
+  test("registers Animations after Transitions and Keyframes as a separate section", () => {
     const keys = Array.from(sections.keys());
     const transitionsIndex = keys.indexOf("transitions");
     const animationsIndex = keys.indexOf("animations");
+    const keyframesIndex = keys.indexOf("keyframes");
     expect(transitionsIndex).toBeGreaterThan(-1);
     expect(animationsIndex).toBe(transitionsIndex + 1);
+    expect(keyframesIndex).toBeGreaterThan(-1);
   });
 
-  test("resolves in-scope keyframes with CSS variable override semantics and excludes them from Advanced declarations", () => {
+  test("exposes only stateless non-local Global Root keyframes in $globalKeyframes and excludes @keyframes from Advanced", () => {
     setupProject();
+    // Add invalid stateful root keyframe and non-root named keyframe to verify filtering
+    const nextStyles = new Map($styles.get());
+    const statefulRoot: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      state: ":hover",
+      property: "@keyframes hoverGlobal",
+      value: kfValue,
+    };
+    const nonRootNamed: StyleDecl = {
+      styleSourceId: "parent-local",
+      breakpointId: "base",
+      property: "@keyframes leakedLocal",
+      value: kfValue,
+    };
+    nextStyles.set(getStyleDeclKey(statefulRoot), statefulRoot);
+    nextStyles.set(getStyleDeclKey(nonRootNamed), nonRootNamed);
+    $styles.set(nextStyles);
 
-    // Global root sees only root fadeIn
-    selectInstance([ROOT_INSTANCE_ID]);
-    expect($availableKeyframes.get().map((item) => item.name)).toEqual([
+    selectInstance(["childId", "parentId", "bodyId"]);
+    expect($globalKeyframes.get().map((item) => item.name)).toEqual([
       "fadeIn",
+      "hiddenGlobal",
     ]);
-    expect($availableKeyframes.get()[0].value.value[0].styles.opacity).toEqual({
-      type: "unit",
-      unit: "number",
-      value: 0,
-    });
+    expect($availableKeyframeNames.get()).toEqual(["fadeIn"]);
     expect(
       $visibleAdvancedStyleDeclarations
         .get()
         .some((decl) => decl.property.startsWith("@keyframes "))
     ).toBe(false);
-
-    // Child inherits root/page/parent animations with parent overriding root fadeIn
-    selectInstance(["childId", "parentId", "bodyId"]);
-    const childKeyframes = $availableKeyframes.get();
-    expect(childKeyframes.map((item) => item.name)).toEqual([
-      "fadeIn",
-      "slideUp",
-    ]);
-    const resolvedFadeIn = childKeyframes.find(
-      (item) => item.name === "fadeIn"
-    );
-    expect(resolvedFadeIn?.declaration.source.instanceId).toBe("parentId");
-    expect(resolvedFadeIn?.value.value[0].styles.opacity).toEqual({
-      type: "unit",
-      unit: "number",
-      value: 0.5,
-    });
   });
 
-  test("filters available keyframe suggestions by active breakpoint, state, and hidden flag", () => {
-    setupProject();
-    $breakpoints.set(
-      new Map([
-        ["base", { id: "base", label: "Base" }],
-        ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
-        ["desktop", { id: "desktop", label: "Desktop", minWidth: 1280 }],
-      ])
-    );
-    const kfValue: StyleDecl["value"] = {
-      type: "keyframes",
-      value: [
-        {
-          offset: 0,
-          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
-        },
-        {
-          offset: 1,
-          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
-        },
-      ],
-    };
-    const nextStyles = new Map($styles.get());
-    const extraDecls: StyleDecl[] = [
-      {
-        styleSourceId: "child-local",
-        breakpointId: "base",
-        state: ":hover",
-        property: "@keyframes hoverOnly",
-        value: kfValue,
-      },
-      {
-        styleSourceId: "child-local",
-        breakpointId: "mobile",
-        property: "@keyframes mobileOnly",
-        value: kfValue,
-      },
-      {
-        styleSourceId: "child-local",
-        breakpointId: "base",
-        property: "@keyframes hiddenAnim",
-        value: { ...kfValue, hidden: true },
-      },
-    ];
-    for (const decl of extraDecls) {
-      nextStyles.set(getStyleDeclKey(decl), decl);
-    }
-    $styles.set(nextStyles);
-    selectInstance(["childId", "parentId", "bodyId"]);
-
-    try {
-      // Base breakpoint + base state: excludes hoverOnly, mobileOnly, and hiddenAnim from suggestions
-      $selectedBreakpointId.set("base");
-      $selectedStyleState.set(undefined);
-      expect($availableKeyframeNames.get()).toEqual(["fadeIn", "slideUp"]);
-
-      // Base breakpoint + :hover state: includes hoverOnly + base definitions, excludes mobileOnly
-      $selectedStyleState.set(":hover");
-      expect($availableKeyframeNames.get()).toEqual([
-        "fadeIn",
-        "hoverOnly",
-        "slideUp",
-      ]);
-
-      // Mobile breakpoint + base state: includes mobileOnly + base definitions, excludes hoverOnly
-      $selectedStyleState.set(undefined);
-      $selectedBreakpointId.set("mobile");
-      expect($availableKeyframeNames.get()).toEqual([
-        "fadeIn",
-        "mobileOnly",
-        "slideUp",
-      ]);
-
-      // Desktop (minWidth: 1280) does NOT see mobileOnly (maxWidth: 767)
-      $selectedBreakpointId.set("desktop");
-      expect($availableKeyframeNames.get()).toEqual(["fadeIn", "slideUp"]);
-    } finally {
-      $selectedStyleState.set(undefined);
-      $selectedBreakpointId.set("base");
-    }
-  });
-
-  test("renders always-visible animation-name control and adds named keyframe definition via + button", () => {
+  test("adds local animation row with private generated keyframes, shared Keyframes editor, and separate editable row label", () => {
     setupProject();
     selectInstance(["childId", "parentId", "bodyId"]);
+    // Author inside :hover state to confirm local @keyframes is still stored stateless
+    $selectedStyleState.set(":hover");
 
-    const container = renderAnimationsSection();
-    const animationNameInput = container.querySelector<HTMLInputElement>(
-      'input[name="animation-name"]'
-    );
-    expect(animationNameInput).not.toBeNull();
-
-    // Click + button in section header to add a new keyframe definition
-    const buttons = Array.from(container.querySelectorAll("button"));
-    const addButton = buttons.find(
+    const container = renderSection(<AnimationsSection />);
+    const plusButton = Array.from(container.querySelectorAll("button")).find(
       (button) =>
-        button.getAttribute("data-state") !== "open" &&
-        button.closest("header") !== null
+        button.getAttribute("aria-expanded") === null &&
+        button.querySelector("svg") !== null
     );
-    const plusButton =
-      addButton ??
-      buttons.find(
-        (button) =>
-          button.getAttribute("aria-expanded") === null &&
-          button.querySelector("svg") !== null
-      );
     expect(plusButton).toBeDefined();
 
     act(() => {
       plusButton!.click();
     });
 
-    const addedDecl = Array.from($styles.get().values()).find(
+    const styles = Array.from($styles.get().values());
+    const addedAnimName = styles.find(
       (decl) =>
         decl.styleSourceId === "child-local" &&
-        decl.property === "@keyframes animation"
+        decl.property === "animationName" &&
+        decl.state === ":hover"
     );
-    expect(addedDecl).toBeDefined();
-    expect(addedDecl?.value).toEqual({
-      type: "keyframes",
-      value: [
-        { offset: 0, styles: {} },
-        { offset: 1, styles: {} },
-      ],
-    });
-    // Reused Animation Group Keyframes UI renders inside the opened FloatingPanel
+    expect(addedAnimName?.value.type).toBe("layers");
+    const firstLayer =
+      addedAnimName?.value.type === "layers"
+        ? addedAnimName.value.value[0]
+        : undefined;
+    expect(firstLayer?.type).toBe("unparsed");
+    const generatedLocalName =
+      firstLayer?.type === "unparsed" ? firstLayer.value : "";
+    expect(isLocalKeyframesName(generatedLocalName)).toBe(true);
+
+    // Local @keyframes must be stored stateless (state: undefined)
+    const addedLocalKf = styles.find(
+      (decl) =>
+        decl.styleSourceId === "child-local" &&
+        decl.property === `@keyframes ${generatedLocalName}`
+    );
+    expect(addedLocalKf).toBeDefined();
+    expect(addedLocalKf?.state).toBeUndefined();
+
+    // Shared Keyframes editor renders inside the opened animation popover with no global/local switch
     expect(document.body.textContent).toContain("Keyframes");
     expect(document.body.textContent).toContain("0%");
     expect(document.body.textContent).toContain("100%");
 
-    // Rename newly created definition to an existing in-scope animation ("slideUp") to override it locally
+    // Edit row display label via Name input; CSS keyframe name stays private & unchanged
     const nameLabel = Array.from(document.body.querySelectorAll("label")).find(
       (label) => label.textContent === "Name" && label.htmlFor !== ""
     );
@@ -358,43 +296,158 @@ describe("Animations style panel section", () => {
       nameLabel!.htmlFor
     ) as HTMLInputElement | null;
     expect(nameInput).not.toBeNull();
-    expect(nameInput?.getAttribute("placeholder")).toBeNull();
+
     act(() => {
-      const nativeValueSetter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "value"
-      )?.set;
-      nativeValueSetter?.call(nameInput, "slideUp");
-      nameInput!.dispatchEvent(new Event("input", { bubbles: true }));
+      setInputValue(nameInput!, "Hero entrance");
       nameInput!.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
       );
     });
-    expect(
-      Array.from($styles.get().values()).some(
-        (decl) =>
-          decl.styleSourceId === "child-local" &&
-          decl.property === "@keyframes slideUp"
-      )
-    ).toBe(true);
-    expect(
-      Array.from($styles.get().values()).some(
-        (decl) =>
-          decl.styleSourceId === "child-local" &&
-          decl.property === "@keyframes animation"
-      )
-    ).toBe(false);
-    // Page-level definition remains untouched
-    expect(
-      Array.from($styles.get().values()).some(
-        (decl) =>
-          decl.styleSourceId === "body-local" &&
-          decl.property === "@keyframes slideUp"
-      )
-    ).toBe(true);
+
+    const updatedAnimName = Array.from($styles.get().values()).find(
+      (decl) =>
+        decl.styleSourceId === "child-local" &&
+        decl.property === "animationName" &&
+        decl.state === ":hover"
+    );
+    expect(updatedAnimName?.value).toEqual({
+      type: "layers",
+      value: [
+        {
+          type: "unparsed",
+          value: generatedLocalName,
+          label: "Hero entrance",
+        },
+      ],
+    });
+    expect(container.textContent).toContain("Hero entrance: 1s ease 0s");
+    expect(container.textContent).not.toContain(generatedLocalName);
   });
 
-  test("autocompletes in-scope animation names in Advanced styles for animation and animation-name", async () => {
+  test("Global Root Keyframes section reuses shared editor, renames across breakpoints and references, and protects referenced delete", async () => {
+    setupProject();
+    // Add a labeled animation-name reference on childId pointing to global fadeIn
+    const childAnimDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [{ type: "unparsed", value: "fadeIn", label: "Card fade" }],
+      },
+    };
+    const nextStyles = new Map($styles.get());
+    nextStyles.set(getStyleDeclKey(childAnimDecl), childAnimDecl);
+    $styles.set(nextStyles);
+
+    selectInstance([ROOT_INSTANCE_ID]);
+    // Even if a state is selected on Global Root, root keyframes mutations remain stateless
+    $selectedStyleState.set(":hover");
+
+    const container = renderSection(<KeyframesSection />);
+
+    // Open fadeIn item to rename it
+    const fadeInTrigger = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-haspopup="dialog"]'
+      )
+    ).find((button) => button.textContent?.includes("fadeIn"));
+    expect(fadeInTrigger).toBeDefined();
+
+    await act(async () => {
+      fadeInTrigger!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    expect(document.body.textContent).toContain("Keyframes");
+    expect(document.body.textContent).toContain("0%");
+    expect(document.body.textContent).toContain("100%");
+
+    const nameLabel = Array.from(document.body.querySelectorAll("label")).find(
+      (label) => label.textContent === "Name" && label.htmlFor !== ""
+    );
+    expect(nameLabel).toBeDefined();
+    const nameInput = document.getElementById(
+      nameLabel!.htmlFor
+    ) as HTMLInputElement | null;
+    expect(nameInput).not.toBeNull();
+
+    act(() => {
+      setInputValue(nameInput!, "fadeSlow");
+      nameInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+
+    const afterRename = Array.from($styles.get().values());
+    // Both base and mobile breakpoint definitions renamed and remain stateless
+    expect(
+      afterRename.filter(
+        (decl) =>
+          decl.styleSourceId === "root-local" &&
+          decl.property === "@keyframes fadeSlow" &&
+          decl.state === undefined
+      )
+    ).toHaveLength(2);
+    expect(
+      afterRename.some((decl) => decl.property === "@keyframes fadeIn")
+    ).toBe(false);
+    // Child reference updated to fadeSlow while preserving its custom row label
+    const updatedChildRef = afterRename.find(
+      (decl) =>
+        decl.styleSourceId === "child-local" &&
+        decl.property === "animationName"
+    );
+    expect(updatedChildRef?.value).toEqual({
+      type: "layers",
+      value: [{ type: "unparsed", value: "fadeSlow", label: "Card fade" }],
+    });
+
+    // Remove mobile breakpoint definition so base is the sole definition, then click Delete
+    const singleDefStyles = new Map(
+      Array.from($styles.get()).filter(
+        ([, decl]) =>
+          !(
+            decl.property === "@keyframes fadeSlow" &&
+            decl.breakpointId === "mobile"
+          )
+      )
+    );
+    act(() => {
+      $styles.set(singleDefStyles);
+    });
+
+    const fadeSlowTrigger = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-haspopup="dialog"]'
+      )
+    ).find((button) => button.textContent?.includes("fadeSlow"));
+    expect(fadeSlowTrigger).toBeDefined();
+    const fadeSlowDeleteButton = Array.from(
+      fadeSlowTrigger!.parentElement?.querySelectorAll<HTMLButtonElement>(
+        "button"
+      ) ?? []
+    ).at(-1);
+    expect(fadeSlowDeleteButton).toBeDefined();
+    expect(fadeSlowDeleteButton?.disabled).toBe(false);
+    await act(async () => {
+      fadeSlowDeleteButton!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    // Referenced global keyframe is NOT silently deleted; confirmation dialog opens
+    expect(
+      Array.from($styles.get().values()).some(
+        (decl) => decl.property === "@keyframes fadeSlow"
+      )
+    ).toBe(true);
+    expect(document.body.textContent).toContain("Delete confirmation");
+    expect(document.body.textContent).toContain(
+      '"fadeSlow" is referenced by 1'
+    );
+  });
+
+  test("autocompletes global animation names in Advanced styles and preserves row labels across Advanced CSS edits", async () => {
     const source = blockCompletionSource([], new Map(), ["fadeIn", "slideUp"]);
 
     const nameState = EditorState.create({
@@ -421,9 +474,58 @@ describe("Animations style panel section", () => {
     expect(shorthandResult?.options.map((option) => option.label)).toContain(
       "slideUp"
     );
+
+    // Editing animation-name or animation shorthand in Advanced CSS preserves labels by list position
+    const stored: CssStyleMap = new Map([
+      [
+        "animation-name",
+        {
+          type: "layers",
+          value: [
+            { type: "unparsed", value: "fadeIn", label: "First row" },
+            { type: "unparsed", value: "slideUp", label: "Second row" },
+          ],
+        },
+      ],
+    ]);
+    const initialParsed = parseBlock(
+      "animation-name: fadeIn, slideUp;"
+    ).styleMap;
+    const editedName = parseBlock(
+      "animation-name: bounce, pulse, spin;"
+    ).styleMap;
+    const preservedName = preserveAssetLayers(
+      stored,
+      initialParsed,
+      editedName
+    );
+    expect(preservedName.get("animation-name")).toEqual({
+      type: "layers",
+      value: [
+        { type: "unparsed", value: "bounce", label: "First row" },
+        { type: "unparsed", value: "pulse", label: "Second row" },
+        { type: "unparsed", value: "spin" },
+      ],
+    });
+
+    const editedShorthand = parseBlock(
+      "animation: bounce 1s ease, pulse 2s linear;"
+    ).styleMap;
+    const preservedShorthand = preserveAssetLayers(
+      stored,
+      initialParsed,
+      editedShorthand
+    );
+    expect(preservedShorthand.get("animation-name")).toEqual({
+      type: "layers",
+      value: [
+        { type: "unparsed", value: "bounce", label: "First row" },
+        { type: "unparsed", value: "pulse", label: "Second row" },
+      ],
+    });
   });
 
-  test("disables real CssValueInput transform controls when Keyframes is rendered readonly", async () => {
+  test("disables real CssValueInput transform controls when shared Keyframes is rendered readonly", async () => {
     setupProject();
     selectInstance(["childId", "parentId", "bodyId"]);
 

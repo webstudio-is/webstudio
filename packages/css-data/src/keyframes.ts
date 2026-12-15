@@ -1,12 +1,13 @@
 import * as csstree from "css-tree";
 import {
   cssWideKeywords,
-  getKeyframesCssVarName,
   hyphenateProperty,
   toValue,
+  type CssProperty,
   type LayerValueItem,
   type StyleValue,
 } from "@webstudio-is/css-engine";
+import { parseCssValue } from "./parse-css-value";
 
 export type AnimationRewritableProperty = "animation" | "animation-name";
 
@@ -217,12 +218,76 @@ const findShorthandNameNodeInSegment = (
   return undefined;
 };
 
-export const rewriteAnimationCssText = (
+export const collectAnimationNamesInCssText = (
+  property: AnimationRewritableProperty,
+  input: string
+): Set<string> => {
+  const names = new Set<string>();
+  if (input.trim() === "") {
+    return names;
+  }
+  const ast = parseValueAst(input);
+  if (ast === undefined) {
+    return names;
+  }
+  for (const segment of splitCommaSeparatedSegments(ast)) {
+    const match =
+      property === "animation-name"
+        ? findAnimationNameNodeInSegment(segment)
+        : findShorthandNameNodeInSegment(segment);
+    if (match !== undefined) {
+      names.add(match.name);
+    }
+  }
+  return names;
+};
+
+export const collectAnimationNamesInStyleValue = (
+  property: string,
+  value: StyleValue
+): Set<string> => {
+  const names = new Set<string>();
+  const targetProperty = getAnimationRewritableProperty(property);
+  if (targetProperty === undefined) {
+    return names;
+  }
+  if (value.type === "keyword" || value.type === "unparsed") {
+    for (const name of collectAnimationNamesInCssText(
+      targetProperty,
+      value.value
+    )) {
+      names.add(name);
+    }
+    return names;
+  }
+  if (value.type === "layers") {
+    for (const layer of value.value) {
+      for (const name of collectAnimationNamesInStyleValue(
+        targetProperty,
+        layer
+      )) {
+        names.add(name);
+      }
+    }
+    return names;
+  }
+  if (value.type === "tuple") {
+    for (const name of collectAnimationNamesInCssText(
+      targetProperty,
+      toValue(value)
+    )) {
+      names.add(name);
+    }
+  }
+  return names;
+};
+
+export const renameAnimationNamesInCssText = (
   property: AnimationRewritableProperty,
   input: string,
-  inScopeKeyframeNames: ReadonlySet<string>
+  renameMap: ReadonlyMap<string, string>
 ): string => {
-  if (inScopeKeyframeNames.size === 0 || input.trim() === "") {
+  if (renameMap.size === 0 || input.trim() === "") {
     return input;
   }
   const ast = parseValueAst(input);
@@ -230,7 +295,12 @@ export const rewriteAnimationCssText = (
     return input;
   }
   const segments = splitCommaSeparatedSegments(ast);
-  const replacements: Array<{ start: number; end: number; name: string }> = [];
+  const replacements: Array<{
+    start: number;
+    end: number;
+    nextName: string;
+    isString: boolean;
+  }> = [];
 
   for (const segment of segments) {
     const match =
@@ -239,16 +309,20 @@ export const rewriteAnimationCssText = (
         : findShorthandNameNodeInSegment(segment);
     if (
       match === undefined ||
-      inScopeKeyframeNames.has(match.name) === false ||
       match.node.loc === undefined ||
       match.node.loc === null
     ) {
       continue;
     }
+    const nextName = renameMap.get(match.name);
+    if (nextName === undefined || nextName === match.name) {
+      continue;
+    }
     replacements.push({
       start: match.node.loc.start.offset,
       end: match.node.loc.end.offset,
-      name: match.name,
+      nextName,
+      isString: match.node.type === "String",
     });
   }
 
@@ -258,27 +332,28 @@ export const rewriteAnimationCssText = (
 
   let output = input;
   replacements.sort((left, right) => right.start - left.start);
-  for (const { start, end, name } of replacements) {
+  for (const { start, end, nextName, isString } of replacements) {
     const rawSlice = input.slice(start, end);
     const trimmedRaw = rawSlice.trimEnd();
     const needsTrailingSpace =
       trimmedRaw.length < rawSlice.length &&
       end < input.length &&
       !/^\s/.test(input.slice(end));
-    const replacement = `var(${getKeyframesCssVarName(name)}, ${trimmedRaw})${
-      needsTrailingSpace ? " " : ""
-    }`;
+    const encoded = isString
+      ? csstree.string.encode(nextName)
+      : csstree.ident.encode(nextName);
+    const replacement = `${encoded}${needsTrailingSpace ? " " : ""}`;
     output = output.slice(0, start) + replacement + output.slice(end);
   }
   return output;
 };
 
-export const rewriteAnimationStyleValue = (
+export const renameAnimationNamesInStyleValue = (
   property: string,
   value: StyleValue,
-  inScopeKeyframeNames: ReadonlySet<string>
+  renameMap: ReadonlyMap<string, string>
 ): StyleValue => {
-  if (inScopeKeyframeNames.size === 0) {
+  if (renameMap.size === 0) {
     return value;
   }
   const targetProperty = getAnimationRewritableProperty(property);
@@ -286,41 +361,42 @@ export const rewriteAnimationStyleValue = (
     return value;
   }
   if (value.type === "keyword") {
-    const rewritten = rewriteAnimationCssText(
+    const renamed = renameAnimationNamesInCssText(
       targetProperty,
       value.value,
-      inScopeKeyframeNames
+      renameMap
     );
-    if (rewritten === value.value) {
+    if (renamed === value.value) {
       return value;
     }
     return {
       type: "unparsed",
-      value: rewritten,
+      value: renamed,
       ...(value.hidden === undefined ? {} : { hidden: value.hidden }),
+      ...(value.label === undefined ? {} : { label: value.label }),
     };
   }
   if (value.type === "unparsed") {
-    const rewritten = rewriteAnimationCssText(
+    const renamed = renameAnimationNamesInCssText(
       targetProperty,
       value.value,
-      inScopeKeyframeNames
+      renameMap
     );
-    if (rewritten === value.value) {
+    if (renamed === value.value) {
       return value;
     }
     return {
       ...value,
-      value: rewritten,
+      value: renamed,
     };
   }
   if (value.type === "layers") {
     let changed = false;
-    const rewrittenLayers = value.value.map((layer) => {
-      const next = rewriteAnimationStyleValue(
+    const renamedLayers = value.value.map((layer) => {
+      const next = renameAnimationNamesInStyleValue(
         targetProperty,
         layer,
-        inScopeKeyframeNames
+        renameMap
       );
       if (next !== layer) {
         changed = true;
@@ -332,24 +408,101 @@ export const rewriteAnimationStyleValue = (
     }
     return {
       ...value,
-      value: rewrittenLayers,
+      value: renamedLayers,
     };
   }
   if (value.type === "tuple") {
     const serialized = toValue(value);
-    const rewritten = rewriteAnimationCssText(
+    const renamed = renameAnimationNamesInCssText(
       targetProperty,
       serialized,
-      inScopeKeyframeNames
+      renameMap
     );
-    if (rewritten === serialized) {
+    if (renamed === serialized) {
       return value;
     }
     return {
       type: "unparsed",
-      value: rewritten,
+      value: renamed,
       ...(value.hidden === undefined ? {} : { hidden: value.hidden }),
     };
   }
   return value;
+};
+
+export const splitAnimationStyleValueLayers = (
+  property: CssProperty,
+  value: StyleValue
+): LayerValueItem[] => {
+  if (value.type === "layers") {
+    return value.value;
+  }
+  if (value.type === "keyword") {
+    if (
+      property === "animation-name" &&
+      (value.value === "none" || cssWideKeywords.has(value.value))
+    ) {
+      return [];
+    }
+    return [value];
+  }
+  if (
+    value.type === "unit" ||
+    value.type === "function" ||
+    value.type === "var"
+  ) {
+    return [value];
+  }
+  if (value.type === "unparsed") {
+    const ast = parseValueAst(value.value);
+    if (ast === undefined) {
+      return value.value.trim() === "" ? [] : [value];
+    }
+    const segments = splitCommaSeparatedSegments(ast);
+    if (segments.length === 0) {
+      return [];
+    }
+    const items: LayerValueItem[] = [];
+    for (const segment of segments) {
+      if (segment.length === 0) {
+        continue;
+      }
+      const segmentText = csstree
+        .generate({
+          type: "Value",
+          loc: null,
+          children: new csstree.List<csstree.CssNode>().fromArray(segment),
+        })
+        .trim();
+      if (segmentText === "") {
+        continue;
+      }
+      const parsed = parseCssValue(property, segmentText, false);
+      const item: LayerValueItem =
+        parsed.type === "invalid" || parsed.type === "layers"
+          ? { type: "unparsed", value: segmentText }
+          : (parsed as LayerValueItem);
+      const withHidden =
+        value.hidden === true ? { ...item, hidden: true } : item;
+      const withLabel =
+        segments.length === 1 &&
+        value.label !== undefined &&
+        (withHidden.type === "unparsed" ||
+          withHidden.type === "keyword" ||
+          withHidden.type === "var")
+          ? { ...withHidden, label: value.label }
+          : withHidden;
+      items.push(withLabel);
+    }
+    if (
+      property === "animation-name" &&
+      items.length === 1 &&
+      items[0].type === "keyword" &&
+      (items[0].value === "none" || cssWideKeywords.has(items[0].value))
+    ) {
+      return [];
+    }
+    return items;
+  }
+  return [];
 };

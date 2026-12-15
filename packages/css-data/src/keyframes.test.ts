@@ -1,181 +1,207 @@
 import { describe, expect, test } from "vitest";
 import {
-  rewriteAnimationCssText,
-  rewriteAnimationStyleValue,
+  collectAnimationNamesInStyleValue,
+  renameAnimationNamesInCssText,
+  renameAnimationNamesInStyleValue,
+  splitAnimationStyleValueLayers,
 } from "./keyframes";
 
-describe("rewriteAnimationStyleValue", () => {
-  test("rewrites animation-name values while keeping keywords, vars, and external names intact", () => {
-    const inScope = new Set(["fadeIn", "slideUp", "é"]);
+describe("animation keyframes helpers", () => {
+  test("renames animation-name values while keeping keywords, vars, external names, and row labels intact", () => {
+    const renameMap = new Map([
+      ["fadeIn", "fadeIn-2"],
+      ["slideUp", "slideUp-2"],
+    ]);
 
     expect(
-      rewriteAnimationStyleValue(
+      renameAnimationNamesInStyleValue(
         "animation-name",
-        { type: "unparsed", value: "fadeIn" },
-        new Set()
+        { type: "unparsed", value: "fadeIn", label: "Hero entrance" },
+        new Map()
       )
-    ).toEqual({ type: "unparsed", value: "fadeIn" });
+    ).toEqual({ type: "unparsed", value: "fadeIn", label: "Hero entrance" });
 
     expect(
-      rewriteAnimationStyleValue(
+      renameAnimationNamesInStyleValue(
         "animationName",
-        { type: "unparsed", value: "fadeIn" },
-        inScope
+        { type: "unparsed", value: "fadeIn", label: "Hero entrance" },
+        renameMap
       )
     ).toEqual({
       type: "unparsed",
-      value: "var(--ws-kf-fadeIn, fadeIn)",
+      value: "fadeIn-2",
+      label: "Hero entrance",
     });
 
     expect(
-      rewriteAnimationStyleValue(
+      renameAnimationNamesInStyleValue(
         "animation-name",
         {
           type: "unparsed",
           value: 'fadeIn, externalAnim, "slideUp", var(--my-anim), none',
         },
-        inScope
+        renameMap
       )
     ).toEqual({
       type: "unparsed",
-      value:
-        'var(--ws-kf-fadeIn, fadeIn), externalAnim, var(--ws-kf-slideUp, "slideUp"), var(--my-anim), none',
+      value: 'fadeIn-2, externalAnim, "slideUp-2", var(--my-anim), none',
     });
 
     expect(
-      rewriteAnimationStyleValue(
+      renameAnimationNamesInStyleValue(
         "animation-name",
         { type: "keyword", value: "none" },
-        inScope
+        renameMap
       )
     ).toEqual({ type: "keyword", value: "none" });
 
     expect(
-      rewriteAnimationStyleValue(
+      renameAnimationNamesInStyleValue(
         "animation-name",
-        { type: "var", value: "my-anim" },
-        inScope
+        { type: "var", value: "my-anim", label: "Var anim" },
+        renameMap
       )
-    ).toEqual({ type: "var", value: "my-anim" });
+    ).toEqual({ type: "var", value: "my-anim", label: "Var anim" });
 
     expect(
-      rewriteAnimationStyleValue(
-        "animation-name",
-        { type: "unparsed", value: "é" },
-        inScope
-      )
-    ).toEqual({
-      type: "unparsed",
-      value: "var(--ws-kf-_e9_, é)",
-    });
-
-    expect(
-      rewriteAnimationStyleValue(
+      renameAnimationNamesInStyleValue(
         "animation-name",
         {
           type: "layers",
           value: [
-            { type: "unparsed", value: "fadeIn" },
-            { type: "unparsed", value: "externalAnim" },
+            { type: "unparsed", value: "fadeIn", label: "First row" },
+            { type: "unparsed", value: "externalAnim", label: "External" },
           ],
         },
-        inScope
+        renameMap
       )
     ).toEqual({
       type: "layers",
       value: [
-        { type: "unparsed", value: "var(--ws-kf-fadeIn, fadeIn)" },
-        { type: "unparsed", value: "externalAnim" },
+        { type: "unparsed", value: "fadeIn-2", label: "First row" },
+        { type: "unparsed", value: "externalAnim", label: "External" },
       ],
     });
   });
 
-  test("rewrites animation shorthand including comma-separated lists while preserving full syntax", () => {
-    const inScope = new Set([
-      "fadeIn",
-      "slideUp",
-      "reverse",
-      "ease",
-      "--scroll-tl",
+  test("renames animation shorthand including comma-separated lists while preserving full syntax", () => {
+    const renameMap = new Map([
+      ["fadeIn", "fadeIn-2"],
+      ["slideUp", "slideUp-2"],
+      ["reverse", "reverse-2"],
+      ["ease", "ease-2"],
+      ["--scroll-tl", "--scroll-tl-2"],
     ]);
 
     expect(
-      rewriteAnimationStyleValue(
-        "animation",
-        { type: "unparsed", value: "fadeIn 1s" },
-        inScope
-      )
-    ).toEqual({
-      type: "unparsed",
-      value: "var(--ws-kf-fadeIn, fadeIn) 1s",
-    });
-
-    expect(
-      rewriteAnimationCssText(
+      renameAnimationNamesInCssText(
         "animation",
         "fadeIn 1s ease-in 200ms infinite alternate forwards running, externalSpin 2s cubic-bezier(0.1, 0.2, 0.3, 1), 300ms steps(4, end) 50ms 2 alternate-reverse backwards paused slideUp",
-        inScope
+        renameMap
       )
     ).toBe(
-      "var(--ws-kf-fadeIn, fadeIn) 1s ease-in 200ms infinite alternate forwards running, externalSpin 2s cubic-bezier(0.1, 0.2, 0.3, 1), 300ms steps(4, end) 50ms 2 alternate-reverse backwards paused var(--ws-kf-slideUp, slideUp)"
+      "fadeIn-2 1s ease-in 200ms infinite alternate forwards running, externalSpin 2s cubic-bezier(0.1, 0.2, 0.3, 1), 300ms steps(4, end) 50ms 2 alternate-reverse backwards paused slideUp-2"
     );
 
-    // Preserves animation-timeline functions, auto, and dashed-ident timelines
     expect(
-      rewriteAnimationCssText(
+      renameAnimationNamesInCssText(
         "animation",
         "fadeIn 1s linear(0, 0.5 50%, 1) scroll(root block), slideUp 500ms view(block 10% 20%), fadeIn 1s auto, fadeIn 1s --scroll-tl",
-        inScope
+        renameMap
       )
     ).toBe(
-      "var(--ws-kf-fadeIn, fadeIn) 1s linear(0, 0.5 50%, 1) scroll(root block), var(--ws-kf-slideUp, slideUp) 500ms view(block 10% 20%), var(--ws-kf-fadeIn, fadeIn) 1s auto, var(--ws-kf-fadeIn, fadeIn) 1s --scroll-tl"
+      "fadeIn-2 1s linear(0, 0.5 50%, 1) scroll(root block), slideUp-2 500ms view(block 10% 20%), fadeIn-2 1s auto, fadeIn-2 1s --scroll-tl"
     );
 
-    // Preserves var() references in animation shorthand
     expect(
-      rewriteAnimationCssText(
+      renameAnimationNamesInCssText(
         "animation",
         "fadeIn var(--dur, 1s) ease-in, var(--my-anim) 1s ease-out",
-        inScope
+        renameMap
       )
-    ).toBe(
-      "var(--ws-kf-fadeIn, fadeIn) var(--dur, 1s) ease-in, var(--my-anim) 1s ease-out"
-    );
+    ).toBe("fadeIn-2 var(--dur, 1s) ease-in, var(--my-anim) 1s ease-out");
 
     // Disambiguates CSS keywords vs keyframe names per spec
     expect(
-      rewriteAnimationCssText("animation", "1s ease reverse", inScope)
+      renameAnimationNamesInCssText("animation", "1s ease reverse", renameMap)
     ).toBe("1s ease reverse");
     expect(
-      rewriteAnimationCssText("animation", "1s ease reverse reverse", inScope)
-    ).toBe("1s ease reverse var(--ws-kf-reverse, reverse)");
+      renameAnimationNamesInCssText(
+        "animation",
+        "1s ease reverse reverse",
+        renameMap
+      )
+    ).toBe("1s ease reverse reverse-2");
     expect(
-      rewriteAnimationCssText(
+      renameAnimationNamesInCssText(
         "animation",
         "1s ease cubic-bezier(0.1, 0.2, 0.3, 1)",
-        inScope
+        renameMap
       )
-    ).toBe("1s var(--ws-kf-ease, ease) cubic-bezier(0.1, 0.2, 0.3, 1)");
-    expect(rewriteAnimationCssText("animation", '1s "reverse"', inScope)).toBe(
-      '1s var(--ws-kf-reverse, "reverse")'
-    );
+    ).toBe("1s ease-2 cubic-bezier(0.1, 0.2, 0.3, 1)");
     expect(
-      rewriteAnimationCssText("animation", "1s none fadeIn", inScope)
-    ).toBe("1s none var(--ws-kf-fadeIn, fadeIn)");
+      renameAnimationNamesInCssText("animation", '1s "reverse"', renameMap)
+    ).toBe('1s "reverse-2"');
     expect(
-      rewriteAnimationCssText("animation", "1s forwards auto none", inScope)
-    ).toBe("1s forwards auto none");
+      renameAnimationNamesInCssText("animation", "1s none fadeIn", renameMap)
+    ).toBe("1s none fadeIn-2");
+    expect(
+      renameAnimationNamesInCssText("animation", "inherit", renameMap)
+    ).toBe("inherit");
+  });
 
-    // Leaves CSS-wide keywords and unrelated properties untouched
-    expect(rewriteAnimationCssText("animation", "inherit", inScope)).toBe(
-      "inherit"
-    );
+  test("collects referenced animation names and splits comma-separated animation longhands", () => {
     expect(
-      rewriteAnimationStyleValue(
-        "transition",
-        { type: "unparsed", value: "fadeIn 1s" },
-        inScope
+      Array.from(
+        collectAnimationNamesInStyleValue("animation-name", {
+          type: "layers",
+          value: [
+            { type: "unparsed", value: "fadeIn", label: "Intro" },
+            { type: "keyword", value: "none" },
+            { type: "unparsed", value: "slideUp" },
+          ],
+        })
       )
-    ).toEqual({ type: "unparsed", value: "fadeIn 1s" });
+    ).toEqual(["fadeIn", "slideUp"]);
+
+    expect(
+      Array.from(
+        collectAnimationNamesInStyleValue("animation", {
+          type: "unparsed",
+          value: "fadeIn 1s ease-in, 500ms linear slideUp, 1s ease none",
+        })
+      )
+    ).toEqual(["fadeIn", "slideUp"]);
+
+    expect(
+      splitAnimationStyleValueLayers("animation-timing-function", {
+        type: "unparsed",
+        value: "cubic-bezier(0.1, 0.2, 0.3, 1), linear(0 0%, 1 100%), ease-out",
+      })
+    ).toEqual([
+      {
+        type: "function",
+        name: "cubic-bezier",
+        args: {
+          type: "layers",
+          value: [
+            { type: "unit", unit: "number", value: 0.1 },
+            { type: "unit", unit: "number", value: 0.2 },
+            { type: "unit", unit: "number", value: 0.3 },
+            { type: "unit", unit: "number", value: 1 },
+          ],
+        },
+      },
+      { type: "unparsed", value: "linear(0 0%,1 100%)" },
+      { type: "keyword", value: "ease-out" },
+    ]);
+
+    expect(
+      splitAnimationStyleValueLayers("animation-name", {
+        type: "unparsed",
+        value: "fadeIn",
+        label: "Single label",
+      })
+    ).toEqual([{ type: "unparsed", value: "fadeIn", label: "Single label" }]);
   });
 });

@@ -1,15 +1,10 @@
 import { kebabCase } from "change-case";
 import {
-  getAnimationRewritableProperty,
-  rewriteAnimationStyleValue,
-} from "@webstudio-is/css-data";
-import {
   createRegularStyleSheet,
   generateAtomic,
-  getKeyframesCssVarName,
   getKeyframesName,
-  getScopedKeyframesCssName,
   isKeyframesProperty,
+  isLocalKeyframesName,
   type NestingRule,
   type StyleSheetRegular,
   type TransformValue,
@@ -24,10 +19,6 @@ import type { StyleSourceSelections } from "./schema/style-source-selections";
 import type { StyleSources } from "./schema/style-sources";
 import type { WsComponentMeta } from "./schema/component-meta";
 import { createScope } from "./scope";
-import {
-  createKeyframeScopeResolver,
-  type KeyframeScopeContext,
-} from "./keyframes-scope";
 import {
   getHtmlTagsFromProps,
   getHtmlTagFromInstance,
@@ -98,39 +89,6 @@ export const createImageValueTransformer =
 
 const normalizeClassName = (name: string) => kebabCase(name);
 
-const applyScopedAnimationRewrites = (
-  rule: NestingRule,
-  getInScopeKeyframeNames: (
-    context: KeyframeScopeContext
-  ) => ReadonlySet<string>
-) => {
-  for (const declaration of rule.getMergedDeclarations()) {
-    if (getAnimationRewritableProperty(declaration.property) === undefined) {
-      continue;
-    }
-    const inScopeKeyframeNames = getInScopeKeyframeNames({
-      breakpointId: declaration.breakpoint,
-      state: declaration.selector,
-    });
-    if (inScopeKeyframeNames.size === 0) {
-      continue;
-    }
-    const rewritten = rewriteAnimationStyleValue(
-      declaration.property,
-      declaration.value,
-      inScopeKeyframeNames
-    );
-    if (rewritten !== declaration.value) {
-      rule.setDeclaration({
-        breakpoint: declaration.breakpoint,
-        selector: declaration.selector,
-        property: declaration.property,
-        value: rewritten,
-      });
-    }
-  }
-};
-
 export const generateCss = ({
   assets,
   instances,
@@ -153,7 +111,6 @@ export const generateCss = ({
   const presetClasses = new Map<Instance["component"], string>();
   const scope = createScope([], normalizeClassName, "-");
 
-  const instanceTagById = new Map<Instance["id"], string>();
   const tagsByComponent = new Map<Instance["component"], Set<string>>();
   tagsByComponent.set(rootComponent, new Set(["html"]));
   const htmlTagsByInstanceId = getHtmlTagsFromProps(props);
@@ -171,7 +128,6 @@ export const generateCss = ({
     });
     if (tag) {
       componentTags.add(tag);
-      instanceTagById.set(instance.id, tag);
     }
   }
 
@@ -215,6 +171,9 @@ export const generateCss = ({
   tagStyleSheet.setTransformer(imageValueTransformer);
 
   const usedStyleSourceIds = new Set<string>();
+  const rootStyleSourceIds = new Set<string>(
+    styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
+  );
   for (const source of styleSources.values()) {
     if (source.type === "tag") {
       usedStyleSourceIds.add(source.id);
@@ -239,29 +198,25 @@ export const generateCss = ({
       isKeyframesProperty(styleDecl.property) &&
       styleDecl.value.type === "keyframes"
     ) {
-      if (styleDecl.value.hidden === true) {
-        continue;
-      }
-      const name = getKeyframesName(styleDecl.property);
-      const scopedName = getScopedKeyframesCssName({
-        styleSourceId: styleDecl.styleSourceId,
-        breakpointId: styleDecl.breakpointId,
-        state: styleDecl.state,
-        name,
-      });
-      if (usedStyleSourceIds.has(styleDecl.styleSourceId)) {
+      const keyframesName = getKeyframesName(styleDecl.property);
+      const isStateless =
+        styleDecl.state === undefined || styleDecl.state === "";
+      const isAllowedScope =
+        isLocalKeyframesName(keyframesName) ||
+        rootStyleSourceIds.has(styleDecl.styleSourceId);
+      if (
+        styleDecl.value.hidden !== true &&
+        usedStyleSourceIds.has(styleDecl.styleSourceId) &&
+        isStateless &&
+        isAllowedScope
+      ) {
         sheet.setKeyframesRule(
           getStyleDeclKey(styleDecl),
-          scopedName,
-          styleDecl.value
+          keyframesName,
+          styleDecl.value,
+          styleDecl.breakpointId
         );
       }
-      rule.setDeclaration({
-        breakpoint: styleDecl.breakpointId,
-        selector: styleDecl.state ?? "",
-        property: getKeyframesCssVarName(name),
-        value: { type: "keyword", value: scopedName },
-      });
       continue;
     }
     rule.setDeclaration({
@@ -272,22 +227,10 @@ export const generateCss = ({
     });
   }
 
-  const keyframeScope = createKeyframeScopeResolver({
-    instances,
-    breakpoints,
-    styleSources,
-    styleSourceSelections,
-    styles: styles.values(),
-    getInstanceTag: (instanceId) => instanceTagById.get(instanceId),
-  });
-
   for (const source of styleSources.values()) {
     if (source.type === "tag") {
       const rule = tagStyleSheet.addNestingRule(source.tag);
       rule.applyMixins([source.id]);
-      applyScopedAnimationRewrites(rule, (context) =>
-        keyframeScope.getForTag(source.tag, context)
-      );
     }
   }
 
@@ -314,16 +257,12 @@ export const generateCss = ({
 
   const instanceByRule = new Map<NestingRule, Instance["id"]>();
   for (const selection of styleSourceSelections.values()) {
-    const scopeInstanceId = selection.instanceId;
     let { instanceId } = selection;
     const { values } = selection;
     // special case for :root styles
     if (instanceId === ROOT_INSTANCE_ID) {
       const rule = userSheet.addNestingRule(`:root`);
       rule.applyMixins(values);
-      applyScopedAnimationRewrites(rule, (context) =>
-        keyframeScope.getForInstance(ROOT_INSTANCE_ID, context)
-      );
       // avoid storing in instanceByRule to prevent conversion into atomic styles
       continue;
     }
@@ -355,9 +294,6 @@ export const generateCss = ({
     }
     const rule = userSheet.addNestingRule(`.${className}`, descendantSuffix);
     rule.applyMixins(values);
-    applyScopedAnimationRewrites(rule, (context) =>
-      keyframeScope.getForInstance(scopeInstanceId, context)
-    );
     instanceByRule.set(rule, instanceId);
   }
 

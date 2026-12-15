@@ -8,7 +8,10 @@ import {
   validateSelector,
 } from "@webstudio-is/css-data";
 import {
+  getKeyframesName,
   hyphenateProperty,
+  isKeyframesProperty,
+  isLocalKeyframesName,
   styleValue,
   toValue,
   type StyleValue,
@@ -3388,6 +3391,33 @@ const assertStyleInstances = (
   }
 };
 
+const assertValidKeyframesUpdate = ({
+  property,
+  state,
+  isRootTarget,
+}: {
+  property: string;
+  state?: string;
+  isRootTarget: boolean;
+}) => {
+  if (isKeyframesProperty(property) === false) {
+    return;
+  }
+  if (state !== undefined && state !== "") {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "Keyframes declarations cannot have a state selector"
+    );
+  }
+  const name = getKeyframesName(property);
+  if (isLocalKeyframesName(name) === false && isRootTarget === false) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "Global keyframes can only be defined on Global Root"
+    );
+  }
+};
+
 export const updateStyleDeclarations = (
   state: Pick<
     BuilderState,
@@ -3405,6 +3435,13 @@ export const updateStyleDeclarations = (
     styleState.instances,
     input.updates.map((update) => update.instanceId)
   );
+  for (const update of input.updates) {
+    assertValidKeyframesUpdate({
+      property: update.property,
+      state: update.state,
+      isRootTarget: update.instanceId === ROOT_INSTANCE_ID,
+    });
+  }
   const { payload, styleKeys, missingLocalStyleSourceInstanceIds } =
     createStyleDeclarationUpdatePayload({
       updates: input.updates.map((update) =>
@@ -3492,6 +3529,12 @@ export const updateSelectedStyleDeclarations = (
     if (isStyleSourceLocked(styleSource)) {
       return throwBuilderRuntimeError("BAD_REQUEST", "Style source is locked");
     }
+    assertValidKeyframesUpdate({
+      property: update.property,
+      state: update.state,
+      isRootTarget:
+        update.instanceId === ROOT_INSTANCE_ID && styleSource.type !== "tag",
+    });
     return {
       ...withValidatedBreakpoint(update, state.breakpoints),
       styleSource,
@@ -3922,11 +3965,23 @@ export const updateDesignTokenStyles = (
 ) => {
   const styleState = getRequiredStyleState(state);
   getDesignTokenOrThrow(styleState.styleSources.values(), input.designTokenId);
+  const isRootTarget =
+    styleState.styleSourceSelections
+      .get(ROOT_INSTANCE_ID)
+      ?.values.includes(input.designTokenId) === true;
+  const normalizedUpdates = createDesignTokenStyleInputs({
+    declarations: input.updates,
+  }).map((update) => {
+    assertValidKeyframesUpdate({
+      property: update.property,
+      state: update.state,
+      isRootTarget,
+    });
+    return withValidatedBreakpoint(update, state.breakpoints);
+  });
   const { payload, styleKeys } = createDesignTokenStyleUpdatePayload({
     designTokenId: input.designTokenId,
-    updates: createDesignTokenStyleInputs({ declarations: input.updates }).map(
-      (update) => withValidatedBreakpoint(update, state.breakpoints)
-    ),
+    updates: normalizedUpdates,
     styles: styleState.styles.values(),
   });
   return createRuntimeMutation({

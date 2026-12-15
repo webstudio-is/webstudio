@@ -8,6 +8,7 @@ import {
   insertWebstudioFragmentCopy,
   mapFragmentChildrenToCopiedChildren,
   mergeWebstudioFragments,
+  resolveFragmentRootStyleConflicts,
 } from "./fragment";
 import { describe, expect, test } from "vitest";
 import {
@@ -1435,5 +1436,239 @@ describe("resources", () => {
       }),
       expect.objectContaining({ name: "vars" }),
     ]);
+  });
+
+  test("resolves conflicting pasted global @keyframes with keepBoth while preserving row labels and cloning private local keyframes", () => {
+    const targetData: WebstudioData = {
+      ...renderData(<Body ws:id="bodyId" />),
+      pages: createDefaultPages({
+        rootInstanceId: "bodyId",
+        homePageId: "pageId",
+      }),
+    };
+    const baseBreakpointId = Array.from(targetData.breakpoints.keys())[0];
+    targetData.styleSources.set("root-local", {
+      type: "local",
+      id: "root-local",
+    });
+    targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    const existingFadeIn = {
+      styleSourceId: "root-local",
+      breakpointId: baseBreakpointId,
+      property: "@keyframes fadeIn" as const,
+      value: {
+        type: "keyframes" as const,
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 0,
+              },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 1,
+              },
+            },
+          },
+        ],
+      },
+    };
+    targetData.styles.set(getStyleDeclKey(existingFadeIn), existingFadeIn);
+
+    const incomingFragment = {
+      children: [
+        { type: "id" as const, value: "pastedBox" },
+        { type: "id" as const, value: "pastedEmbed" },
+      ],
+      instances: [
+        {
+          type: "instance" as const,
+          id: "pastedBox",
+          component: "Box",
+          children: [],
+        },
+        {
+          type: "instance" as const,
+          id: "pastedEmbed",
+          component: "HtmlEmbed",
+          children: [],
+        },
+      ],
+      props: [
+        {
+          id: "embed-code",
+          instanceId: "pastedEmbed",
+          name: "code",
+          type: "string" as const,
+          value: `<style>
+  /* preserve header comment */
+  div {
+    /* preserve inline comment */
+    animation: /* fast */ fadeIn 1s ease !important;
+    animation-name: fadeIn, /* keep */ externalSpin;
+    color: rebeccapurple;
+  }
+  @keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+</style>`,
+        },
+      ],
+      dataSources: [],
+      resources: [],
+      breakpoints: [{ id: baseBreakpointId, label: "Base" }],
+      assets: [],
+      styleSources: [
+        { type: "local" as const, id: "in-root" },
+        { type: "local" as const, id: "in-box" },
+      ],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["in-root"] },
+        { instanceId: "pastedBox", values: ["in-box"] },
+      ],
+      styles: [
+        {
+          styleSourceId: "in-root",
+          breakpointId: baseBreakpointId,
+          property: "@keyframes fadeIn" as const,
+          value: {
+            type: "keyframes" as const,
+            value: [
+              {
+                offset: 0,
+                styles: {
+                  opacity: {
+                    type: "unit" as const,
+                    unit: "number" as const,
+                    value: 0.3,
+                  },
+                },
+              },
+              {
+                offset: 1,
+                styles: {
+                  opacity: {
+                    type: "unit" as const,
+                    unit: "number" as const,
+                    value: 1,
+                  },
+                },
+              },
+            ],
+          },
+        },
+        {
+          styleSourceId: "in-box",
+          breakpointId: baseBreakpointId,
+          property: "@keyframes ws-kf-localA" as const,
+          value: existingFadeIn.value,
+        },
+        {
+          styleSourceId: "in-box",
+          breakpointId: baseBreakpointId,
+          property: "animationName" as const,
+          value: {
+            type: "layers" as const,
+            value: [
+              {
+                type: "unparsed" as const,
+                value: "fadeIn",
+                label: "Global fade",
+              },
+              {
+                type: "unparsed" as const,
+                value: "ws-kf-localA",
+                label: "Local bounce",
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const conflicts = detectFragmentRootStyleConflicts({
+      fragment: incomingFragment,
+      targetData,
+    });
+    expect(conflicts).toHaveLength(1);
+
+    const resolved = resolveFragmentRootStyleConflicts({
+      fragment: incomingFragment,
+      targetData,
+      resolution: "keepBoth",
+    });
+
+    expect(
+      resolved.styles.some((style) => style.property === "@keyframes fadeIn-1")
+    ).toBe(true);
+    expect(resolved.props[0]).toEqual(
+      expect.objectContaining({
+        value: `<style>
+  /* preserve header comment */
+  div {
+    /* preserve inline comment */
+    animation: /* fast */ fadeIn-1 1s ease !important;
+    animation-name: fadeIn-1, /* keep */ externalSpin;
+    color: rebeccapurple;
+  }
+  @keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+</style>`,
+      })
+    );
+
+    insertWebstudioFragmentCopy({
+      data: targetData,
+      fragment: resolved,
+      availableVariables: [],
+      projectId: "",
+    });
+
+    const rootStyleDecls = Array.from(targetData.styles.values()).filter(
+      (style) => style.styleSourceId === "root-local"
+    );
+    expect(rootStyleDecls.map((style) => style.property).sort()).toEqual([
+      "@keyframes fadeIn",
+      "@keyframes fadeIn-1",
+    ]);
+
+    const pastedAnimDecl = Array.from(targetData.styles.values()).find(
+      (style) => style.property === "animationName"
+    );
+    expect(pastedAnimDecl?.value.type).toBe("layers");
+    if (pastedAnimDecl?.value.type === "layers") {
+      expect(pastedAnimDecl.value.value[0]).toEqual({
+        type: "unparsed",
+        value: "fadeIn-1",
+        label: "Global fade",
+      });
+      const clonedLocalItem = pastedAnimDecl.value.value[1];
+      expect(clonedLocalItem.type).toBe("unparsed");
+      if (clonedLocalItem.type === "unparsed") {
+        expect(clonedLocalItem.value).toMatch(/^ws-kf-/);
+        expect(clonedLocalItem.value).not.toBe("ws-kf-localA");
+        expect(clonedLocalItem.label).toBe("Local bounce");
+        expect(
+          Array.from(targetData.styles.values()).some(
+            (style) => style.property === `@keyframes ${clonedLocalItem.value}`
+          )
+        ).toBe(true);
+      }
+    }
   });
 });

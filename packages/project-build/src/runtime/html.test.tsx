@@ -2985,7 +2985,7 @@ describe("style tag to tokens", () => {
       expect(codeProp!.type === "string" && codeProp!.value).toContain("#app");
     });
 
-    test("rewrites leftover HtmlEmbed animation references to extracted @keyframes while preserving unrelated rules", () => {
+    test("extracts @keyframes to Global Root while keeping literal animation references in leftover HtmlEmbed CSS", () => {
       const fragment = generateFragmentFromHtml(`
         <style>
           div { animation: pulse 1s infinite, externalSpin 2s linear; color: red; }
@@ -3014,8 +3014,8 @@ describe("style tag to tokens", () => {
         )
       ).toBe(true);
 
-      // Both leftover HtmlEmbed style blocks should bind extracted pulse via var(--ws-kf-pulse, pulse)
-      // while leaving externalSpin and unrelated rules intact
+      // Both leftover HtmlEmbed style blocks keep literal animation references
+      // because Global Root @keyframes emit literal names
       const embedCodes = fragment.instances
         .filter((i) => i.component === "HtmlEmbed")
         .map((embed) => {
@@ -3027,14 +3027,12 @@ describe("style tag to tokens", () => {
 
       expect(embedCodes).toHaveLength(2);
       expect(embedCodes[0]).not.toContain("@keyframes");
-      expect(embedCodes[0]).toContain("var(--ws-kf-pulse, pulse) 1s infinite");
+      expect(embedCodes[0]).toContain("animation:pulse 1s infinite");
       expect(embedCodes[0]).toContain("externalSpin 2s linear");
       expect(embedCodes[0]).toContain("color:red");
       expect(embedCodes[0]).toContain("#app{display:grid}");
-      expect(embedCodes[1]).toContain(
-        "animation-name:var(--ws-kf-pulse, pulse)"
-      );
-      expect(embedCodes[1]).toContain("font-weight:bold");
+      expect(embedCodes[1]).toContain("animation-name: pulse");
+      expect(embedCodes[1]).toContain("font-weight: bold");
     });
 
     test("preserves @keyframes inside unrepresentable @media queries (such as range syntax) in HtmlEmbed", () => {
@@ -3165,10 +3163,10 @@ describe("style tag to tokens", () => {
         atomic: false,
       });
 
-      expect(cssText).not.toContain("--ws-kf-pulse");
+      expect(cssText).not.toContain("--ws-kf-");
       expect(cssText).toContain("animation-name: pulse");
-      expect(cssText).toContain("--ws-kf-fadeIn:");
-      expect(cssText).toContain("animation-name: var(--ws-kf-fadeIn, fadeIn)");
+      expect(cssText).toContain("@keyframes fadeIn {");
+      expect(cssText).toContain("animation-name: fadeIn");
     });
 
     test("navigation component with multiple states and breakpoints", () => {

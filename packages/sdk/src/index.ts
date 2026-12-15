@@ -55,7 +55,6 @@ export * from "./link-utils";
 export * from "./json-ld";
 export * from "./id";
 export * from "./css";
-export * from "./keyframes-scope";
 export * from "./__generated__/tags";
 export {
   getInputJsonSchemaAdditionalProperties,

@@ -1,8 +1,8 @@
-import hash from "@emotion/hash";
 import { cssWideKeywords } from "../css";
-import type { CustomProperty, KeyframesProperty } from "../schema";
+import type { KeyframesProperty } from "../schema";
 
 export const KEYFRAMES_PROPERTY_PREFIX = "@keyframes ";
+export const LOCAL_KEYFRAMES_PREFIX = "ws-kf-";
 
 export const isKeyframesProperty = (
   property: string
@@ -15,6 +15,14 @@ export const toKeyframesProperty = (name: string): KeyframesProperty =>
 export const getKeyframesName = (property: KeyframesProperty): string =>
   property.slice(KEYFRAMES_PROPERTY_PREFIX.length);
 
+export const isLocalKeyframesName = (name: string): boolean =>
+  name.startsWith(LOCAL_KEYFRAMES_PREFIX);
+
+export const createLocalKeyframesName = (id: string): string => {
+  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, "");
+  return `${LOCAL_KEYFRAMES_PREFIX}${safeId || "anim"}`;
+};
+
 const validKeyframesNamePattern = /^(?:--|-?[\p{L}_])[\p{L}\p{N}_-]*$/u;
 
 export const isValidKeyframesName = (name: string): boolean => {
@@ -26,59 +34,6 @@ export const isValidKeyframesName = (name: string): boolean => {
     return false;
   }
   return validKeyframesNamePattern.test(name);
-};
-
-const isPlainKeyframesIdentChar = (char: string): boolean => {
-  const code = char.charCodeAt(0);
-  return (
-    (code >= 48 && code <= 57) || // 0-9
-    (code >= 65 && code <= 90) || // A-Z
-    (code >= 97 && code <= 122) || // a-z
-    code === 45 // -
-  );
-};
-
-// Prefix-free, strictly injective encoding into [a-zA-Z0-9_-]:
-// - [a-zA-Z0-9-] passes through verbatim
-// - "_" encodes as "__"
-// - any other code point encodes as "_<hex>_" (hex never starts with "_")
-const encodeKeyframesIdent = (name: string): string => {
-  let encoded = "";
-  for (const char of name) {
-    if (char.length === 1 && isPlainKeyframesIdentChar(char)) {
-      encoded += char;
-    } else if (char === "_") {
-      encoded += "__";
-    } else {
-      encoded += `_${(char.codePointAt(0) ?? 0).toString(16)}_`;
-    }
-  }
-  return encoded;
-};
-
-export const getKeyframesCssVarName = (name: string): CustomProperty =>
-  `--ws-kf-${encodeKeyframesIdent(name)}`;
-
-export const getScopedKeyframesCssName = ({
-  styleSourceId,
-  breakpointId,
-  state,
-  name,
-}: {
-  styleSourceId: string;
-  breakpointId: string;
-  state?: string;
-  name: string;
-}): string => {
-  const scopeHash = hash(
-    `${styleSourceId}:${breakpointId}:${state ?? ""}:${name}`
-  );
-  const safeName =
-    name
-      .replace(/[^a-zA-Z0-9_-]/g, "-")
-      .replace(/-+/g, "-")
-      .replace(/^-+|-+$/g, "") || "anim";
-  return `ws-kf-${scopeHash}-${safeName}`;
 };
 
 const OFFSET_MULTIPLIER = 10000;

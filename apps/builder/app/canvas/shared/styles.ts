@@ -4,9 +4,6 @@ import { useStore } from "@nanostores/react";
 import {
   type Instance,
   ROOT_INSTANCE_ID,
-  createKeyframeScopeResolver,
-  getHtmlTagFromInstance,
-  getHtmlTagsFromProps,
   getStyleDeclKey,
   getTagFromStyleId,
   descendantComponent,
@@ -21,24 +18,23 @@ import {
 import { inflatedAttribute, idAttribute } from "@webstudio-is/react-sdk";
 import { INFLATE_PADDING } from "~/canvas/inflator";
 import {
-  getAnimationRewritableProperty,
   isPseudoElement,
   parseMediaCondition,
-  rewriteAnimationStyleValue,
   validateSelector,
 } from "@webstudio-is/css-data";
 import {
+  type KeyframesProperty,
+  type KeyframesValue,
   type StyleValue,
   type MediaRuleOptions,
   type StyleSheetRegular,
   type TransformValue,
   type VarValue,
   createRegularStyleSheet,
-  getKeyframesCssVarName,
   getKeyframesName,
-  getScopedKeyframesCssName,
   hyphenateProperty,
   isKeyframesProperty,
+  isLocalKeyframesName,
   toValue,
   toVarFallback,
 } from "@webstudio-is/css-engine";
@@ -373,53 +369,35 @@ const computeDescendantSelectors = <
   return descendantSelectors;
 };
 
-const emptyKeyframeNames: ReadonlySet<string> = new Set();
-
-const $allInstanceTags = computed(
-  [$instances, $registeredComponentMetas, $props],
-  (instances, metas, props) => {
-    const htmlTagsByInstanceId = getHtmlTagsFromProps(props);
-    const result = new Map<Instance["id"], string>();
-    for (const instance of instances.values()) {
-      const tag = getHtmlTagFromInstance({
-        instance,
-        metas,
-        props,
-        htmlTagsByInstanceId,
-      });
-      if (tag !== undefined) {
-        result.set(instance.id, tag);
-      }
-    }
-    return result;
-  }
-);
-
-const createCanvasKeyframeScopeResolver = (styles: Iterable<StyleDecl>) => {
-  const instanceTags = $allInstanceTags.get();
-  return createKeyframeScopeResolver({
-    instances: $instances.get(),
-    breakpoints: $breakpoints.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles,
-    getInstanceTag: (instanceId) => instanceTags.get(instanceId),
-  });
+type KeyframesStyleDecl = StyleDecl & {
+  property: KeyframesProperty;
+  value: KeyframesValue;
 };
 
-const getAnimationAwareStyleDecl = (
+const isAllowedKeyframesDecl = (
   styleDecl: StyleDecl,
-  inScopeKeyframeNames: ReadonlySet<string>
-): StyleDecl => {
-  const rewritten = rewriteAnimationStyleValue(
-    styleDecl.property,
-    styleDecl.value,
-    inScopeKeyframeNames
+  rootStyleSourceIds: ReadonlySet<string>
+): styleDecl is KeyframesStyleDecl => {
+  if (
+    isKeyframesProperty(styleDecl.property) === false ||
+    styleDecl.value.type !== "keyframes"
+  ) {
+    return false;
+  }
+  if (styleDecl.state !== undefined && styleDecl.state !== "") {
+    return false;
+  }
+  const name = getKeyframesName(styleDecl.property);
+  return (
+    isLocalKeyframesName(name) ||
+    rootStyleSourceIds.has(styleDecl.styleSourceId)
   );
-  return rewritten === styleDecl.value
-    ? styleDecl
-    : { ...styleDecl, value: rewritten };
 };
+
+const $rootStyleSourceIds = computed(
+  $styleSourceSelections,
+  (selections) => new Set(selections.get(ROOT_INSTANCE_ID)?.values ?? [])
+);
 
 /**
  * Convert StyleDecl to declaration params for sheet operations.
@@ -600,9 +578,6 @@ export const subscribeStyles = () => {
       $selectedBreakpoint,
       $transformValue,
       $ephemeralStyles,
-      $instances,
-      $styleSourceSelections,
-      $allInstanceTags,
     ],
     (
       styleSources,
@@ -610,10 +585,7 @@ export const subscribeStyles = () => {
       breakpoints,
       selectedBreakpoint,
       transformValue,
-      ephemeralStyles,
-      instances,
-      styleSourceSelections,
-      instanceTags
+      ephemeralStyles
     ) => ({
       styleSources,
       styles,
@@ -621,9 +593,6 @@ export const subscribeStyles = () => {
       selectedBreakpoint,
       transformValue,
       ephemeralStyles,
-      instances,
-      styleSourceSelections,
-      instanceTags,
     })
   ).subscribe(
     ({
@@ -633,9 +602,6 @@ export const subscribeStyles = () => {
       selectedBreakpoint,
       transformValue,
       ephemeralStyles,
-      instances,
-      styleSourceSelections,
-      instanceTags,
     }) => {
       tagStyleSheet.clear();
       tagStyleSheet.setTransformer(transformValue);
@@ -653,16 +619,7 @@ export const subscribeStyles = () => {
           tagStyleSheet.addNestingRule(source.tag);
         }
       }
-      const allStyles = [...styles.values(), ...ephemeralStyles];
-      const keyframeScope = createKeyframeScopeResolver({
-        instances,
-        breakpoints,
-        styleSources,
-        styleSourceSelections,
-        styles: allStyles,
-        getInstanceTag: (instanceId) => instanceTags.get(instanceId),
-      });
-      for (const styleDecl of allStyles) {
+      for (const styleDecl of [...styles.values(), ...ephemeralStyles]) {
         const tag =
           tagStyles.get(styleDecl.styleSourceId) ??
           (styleSources.has(styleDecl.styleSourceId)
@@ -675,42 +632,29 @@ export const subscribeStyles = () => {
           isKeyframesProperty(styleDecl.property) &&
           styleDecl.value.type === "keyframes"
         ) {
-          const name = getKeyframesName(styleDecl.property);
           const key = getStyleDeclKey(styleDecl);
-          if (styleDecl.value.hidden === true) {
+          const keyframesName = getKeyframesName(styleDecl.property);
+          const isStateless =
+            styleDecl.state === undefined || styleDecl.state === "";
+          if (
+            styleDecl.value.hidden === true ||
+            isStateless === false ||
+            isLocalKeyframesName(keyframesName) === false
+          ) {
             tagStyleSheet.deleteKeyframesRule(key);
-            tagStyleSheet.addNestingRule(tag).deleteDeclaration({
-              breakpoint: styleDecl.breakpointId,
-              selector: styleDecl.state ?? "",
-              property: getKeyframesCssVarName(name),
-            });
-            continue;
+          } else {
+            tagStyleSheet.setKeyframesRule(
+              key,
+              keyframesName,
+              styleDecl.value,
+              styleDecl.breakpointId
+            );
           }
-          const scopedName = getScopedKeyframesCssName({
-            styleSourceId: styleDecl.styleSourceId,
-            breakpointId: styleDecl.breakpointId,
-            state: styleDecl.state,
-            name,
-          });
-          tagStyleSheet.setKeyframesRule(key, scopedName, styleDecl.value);
-          tagStyleSheet.addNestingRule(tag).setDeclaration({
-            breakpoint: styleDecl.breakpointId,
-            selector: styleDecl.state ?? "",
-            property: getKeyframesCssVarName(name),
-            value: { type: "keyword", value: scopedName },
-          });
           continue;
         }
-        const effectiveDecl = getAnimationAwareStyleDecl(
-          styleDecl,
-          keyframeScope.getForTag(tag, {
-            breakpointId: styleDecl.breakpointId,
-            state: styleDecl.state,
-          })
-        );
         tagStyleSheet.addNestingRule(tag).setDeclaration({
-          ...toDeclarationParams(effectiveDecl),
-          value: effectiveDecl.value,
+          ...toDeclarationParams(styleDecl),
+          value: styleDecl.value,
         });
       }
       tagStyleSheet.render();
@@ -720,12 +664,14 @@ export const subscribeStyles = () => {
   // add/delete declarations in mixins
   let prevStylesSet = new Set<StyleDecl>();
   let prevTransformValue: undefined | TransformValue;
+  const renderedKeyframeKeys = new Set<string>();
   // track value transformer to properly serialize var() fallback as unparsed
   // before it was managed css engine but here toValue is invoked by styles renderer directly
   const unsubscribeStyles = computed(
-    [$styles, $transformValue],
-    (styles, transformValue) => [styles, transformValue] as const
-  ).subscribe(([styles, transformValue]) => {
+    [$styles, $transformValue, $rootStyleSourceIds],
+    (styles, transformValue, rootStyleSourceIds) =>
+      [styles, transformValue, rootStyleSourceIds] as const
+  ).subscribe(([styles, transformValue, rootStyleSourceIds]) => {
     const { addedStyles, deletedStyles, nextPrevStylesSet } = computeStylesDiff(
       {
         styles,
@@ -741,59 +687,53 @@ export const subscribeStyles = () => {
       if ($styleSources.get().get(styleDecl.styleSourceId)?.type === "tag") {
         continue;
       }
-      const rule = userSheet.addMixinRule(styleDecl.styleSourceId);
       if (isKeyframesProperty(styleDecl.property)) {
-        userSheet.deleteKeyframesRule(getStyleDeclKey(styleDecl));
-        rule.deleteDeclaration({
-          breakpoint: styleDecl.breakpointId,
-          selector: styleDecl.state ?? "",
-          property: getKeyframesCssVarName(
-            getKeyframesName(styleDecl.property)
-          ),
-        });
         continue;
       }
+      const rule = userSheet.addMixinRule(styleDecl.styleSourceId);
       rule.deleteDeclaration(toDeclarationParams(styleDecl));
     }
     for (const styleDecl of addedStyles) {
       if ($styleSources.get().get(styleDecl.styleSourceId)?.type === "tag") {
         continue;
       }
-      const rule = userSheet.addMixinRule(styleDecl.styleSourceId);
-      if (
-        isKeyframesProperty(styleDecl.property) &&
-        styleDecl.value.type === "keyframes"
-      ) {
-        const name = getKeyframesName(styleDecl.property);
-        const key = getStyleDeclKey(styleDecl);
-        if (styleDecl.value.hidden === true) {
-          userSheet.deleteKeyframesRule(key);
-          rule.deleteDeclaration({
-            breakpoint: styleDecl.breakpointId,
-            selector: styleDecl.state ?? "",
-            property: getKeyframesCssVarName(name),
-          });
-          continue;
-        }
-        const scopedName = getScopedKeyframesCssName({
-          styleSourceId: styleDecl.styleSourceId,
-          breakpointId: styleDecl.breakpointId,
-          state: styleDecl.state,
-          name,
-        });
-        userSheet.setKeyframesRule(key, scopedName, styleDecl.value);
-        rule.setDeclaration({
-          breakpoint: styleDecl.breakpointId,
-          selector: styleDecl.state ?? "",
-          property: getKeyframesCssVarName(name),
-          value: { type: "keyword", value: scopedName },
-        });
+      if (isKeyframesProperty(styleDecl.property)) {
         continue;
       }
+      const rule = userSheet.addMixinRule(styleDecl.styleSourceId);
       rule.setDeclaration({
         ...toDeclarationParams(styleDecl),
         value: toVarValue(styleDecl, transformValue),
       });
+    }
+    const nextKeyframeKeys = new Set<string>();
+    const styleSources = $styleSources.get();
+    for (const styleDecl of styles.values()) {
+      if (styleSources.get(styleDecl.styleSourceId)?.type === "tag") {
+        continue;
+      }
+      if (
+        isAllowedKeyframesDecl(styleDecl, rootStyleSourceIds) &&
+        styleDecl.value.hidden !== true
+      ) {
+        const key = getStyleDeclKey(styleDecl);
+        nextKeyframeKeys.add(key);
+        userSheet.setKeyframesRule(
+          key,
+          getKeyframesName(styleDecl.property),
+          styleDecl.value,
+          styleDecl.breakpointId
+        );
+      }
+    }
+    for (const key of renderedKeyframeKeys) {
+      if (nextKeyframeKeys.has(key) === false) {
+        userSheet.deleteKeyframesRule(key);
+      }
+    }
+    renderedKeyframeKeys.clear();
+    for (const key of nextKeyframeKeys) {
+      renderedKeyframeKeys.add(key);
     }
     renderUserSheetInTheNextFrame();
   });
@@ -810,157 +750,6 @@ export const subscribeStyles = () => {
         rule.applyMixins(values);
       }
       renderUserSheetInTheNextFrame();
-    }
-  );
-
-  // apply per-instance scoped rewrites for animation and animation-name
-  // on nesting rules so shared tokens and siblings respect CSS-variable scope
-  const appliedAnimationOverrides = new Map<
-    string,
-    Map<string, ReturnType<typeof toDeclarationParams>>
-  >();
-  const unsubscribeScopedAnimations = computed(
-    [
-      $styles,
-      $breakpoints,
-      $styleSourceSelections,
-      $instances,
-      $styleSources,
-      $allInstanceTags,
-      $transformValue,
-    ],
-    (
-      styles,
-      breakpoints,
-      styleSourceSelections,
-      instances,
-      styleSources,
-      instanceTags,
-      transformValue
-    ) => ({
-      styles,
-      breakpoints,
-      styleSourceSelections,
-      instances,
-      styleSources,
-      instanceTags,
-      transformValue,
-    })
-  ).subscribe(
-    ({
-      styles,
-      breakpoints,
-      styleSourceSelections,
-      instances,
-      styleSources,
-      instanceTags,
-      transformValue,
-    }) => {
-      const animationDeclsBySource = new Map<string, StyleDecl[]>();
-      for (const styleDecl of styles.values()) {
-        if (
-          styleSources.get(styleDecl.styleSourceId)?.type === "tag" ||
-          getAnimationRewritableProperty(styleDecl.property) === undefined
-        ) {
-          continue;
-        }
-        let list = animationDeclsBySource.get(styleDecl.styleSourceId);
-        if (list === undefined) {
-          list = [];
-          animationDeclsBySource.set(styleDecl.styleSourceId, list);
-        }
-        list.push(styleDecl);
-      }
-
-      const keyframeScope =
-        animationDeclsBySource.size > 0
-          ? createKeyframeScopeResolver({
-              instances,
-              breakpoints,
-              styleSources,
-              styleSourceSelections,
-              styles: styles.values(),
-              getInstanceTag: (instanceId) => instanceTags.get(instanceId),
-            })
-          : undefined;
-
-      let updated = false;
-      for (const [instanceId, selection] of styleSourceSelections) {
-        const effectiveDecls = new Map<string, StyleDecl>();
-        for (const sourceId of selection.values) {
-          const decls = animationDeclsBySource.get(sourceId);
-          if (decls === undefined) {
-            continue;
-          }
-          for (const decl of decls) {
-            const key = `${decl.breakpointId}:${decl.state ?? ""}:${hyphenateProperty(decl.property)}`;
-            effectiveDecls.set(key, decl);
-          }
-        }
-
-        const nextOverrides = new Map<
-          string,
-          ReturnType<typeof toDeclarationParams>
-        >();
-        for (const [key, decl] of effectiveDecls) {
-          const inScopeKeyframeNames =
-            keyframeScope !== undefined
-              ? keyframeScope.getForInstance(instanceId, {
-                  breakpointId: decl.breakpointId,
-                  state: decl.state,
-                })
-              : emptyKeyframeNames;
-          const effectiveDecl = getAnimationAwareStyleDecl(
-            decl,
-            inScopeKeyframeNames
-          );
-          if (effectiveDecl !== decl) {
-            const params = toDeclarationParams(effectiveDecl);
-            userSheet
-              .addNestingRule(getInstanceSelector(instanceId))
-              .setDeclaration({
-                ...params,
-                value: toVarValue(effectiveDecl, transformValue),
-              });
-            nextOverrides.set(key, params);
-            updated = true;
-          }
-        }
-
-        const prevOverrides = appliedAnimationOverrides.get(instanceId);
-        if (prevOverrides !== undefined) {
-          const rule = userSheet.addNestingRule(
-            getInstanceSelector(instanceId)
-          );
-          for (const [key, params] of prevOverrides) {
-            if (nextOverrides.has(key) === false) {
-              rule.deleteDeclaration(params);
-              updated = true;
-            }
-          }
-        }
-        if (nextOverrides.size > 0) {
-          appliedAnimationOverrides.set(instanceId, nextOverrides);
-        } else {
-          appliedAnimationOverrides.delete(instanceId);
-        }
-      }
-
-      for (const [instanceId, prevOverrides] of appliedAnimationOverrides) {
-        if (styleSourceSelections.has(instanceId)) {
-          continue;
-        }
-        const rule = userSheet.addNestingRule(getInstanceSelector(instanceId));
-        for (const params of prevOverrides.values()) {
-          rule.deleteDeclaration(params);
-          updated = true;
-        }
-        appliedAnimationOverrides.delete(instanceId);
-      }
-
-      if (updated) {
-        renderUserSheetInTheNextFrame();
-      }
     }
   );
 
@@ -988,14 +777,6 @@ export const subscribeStyles = () => {
     unsubscribeBreakpoints();
     unsubscribeStyles();
     unsubscribeStyleSourceSelections();
-    unsubscribeScopedAnimations();
-    for (const [instanceId, prevOverrides] of appliedAnimationOverrides) {
-      const rule = userSheet.addNestingRule(getInstanceSelector(instanceId));
-      for (const params of prevOverrides.values()) {
-        rule.deleteDeclaration(params);
-      }
-    }
-    appliedAnimationOverrides.clear();
     unsubscribeTagStyles();
     unsubscribeDescendantSelectors();
     unsubscribeTransformValue();
@@ -1223,55 +1004,20 @@ const renderStateStyles = ({
     sheet.addMediaRule(breakpoint.id, breakpoint);
   }
   const selector = `[${idAttribute}="${instanceId}"]`;
-  const keyframeScope = createCanvasKeyframeScopeResolver(
-    $styles.get().values()
-  );
   for (const styleDecl of styles) {
+    if (isKeyframesProperty(styleDecl.property)) {
+      continue;
+    }
     const tag = getTagFromStyleId(styleDecl.styleSourceId);
     const previewSelector = tag
       ? getTagStatePreviewSelector(selector, tag, selectedState)
       : getInstanceStatePreviewSelector(selector, selectedState);
     const rule = sheet.addNestingRule(previewSelector);
-    if (
-      isKeyframesProperty(styleDecl.property) &&
-      styleDecl.value.type === "keyframes"
-    ) {
-      if (styleDecl.value.hidden === true) {
-        continue;
-      }
-      const name = getKeyframesName(styleDecl.property);
-      const scopedName = getScopedKeyframesCssName({
-        styleSourceId: styleDecl.styleSourceId,
-        breakpointId: styleDecl.breakpointId,
-        state: styleDecl.state,
-        name,
-      });
-      rule.setDeclaration({
-        breakpoint: styleDecl.breakpointId,
-        selector: "",
-        property: getKeyframesCssVarName(name),
-        value: { type: "keyword", value: scopedName },
-      });
-      continue;
-    }
-    const inScopeKeyframeNames = tag
-      ? keyframeScope.getForTag(tag, {
-          breakpointId: styleDecl.breakpointId,
-          state: styleDecl.state,
-        })
-      : keyframeScope.getForInstance(instanceId, {
-          breakpointId: styleDecl.breakpointId,
-          state: styleDecl.state,
-        });
-    const effectiveDecl = getAnimationAwareStyleDecl(
-      styleDecl,
-      inScopeKeyframeNames
-    );
     rule.setDeclaration({
-      breakpoint: effectiveDecl.breakpointId,
+      breakpoint: styleDecl.breakpointId,
       selector: "",
-      property: effectiveDecl.property,
-      value: toStyleValue(effectiveDecl, transformValue),
+      property: styleDecl.property,
+      value: toStyleValue(styleDecl, transformValue),
     });
   }
   sheet.setTransformer(transformValue);
@@ -1327,22 +1073,20 @@ const subscribeEphemeralStyle = () => {
         }
       }
       const savedStyles = $styles.get();
+      const rootStyleSourceIds = $rootStyleSourceIds.get();
       for (const key of appliedEphemeralKeyframes) {
         const saved = savedStyles.get(key);
         if (
           saved !== undefined &&
-          isKeyframesProperty(saved.property) &&
-          saved.value.type === "keyframes" &&
+          isAllowedKeyframesDecl(saved, rootStyleSourceIds) &&
           saved.value.hidden !== true
         ) {
-          const name = getKeyframesName(saved.property);
-          const scopedName = getScopedKeyframesCssName({
-            styleSourceId: saved.styleSourceId,
-            breakpointId: saved.breakpointId,
-            state: saved.state,
-            name,
-          });
-          userSheet.setKeyframesRule(key, scopedName, saved.value);
+          userSheet.setKeyframesRule(
+            key,
+            getKeyframesName(saved.property),
+            saved.value,
+            saved.breakpointId
+          );
         } else {
           userSheet.deleteKeyframesRule(key);
         }
@@ -1366,10 +1110,7 @@ const subscribeEphemeralStyle = () => {
       const selector = getInstanceSelector(instance.id);
       const rule = userSheet.addNestingRule(selector);
       let ephemeralSheetUpdated = false;
-      const keyframeScope = createCanvasKeyframeScopeResolver([
-        ...$styles.get().values(),
-        ...ephemeralStyles,
-      ]);
+      const rootStyleSourceIds = $rootStyleSourceIds.get();
       for (const styleDecl of ephemeralStyles) {
         const tag = getTagFromStyleId(styleDecl.styleSourceId);
         const isTagStyle = tag !== undefined;
@@ -1377,43 +1118,30 @@ const subscribeEphemeralStyle = () => {
           isKeyframesProperty(styleDecl.property) &&
           styleDecl.value.type === "keyframes"
         ) {
-          if (!isTagStyle) {
-            const name = getKeyframesName(styleDecl.property);
+          if (
+            !isTagStyle &&
+            isAllowedKeyframesDecl(styleDecl, rootStyleSourceIds)
+          ) {
             const key = getStyleDeclKey(styleDecl);
             if (styleDecl.value.hidden === true) {
               userSheet.deleteKeyframesRule(key);
             } else {
-              const scopedName = getScopedKeyframesCssName({
-                styleSourceId: styleDecl.styleSourceId,
-                breakpointId: styleDecl.breakpointId,
-                state: styleDecl.state,
-                name,
-              });
-              userSheet.setKeyframesRule(key, scopedName, styleDecl.value);
+              userSheet.setKeyframesRule(
+                key,
+                getKeyframesName(styleDecl.property),
+                styleDecl.value,
+                styleDecl.breakpointId
+              );
             }
             appliedEphemeralKeyframes.add(key);
             ephemeralSheetUpdated = true;
           }
           continue;
         }
-        const inScopeKeyframeNames =
-          tag !== undefined
-            ? keyframeScope.getForTag(tag, {
-                breakpointId: styleDecl.breakpointId,
-                state: styleDecl.state,
-              })
-            : keyframeScope.getForInstance(instance.id, {
-                breakpointId: styleDecl.breakpointId,
-                state: styleDecl.state,
-              });
-        const effectiveDecl = getAnimationAwareStyleDecl(
-          styleDecl,
-          inScopeKeyframeNames
-        );
         // update custom property
         document.documentElement.style.setProperty(
-          getEphemeralProperty(effectiveDecl),
-          toValue(effectiveDecl.value, $transformValue.get())
+          getEphemeralProperty(styleDecl),
+          toValue(styleDecl.value, $transformValue.get())
         );
 
         // We need to apply the custom property to the selected element as well.
@@ -1421,70 +1149,59 @@ const subscribeEphemeralStyle = () => {
         const elements = getAllElementsByInstanceSelector(instanceSelector);
         for (const element of elements) {
           element.style.setProperty(
-            getEphemeralProperty(effectiveDecl),
-            toValue(effectiveDecl.value, $transformValue.get())
+            getEphemeralProperty(styleDecl),
+            toValue(styleDecl.value, $transformValue.get())
           );
         }
 
         // Lazily add a rule to the user stylesheet (it might not be created yet if no styles have been added to the instance property).
-        const styleDeclKey = getStyleDeclKey(effectiveDecl);
+        const styleDeclKey = getStyleDeclKey(styleDecl);
         if (appliedEphemeralDeclarations.has(styleDeclKey) === false) {
           ephemeralSheetUpdated = true;
 
           // Use the actual style value as a fallback (non-ephemeral); see the "Lazy" comment above.
           const computedStyleDecl = createComputedStyleDeclStore(
-            hyphenateProperty(effectiveDecl.property)
+            hyphenateProperty(styleDecl.property)
           ).get();
 
-          const fallbackValue = rewriteAnimationStyleValue(
-            effectiveDecl.property,
-            computedStyleDecl.cascadedValue,
-            inScopeKeyframeNames
-          );
-
           const value = toVarValue(
-            effectiveDecl,
+            styleDecl,
             $transformValue.get(),
-            fallbackValue
+            computedStyleDecl.cascadedValue
           );
 
           if (!isTagStyle) {
-            const mixinRule = userSheet.addMixinRule(
-              effectiveDecl.styleSourceId
-            );
+            const mixinRule = userSheet.addMixinRule(styleDecl.styleSourceId);
             mixinRule.setDeclaration({
-              ...toDeclarationParams(effectiveDecl),
+              ...toDeclarationParams(styleDecl),
               value,
             });
-            rule.addMixin(effectiveDecl.styleSourceId);
+            rule.addMixin(styleDecl.styleSourceId);
           }
 
           // When editing state styles (e.g., :hover), also render var() in stateSheet
           // so ephemeral updates are visible in the state preview
           if (
-            effectiveDecl.state !== undefined &&
+            styleDecl.state !== undefined &&
             shouldRenderEphemeralTagState(
-              effectiveDecl,
+              styleDecl,
               isTagStyle,
               computedStyleDecl.source
             )
           ) {
             const previewSelector = tag
-              ? getTagStatePreviewSelector(selector, tag, effectiveDecl.state)
-              : getInstanceStatePreviewSelector(selector, effectiveDecl.state);
+              ? getTagStatePreviewSelector(selector, tag, styleDecl.state)
+              : getInstanceStatePreviewSelector(selector, styleDecl.state);
             const stateRule = stateSheet.addNestingRule(previewSelector);
             stateRule.setDeclaration({
-              breakpoint: effectiveDecl.breakpointId,
+              breakpoint: styleDecl.breakpointId,
               selector: "",
-              property: effectiveDecl.property,
+              property: styleDecl.property,
               value,
             });
           }
         }
-        appliedEphemeralDeclarations.set(styleDeclKey, [
-          effectiveDecl,
-          elements,
-        ]);
+        appliedEphemeralDeclarations.set(styleDeclKey, [styleDecl, elements]);
       }
       // avoid stylesheet rerendering on every ephemeral update
       if (ephemeralSheetUpdated) {

@@ -40,6 +40,7 @@ export const keywordValue = z.object({
   // @todo use exact type
   value: z.string(),
   hidden: z.boolean().optional(),
+  label: z.string().optional(),
 });
 export type KeywordValue = z.infer<typeof keywordValue>;
 
@@ -51,6 +52,7 @@ export const unparsedValue = z.object({
   value: z.string(),
   // For the builder we want to be able to hide background-image
   hidden: z.boolean().optional(),
+  label: z.string().optional(),
 });
 
 export type UnparsedValue = z.infer<typeof unparsedValue>;
@@ -209,6 +211,7 @@ const varValue = z.object({
   value: z.string(),
   fallback: varFallback.optional(),
   hidden: z.boolean().optional(),
+  label: z.string().optional(),
 });
 export type VarValue = z.infer<typeof varValue>;
 

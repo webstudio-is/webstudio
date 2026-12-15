@@ -20,11 +20,17 @@ import {
 export const parseGeneratedStyleDeclaration = ({
   property,
   value,
+  state,
 }: StyleDecl): {
   declaration?: { property: string; value: string };
   errors: string[];
 } => {
   if (isKeyframesProperty(property)) {
+    if (state !== undefined && state !== "") {
+      return {
+        errors: ["Keyframes declarations cannot have a state selector"],
+      };
+    }
     const name = getKeyframesName(property);
     if (isValidKeyframesName(name) === false) {
       return { errors: ["Invalid keyframes name"] };

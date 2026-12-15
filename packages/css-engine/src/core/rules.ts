@@ -333,17 +333,32 @@ export class MediaRule {
   }
   generateRule({
     nestingRules,
+    keyframesRules = [],
     transformValue,
   }: {
     nestingRules: NestingRule[];
+    keyframesRules?: KeyframesRule[];
     transformValue?: TransformValue;
   }) {
-    if (this.rules.size === 0 && nestingRules.length === 0) {
+    if (
+      this.rules.size === 0 &&
+      nestingRules.length === 0 &&
+      keyframesRules.length === 0
+    ) {
       return "";
     }
     const rules = [];
     for (const rule of this.rules.values()) {
       rules.push(rule.toString());
+    }
+    for (const rule of keyframesRules) {
+      const generatedRule = rule.toString({
+        indent: 2,
+        transformValue,
+      });
+      if (generatedRule !== "") {
+        rules.push(generatedRule);
+      }
     }
     for (const rule of nestingRules) {
       const generatedRule = rule.toString({

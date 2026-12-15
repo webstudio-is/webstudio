@@ -13,6 +13,7 @@ import * as boxShadows from "./box-shadows/box-shadows";
 import * as filter from "./filter/filter";
 import * as transitions from "./transitions/transitions";
 import * as animations from "./animations/animations";
+import * as keyframes from "./keyframes/keyframes";
 import * as outline from "./outline/outline";
 import * as advanced from "./advanced/advanced";
 import * as textShadows from "./text-shadows/text-shadows";
@@ -43,6 +44,7 @@ export const sections = new Map<
   ["backdropFilters", backdropFilter],
   ["transitions", transitions],
   ["animations", animations],
+  ["keyframes", keyframes],
   ["transforms", transforms],
   ["outline", outline],
   ["advanced", advanced],

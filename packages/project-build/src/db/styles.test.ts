@@ -136,4 +136,17 @@ test("validates @keyframes declarations and rejects malformed keyframes", () => 
   expect(
     writableStyles.safeParse(new Map([["injectedStop", injectedStop]])).success
   ).toBe(false);
+
+  const statefulKeyframes: StyleDecl = {
+    ...validKeyframes,
+    state: ":hover",
+  };
+  expect(parseGeneratedStyleDeclaration(statefulKeyframes).errors).toEqual([
+    "Keyframes declarations cannot have a state selector",
+  ]);
+  expect(
+    writableStyles.safeParse(
+      new Map([["statefulKeyframes", statefulKeyframes]])
+    ).success
+  ).toBe(false);
 });

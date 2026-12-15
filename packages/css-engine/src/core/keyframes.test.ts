@@ -1,11 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
   calcKeyframeOffsets,
+  createLocalKeyframesName,
   formatKeyframeOffset,
-  getKeyframesCssVarName,
   getKeyframesName,
-  getScopedKeyframesCssName,
   isKeyframesProperty,
+  isLocalKeyframesName,
   isValidKeyframesName,
   toKeyframesProperty,
 } from "./keyframes";
@@ -24,7 +24,7 @@ describe("keyframes helpers", () => {
     expect(hyphenateProperty(property)).toBe("@keyframes fadeIn");
   });
 
-  test("validates keyframe names", () => {
+  test("validates keyframe names and local prefix helpers", () => {
     expect(isValidKeyframesName("fadeIn")).toBe(true);
     expect(isValidKeyframesName("slide-up_2")).toBe(true);
     expect(isValidKeyframesName("-custom")).toBe(true);
@@ -37,63 +37,12 @@ describe("keyframes helpers", () => {
     expect(isValidKeyframesName("fade in")).toBe(false);
     expect(isValidKeyframesName("fade;}")).toBe(false);
     expect(isValidKeyframesName("123anim")).toBe(false);
-  });
 
-  test("generates distinct scoped names per scope, breakpoint, and state", () => {
-    const rootName = getScopedKeyframesCssName({
-      styleSourceId: "root",
-      breakpointId: "base",
-      name: "fadeIn",
-    });
-    const cardName = getScopedKeyframesCssName({
-      styleSourceId: "card",
-      breakpointId: "base",
-      name: "fadeIn",
-    });
-    const mobileName = getScopedKeyframesCssName({
-      styleSourceId: "root",
-      breakpointId: "mobile",
-      name: "fadeIn",
-    });
-    const hoverName = getScopedKeyframesCssName({
-      styleSourceId: "root",
-      breakpointId: "base",
-      state: ":hover",
-      name: "fadeIn",
-    });
-
-    expect(rootName).toMatch(/^ws-kf-[a-z0-9]+-fadeIn$/);
-    expect(new Set([rootName, cardName, mobileName, hoverName]).size).toBe(4);
-    expect(getKeyframesCssVarName("fadeIn")).toBe("--ws-kf-fadeIn");
-  });
-
-  test("maps every accepted keyframe name injectively to a CSS custom property", () => {
-    const names = [
-      "é",
-      "_e9_",
-      "_",
-      "__",
-      "_é",
-      "é_",
-      "a_b",
-      "a__b",
-      "fade-in",
-      "fade_in",
-      "fade__in",
-      "--é",
-      "--_e9_",
-      "café",
-      "caf_e9_",
-      "アニメーション",
-    ];
-    for (const name of names) {
-      expect(isValidKeyframesName(name)).toBe(true);
-    }
-    const vars = names.map((name) => getKeyframesCssVarName(name));
-    expect(new Set(vars).size).toBe(names.length);
-    for (const cssVar of vars) {
-      expect(cssVar).toMatch(/^--ws-kf-[a-zA-Z0-9_-]+$/);
-    }
+    const localName = createLocalKeyframesName("abc-123");
+    expect(localName).toBe("ws-kf-abc-123");
+    expect(isLocalKeyframesName(localName)).toBe(true);
+    expect(isLocalKeyframesName("fadeIn")).toBe(false);
+    expect(createLocalKeyframesName("!!!")).toBe("ws-kf-anim");
   });
 
   test("computes and formats auto and explicit offsets", () => {
@@ -113,7 +62,7 @@ describe("keyframes helpers", () => {
     ).toEqual(["0%", "33.3%", "100%"]);
   });
 
-  test("validates schema, serializes toValue, and renders KeyframesRule in StyleSheet", () => {
+  test("validates schema, preserves optional label metadata without emitting it to CSS, and renders KeyframesRule", () => {
     const value: KeyframesValue = {
       type: "keyframes",
       value: [
@@ -132,13 +81,34 @@ describe("keyframes helpers", () => {
     expect(toValue(value)).toBe("0% { opacity: 0 } 100% { opacity: 1 }");
     expect(toValue({ ...value, hidden: true })).toBe("");
 
+    const labeledLayers = {
+      type: "layers" as const,
+      value: [
+        { type: "unparsed" as const, value: "ws-kf-abc", label: "Hero fade" },
+        { type: "unparsed" as const, value: "fadeIn", label: "Card pulse" },
+        { type: "keyword" as const, value: "none", label: "Disabled slot" },
+        { type: "var" as const, value: "custom-anim", label: "Token anim" },
+      ],
+    };
+    expect(styleValue.safeParse(labeledLayers).success).toBe(true);
+    expect(toValue(labeledLayers)).toBe(
+      "ws-kf-abc, fadeIn, none, var(--custom-anim)"
+    );
+
     const sheet = createRegularStyleSheet({ name: "test" });
-    sheet.setKeyframesRule("k1", "ws-kf-abc-fadeIn", value);
-    expect(sheet.cssText).toBe(
-      `@keyframes ws-kf-abc-fadeIn {\n  0% {\n    opacity: 0\n  }\n  100% {\n    opacity: 1\n  }\n}`
+    sheet.addMediaRule("base");
+    sheet.addMediaRule("mobile", { maxWidth: 767 });
+    sheet.setKeyframesRule("k1", "fadeIn", value, "base");
+    sheet.setKeyframesRule("k2", "mobilePop", value, "mobile");
+    expect(sheet.cssText).toContain(
+      `@keyframes fadeIn {\n  0% {\n    opacity: 0\n  }\n  100% {\n    opacity: 1\n  }\n}`
+    );
+    expect(sheet.cssText).toContain(
+      `@media all and (max-width: 767px) {\n  @keyframes mobilePop {`
     );
 
     sheet.deleteKeyframesRule("k1");
+    sheet.deleteKeyframesRule("k2");
     expect(sheet.cssText).toBe("");
   });
 });

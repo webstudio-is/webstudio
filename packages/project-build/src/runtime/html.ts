@@ -16,7 +16,6 @@ import {
 } from "@webstudio-is/sdk";
 import {
   collectUnextractableKeyframeNames,
-  getAnimationRewritableProperty,
   normalizeSupportedMediaPrelude,
   parseCss,
   parseCssKeyframes,
@@ -24,7 +23,6 @@ import {
   extractCssCustomProperties,
   parseClassBasedSelector,
   parseMediaQuery,
-  rewriteAnimationCssText,
   type ParsedStyleDecl,
   type ParsedClassSelector,
 } from "@webstudio-is/css-data";
@@ -223,53 +221,12 @@ const classifyRules = (
 const isUnsupportedMediaPrelude = (prelude: csstree.Atrule["prelude"]) =>
   normalizeSupportedMediaPrelude(prelude).valid === false;
 
-const walkSkip = (csstree.walk as unknown as { skip: symbol }).skip;
-
-const rewriteAnimationDeclarationsInAst = (
-  ast: csstree.CssNode,
-  extractedKeyframeNames: ReadonlySet<string>
-): boolean => {
-  if (extractedKeyframeNames.size === 0) {
-    return false;
-  }
-  let changed = false;
-  csstree.walk(ast, {
-    enter(node) {
-      if (node.type === "Atrule" && node.name.toLowerCase() === "keyframes") {
-        return walkSkip;
-      }
-      if (node.type !== "Declaration") {
-        return;
-      }
-      const targetProperty = getAnimationRewritableProperty(node.property);
-      if (targetProperty === undefined) {
-        return;
-      }
-      const rawValue = csstree.generate(node.value);
-      const rewritten = rewriteAnimationCssText(
-        targetProperty,
-        rawValue,
-        extractedKeyframeNames
-      );
-      if (rewritten !== rawValue) {
-        node.value = csstree.parse(rewritten, {
-          context: "value",
-        }) as csstree.Value;
-        changed = true;
-      }
-    },
-  });
-  return changed;
-};
-
 const buildLeftoverCss = (
   cssText: string,
   cssVars: Map<string, string> = new Map(),
-  extractedKeyframeNames: ReadonlySet<string> = new Set(),
   unextractableKeyframeNames: ReadonlySet<string> = new Set()
 ): string => {
   const ast = csstree.parse(cssText);
-  rewriteAnimationDeclarationsInAst(ast, extractedKeyframeNames);
   const parts: string[] = [];
 
   /** Re-use parseClassBasedSelector as single source of truth */
@@ -587,7 +544,6 @@ export const generateFragmentFromHtml = (
   const allKeyframes = parseCssKeyframes(allCssText, allCssVars).filter(
     (kf) => unextractableKeyframeNames.has(kf.name) === false
   );
-  const extractedKeyframeNames = new Set(allKeyframes.map((kf) => kf.name));
   const { classRules, nestedClassRules, rootRules } = classifyRules(allDecls);
 
   // Track which class names are used by elements — IDs will be assigned later
@@ -626,28 +582,11 @@ export const generateFragmentFromHtml = (
       tagKeyframes.length === 0
     ) {
       // Unparseable or only non-class, non-root, non-keyframes rules — keep original HtmlEmbed
-      // unless it references @keyframes extracted from another <style> tag in the paste.
-      let rewrittenTagCss: string | undefined;
-      if (extractedKeyframeNames.size > 0) {
-        try {
-          const ast = csstree.parse(text);
-          if (rewriteAnimationDeclarationsInAst(ast, extractedKeyframeNames)) {
-            rewrittenTagCss = csstree.generate(ast);
-          }
-        } catch {
-          // Keep original unparseable CSS untouched
-        }
-      }
-      if (rewrittenTagCss !== undefined) {
-        styleTagActions.push({ type: "leftover", css: rewrittenTagCss });
-      } else {
-        styleTagActions.push({ type: "keep-original" });
-      }
+      styleTagActions.push({ type: "keep-original" });
     } else if (!tagHasNonClass) {
       const leftover = buildLeftoverCss(
         text,
         allCssVars,
-        extractedKeyframeNames,
         unextractableKeyframeNames
       );
       if (leftover.length > 0) {
@@ -660,7 +599,6 @@ export const generateFragmentFromHtml = (
       const leftover = buildLeftoverCss(
         text,
         allCssVars,
-        extractedKeyframeNames,
         unextractableKeyframeNames
       );
       if (leftover.length > 0) {

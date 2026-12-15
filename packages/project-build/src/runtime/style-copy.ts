@@ -1,4 +1,12 @@
-import { toValue } from "@webstudio-is/css-engine";
+import {
+  createLocalKeyframesName,
+  getKeyframesName,
+  isKeyframesProperty,
+  isLocalKeyframesName,
+  toKeyframesProperty,
+  toValue,
+} from "@webstudio-is/css-engine";
+import { renameAnimationNamesInStyleValue } from "@webstudio-is/css-data";
 import {
   createId,
   getStyleDeclKey,
@@ -68,6 +76,9 @@ export const detectRootStyleConflicts = ({
       styleSources: fragmentStyleSources,
     })
   );
+  const existingRootSelection =
+    existingStyleSourceSelections.get(ROOT_INSTANCE_ID);
+  const existingRootStyleSourceIds = existingRootSelection?.values ?? [];
   const existingStyleSourceId = findLocalStyleSourceIds({
     instanceId: ROOT_INSTANCE_ID,
     styleSourceSelections: existingStyleSourceSelections.values(),
@@ -75,7 +86,8 @@ export const detectRootStyleConflicts = ({
   }).at(-1);
   if (
     incomingStyleSourceIds.size === 0 ||
-    existingStyleSourceId === undefined
+    (existingStyleSourceId === undefined &&
+      existingRootStyleSourceIds.length === 0)
   ) {
     return [];
   }
@@ -85,16 +97,38 @@ export const detectRootStyleConflicts = ({
     if (incomingStyleSourceIds.has(incomingStyle.styleSourceId) === false) {
       continue;
     }
-    const normalizedIncomingStyle = {
-      ...incomingStyle,
-      styleSourceId: existingStyleSourceId,
-      breakpointId:
-        mergedBreakpointIds.get(incomingStyle.breakpointId) ??
-        incomingStyle.breakpointId,
-    };
-    const existingStyle = existingStyles.get(
-      getStyleDeclKey(normalizedIncomingStyle)
-    );
+    const targetBreakpointId =
+      mergedBreakpointIds.get(incomingStyle.breakpointId) ??
+      incomingStyle.breakpointId;
+    let existingStyle: StyleDecl | undefined;
+    if (isKeyframesProperty(incomingStyle.property)) {
+      for (
+        let index = existingRootStyleSourceIds.length - 1;
+        index >= 0;
+        index -= 1
+      ) {
+        const candidate = existingStyles.get(
+          getStyleDeclKey({
+            ...incomingStyle,
+            styleSourceId: existingRootStyleSourceIds[index],
+            breakpointId: targetBreakpointId,
+            state: undefined,
+          })
+        );
+        if (candidate !== undefined) {
+          existingStyle = candidate;
+          break;
+        }
+      }
+    } else if (existingStyleSourceId !== undefined) {
+      existingStyle = existingStyles.get(
+        getStyleDeclKey({
+          ...incomingStyle,
+          styleSourceId: existingStyleSourceId,
+          breakpointId: targetBreakpointId,
+        })
+      );
+    }
     if (
       existingStyle !== undefined &&
       toValue(existingStyle.value) !== toValue(incomingStyle.value)
@@ -723,11 +757,66 @@ export const insertLocalStyleSourcesWithNewIds = ({
     });
   }
 
+  const clonedLocalKeyframeRenames = new Map<
+    StyleSource["id"],
+    Map<string, string>
+  >();
+  for (const styleDecl of fragmentStyles) {
+    if (
+      newLocalStyleSourceIds.has(styleDecl.styleSourceId) === false ||
+      isKeyframesProperty(styleDecl.property) === false
+    ) {
+      continue;
+    }
+    const targetStyleSourceId = newLocalStyleSourceIds.get(
+      styleDecl.styleSourceId
+    );
+    // Only rename private local keyframes when cloning into a fresh local style source
+    // (not when merging into an existing :root local style source).
+    if (
+      targetStyleSourceId === undefined ||
+      targetStyleSourceId === styleDecl.styleSourceId
+    ) {
+      continue;
+    }
+    const name = getKeyframesName(styleDecl.property);
+    if (isLocalKeyframesName(name) === false) {
+      continue;
+    }
+    let renameMap = clonedLocalKeyframeRenames.get(styleDecl.styleSourceId);
+    if (renameMap === undefined) {
+      renameMap = new Map();
+      clonedLocalKeyframeRenames.set(styleDecl.styleSourceId, renameMap);
+    }
+    if (renameMap.has(name) === false) {
+      renameMap.set(name, createLocalKeyframesName(createId()));
+    }
+  }
+
   for (const styleDecl of fragmentStyles) {
     const { breakpointId, styleSourceId } = styleDecl;
     if (newLocalStyleSourceIds.has(styleDecl.styleSourceId)) {
+      const renameMap = clonedLocalKeyframeRenames.get(styleSourceId);
+      let nextProperty = styleDecl.property;
+      let nextValue = styleDecl.value;
+      if (renameMap !== undefined && renameMap.size > 0) {
+        if (isKeyframesProperty(styleDecl.property)) {
+          const renamed = renameMap.get(getKeyframesName(styleDecl.property));
+          if (renamed !== undefined) {
+            nextProperty = toKeyframesProperty(renamed);
+          }
+        } else {
+          nextValue = renameAnimationNamesInStyleValue(
+            styleDecl.property,
+            styleDecl.value,
+            renameMap
+          );
+        }
+      }
       const newStyleDecl: StyleDecl = {
         ...styleDecl,
+        property: nextProperty,
+        value: nextValue,
         styleSourceId:
           newLocalStyleSourceIds.get(styleSourceId) ?? styleSourceId,
         breakpointId: contentMode

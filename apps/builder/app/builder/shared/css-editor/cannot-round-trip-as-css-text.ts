@@ -7,6 +7,9 @@ export const cannotRoundTripAsCssText = (
   if (value.hidden === true) {
     return true;
   }
+  if ("label" in value && value.label !== undefined) {
+    return true;
+  }
   if (value.type === "image") {
     return !allowAssets && value.value.type === "asset";
   }

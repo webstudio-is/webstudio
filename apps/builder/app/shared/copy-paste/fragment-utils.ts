@@ -70,6 +70,7 @@ export const insertFragmentWithBreakpointWarning = async (
     const rootStyleConflictResolution = await resolveRootStyleConflicts({
       fragment,
       targetData,
+      allowKeepBoth: true,
     });
     if (rootStyleConflictResolution === "cancel") {
       return false;

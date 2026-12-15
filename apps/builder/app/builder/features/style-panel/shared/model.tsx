@@ -8,6 +8,7 @@ import {
   getKeyframesName,
   hyphenateProperty,
   isKeyframesProperty,
+  isLocalKeyframesName,
   toValue,
   toVarFallback,
   type CssProperty,
@@ -17,7 +18,6 @@ import {
   type VarValue,
 } from "@webstudio-is/css-engine";
 import {
-  doesBreakpointApplyTo,
   getHtmlTagFromInstance,
   ROOT_INSTANCE_ID,
   type Styles,
@@ -353,14 +353,62 @@ export const $computedStyleDeclarations = computed(
   }
 );
 
-export type AvailableKeyframe = {
+const isBaseBreakpoint = (breakpoint: Breakpoint): boolean =>
+  breakpoint.minWidth === undefined &&
+  breakpoint.maxWidth === undefined &&
+  breakpoint.condition === undefined;
+
+const doesBreakpointApplyTo = (
+  defBreakpointId: string,
+  targetBreakpointId: string,
+  breakpoints: ReadonlyMap<string, Breakpoint>
+): boolean => {
+  if (defBreakpointId === targetBreakpointId) {
+    return true;
+  }
+  const defBp = breakpoints.get(defBreakpointId);
+  if (defBp === undefined) {
+    return false;
+  }
+  if (isBaseBreakpoint(defBp)) {
+    return true;
+  }
+  const targetBp = breakpoints.get(targetBreakpointId);
+  if (targetBp === undefined) {
+    return false;
+  }
+  if (defBp.condition !== undefined) {
+    return (
+      targetBp.condition !== undefined &&
+      defBp.condition.trim() === targetBp.condition.trim()
+    );
+  }
+  if (targetBp.condition !== undefined) {
+    return false;
+  }
+  if (
+    defBp.minWidth !== undefined &&
+    (targetBp.minWidth === undefined || targetBp.minWidth < defBp.minWidth)
+  ) {
+    return false;
+  }
+  if (
+    defBp.maxWidth !== undefined &&
+    (targetBp.maxWidth === undefined || targetBp.maxWidth > defBp.maxWidth)
+  ) {
+    return false;
+  }
+  return true;
+};
+
+export type GlobalKeyframe = {
   name: string;
   property: KeyframesProperty;
   value: KeyframesValue;
   declaration: ComputedStyleDecl;
 };
 
-export const $availableKeyframes = computed(
+export const $globalKeyframes = computed(
   [
     $styleObjectModel,
     $selectedInstancePathWithRoot,
@@ -368,6 +416,7 @@ export const $availableKeyframes = computed(
     $matchingBreakpoints,
     $breakpoints,
     $selectedBreakpoint,
+    $styleSourceSelections,
     $styles,
   ],
   (
@@ -377,9 +426,13 @@ export const $availableKeyframes = computed(
     matchingBreakpoints,
     breakpoints,
     selectedBreakpoint,
+    styleSourceSelections,
     styles
-  ): AvailableKeyframe[] => {
-    if (instancePath === undefined) {
+  ): GlobalKeyframe[] => {
+    const rootStyleSourceIds = new Set(
+      styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
+    );
+    if (rootStyleSourceIds.size === 0) {
       return [];
     }
     const applicableBreakpoints =
@@ -392,10 +445,15 @@ export const $availableKeyframes = computed(
     const keyframeProperties = new Set<KeyframesProperty>();
     for (const styleDecl of styles.values()) {
       if (
+        rootStyleSourceIds.has(styleDecl.styleSourceId) &&
         isKeyframesProperty(styleDecl.property) &&
+        (styleDecl.state === undefined || styleDecl.state === "") &&
         applicableBreakpointSet.has(styleDecl.breakpointId)
       ) {
-        keyframeProperties.add(styleDecl.property);
+        const name = getKeyframesName(styleDecl.property);
+        if (isLocalKeyframesName(name) === false) {
+          keyframeProperties.add(styleDecl.property);
+        }
       }
     }
     if (keyframeProperties.size === 0) {
@@ -405,20 +463,25 @@ export const $availableKeyframes = computed(
       applicableBreakpoints.length === model.matchingBreakpoints.length
         ? model
         : { ...model, matchingBreakpoints: applicableBreakpoints };
+    const selectedInstanceId = instancePath?.[0]?.instance.id;
+    const rootStyleSourceId =
+      selectedInstanceId === ROOT_INSTANCE_ID
+        ? styleSourceSelector?.styleSourceId
+        : undefined;
     const sortedProperties = Array.from(keyframeProperties).sort((a, b) =>
       propertyNameCollator.compare(a, b)
     );
-    const availableKeyframes: AvailableKeyframe[] = [];
+    const globalKeyframes: GlobalKeyframe[] = [];
     for (const property of sortedProperties) {
       const styleDecl = getComputedStyleDecl({
         model: contextModel,
-        instanceSelector: instancePath[0].instanceSelector,
-        styleSourceId: styleSourceSelector?.styleSourceId,
-        state: styleSourceSelector?.state,
+        instanceSelector: [ROOT_INSTANCE_ID],
+        styleSourceId: rootStyleSourceId,
+        state: undefined,
         property,
       });
       if (styleDecl.cascadedValue.type === "keyframes") {
-        availableKeyframes.push({
+        globalKeyframes.push({
           name: getKeyframesName(property),
           property,
           value: styleDecl.cascadedValue,
@@ -426,14 +489,14 @@ export const $availableKeyframes = computed(
         });
       }
     }
-    return availableKeyframes;
+    return globalKeyframes;
   }
 );
 
 export const $availableKeyframeNames = computed(
-  $availableKeyframes,
-  (availableKeyframes): string[] =>
-    availableKeyframes
+  $globalKeyframes,
+  (globalKeyframes): string[] =>
+    globalKeyframes
       .filter((item) => item.value.hidden !== true)
       .map((item) => item.name)
 );
@@ -496,7 +559,10 @@ export const $availableColorVariables = computed(
     )
 );
 
-export const createComputedStyleDeclStore = (property: CssProperty) => {
+export const createComputedStyleDeclStore = (
+  property: CssProperty,
+  options?: { stateless?: boolean }
+) => {
   return computed(
     [
       $styleObjectModel,
@@ -508,7 +574,7 @@ export const createComputedStyleDeclStore = (property: CssProperty) => {
         model,
         instanceSelector: instancePath?.[0].instanceSelector,
         styleSourceId: styleSourceSelector?.styleSourceId,
-        state: styleSourceSelector?.state,
+        state: options?.stateless ? undefined : styleSourceSelector?.state,
         property,
       });
     }
@@ -519,10 +585,14 @@ export const useStyleObjectModel = () => {
   return useStore($styleObjectModel);
 };
 
-export const useComputedStyleDecl = (property: CssProperty) => {
+export const useComputedStyleDecl = (
+  property: CssProperty,
+  options?: { stateless?: boolean }
+) => {
+  const stateless = options?.stateless === true;
   const $store = useMemo(
-    () => createComputedStyleDeclStore(property),
-    [property]
+    () => createComputedStyleDeclStore(property, { stateless }),
+    [property, stateless]
   );
   return useStore($store);
 };

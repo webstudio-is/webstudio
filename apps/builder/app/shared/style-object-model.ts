@@ -396,6 +396,11 @@ const customPropertyData = {
   initial: guaranteedInvalidValue,
 };
 
+const keyframesPropertyData = {
+  inherited: false,
+  initial: guaranteedInvalidValue,
+};
+
 const invalidPropertyData = {
   inherited: false,
   initial: invalidValue,
@@ -511,9 +516,10 @@ export const getComputedStyleDecl = ({
 }): ComputedStyleDecl => {
   const isCustomProperty = property.startsWith("--");
   const isKeyframes = isKeyframesProperty(property);
-  const propertyData =
-    isCustomProperty || isKeyframes
-      ? customPropertyData
+  const propertyData = isCustomProperty
+    ? customPropertyData
+    : isKeyframes
+      ? keyframesPropertyData
       : (propertiesData[property] ?? invalidPropertyData);
   const inherited = propertyData.inherited;
   const initialValue: StyleValue = propertyData.initial;
