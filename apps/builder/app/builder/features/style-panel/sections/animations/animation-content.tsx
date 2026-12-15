@@ -50,6 +50,7 @@ const AnimationKeyframesEditor = ({
   readonly,
   hasLocalKeyframes,
   onSelectLocal,
+  onSelectLocalLabel,
   onSelectName,
 }: {
   keyframeName: string;
@@ -57,6 +58,7 @@ const AnimationKeyframesEditor = ({
   readonly: boolean;
   hasLocalKeyframes: boolean;
   onSelectLocal: () => void;
+  onSelectLocalLabel: (label: string) => void;
   onSelectName: (nextName: string) => void;
 }) => {
   const property = toKeyframesProperty(keyframeName);
@@ -99,6 +101,7 @@ const AnimationKeyframesEditor = ({
             localLabel={localLabel}
             disabled={readonly}
             onSelectLocal={onSelectLocal}
+            onSelectLocalLabel={onSelectLocalLabel}
             onSelectName={onSelectName}
           />
         </PanelContent>
@@ -437,11 +440,20 @@ export const AnimationContent = ({ index }: { index: number }) => {
         <Grid css={{ paddingBlock: theme.panel.paddingBlock }}>
           <AnimationKeyframesEditor
             keyframeName={keyframeName}
-            localLabel={`Animation ${index + 1}`}
+            localLabel={
+              (nameLayer?.type === "unparsed" && nameLayer.label) ||
+              `Animation ${index + 1}`
+            }
             readonly={readonly}
             hasLocalKeyframes={hasLocalKeyframes}
             onSelectLocal={() =>
               selectAnimationEntryName(animationName, index, { type: "local" })
+            }
+            onSelectLocalLabel={(label) =>
+              selectAnimationEntryName(animationName, index, {
+                type: "label",
+                label,
+              })
             }
             onSelectName={(nextName) =>
               selectAnimationEntryName(animationName, index, {

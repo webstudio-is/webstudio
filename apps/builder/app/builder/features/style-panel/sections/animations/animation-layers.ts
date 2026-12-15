@@ -237,9 +237,10 @@ export const setLocalKeyframesValue = (
 
 export const getAnimationDefaultRowTitle = (
   rawName: string,
-  index: number
+  index: number,
+  label?: string
 ): string =>
-  isLocalKeyframesName(rawName) ? `Animation ${index + 1}` : rawName;
+  isLocalKeyframesName(rawName) ? (label ?? `Animation ${index + 1}`) : rawName;
 
 export const getAnimationNameLayers = (
   animationNameDecl: ComputedStyleDecl
@@ -489,12 +490,37 @@ export const swapAnimationEntries = (
 export const selectAnimationEntryName = (
   animationNameDecl: ComputedStyleDecl,
   index: number,
-  selection: { type: "local" } | { type: "name"; name: string }
+  selection:
+    | { type: "local" }
+    | { type: "label"; label: string }
+    | { type: "name"; name: string }
 ) => {
   const nameLayers = getAnimationNameLayers(animationNameDecl);
   const currentItem = nameLayers[index];
   const currentName = getAnimationItemName(currentItem);
   const isHidden = currentItem?.hidden === true;
+
+  if (selection.type === "label") {
+    if (
+      !isLocalKeyframesName(currentName) ||
+      currentItem?.type !== "unparsed"
+    ) {
+      return;
+    }
+    const nextLayers = [...nameLayers];
+    nextLayers[index] = {
+      ...currentItem,
+      label: selection.label === "" ? undefined : selection.label,
+    };
+    publishScopedUpdates([
+      {
+        operation: "set",
+        property: "animation-name",
+        value: { type: "layers", value: nextLayers },
+      },
+    ]);
+    return;
+  }
 
   if (selection.type === "local") {
     if (isLocalKeyframesName(currentName)) {

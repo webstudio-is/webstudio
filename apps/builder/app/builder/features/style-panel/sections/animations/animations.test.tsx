@@ -416,6 +416,85 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(keyframesAddButton?.disabled).toBe(true);
   });
 
+  test("saves a custom local keyframe label on a non-root instance", async () => {
+    setupProject();
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    const addButton = Array.from(container.querySelectorAll("button")).find(
+      (button) =>
+        button.getAttribute("aria-expanded") === null &&
+        button.querySelector("svg") !== null
+    );
+    expect(addButton).toBeDefined();
+    act(() => addButton!.click());
+
+    const animationTrigger = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-haspopup="dialog"]'
+      )
+    ).find((button) => button.textContent?.includes("Animation 1"));
+    expect(animationTrigger).toBeDefined();
+    await act(async () => {
+      animationTrigger!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const nameInput = document.body.querySelector<HTMLInputElement>(
+      'input[name="animation-name"]'
+    );
+    expect(nameInput?.value).toBe("Animation 1");
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "Hero fade");
+      nameInput!.blur();
+    });
+
+    const savedAnimation = Array.from($styles.get().values()).find(
+      (decl) =>
+        decl.styleSourceId === "child-local" &&
+        decl.breakpointId === "base" &&
+        decl.property === "animationName"
+    );
+    expect(savedAnimation?.value).toMatchObject({
+      type: "layers",
+      value: [{ type: "unparsed", label: "Hero fade" }],
+    });
+    const savedName =
+      savedAnimation?.value.type === "layers"
+        ? savedAnimation.value.value[0]
+        : undefined;
+    expect(savedName?.type).toBe("unparsed");
+    expect(savedName?.type === "unparsed" && savedName.value).toMatch(
+      /^ws-kf-/
+    );
+    expect(container.textContent).toContain("Hero fade: 0s ease 0s");
+
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "");
+      nameInput!.blur();
+    });
+    const clearedLabel = Array.from($styles.get().values()).find(
+      (decl) =>
+        decl.styleSourceId === "child-local" &&
+        decl.breakpointId === "base" &&
+        decl.property === "animationName"
+    );
+    const clearedName =
+      clearedLabel?.value.type === "layers"
+        ? clearedLabel.value.value[0]
+        : undefined;
+    expect(clearedName).toMatchObject({
+      type: "unparsed",
+      value: savedName?.type === "unparsed" ? savedName.value : "",
+    });
+    expect(
+      clearedName?.type === "unparsed" ? clearedName.label : undefined
+    ).toBeUndefined();
+    expect(container.textContent).toContain("Animation 1: 0s ease 0s");
+  });
+
   test("Global Root Keyframes section reuses shared editor, renames across breakpoints and references, and protects referenced delete", async () => {
     setupProject();
     // Add an animation-name reference on childId pointing to global fadeIn.

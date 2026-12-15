@@ -26,12 +26,14 @@ export const AnimationNameControl = ({
   localLabel,
   disabled,
   onSelectLocal,
+  onSelectLocalLabel,
   onSelectName,
 }: {
   keyframeName: string;
   localLabel: string;
   disabled?: boolean;
   onSelectLocal: () => void;
+  onSelectLocalLabel: (label: string) => void;
   onSelectName: (name: string) => void;
 }) => {
   const globalKeyframeNames = useStore($availableKeyframeNames);
@@ -54,7 +56,14 @@ export const AnimationNameControl = ({
 
   const commitSelection = (rawValue: string) => {
     const trimmed = rawValue.trim();
-    if (trimmed === "" || trimmed === displayValue) {
+    if (trimmed === displayValue) {
+      setInputValue(displayValue);
+      return;
+    }
+    if (trimmed === "") {
+      if (isLocal) {
+        onSelectLocalLabel("");
+      }
       setInputValue(displayValue);
       return;
     }
@@ -69,6 +78,11 @@ export const AnimationNameControl = ({
     if (matchedGlobal !== undefined) {
       setInputValue(matchedGlobal);
       onSelectName(matchedGlobal);
+      return;
+    }
+    if (isLocal) {
+      setInputValue(trimmed);
+      onSelectLocalLabel(trimmed);
       return;
     }
     // Restore current selection instead of overwriting local keyframes
@@ -115,13 +129,13 @@ export const AnimationNameControl = ({
 
   const inputProps = getInputProps({
     onBlur: () => {
-      if (isOpen === false) {
+      if (isOpen === false || items.length === 0) {
         commitSelection(inputValue);
       }
     },
     onKeyDown: (event) => {
       event.stopPropagation();
-      if (event.key === "Enter" && isOpen === false) {
+      if (event.key === "Enter" && (isOpen === false || items.length === 0)) {
         commitSelection(inputValue);
       }
       if (event.key === "Escape") {

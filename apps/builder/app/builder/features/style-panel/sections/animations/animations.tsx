@@ -59,7 +59,8 @@ const getAnimationItemSummary = (
   const nameLayer = getAnimationPropertyLayers(styles, "animation-name")[index];
   const displayName = getAnimationDefaultRowTitle(
     getAnimationItemName(nameLayer),
-    index
+    index,
+    nameLayer?.type === "unparsed" ? nameLayer.label : undefined
   );
   const durationLayer = getAnimationPropertyLayers(
     styles,
