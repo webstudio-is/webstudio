@@ -184,7 +184,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
             gridTemplateColumns: `1fr ${theme.spacing[23]}`,
           }}
         >
-          <Label htmlFor={rowNameInputId}>Name</Label>
+          <Label htmlFor={rowNameInputId}>Label</Label>
           <InputField
             id={rowNameInputId}
             disabled={readonly}
@@ -205,25 +205,6 @@ export const AnimationContent = ({ index }: { index: number }) => {
                 setRowLabelInput(currentRowLabel);
               }
             }}
-          />
-
-          <PropertyInlineLabel
-            label="Keyframes"
-            description={propertyDescriptions.animationName}
-            properties={["animation-name"]}
-          />
-          <AnimationNameControl
-            name={currentName}
-            disabled={readonly}
-            onSelectLocal={() =>
-              selectAnimationEntryName(animationName, index, { type: "local" })
-            }
-            onSelectName={(nextName) =>
-              selectAnimationEntryName(animationName, index, {
-                type: "name",
-                name: nextName,
-              })
-            }
           />
 
           <PropertyInlineLabel
@@ -461,16 +442,37 @@ export const AnimationContent = ({ index }: { index: number }) => {
           />
         </PanelContent>
 
+        <Separator />
+        <PanelContent
+          as={Grid}
+          gap="2"
+          css={{
+            gridTemplateColumns: `1fr ${theme.spacing[23]}`,
+          }}
+        >
+          <PropertyInlineLabel
+            label="Name"
+            description={propertyDescriptions.animationName}
+            properties={["animation-name"]}
+          />
+          <AnimationNameControl
+            name={currentName}
+            disabled={readonly}
+            onSelectLocal={() =>
+              selectAnimationEntryName(animationName, index, { type: "local" })
+            }
+            onSelectName={(nextName) =>
+              selectAnimationEntryName(animationName, index, {
+                type: "name",
+                name: nextName,
+              })
+            }
+          />
+        </PanelContent>
         {hasLocalKeyframes && (
-          <>
-            <Separator />
-            <Grid css={{ paddingBlock: theme.panel.paddingBlock }}>
-              <LocalKeyframesEditor
-                localName={currentName}
-                readonly={readonly}
-              />
-            </Grid>
-          </>
+          <Grid css={{ paddingBlock: theme.panel.paddingBlock }}>
+            <LocalKeyframesEditor localName={currentName} readonly={readonly} />
+          </Grid>
         )}
       </Flex>
     </ScrollArea>

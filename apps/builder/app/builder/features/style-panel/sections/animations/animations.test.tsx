@@ -287,15 +287,28 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(document.body.textContent).toContain("0%");
     expect(document.body.textContent).toContain("100%");
 
-    // Edit row display label via Name input; CSS keyframe name stays private & unchanged
+    // The animation entry label is separate from the CSS animation-name.
     const nameLabel = Array.from(document.body.querySelectorAll("label")).find(
-      (label) => label.textContent === "Name" && label.htmlFor !== ""
+      (label) => label.textContent === "Label" && label.htmlFor !== ""
     );
     expect(nameLabel).toBeDefined();
     const nameInput = document.getElementById(
       nameLabel!.htmlFor
     ) as HTMLInputElement | null;
     expect(nameInput).not.toBeNull();
+
+    const animationNameLabel = Array.from(
+      document.body.querySelectorAll("button")
+    ).find((button) => button.textContent === "Name");
+    const keyframesTitle = Array.from(
+      document.body.querySelectorAll("button")
+    ).find((button) => button.textContent === "Keyframes");
+    expect(animationNameLabel).toBeDefined();
+    expect(keyframesTitle).toBeDefined();
+    expect(
+      animationNameLabel!.compareDocumentPosition(keyframesTitle!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
 
     act(() => {
       setInputValue(nameInput!, "Hero entrance");
