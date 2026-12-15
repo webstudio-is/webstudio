@@ -634,6 +634,56 @@ const sampleKeyframesValue: KeyframesValue = {
   ],
 };
 
+test("blocks edits to generated local keyframe names with an Advanced tooltip", async () => {
+  const generatedName = "ws-kf-a1b2c3d4";
+  const container = render(
+    <StyleBlockEditor
+      inline
+      declarations={[]}
+      keyframes={[
+        {
+          property: `@keyframes ${generatedName}`,
+          value: sampleKeyframesValue,
+        },
+      ]}
+      sourceDeclarations={[]}
+      readonly={false}
+      onApply={(next) => next.newStyles}
+      onApplyKeyframes={(next) => next.newKeyframes}
+    />
+  );
+
+  const editor = await vi.waitFor(() => {
+    const element = container.querySelector<HTMLElement>(".cm-content");
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  const view = EditorView.findFromDOM(editor)!;
+  const before = view.state.doc.toString();
+  const nameFrom = before.indexOf(generatedName);
+  act(() => {
+    view.dispatch({
+      changes: {
+        from: nameFrom,
+        to: nameFrom + generatedName.length,
+        insert: "ws-kf-renamed",
+      },
+    });
+  });
+
+  expect(view.state.doc.toString()).toBe(before);
+  await vi.waitFor(() => {
+    const message =
+      "This animation uses a unique generated name. Create reusable global keyframes on Global Root.";
+    expect(
+      document.querySelector(".cm-style-block-blocked-tooltip")?.textContent
+    ).toContain(message);
+    expect(document.querySelector("[aria-live]")?.textContent).toContain(
+      message
+    );
+  });
+});
+
 test("edits keyframes owned by the selected style source", async () => {
   const previewedKeyframes: Array<Map<string, KeyframesValue> | undefined> = [];
   let appliedKeyframes: ApplyKeyframesChanges | undefined;
@@ -877,17 +927,21 @@ test("centered modal editor applies keyframes on close and resets preview", asyn
 });
 
 test("hovering an owned @keyframes header offers Reset and deletes the rule", async () => {
+  const generatedName = "ws-kf-a1b2c3d4";
   let appliedKeyframes: ApplyKeyframesChanges | undefined;
   const container = render(
     <StyleBlockEditor
       inline
       declarations={[]}
       keyframes={[
-        { property: "@keyframes fadeIn", value: sampleKeyframesValue },
+        {
+          property: `@keyframes ${generatedName}`,
+          value: sampleKeyframesValue,
+        },
       ]}
       sourceDeclarations={[
         {
-          property: "@keyframes fadeIn",
+          property: `@keyframes ${generatedName}`,
           source: { name: "local", styleSourceId: "root-local" },
           cascadedValue: sampleKeyframesValue,
           computedValue: sampleKeyframesValue,
@@ -933,5 +987,7 @@ test("hovering an owned @keyframes header offers Reset and deletes the rule", as
   )!;
   expect(appliedKeyframes?.canDelete).toBe(true);
   expect(appliedKeyframes?.newKeyframes.size).toBe(0);
-  expect(view.state.doc.toString()).not.toContain("@keyframes fadeIn");
+  expect(view.state.doc.toString()).not.toContain(
+    `@keyframes ${generatedName}`
+  );
 });

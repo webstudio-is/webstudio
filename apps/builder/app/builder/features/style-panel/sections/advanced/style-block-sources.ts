@@ -219,6 +219,8 @@ export const getStyleSourceKeyframeRanges = (
         to: range.to + group.contentFrom,
         headerFrom: range.headerFrom + group.contentFrom,
         headerTo: range.headerTo + group.contentFrom,
+        nameFrom: range.nameFrom + group.contentFrom,
+        nameTo: range.nameTo + group.contentFrom,
       });
     }
   }

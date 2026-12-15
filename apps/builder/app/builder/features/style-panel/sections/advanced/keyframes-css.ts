@@ -32,6 +32,8 @@ export type KeyframesRuleRange = {
   to: number;
   headerFrom: number;
   headerTo: number;
+  nameFrom: number;
+  nameTo: number;
 };
 
 export type ParsedKeyframesBlock = {
@@ -138,7 +140,9 @@ export const formatKeyframesBlock = (
   return rules.join("\n\n");
 };
 
-const extractKeyframesName = (node: csstree.Atrule): string | undefined => {
+const extractKeyframesName = (
+  node: csstree.Atrule
+): { name: string; from: number; to: number } | undefined => {
   if (node.prelude === null || node.prelude.type !== "AtrulePrelude") {
     return undefined;
   }
@@ -149,11 +153,22 @@ const extractKeyframesName = (node: csstree.Atrule): string | undefined => {
     return undefined;
   }
   const [first] = parts;
+  if (first.loc === null) {
+    return undefined;
+  }
   if (first.type === "Identifier") {
-    return csstree.ident.decode(first.name);
+    return {
+      name: csstree.ident.decode(first.name),
+      from: first.loc.start.offset,
+      to: first.loc.end.offset,
+    };
   }
   if (first.type === "String") {
-    return first.value;
+    return {
+      name: first.value,
+      from: first.loc.start.offset,
+      to: first.loc.end.offset,
+    };
   }
   return undefined;
 };
@@ -427,7 +442,8 @@ export const parseKeyframesBlock = (
       continue;
     }
 
-    const rawName = extractKeyframesName(node);
+    const extractedName = extractKeyframesName(node);
+    const rawName = extractedName?.name;
     const property =
       rawName !== undefined && isValidKeyframesName(rawName)
         ? toKeyframesProperty(rawName)
@@ -479,6 +495,8 @@ export const parseKeyframesBlock = (
       to,
       headerFrom: from,
       headerTo,
+      nameFrom: extractedName!.from,
+      nameTo: extractedName!.to,
     });
 
     const ruleSlice = source.slice(from, to);

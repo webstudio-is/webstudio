@@ -67,6 +67,7 @@ import {
   propertyDescriptions,
 } from "@webstudio-is/css-data";
 import {
+  isLocalKeyframesName,
   hyphenateProperty,
   toValue,
   type CssProperty,
@@ -121,6 +122,8 @@ const blockedEditMessage =
   "This declaration comes from another source. Add a local declaration to override it.";
 const blockedHeadingMessage =
   "This heading marks a style source and cannot be changed.";
+const generatedKeyframesNameMessage =
+  "This animation uses a unique generated name. Create reusable global keyframes on Global Root.";
 class ReadonlyDivider extends WidgetType {
   toDOM() {
     const element = document.createElement("div");
@@ -212,10 +215,28 @@ const createProtectedEditFilter = (editableKeyframes: boolean) =>
     const protectedRanges = getProtectedStyleSourceRanges(currentGroups, {
       editableKeyframes,
     });
+    const generatedKeyframeNameRanges = editableKeyframes
+      ? getStyleSourceKeyframeRanges(currentDoc).filter(({ name }) =>
+          isLocalKeyframesName(name)
+        )
+      : [];
     let blocked = changedGroups;
     let blockedHeading = changedGroups;
     let blockedPos = transaction.startState.selection.main.head;
-    transaction.changes.iterChangedRanges((from, to) => {
+    let blockedMessage: string | undefined;
+    transaction.changes.iterChangedRanges((from, to, newFrom, newTo) => {
+      for (const range of generatedKeyframeNameRanges) {
+        const hitsName =
+          (from === to && from >= range.nameFrom && from <= range.nameTo) ||
+          (from < to && from < range.nameTo && to > range.nameFrom);
+        const deletesWholeRule =
+          newFrom === newTo && from <= range.from && to >= range.to;
+        if (hitsName && !deletesWholeRule) {
+          blocked = true;
+          blockedPos = from;
+          blockedMessage = generatedKeyframesNameMessage;
+        }
+      }
       for (let index = 0; index < protectedRanges.length; index += 1) {
         const range = protectedRanges[index];
         const group = currentGroups[index];
@@ -240,7 +261,9 @@ const createProtectedEditFilter = (editableKeyframes: boolean) =>
         blockedHeading ||= hitsHeading;
       }
     });
-    const message = blockedHeading ? blockedHeadingMessage : blockedEditMessage;
+    const message =
+      blockedMessage ??
+      (blockedHeading ? blockedHeadingMessage : blockedEditMessage);
     return blocked
       ? {
           effects: [
