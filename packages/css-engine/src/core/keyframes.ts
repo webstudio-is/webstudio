@@ -19,11 +19,13 @@ export const getKeyframesName = (property: KeyframesProperty): string =>
 export const isLocalKeyframesName = (name: string): boolean =>
   name.startsWith(LOCAL_KEYFRAMES_PREFIX);
 
-export const createLocalKeyframesName = (id: string): string => {
+export const createLocalKeyframesName = (id: string, name?: string): string => {
   const safeId = id
     .replace(/[^a-zA-Z0-9_-]/g, "")
     .slice(0, LOCAL_KEYFRAMES_ID_LENGTH);
-  return `${LOCAL_KEYFRAMES_PREFIX}${safeId || "anim"}`;
+  const customName =
+    name !== undefined && isValidKeyframesName(name) ? `${name}-` : "";
+  return `${LOCAL_KEYFRAMES_PREFIX}${customName}${safeId || "anim"}`;
 };
 
 const validKeyframesNamePattern = /^(?:--|-?[\p{L}_])[\p{L}\p{N}_-]*$/u;
@@ -37,6 +39,23 @@ export const isValidKeyframesName = (name: string): boolean => {
     return false;
   }
   return validKeyframesNamePattern.test(name);
+};
+
+export const getLocalKeyframesCustomName = (
+  name: string
+): string | undefined => {
+  if (isLocalKeyframesName(name) === false) {
+    return;
+  }
+  const idSeparator = name.length - LOCAL_KEYFRAMES_ID_LENGTH - 1;
+  if (
+    idSeparator < LOCAL_KEYFRAMES_PREFIX.length ||
+    name[idSeparator] !== "-"
+  ) {
+    return;
+  }
+  const customName = name.slice(LOCAL_KEYFRAMES_PREFIX.length, idSeparator);
+  return customName === "" ? undefined : customName;
 };
 
 const OFFSET_MULTIPLIER = 10000;

@@ -1,5 +1,6 @@
 import {
   createLocalKeyframesName,
+  getLocalKeyframesCustomName,
   getKeyframesName,
   isKeyframesProperty,
   isLocalKeyframesName,
@@ -789,7 +790,10 @@ export const insertLocalStyleSourcesWithNewIds = ({
       clonedLocalKeyframeRenames.set(styleDecl.styleSourceId, renameMap);
     }
     if (renameMap.has(name) === false) {
-      renameMap.set(name, createLocalKeyframesName(createId()));
+      renameMap.set(
+        name,
+        createLocalKeyframesName(createId(), getLocalKeyframesCustomName(name))
+      );
     }
   }
 

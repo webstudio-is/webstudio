@@ -4,7 +4,11 @@ import { afterEach, describe, expect, test } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { CompletionContext } from "@codemirror/autocomplete";
 import { TooltipProvider } from "@webstudio-is/design-system";
-import { isLocalKeyframesName } from "@webstudio-is/css-engine";
+import {
+  getLocalKeyframesCustomName,
+  isLocalKeyframesName,
+  isValidKeyframesName,
+} from "@webstudio-is/css-engine";
 import { renderData, ws } from "@webstudio-is/template";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import type { Project } from "@webstudio-is/project";
@@ -416,7 +420,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(keyframesAddButton?.disabled).toBe(true);
   });
 
-  test("saves a custom local keyframe label on a non-root instance", async () => {
+  test("includes a validated custom name in generated local keyframes", async () => {
     setupProject();
     selectInstance(["childId", "parentId", "bodyId"]);
 
@@ -444,9 +448,69 @@ describe("Animations and Global Keyframes style panel sections", () => {
       'input[name="animation-name"]'
     );
     expect(nameInput?.value).toBe("Animation 1");
+    const originalAnimation = Array.from($styles.get().values()).find(
+      (decl) =>
+        decl.styleSourceId === "child-local" &&
+        decl.breakpointId === "base" &&
+        decl.property === "animationName"
+    );
+    const originalName =
+      originalAnimation?.value.type === "layers" &&
+      originalAnimation.value.value[0]?.type === "unparsed"
+        ? originalAnimation.value.value[0].value
+        : "";
+    expect(isLocalKeyframesName(originalName)).toBe(true);
+    const responsiveKeyframes: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "mobile",
+      property: `@keyframes ${originalName}`,
+      value: kfValue,
+    };
+    const hoverAnimation: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      state: ":hover",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [{ type: "unparsed", value: originalName }],
+      },
+    };
+    const shorthandAnimation: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "mobile",
+      property: "animation" as StyleDecl["property"],
+      value: { type: "unparsed", value: `1s ease ${originalName}` },
+    };
+    const stylesWithReferences = new Map($styles.get());
+    for (const styleDecl of [
+      responsiveKeyframes,
+      hoverAnimation,
+      shorthandAnimation,
+    ]) {
+      stylesWithReferences.set(getStyleDeclKey(styleDecl), styleDecl);
+    }
+    $styles.set(stylesWithReferences);
+
     act(() => {
       nameInput!.focus();
       setInputValue(nameInput!, "Hero fade");
+      nameInput!.blur();
+    });
+    const afterInvalidName = Array.from($styles.get().values()).find(
+      (decl) =>
+        decl.styleSourceId === "child-local" &&
+        decl.breakpointId === "base" &&
+        decl.property === "animationName"
+    );
+    expect(afterInvalidName?.value).toMatchObject({
+      type: "layers",
+      value: [{ type: "unparsed", value: originalName }],
+    });
+
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "Hero-fade");
       nameInput!.blur();
     });
 
@@ -456,42 +520,79 @@ describe("Animations and Global Keyframes style panel sections", () => {
         decl.breakpointId === "base" &&
         decl.property === "animationName"
     );
-    expect(savedAnimation?.value).toMatchObject({
-      type: "layers",
-      value: [{ type: "unparsed", label: "Hero fade" }],
-    });
     const savedName =
       savedAnimation?.value.type === "layers"
         ? savedAnimation.value.value[0]
         : undefined;
     expect(savedName?.type).toBe("unparsed");
-    expect(savedName?.type === "unparsed" && savedName.value).toMatch(
-      /^ws-kf-/
+    const generatedName = savedName?.type === "unparsed" ? savedName.value : "";
+    expect(generatedName).not.toBe(originalName);
+    expect(getLocalKeyframesCustomName(generatedName)).toBe("Hero-fade");
+    expect(isValidKeyframesName(generatedName)).toBe(true);
+    expect(savedName?.type === "unparsed" ? savedName.label : undefined).toBe(
+      undefined
     );
-    expect(container.textContent).toContain("Hero fade: 0s ease 0s");
+    expect(
+      Array.from($styles.get().values()).some(
+        (decl) =>
+          decl.styleSourceId === "child-local" &&
+          decl.property === `@keyframes ${generatedName}`
+      )
+    ).toBe(true);
+    expect(
+      Array.from($styles.get().values()).some(
+        (decl) =>
+          decl.styleSourceId === "child-local" &&
+          decl.property === `@keyframes ${originalName}`
+      )
+    ).toBe(false);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          ...responsiveKeyframes,
+          property: `@keyframes ${generatedName}`,
+        })
+      )
+    ).toBe(true);
+    expect(
+      $styles.get().get(getStyleDeclKey(hoverAnimation))?.value
+    ).toMatchObject({
+      type: "layers",
+      value: [{ type: "unparsed", value: generatedName }],
+    });
+    const renamedShorthandAnimationName = Array.from(
+      $styles.get().values()
+    ).find(
+      (decl) =>
+        decl.styleSourceId === "child-local" &&
+        decl.breakpointId === "mobile" &&
+        decl.property === "animationName"
+    );
+    expect(renamedShorthandAnimationName?.value).toMatchObject({
+      type: "unparsed",
+      value: generatedName,
+    });
+    expect(container.textContent).toContain("Hero-fade: 0s ease 0s");
 
     act(() => {
       nameInput!.focus();
       setInputValue(nameInput!, "");
       nameInput!.blur();
     });
-    const clearedLabel = Array.from($styles.get().values()).find(
+    const clearedAnimation = Array.from($styles.get().values()).find(
       (decl) =>
         decl.styleSourceId === "child-local" &&
         decl.breakpointId === "base" &&
         decl.property === "animationName"
     );
     const clearedName =
-      clearedLabel?.value.type === "layers"
-        ? clearedLabel.value.value[0]
+      clearedAnimation?.value.type === "layers"
+        ? clearedAnimation.value.value[0]
         : undefined;
-    expect(clearedName).toMatchObject({
-      type: "unparsed",
-      value: savedName?.type === "unparsed" ? savedName.value : "",
-    });
-    expect(
-      clearedName?.type === "unparsed" ? clearedName.label : undefined
-    ).toBeUndefined();
+    const clearedGeneratedName =
+      clearedName?.type === "unparsed" ? clearedName.value : "";
+    expect(clearedGeneratedName).not.toBe(generatedName);
+    expect(getLocalKeyframesCustomName(clearedGeneratedName)).toBeUndefined();
     expect(container.textContent).toContain("Animation 1: 0s ease 0s");
   });
 

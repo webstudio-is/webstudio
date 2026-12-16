@@ -3,6 +3,7 @@ import {
   calcKeyframeOffsets,
   createLocalKeyframesName,
   formatKeyframeOffset,
+  getLocalKeyframesCustomName,
   getKeyframesName,
   isKeyframesProperty,
   isLocalKeyframesName,
@@ -44,6 +45,14 @@ describe("keyframes helpers", () => {
     expect(isLocalKeyframesName(localName)).toBe(true);
     expect(isLocalKeyframesName("fadeIn")).toBe(false);
     expect(createLocalKeyframesName("!!!")).toBe("ws-kf-anim");
+    const namedLocalName = createLocalKeyframesName("abcdefgh", "hero-fade");
+    expect(namedLocalName).toBe("ws-kf-hero-fade-abcdefgh");
+    expect(isValidKeyframesName(namedLocalName)).toBe(true);
+    expect(getLocalKeyframesCustomName(namedLocalName)).toBe("hero-fade");
+    expect(getLocalKeyframesCustomName(localName)).toBeUndefined();
+    expect(getLocalKeyframesCustomName("ws-kf---custom-abcdefgh")).toBe(
+      "--custom"
+    );
   });
 
   test("computes and formats auto and explicit offsets", () => {

@@ -14,7 +14,10 @@ import {
   NestedInputButton,
   useCombobox,
 } from "@webstudio-is/design-system";
-import { isLocalKeyframesName } from "@webstudio-is/css-engine";
+import {
+  isLocalKeyframesName,
+  isValidKeyframesName,
+} from "@webstudio-is/css-engine";
 import { $availableKeyframeNames } from "../../shared/model";
 
 type KeyframeSourceOption =
@@ -80,7 +83,7 @@ export const AnimationNameControl = ({
       onSelectName(matchedGlobal);
       return;
     }
-    if (isLocal) {
+    if (isLocal && isValidKeyframesName(trimmed)) {
       setInputValue(trimmed);
       onSelectLocalLabel(trimmed);
       return;

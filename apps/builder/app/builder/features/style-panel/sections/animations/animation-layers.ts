@@ -1,11 +1,13 @@
 import {
   camelCaseProperty,
   collectAnimationNamesInStyleValue,
+  renameAnimationNamesInStyleValue,
   propertiesData,
   splitAnimationStyleValueLayers,
 } from "@webstudio-is/css-data";
 import {
   createLocalKeyframesName,
+  getLocalKeyframesCustomName,
   isLocalKeyframesName,
   isValidKeyframesName,
   toKeyframesProperty,
@@ -240,7 +242,11 @@ export const getAnimationDefaultRowTitle = (
   index: number,
   label?: string
 ): string =>
-  isLocalKeyframesName(rawName) ? (label ?? `Animation ${index + 1}`) : rawName;
+  isLocalKeyframesName(rawName)
+    ? (getLocalKeyframesCustomName(rawName) ??
+      label ??
+      `Animation ${index + 1}`)
+    : rawName;
 
 export const getAnimationNameLayers = (
   animationNameDecl: ComputedStyleDecl
@@ -274,6 +280,134 @@ export const getAnimationItemName = (
   item: LayerValueItem | undefined
 ): string =>
   item === undefined ? "none" : toValue({ ...item, hidden: false });
+
+const renameLocalKeyframe = (oldName: string, newName: string) => {
+  const selectedInstance = $selectedInstance.get();
+  const selectedStyleSource = $selectedStyleSource.get();
+  const styleSourceSelector = $selectedOrLastStyleSourceSelector.get();
+  if (
+    selectedInstance === undefined ||
+    selectedStyleSource === undefined ||
+    styleSourceSelector === undefined ||
+    isStyleSourceLocked(selectedStyleSource)
+  ) {
+    return;
+  }
+
+  const styleSourceId = styleSourceSelector.styleSourceId;
+  const oldProperty = toKeyframesProperty(oldName);
+  const newProperty = toKeyframesProperty(newName);
+  const declarations = Array.from($styles.get().values()).filter(
+    (styleDecl) => styleDecl.styleSourceId === styleSourceId
+  );
+  const keyframesToRename = declarations.filter(
+    (styleDecl) =>
+      styleDecl.property === oldProperty &&
+      styleDecl.value.type === "keyframes" &&
+      (styleDecl.state === undefined || styleDecl.state === "")
+  );
+  const updates: Array<{
+    instanceId: string;
+    breakpoint: string;
+    state?: string;
+    property: string;
+    value: StyleValue;
+    listed?: boolean;
+  }> = keyframesToRename.map((styleDecl) => ({
+    instanceId: selectedInstance.id,
+    breakpoint: styleDecl.breakpointId,
+    property: newProperty,
+    value: styleDecl.value,
+  }));
+  const renameMap = new Map([[oldName, newName]]);
+
+  for (const styleDecl of declarations) {
+    if (
+      collectAnimationNamesInStyleValue(
+        styleDecl.property,
+        styleDecl.value
+      ).has(oldName) === false
+    ) {
+      continue;
+    }
+    let value = renameAnimationNamesInStyleValue(
+      styleDecl.property,
+      styleDecl.value,
+      renameMap
+    );
+    if (
+      styleDecl.property === "animationName" &&
+      styleDecl.value.type === "layers" &&
+      value.type === "layers"
+    ) {
+      const originalLayers = styleDecl.value.value;
+      value = {
+        ...value,
+        value: value.value.map((layer, index) => {
+          if (getAnimationItemName(originalLayers[index]) !== oldName) {
+            return layer;
+          }
+          if (layer.type !== "unparsed" || layer.label === undefined) {
+            return layer;
+          }
+          const { label: _label, ...renamedLayer } = layer;
+          return renamedLayer;
+        }),
+      };
+    }
+    updates.push({
+      instanceId: selectedInstance.id,
+      breakpoint: styleDecl.breakpointId,
+      ...(styleDecl.state === undefined || styleDecl.state === ""
+        ? {}
+        : { state: styleDecl.state }),
+      property: camelCaseProperty(styleDecl.property),
+      value,
+      ...(styleDecl.listed === undefined ? {} : { listed: styleDecl.listed }),
+    });
+  }
+
+  const deletions = keyframesToRename.map((styleDecl) => ({
+    instanceId: selectedInstance.id,
+    breakpoint: styleDecl.breakpointId,
+    property: camelCaseProperty(oldProperty),
+  }));
+  const operations: RuntimeMutationOperation[] = [];
+  if (updates.length > 0) {
+    operations.push(
+      selectedStyleSource.type === "local"
+        ? { id: "styles.updateDeclarations", input: { updates } }
+        : {
+            id: "styles.updateSelectedDeclarations",
+            input: {
+              updates: updates.map((update) => ({
+                ...update,
+                styleSourceId: selectedStyleSource.id,
+              })),
+            },
+          }
+    );
+  }
+  if (deletions.length > 0) {
+    operations.push(
+      selectedStyleSource.type === "local"
+        ? { id: "styles.deleteDeclarations", input: { deletions } }
+        : {
+            id: "styles.deleteSelectedDeclarations",
+            input: {
+              deletions: deletions.map((deletion) => ({
+                ...deletion,
+                styleSourceId: selectedStyleSource.id,
+              })),
+            },
+          }
+    );
+  }
+  if (operations.length > 0) {
+    $ephemeralStyles.set([]);
+    executeRuntimeMutationSequence(operations);
+  }
+};
 
 export const setAnimationLayerItem = (
   styleDecl: ComputedStyleDecl,
@@ -503,22 +637,17 @@ export const selectAnimationEntryName = (
   if (selection.type === "label") {
     if (
       !isLocalKeyframesName(currentName) ||
-      currentItem?.type !== "unparsed"
+      currentItem?.type !== "unparsed" ||
+      (selection.label !== "" &&
+        isValidKeyframesName(selection.label) === false)
     ) {
       return;
     }
-    const nextLayers = [...nameLayers];
-    nextLayers[index] = {
-      ...currentItem,
-      label: selection.label === "" ? undefined : selection.label,
-    };
-    publishScopedUpdates([
-      {
-        operation: "set",
-        property: "animation-name",
-        value: { type: "layers", value: nextLayers },
-      },
-    ]);
+    const newName = createLocalKeyframesName(
+      createId("nano"),
+      selection.label || undefined
+    );
+    renameLocalKeyframe(currentName, newName);
     return;
   }
 

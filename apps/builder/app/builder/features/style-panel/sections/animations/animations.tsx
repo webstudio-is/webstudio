@@ -20,6 +20,7 @@ import {
 } from "@webstudio-is/icons";
 import { propertyDescriptions } from "@webstudio-is/css-data";
 import {
+  getLocalKeyframesCustomName,
   isLocalKeyframesName,
   toKeyframesProperty,
   toValue,
@@ -60,7 +61,8 @@ const getAnimationItemSummary = (
   const displayName = getAnimationDefaultRowTitle(
     getAnimationItemName(nameLayer),
     index,
-    nameLayer?.type === "unparsed" ? nameLayer.label : undefined
+    getLocalKeyframesCustomName(getAnimationItemName(nameLayer)) ??
+      (nameLayer?.type === "unparsed" ? nameLayer.label : undefined)
   );
   const durationLayer = getAnimationPropertyLayers(
     styles,

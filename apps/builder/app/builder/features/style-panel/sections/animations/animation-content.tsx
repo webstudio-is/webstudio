@@ -13,6 +13,7 @@ import {
   propertyDescriptions,
 } from "@webstudio-is/css-data";
 import {
+  getLocalKeyframesCustomName,
   isLocalKeyframesName,
   toKeyframesProperty,
   type KeyframesValue,
@@ -441,7 +442,8 @@ export const AnimationContent = ({ index }: { index: number }) => {
           <AnimationKeyframesEditor
             keyframeName={keyframeName}
             localLabel={
-              (nameLayer?.type === "unparsed" && nameLayer.label) ||
+              getLocalKeyframesCustomName(keyframeName) ??
+              (nameLayer?.type === "unparsed" ? nameLayer.label : undefined) ??
               `Animation ${index + 1}`
             }
             readonly={readonly}

@@ -12,7 +12,9 @@ import {
 } from "./fragment";
 import { describe, expect, test } from "vitest";
 import {
+  createLocalKeyframesName,
   createRegularStyleSheet,
+  getLocalKeyframesCustomName,
   type StyleProperty,
 } from "@webstudio-is/css-engine";
 import { createDefaultPages } from "@webstudio-is/project-build";
@@ -1439,6 +1441,10 @@ describe("resources", () => {
   });
 
   test("resolves conflicting pasted global @keyframes with keepBoth while preserving row labels and cloning private local keyframes", () => {
+    const localKeyframeName = createLocalKeyframesName(
+      "localA123",
+      "Local-bounce"
+    );
     const targetData: WebstudioData = {
       ...renderData(<Body ws:id="bodyId" />),
       pages: createDefaultPages({
@@ -1573,7 +1579,7 @@ describe("resources", () => {
         {
           styleSourceId: "in-box",
           breakpointId: baseBreakpointId,
-          property: "@keyframes ws-kf-localA" as const,
+          property: `@keyframes ${localKeyframeName}` as const,
           value: existingFadeIn.value,
         },
         {
@@ -1590,8 +1596,7 @@ describe("resources", () => {
               },
               {
                 type: "unparsed" as const,
-                value: "ws-kf-localA",
-                label: "Local bounce",
+                value: localKeyframeName,
               },
             ],
           },
@@ -1661,8 +1666,10 @@ describe("resources", () => {
       expect(clonedLocalItem.type).toBe("unparsed");
       if (clonedLocalItem.type === "unparsed") {
         expect(clonedLocalItem.value).toMatch(/^ws-kf-/);
-        expect(clonedLocalItem.value).not.toBe("ws-kf-localA");
-        expect(clonedLocalItem.label).toBe("Local bounce");
+        expect(clonedLocalItem.value).not.toBe(localKeyframeName);
+        expect(getLocalKeyframesCustomName(clonedLocalItem.value)).toBe(
+          "Local-bounce"
+        );
         expect(
           Array.from(targetData.styles.values()).some(
             (style) => style.property === `@keyframes ${clonedLocalItem.value}`
