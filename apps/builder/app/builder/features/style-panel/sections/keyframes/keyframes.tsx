@@ -40,6 +40,7 @@ import {
   getKeyframesName,
   isKeyframesProperty,
   isLocalKeyframesName,
+  isStatelessKeyframesState,
   isValidKeyframesName,
   toKeyframesProperty,
   type CssProperty,
@@ -69,39 +70,36 @@ import {
   $selectedBreakpoint,
   $selectedInstance,
   $selectedOrLastStyleSourceSelector,
-  $selectedStyleSource,
 } from "~/shared/nano-states";
 import {
+  $breakpoints,
   $instances,
   $styleSourceSelections,
   $styleSources,
   $styles,
 } from "~/shared/sync/data-stores";
 import { Keyframes } from "~/builder/shared/keyframes/animation-keyframes";
-import { PropertySectionLabel } from "../../property-label";
 import {
   $availableUnitVariables,
   $availableVariables,
   $cssVarsMap,
   $globalKeyframes,
+  defaultKeyframesValue,
+  doesBreakpointApplyTo,
   type GlobalKeyframe,
 } from "../../shared/model";
 import { useReadonly } from "../../shared/readonly";
 import { getDots } from "../../shared/style-section";
-import { resetEphemeralStyles } from "../../shared/use-style-data";
+import { useCommitOnUnmount } from "../../shared/use-commit-on-unmount";
+import {
+  publishStyleUpdates,
+  resetEphemeralStyles,
+} from "../../shared/use-style-data";
 import { CssValueInput } from "../../shared/css-value-input";
 
 export const properties = [] satisfies CssProperty[];
 
 const label = "Keyframes";
-
-const defaultKeyframesValue: KeyframesValue = {
-  type: "keyframes",
-  value: [
-    { offset: 0, styles: {} },
-    { offset: 1, styles: {} },
-  ],
-};
 
 const getNextKeyframeName = (existingNames: Iterable<string>): string => {
   const existing = new Set(existingNames);
@@ -111,93 +109,32 @@ const getNextKeyframeName = (existingNames: Iterable<string>): string => {
   return getUniqueNameWithSuffix("animation", existing);
 };
 
-const isStatelessDecl = (styleDecl: Pick<StyleDecl, "state">): boolean =>
-  styleDecl.state === undefined || styleDecl.state === "";
-
 const setRootKeyframeDeclaration = (
   property: KeyframesProperty,
   value: KeyframesValue,
   options?: { isEphemeral?: boolean }
 ) => {
-  const selectedBreakpoint = $selectedBreakpoint.get();
-  const selectedStyleSource = $selectedStyleSource.get();
-  const styleSourceSelector = $selectedOrLastStyleSourceSelector.get();
-  if (
-    selectedBreakpoint === undefined ||
-    selectedStyleSource === undefined ||
-    styleSourceSelector === undefined
-  ) {
-    return;
-  }
-  if (isStyleSourceLocked(selectedStyleSource)) {
-    if (options?.isEphemeral) {
-      $ephemeralStyles.set([]);
-    }
-    return;
-  }
-  if (options?.isEphemeral) {
-    $ephemeralStyles.set([
+  publishStyleUpdates(
+    [
       {
-        breakpointId: selectedBreakpoint.id,
-        styleSourceId: styleSourceSelector.styleSourceId,
-        state: undefined,
+        operation: "set",
         property,
         value,
+        stateless: true,
       },
-    ]);
-    return;
-  }
-  $ephemeralStyles.set([]);
-  const update = {
-    instanceId: ROOT_INSTANCE_ID,
-    breakpoint: selectedBreakpoint.id,
-    property,
-    value,
-  };
-  const operation: RuntimeMutationOperation =
-    selectedStyleSource.type === "local"
-      ? {
-          id: "styles.updateDeclarations",
-          input: { updates: [update] },
-        }
-      : {
-          id: "styles.updateSelectedDeclarations",
-          input: {
-            updates: [{ ...update, styleSourceId: selectedStyleSource.id }],
-          },
-        };
-  executeRuntimeMutationSequence([operation]);
+    ],
+    options
+  );
 };
 
 const deleteRootKeyframeDeclaration = (property: KeyframesProperty) => {
-  const selectedBreakpoint = $selectedBreakpoint.get();
-  const selectedStyleSource = $selectedStyleSource.get();
-  if (
-    selectedBreakpoint === undefined ||
-    selectedStyleSource === undefined ||
-    isStyleSourceLocked(selectedStyleSource)
-  ) {
-    return;
-  }
-  $ephemeralStyles.set([]);
-  const deletion = {
-    instanceId: ROOT_INSTANCE_ID,
-    breakpoint: selectedBreakpoint.id,
-    property,
-  };
-  const operation: RuntimeMutationOperation =
-    selectedStyleSource.type === "local"
-      ? {
-          id: "styles.deleteDeclarations",
-          input: { deletions: [deletion] },
-        }
-      : {
-          id: "styles.deleteSelectedDeclarations",
-          input: {
-            deletions: [{ ...deletion, styleSourceId: selectedStyleSource.id }],
-          },
-        };
-  executeRuntimeMutationSequence([operation]);
+  publishStyleUpdates([
+    {
+      operation: "delete",
+      property,
+      stateless: true,
+    },
+  ]);
 };
 
 const countKeyframeReferences = (
@@ -239,7 +176,7 @@ const renameGlobalKeyframeAcrossProject = (
       rootStyleSourceIds.has(styleDecl.styleSourceId) &&
       styleDecl.property === oldProperty &&
       styleDecl.value.type === "keyframes" &&
-      isStatelessDecl(styleDecl)
+      isStatelessKeyframesState(styleDecl.state)
     ) {
       const styleSource = styleSources.get(styleDecl.styleSourceId);
       if (styleSource !== undefined && isStyleSourceLocked(styleSource)) {
@@ -299,7 +236,13 @@ const renameGlobalKeyframeAcrossProject = (
     }
   }
 
-  const selectedDeletions = rootDeclarationsToRename.map((styleDecl) => ({
+  const selectedDeletions: Array<{
+    instanceId: string;
+    styleSourceId: string;
+    breakpoint: string;
+    state?: string;
+    property: string;
+  }> = rootDeclarationsToRename.map((styleDecl) => ({
     instanceId: ROOT_INSTANCE_ID,
     styleSourceId: styleDecl.styleSourceId,
     breakpoint: styleDecl.breakpointId,
@@ -331,26 +274,26 @@ const renameGlobalKeyframeAcrossProject = (
       value: StyleValue;
     }>
   >();
+  const unattachedTokenDeletions = new Map<
+    string,
+    Array<{
+      breakpoint: string;
+      state?: string;
+      property: string;
+    }>
+  >();
 
   for (const { styleDecl, nextValue } of referenceUpdates) {
     const styleSource = styleSources.get(styleDecl.styleSourceId);
-    const state =
-      styleDecl.state !== undefined && styleDecl.state !== ""
-        ? styleDecl.state
-        : undefined;
-    if (styleSource?.type === "tag") {
-      selectedUpdates.push({
-        instanceId: ROOT_INSTANCE_ID,
-        styleSourceId: styleDecl.styleSourceId,
-        breakpoint: styleDecl.breakpointId,
-        ...(state !== undefined ? { state } : {}),
-        property: styleDecl.property,
-        value: nextValue,
-        ...(styleDecl.listed !== undefined ? { listed: styleDecl.listed } : {}),
-      });
-      continue;
-    }
-    const instanceId = instanceIdByStyleSourceId.get(styleDecl.styleSourceId);
+    const state = isStatelessKeyframesState(styleDecl.state)
+      ? undefined
+      : styleDecl.state;
+    const isAnimationShorthand =
+      getAnimationRewritableProperty(styleDecl.property) === "animation";
+    const instanceId =
+      styleSource?.type === "tag"
+        ? ROOT_INSTANCE_ID
+        : instanceIdByStyleSourceId.get(styleDecl.styleSourceId);
     if (instanceId !== undefined) {
       selectedUpdates.push({
         instanceId,
@@ -361,6 +304,15 @@ const renameGlobalKeyframeAcrossProject = (
         value: nextValue,
         ...(styleDecl.listed !== undefined ? { listed: styleDecl.listed } : {}),
       });
+      if (isAnimationShorthand) {
+        selectedDeletions.push({
+          instanceId,
+          styleSourceId: styleDecl.styleSourceId,
+          breakpoint: styleDecl.breakpointId,
+          ...(state !== undefined ? { state } : {}),
+          property: styleDecl.property,
+        });
+      }
       continue;
     }
     if (styleSource?.type === "token") {
@@ -375,15 +327,39 @@ const renameGlobalKeyframeAcrossProject = (
         property: styleDecl.property,
         value: nextValue,
       });
+      if (isAnimationShorthand) {
+        let tokenDeletions = unattachedTokenDeletions.get(
+          styleDecl.styleSourceId
+        );
+        if (tokenDeletions === undefined) {
+          tokenDeletions = [];
+          unattachedTokenDeletions.set(styleDecl.styleSourceId, tokenDeletions);
+        }
+        tokenDeletions.push({
+          breakpoint: styleDecl.breakpointId,
+          ...(state !== undefined ? { state } : {}),
+          property: styleDecl.property,
+        });
+      }
     }
   }
 
   $ephemeralStyles.set([]);
+  // Run deletions before updates inside the atomic sequence so shorthands that
+  // stay unexpanded (e.g. due to var()) are rewritten rather than deleted after
+  // update, while expanded shorthands leave no stale `animation` declaration.
   const operations: RuntimeMutationOperation[] = [
     {
       id: "styles.deleteSelectedDeclarations",
       input: { deletions: selectedDeletions },
     },
+    ...Array.from(
+      unattachedTokenDeletions,
+      ([designTokenId, deletions]): RuntimeMutationOperation => ({
+        id: "designTokens.deleteStyles",
+        input: { designTokenId, deletions },
+      })
+    ),
     {
       id: "styles.updateSelectedDeclarations",
       input: { updates: selectedUpdates },
@@ -441,6 +417,12 @@ const KeyframeNameInput = ({
     setInputValue(renamed ? trimmed : name);
   };
 
+  const { cancel: cancelPendingCommit } = useCommitOnUnmount(
+    disabled || inputValue.trim() === name
+      ? undefined
+      : () => commitName(inputValue)
+  );
+
   return (
     <Grid
       gap={1}
@@ -461,14 +443,17 @@ const KeyframeNameInput = ({
           setIsInvalid(false);
         }}
         onBlur={() => {
+          cancelPendingCommit();
           commitName(inputValue);
         }}
         onKeyDown={(event) => {
           event.stopPropagation();
           if (event.key === "Enter") {
+            cancelPendingCommit();
             commitName(inputValue);
           }
           if (event.key === "Escape") {
+            cancelPendingCommit();
             setInputValue(name);
             setIsInvalid(false);
           }
@@ -551,7 +536,7 @@ const GlobalKeyframeItem = ({
             <SmallToggleButton
               variant="normal"
               pressed={isHidden}
-              disabled={readonly}
+              disabled={readonly || isLocal === false}
               tabIndex={-1}
               icon={isHidden ? <EyeClosedIcon /> : <EyeOpenIcon />}
               onPressedChange={() => {
@@ -589,6 +574,7 @@ export const Section = () => {
   const selectedInstance = useStore($selectedInstance);
   const selectedBreakpoint = useStore($selectedBreakpoint);
   const styleSourceSelector = useStore($selectedOrLastStyleSourceSelector);
+  const breakpoints = useStore($breakpoints);
   const styleSourceSelections = useStore($styleSourceSelections);
   const styles = useStore($styles);
   const globalKeyframes = useStore($globalKeyframes);
@@ -607,7 +593,7 @@ export const Section = () => {
     if (
       rootStyleSourceIds.has(styleDecl.styleSourceId) &&
       isKeyframesProperty(styleDecl.property) &&
-      isStatelessDecl(styleDecl)
+      isStatelessKeyframesState(styleDecl.state)
     ) {
       const name = getKeyframesName(styleDecl.property);
       if (isLocalKeyframesName(name) === false) {
@@ -634,9 +620,6 @@ export const Section = () => {
   const sectionDecls = globalKeyframes.map(
     (definition) => definition.declaration
   );
-  const sectionProperties = globalKeyframes.map(
-    (definition) => definition.property
-  );
   const dots = getDots(sectionDecls);
 
   const handleAdd = () => {
@@ -650,8 +633,10 @@ export const Section = () => {
 
   const handleRename = (oldName: string, newName: string): boolean => {
     const renamed = renameGlobalKeyframeAcrossProject(oldName, newName);
-    if (renamed && openDefinitionName === oldName) {
-      setOpenDefinitionName(newName);
+    if (renamed) {
+      setOpenDefinitionName((current) =>
+        current === oldName ? newName : current
+      );
     }
     return renamed;
   };
@@ -673,7 +658,13 @@ export const Section = () => {
         rootStyleSourceIds.has(styleDecl.styleSourceId) &&
         styleDecl.property === definition.property &&
         styleDecl.value.type === "keyframes" &&
-        isStatelessDecl(styleDecl)
+        styleDecl.value.hidden !== true &&
+        isStatelessKeyframesState(styleDecl.state) &&
+        doesBreakpointApplyTo(
+          styleDecl.breakpointId,
+          selectedBreakpoint.id,
+          breakpoints
+        )
       ) {
         hasOtherRootDefinition = true;
         break;
@@ -716,17 +707,7 @@ export const Section = () => {
               />
             }
           >
-            {sectionProperties.length > 0 ? (
-              <PropertySectionLabel
-                label={label}
-                description={undefined}
-                properties={
-                  sectionProperties as [CssProperty, ...CssProperty[]]
-                }
-              />
-            ) : (
-              <SectionTitleLabel>{label}</SectionTitleLabel>
-            )}
+            <SectionTitleLabel>{label}</SectionTitleLabel>
           </SectionTitle>
         }
       >

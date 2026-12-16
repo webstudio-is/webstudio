@@ -23,9 +23,11 @@ export const createLocalKeyframesName = (id: string, name?: string): string => {
   const safeId = id
     .replace(/[^a-zA-Z0-9_-]/g, "")
     .slice(0, LOCAL_KEYFRAMES_ID_LENGTH);
-  const customName =
-    name !== undefined && isValidKeyframesName(name) ? `${name}-` : "";
-  return `${LOCAL_KEYFRAMES_PREFIX}${customName}${safeId || "anim"}`;
+  if (name !== undefined && isValidKeyframesName(name)) {
+    const paddedId = (safeId || "anim").padEnd(LOCAL_KEYFRAMES_ID_LENGTH, "0");
+    return `${LOCAL_KEYFRAMES_PREFIX}${name}-${paddedId}`;
+  }
+  return `${LOCAL_KEYFRAMES_PREFIX}${safeId || "anim"}`;
 };
 
 const validKeyframesNamePattern = /^(?:--|-?[\p{L}_])[\p{L}\p{N}_-]*$/u;
@@ -35,11 +37,21 @@ export const isValidKeyframesName = (name: string): boolean => {
     return false;
   }
   const lower = name.toLowerCase();
-  if (lower === "none" || cssWideKeywords.has(lower)) {
+  if (lower === "none" || lower === "default" || cssWideKeywords.has(lower)) {
     return false;
   }
   return validKeyframesNamePattern.test(name);
 };
+
+export const isStatelessKeyframesState = (state: string | undefined): boolean =>
+  state === undefined || state === "";
+
+export const isAllowedKeyframesScope = (
+  name: string,
+  allowGlobalNames: boolean
+): boolean =>
+  isValidKeyframesName(name) &&
+  (allowGlobalNames || isLocalKeyframesName(name));
 
 export const getLocalKeyframesCustomName = (
   name: string
@@ -49,13 +61,12 @@ export const getLocalKeyframesCustomName = (
   }
   const idSeparator = name.length - LOCAL_KEYFRAMES_ID_LENGTH - 1;
   if (
-    idSeparator < LOCAL_KEYFRAMES_PREFIX.length ||
+    idSeparator <= LOCAL_KEYFRAMES_PREFIX.length ||
     name[idSeparator] !== "-"
   ) {
     return;
   }
-  const customName = name.slice(LOCAL_KEYFRAMES_PREFIX.length, idSeparator);
-  return customName === "" ? undefined : customName;
+  return name.slice(LOCAL_KEYFRAMES_PREFIX.length, idSeparator);
 };
 
 const OFFSET_MULTIPLIER = 10000;

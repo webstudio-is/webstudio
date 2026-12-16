@@ -406,11 +406,20 @@ const createRecordAddPatches = <Value>({
 const createRecordUpsertPatches = <Value>({
   before,
   after,
+  includeRemovals = false,
 }: {
   before: Map<string, Value>;
   after: Map<string, Value>;
+  includeRemovals?: boolean;
 }): BuilderPatch[] => {
   const patches: BuilderPatch[] = [];
+  if (includeRemovals) {
+    for (const id of before.keys()) {
+      if (after.has(id) === false) {
+        patches.push({ op: "remove", path: [id] });
+      }
+    }
+  }
   for (const [id, value] of after) {
     const previous = before.get(id);
     if (previous === undefined) {
@@ -476,8 +485,7 @@ const createFragmentPayload = ({
     },
     {
       namespace: "styleSourceSelections",
-      patches: createRecordAddPatches({
-        namespace: "styleSourceSelections",
+      patches: createRecordUpsertPatches({
         before: before.styleSourceSelections,
         after: after.styleSourceSelections,
       }),
@@ -487,6 +495,7 @@ const createFragmentPayload = ({
       patches: createRecordUpsertPatches({
         before: before.styles,
         after: after.styles,
+        includeRemovals: true,
       }),
     },
     {
@@ -598,6 +607,7 @@ const createTokenFragmentInsertPayload = ({
       patches: createRecordUpsertPatches({
         before: before.styles,
         after: after.styles,
+        includeRemovals: true,
       }),
     },
   ]);

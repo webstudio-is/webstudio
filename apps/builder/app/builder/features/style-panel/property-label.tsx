@@ -2,7 +2,11 @@ import { useStore } from "@nanostores/react";
 import { useState, type ReactNode } from "react";
 import { ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
 import { AlertIcon, ResetIcon } from "@webstudio-is/icons";
-import { toValue, type CssProperty } from "@webstudio-is/css-engine";
+import {
+  isKeyframesProperty,
+  toValue,
+  type CssProperty,
+} from "@webstudio-is/css-engine";
 import { propertiesData } from "@webstudio-is/css-data";
 import {
   Button,
@@ -214,7 +218,11 @@ export const PropertyInfo = ({
     styles.length > 0 ? getPriorityStyleValueSource(styles) : undefined;
   let sourceLabel = sourceColor === "remote" ? "Cascaded" : sourceColor;
   let sourceDescription = sourceColor && sourceHints[sourceColor];
-  if (
+  if (isKeyframesProperty(property) && sourceColor === "remote") {
+    sourceLabel = "Global";
+    sourceDescription =
+      "Defined on Global Root and available across the project.";
+  } else if (
     selectedInstanceId !== undefined &&
     (sourceColor === "remote" || sourceColor === "preset")
   ) {
@@ -347,6 +355,7 @@ const ResettablePropertyLabel = ({
   properties,
   disabled,
   asChild,
+  onReset,
   children,
 }: {
   label: string;
@@ -354,6 +363,7 @@ const ResettablePropertyLabel = ({
   properties: [CssProperty, ...CssProperty[]];
   disabled?: boolean;
   asChild?: boolean;
+  onReset?: () => void;
   children: ReactNode;
 }) => {
   const styles = useComputedStyles(properties);
@@ -364,7 +374,11 @@ const ResettablePropertyLabel = ({
     if (readonly) {
       return;
     }
-    deleteProperties(properties);
+    if (onReset !== undefined) {
+      onReset();
+    } else {
+      deleteProperties(properties);
+    }
   };
 
   return (
@@ -400,11 +414,13 @@ export const PropertyLabel = ({
   description,
   properties,
   disabled,
+  onReset,
 }: {
   label: string;
   description?: string;
   properties: [CssProperty, ...CssProperty[]];
   disabled?: boolean;
+  onReset?: () => void;
 }) => {
   return (
     <ResettablePropertyLabel
@@ -412,6 +428,7 @@ export const PropertyLabel = ({
       description={description}
       properties={properties}
       disabled={disabled}
+      onReset={onReset}
     >
       {label}
     </ResettablePropertyLabel>
@@ -422,15 +439,18 @@ export const PropertySectionLabel = ({
   label,
   description,
   properties,
+  onReset,
 }: {
   label: string;
   description: string | undefined;
   properties: [CssProperty, ...CssProperty[]];
+  onReset?: () => void;
 }) => (
   <ResettablePropertyLabel
     label={label}
     description={description}
     properties={properties}
+    onReset={onReset}
     asChild
   >
     <SectionTitleLabel>{label}</SectionTitleLabel>

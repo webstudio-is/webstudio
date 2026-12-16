@@ -1338,9 +1338,10 @@ export const parseMediaQuery = (
 
   csstree.walk(ast, (node) => {
     if (node.type === "Feature") {
-      if (node.name === "min-width") {
+      const featureName = node.name.toLowerCase();
+      if (featureName === "min-width") {
         currentWidthProperty = "minWidth";
-      } else if (node.name === "max-width") {
+      } else if (featureName === "max-width") {
         currentWidthProperty = "maxWidth";
       } else {
         currentWidthProperty = undefined;
@@ -1357,7 +1358,7 @@ export const parseMediaQuery = (
       }
     }
     if (node.type === "Dimension" && currentWidthProperty !== undefined) {
-      if (node.unit === "px") {
+      if (node.unit.toLowerCase() === "px") {
         const value = Number(node.value);
         if (currentWidthProperty === "minWidth") {
           minWidth = value;
@@ -1434,7 +1435,7 @@ const parseKeyframeSelectorNodeOffset = (
   return undefined;
 };
 
-const extractKeyframeSelectorOffsets = (
+export const extractKeyframeSelectorOffsets = (
   prelude: csstree.CssNode | null
 ): number[] | undefined => {
   if (prelude === null || prelude.type !== "SelectorList") {
@@ -1451,7 +1452,9 @@ const extractKeyframeSelectorOffsets = (
   return offsets.length > 0 ? offsets : undefined;
 };
 
-const extractKeyframesName = (node: csstree.Atrule): string | undefined => {
+export const extractKeyframesNameToken = (
+  node: csstree.Atrule
+): string | undefined => {
   if (node.prelude === null || node.prelude.type !== "AtrulePrelude") {
     return undefined;
   }
@@ -1462,12 +1465,17 @@ const extractKeyframesName = (node: csstree.Atrule): string | undefined => {
     return undefined;
   }
   const [first] = parts;
-  let name: string | undefined;
   if (first.type === "Identifier") {
-    name = csstree.ident.decode(first.name);
-  } else if (first.type === "String") {
-    name = first.value;
+    return csstree.ident.decode(first.name);
   }
+  if (first.type === "String") {
+    return first.value;
+  }
+  return undefined;
+};
+
+const extractKeyframesName = (node: csstree.Atrule): string | undefined => {
+  const name = extractKeyframesNameToken(node);
   if (name === undefined || isValidKeyframesName(name) === false) {
     return undefined;
   }
@@ -1496,12 +1504,37 @@ export const parseKeyframesAtrule = (
       return undefined;
     }
 
-    const blockCss = csstree.generate(child.block);
-    const parsedStop = parseCss(`.ws-kf${blockCss}`, cssVars);
+    const declarationChunks: string[] = [];
+    for (const stopChild of child.block.children) {
+      const stopChildNode = stopChild as csstree.CssNode;
+      if (
+        stopChildNode.type === "Raw" &&
+        /^[\s;]*$/.test(stopChildNode.value)
+      ) {
+        continue;
+      }
+      if (stopChildNode.type !== "Declaration") {
+        return undefined;
+      }
+      // CSS Animations 1 §3: !important declarations in keyframes are ignored.
+      if (
+        stopChildNode.important === true ||
+        typeof stopChildNode.important === "string"
+      ) {
+        continue;
+      }
+      declarationChunks.push(csstree.generate(stopChildNode));
+    }
     const stopStyles: Record<string, StyleValue> = {};
-    for (const decl of parsedStop.styles) {
-      if (decl.value.type !== "invalid") {
-        stopStyles[decl.property] = decl.value;
+    if (declarationChunks.length > 0) {
+      const parsedStop = parseCss(
+        `.ws-kf{${declarationChunks.join(";")}}`,
+        cssVars
+      );
+      for (const decl of parsedStop.styles) {
+        if (decl.value.type !== "invalid") {
+          stopStyles[decl.property] = decl.value;
+        }
       }
     }
 
@@ -1534,7 +1567,6 @@ export const normalizeSupportedMediaPrelude = (
     return { valid: false };
   }
   let unsupported = false;
-  let currentFeatureName: string | undefined;
   let preludeAst: csstree.CssNode;
   try {
     // Clone prelude string to avoid mutating caller AST
@@ -1564,34 +1596,38 @@ export const normalizeSupportedMediaPrelude = (
           unsupported = true;
         }
       }
-      if (walkNode.type === "FeatureRange") {
+      if (
+        walkNode.type === "FeatureRange" ||
+        walkNode.type === "GeneralEnclosed"
+      ) {
         unsupported = true;
       }
       if (walkNode.type === "Condition") {
         for (const child of walkNode.children) {
           if (child.type === "Identifier") {
             const keyword = child.name.toLowerCase();
-            if (keyword === "not" || keyword === "or") {
+            child.name = keyword;
+            if (keyword !== "and") {
               unsupported = true;
             }
           }
         }
       }
       if (walkNode.type === "Feature") {
-        currentFeatureName = walkNode.name;
-      }
-      if (
-        walkNode.type === "Dimension" &&
-        walkNode.unit !== "px" &&
-        (currentFeatureName === "min-width" ||
-          currentFeatureName === "max-width")
-      ) {
-        unsupported = true;
-      }
-    },
-    leave: (walkNode) => {
-      if (walkNode.type === "Feature") {
-        currentFeatureName = undefined;
+        const featureName = walkNode.name.toLowerCase();
+        walkNode.name = featureName;
+        if (featureName === "min-width" || featureName === "max-width") {
+          if (
+            walkNode.value?.type !== "Dimension" ||
+            walkNode.value.unit.toLowerCase() !== "px"
+          ) {
+            unsupported = true;
+          } else {
+            walkNode.value.unit = "px";
+          }
+        } else if (walkNode.value?.type === "Identifier") {
+          walkNode.value.name = walkNode.value.name.toLowerCase();
+        }
       }
     },
   });
@@ -1627,6 +1663,12 @@ const getSupportedMediaBreakpoint = (
   if (parts.length === 0) {
     return { valid: true };
   }
+  if (parts.length === 1) {
+    return {
+      valid: true,
+      breakpoint: parts[0],
+    };
+  }
   const combined = parts.join(" and ");
   if (parseMediaQuery(combined) === undefined) {
     return { valid: false };
@@ -1637,19 +1679,23 @@ const getSupportedMediaBreakpoint = (
   };
 };
 
-export const collectUnextractableKeyframeNames = (
+export const analyzeCssKeyframes = (
   css: string,
   cssVars: Map<string, string> = new Map()
-): Set<string> => {
-  const unextractable = new Set<string>();
+): {
+  keyframes: ParsedKeyframesRule[];
+  unextractableNames: Set<string>;
+} => {
+  const unextractableNames = new Set<string>();
+  const results = new Map<string, ParsedKeyframesRule>();
   let ast: csstree.CssNode;
   try {
     ast = csstree.parse(css);
   } catch {
-    return unextractable;
+    return { keyframes: [], unextractableNames };
   }
   if (ast.type !== "StyleSheet") {
-    return unextractable;
+    return { keyframes: [], unextractableNames };
   }
 
   const visitChildren = (
@@ -1667,13 +1713,21 @@ export const collectUnextractableKeyframeNames = (
         if (name === undefined) {
           continue;
         }
-        const canExtract =
-          insideUnsupportedAtrule === false &&
-          getSupportedMediaBreakpoint(mediaStack).valid &&
-          parseKeyframesAtrule(node, cssVars) !== undefined;
-        if (canExtract === false) {
-          unextractable.add(name);
+        const media = insideUnsupportedAtrule
+          ? { valid: false as const }
+          : getSupportedMediaBreakpoint(mediaStack);
+        const parsed = media.valid
+          ? parseKeyframesAtrule(node, cssVars)
+          : undefined;
+        if (parsed === undefined) {
+          unextractableNames.add(name);
+          continue;
         }
+        const key = `${media.breakpoint ?? ""}:${parsed.name}`;
+        results.set(key, {
+          ...(media.breakpoint ? { breakpoint: media.breakpoint } : {}),
+          ...parsed,
+        });
         continue;
       }
       if (node.block === null) {
@@ -1692,56 +1746,13 @@ export const collectUnextractableKeyframeNames = (
   };
 
   visitChildren(ast.children, [], false);
-  return unextractable;
+  return {
+    keyframes: Array.from(results.values()),
+    unextractableNames,
+  };
 };
 
 export const parseCssKeyframes = (
   css: string,
   cssVars: Map<string, string> = new Map()
-): ParsedKeyframesRule[] => {
-  let ast: csstree.CssNode;
-  try {
-    ast = csstree.parse(css);
-  } catch {
-    return [];
-  }
-  if (ast.type !== "StyleSheet") {
-    return [];
-  }
-
-  const results = new Map<string, ParsedKeyframesRule>();
-
-  const visitChildren = (
-    children: csstree.List<csstree.CssNode>,
-    mediaStack: csstree.Atrule[]
-  ) => {
-    for (const node of children) {
-      if (node.type !== "Atrule") {
-        continue;
-      }
-      const lowerName = node.name.toLowerCase();
-      if (lowerName === "media" && node.block !== null) {
-        visitChildren(node.block.children, [...mediaStack, node]);
-        continue;
-      }
-      if (lowerName === "keyframes") {
-        const media = getSupportedMediaBreakpoint(mediaStack);
-        if (media.valid === false) {
-          continue;
-        }
-        const parsed = parseKeyframesAtrule(node, cssVars);
-        if (parsed === undefined) {
-          continue;
-        }
-        const key = `${media.breakpoint ?? ""}:${parsed.name}`;
-        results.set(key, {
-          ...(media.breakpoint ? { breakpoint: media.breakpoint } : {}),
-          ...parsed,
-        });
-      }
-    }
-  };
-
-  visitChildren(ast.children, []);
-  return Array.from(results.values());
-};
+): ParsedKeyframesRule[] => analyzeCssKeyframes(css, cssVars).keyframes;

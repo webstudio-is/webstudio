@@ -13,7 +13,6 @@ import {
   type StyleValue,
   type TupleValue,
   type Unit,
-  type UnparsedValue,
   type VarValue,
 } from "@webstudio-is/css-engine";
 import {
@@ -43,7 +42,7 @@ export type KeyframeCssValueInputProps = {
   property: CssProperty;
   value: StyleValue | undefined;
   intermediateValue: StyleValue | KeyframeIntermediateStyleValue | undefined;
-  getOptions?: () => Array<KeywordValue | VarValue | UnparsedValue>;
+  getOptions?: () => Array<KeywordValue | VarValue>;
   unitOptions?: Array<{ id: Unit; label: string; type: "unit" }>;
   onChange: (
     value: StyleValue | KeyframeIntermediateStyleValue | undefined
@@ -193,6 +192,30 @@ export const AnimationTransforms = ({
       rotateZ = styles.rotate.value[0];
     }
   }
+  const handleTranslateDelete = (options?: { isEphemeral?: boolean }) => {
+    if (options?.isEphemeral === true) {
+      onDelete("translate", options);
+      return;
+    }
+    const value = styles.translate ?? {
+      type: "tuple",
+      value: [translateX, translateY],
+    };
+    onUpdate("translate", value, options);
+  };
+
+  const handleScaleDelete = (options?: { isEphemeral?: boolean }) => {
+    if (isScaleLinked || options?.isEphemeral === true) {
+      onDelete("scale", options);
+    } else {
+      const value = styles.scale ?? {
+        type: "tuple",
+        value: [scaleX, scaleY],
+      };
+      onUpdate("scale", value, options);
+    }
+  };
+
   return (
     <PanelContent as={Grid} gap={2}>
       <Grid gap={1}>
@@ -231,13 +254,7 @@ export const AnimationTransforms = ({
                 );
               }
             }}
-            onDelete={(options) => {
-              const value = styles.translate ?? {
-                type: "tuple",
-                value: [translateX, translateY],
-              };
-              onUpdate("translate", value, options);
-            }}
+            onDelete={handleTranslateDelete}
           />
           <TransformValueInput
             CssValueInput={CssValueInput}
@@ -262,13 +279,7 @@ export const AnimationTransforms = ({
                 );
               }
             }}
-            onDelete={(options) => {
-              const value = styles.translate ?? {
-                type: "tuple",
-                value: [translateX, translateY],
-              };
-              onUpdate("translate", value, options);
-            }}
+            onDelete={handleTranslateDelete}
           />
         </Grid>
       </Grid>
@@ -315,17 +326,7 @@ export const AnimationTransforms = ({
                 onUpdate("scale", newValue, options);
               }
             }}
-            onDelete={(options) => {
-              if (isScaleLinked) {
-                onDelete("scale", options);
-              } else {
-                const value = styles.scale ?? {
-                  type: "tuple",
-                  value: [scaleX, scaleY],
-                };
-                onUpdate("scale", value, options);
-              }
-            }}
+            onDelete={handleScaleDelete}
           />
           <EnhancedTooltip
             content={isScaleLinked ? "Unlink scale axes" : "Link scale axes"}
@@ -374,17 +375,7 @@ export const AnimationTransforms = ({
                 onUpdate("scale", newValue, options);
               }
             }}
-            onDelete={(options) => {
-              if (isScaleLinked) {
-                onDelete("scale", options);
-              } else {
-                const value = styles.scale ?? {
-                  type: "tuple",
-                  value: [scaleX, scaleY],
-                };
-                onUpdate("scale", value, options);
-              }
-            }}
+            onDelete={handleScaleDelete}
           />
         </Grid>
       </Grid>

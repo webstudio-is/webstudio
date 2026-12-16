@@ -219,10 +219,14 @@ export const toValue = (
       .map((keyframe, index) => {
         const offsetLabel = formatKeyframeOffset(offsets[index]);
         const declarations = Object.entries(keyframe.styles)
+          .map(
+            ([property, styleVal]) =>
+              [hyphenateProperty(property), styleVal] as const
+          )
           .sort(([left], [right]) => left.localeCompare(right))
           .map(
             ([property, styleVal]) =>
-              `${hyphenateProperty(property)}: ${toValue(styleVal, transformValue)}`
+              `${property}: ${toValue(styleVal, transformValue)}`
           )
           .join("; ");
         return declarations === ""

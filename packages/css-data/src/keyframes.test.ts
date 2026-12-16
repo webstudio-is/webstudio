@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  collectAnimationNamesInCssText,
   collectAnimationNamesInStyleValue,
   renameAnimationNamesInCssText,
   renameAnimationNamesInStyleValue,
@@ -145,6 +146,40 @@ describe("animation keyframes helpers", () => {
       renameAnimationNamesInCssText("animation", "1s none fadeIn", renameMap)
     ).toBe("1s none fadeIn-2");
     expect(
+      renameAnimationNamesInCssText(
+        "animation",
+        "1s fadeIn",
+        new Map([["fadeIn", "reverse"]])
+      )
+    ).toBe('1s "reverse"');
+    expect(
+      renameAnimationNamesInCssText("animation", "1s default", renameMap)
+    ).toBe("1s default");
+    expect(
+      renameAnimationNamesInCssText(
+        "animation",
+        "auto fadeIn scroll(), fadeIn auto linear view(), auto fadeIn --scroll-tl, auto scroll(), auto 200ms fadeIn scroll(), auto 200ms scroll()",
+        renameMap
+      )
+    ).toBe(
+      "auto fadeIn-2 scroll(), fadeIn-2 auto linear view(), auto fadeIn-2 --scroll-tl, auto scroll(), auto 200ms fadeIn-2 scroll(), auto 200ms scroll()"
+    );
+    expect(
+      Array.from(
+        collectAnimationNamesInCssText(
+          "animation",
+          "auto scroll(), auto 200ms scroll()"
+        )
+      )
+    ).toEqual([]);
+    expect(
+      renameAnimationNamesInCssText(
+        "animation",
+        "1s fadeIn, 1s fadeIn --scroll-tl",
+        new Map([["fadeIn", "--custom"]])
+      )
+    ).toBe('1s "--custom", 1s "--custom" --scroll-tl');
+    expect(
       renameAnimationNamesInCssText("animation", "inherit", renameMap)
     ).toBe("inherit");
   });
@@ -191,9 +226,80 @@ describe("animation keyframes helpers", () => {
           ],
         },
       },
-      { type: "unparsed", value: "linear(0 0%,1 100%)" },
+      { type: "unparsed", value: "linear(0 0%, 1 100%)" },
       { type: "keyword", value: "ease-out" },
     ]);
+
+    expect(
+      splitAnimationStyleValueLayers("animation-range-start", {
+        type: "unparsed",
+        value: "entry 0%, cover 10%",
+      })
+    ).toEqual([
+      {
+        type: "tuple",
+        value: [
+          { type: "keyword", value: "entry" },
+          { type: "unit", unit: "%", value: 0 },
+        ],
+      },
+      {
+        type: "tuple",
+        value: [
+          { type: "keyword", value: "cover" },
+          { type: "unit", unit: "%", value: 10 },
+        ],
+      },
+    ]);
+
+    expect(
+      splitAnimationStyleValueLayers("animation-range-start", {
+        type: "tuple",
+        value: [
+          { type: "keyword", value: "entry" },
+          { type: "unit", value: 20, unit: "%" },
+        ],
+      })
+    ).toEqual([
+      {
+        type: "tuple",
+        value: [
+          { type: "keyword", value: "entry" },
+          { type: "unit", value: 20, unit: "%" },
+        ],
+      },
+    ]);
+
+    expect(
+      Array.from(
+        collectAnimationNamesInStyleValue("animation", {
+          type: "tuple",
+          hidden: true,
+          value: [
+            { type: "unit", value: 1, unit: "s" },
+            { type: "unparsed", value: "fadeIn" },
+          ],
+        })
+      )
+    ).toEqual(["fadeIn"]);
+    expect(
+      renameAnimationNamesInStyleValue(
+        "animation",
+        {
+          type: "tuple",
+          hidden: true,
+          value: [
+            { type: "unit", value: 1, unit: "s" },
+            { type: "unparsed", value: "fadeIn" },
+          ],
+        },
+        new Map([["fadeIn", "fadeIn-2"]])
+      )
+    ).toEqual({
+      type: "unparsed",
+      value: "1s fadeIn-2",
+      hidden: true,
+    });
 
     expect(
       splitAnimationStyleValueLayers("animation-name", {

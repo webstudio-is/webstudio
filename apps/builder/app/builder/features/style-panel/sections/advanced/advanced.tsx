@@ -14,11 +14,14 @@ import { EllipsesIcon } from "@webstudio-is/icons";
 import {
   getKeyframesName,
   hyphenateProperty,
+  isAllowedKeyframesScope,
   isKeyframesProperty,
   toValue,
+  type CssProperty,
   type CssStyleMap,
   type KeyframesProperty,
   type KeyframesValue,
+  type StyleValue,
 } from "@webstudio-is/css-engine";
 import { camelCaseProperty } from "@webstudio-is/css-data";
 import { ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
@@ -29,16 +32,15 @@ import {
 } from "~/builder/shared/collapsible-section";
 import { $ephemeralStyles } from "~/canvas/stores";
 import {
-  executeRuntimeMutationSequence,
-  type RuntimeMutationOperation,
-} from "~/shared/instance-utils/data";
-import {
   createBatchUpdate,
   resetEphemeralStyles,
 } from "../../shared/use-style-data";
 import { useComputedStyles } from "../../shared/model";
 import { getDots } from "../../shared/style-section";
-import { $visibleAdvancedStyleDeclarations } from "./stores";
+import {
+  $visibleAdvancedGlobalKeyframes,
+  $visibleAdvancedStyleDeclarations,
+} from "./stores";
 import {
   $styleBlockEditorOpenFor,
   getStyleBlockSelectionKey,
@@ -56,7 +58,6 @@ import { useReadonly } from "../../shared/readonly";
 import { StyleBlockEditor } from "./style-block-editor";
 import {
   getOwnedEditableKeyframes,
-  isEligibleKeyframesName,
   type ApplyKeyframesChanges,
 } from "./keyframes-css";
 import type { ApplyChanges } from "~/builder/shared/css-editor/style-block-parse";
@@ -70,6 +71,7 @@ const sourceVisibilityOptions = [
   { key: "showCascadedStyles", label: "Show cascaded styles" },
   { key: "showPresetStyles", label: "Show preset styles" },
   { key: "showGlobalVariables", label: "Show global variables" },
+  { key: "showGlobalKeyframes", label: "Show global keyframes" },
 ] as const;
 
 const AdvancedStyleSection = (props: {
@@ -110,6 +112,9 @@ export const Section = () => {
   const visibleAdvancedStyleDeclarations = useStore(
     $visibleAdvancedStyleDeclarations
   );
+  const visibleAdvancedGlobalKeyframes = useStore(
+    $visibleAdvancedGlobalKeyframes
+  );
   const readonly = useReadonly();
   const settings = useStore($settings);
   const selectedInstance = useStore($selectedInstance);
@@ -124,11 +129,7 @@ export const Section = () => {
   const allowGlobalKeyframes =
     selectedInstance?.id === ROOT_INSTANCE_ID &&
     selectedStyleSource?.type !== "tag";
-  const previewPropertiesRef = useRef(new Set<string>());
-  const previewLocalStylesRef = useRef<CssStyleMap | undefined>();
-  const previewKeyframesRef = useRef<
-    Map<KeyframesProperty, KeyframesValue> | undefined
-  >();
+  const hasActivePreviewRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -166,161 +167,115 @@ export const Section = () => {
   const isCurrentSelection = () =>
     selectionKey !== undefined && selectionKey === getStyleBlockSelectionKey();
 
-  const handleApplyBlock = ({
-    oldStyles,
-    initialParsedStyles,
-    newStyles,
-    mentionedProperties,
-    canDelete,
-  }: ApplyChanges) => {
+  const clearEphemeralPreview = () => {
+    if (hasActivePreviewRef.current) {
+      resetEphemeralStyles();
+      hasActivePreviewRef.current = false;
+    }
+  };
+
+  const applyMapChanges = <
+    Property extends CssProperty,
+    Value extends StyleValue,
+  >(
+    batch: ReturnType<typeof createBatchUpdate>,
+    {
+      oldMap,
+      initialParsedMap,
+      newMap,
+      mentionedProperties,
+      canDelete,
+      stateless,
+      canSet,
+    }: {
+      oldMap: ReadonlyMap<Property, Value>;
+      initialParsedMap: ReadonlyMap<Property, Value>;
+      newMap: ReadonlyMap<Property, Value>;
+      mentionedProperties: ReadonlySet<Property>;
+      canDelete: boolean;
+      stateless?: boolean;
+      canSet?: (property: Property) => boolean;
+    }
+  ): Map<Property, Value> => {
+    const applied = new Map(oldMap);
+    const propertyOptions = stateless ? { stateless: true } : undefined;
+    for (const [property] of oldMap) {
+      if (
+        canDelete &&
+        !newMap.has(property) &&
+        !mentionedProperties.has(property)
+      ) {
+        batch.deleteProperty(property, propertyOptions);
+        applied.delete(property);
+      }
+    }
+    for (const [property, value] of newMap) {
+      if (canSet !== undefined && canSet(property) === false) {
+        continue;
+      }
+      const previous = oldMap.get(property);
+      const initialParsed = initialParsedMap.get(property);
+      if (
+        previous === undefined ||
+        initialParsed === undefined ||
+        toValue(initialParsed) !== toValue(value)
+      ) {
+        batch.setProperty(property, propertyOptions)(value);
+        applied.set(property, value);
+      }
+    }
+    return applied;
+  };
+
+  const handleApplyDocument = ({
+    styles: styleChanges,
+    keyframes: keyframeChanges,
+  }: {
+    styles: ApplyChanges;
+    keyframes?: ApplyKeyframesChanges;
+  }) => {
     if (!isCurrentSelection() || isStyleSourceLocked(selectedStyleSource)) {
       return;
     }
     const batch = createBatchUpdate();
-    const appliedStyles = new Map(oldStyles);
-    for (const [property] of oldStyles) {
-      if (
-        canDelete &&
-        !newStyles.has(property) &&
-        !mentionedProperties.has(property)
-      ) {
-        batch.deleteProperty(property);
-        appliedStyles.delete(property);
-      }
-    }
-    for (const [property, value] of newStyles) {
-      const previous = oldStyles.get(property);
-      const initialParsed = initialParsedStyles.get(property);
-      if (
-        previous === undefined ||
-        initialParsed === undefined ||
-        toValue(initialParsed) !== toValue(value)
-      ) {
-        batch.setProperty(property)(value);
-        appliedStyles.set(property, value);
-      }
-    }
+    const appliedStyles = applyMapChanges(batch, {
+      oldMap: styleChanges.oldStyles,
+      initialParsedMap: styleChanges.initialParsedStyles,
+      newMap: styleChanges.newStyles,
+      mentionedProperties: styleChanges.mentionedProperties,
+      canDelete: styleChanges.canDelete,
+    });
+
+    const appliedKeyframes =
+      keyframeChanges === undefined
+        ? undefined
+        : applyMapChanges(batch, {
+            oldMap: keyframeChanges.oldKeyframes,
+            initialParsedMap: keyframeChanges.initialParsedKeyframes,
+            newMap: keyframeChanges.newKeyframes,
+            mentionedProperties: keyframeChanges.mentionedProperties,
+            canDelete: keyframeChanges.canDelete,
+            stateless: true,
+            canSet: (property) =>
+              isAllowedKeyframesScope(
+                getKeyframesName(property),
+                allowGlobalKeyframes
+              ),
+          });
+
+    clearEphemeralPreview();
     batch.publish({ listed: true });
-    return appliedStyles;
+    return { appliedStyles, appliedKeyframes };
   };
 
-  const handleApplyKeyframes = ({
-    oldKeyframes,
-    initialParsedKeyframes,
-    newKeyframes,
-    mentionedProperties,
-    canDelete,
-  }: ApplyKeyframesChanges) => {
-    if (
-      !isCurrentSelection() ||
-      selectedInstance === undefined ||
-      selectedBreakpoint === undefined ||
-      selectedStyleSource === undefined ||
-      styleSourceSelector === undefined ||
-      isStyleSourceLocked(selectedStyleSource)
-    ) {
-      return;
-    }
-    const appliedKeyframes = new Map(oldKeyframes);
-    const deletions: Array<{
-      instanceId: string;
-      breakpoint: string;
-      property: KeyframesProperty;
-    }> = [];
-    const updates: Array<{
-      instanceId: string;
-      breakpoint: string;
-      property: KeyframesProperty;
-      value: KeyframesValue;
-    }> = [];
-
-    for (const [property] of oldKeyframes) {
-      if (
-        canDelete &&
-        !newKeyframes.has(property) &&
-        !mentionedProperties.has(property)
-      ) {
-        deletions.push({
-          instanceId: selectedInstance.id,
-          breakpoint: selectedBreakpoint.id,
-          property,
-        });
-        appliedKeyframes.delete(property);
-      }
-    }
-    for (const [property, value] of newKeyframes) {
-      const name = getKeyframesName(property);
-      if (!isEligibleKeyframesName(name, allowGlobalKeyframes)) {
-        continue;
-      }
-      const previous = oldKeyframes.get(property);
-      const initialParsed = initialParsedKeyframes.get(property);
-      if (
-        previous === undefined ||
-        initialParsed === undefined ||
-        toValue(initialParsed) !== toValue(value)
-      ) {
-        updates.push({
-          instanceId: selectedInstance.id,
-          breakpoint: selectedBreakpoint.id,
-          property,
-          value,
-        });
-        appliedKeyframes.set(property, value);
-      }
-    }
-
-    const operations: RuntimeMutationOperation[] = [];
-    if (updates.length > 0) {
-      operations.push({
-        id:
-          selectedStyleSource.type === "local"
-            ? "styles.updateDeclarations"
-            : "styles.updateSelectedDeclarations",
-        input: {
-          updates:
-            selectedStyleSource.type === "local"
-              ? updates
-              : updates.map((update) => ({
-                  ...update,
-                  styleSourceId: selectedStyleSource.id,
-                })),
-        },
-      });
-    }
-    if (deletions.length > 0) {
-      operations.push({
-        id:
-          selectedStyleSource.type === "local"
-            ? "styles.deleteDeclarations"
-            : "styles.deleteSelectedDeclarations",
-        input: {
-          deletions:
-            selectedStyleSource.type === "local"
-              ? deletions
-              : deletions.map((deletion) => ({
-                  ...deletion,
-                  styleSourceId: selectedStyleSource.id,
-                })),
-        },
-      });
-    }
-
-    if (operations.length > 0) {
-      $ephemeralStyles.set([]);
-      executeRuntimeMutationSequence(operations);
-    }
-    return appliedKeyframes;
-  };
-
-  const publishCombinedPreview = () => {
-    const previewStyles = previewLocalStylesRef.current;
-    const previewKeyframes = previewKeyframesRef.current;
+  const handlePreviewDocument = (preview?: {
+    styles?: CssStyleMap;
+    keyframes?: Map<KeyframesProperty, KeyframesValue>;
+  }) => {
+    const previewStyles = preview?.styles;
+    const previewKeyframes = preview?.keyframes;
     if (previewStyles === undefined && previewKeyframes === undefined) {
-      if (previewPropertiesRef.current.size > 0) {
-        resetEphemeralStyles();
-        previewPropertiesRef.current.clear();
-      }
+      clearEphemeralPreview();
       return;
     }
     if (
@@ -330,15 +285,11 @@ export const Section = () => {
       styleSourceSelector === undefined ||
       isStyleSourceLocked(selectedStyleSource)
     ) {
-      if (previewPropertiesRef.current.size > 0) {
-        resetEphemeralStyles();
-        previewPropertiesRef.current.clear();
-      }
+      clearEphemeralPreview();
       return;
     }
 
     const ephemeralStyles: ReturnType<typeof $ephemeralStyles.get> = [];
-    const previewKeys = new Set<string>();
 
     if (previewStyles !== undefined) {
       const savedStyles = new Map(
@@ -358,7 +309,6 @@ export const Section = () => {
             value,
             listed: true,
           });
-          previewKeys.add(`style:${property}`);
         }
       }
     }
@@ -369,7 +319,7 @@ export const Section = () => {
       );
       for (const [property, value] of previewKeyframes) {
         const name = getKeyframesName(property);
-        if (!isEligibleKeyframesName(name, allowGlobalKeyframes)) {
+        if (!isAllowedKeyframesScope(name, allowGlobalKeyframes)) {
           continue;
         }
         const saved = savedKeyframes.get(property);
@@ -381,7 +331,6 @@ export const Section = () => {
             property,
             value,
           });
-          previewKeys.add(`keyframes:${property}`);
         }
       }
       for (const { property, value } of blockKeyframes) {
@@ -393,38 +342,16 @@ export const Section = () => {
             property,
             value: { ...value, hidden: true },
           });
-          previewKeys.add(`keyframes:${property}`);
         }
       }
     }
 
-    if (previewKeys.size === 0) {
-      if (previewPropertiesRef.current.size > 0) {
-        resetEphemeralStyles();
-      }
-      previewPropertiesRef.current = previewKeys;
+    if (ephemeralStyles.length === 0) {
+      clearEphemeralPreview();
       return;
     }
-    if (
-      previewKeys.size !== previewPropertiesRef.current.size ||
-      [...previewKeys].some((key) => !previewPropertiesRef.current.has(key))
-    ) {
-      resetEphemeralStyles();
-    }
-    previewPropertiesRef.current = previewKeys;
+    hasActivePreviewRef.current = true;
     $ephemeralStyles.set(ephemeralStyles);
-  };
-
-  const handlePreviewBlock = (previewStyles?: CssStyleMap) => {
-    previewLocalStylesRef.current = previewStyles;
-    publishCombinedPreview();
-  };
-
-  const handlePreviewKeyframes = (
-    previewKeyframes?: Map<KeyframesProperty, KeyframesValue>
-  ) => {
-    previewKeyframesRef.current = previewKeyframes;
-    publishCombinedPreview();
   };
 
   return (
@@ -477,13 +404,12 @@ export const Section = () => {
             inline
             declarations={blockDeclarations}
             keyframes={blockKeyframes}
+            globalKeyframes={visibleAdvancedGlobalKeyframes}
             allowGlobalKeyframes={allowGlobalKeyframes}
             sourceDeclarations={visibleAdvancedStyleDeclarations}
             readonly={isReadonly}
-            onApply={handleApplyBlock}
-            onPreview={handlePreviewBlock}
-            onApplyKeyframes={handleApplyKeyframes}
-            onPreviewKeyframes={handlePreviewKeyframes}
+            onApplyDocument={handleApplyDocument}
+            onPreviewDocument={handlePreviewDocument}
             onMaximize={openStyleBlockEditor}
             searchStickyTop={theme.spacing[14]}
           />
@@ -494,13 +420,12 @@ export const Section = () => {
           key={selectionKey}
           declarations={blockDeclarations}
           keyframes={blockKeyframes}
+          globalKeyframes={visibleAdvancedGlobalKeyframes}
           allowGlobalKeyframes={allowGlobalKeyframes}
           sourceDeclarations={visibleAdvancedStyleDeclarations}
           readonly={isReadonly}
-          onApply={handleApplyBlock}
-          onPreview={handlePreviewBlock}
-          onApplyKeyframes={handleApplyKeyframes}
-          onPreviewKeyframes={handlePreviewKeyframes}
+          onApplyDocument={handleApplyDocument}
+          onPreviewDocument={handlePreviewDocument}
           open={editorOpenFor?.selectionKey === selectionKey}
           onOpenChange={(open) =>
             $styleBlockEditorOpenFor.set(

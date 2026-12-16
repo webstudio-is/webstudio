@@ -21,6 +21,23 @@ const getLayerLabel = (
   return undefined;
 };
 
+const reinsertHiddenLayers = (
+  original: StyleValue,
+  layers: LayerValueItem[]
+): boolean => {
+  if (original.type !== "layers") {
+    return false;
+  }
+  let inserted = false;
+  original.value.forEach((layer, index) => {
+    if (layer.hidden === true) {
+      inserted = true;
+      layers.splice(Math.min(index, layers.length), 0, layer);
+    }
+  });
+  return inserted;
+};
+
 const preserveAnimationNameLayerMetadata = (
   original: StyleValue | undefined,
   edited: StyleValue
@@ -40,7 +57,10 @@ const preserveAnimationNameLayerMetadata = (
     return edited;
   }
   const editedLayers = splitAnimationStyleValueLayers("animation-name", edited);
-  if (editedLayers.length === 0) {
+  if (
+    editedLayers.length === 0 &&
+    !(edited.type === "keyword" && edited.value.toLowerCase() === "none")
+  ) {
     return edited;
   }
   const visibleOriginalLayers = originalLayers.filter(
@@ -60,13 +80,8 @@ const preserveAnimationNameLayerMetadata = (
     }
     return layer;
   });
-  if (original.type === "layers") {
-    original.value.forEach((layer, index) => {
-      if (layer.hidden === true) {
-        preservedMetadata = true;
-        nextLayers.splice(Math.min(index, nextLayers.length), 0, layer);
-      }
-    });
+  if (reinsertHiddenLayers(original, nextLayers)) {
+    preservedMetadata = true;
   }
   if (preservedMetadata === false) {
     return edited;
@@ -84,7 +99,7 @@ const preserveAnimationNameLayerMetadata = (
   };
 };
 
-export const preserveAssetLayers = (
+export const preserveLayerMetadata = (
   stored: CssStyleMap,
   initiallyParsed: CssStyleMap,
   edited: CssStyleMap
@@ -143,11 +158,7 @@ export const preserveAssetLayers = (
         nextAssetIndex = assetIndex + 1;
       }
     });
-    original.value.forEach((layer, index) => {
-      if (layer.hidden === true) {
-        layers.splice(Math.min(index, layers.length), 0, layer);
-      }
-    });
+    reinsertHiddenLayers(original, layers);
     result.set(property, {
       ...value,
       value: layers,

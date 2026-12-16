@@ -32,6 +32,8 @@ describe("keyframes helpers", () => {
     expect(isValidKeyframesName("")).toBe(false);
     expect(isValidKeyframesName("none")).toBe(false);
     expect(isValidKeyframesName("NONE")).toBe(false);
+    expect(isValidKeyframesName("default")).toBe(false);
+    expect(isValidKeyframesName("DEFAULT")).toBe(false);
     expect(isValidKeyframesName("initial")).toBe(false);
     expect(isValidKeyframesName("inherit")).toBe(false);
     expect(isValidKeyframesName("unset")).toBe(false);
@@ -49,6 +51,9 @@ describe("keyframes helpers", () => {
     expect(namedLocalName).toBe("ws-kf-hero-fade-abcdefgh");
     expect(isValidKeyframesName(namedLocalName)).toBe(true);
     expect(getLocalKeyframesCustomName(namedLocalName)).toBe("hero-fade");
+    expect(
+      getLocalKeyframesCustomName(createLocalKeyframesName("abc", "hero-fade"))
+    ).toBe("hero-fade");
     expect(getLocalKeyframesCustomName(localName)).toBeUndefined();
     expect(getLocalKeyframesCustomName("ws-kf---custom-abcdefgh")).toBe(
       "--custom"
@@ -120,5 +125,30 @@ describe("keyframes helpers", () => {
     sheet.deleteKeyframesRule("k1");
     sheet.deleteKeyframesRule("k2");
     expect(sheet.cssText).toBe("");
+
+    // Unknown breakpoints are skipped, invalid names are omitted, and camelCase
+    // stop properties are hyphenated before vendor prefixing.
+    sheet.setKeyframesRule("unknownBp", "fadeIn", value, "deleted-bp");
+    sheet.setKeyframesRule("invalidName", "bad name", value, "base");
+    sheet.setKeyframesRule(
+      "prefixed",
+      "blurIn",
+      {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: {
+              backdropFilter: { type: "unparsed", value: "blur(4px)" },
+            },
+          },
+        ],
+      },
+      "base"
+    );
+    expect(sheet.cssText).not.toContain("@keyframes fadeIn");
+    expect(sheet.cssText).not.toContain("@keyframes bad name");
+    expect(sheet.cssText).toContain("-webkit-backdrop-filter: blur(4px)");
+    expect(sheet.cssText).toContain("backdrop-filter: blur(4px)");
   });
 });

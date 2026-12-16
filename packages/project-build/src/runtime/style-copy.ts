@@ -4,6 +4,7 @@ import {
   getKeyframesName,
   isKeyframesProperty,
   isLocalKeyframesName,
+  isStatelessKeyframesState,
   toKeyframesProperty,
   toValue,
 } from "@webstudio-is/css-engine";
@@ -33,24 +34,190 @@ export type RootStyleConflict = {
   incomingStyle: StyleDecl;
 };
 
-const findLocalStyleSourceIds = ({
-  instanceId,
-  styleSourceSelections,
+export const isGlobalKeyframesDecl = (
+  style: Pick<StyleDecl, "property" | "state">
+): boolean =>
+  isKeyframesProperty(style.property) &&
+  isLocalKeyframesName(getKeyframesName(style.property)) === false &&
+  isStatelessKeyframesState(style.state);
+
+const getLocalKeyframeName = (
+  property: StyleDecl["property"]
+): string | undefined => {
+  if (isKeyframesProperty(property) === false) {
+    return undefined;
+  }
+  const name = getKeyframesName(property);
+  return isLocalKeyframesName(name) ? name : undefined;
+};
+
+const groupLocalKeyframesBySource = (
+  styleDecls: Iterable<StyleDecl>,
+  includeSourceId: (styleSourceId: StyleSource["id"]) => boolean
+): Map<StyleSource["id"], Array<{ styleDecl: StyleDecl; name: string }>> => {
+  const grouped = new Map<
+    StyleSource["id"],
+    Array<{ styleDecl: StyleDecl; name: string }>
+  >();
+  for (const styleDecl of styleDecls) {
+    if (includeSourceId(styleDecl.styleSourceId) === false) {
+      continue;
+    }
+    const name = getLocalKeyframeName(styleDecl.property);
+    if (name === undefined) {
+      continue;
+    }
+    let list = grouped.get(styleDecl.styleSourceId);
+    if (list === undefined) {
+      list = [];
+      grouped.set(styleDecl.styleSourceId, list);
+    }
+    list.push({ styleDecl, name });
+  }
+  return grouped;
+};
+
+const getFragmentRootStyleSets = ({
   styleSources,
+  styleSourceSelections,
 }: {
-  instanceId: Instance["id"];
-  styleSourceSelections: Iterable<StyleSourceSelection>;
-  styleSources: Iterable<StyleSource>;
+  styleSources: StyleSource[];
+  styleSourceSelections: StyleSourceSelection[];
 }) => {
-  const localStyleSourceIds = new Set(
-    Array.from(styleSources)
+  const rootValues =
+    styleSourceSelections.find(
+      (selection) => selection.instanceId === ROOT_INSTANCE_ID
+    )?.values ?? [];
+  const localIds = new Set(
+    styleSources
       .filter((styleSource) => styleSource.type === "local")
       .map((styleSource) => styleSource.id)
   );
-  const selection = Array.from(styleSourceSelections).find(
-    (candidate) => candidate.instanceId === instanceId
+  const rootSelectionIds = new Set(rootValues);
+  const rootLocalIds = new Set(rootValues.filter((id) => localIds.has(id)));
+  return { rootValues, rootSelectionIds, rootLocalIds };
+};
+
+const isFragmentRootStyleDecl = (
+  style: Pick<StyleDecl, "styleSourceId" | "property" | "state">,
+  {
+    rootSelectionIds,
+    rootLocalIds,
+  }: {
+    rootSelectionIds: ReadonlySet<StyleSource["id"]>;
+    rootLocalIds: ReadonlySet<StyleSource["id"]>;
+  }
+): boolean =>
+  isGlobalKeyframesDecl(style)
+    ? rootSelectionIds.has(style.styleSourceId)
+    : rootLocalIds.has(style.styleSourceId);
+
+export const hasFragmentRootStyles = (fragment: {
+  styleSources: StyleSource[];
+  styleSourceSelections: StyleSourceSelection[];
+  styles: StyleDecl[];
+}): boolean => {
+  const rootStyleSets = getFragmentRootStyleSets(fragment);
+  if (rootStyleSets.rootSelectionIds.size === 0) {
+    return false;
+  }
+  return fragment.styles.some((style) =>
+    isFragmentRootStyleDecl(style, rootStyleSets)
   );
-  return selection?.values.filter((id) => localStyleSourceIds.has(id)) ?? [];
+};
+
+export const buildLocalKeyframeRenameMap = (
+  styleDecls: Iterable<StyleDecl>,
+  createNewId: () => string = createNanoId
+): Map<string, string> => {
+  const renameMap = new Map<string, string>();
+  for (const styleDecl of styleDecls) {
+    const name = getLocalKeyframeName(styleDecl.property);
+    if (name === undefined || renameMap.has(name)) {
+      continue;
+    }
+    renameMap.set(
+      name,
+      createLocalKeyframesName(createNewId(), getLocalKeyframesCustomName(name))
+    );
+  }
+  return renameMap;
+};
+
+export const applyKeyframeRename = (
+  styleDecl: StyleDecl,
+  renameMap: ReadonlyMap<string, string> | undefined
+): Pick<StyleDecl, "property" | "value"> => {
+  if (renameMap === undefined || renameMap.size === 0) {
+    return { property: styleDecl.property, value: styleDecl.value };
+  }
+  if (isKeyframesProperty(styleDecl.property)) {
+    const renamed = renameMap.get(getKeyframesName(styleDecl.property));
+    if (renamed !== undefined) {
+      return { property: toKeyframesProperty(renamed), value: styleDecl.value };
+    }
+    return { property: styleDecl.property, value: styleDecl.value };
+  }
+  return {
+    property: styleDecl.property,
+    value: renameAnimationNamesInStyleValue(
+      styleDecl.property,
+      styleDecl.value,
+      renameMap
+    ),
+  };
+};
+
+const collectWinningRootGlobalKeyframes = ({
+  fragmentStyles,
+  mergedBreakpointIds,
+  incomingOrder,
+  resolveSourceId,
+}: {
+  fragmentStyles: StyleDecl[];
+  mergedBreakpointIds: Map<Breakpoint["id"], Breakpoint["id"]>;
+  incomingOrder: readonly StyleSource["id"][];
+  resolveSourceId?: (
+    styleSourceId: StyleSource["id"]
+  ) => StyleSource["id"] | undefined;
+}) => {
+  const winners = new Map<
+    string,
+    {
+      styleDecl: StyleDecl;
+      targetSourceId: StyleSource["id"];
+      targetBreakpointId: Breakpoint["id"];
+      orderIndex: number;
+    }
+  >();
+  for (const styleDecl of fragmentStyles) {
+    if (isGlobalKeyframesDecl(styleDecl) === false) {
+      continue;
+    }
+    const orderIndex = incomingOrder.lastIndexOf(styleDecl.styleSourceId);
+    if (orderIndex === -1) {
+      continue;
+    }
+    const targetSourceId = resolveSourceId
+      ? resolveSourceId(styleDecl.styleSourceId)
+      : styleDecl.styleSourceId;
+    if (targetSourceId === undefined) {
+      continue;
+    }
+    const targetBreakpointId =
+      mergedBreakpointIds.get(styleDecl.breakpointId) ?? styleDecl.breakpointId;
+    const key = `${targetBreakpointId}:${styleDecl.property}`;
+    const existing = winners.get(key);
+    if (existing === undefined || orderIndex >= existing.orderIndex) {
+      winners.set(key, {
+        styleDecl,
+        targetSourceId,
+        targetBreakpointId,
+        orderIndex,
+      });
+    }
+  }
+  return winners;
 };
 
 export const detectRootStyleConflicts = ({
@@ -70,65 +237,81 @@ export const detectRootStyleConflicts = ({
   existingStyles: Styles;
   mergedBreakpointIds: Map<Breakpoint["id"], Breakpoint["id"]>;
 }): RootStyleConflict[] => {
-  const incomingStyleSourceIds = new Set(
-    findLocalStyleSourceIds({
-      instanceId: ROOT_INSTANCE_ID,
-      styleSourceSelections: fragmentStyleSourceSelections,
-      styleSources: fragmentStyleSources,
-    })
-  );
+  const incomingRootStyleSets = getFragmentRootStyleSets({
+    styleSources: fragmentStyleSources,
+    styleSourceSelections: fragmentStyleSourceSelections,
+  });
   const existingRootSelection =
     existingStyleSourceSelections.get(ROOT_INSTANCE_ID);
   const existingRootStyleSourceIds = existingRootSelection?.values ?? [];
-  const existingStyleSourceId = findLocalStyleSourceIds({
-    instanceId: ROOT_INSTANCE_ID,
-    styleSourceSelections: existingStyleSourceSelections.values(),
-    styleSources: existingStyleSources.values(),
-  }).at(-1);
+  let existingStyleSourceId: StyleSource["id"] | undefined;
+  for (const id of existingRootStyleSourceIds) {
+    if (existingStyleSources.get(id)?.type === "local") {
+      existingStyleSourceId = id;
+    }
+  }
   if (
-    incomingStyleSourceIds.size === 0 ||
-    (existingStyleSourceId === undefined &&
-      existingRootStyleSourceIds.length === 0)
+    incomingRootStyleSets.rootSelectionIds.size === 0 ||
+    existingRootStyleSourceIds.length === 0
   ) {
     return [];
   }
 
   const conflicts: RootStyleConflict[] = [];
-  for (const incomingStyle of fragmentStyles) {
-    if (incomingStyleSourceIds.has(incomingStyle.styleSourceId) === false) {
-      continue;
-    }
-    const targetBreakpointId =
-      mergedBreakpointIds.get(incomingStyle.breakpointId) ??
-      incomingStyle.breakpointId;
-    let existingStyle: StyleDecl | undefined;
-    if (isKeyframesProperty(incomingStyle.property)) {
-      for (
-        let index = existingRootStyleSourceIds.length - 1;
-        index >= 0;
-        index -= 1
+  if (existingStyleSourceId !== undefined) {
+    for (const incomingStyle of fragmentStyles) {
+      if (
+        isGlobalKeyframesDecl(incomingStyle) ||
+        incomingRootStyleSets.rootLocalIds.has(incomingStyle.styleSourceId) ===
+          false
       ) {
-        const candidate = existingStyles.get(
-          getStyleDeclKey({
-            ...incomingStyle,
-            styleSourceId: existingRootStyleSourceIds[index],
-            breakpointId: targetBreakpointId,
-            state: undefined,
-          })
-        );
-        if (candidate !== undefined) {
-          existingStyle = candidate;
-          break;
-        }
+        continue;
       }
-    } else if (existingStyleSourceId !== undefined) {
-      existingStyle = existingStyles.get(
+      const targetBreakpointId =
+        mergedBreakpointIds.get(incomingStyle.breakpointId) ??
+        incomingStyle.breakpointId;
+      const existingStyle = existingStyles.get(
         getStyleDeclKey({
           ...incomingStyle,
           styleSourceId: existingStyleSourceId,
           breakpointId: targetBreakpointId,
         })
       );
+      if (
+        existingStyle !== undefined &&
+        toValue(existingStyle.value) !== toValue(incomingStyle.value)
+      ) {
+        conflicts.push({ existingStyle, incomingStyle });
+      }
+    }
+  }
+  const incomingGlobalKeyframesWinners = collectWinningRootGlobalKeyframes({
+    fragmentStyles,
+    mergedBreakpointIds,
+    incomingOrder: incomingRootStyleSets.rootValues,
+  });
+  for (const {
+    styleDecl: incomingStyle,
+    targetBreakpointId,
+  } of incomingGlobalKeyframesWinners.values()) {
+    let existingStyle: StyleDecl | undefined;
+    for (
+      let index = existingRootStyleSourceIds.length - 1;
+      index >= 0;
+      index -= 1
+    ) {
+      const candidate = existingStyles.get(
+        getStyleDeclKey({
+          ...incomingStyle,
+          styleSourceId: existingRootStyleSourceIds[index],
+          breakpointId: targetBreakpointId,
+          state: undefined,
+        })
+      );
+      if (candidate !== undefined) {
+        existingStyle = candidate;
+        break;
+      }
     }
     if (
       existingStyle !== undefined &&
@@ -498,7 +681,7 @@ export const insertTokenStyleSources = ({
   breakpoints,
   mergedBreakpointIds,
   conflictResolution = "theirs",
-  createId,
+  createId = createNanoId,
 }: {
   fragmentStyleSources: StyleSource[];
   fragmentStyles: StyleDecl[];
@@ -527,12 +710,61 @@ export const insertTokenStyleSources = ({
     styleSources.set(id, styleSource);
   }
 
+  const localKeyframeOwners = new Map<string, Set<StyleSource["id"]>>();
+  const recordLocalKeyframeOwner = (
+    name: string,
+    ownerId: StyleSource["id"]
+  ) => {
+    let owners = localKeyframeOwners.get(name);
+    if (owners === undefined) {
+      owners = new Set();
+      localKeyframeOwners.set(name, owners);
+    }
+    owners.add(ownerId);
+  };
+  for (const styleDecl of styles.values()) {
+    const name = getLocalKeyframeName(styleDecl.property);
+    if (name !== undefined) {
+      recordLocalKeyframeOwner(name, styleDecl.styleSourceId);
+    }
+  }
+  const clonedTokenKeyframeRenames = new Map<string, Map<string, string>>();
+  const localKeyframesByTokenSourceId = groupLocalKeyframesBySource(
+    fragmentStyles,
+    (styleSourceId) => styleSourceIds.has(styleSourceId)
+  );
+  for (const [sourceId, entries] of localKeyframesByTokenSourceId) {
+    const targetId = styleSourceIdMap.get(sourceId) ?? sourceId;
+    const colliding = entries
+      .filter(({ name }) => {
+        const owners = localKeyframeOwners.get(name);
+        return owners !== undefined && owners.has(targetId) === false;
+      })
+      .map(({ styleDecl }) => styleDecl);
+    const renameMap =
+      colliding.length > 0
+        ? buildLocalKeyframeRenameMap(colliding, createId)
+        : undefined;
+    if (renameMap !== undefined) {
+      clonedTokenKeyframeRenames.set(sourceId, renameMap);
+    }
+    for (const { name } of entries) {
+      recordLocalKeyframeOwner(renameMap?.get(name) ?? name, targetId);
+    }
+  }
+
   for (const styleDecl of fragmentStyles) {
     if (styleSourceIds.has(styleDecl.styleSourceId) === false) {
       continue;
     }
+    const renamed = applyKeyframeRename(
+      styleDecl,
+      clonedTokenKeyframeRenames.get(styleDecl.styleSourceId)
+    );
     const newStyleDecl: StyleDecl = {
       ...styleDecl,
+      property: renamed.property,
+      value: renamed.value,
       breakpointId:
         mergedBreakpointIds.get(styleDecl.breakpointId) ??
         styleDecl.breakpointId,
@@ -663,6 +895,14 @@ export const insertLocalStyleSourcesWithNewIds = ({
     StyleSource["id"],
     StyleSource["id"]
   >();
+  const mergedRootLocalStyleSourceIds = new Set<StyleSource["id"]>();
+  let rootCascadeContext:
+    | {
+        finalOrder: StyleSource["id"][];
+        incomingOrder: StyleSource["id"][];
+        incomingSourceIdToTargetId: Map<StyleSource["id"], StyleSource["id"]>;
+      }
+    | undefined;
   const copyableContentModeLocalStyleSourceIds = new Set<StyleSource["id"]>();
   if (contentMode) {
     for (const styleDecl of fragmentStyles) {
@@ -720,6 +960,7 @@ export const insertLocalStyleSourcesWithNewIds = ({
         ) {
           // write local styles into existing local style source
           styleSourceId = existingLocalStyleSource.id;
+          mergedRootLocalStyleSourceIds.add(newLocalStyleSource.id);
         } else {
           // create new local styles
           const newId = createId();
@@ -745,16 +986,34 @@ export const insertLocalStyleSourcesWithNewIds = ({
     if (contentMode && newStyleSourceIds.length === 0) {
       continue;
     }
+    const mergedValues =
+      contentMode === false && instanceId === ROOT_INSTANCE_ID
+        ? Array.from(new Set([...existingStyleSourceIds, ...newStyleSourceIds]))
+        : newStyleSourceIds;
+    if (contentMode === false && instanceId === ROOT_INSTANCE_ID) {
+      const incomingSourceIdToTargetId = new Map<
+        StyleSource["id"],
+        StyleSource["id"]
+      >();
+      for (const sourceId of values) {
+        incomingSourceIdToTargetId.set(
+          sourceId,
+          newLocalStyleSourceIds.get(sourceId) ??
+            styleSourceIdMap.get(sourceId) ??
+            sourceId
+        );
+      }
+      rootCascadeContext = {
+        finalOrder: mergedValues,
+        incomingOrder: values,
+        incomingSourceIdToTargetId,
+      };
+    }
     styleSourceSelections.set(targetInstanceId, {
       instanceId: targetInstanceId,
       // Global root is shared by every page, so importing a fragment must
       // preserve its existing tokens and their cascade order.
-      values:
-        contentMode === false && instanceId === ROOT_INSTANCE_ID
-          ? Array.from(
-              new Set([...existingStyleSourceIds, ...newStyleSourceIds])
-            )
-          : newStyleSourceIds,
+      values: mergedValues,
     });
   }
 
@@ -762,65 +1021,33 @@ export const insertLocalStyleSourcesWithNewIds = ({
     StyleSource["id"],
     Map<string, string>
   >();
-  for (const styleDecl of fragmentStyles) {
-    if (
-      newLocalStyleSourceIds.has(styleDecl.styleSourceId) === false ||
-      isKeyframesProperty(styleDecl.property) === false
-    ) {
-      continue;
-    }
-    const targetStyleSourceId = newLocalStyleSourceIds.get(
-      styleDecl.styleSourceId
+  const localKeyframesByClonedSource = groupLocalKeyframesBySource(
+    fragmentStyles,
+    (styleSourceId) =>
+      newLocalStyleSourceIds.has(styleSourceId) &&
+      mergedRootLocalStyleSourceIds.has(styleSourceId) === false
+  );
+  for (const [sourceId, entries] of localKeyframesByClonedSource) {
+    clonedLocalKeyframeRenames.set(
+      sourceId,
+      buildLocalKeyframeRenameMap(
+        entries.map(({ styleDecl }) => styleDecl),
+        createId
+      )
     );
-    // Only rename private local keyframes when cloning into a fresh local style source
-    // (not when merging into an existing :root local style source).
-    if (
-      targetStyleSourceId === undefined ||
-      targetStyleSourceId === styleDecl.styleSourceId
-    ) {
-      continue;
-    }
-    const name = getKeyframesName(styleDecl.property);
-    if (isLocalKeyframesName(name) === false) {
-      continue;
-    }
-    let renameMap = clonedLocalKeyframeRenames.get(styleDecl.styleSourceId);
-    if (renameMap === undefined) {
-      renameMap = new Map();
-      clonedLocalKeyframeRenames.set(styleDecl.styleSourceId, renameMap);
-    }
-    if (renameMap.has(name) === false) {
-      renameMap.set(
-        name,
-        createLocalKeyframesName(createId(), getLocalKeyframesCustomName(name))
-      );
-    }
   }
 
   for (const styleDecl of fragmentStyles) {
     const { breakpointId, styleSourceId } = styleDecl;
     if (newLocalStyleSourceIds.has(styleDecl.styleSourceId)) {
-      const renameMap = clonedLocalKeyframeRenames.get(styleSourceId);
-      let nextProperty = styleDecl.property;
-      let nextValue = styleDecl.value;
-      if (renameMap !== undefined && renameMap.size > 0) {
-        if (isKeyframesProperty(styleDecl.property)) {
-          const renamed = renameMap.get(getKeyframesName(styleDecl.property));
-          if (renamed !== undefined) {
-            nextProperty = toKeyframesProperty(renamed);
-          }
-        } else {
-          nextValue = renameAnimationNamesInStyleValue(
-            styleDecl.property,
-            styleDecl.value,
-            renameMap
-          );
-        }
-      }
+      const renamed = applyKeyframeRename(
+        styleDecl,
+        clonedLocalKeyframeRenames.get(styleSourceId)
+      );
       const newStyleDecl: StyleDecl = {
         ...styleDecl,
-        property: nextProperty,
-        value: nextValue,
+        property: renamed.property,
+        value: renamed.value,
         styleSourceId:
           newLocalStyleSourceIds.get(styleSourceId) ?? styleSourceId,
         breakpointId: contentMode
@@ -834,6 +1061,63 @@ export const insertLocalStyleSourcesWithNewIds = ({
         continue;
       }
       styles.set(getStyleDeclKey(newStyleDecl), newStyleDecl);
+    }
+  }
+
+  // Clear shadowed :root global @keyframes on sources ordered after the
+  // winning incoming target source so accepted incoming @keyframes take effect
+  // without reordering existing :root tokens.
+  if (rootCascadeContext !== undefined) {
+    const { finalOrder, incomingOrder, incomingSourceIdToTargetId } =
+      rootCascadeContext;
+    const incomingWinners = collectWinningRootGlobalKeyframes({
+      fragmentStyles,
+      mergedBreakpointIds,
+      incomingOrder,
+      resolveSourceId: (styleSourceId) =>
+        incomingSourceIdToTargetId.get(styleSourceId),
+    });
+    for (const {
+      styleDecl,
+      targetSourceId,
+      targetBreakpointId,
+    } of incomingWinners.values()) {
+      const finalIndex = finalOrder.indexOf(targetSourceId);
+      if (finalIndex === -1 || finalIndex === finalOrder.length - 1) {
+        continue;
+      }
+      const incomingValue = toValue(styleDecl.value);
+      const targetDecl = styles.get(
+        getStyleDeclKey({
+          ...styleDecl,
+          styleSourceId: targetSourceId,
+          breakpointId: targetBreakpointId,
+          state: undefined,
+        })
+      );
+      if (
+        targetDecl === undefined ||
+        toValue(targetDecl.value) !== incomingValue
+      ) {
+        continue;
+      }
+      for (let index = finalOrder.length - 1; index > finalIndex; index -= 1) {
+        const laterSourceId = finalOrder[index];
+        const shadowedKey = getStyleDeclKey({
+          ...styleDecl,
+          styleSourceId: laterSourceId,
+          breakpointId: targetBreakpointId,
+          state: undefined,
+        });
+        const shadowed = styles.get(shadowedKey);
+        if (shadowed === undefined) {
+          continue;
+        }
+        if (toValue(shadowed.value) === incomingValue) {
+          break;
+        }
+        styles.delete(shadowedKey);
+      }
     }
   }
 };

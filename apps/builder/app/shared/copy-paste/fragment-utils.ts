@@ -1,6 +1,7 @@
-import { ROOT_INSTANCE_ID, type WebstudioFragment } from "@webstudio-is/sdk";
+import type { WebstudioFragment } from "@webstudio-is/sdk";
 import {
   breakpointPasteLimitWarning,
+  hasFragmentRootStyles,
   resolveFragmentRootStyleConflicts,
   type FragmentContentModelWarning,
 } from "@webstudio-is/project-build/runtime";
@@ -15,29 +16,6 @@ import { resolveRootStyleConflicts } from "../resolve-root-style-conflicts";
 
 export const hasFragmentData = (fragment: WebstudioFragment) =>
   fragment.children.length > 0 || fragment.styleSources.length > 0;
-
-const hasFragmentRootLocalStyles = (fragment: WebstudioFragment) => {
-  const rootSelection = fragment.styleSourceSelections.find(
-    (selection) => selection.instanceId === ROOT_INSTANCE_ID
-  );
-  if (rootSelection === undefined || rootSelection.values.length === 0) {
-    return false;
-  }
-  const localStyleSourceIds = new Set(
-    fragment.styleSources
-      .filter((styleSource) => styleSource.type === "local")
-      .map((styleSource) => styleSource.id)
-  );
-  const rootLocalStyleSourceIds = new Set(
-    rootSelection.values.filter((id) => localStyleSourceIds.has(id))
-  );
-  if (rootLocalStyleSourceIds.size === 0) {
-    return false;
-  }
-  return fragment.styles.some((style) =>
-    rootLocalStyleSourceIds.has(style.styleSourceId)
-  );
-};
 
 export const reportFragmentContentModelWarnings = (
   warnings: FragmentContentModelWarning[]
@@ -60,12 +38,8 @@ export const insertFragmentWithBreakpointWarning = async (
   fragment: WebstudioFragment,
   insertable?: Insertable
 ) => {
-  const conflictResolution = await resolveFragmentTokenConflicts(fragment);
-  if (conflictResolution === "cancel") {
-    return false;
-  }
   let resolvedFragment = fragment;
-  if (hasFragmentRootLocalStyles(fragment)) {
+  if (hasFragmentRootStyles(fragment)) {
     const targetData = getWebstudioData();
     const rootStyleConflictResolution = await resolveRootStyleConflicts({
       fragment,
@@ -80,6 +54,11 @@ export const insertFragmentWithBreakpointWarning = async (
       targetData,
       resolution: rootStyleConflictResolution,
     });
+  }
+  const conflictResolution =
+    await resolveFragmentTokenConflicts(resolvedFragment);
+  if (conflictResolution === "cancel") {
+    return false;
   }
   return insertWebstudioFragmentAt(
     resolvedFragment,

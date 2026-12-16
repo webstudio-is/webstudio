@@ -149,4 +149,27 @@ test("validates @keyframes declarations and rejects malformed keyframes", () => 
       new Map([["statefulKeyframes", statefulKeyframes]])
     ).success
   ).toBe(false);
+
+  // Keyframes values are rejected on non-@keyframes properties and inside stops.
+  expect(
+    parseGeneratedStyleDeclaration({
+      property: "color",
+      value: { type: "keyframes", value: [] },
+    }).errors
+  ).toEqual(["Keyframes style value requires a @keyframes property"]);
+  expect(
+    parseGeneratedStyleDeclaration({
+      property: "--foo",
+      value: validKeyframes.value,
+    }).errors
+  ).toEqual(["Keyframes style value requires a @keyframes property"]);
+  expect(
+    parseGeneratedStyleDeclaration({
+      ...validKeyframes,
+      value: {
+        type: "keyframes",
+        value: [{ offset: 0, styles: { "--foo": validKeyframes.value } }],
+      },
+    }).errors
+  ).toEqual(["Keyframes style value requires a @keyframes property"]);
 });

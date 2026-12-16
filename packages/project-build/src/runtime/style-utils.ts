@@ -1,8 +1,20 @@
-import type { StyleProperty, StyleValue } from "@webstudio-is/css-engine";
+import {
+  generateStyleMap,
+  getKeyframesName,
+  hyphenateProperty,
+  isKeyframesProperty,
+  isStatelessKeyframesState,
+  isValidKeyframesName,
+  toValue,
+  type KeyframesValue,
+  type StyleProperty,
+  type StyleValue,
+} from "@webstudio-is/css-engine";
 import {
   camelCaseProperty,
   cssTryParseValue,
   parseCssValue,
+  parseSingleCssDeclaration,
   type ParsedStyleDecl,
 } from "@webstudio-is/css-data";
 import { generate, walk, type CssNode } from "css-tree";
@@ -15,6 +27,105 @@ import type {
   StyleSourceSelection,
   StyleSourceSelections,
 } from "@webstudio-is/sdk";
+
+export const KEYFRAMES_VALUE_REQUIRES_AT_KEYFRAMES_ERROR =
+  "Keyframes style value requires a @keyframes property";
+
+export const isKeyframesStyleValue = (value: unknown): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  (value as { type?: unknown }).type === "keyframes";
+
+export const normalizeKeyframesValue = <T>(value: T): T => {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    (value as { type?: unknown }).type !== "keyframes" ||
+    Array.isArray((value as { value?: unknown }).value) === false
+  ) {
+    return value;
+  }
+  const keyframes = value as unknown as KeyframesValue;
+  return {
+    ...keyframes,
+    value: keyframes.value.map((keyframe) => {
+      if (
+        typeof keyframe !== "object" ||
+        keyframe === null ||
+        Array.isArray(keyframe) ||
+        typeof keyframe.styles !== "object" ||
+        keyframe.styles === null ||
+        Array.isArray(keyframe.styles)
+      ) {
+        return keyframe;
+      }
+      return {
+        ...keyframe,
+        styles: Object.fromEntries(
+          Object.entries(keyframe.styles).map(([stopProperty, stopValue]) => [
+            camelCaseProperty(stopProperty as StyleDecl["property"]),
+            stopValue,
+          ])
+        ),
+      };
+    }),
+  } as unknown as T;
+};
+
+export const parseGeneratedStyleDeclaration = ({
+  property,
+  value,
+  state,
+}: Pick<StyleDecl, "property" | "value" | "state">): {
+  declaration?: { property: string; value: string };
+  errors: string[];
+} => {
+  if (isKeyframesProperty(property)) {
+    if (isStatelessKeyframesState(state) === false) {
+      return {
+        errors: ["Keyframes declarations cannot have a state selector"],
+      };
+    }
+    const name = getKeyframesName(property);
+    if (isValidKeyframesName(name) === false) {
+      return { errors: [`Invalid keyframes name "${name}"`] };
+    }
+    if (value.type !== "keyframes") {
+      return { errors: ["Expected keyframes style value"] };
+    }
+    for (const keyframe of value.value) {
+      if (
+        keyframe.offset !== undefined &&
+        (Number.isFinite(keyframe.offset) === false ||
+          keyframe.offset < 0 ||
+          keyframe.offset > 1)
+      ) {
+        return { errors: ["Invalid keyframe offset"] };
+      }
+      for (const [stopProperty, stopValue] of Object.entries(keyframe.styles)) {
+        if (isKeyframesProperty(stopProperty)) {
+          return { errors: ["Nested keyframes are not allowed"] };
+        }
+        const stopResult = parseGeneratedStyleDeclaration({
+          property: stopProperty as StyleDecl["property"],
+          value: stopValue,
+        });
+        if (stopResult.errors.length > 0) {
+          return stopResult;
+        }
+      }
+    }
+    return {
+      declaration: { property, value: toValue(value) },
+      errors: [],
+    };
+  }
+  if (value.type === "keyframes") {
+    return { errors: [KEYFRAMES_VALUE_REQUIRES_AT_KEYFRAMES_ERROR] };
+  }
+  const declarationCss = generateStyleMap(new Map([[property, value]]));
+  return parseSingleCssDeclaration(declarationCss, hyphenateProperty(property));
+};
 
 export const getUniqueNameWithSuffix = (
   name: string,

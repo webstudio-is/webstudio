@@ -9,6 +9,7 @@ import {
   hyphenateProperty,
   isKeyframesProperty,
   isLocalKeyframesName,
+  isStatelessKeyframesState,
   toValue,
   toVarFallback,
   type CssProperty,
@@ -17,6 +18,7 @@ import {
   type StyleValue,
   type VarValue,
 } from "@webstudio-is/css-engine";
+import { isBaseWidthBreakpoint } from "@webstudio-is/project-build/runtime";
 import {
   getHtmlTagFromInstance,
   ROOT_INSTANCE_ID,
@@ -353,12 +355,15 @@ export const $computedStyleDeclarations = computed(
   }
 );
 
-const isBaseBreakpoint = (breakpoint: Breakpoint): boolean =>
-  breakpoint.minWidth === undefined &&
-  breakpoint.maxWidth === undefined &&
-  breakpoint.condition === undefined;
+export const defaultKeyframesValue: KeyframesValue = {
+  type: "keyframes",
+  value: [
+    { offset: 0, styles: {} },
+    { offset: 1, styles: {} },
+  ],
+};
 
-const doesBreakpointApplyTo = (
+export const doesBreakpointApplyTo = (
   defBreakpointId: string,
   targetBreakpointId: string,
   breakpoints: ReadonlyMap<string, Breakpoint>
@@ -370,7 +375,7 @@ const doesBreakpointApplyTo = (
   if (defBp === undefined) {
     return false;
   }
-  if (isBaseBreakpoint(defBp)) {
+  if (isBaseWidthBreakpoint(defBp)) {
     return true;
   }
   const targetBp = breakpoints.get(targetBreakpointId);
@@ -447,7 +452,7 @@ export const $globalKeyframes = computed(
       if (
         rootStyleSourceIds.has(styleDecl.styleSourceId) &&
         isKeyframesProperty(styleDecl.property) &&
-        (styleDecl.state === undefined || styleDecl.state === "") &&
+        isStatelessKeyframesState(styleDecl.state) &&
         applicableBreakpointSet.has(styleDecl.breakpointId)
       ) {
         const name = getKeyframesName(styleDecl.property);

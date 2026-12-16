@@ -118,10 +118,13 @@ export class StyleSheet {
         entry.breakpoint !== undefined
           ? this.#mediaRules.get(entry.breakpoint)
           : undefined;
+      if (entry.breakpoint !== undefined && mediaRule === undefined) {
+        continue;
+      }
       if (
         entry.breakpoint === undefined ||
-        mediaRule === undefined ||
-        isUnconditionalMediaOptions(mediaRule.options)
+        (mediaRule !== undefined &&
+          isUnconditionalMediaOptions(mediaRule.options))
       ) {
         const cssText = entry.rule.toString({ transformValue });
         if (cssText !== "") {

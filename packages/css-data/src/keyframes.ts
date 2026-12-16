@@ -33,6 +33,32 @@ const DIRECTION_KEYWORDS = new Set([
 
 const FILL_MODE_KEYWORDS = new Set(["forwards", "backwards", "both"]);
 const PLAY_STATE_KEYWORDS = new Set(["running", "paused"]);
+const SHORTHAND_KEYWORDS = new Set([
+  ...EASING_KEYWORDS,
+  ...DIRECTION_KEYWORDS,
+  ...FILL_MODE_KEYWORDS,
+  ...PLAY_STATE_KEYWORDS,
+  "infinite",
+  "auto",
+  "none",
+]);
+
+export const applyTextReplacements = (
+  source: string,
+  replacements: ReadonlyArray<{ start: number; end: number; value: string }>
+): string => {
+  if (replacements.length === 0) {
+    return source;
+  }
+  const sorted = [...replacements].sort(
+    (left, right) => right.start - left.start
+  );
+  let output = source;
+  for (const { start, end, value } of sorted) {
+    output = output.slice(0, start) + value + output.slice(end);
+  }
+  return output;
+};
 
 export const getAnimationRewritableProperty = (
   property: string
@@ -92,7 +118,7 @@ const findAnimationNameNodeInSegment = (
   if (node.type === "Identifier") {
     const name = csstree.ident.decode(node.name);
     const lower = name.toLowerCase();
-    if (lower === "none" || cssWideKeywords.has(lower)) {
+    if (lower === "none" || lower === "default" || cssWideKeywords.has(lower)) {
       return undefined;
     }
     return { node, name };
@@ -110,13 +136,14 @@ const findShorthandNameNodeInSegment = (
     return undefined;
   }
 
+  let timeCount = 0;
+  let hasAutoDuration = false;
   let hasEasing = false;
   let hasIterationCount = false;
   let hasDirection = false;
   let hasFillMode = false;
   let hasPlayState = false;
   let hasTimeline = false;
-  let hasName = false;
 
   // First pass: claim slots from unambiguous non-keyword tokens so keywords
   // appearing earlier in the same item (e.g. `1s ease cubic-bezier(...)`)
@@ -125,7 +152,12 @@ const findShorthandNameNodeInSegment = (
     if (node.type === "Operator") {
       return undefined;
     }
-    if (node.type === "Function") {
+    if (node.type === "Dimension") {
+      const unit = node.unit.toLowerCase();
+      if (unit === "s" || unit === "ms") {
+        timeCount += 1;
+      }
+    } else if (node.type === "Function") {
       const fnName = node.name.toLowerCase();
       if (EASING_FUNCTIONS.has(fnName)) {
         hasEasing = true;
@@ -138,9 +170,7 @@ const findShorthandNameNodeInSegment = (
   }
 
   let noneCount = 0;
-  const candidates: Array<
-    KeyframeNameNode & { isDashedIdent: boolean; isString: boolean }
-  > = [];
+  const candidates: Array<KeyframeNameNode & { isDashedIdent: boolean }> = [];
 
   for (const node of nodes) {
     if (node.type === "String") {
@@ -148,7 +178,6 @@ const findShorthandNameNodeInSegment = (
         node,
         name: node.value,
         isDashedIdent: false,
-        isString: true,
       });
       continue;
     }
@@ -157,7 +186,7 @@ const findShorthandNameNodeInSegment = (
     }
     const name = csstree.ident.decode(node.name);
     const lower = name.toLowerCase();
-    if (cssWideKeywords.has(lower)) {
+    if (lower === "default" || cssWideKeywords.has(lower)) {
       return undefined;
     }
     if (lower === "none") {
@@ -172,14 +201,20 @@ const findShorthandNameNodeInSegment = (
       hasFillMode = true;
     } else if (!hasPlayState && PLAY_STATE_KEYWORDS.has(lower)) {
       hasPlayState = true;
-    } else if (!hasTimeline && lower === "auto") {
-      hasTimeline = true;
+    } else if (
+      lower === "auto" &&
+      ((timeCount < 2 && !hasAutoDuration) || !hasTimeline)
+    ) {
+      if (timeCount < 2 && !hasAutoDuration) {
+        hasAutoDuration = true;
+      } else {
+        hasTimeline = true;
+      }
     } else {
       candidates.push({
         node,
         name,
         isDashedIdent: name.startsWith("--"),
-        isString: false,
       });
     }
   }
@@ -192,11 +227,7 @@ const findShorthandNameNodeInSegment = (
     hasTimeline = true;
     noneCount -= 1;
   }
-  if (!hasName && noneCount > 0) {
-    hasName = true;
-    noneCount -= 1;
-  }
-  if (noneCount > 0 || hasName) {
+  if (noneCount > 0) {
     return undefined;
   }
 
@@ -208,14 +239,35 @@ const findShorthandNameNodeInSegment = (
     if (first.isDashedIdent && !second.isDashedIdent) {
       return { node: second.node, name: second.name };
     }
-    if (!first.isDashedIdent && second.isDashedIdent) {
-      return { node: first.node, name: first.name };
-    }
-    if (first.isDashedIdent && second.isDashedIdent) {
+    if (second.isDashedIdent) {
       return { node: first.node, name: first.name };
     }
   }
   return undefined;
+};
+
+const findAnimationNameNodes = (
+  property: AnimationRewritableProperty,
+  input: string
+): KeyframeNameNode[] => {
+  if (input.trim() === "") {
+    return [];
+  }
+  const ast = parseValueAst(input);
+  if (ast === undefined) {
+    return [];
+  }
+  const matches: KeyframeNameNode[] = [];
+  for (const segment of splitCommaSeparatedSegments(ast)) {
+    const match =
+      property === "animation-name"
+        ? findAnimationNameNodeInSegment(segment)
+        : findShorthandNameNodeInSegment(segment);
+    if (match !== undefined) {
+      matches.push(match);
+    }
+  }
+  return matches;
 };
 
 export const collectAnimationNamesInCssText = (
@@ -223,21 +275,8 @@ export const collectAnimationNamesInCssText = (
   input: string
 ): Set<string> => {
   const names = new Set<string>();
-  if (input.trim() === "") {
-    return names;
-  }
-  const ast = parseValueAst(input);
-  if (ast === undefined) {
-    return names;
-  }
-  for (const segment of splitCommaSeparatedSegments(ast)) {
-    const match =
-      property === "animation-name"
-        ? findAnimationNameNodeInSegment(segment)
-        : findShorthandNameNodeInSegment(segment);
-    if (match !== undefined) {
-      names.add(match.name);
-    }
+  for (const match of findAnimationNameNodes(property, input)) {
+    names.add(match.name);
   }
   return names;
 };
@@ -274,7 +313,7 @@ export const collectAnimationNamesInStyleValue = (
   if (value.type === "tuple") {
     for (const name of collectAnimationNamesInCssText(
       targetProperty,
-      toValue(value)
+      toValue({ ...value, hidden: false })
     )) {
       names.add(name);
     }
@@ -290,62 +329,91 @@ export const renameAnimationNamesInCssText = (
   if (renameMap.size === 0 || input.trim() === "") {
     return input;
   }
-  const ast = parseValueAst(input);
-  if (ast === undefined) {
-    return input;
-  }
-  const segments = splitCommaSeparatedSegments(ast);
-  const replacements: Array<{
-    start: number;
-    end: number;
-    nextName: string;
-    isString: boolean;
-  }> = [];
+  const textReplacements: Array<{ start: number; end: number; value: string }> =
+    [];
 
-  for (const segment of segments) {
-    const match =
-      property === "animation-name"
-        ? findAnimationNameNodeInSegment(segment)
-        : findShorthandNameNodeInSegment(segment);
-    if (
-      match === undefined ||
-      match.node.loc === undefined ||
-      match.node.loc === null
-    ) {
+  for (const match of findAnimationNameNodes(property, input)) {
+    if (match.node.loc === undefined || match.node.loc === null) {
       continue;
     }
     const nextName = renameMap.get(match.name);
     if (nextName === undefined || nextName === match.name) {
       continue;
     }
-    replacements.push({
-      start: match.node.loc.start.offset,
-      end: match.node.loc.end.offset,
-      nextName,
-      isString: match.node.type === "String",
-    });
-  }
-
-  if (replacements.length === 0) {
-    return input;
-  }
-
-  let output = input;
-  replacements.sort((left, right) => right.start - left.start);
-  for (const { start, end, nextName, isString } of replacements) {
+    const start = match.node.loc.start.offset;
+    const end = match.node.loc.end.offset;
     const rawSlice = input.slice(start, end);
     const trimmedRaw = rawSlice.trimEnd();
     const needsTrailingSpace =
       trimmedRaw.length < rawSlice.length &&
       end < input.length &&
       !/^\s/.test(input.slice(end));
-    const encoded = isString
+    const mustQuote =
+      match.node.type === "String" ||
+      (property === "animation" &&
+        (SHORTHAND_KEYWORDS.has(nextName.toLowerCase()) ||
+          nextName.startsWith("--")));
+    const encoded = mustQuote
       ? csstree.string.encode(nextName)
       : csstree.ident.encode(nextName);
-    const replacement = `${encoded}${needsTrailingSpace ? " " : ""}`;
-    output = output.slice(0, start) + replacement + output.slice(end);
+    textReplacements.push({
+      start,
+      end,
+      value: `${encoded}${needsTrailingSpace ? " " : ""}`,
+    });
   }
-  return output;
+
+  return applyTextReplacements(input, textReplacements);
+};
+
+const walkSkip = (csstree.walk as unknown as { skip: symbol }).skip;
+
+export const renameAnimationNamesInCssStylesheet = (
+  cssText: string,
+  renameMap: ReadonlyMap<string, string>
+): string => {
+  if (renameMap.size === 0 || cssText.trim() === "") {
+    return cssText;
+  }
+  try {
+    const ast = csstree.parse(cssText, { positions: true });
+    const replacements: Array<{ start: number; end: number; value: string }> =
+      [];
+    csstree.walk(ast, {
+      enter(node) {
+        if (node.type === "Atrule" && node.name.toLowerCase() === "keyframes") {
+          return walkSkip;
+        }
+        if (
+          node.type !== "Declaration" ||
+          node.value.loc === null ||
+          node.value.loc === undefined
+        ) {
+          return;
+        }
+        const targetProperty = getAnimationRewritableProperty(
+          node.property.toLowerCase()
+        );
+        if (targetProperty === undefined) {
+          return;
+        }
+        const start = node.value.loc.start.offset;
+        const end = node.value.loc.end.offset;
+        const rawValue = cssText.slice(start, end);
+        const renamed = renameAnimationNamesInCssText(
+          targetProperty,
+          rawValue,
+          renameMap
+        );
+        if (renamed !== rawValue) {
+          replacements.push({ start, end, value: renamed });
+        }
+      },
+    });
+    return applyTextReplacements(cssText, replacements);
+  } catch {
+    return cssText;
+  }
 };
 
 export const renameAnimationNamesInStyleValue = (
@@ -360,23 +428,7 @@ export const renameAnimationNamesInStyleValue = (
   if (targetProperty === undefined) {
     return value;
   }
-  if (value.type === "keyword") {
-    const renamed = renameAnimationNamesInCssText(
-      targetProperty,
-      value.value,
-      renameMap
-    );
-    if (renamed === value.value) {
-      return value;
-    }
-    return {
-      type: "unparsed",
-      value: renamed,
-      ...(value.hidden === undefined ? {} : { hidden: value.hidden }),
-      ...(value.label === undefined ? {} : { label: value.label }),
-    };
-  }
-  if (value.type === "unparsed") {
+  if (value.type === "keyword" || value.type === "unparsed") {
     const renamed = renameAnimationNamesInCssText(
       targetProperty,
       value.value,
@@ -387,6 +439,7 @@ export const renameAnimationNamesInStyleValue = (
     }
     return {
       ...value,
+      type: "unparsed",
       value: renamed,
     };
   }
@@ -412,7 +465,7 @@ export const renameAnimationNamesInStyleValue = (
     };
   }
   if (value.type === "tuple") {
-    const serialized = toValue(value);
+    const serialized = toValue({ ...value, hidden: false });
     const renamed = renameAnimationNamesInCssText(
       targetProperty,
       serialized,
@@ -430,6 +483,21 @@ export const renameAnimationNamesInStyleValue = (
   return value;
 };
 
+const isEmptyAnimationNameKeyword = (
+  property: CssProperty,
+  value: Pick<StyleValue, "type"> & { value?: unknown }
+): boolean => {
+  if (
+    property !== "animation-name" ||
+    value.type !== "keyword" ||
+    typeof value.value !== "string"
+  ) {
+    return false;
+  }
+  const lower = value.value.toLowerCase();
+  return lower === "none" || cssWideKeywords.has(lower);
+};
+
 export const splitAnimationStyleValueLayers = (
   property: CssProperty,
   value: StyleValue
@@ -438,17 +506,12 @@ export const splitAnimationStyleValueLayers = (
     return value.value;
   }
   if (value.type === "keyword") {
-    if (
-      property === "animation-name" &&
-      (value.value === "none" || cssWideKeywords.has(value.value))
-    ) {
-      return [];
-    }
-    return [value];
+    return isEmptyAnimationNameKeyword(property, value) ? [] : [value];
   }
   if (
     value.type === "unit" ||
     value.type === "function" ||
+    value.type === "tuple" ||
     value.type === "var"
   ) {
     return [value];
@@ -459,21 +522,25 @@ export const splitAnimationStyleValueLayers = (
       return value.value.trim() === "" ? [] : [value];
     }
     const segments = splitCommaSeparatedSegments(ast);
-    if (segments.length === 0) {
-      return [];
-    }
     const items: LayerValueItem[] = [];
     for (const segment of segments) {
       if (segment.length === 0) {
         continue;
       }
-      const segmentText = csstree
-        .generate({
-          type: "Value",
-          loc: null,
-          children: new csstree.List<csstree.CssNode>().fromArray(segment),
-        })
-        .trim();
+      const firstLoc = segment[0]?.loc;
+      const lastLoc = segment.at(-1)?.loc;
+      const segmentText =
+        firstLoc && lastLoc
+          ? value.value.slice(firstLoc.start.offset, lastLoc.end.offset).trim()
+          : csstree
+              .generate({
+                type: "Value",
+                loc: null,
+                children: new csstree.List<csstree.CssNode>().fromArray(
+                  segment
+                ),
+              })
+              .trim();
       if (segmentText === "") {
         continue;
       }
@@ -494,12 +561,7 @@ export const splitAnimationStyleValueLayers = (
           : withHidden;
       items.push(withLabel);
     }
-    if (
-      property === "animation-name" &&
-      items.length === 1 &&
-      items[0].type === "keyword" &&
-      (items[0].value === "none" || cssWideKeywords.has(items[0].value))
-    ) {
+    if (items.length === 1 && isEmptyAnimationNameKeyword(property, items[0])) {
       return [];
     }
     return items;

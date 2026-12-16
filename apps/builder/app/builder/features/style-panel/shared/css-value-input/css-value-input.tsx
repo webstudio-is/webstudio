@@ -25,7 +25,6 @@ import type {
   KeywordValue,
   StyleValue,
   Unit,
-  UnparsedValue,
   VarValue,
 } from "@webstudio-is/css-engine";
 import {
@@ -340,10 +339,7 @@ type CssValueInputProps = Pick<
    * Selected item in the dropdown
    */
   getOptions?: () => Array<
-    | KeywordValue
-    | VarValue
-    | UnparsedValue
-    | (KeywordValue & { description?: string })
+    KeywordValue | VarValue | (KeywordValue & { description?: string })
   >;
   onChange: (value: CssValueInputValue | undefined) => void;
   onChangeComplete: (event: ChangeCompleteEvent) => void;
@@ -768,9 +764,7 @@ export const CssValueInput = ({
     (icon && <NestedIconLabel color={styleSource}>{icon}</NestedIconLabel>);
 
   const keywordButtonElement =
-    (value.type === "keyword" ||
-      (value.type === "unparsed" && property === "animation-name")) &&
-    items.length !== 0 ? (
+    value.type === "keyword" && items.length !== 0 ? (
       <NestedInputButton
         {...(disabled ? {} : getToggleButtonProps())}
         disabled={disabled}

@@ -1,6 +1,7 @@
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { userEvent } from "@vitest/browser/context";
 import { EditorView } from "@codemirror/view";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import { renderData, ws } from "@webstudio-is/template";
@@ -35,7 +36,9 @@ import {
   $temporaryTagStyleId,
   selectInstance,
 } from "~/shared/nano-states";
-import { $settings } from "~/builder/shared/client-settings";
+import { $settings, getSetting } from "~/builder/shared/client-settings";
+import { clientSettingsStorageKey } from "~/shared/color-scheme";
+import { $styleBlockEditorOpenFor } from "./style-block-editor-state";
 import { Section as AdvancedSection } from "./advanced";
 
 (
@@ -53,10 +56,16 @@ afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
   $ephemeralStyles.set([]);
+  $styleBlockEditorOpenFor.set(undefined);
   $selectedStyleState.set(undefined);
   $selectedStyleSources.set(new Map());
   $temporaryTagStyleId.set(undefined);
   $selectedBreakpointId.set("base");
+  $settings.set({
+    ...$settings.get(),
+    showGlobalKeyframes: false,
+  });
+  localStorage.removeItem(clientSettingsStorageKey);
   document.body.innerHTML = "";
 });
 
@@ -676,5 +685,205 @@ describe("Advanced editable authored @keyframes", () => {
     );
     expect(savedTagKf?.state).toBeUndefined();
     expect(savedTagKf?.value.type).toBe("keyframes");
+  });
+
+  test("defaults Show global keyframes to off, toggles on with persistence, and shows read-only global definitions in inline and maximized editors", async () => {
+    expect(getSetting("showGlobalKeyframes")).toBe(false);
+
+    setupProject();
+    selectInstance(["childId", "bodyId"]);
+
+    const { container, view } = renderAdvanced();
+    const initialDoc = view.state.doc.toString();
+
+    // Off by default: non-root shows its local keyframes but not Global Root keyframes.
+    expect(initialDoc).toContain("/* Keyframes */\n@keyframes ws-kf-local1 {");
+    expect(initialDoc).not.toContain("/* Global keyframes */");
+    expect(initialDoc).not.toContain("@keyframes fadeIn");
+    expect(initialDoc).not.toContain("@keyframes tokenAnim");
+
+    // Open Advanced options menu and toggle "Show global keyframes" on.
+    const menuButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Advanced"]'
+    );
+    expect(menuButton).not.toBeNull();
+    await act(async () => {
+      await userEvent.click(menuButton!);
+    });
+
+    const checkboxItem = await vi.waitFor(() => {
+      const item = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')
+      ).find((element) => element.textContent === "Show global keyframes");
+      expect(item).toBeDefined();
+      return item!;
+    });
+    expect(checkboxItem.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => {
+      await userEvent.click(checkboxItem);
+    });
+
+    expect($settings.get().showGlobalKeyframes).toBe(true);
+    expect(
+      JSON.parse(localStorage.getItem(clientSettingsStorageKey) ?? "{}")
+        .showGlobalKeyframes
+    ).toBe(true);
+
+    // Inline editor shows Global Root keyframes in a distinct read-only group,
+    // not under Cascaded or inherited, excluding hidden and stateful entries.
+    await vi.waitFor(() => {
+      const doc = view.state.doc.toString();
+      expect(doc).toContain("/* Keyframes */\n@keyframes ws-kf-local1 {");
+      expect(doc).toContain("/* Global keyframes */");
+      expect(doc).toContain("@keyframes fadeIn {");
+      expect(doc).toContain("@keyframes tokenAnim {");
+      expect(doc).not.toContain("@keyframes hiddenGlobal");
+      expect(doc).not.toContain("@keyframes hoverGlobal");
+      expect(doc).not.toContain("/* Cascaded or inherited */");
+    });
+
+    const inlineDoc = view.state.doc.toString();
+
+    // Editing or deleting inside Global keyframes is blocked and preserves Global Root styles.
+    const globalFadeInPos = inlineDoc.indexOf("@keyframes fadeIn");
+    expect(globalFadeInPos).toBeGreaterThan(-1);
+    const globalOpacityPos = inlineDoc.indexOf("opacity: 0;", globalFadeInPos);
+    expect(globalOpacityPos).toBeGreaterThan(-1);
+    act(() => {
+      view.dispatch({
+        changes: {
+          from: globalOpacityPos,
+          to: globalOpacityPos + "opacity: 0;".length,
+          insert: "opacity: 0.5;",
+        },
+      });
+    });
+    expect(view.state.doc.toString()).toBe(inlineDoc);
+    await vi.waitFor(() => {
+      const blockedTooltip = document.querySelector(
+        ".cm-style-block-blocked-tooltip"
+      );
+      expect(blockedTooltip?.textContent).toContain(
+        "Global @keyframes are read-only here. Edit them on Global Root."
+      );
+    });
+    act(() => {
+      view.dispatch({ selection: { anchor: 0 } });
+    });
+    blurEditor(view);
+    const rootFadeIn = $styles.get().get(
+      getStyleDeclKey({
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn",
+      })
+    );
+    expect(
+      rootFadeIn?.value.type === "keyframes"
+        ? rootFadeIn.value.value[0].styles.opacity
+        : undefined
+    ).toEqual({ type: "unit", unit: "number", value: 0 });
+
+    // Hovering a global @keyframes header does not label it Cascaded/Inherited and offers no Reset.
+    const remoteHeaderMark = container.querySelector<HTMLElement>(
+      ".cm-style-block-remote"
+    );
+    expect(remoteHeaderMark).not.toBeNull();
+    await act(async () => {
+      await userEvent.hover(remoteHeaderMark!);
+    });
+    await vi.waitFor(() => {
+      const tooltip = document.querySelector(
+        ".cm-style-block-property-tooltip"
+      );
+      expect(tooltip).not.toBeNull();
+      expect(tooltip!.textContent).toContain("Global:");
+      expect(tooltip!.textContent).not.toContain("Cascaded:");
+      expect(tooltip!.textContent).not.toContain("Inherited:");
+      expect(tooltip!.textContent).not.toContain("Reset value");
+      expect(tooltip!.textContent).not.toContain("Delete property");
+    });
+
+    // Editable local Keyframes group remains editable and scope-safe.
+    const localKfStart = inlineDoc.indexOf("@keyframes ws-kf-local1");
+    const localOpacityPos = inlineDoc.indexOf("opacity: 0;", localKfStart);
+    expect(localOpacityPos).toBeGreaterThan(-1);
+    act(() => {
+      view.dispatch({
+        changes: {
+          from: localOpacityPos,
+          to: localOpacityPos + "opacity: 0;".length,
+          insert: "opacity: 0.25;",
+        },
+      });
+    });
+    blurEditor(view);
+    const updatedLocalKf = $styles.get().get(
+      getStyleDeclKey({
+        styleSourceId: "child-local",
+        breakpointId: "base",
+        property: "@keyframes ws-kf-local1",
+      })
+    );
+    expect(
+      updatedLocalKf?.value.type === "keyframes"
+        ? updatedLocalKf.value.value[0].styles.opacity
+        : undefined
+    ).toEqual({ type: "unit", unit: "number", value: 0.25 });
+
+    // Maximized editor shows the exact same content as the inline editor.
+    const maximizeButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Edit local styles"]'
+    );
+    expect(maximizeButton).not.toBeNull();
+    await act(async () => {
+      await userEvent.click(maximizeButton!);
+    });
+
+    const maximizedEditor = await vi.waitFor(() => {
+      const editors = Array.from(
+        document.querySelectorAll<HTMLElement>(".cm-content")
+      );
+      const modalEditor = editors.find((element) =>
+        element.closest("[data-floating-panel]")
+      );
+      expect(modalEditor).toBeDefined();
+      return modalEditor!;
+    });
+    const maximizedView = EditorView.findFromDOM(maximizedEditor)!;
+    expect(maximizedView.state.doc.toString()).toBe(view.state.doc.toString());
+
+    // Editing Global keyframes in the maximized editor is also blocked.
+    const modalDoc = maximizedView.state.doc.toString();
+    const modalFadeInPos = modalDoc.indexOf("@keyframes fadeIn");
+    act(() => {
+      maximizedView.dispatch({
+        changes: { from: modalFadeInPos, to: modalFadeInPos + 10, insert: "" },
+      });
+    });
+    expect(maximizedView.state.doc.toString()).toBe(modalDoc);
+  });
+
+  test("does not duplicate editable Global Root keyframes in Global keyframes group", () => {
+    setupProject();
+    $settings.set({
+      ...$settings.get(),
+      showGlobalKeyframes: true,
+    });
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const { view } = renderAdvanced();
+    const doc = view.state.doc.toString();
+
+    // fadeIn is owned by root-local -> shown only in editable Keyframes, not duplicated in Global keyframes.
+    expect(doc.match(/@keyframes fadeIn\b/g)).toHaveLength(1);
+    expect(doc).toContain("/* Keyframes */\n@keyframes fadeIn {");
+    // tokenAnim is on another root source -> shown in read-only Global keyframes without duplication.
+    expect(doc).toContain("/* Global keyframes */");
+    expect(doc.match(/@keyframes tokenAnim\b/g)).toHaveLength(1);
+    const globalSection = doc.slice(doc.indexOf("/* Global keyframes */"));
+    expect(globalSection).toContain("@keyframes tokenAnim {");
+    expect(globalSection).not.toContain("@keyframes fadeIn {");
   });
 });

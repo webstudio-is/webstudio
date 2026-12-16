@@ -15,7 +15,7 @@ import {
   type StyleSourceSelection,
 } from "@webstudio-is/sdk";
 import {
-  collectUnextractableKeyframeNames,
+  analyzeCssKeyframes,
   normalizeSupportedMediaPrelude,
   parseCss,
   parseCssKeyframes,
@@ -37,7 +37,7 @@ import { ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
 import * as csstree from "css-tree";
 import { titleCase } from "title-case";
 import { getHtmlAttributeTypes } from "./html-attribute-utils";
-import { mapParsedCssStyles } from "./style-utils";
+import { mapParsedCssStyles, normalizeKeyframesValue } from "./style-utils";
 
 type ElementNode = DefaultTreeAdapterMap["element"];
 
@@ -167,12 +167,10 @@ const classifyRules = (
   classRules: Map<string, ParsedStyleDecl[]>;
   nestedClassRules: Map<string, NestedClassRule>;
   rootRules: ParsedStyleDecl[];
-  hasNonClassRules: boolean;
 } => {
   const classRules = new Map<string, ParsedStyleDecl[]>();
   const nestedClassRules = new Map<string, NestedClassRule>();
   const rootRules: ParsedStyleDecl[] = [];
-  let hasNonClassRules = false;
 
   for (const decl of decls) {
     if (decl.selector === ":root") {
@@ -203,11 +201,9 @@ const classifyRules = (
         }
         rules.push(effectiveDecl);
       }
-    } else {
-      hasNonClassRules = true;
     }
   }
-  return { classRules, nestedClassRules, rootRules, hasNonClassRules };
+  return { classRules, nestedClassRules, rootRules };
 };
 
 /**
@@ -277,54 +273,14 @@ const buildLeftoverCss = (
           parts.push(leftover);
         }
       } else if (node.type === "Atrule") {
-        const atruleName = node.name.toLowerCase();
-        if (atruleName === "keyframes") {
-          const parsedKf = parseKeyframesAtrule(node, cssVars);
-          if (
-            parsedKf === undefined ||
-            unextractableKeyframeNames.has(parsedKf.name)
-          ) {
-            parts.push(csstree.generate(node));
-          }
-        } else if (atruleName === "media") {
-          // Check if this media query is unsupported by parseCss (print, non-px units)
-          // If so, keep the entire block as leftover
-          if (isUnsupportedMediaPrelude(node.prelude)) {
-            parts.push(csstree.generate(node));
-          } else {
-            // For @media, check children — keep non-class rules
-            const leftoverRules: string[] = [];
-            if (node.block) {
-              for (const child of node.block.children) {
-                if (child.type === "Rule") {
-                  const leftover = getLeftoverRule(child);
-                  if (leftover) {
-                    leftoverRules.push(leftover);
-                  }
-                } else if (child.type === "Atrule") {
-                  // Nested at-rule within @media — keep if it contains non-class rules
-                  const nestedLeftover = collectNonClassFromAtrule(
-                    child,
-                    getLeftoverRule,
-                    cssVars,
-                    unextractableKeyframeNames
-                  );
-                  if (nestedLeftover) {
-                    leftoverRules.push(nestedLeftover);
-                  }
-                }
-              }
-            }
-            if (leftoverRules.length > 0) {
-              const prelude = node.prelude
-                ? csstree.generate(node.prelude)
-                : "";
-              parts.push(`@media ${prelude}{${leftoverRules.join("")}}`);
-            }
-          }
-        } else {
-          // @font-face, @supports, etc. — always keep
-          parts.push(csstree.generate(node));
+        const leftover = collectNonClassFromAtrule(
+          node,
+          getLeftoverRule,
+          cssVars,
+          unextractableKeyframeNames
+        );
+        if (leftover) {
+          parts.push(leftover);
         }
       }
     }
@@ -346,10 +302,13 @@ const collectNonClassFromAtrule = (
       ? csstree.generate(node)
       : undefined;
   }
-  if (atruleName === "media" && node.block) {
-    // Check if this nested @media is unsupported (e.g. print, non-px width)
+  if (atruleName === "media") {
+    // Check if this @media is unsupported (e.g. print, non-px width)
     if (isUnsupportedMediaPrelude(node.prelude)) {
       return csstree.generate(node);
+    }
+    if (!node.block) {
+      return undefined;
     }
     const leftoverRules: string[] = [];
     for (const child of node.block.children) {
@@ -376,7 +335,7 @@ const collectNonClassFromAtrule = (
     }
     return undefined;
   }
-  // Non-media at-rules (like @supports nested in @media) — always keep
+  // Non-media at-rules (@font-face, @supports, etc.) — always keep
   return csstree.generate(node);
 };
 
@@ -537,11 +496,11 @@ export const generateFragmentFromHtml = (
 
   // Parse all CSS and classify rules
   const { styles: allDecls } = parseCss(allCssText, allCssVars);
-  const unextractableKeyframeNames = collectUnextractableKeyframeNames(
-    allCssText,
-    allCssVars
-  );
-  const allKeyframes = parseCssKeyframes(allCssText, allCssVars).filter(
+  const {
+    keyframes: parsedAllKeyframes,
+    unextractableNames: unextractableKeyframeNames,
+  } = analyzeCssKeyframes(allCssText, allCssVars);
+  const allKeyframes = parsedAllKeyframes.filter(
     (kf) => unextractableKeyframeNames.has(kf.name) === false
   );
   const { classRules, nestedClassRules, rootRules } = classifyRules(allDecls);
@@ -572,7 +531,6 @@ export const generateFragmentFromHtml = (
       classRules: tagClassRules,
       nestedClassRules: tagNestedRules,
       rootRules: tagRootRules,
-      hasNonClassRules: tagHasNonClass,
     } = classifyRules(parsedDecls);
 
     if (
@@ -583,19 +541,7 @@ export const generateFragmentFromHtml = (
     ) {
       // Unparseable or only non-class, non-root, non-keyframes rules — keep original HtmlEmbed
       styleTagActions.push({ type: "keep-original" });
-    } else if (!tagHasNonClass) {
-      const leftover = buildLeftoverCss(
-        text,
-        allCssVars,
-        unextractableKeyframeNames
-      );
-      if (leftover.length > 0) {
-        styleTagActions.push({ type: "leftover", css: leftover });
-      } else {
-        styleTagActions.push({ type: "skip" });
-      }
     } else {
-      // Mixed — regenerate leftover
       const leftover = buildLeftoverCss(
         text,
         allCssVars,
@@ -1128,7 +1074,7 @@ export const generateFragmentFromHtml = (
         styleSourceId: rootStyleSourceId,
         breakpointId,
         property: toKeyframesProperty(keyframeRule.name),
-        value: keyframeRule.value,
+        value: normalizeKeyframesValue(keyframeRule.value),
       });
     }
   }

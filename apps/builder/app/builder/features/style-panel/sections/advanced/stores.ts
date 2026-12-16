@@ -2,7 +2,10 @@ import { computed } from "nanostores";
 import { ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
 import { $settings } from "~/builder/shared/client-settings";
 import type { ComputedStyleDecl } from "~/shared/style-object-model";
-import { $computedStyleDeclarations } from "../../shared/model";
+import {
+  $computedStyleDeclarations,
+  $globalKeyframes,
+} from "../../shared/model";
 
 export const getAdvancedStyleSource = (styleDecl: ComputedStyleDecl) => {
   if (styleDecl.source.name === "preset") {
@@ -27,4 +30,12 @@ export const $visibleAdvancedStyleDeclarations = computed(
         (source !== "globalVariables" || settings.showGlobalVariables)
       );
     })
+);
+
+export const $visibleAdvancedGlobalKeyframes = computed(
+  [$globalKeyframes, $settings],
+  (globalKeyframes, settings) =>
+    settings.showGlobalKeyframes
+      ? globalKeyframes.filter((item) => item.value.hidden !== true)
+      : []
 );

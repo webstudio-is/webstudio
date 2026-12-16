@@ -3,8 +3,11 @@ import {
   createRegularStyleSheet,
   generateAtomic,
   getKeyframesName,
+  isAllowedKeyframesScope,
   isKeyframesProperty,
-  isLocalKeyframesName,
+  isStatelessKeyframesState,
+  type KeyframesProperty,
+  type KeyframesValue,
   type NestingRule,
   type StyleSheetRegular,
   type TransformValue,
@@ -14,7 +17,7 @@ import type { Assets, FontAsset } from "./schema/assets";
 import type { Instance, Instances } from "./schema/instances";
 import type { Props } from "./schema/props";
 import type { Breakpoints } from "./schema/breakpoints";
-import { getStyleDeclKey, type Styles } from "./schema/styles";
+import { getStyleDeclKey, type StyleDecl, type Styles } from "./schema/styles";
 import type { StyleSourceSelections } from "./schema/style-source-selections";
 import type { StyleSources } from "./schema/style-sources";
 import type { WsComponentMeta } from "./schema/component-meta";
@@ -26,6 +29,85 @@ import {
   ROOT_INSTANCE_ID,
 } from "./instances-utils";
 import { descendantComponent, rootComponent } from "./core-metas";
+
+export type RenderableKeyframesStyleDecl = StyleDecl & {
+  property: KeyframesProperty;
+  value: KeyframesValue;
+};
+
+export const isRenderableKeyframesDecl = (
+  styleDecl: StyleDecl,
+  allowGlobalNames: boolean
+): styleDecl is RenderableKeyframesStyleDecl => {
+  if (
+    isKeyframesProperty(styleDecl.property) === false ||
+    styleDecl.value.type !== "keyframes" ||
+    styleDecl.value.hidden === true ||
+    isStatelessKeyframesState(styleDecl.state) === false
+  ) {
+    return false;
+  }
+  return isAllowedKeyframesScope(
+    getKeyframesName(styleDecl.property),
+    allowGlobalNames
+  );
+};
+
+export const addKeyframesRules = ({
+  sheet,
+  styles,
+  rootStyleSourceOrder,
+}: {
+  sheet: StyleSheetRegular;
+  styles: Iterable<StyleDecl>;
+  rootStyleSourceOrder: readonly string[];
+}): string[] => {
+  const rootStyleSourceIds = new Set(rootStyleSourceOrder);
+  const rootKeyframesBySourceId = new Map<
+    string,
+    RenderableKeyframesStyleDecl[]
+  >();
+  const addedKeys: string[] = [];
+
+  for (const styleDecl of styles) {
+    const isRootSource = rootStyleSourceIds.has(styleDecl.styleSourceId);
+    if (isRenderableKeyframesDecl(styleDecl, isRootSource) === false) {
+      continue;
+    }
+    if (isRootSource) {
+      let list = rootKeyframesBySourceId.get(styleDecl.styleSourceId);
+      if (list === undefined) {
+        list = [];
+        rootKeyframesBySourceId.set(styleDecl.styleSourceId, list);
+      }
+      list.push(styleDecl);
+    } else {
+      const key = getStyleDeclKey(styleDecl);
+      sheet.setKeyframesRule(
+        key,
+        getKeyframesName(styleDecl.property),
+        styleDecl.value,
+        styleDecl.breakpointId
+      );
+      addedKeys.push(key);
+    }
+  }
+
+  for (const styleSourceId of rootStyleSourceOrder) {
+    for (const styleDecl of rootKeyframesBySourceId.get(styleSourceId) ?? []) {
+      const key = getStyleDeclKey(styleDecl);
+      sheet.setKeyframesRule(
+        key,
+        getKeyframesName(styleDecl.property),
+        styleDecl.value,
+        styleDecl.breakpointId
+      );
+      addedKeys.push(key);
+    }
+  }
+
+  return addedKeys;
+};
 
 export const addFontRules = ({
   sheet,
@@ -171,9 +253,8 @@ export const generateCss = ({
   tagStyleSheet.setTransformer(imageValueTransformer);
 
   const usedStyleSourceIds = new Set<string>();
-  const rootStyleSourceIds = new Set<string>(
-    styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
-  );
+  const rootStyleSourceOrder =
+    styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? [];
   for (const source of styleSources.values()) {
     if (source.type === "tag") {
       usedStyleSourceIds.add(source.id);
@@ -190,35 +271,29 @@ export const generateCss = ({
     }
   }
 
+  const userKeyframes: StyleDecl[] = [];
   for (const styleDecl of styles.values()) {
     const styleSource = styleSources.get(styleDecl.styleSourceId);
-    const sheet = styleSource?.type === "tag" ? tagStyleSheet : userSheet;
-    const rule = sheet.addMixinRule(styleDecl.styleSourceId);
-    if (
-      isKeyframesProperty(styleDecl.property) &&
-      styleDecl.value.type === "keyframes"
-    ) {
-      const keyframesName = getKeyframesName(styleDecl.property);
-      const isStateless =
-        styleDecl.state === undefined || styleDecl.state === "";
-      const isAllowedScope =
-        isLocalKeyframesName(keyframesName) ||
-        rootStyleSourceIds.has(styleDecl.styleSourceId);
-      if (
-        styleDecl.value.hidden !== true &&
-        usedStyleSourceIds.has(styleDecl.styleSourceId) &&
-        isStateless &&
-        isAllowedScope
-      ) {
-        sheet.setKeyframesRule(
-          getStyleDeclKey(styleDecl),
-          keyframesName,
-          styleDecl.value,
-          styleDecl.breakpointId
-        );
+    const isTagStyleSource = styleSource?.type === "tag";
+    const sheet = isTagStyleSource ? tagStyleSheet : userSheet;
+    if (isKeyframesProperty(styleDecl.property)) {
+      if (usedStyleSourceIds.has(styleDecl.styleSourceId)) {
+        if (isTagStyleSource) {
+          if (isRenderableKeyframesDecl(styleDecl, false)) {
+            tagStyleSheet.setKeyframesRule(
+              getStyleDeclKey(styleDecl),
+              getKeyframesName(styleDecl.property),
+              styleDecl.value,
+              styleDecl.breakpointId
+            );
+          }
+        } else {
+          userKeyframes.push(styleDecl);
+        }
       }
       continue;
     }
+    const rule = sheet.addMixinRule(styleDecl.styleSourceId);
     rule.setDeclaration({
       breakpoint: styleDecl.breakpointId,
       selector: styleDecl.state ?? "",
@@ -226,6 +301,11 @@ export const generateCss = ({
       value: styleDecl.value,
     });
   }
+  addKeyframesRules({
+    sheet: userSheet,
+    styles: userKeyframes,
+    rootStyleSourceOrder,
+  });
 
   for (const source of styleSources.values()) {
     if (source.type === "tag") {

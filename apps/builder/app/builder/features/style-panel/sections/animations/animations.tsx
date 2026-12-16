@@ -19,13 +19,7 @@ import {
   PlusIcon,
 } from "@webstudio-is/icons";
 import { propertyDescriptions } from "@webstudio-is/css-data";
-import {
-  getLocalKeyframesCustomName,
-  isLocalKeyframesName,
-  toKeyframesProperty,
-  toValue,
-  type CssProperty,
-} from "@webstudio-is/css-engine";
+import { toValue } from "@webstudio-is/css-engine";
 import {
   CollapsibleSectionRoot,
   useOpenState,
@@ -40,10 +34,10 @@ import {
   addAnimationEntry,
   animationLongHandProperties,
   deleteAnimationEntry,
-  getAnimationDefaultRowTitle,
-  getAnimationItemName,
   getAnimationNameLayers,
   getAnimationPropertyLayers,
+  getAnimationRowTitle,
+  resetAnimationsSection,
   swapAnimationEntries,
   toggleAnimationEntry,
 } from "./animation-layers";
@@ -55,26 +49,26 @@ const label = "Animations";
 
 const getAnimationItemSummary = (
   styles: ComputedStyleDecl[],
+  nameLayer: ReturnType<typeof getAnimationNameLayers>[number] | undefined,
+  primaryCount: number,
   index: number
 ) => {
-  const nameLayer = getAnimationPropertyLayers(styles, "animation-name")[index];
-  const displayName = getAnimationDefaultRowTitle(
-    getAnimationItemName(nameLayer),
-    index,
-    getLocalKeyframesCustomName(getAnimationItemName(nameLayer)) ??
-      (nameLayer?.type === "unparsed" ? nameLayer.label : undefined)
-  );
+  const displayName = getAnimationRowTitle(nameLayer, index);
   const durationLayer = getAnimationPropertyLayers(
     styles,
-    "animation-duration"
+    "animation-duration",
+    primaryCount
   )[index];
   const timingFunctionLayer = getAnimationPropertyLayers(
     styles,
-    "animation-timing-function"
+    "animation-timing-function",
+    primaryCount
   )[index];
-  const delayLayer = getAnimationPropertyLayers(styles, "animation-delay")[
-    index
-  ];
+  const delayLayer = getAnimationPropertyLayers(
+    styles,
+    "animation-delay",
+    primaryCount
+  )[index];
   const duration = toValue({ ...durationLayer, hidden: false });
   const timingFunction = toValue({ ...timingFunctionLayer, hidden: false });
   const delay = toValue({ ...delayLayer, hidden: false });
@@ -93,21 +87,13 @@ export const Section = () => {
   }, [selectedInstance?.id]);
 
   const nameLayers = getAnimationNameLayers(styles[0]);
-  const localKeyframeProperties: CssProperty[] = [];
-  const seenLocalNames = new Set<string>();
-  for (const item of nameLayers) {
-    const name = getAnimationItemName(item);
-    if (isLocalKeyframesName(name) && seenLocalNames.has(name) === false) {
-      seenLocalNames.add(name);
-      localKeyframeProperties.push(toKeyframesProperty(name));
-    }
-  }
-
-  const sectionProperties: [CssProperty, ...CssProperty[]] = [
-    ...animationLongHandProperties,
-    ...localKeyframeProperties,
-  ];
   const dots = getDots(styles);
+
+  useEffect(() => {
+    if (openIndex !== undefined && openIndex >= nameLayers.length) {
+      setOpenIndex(undefined);
+    }
+  }, [nameLayers.length, openIndex]);
 
   const sortableItems = useMemo(
     () =>
@@ -136,8 +122,14 @@ export const Section = () => {
     addAnimationEntry(styles);
   };
 
-  const canBeChangedForIndex = (index: number) =>
-    styles[0].cascadedValue.type === "var" ? index === 0 : true;
+  const handleDelete = (index: number) => {
+    if (openIndex === index) {
+      setOpenIndex(undefined);
+    } else if (openIndex !== undefined && openIndex > index) {
+      setOpenIndex(openIndex - 1);
+    }
+    deleteAnimationEntry(styles, index);
+  };
 
   return (
     <CollapsibleSectionRoot
@@ -161,7 +153,11 @@ export const Section = () => {
           <PropertySectionLabel
             label={label}
             description={propertyDescriptions.animation}
-            properties={sectionProperties}
+            properties={animationLongHandProperties}
+            onReset={() => {
+              setOpenIndex(undefined);
+              resetAnimationsSection(styles);
+            }}
           />
         </SectionTitle>
       }
@@ -172,8 +168,12 @@ export const Section = () => {
             {nameLayers.map((nameItem, index) => {
               const id = String(index);
               const isHidden = nameItem.hidden === true;
-              const canBeChanged = canBeChangedForIndex(index);
-              const itemSummary = getAnimationItemSummary(styles, index);
+              const itemSummary = getAnimationItemSummary(
+                styles,
+                nameItem,
+                nameLayers.length,
+                index
+              );
               return (
                 <FloatingPanel
                   key={index}
@@ -182,7 +182,12 @@ export const Section = () => {
                   onOpenChange={(open) => {
                     setOpenIndex(open ? index : undefined);
                   }}
-                  content={<AnimationContent index={index} />}
+                  content={
+                    <AnimationContent
+                      index={index}
+                      onDelete={() => handleDelete(index)}
+                    />
+                  }
                 >
                   <InteractiveListItem
                     id={id}
@@ -196,7 +201,7 @@ export const Section = () => {
                         <SmallToggleButton
                           variant="normal"
                           pressed={isHidden}
-                          disabled={canBeChanged === false || readonly}
+                          disabled={readonly}
                           tabIndex={-1}
                           icon={isHidden ? <EyeClosedIcon /> : <EyeOpenIcon />}
                           onPressedChange={() =>
@@ -205,20 +210,10 @@ export const Section = () => {
                         />
                         <SmallIconButton
                           variant="destructive"
-                          disabled={canBeChanged === false || readonly}
+                          disabled={readonly}
                           tabIndex={-1}
                           icon={<MinusIcon />}
-                          onClick={() => {
-                            if (openIndex === index) {
-                              setOpenIndex(undefined);
-                            } else if (
-                              openIndex !== undefined &&
-                              openIndex > index
-                            ) {
-                              setOpenIndex(openIndex - 1);
-                            }
-                            deleteAnimationEntry(styles, index);
-                          }}
+                          onClick={() => handleDelete(index)}
                         />
                       </>
                     }

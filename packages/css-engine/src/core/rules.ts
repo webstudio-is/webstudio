@@ -3,7 +3,11 @@ import { toValue, type TransformValue } from "./to-value";
 import { hyphenateProperty } from "./to-property";
 import { prefixStyles } from "./prefixer";
 import { mergeStyles } from "./merger";
-import { calcKeyframeOffsets, formatKeyframeOffset } from "./keyframes";
+import {
+  calcKeyframeOffsets,
+  formatKeyframeOffset,
+  isValidKeyframesName,
+} from "./keyframes";
 
 const mapGroupBy = <Item, Key>(
   array: Item[] | Iterable<Item>,
@@ -463,7 +467,10 @@ export class KeyframesRule {
     indent?: number;
     transformValue?: TransformValue;
   } = {}) {
-    if (this.#value.hidden === true) {
+    if (
+      this.#value.hidden === true ||
+      isValidKeyframesName(this.#name) === false
+    ) {
       return "";
     }
     const offsets = calcKeyframeOffsets(this.#value.value);
@@ -473,8 +480,13 @@ export class KeyframesRule {
     for (let index = 0; index < this.#value.value.length; index += 1) {
       const keyframe = this.#value.value[index];
       const offsetLabel = formatKeyframeOffset(offsets[index]);
-      const styleMap: StyleMap = new Map(Object.entries(keyframe.styles));
-      const content = generateStyleMap(prefixStyles(styleMap), {
+      const styleMap: StyleMap = new Map(
+        Object.entries(keyframe.styles).map(([property, value]) => [
+          hyphenateProperty(property),
+          value,
+        ])
+      );
+      const content = generateStyleMap(prefixStyles(mergeStyles(styleMap)), {
         indent: indent + 4,
         transformValue,
       });

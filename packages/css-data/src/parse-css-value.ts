@@ -305,6 +305,9 @@ export const isValidDeclaration = (
   property: CssProperty,
   value: string
 ): boolean => {
+  if (isKeyframesProperty(property)) {
+    return false;
+  }
   // Custom properties accept any valid declaration value token stream, but
   // malformed strings, URLs, comments, or blocks can invalidate the whole rule.
   if (property.startsWith("--")) {
@@ -780,6 +783,15 @@ export const parseCssValue = (
   input: string,
   topLevel = true
 ): StyleValue => {
+  const invalidValue = {
+    type: "invalid",
+    value: input,
+  } as const;
+
+  if (isKeyframesProperty(property)) {
+    return invalidValue;
+  }
+
   const potentialKeyword = input.toLowerCase().trim();
   if (cssWideKeywords.has(potentialKeyword)) {
     return { type: "keyword", value: potentialKeyword };
@@ -793,11 +805,6 @@ export const parseCssValue = (
       return { type: "unparsed", value: potentialKeyword };
     }
   }
-
-  const invalidValue = {
-    type: "invalid",
-    value: input,
-  } as const;
 
   if (input.length === 0) {
     // custom properties can be empty
@@ -837,10 +844,6 @@ export const parseCssValue = (
       }
     }
     return { type: "unparsed", value: input };
-  }
-
-  if (isKeyframesProperty(property)) {
-    return invalidValue;
   }
 
   // parse single var() without wrapping with layers or tuples
@@ -926,6 +929,14 @@ export const parseCssValue = (
   if (ast.type === "Value" && ast.children.size === 1) {
     // Try extract units from 1st children
     const first = ast.children.first;
+    // Keyframe names are case-sensitive identifiers; don't let CSS named-color
+    // matching lowercase names like "Gold" or "Coral".
+    if (property === "animation-name") {
+      if (first?.type === "Identifier" && first.name.toLowerCase() === "none") {
+        return { type: "keyword", value: "none" };
+      }
+      return { type: "unparsed", value: input };
+    }
     const matchedValue = parseLiteral(first, keywordValues[property]);
     if (matchedValue) {
       return matchedValue;

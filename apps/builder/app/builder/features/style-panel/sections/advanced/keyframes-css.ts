@@ -1,6 +1,8 @@
 import type { Diagnostic } from "@codemirror/lint";
 import * as csstree from "css-tree";
 import {
+  extractKeyframesNameToken,
+  extractKeyframeSelectorOffsets,
   getCssSyntaxErrorDetails,
   isValidDeclaration,
   parseCss,
@@ -12,8 +14,10 @@ import {
   formatKeyframeOffset,
   getKeyframesName,
   hyphenateProperty,
+  isAllowedKeyframesScope,
   isKeyframesProperty,
   isLocalKeyframesName,
+  isStatelessKeyframesState,
   isValidKeyframesName,
   toKeyframesProperty,
   toValue,
@@ -32,8 +36,7 @@ export type KeyframesRuleRange = {
   to: number;
   headerFrom: number;
   headerTo: number;
-  nameFrom: number;
-  nameTo: number;
+  blockFrom: number;
 };
 
 export type ParsedKeyframesBlock = {
@@ -53,17 +56,6 @@ export type ApplyKeyframesChanges = {
   canDelete: boolean;
 };
 
-export const isStatelessKeyframesDecl = (
-  declaration: Pick<StyleDecl, "state">
-): boolean => declaration.state === undefined || declaration.state === "";
-
-export const isEligibleKeyframesName = (
-  name: string,
-  allowGlobalNames: boolean
-): boolean =>
-  isValidKeyframesName(name) &&
-  (allowGlobalNames || isLocalKeyframesName(name));
-
 export const getOwnedEditableKeyframes = (
   styles: ReadonlyMap<string, StyleDecl>,
   {
@@ -82,7 +74,7 @@ export const getOwnedEditableKeyframes = (
     if (
       declaration.styleSourceId !== styleSourceId ||
       declaration.breakpointId !== breakpointId ||
-      !isStatelessKeyframesDecl(declaration) ||
+      !isStatelessKeyframesState(declaration.state) ||
       !isKeyframesProperty(declaration.property) ||
       declaration.value.type !== "keyframes" ||
       declaration.value.hidden === true
@@ -90,7 +82,7 @@ export const getOwnedEditableKeyframes = (
       continue;
     }
     const name = getKeyframesName(declaration.property);
-    if (!isEligibleKeyframesName(name, allowGlobalNames)) {
+    if (!isAllowedKeyframesScope(name, allowGlobalNames)) {
       continue;
     }
     owned.push({
@@ -102,7 +94,7 @@ export const getOwnedEditableKeyframes = (
 };
 
 export const formatKeyframesRule = (
-  property: CssProperty,
+  property: KeyframesProperty,
   value: KeyframesValue
 ) => {
   if (value.hidden === true) {
@@ -140,74 +132,62 @@ export const formatKeyframesBlock = (
   return rules.join("\n\n");
 };
 
-const extractKeyframesName = (
-  node: csstree.Atrule
-): { name: string; from: number; to: number } | undefined => {
-  if (node.prelude === null || node.prelude.type !== "AtrulePrelude") {
-    return undefined;
-  }
-  const parts = node.prelude.children
-    .toArray()
-    .filter((child) => child.type !== "WhiteSpace" && child.type !== "Comment");
-  if (parts.length !== 1) {
-    return undefined;
-  }
-  const [first] = parts;
-  if (first.loc === null) {
-    return undefined;
-  }
-  if (first.type === "Identifier") {
-    return {
-      name: csstree.ident.decode(first.name),
-      from: first.loc.start.offset,
-      to: first.loc.end.offset,
-    };
-  }
-  if (first.type === "String") {
-    return {
-      name: first.value,
-      from: first.loc.start.offset,
-      to: first.loc.end.offset,
-    };
-  }
-  return undefined;
+const createKeyframesRuleRange = (
+  node: csstree.Atrule,
+  name: string,
+  sourceLength: number
+): KeyframesRuleRange => {
+  const from = node.loc?.start.offset ?? 0;
+  const to = node.loc?.end.offset ?? sourceLength;
+  const blockFrom = node.block?.loc?.start.offset ?? to;
+  const headerTo = node.prelude?.loc?.end.offset ?? blockFrom;
+  return {
+    property: toKeyframesProperty(name),
+    name,
+    from,
+    to,
+    headerFrom: from,
+    headerTo,
+    blockFrom,
+  };
 };
 
-const isValidKeyframeSelectorNode = (selectorNode: csstree.CssNode) => {
-  if (selectorNode.type !== "Selector") {
-    return false;
+export const extractKeyframesRuleRanges = (
+  source: string,
+  options: { allowGlobalNames?: boolean } = {}
+): KeyframesRuleRange[] => {
+  if (source.trim() === "") {
+    return [];
   }
-  const childNodes: csstree.CssNode[] = selectorNode.children.toArray();
-  const parts = childNodes.filter(
-    (node) => node.type !== "WhiteSpace" && node.type !== "Comment"
-  );
-  if (parts.length !== 1) {
-    return false;
+  const allowGlobalNames = options.allowGlobalNames ?? true;
+  let ast: csstree.CssNode;
+  try {
+    ast = csstree.parse(source, { positions: true });
+  } catch {
+    return [];
   }
-  const [part] = parts;
-  if (part.type === "TypeSelector" || part.type === "Identifier") {
-    const keyword = part.name.toLowerCase();
-    return keyword === "from" || keyword === "to";
+  if (ast.type !== "StyleSheet") {
+    return [];
   }
-  if (part.type === "Percentage") {
-    const percent = Number(part.value);
-    return Number.isFinite(percent) && percent >= 0 && percent <= 100;
-  }
-  return false;
-};
-
-const isValidKeyframeSelectorList = (prelude: csstree.CssNode | null) => {
-  if (prelude === null || prelude.type !== "SelectorList") {
-    return false;
-  }
-  let count = 0;
-  for (const selectorNode of prelude.children) {
-    if (!isValidKeyframeSelectorNode(selectorNode)) {
-      return false;
+  const ruleRanges: KeyframesRuleRange[] = [];
+  for (const node of ast.children) {
+    if (
+      node.type !== "Atrule" ||
+      node.name.toLowerCase() !== "keyframes" ||
+      node.block === null
+    ) {
+      continue;
     }
-    count += 1;
+    const name = extractKeyframesNameToken(node);
+    if (
+      name === undefined ||
+      isAllowedKeyframesScope(name, allowGlobalNames) === false
+    ) {
+      continue;
+    }
+    ruleRanges.push(createKeyframesRuleRange(node, name, source.length));
   }
-  return count > 0;
+  return ruleRanges;
 };
 
 const validateStopBlock = (
@@ -218,43 +198,7 @@ const validateStopBlock = (
 ): boolean => {
   const blockFrom = block.loc?.start.offset ?? 0;
   const blockTo = block.loc?.end.offset ?? source.length;
-  const innerFrom = Math.min(blockFrom + 1, blockTo);
-  const innerTo =
-    blockTo > innerFrom && source[blockTo - 1] === "}" ? blockTo - 1 : blockTo;
-  const innerText = source.slice(innerFrom, innerTo);
-
   let hasErrors = false;
-  let declarationListAst: csstree.CssNode | undefined;
-  try {
-    declarationListAst = csstree.parse(innerText, {
-      context: "declarationList",
-      positions: true,
-      onParseError: (error) => {
-        hasErrors = true;
-        const offset = Math.min(innerFrom + error.offset, source.length);
-        diagnostics.push({
-          from: offset,
-          to: Math.min(source.length, offset + 1),
-          severity: "error",
-          message: error.message,
-        });
-      },
-    });
-  } catch (error) {
-    hasErrors = true;
-    diagnostics.push({
-      from: innerFrom,
-      to: innerTo,
-      severity: "error",
-      message: String(error),
-    });
-    return false;
-  }
-
-  if (declarationListAst.type !== "DeclarationList") {
-    return !hasErrors;
-  }
-
   const draftCssVars = new Map(cssVars);
   const declarations: Array<{
     node: csstree.Declaration;
@@ -262,9 +206,9 @@ const validateStopBlock = (
     to: number;
   }> = [];
 
-  for (const child of declarationListAst.children) {
-    const childFrom = innerFrom + (child.loc?.start.offset ?? 0);
-    const childTo = innerFrom + (child.loc?.end.offset ?? innerText.length);
+  for (const child of block.children) {
+    const childFrom = child.loc?.start.offset ?? blockFrom;
+    const childTo = child.loc?.end.offset ?? blockTo;
     if (child.type !== "Declaration") {
       hasErrors = true;
       diagnostics.push({
@@ -332,6 +276,21 @@ const validateStopBlock = (
   return !hasErrors;
 };
 
+const pushPointDiagnostic = (
+  diagnostics: Diagnostic[],
+  sourceLength: number,
+  rawOffset: number | undefined,
+  message: string
+) => {
+  const offset = Math.max(0, Math.min(rawOffset ?? sourceLength, sourceLength));
+  diagnostics.push({
+    from: offset,
+    to: Math.min(sourceLength, offset + 1),
+    severity: "error",
+    message,
+  });
+};
+
 export const parseKeyframesBlock = (
   source: string,
   options: {
@@ -376,13 +335,12 @@ export const parseKeyframesBlock = (
       onParseError: (error) => {
         canDelete = false;
         parseErrorCount += 1;
-        const offset = Math.min(error.offset, source.length);
-        diagnostics.push({
-          from: offset,
-          to: Math.min(source.length, offset + 1),
-          severity: "error",
-          message: error.message,
-        });
+        pushPointDiagnostic(
+          diagnostics,
+          source.length,
+          error.offset,
+          error.message
+        );
       },
     });
   } catch (error) {
@@ -404,16 +362,12 @@ export const parseKeyframesBlock = (
   }
 
   if (wholeSyntaxError !== undefined && parseErrorCount === 0) {
-    const offset = Math.min(
-      wholeSyntaxError.offset ?? source.length,
-      source.length
+    pushPointDiagnostic(
+      diagnostics,
+      source.length,
+      wholeSyntaxError.offset,
+      wholeSyntaxError.message
     );
-    diagnostics.push({
-      from: Math.max(0, Math.min(offset, source.length)),
-      to: Math.min(source.length, Math.max(offset, 0) + 1),
-      severity: "error",
-      message: wholeSyntaxError.message,
-    });
   }
 
   if (ast.type !== "StyleSheet") {
@@ -442,8 +396,7 @@ export const parseKeyframesBlock = (
       continue;
     }
 
-    const extractedName = extractKeyframesName(node);
-    const rawName = extractedName?.name;
+    const rawName = extractKeyframesNameToken(node);
     const property =
       rawName !== undefined && isValidKeyframesName(rawName)
         ? toKeyframesProperty(rawName)
@@ -488,21 +441,26 @@ export const parseKeyframesBlock = (
       continue;
     }
 
-    ruleRanges.push({
-      property: property!,
-      name: rawName,
-      from,
-      to,
-      headerFrom: from,
-      headerTo,
-      nameFrom: extractedName!.from,
-      nameTo: extractedName!.to,
-    });
+    ruleRanges.push(createKeyframesRuleRange(node, rawName, source.length));
 
-    const ruleSlice = source.slice(from, to);
-    if (getCssSyntaxErrorDetails(ruleSlice) !== undefined) {
-      canDelete = false;
-      continue;
+    if (wholeSyntaxError !== undefined) {
+      const ruleSlice = source.slice(from, to);
+      const ruleSyntaxError = getCssSyntaxErrorDetails(ruleSlice);
+      if (ruleSyntaxError !== undefined) {
+        canDelete = false;
+        const hasRuleDiagnostic = diagnostics.some(
+          (diagnostic) => diagnostic.from >= from && diagnostic.from <= to
+        );
+        if (hasRuleDiagnostic === false) {
+          pushPointDiagnostic(
+            diagnostics,
+            source.length,
+            from + (ruleSyntaxError.offset ?? ruleSlice.length),
+            ruleSyntaxError.message
+          );
+        }
+        continue;
+      }
     }
 
     let ruleValid = true;
@@ -520,7 +478,7 @@ export const parseKeyframesBlock = (
         });
         continue;
       }
-      if (!isValidKeyframeSelectorList(child.prelude)) {
+      if (extractKeyframeSelectorOffsets(child.prelude) === undefined) {
         canDelete = false;
         ruleValid = false;
         diagnostics.push({

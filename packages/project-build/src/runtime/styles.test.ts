@@ -64,7 +64,9 @@ import {
   styleUpdateDeclarationsInput,
   styleUpdateInput,
   selectedStyleUpdateDeclarationsInput,
+  cssVariableDefineInput,
   defineCssVariables,
+  replaceStyleValues,
   deleteDesignTokenStyles,
   deleteSelectedStyleDeclarations,
   deleteStyleSources,
@@ -72,6 +74,7 @@ import {
   clearStyleSourceStyles,
   convertLocalStyleSourceToToken,
   duplicateStyleSource,
+  extractDesignToken,
   renameStyleSource,
   reorderStyleSources,
   setStyleSourceLock,
@@ -1988,6 +1991,166 @@ describe("runtime style operations", () => {
           }),
         },
       ],
+    });
+  });
+
+  test("rejects keyframes values in defineCssVariables and malformed stop arrays in replaceStyleValues", () => {
+    const keyframesValue = {
+      type: "keyframes" as const,
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              value: 0,
+              unit: "number" as const,
+            },
+          },
+        },
+      ],
+    };
+    expect(
+      cssVariableDefineInput.safeParse({
+        vars: { "--anim": keyframesValue },
+      }).success
+    ).toBe(false);
+    expect(() =>
+      defineCssVariables(
+        {
+          breakpoints: runtimeBreakpoints,
+          styles: new Map(),
+          styleSources: new Map(),
+          styleSourceSelections: new Map(),
+        },
+        { vars: { "--anim": keyframesValue } },
+        { createId }
+      )
+    ).toThrow(/Keyframes style value requires a @keyframes property/i);
+
+    const rootLocalId = "root-local";
+    expect(() =>
+      replaceStyleValues(
+        {
+          instances: new Map([
+            [
+              ROOT_INSTANCE_ID,
+              {
+                type: "instance",
+                id: ROOT_INSTANCE_ID,
+                component: "ws:root",
+                children: [],
+              },
+            ],
+          ]),
+          styles: createStyleDeclMap([
+            createStyleDecl(
+              rootLocalId,
+              "desktop",
+              "@keyframes broken",
+              keyframesValue
+            ),
+          ]),
+          styleSources: new Map([
+            [rootLocalId, { type: "local", id: rootLocalId }],
+          ]),
+          styleSourceSelections: new Map([
+            [
+              ROOT_INSTANCE_ID,
+              { instanceId: ROOT_INSTANCE_ID, values: [rootLocalId] },
+            ],
+          ]),
+        },
+        {
+          property: "@keyframes broken",
+          fromValue: keyframesValue,
+          toValue: {
+            type: "keyframes",
+            value: [{ offset: 0, styles: [] }],
+          },
+        }
+      )
+    ).toThrow(/Expected keyframes style value/i);
+  });
+
+  test("extractDesignToken renames copied private ws-kf-* keyframes and references when keeping local styles", () => {
+    const localKfName = "ws-kf-bounce-12345678";
+    const keyframesValue = {
+      type: "keyframes" as const,
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              value: 0,
+              unit: "number" as const,
+            },
+          },
+        },
+      ],
+    };
+    let nextId = 0;
+    const mutation = extractDesignToken(
+      {
+        instances: new Map([
+          [
+            "box-1",
+            {
+              type: "instance",
+              id: "box-1",
+              component: "Box",
+              children: [],
+            },
+          ],
+        ]),
+        styleSources: new Map([
+          ["box-local", { type: "local", id: "box-local" }],
+        ]),
+        styleSourceSelections: new Map([
+          ["box-1", { instanceId: "box-1", values: ["box-local"] }],
+        ]),
+        styles: createStyleDeclMap([
+          createStyleDecl(
+            "box-local",
+            "base",
+            `@keyframes ${localKfName}`,
+            keyframesValue
+          ),
+          createStyleDecl("box-local", "base", "animationName", {
+            type: "layers",
+            value: [{ type: "unparsed", value: localKfName }],
+          }),
+        ]),
+      },
+      {
+        name: "Extracted",
+        instanceIds: ["box-1"],
+      },
+      {
+        createId: () => `extracted-${(nextId += 1)}`,
+      }
+    );
+
+    const stylePatches =
+      mutation.payload.find((change) => change.namespace === "styles")
+        ?.patches ?? [];
+    const addedDecls = stylePatches
+      .filter((patch) => patch.op === "add")
+      .map((patch) => patch.value as StyleDecl);
+    const addedKf = addedDecls.find((decl) =>
+      decl.property.startsWith("@keyframes ")
+    );
+    const addedAnim = addedDecls.find(
+      (decl) => decl.property === "animationName"
+    );
+    expect(addedKf).toBeDefined();
+    expect(addedKf?.property).not.toBe(`@keyframes ${localKfName}`);
+    expect(addedKf?.property).toMatch(/^@keyframes ws-kf-bounce-/);
+    const renamedKfName = addedKf?.property.slice("@keyframes ".length);
+    expect(addedAnim?.value).toEqual({
+      type: "layers",
+      value: [{ type: "unparsed", value: renamedKfName }],
     });
   });
 

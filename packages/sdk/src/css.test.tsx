@@ -861,3 +861,78 @@ test("leaves animation-name untouched when no matching Webstudio keyframes exist
   expect(atomicCssText).toContain("animation-name: externalSpin");
   expect(cssText).not.toContain("--ws-kf-");
 });
+
+test("skips invalid @keyframes declarations and orders Global Root @keyframes by styleSourceSelections", () => {
+  const data = renderData(<Body ws:id="body" />);
+  const localWinner: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.9 } },
+        },
+      ],
+    },
+  };
+  const tokenBase: StyleDecl = {
+    styleSourceId: "root-token",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.1 } },
+        },
+      ],
+    },
+  };
+  const malformedValue: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes brokenVal",
+    value: { type: "unparsed", value: "foo" },
+  };
+  const invalidName: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes bad name",
+    value: localWinner.value,
+  };
+
+  // Insert root-local BEFORE root-token in styles Map, while selection puts
+  // root-local AFTER root-token so root-local must emit last.
+  const { cssText } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([{ id: "base", label: "Base" }]),
+    styleSources: new Map([
+      ["root-token", { type: "token", id: "root-token", name: "Theme" }],
+      ["root-local", { type: "local", id: "root-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-token", "root-local"] },
+      ],
+    ]),
+    styles: new Map([
+      [getStyleDeclKey(localWinner), localWinner],
+      [getStyleDeclKey(tokenBase), tokenBase],
+      [getStyleDeclKey(malformedValue), malformedValue],
+      [getStyleDeclKey(invalidName), invalidName],
+    ]),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  expect(cssText).not.toContain("brokenVal");
+  expect(cssText).not.toContain("bad name");
+  expect(cssText.indexOf("opacity: 0.1")).toBeLessThan(
+    cssText.indexOf("opacity: 0.9")
+  );
+});

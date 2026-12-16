@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { useStore } from "@nanostores/react";
 import {
   Flex,
@@ -8,12 +9,12 @@ import {
   theme,
 } from "@webstudio-is/design-system";
 import {
+  camelCaseProperty,
   keywordValues,
   propertiesData,
   propertyDescriptions,
 } from "@webstudio-is/css-data";
 import {
-  getLocalKeyframesCustomName,
   isLocalKeyframesName,
   toKeyframesProperty,
   type KeyframesValue,
@@ -29,27 +30,56 @@ import {
   $availableUnitVariables,
   $availableVariables,
   $cssVarsMap,
+  defaultKeyframesValue,
   useComputedStyleDecl,
   useComputedStyles,
 } from "../../shared/model";
 import { useReadonly } from "../../shared/readonly";
-import { resetEphemeralStyles } from "../../shared/use-style-data";
+import {
+  deleteProperty,
+  resetEphemeralStyles,
+} from "../../shared/use-style-data";
 import {
   animationLongHandProperties,
-  defaultKeyframesValue,
+  deleteAnimationEntry,
+  getAlignedPropertyLayers,
   getAnimationItemName,
-  getAnimationPropertyLayers,
+  getAnimationLocalLabel,
+  getAnimationNameLayers,
   selectAnimationEntryName,
   setAnimationLayerItem,
   setLocalKeyframesValue,
+  type AnimationLonghandProperty,
 } from "./animation-layers";
 import { AnimationNameControl } from "./animation-name";
+
+const playbackPropertyRows: ReadonlyArray<{
+  label: string;
+  property: Exclude<
+    AnimationLonghandProperty,
+    "animation-name" | "animation-play-state"
+  >;
+  unitVariables?: boolean;
+}> = [
+  { label: "Duration", property: "animation-duration", unitVariables: true },
+  { label: "Delay", property: "animation-delay", unitVariables: true },
+  { label: "Easing", property: "animation-timing-function" },
+  {
+    label: "Iterations",
+    property: "animation-iteration-count",
+    unitVariables: true,
+  },
+  { label: "Direction", property: "animation-direction" },
+  { label: "Fill mode", property: "animation-fill-mode" },
+  { label: "Composition", property: "animation-composition" },
+];
 
 const AnimationKeyframesEditor = ({
   keyframeName,
   localLabel,
   readonly,
   hasLocalKeyframes,
+  onResetName,
   onSelectLocal,
   onSelectLocalLabel,
   onSelectName,
@@ -58,8 +88,9 @@ const AnimationKeyframesEditor = ({
   localLabel: string;
   readonly: boolean;
   hasLocalKeyframes: boolean;
+  onResetName: () => void;
   onSelectLocal: () => void;
-  onSelectLocalLabel: (label: string) => void;
+  onSelectLocalLabel: (label: string) => boolean;
   onSelectName: (nextName: string) => void;
 }) => {
   const property = toKeyframesProperty(keyframeName);
@@ -96,10 +127,12 @@ const AnimationKeyframesEditor = ({
             label="Name"
             description={propertyDescriptions.animationName}
             properties={["animation-name"]}
+            onReset={onResetName}
           />
           <AnimationNameControl
             keyframeName={keyframeName}
             localLabel={localLabel}
+            canRenameLocal={isOwnedBySelectedSource}
             disabled={readonly}
             onSelectLocal={onSelectLocal}
             onSelectLocalLabel={onSelectLocalLabel}
@@ -128,50 +161,21 @@ const AnimationKeyframesEditor = ({
   );
 };
 
-export const AnimationContent = ({ index }: { index: number }) => {
+export const AnimationContent = ({
+  index,
+  onDelete,
+}: {
+  index: number;
+  onDelete?: () => void;
+}) => {
   const readonly = useReadonly();
   const styles = useComputedStyles(animationLongHandProperties);
-  const animationName = styles[0];
-  const [
-    animationDuration,
-    animationTimingFunction,
-    animationDelay,
-    animationIterationCount,
-    animationDirection,
-    animationFillMode,
-    ,
-    animationComposition,
-  ] = styles.slice(1);
-
-  const nameLayer = getAnimationPropertyLayers(styles, "animation-name")[index];
-  const durationLayer = getAnimationPropertyLayers(
-    styles,
-    "animation-duration"
-  )[index];
-  const timingFunctionLayer = getAnimationPropertyLayers(
-    styles,
-    "animation-timing-function"
-  )[index];
-  const delayLayer = getAnimationPropertyLayers(styles, "animation-delay")[
-    index
-  ];
-  const iterationCountLayer = getAnimationPropertyLayers(
-    styles,
-    "animation-iteration-count"
-  )[index];
-  const directionLayer = getAnimationPropertyLayers(
-    styles,
-    "animation-direction"
-  )[index];
-  const fillModeLayer = getAnimationPropertyLayers(
-    styles,
-    "animation-fill-mode"
-  )[index];
-  const compositionLayer = getAnimationPropertyLayers(
-    styles,
-    "animation-composition"
-  )[index];
-
+  const styleByProperty = new Map(
+    styles.map((styleDecl) => [styleDecl.property, styleDecl])
+  );
+  const animationName = styleByProperty.get("animation-name") ?? styles[0];
+  const nameLayers = getAnimationNameLayers(animationName);
+  const nameLayer = nameLayers[index];
   const keyframeName = getAnimationItemName(nameLayer);
   const hasLocalKeyframes = isLocalKeyframesName(keyframeName);
 
@@ -183,9 +187,18 @@ export const AnimationContent = ({ index }: { index: number }) => {
       resetEphemeralStyles();
       return;
     }
-    const property =
-      styleDecl.property as (typeof animationLongHandProperties)[number];
-    setAnimationLayerItem(styleDecl, index, propertiesData[property].initial);
+    const property = styleDecl.property as AnimationLonghandProperty;
+    if (nameLayers.length <= 1) {
+      deleteProperty(property);
+      return;
+    }
+    setAnimationLayerItem(
+      styleDecl,
+      index,
+      propertiesData[property].initial,
+      undefined,
+      nameLayers
+    );
   };
 
   return (
@@ -198,225 +211,62 @@ export const AnimationContent = ({ index }: { index: number }) => {
             gridTemplateColumns: `1fr ${theme.spacing[23]}`,
           }}
         >
-          <PropertyLabel
-            label="Duration"
-            description={propertyDescriptions.animationDuration}
-            properties={["animation-duration"]}
-          />
-          <CssValueInputContainer
-            disabled={readonly}
-            property="animation-duration"
-            styleSource={animationDuration.source.name}
-            getOptions={() => [
-              ...(keywordValues["animation-duration"] ?? []).map((keyword) => ({
-                type: "keyword" as const,
-                value: keyword,
-              })),
-              ...$availableUnitVariables.get(),
-            ]}
-            value={
-              durationLayer ?? propertiesData["animation-duration"].initial
-            }
-            onDelete={(options) => resetLayerItem(animationDuration, options)}
-            onUpdate={(value, options) => {
-              setAnimationLayerItem(animationDuration, index, value, options);
-            }}
-          />
-
-          <PropertyLabel
-            label="Delay"
-            description={propertyDescriptions.animationDelay}
-            properties={["animation-delay"]}
-          />
-          <CssValueInputContainer
-            disabled={readonly}
-            property="animation-delay"
-            styleSource={animationDelay.source.name}
-            getOptions={() => [
-              ...(keywordValues["animation-delay"] ?? []).map((keyword) => ({
-                type: "keyword" as const,
-                value: keyword,
-              })),
-              ...$availableUnitVariables.get(),
-            ]}
-            value={delayLayer ?? propertiesData["animation-delay"].initial}
-            onDelete={(options) => resetLayerItem(animationDelay, options)}
-            onUpdate={(value, options) => {
-              setAnimationLayerItem(animationDelay, index, value, options);
-            }}
-          />
-
-          <PropertyLabel
-            label="Easing"
-            description={propertyDescriptions.animationTimingFunction}
-            properties={["animation-timing-function"]}
-          />
-          <CssValueInputContainer
-            disabled={readonly}
-            property="animation-timing-function"
-            styleSource={animationTimingFunction.source.name}
-            getOptions={() => [
-              ...(keywordValues["animation-timing-function"] ?? []).map(
-                (keyword) => ({
-                  type: "keyword" as const,
-                  value: keyword,
-                })
-              ),
-              ...$availableVariables.get(),
-            ]}
-            value={
-              timingFunctionLayer ??
-              propertiesData["animation-timing-function"].initial
-            }
-            onDelete={(options) =>
-              resetLayerItem(animationTimingFunction, options)
-            }
-            onUpdate={(value, options) => {
-              setAnimationLayerItem(
-                animationTimingFunction,
-                index,
-                value,
-                options
-              );
-            }}
-          />
-
-          <PropertyLabel
-            label="Iterations"
-            description={propertyDescriptions.animationIterationCount}
-            properties={["animation-iteration-count"]}
-          />
-          <CssValueInputContainer
-            disabled={readonly}
-            property="animation-iteration-count"
-            styleSource={animationIterationCount.source.name}
-            getOptions={() => [
-              ...(keywordValues["animation-iteration-count"] ?? []).map(
-                (keyword) => ({
-                  type: "keyword" as const,
-                  value: keyword,
-                })
-              ),
-              ...$availableUnitVariables.get(),
-            ]}
-            value={
-              iterationCountLayer ??
-              propertiesData["animation-iteration-count"].initial
-            }
-            onDelete={(options) =>
-              resetLayerItem(animationIterationCount, options)
-            }
-            onUpdate={(value, options) => {
-              setAnimationLayerItem(
-                animationIterationCount,
-                index,
-                value,
-                options
-              );
-            }}
-          />
-
-          <PropertyLabel
-            label="Direction"
-            description={propertyDescriptions.animationDirection}
-            properties={["animation-direction"]}
-          />
-          <CssValueInputContainer
-            disabled={readonly}
-            property="animation-direction"
-            styleSource={animationDirection.source.name}
-            getOptions={() => [
-              ...(keywordValues["animation-direction"] ?? []).map(
-                (keyword) => ({
-                  type: "keyword" as const,
-                  value: keyword,
-                })
-              ),
-              ...$availableVariables.get(),
-            ]}
-            value={
-              directionLayer ?? propertiesData["animation-direction"].initial
-            }
-            onDelete={(options) => resetLayerItem(animationDirection, options)}
-            onUpdate={(value, options) => {
-              setAnimationLayerItem(animationDirection, index, value, options);
-            }}
-          />
-
-          <PropertyLabel
-            label="Fill mode"
-            description={propertyDescriptions.animationFillMode}
-            properties={["animation-fill-mode"]}
-          />
-          <CssValueInputContainer
-            disabled={readonly}
-            property="animation-fill-mode"
-            styleSource={animationFillMode.source.name}
-            getOptions={() => [
-              ...(keywordValues["animation-fill-mode"] ?? []).map(
-                (keyword) => ({
-                  type: "keyword" as const,
-                  value: keyword,
-                })
-              ),
-              ...$availableVariables.get(),
-            ]}
-            value={
-              fillModeLayer ?? propertiesData["animation-fill-mode"].initial
-            }
-            onDelete={(options) => resetLayerItem(animationFillMode, options)}
-            onUpdate={(value, options) => {
-              setAnimationLayerItem(animationFillMode, index, value, options);
-            }}
-          />
-
-          <PropertyLabel
-            label="Composition"
-            description={propertyDescriptions.animationComposition}
-            properties={["animation-composition"]}
-          />
-          <CssValueInputContainer
-            disabled={readonly}
-            property="animation-composition"
-            styleSource={animationComposition.source.name}
-            getOptions={() => [
-              ...(keywordValues["animation-composition"] ?? []).map(
-                (keyword) => ({
-                  type: "keyword" as const,
-                  value: keyword,
-                })
-              ),
-              ...$availableVariables.get(),
-            ]}
-            value={
-              compositionLayer ??
-              propertiesData["animation-composition"].initial
-            }
-            onDelete={(options) =>
-              resetLayerItem(animationComposition, options)
-            }
-            onUpdate={(value, options) => {
-              setAnimationLayerItem(
-                animationComposition,
-                index,
-                value,
-                options
-              );
-            }}
-          />
+          {playbackPropertyRows.map(({ label, property, unitVariables }) => {
+            const styleDecl = styleByProperty.get(property)!;
+            const layerValue = getAlignedPropertyLayers(
+              property,
+              styleDecl.cascadedValue,
+              nameLayers.length
+            )[index];
+            return (
+              <Fragment key={property}>
+                <PropertyLabel
+                  label={label}
+                  description={
+                    propertyDescriptions[camelCaseProperty(property)]
+                  }
+                  properties={[property]}
+                />
+                <CssValueInputContainer
+                  disabled={readonly}
+                  property={property}
+                  styleSource={styleDecl.source.name}
+                  getOptions={() => [
+                    ...(keywordValues[property] ?? []).map((keyword) => ({
+                      type: "keyword" as const,
+                      value: keyword,
+                    })),
+                    ...(unitVariables
+                      ? $availableUnitVariables.get()
+                      : $availableVariables.get()),
+                  ]}
+                  value={layerValue ?? propertiesData[property].initial}
+                  onDelete={(options) => resetLayerItem(styleDecl, options)}
+                  onUpdate={(value, options) => {
+                    setAnimationLayerItem(
+                      styleDecl,
+                      index,
+                      value,
+                      options,
+                      nameLayers
+                    );
+                  }}
+                />
+              </Fragment>
+            );
+          })}
         </PanelContent>
 
         <Separator />
         <Grid css={{ paddingBlock: theme.panel.paddingBlock }}>
           <AnimationKeyframesEditor
             keyframeName={keyframeName}
-            localLabel={
-              getLocalKeyframesCustomName(keyframeName) ??
-              (nameLayer?.type === "unparsed" ? nameLayer.label : undefined) ??
-              `Animation ${index + 1}`
-            }
+            localLabel={getAnimationLocalLabel(nameLayer, index)}
             readonly={readonly}
             hasLocalKeyframes={hasLocalKeyframes}
+            onResetName={() =>
+              onDelete ? onDelete() : deleteAnimationEntry(styles, index)
+            }
             onSelectLocal={() =>
               selectAnimationEntryName(animationName, index, { type: "local" })
             }

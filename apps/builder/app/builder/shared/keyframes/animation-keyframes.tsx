@@ -200,6 +200,7 @@ const Keyframe = ({
             }}
             onDelete={(property, options) => {
               if (options?.isEphemeral === true) {
+                onResetPreview();
                 return;
               }
               const styles = { ...value.styles };

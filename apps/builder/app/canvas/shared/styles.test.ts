@@ -1395,3 +1395,169 @@ test("canvas styles emit literal Global Root @keyframes and private local ws-kf-
     $breakpoints.set(previous.breakpoints);
   }
 });
+
+test("ephemeral keyframe preview preserves Global Root cascade order and cleans dropped local preview declarations", async () => {
+  const previous = {
+    breakpoints: $breakpoints.get(),
+    instances: $instances.get(),
+    styleSources: $styleSources.get(),
+    styleSourceSelections: $styleSourceSelections.get(),
+    styles: $styles.get(),
+    selectedSelectors: $allSelectedInstanceSelectors.get(),
+    ephemeralStyles: $ephemeralStyles.get(),
+  };
+  mountStyles();
+  const unsubscribeStyles = subscribeStyles();
+  const unsubscribeEphemeral = subscribeEphemeralStyle();
+  try {
+    const tokenKf: StyleDecl = createStyleDecl({
+      styleSourceId: "root-token",
+      breakpointId: "base",
+      property: "@keyframes shared",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.1 } },
+          },
+        ],
+      },
+    });
+    const localKf: StyleDecl = createStyleDecl({
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes shared",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.9 } },
+          },
+        ],
+      },
+    });
+    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+    $instances.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            type: "instance",
+            id: ROOT_INSTANCE_ID,
+            component: rootComponent,
+            children: [],
+          },
+        ],
+      ])
+    );
+    $styleSources.set(
+      new Map([
+        ["root-token", { type: "token", id: "root-token", name: "Base" }],
+        ["root-local", { type: "local", id: "root-local" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-token", "root-local"],
+          },
+        ],
+      ])
+    );
+    $styles.set(
+      new Map([
+        ["root-token:base:@keyframes shared:", tokenKf],
+        ["root-local:base:@keyframes shared:", localKf],
+      ])
+    );
+    $allSelectedInstanceSelectors.set([[ROOT_INSTANCE_ID]]);
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    const getUserCss = () =>
+      document.querySelector('style[data-webstudio="user-styles"]')
+        ?.textContent ?? "";
+
+    expect(getUserCss().indexOf("opacity: 0.1")).toBeLessThan(
+      getUserCss().indexOf("opacity: 0.9")
+    );
+
+    // Preview deleting the earlier root-token @keyframes, then cancel.
+    $ephemeralStyles.set([
+      {
+        ...tokenKf,
+        value: { ...tokenKf.value, hidden: true } as StyleDecl["value"],
+      },
+    ]);
+    expect(getUserCss()).not.toContain("opacity: 0.1");
+    expect(getUserCss()).toContain("opacity: 0.9");
+
+    $ephemeralStyles.set([]);
+    // Cascade order must remain root-token before root-local.
+    expect(getUserCss().indexOf("opacity: 0.1")).toBeGreaterThan(-1);
+    expect(getUserCss().indexOf("opacity: 0.1")).toBeLessThan(
+      getUserCss().indexOf("opacity: 0.9")
+    );
+
+    // Preview two local declarations, then drop one while the other stays active.
+    const colorDecl = createStyleDecl({
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "red" },
+    });
+    const bgDecl = createStyleDecl({
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "backgroundColor",
+      value: { type: "keyword", value: "blue" },
+    });
+    $ephemeralStyles.set([colorDecl, bgDecl]);
+    expect(
+      document.documentElement.style.getPropertyValue(
+        getEphemeralProperty(colorDecl)
+      )
+    ).toBe("red");
+    expect(
+      document.documentElement.style.getPropertyValue(
+        getEphemeralProperty(bgDecl)
+      )
+    ).toBe("blue");
+
+    $ephemeralStyles.set([bgDecl]);
+    expect(
+      document.documentElement.style.getPropertyValue(
+        getEphemeralProperty(colorDecl)
+      )
+    ).toBe("");
+    expect(
+      document.documentElement.style.getPropertyValue(
+        getEphemeralProperty(bgDecl)
+      )
+    ).toBe("blue");
+
+    $ephemeralStyles.set([]);
+    expect(
+      document.documentElement.style.getPropertyValue(
+        getEphemeralProperty(bgDecl)
+      )
+    ).toBe("");
+  } finally {
+    $ephemeralStyles.set([]);
+    unsubscribeEphemeral();
+    unsubscribeStyles();
+    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
+    $styles.set(previous.styles);
+    $styleSourceSelections.set(previous.styleSourceSelections);
+    $styleSources.set(previous.styleSources);
+    $instances.set(previous.instances);
+    $breakpoints.set(previous.breakpoints);
+    $ephemeralStyles.set(previous.ephemeralStyles);
+  }
+});

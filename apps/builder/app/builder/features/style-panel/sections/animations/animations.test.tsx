@@ -173,6 +173,12 @@ const setupProject = () => {
 };
 
 const renderSection = (element: JSX.Element) => {
+  if (root !== undefined) {
+    act(() => {
+      root?.unmount();
+    });
+    root = undefined;
+  }
   const container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -1051,5 +1057,405 @@ describe("Animations and Global Keyframes style panel sections", () => {
       scaleLinkToggle?.click();
     });
     expect(changes).toHaveLength(0);
+  });
+
+  test("does not materialize unset playback longhands on toggle/delete and keeps playback valid when only hidden animations remain", () => {
+    setupProject();
+    selectInstance(["childId", "parentId", "bodyId"]);
+    const container = renderSection(<AnimationsSection />);
+    const addButton = Array.from(container.querySelectorAll("button")).find(
+      (button) =>
+        button.getAttribute("aria-expanded") === null &&
+        button.querySelector("svg") !== null
+    );
+    expect(addButton).toBeDefined();
+    act(() => addButton!.click());
+    act(() => addButton!.click());
+
+    // Toggle first animation hidden: unset default longhands must not be materialized.
+    const toggleButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")
+    );
+    expect(toggleButtons).toHaveLength(2);
+    act(() => toggleButtons[0]!.click());
+
+    const childPropsAfterToggle = Array.from($styles.get().values())
+      .filter((decl) => decl.styleSourceId === "child-local")
+      .map((decl) => decl.property);
+    expect(childPropsAfterToggle).not.toContain("animationDuration");
+    expect(childPropsAfterToggle).not.toContain("animationDelay");
+
+    // Set an explicit animationDuration on both layers, then delete the visible second entry.
+    const durationDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationDuration",
+      value: {
+        type: "layers",
+        value: [
+          { type: "unit", unit: "s", value: 1, hidden: true },
+          { type: "unit", unit: "s", value: 2 },
+        ],
+      },
+    };
+    act(() => {
+      $styles.set(
+        new Map($styles.get()).set(getStyleDeclKey(durationDecl), durationDecl)
+      );
+    });
+
+    const rowDeleteButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-haspopup="dialog"]'
+      )
+    ).map((trigger) => trigger.parentElement?.querySelectorAll("button")[2]);
+    expect(rowDeleteButtons[1]).toBeDefined();
+    act(() => rowDeleteButtons[1]!.click());
+
+    // Remaining hidden animation must not leave `animationDuration` all-hidden (`none`).
+    const remainingDuration = $styles.get().get(getStyleDeclKey(durationDecl));
+    expect(remainingDuration?.value).toEqual({
+      type: "layers",
+      value: [{ type: "unit", unit: "s", value: 1 }],
+    });
+
+    // Adding a new visible entry while all existing entries are hidden must hide
+    // the previous entry's duration so it does not bleed onto the new entry.
+    act(() => addButton!.click());
+    const durationAfterAdd = $styles.get().get(getStyleDeclKey(durationDecl));
+    expect(durationAfterAdd?.value).toEqual({
+      type: "layers",
+      value: [
+        { type: "unit", unit: "s", value: 1, hidden: true },
+        { type: "unit", unit: "s", value: 0 },
+      ],
+    });
+  });
+
+  test("preserves local-before-global combobox index order when filtering matches both", async () => {
+    setupProject();
+    const animationDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [{ type: "unparsed", value: "ws-kf-myFade-12345678" }],
+      },
+    };
+    const localKfDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "@keyframes ws-kf-myFade-12345678",
+      value: kfValue,
+    };
+    const nextStyles = new Map($styles.get());
+    nextStyles.set(getStyleDeclKey(animationDecl), animationDecl);
+    nextStyles.set(getStyleDeclKey(localKfDecl), localKfDecl);
+    $styles.set(nextStyles);
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]'
+    );
+    await act(async () => {
+      trigger!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    const nameInput = document.body.querySelector<HTMLInputElement>(
+      'input[name="animation-name"]'
+    )!;
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "fade");
+    });
+    const options = Array.from(
+      document.body.querySelectorAll<HTMLLIElement>('[role="option"]')
+    );
+    expect(options.map((el) => el.textContent)).toEqual(["myFade", "fadeIn"]);
+    await act(async () => {
+      options[1]!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    const updatedAnim = $styles.get().get(getStyleDeclKey(animationDecl));
+    expect(updatedAnim?.value).toEqual({
+      type: "layers",
+      value: [{ type: "unparsed", value: "fadeIn" }],
+    });
+  });
+
+  test("editing an earlier layer duration or adding a second animation does not leak timing across entries", async () => {
+    setupProject();
+    const animDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [
+          { type: "unparsed", value: "fadeIn" },
+          { type: "unparsed", value: "slideUp" },
+        ],
+      },
+    };
+    const nextStyles = new Map($styles.get());
+    nextStyles.set(getStyleDeclKey(animDecl), animDecl);
+    $styles.set(nextStyles);
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    const triggers = container.querySelectorAll<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]'
+    );
+    await act(async () => {
+      triggers[0]!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const durationInput = document.body.querySelector<HTMLInputElement>(
+      'input[name="animation-duration"]'
+    )!;
+    act(() => {
+      durationInput.focus();
+      setInputValue(durationInput, "2s");
+      durationInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+
+    const durationKey = "child-local:base:animationDuration:";
+    expect($styles.get().get(durationKey)?.value).toEqual({
+      type: "layers",
+      value: [
+        { type: "unit", unit: "s", value: 2 },
+        { type: "unit", unit: "s", value: 0 },
+      ],
+    });
+
+    // Adding a 3rd animation appends default 0s instead of repeating earlier durations.
+    const addButton = Array.from(container.querySelectorAll("button")).find(
+      (button) =>
+        button.getAttribute("aria-expanded") === null &&
+        button.querySelector("svg") !== null
+    );
+    expect(addButton).toBeDefined();
+    act(() => {
+      addButton!.click();
+    });
+    expect($styles.get().get(durationKey)?.value).toEqual({
+      type: "layers",
+      value: [
+        { type: "unit", unit: "s", value: 2 },
+        { type: "unit", unit: "s", value: 0 },
+        { type: "unit", unit: "s", value: 0 },
+      ],
+    });
+  });
+
+  test("deleting a local animation removes responsive @keyframes breakpoint overrides and clears stale animation shorthand on rename", async () => {
+    setupProject();
+    const localName = "ws-kf-box-12345678";
+    const baseKf: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: `@keyframes ${localName}`,
+      value: kfValue,
+    };
+    const mobileKf: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "mobile",
+      property: `@keyframes ${localName}`,
+      value: kfValue,
+    };
+    const globalShorthandDecl: StyleDecl = {
+      styleSourceId: "parent-local",
+      breakpointId: "base",
+      property: "animation" as StyleDecl["property"],
+      value: { type: "unparsed", value: "fadeIn 1s ease" },
+    };
+    const globalVarShorthandDecl: StyleDecl = {
+      styleSourceId: "body-local",
+      breakpointId: "base",
+      property: "animation" as StyleDecl["property"],
+      value: { type: "unparsed", value: "fadeIn var(--dur)" },
+    };
+    const nextStyles = new Map($styles.get());
+    nextStyles.set(getStyleDeclKey(baseKf), baseKf);
+    nextStyles.set(getStyleDeclKey(mobileKf), mobileKf);
+    nextStyles.set(getStyleDeclKey(globalShorthandDecl), globalShorthandDecl);
+    nextStyles.set(
+      getStyleDeclKey(globalVarShorthandDecl),
+      globalVarShorthandDecl
+    );
+    $styles.set(nextStyles);
+
+    // 1. Renaming global keyframe via KeyframesSection panel dismiss (outside click / unmount)
+    //    commits the rename, deletes the stale expanded `animation` shorthand on parent-local,
+    //    and preserves & rewrites the var()-containing `animation` shorthand on body-local.
+    selectInstance([ROOT_INSTANCE_ID]);
+    const kfContainer = renderSection(<KeyframesSection />);
+    const kfTrigger = kfContainer.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]'
+    )!;
+    await act(async () => {
+      kfTrigger.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    const globalNameInput = Array.from(
+      document.body.querySelectorAll<HTMLInputElement>("input")
+    ).find((input) => input.value === "fadeIn")!;
+    expect(globalNameInput).toBeDefined();
+    act(() => {
+      setInputValue(globalNameInput, "fadeRenamed");
+    });
+    // Dismiss FloatingPanel via outside pointerdown without blurring (while KeyframesSection stays mounted).
+    await act(async () => {
+      document.body.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, cancelable: true })
+      );
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    // Panel must stay closed (stale openDefinitionName closure must not re-open it).
+    expect(
+      Array.from(
+        document.body.querySelectorAll<HTMLInputElement>("input")
+      ).find((input) => input.value === "fadeRenamed")
+    ).toBeUndefined();
+    expect($styles.get().has("root-local:base:@keyframes fadeRenamed:")).toBe(
+      true
+    );
+    expect($styles.get().has(getStyleDeclKey(globalShorthandDecl))).toBe(false);
+    expect(
+      $styles.get().get("parent-local:base:animationName:")?.value
+    ).toEqual({
+      type: "unparsed",
+      value: "fadeRenamed",
+    });
+    expect(
+      $styles.get().get(getStyleDeclKey(globalVarShorthandDecl))?.value
+    ).toEqual({
+      type: "unparsed",
+      value: "fadeRenamed var(--dur)",
+    });
+
+    // 2. Deleting a local animation removes both base and mobile @keyframes declarations.
+    const animDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [{ type: "unparsed", value: localName }],
+      },
+    };
+    const updatedStyles = new Map($styles.get());
+    updatedStyles.set(getStyleDeclKey(animDecl), animDecl);
+    $styles.set(updatedStyles);
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const animContainer = renderSection(<AnimationsSection />);
+    const rowDeleteButton = animContainer
+      .querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')
+      ?.parentElement?.querySelectorAll("button")[2];
+    expect(rowDeleteButton).toBeDefined();
+    act(() => {
+      rowDeleteButton!.click();
+    });
+    expect($styles.get().has(getStyleDeclKey(baseKf))).toBe(false);
+    expect($styles.get().has(getStyleDeclKey(mobileKf))).toBe(false);
+  });
+
+  test("truncates excess playback layers on add/delete and deletes single-animation longhand on clear", async () => {
+    setupProject();
+    const animDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [{ type: "unparsed", value: "fadeIn" }],
+      },
+    };
+    const excessDurationDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationDuration",
+      value: {
+        type: "layers",
+        value: [
+          { type: "unit", unit: "s", value: 1 },
+          { type: "unit", unit: "s", value: 2 },
+        ],
+      },
+    };
+    const nextStyles = new Map($styles.get());
+    nextStyles.set(getStyleDeclKey(animDecl), animDecl);
+    nextStyles.set(getStyleDeclKey(excessDurationDecl), excessDurationDecl);
+    $styles.set(nextStyles);
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    const addButton = Array.from(container.querySelectorAll("button")).find(
+      (button) =>
+        button.getAttribute("aria-expanded") === null &&
+        button.querySelector("svg") !== null
+    )!;
+    act(() => addButton.click());
+    expect(
+      $styles.get().get(getStyleDeclKey(excessDurationDecl))?.value
+    ).toEqual({
+      type: "layers",
+      value: [
+        { type: "unit", unit: "s", value: 1 },
+        { type: "unit", unit: "s", value: 0 },
+      ],
+    });
+
+    // Restore excess duration on a single entry, then delete the sole animation -> deletes duration cleanly.
+    const singleWithExcess = new Map($styles.get());
+    singleWithExcess.set(getStyleDeclKey(animDecl), animDecl);
+    singleWithExcess.set(
+      getStyleDeclKey(excessDurationDecl),
+      excessDurationDecl
+    );
+    act(() => $styles.set(singleWithExcess));
+
+    const deleteButton = container
+      .querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')
+      ?.parentElement?.querySelectorAll("button")[2];
+    act(() => deleteButton!.click());
+    expect($styles.get().has(getStyleDeclKey(excessDurationDecl))).toBe(false);
+
+    // Clearing a playback input on a single animation deletes the declaration instead of setting 0s.
+    const singleDurationDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationDuration",
+      value: { type: "layers", value: [{ type: "unit", unit: "s", value: 3 }] },
+    };
+    const singleState = new Map($styles.get());
+    singleState.set(getStyleDeclKey(animDecl), animDecl);
+    singleState.set(getStyleDeclKey(singleDurationDecl), singleDurationDecl);
+    act(() => $styles.set(singleState));
+
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]'
+    )!;
+    await act(async () => {
+      trigger.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    const durationInput = document.body.querySelector<HTMLInputElement>(
+      'input[name="animation-duration"]'
+    )!;
+    act(() => {
+      durationInput.focus();
+      setInputValue(durationInput, "");
+      durationInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    expect($styles.get().has(getStyleDeclKey(singleDurationDecl))).toBe(false);
   });
 });

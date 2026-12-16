@@ -2,22 +2,24 @@
 // Webstudio fragments. Put serialization-style instance subtree cloning and
 // fragment asset/style/data remapping here, not live tree placement decisions.
 import { migrateCodeTextContentMutable } from "@webstudio-is/project-migrations";
-import * as csstree from "css-tree";
 import {
   type DefaultTreeAdapterMap,
   defaultTreeAdapter,
   parseFragment,
 } from "parse5";
 import {
-  getAnimationRewritableProperty,
+  applyTextReplacements,
   parseCssValue,
-  renameAnimationNamesInCssText,
+  renameAnimationNamesInCssStylesheet,
   renameAnimationNamesInStyleValue,
 } from "@webstudio-is/css-data";
 import {
+  createLocalKeyframesName,
   getKeyframesName,
+  getLocalKeyframesCustomName,
   isKeyframesProperty,
-  toKeyframesProperty,
+  isLocalKeyframesName,
+  isStatelessKeyframesState,
   toValue,
 } from "@webstudio-is/css-engine";
 import { produce } from "immer";
@@ -62,12 +64,14 @@ import {
 } from "./expression-validation";
 import { buildMergedBreakpointIds, maxBreakpoints } from "./breakpoints";
 import {
+  applyKeyframeRename,
   collectStyleSourcesFromInstances,
   detectRootStyleConflicts,
   detectTokenConflicts,
   insertLocalStyleSourcesWithNewIds,
   insertPortalLocalStyleSources,
   insertTokenStyleSources,
+  isGlobalKeyframesDecl,
   type ConflictResolution,
   type RootStyleConflictResolution,
 } from "./style-copy";
@@ -1272,62 +1276,6 @@ export type FragmentRootStyleConflictResolution =
   | RootStyleConflictResolution
   | "keepBoth";
 
-const walkSkip = (csstree.walk as unknown as { skip: symbol }).skip;
-
-const renameAnimationNamesInCssStylesheet = (
-  cssText: string,
-  renameMap: ReadonlyMap<string, string>
-): string => {
-  if (renameMap.size === 0 || cssText.trim() === "") {
-    return cssText;
-  }
-  try {
-    const ast = csstree.parse(cssText, { positions: true });
-    const replacements: Array<{ start: number; end: number; value: string }> =
-      [];
-    csstree.walk(ast, {
-      enter(node) {
-        if (node.type === "Atrule" && node.name.toLowerCase() === "keyframes") {
-          return walkSkip;
-        }
-        if (
-          node.type !== "Declaration" ||
-          node.value.loc === null ||
-          node.value.loc === undefined
-        ) {
-          return;
-        }
-        const targetProperty = getAnimationRewritableProperty(node.property);
-        if (targetProperty === undefined) {
-          return;
-        }
-        const start = node.value.loc.start.offset;
-        const end = node.value.loc.end.offset;
-        const rawValue = cssText.slice(start, end);
-        const renamed = renameAnimationNamesInCssText(
-          targetProperty,
-          rawValue,
-          renameMap
-        );
-        if (renamed !== rawValue) {
-          replacements.push({ start, end, value: renamed });
-        }
-      },
-    });
-    if (replacements.length === 0) {
-      return cssText;
-    }
-    replacements.sort((left, right) => right.start - left.start);
-    let output = cssText;
-    for (const { start, end, value } of replacements) {
-      output = output.slice(0, start) + value + output.slice(end);
-    }
-    return output;
-  } catch {
-    return cssText;
-  }
-};
-
 const renameAnimationNamesInHtmlEmbedCode = (
   code: string,
   renameMap: ReadonlyMap<string, string>
@@ -1377,15 +1325,7 @@ const renameAnimationNamesInHtmlEmbedCode = (
     }
   };
   visit(documentFragment);
-  if (replacements.length === 0) {
-    return code;
-  }
-  replacements.sort((left, right) => right.start - left.start);
-  let output = code;
-  for (const { start, end, value } of replacements) {
-    output = output.slice(0, start) + value + output.slice(end);
-  }
-  return output;
+  return applyTextReplacements(code, replacements);
 };
 
 export const resolveFragmentRootStyleConflicts = ({
@@ -1400,43 +1340,113 @@ export const resolveFragmentRootStyleConflicts = ({
   if (resolution !== "ours" && resolution !== "keepBoth") {
     return fragment;
   }
-  const conflicts = detectFragmentRootStyleConflicts({ fragment, targetData });
+  const mergedBreakpointIds = buildFragmentInsertionBreakpointIds({
+    fragmentBreakpoints: fragment.breakpoints,
+    targetBreakpoints: targetData.breakpoints,
+  });
+  const conflicts = detectRootStyleConflicts({
+    fragmentStyleSources: fragment.styleSources,
+    fragmentStyleSourceSelections: fragment.styleSourceSelections,
+    fragmentStyles: fragment.styles,
+    existingStyleSources: targetData.styleSources,
+    existingStyleSourceSelections: targetData.styleSourceSelections,
+    existingStyles: targetData.styles,
+    mergedBreakpointIds,
+  });
   if (conflicts.length === 0) {
     return fragment;
   }
+  const incomingRootStyleSourceIds = new Set(
+    fragment.styleSourceSelections.find(
+      (selection) => selection.instanceId === ROOT_INSTANCE_ID
+    )?.values ?? []
+  );
   if (resolution === "ours") {
-    const conflictingStyles = new Set(
-      conflicts.map((conflict) => conflict.incomingStyle)
+    const fragmentStyleSourceById = new Map(
+      fragment.styleSources.map((source) => [source.id, source])
     );
+    const existingRootTokensByName = new Map<string, string>();
+    const targetRootSelection =
+      targetData.styleSourceSelections.get(ROOT_INSTANCE_ID);
+    if (targetRootSelection !== undefined) {
+      for (const sourceId of targetRootSelection.values) {
+        const source = targetData.styleSources.get(sourceId);
+        if (source?.type === "token") {
+          existingRootTokensByName.set(source.name, source.id);
+        }
+      }
+    }
+    const conflictingGlobalKeyframes = new Map<string, StyleDecl>();
+    const droppedStyles = new Set<StyleDecl>();
+    for (const { existingStyle, incomingStyle } of conflicts) {
+      if (isGlobalKeyframesDecl(incomingStyle)) {
+        const targetBreakpointId =
+          mergedBreakpointIds.get(incomingStyle.breakpointId) ??
+          incomingStyle.breakpointId;
+        conflictingGlobalKeyframes.set(
+          `${targetBreakpointId}:${incomingStyle.property}`,
+          existingStyle
+        );
+      } else {
+        droppedStyles.add(incomingStyle);
+      }
+    }
+    const nextStyles: StyleDecl[] = [];
+    for (const style of fragment.styles) {
+      if (droppedStyles.has(style)) {
+        continue;
+      }
+      if (
+        isGlobalKeyframesDecl(style) &&
+        incomingRootStyleSourceIds.has(style.styleSourceId)
+      ) {
+        const targetBreakpointId =
+          mergedBreakpointIds.get(style.breakpointId) ?? style.breakpointId;
+        const existingWinnerStyle = conflictingGlobalKeyframes.get(
+          `${targetBreakpointId}:${style.property}`
+        );
+        if (existingWinnerStyle !== undefined) {
+          const incomingSource = fragmentStyleSourceById.get(
+            style.styleSourceId
+          );
+          const existingTokenId =
+            incomingSource?.type === "token"
+              ? existingRootTokensByName.get(incomingSource.name)
+              : undefined;
+          const existingTokenStyle =
+            existingTokenId !== undefined
+              ? targetData.styles.get(
+                  getStyleDeclKey({
+                    ...style,
+                    styleSourceId: existingTokenId,
+                    breakpointId: targetBreakpointId,
+                    state: undefined,
+                  })
+                )
+              : undefined;
+          if (
+            existingTokenStyle !== undefined &&
+            toValue(existingTokenStyle.value) ===
+              toValue(existingWinnerStyle.value)
+          ) {
+            nextStyles.push({ ...style, value: existingTokenStyle.value });
+          }
+          continue;
+        }
+      }
+      nextStyles.push(style);
+    }
     return {
       ...fragment,
-      styles: fragment.styles.filter(
-        (style) => conflictingStyles.has(style) === false
-      ),
+      styles: nextStyles,
     };
   }
 
-  // Keep both: rename conflicting incoming global @keyframes and update
+  // Keep both: rename conflicting incoming :root @keyframes and update
   // references across incoming styles and HtmlEmbed <style> tags; preserve
   // existing non-keyframe root styles on conflict.
-  const incomingRootStyleSourceIds = new Set<string>();
-  const incomingRootSelection = fragment.styleSourceSelections.find(
-    (selection) => selection.instanceId === ROOT_INSTANCE_ID
-  );
-  if (incomingRootSelection !== undefined) {
-    const localIds = new Set(
-      fragment.styleSources
-        .filter((source) => source.type === "local")
-        .map((source) => source.id)
-    );
-    for (const id of incomingRootSelection.values) {
-      if (localIds.has(id)) {
-        incomingRootStyleSourceIds.add(id);
-      }
-    }
-  }
 
-  const usedGlobalKeyframeNames = new Set<string>();
+  const usedKeyframeNames = new Set<string>();
   const targetRootSelection =
     targetData.styleSourceSelections.get(ROOT_INSTANCE_ID);
   if (targetRootSelection !== undefined) {
@@ -1444,32 +1454,42 @@ export const resolveFragmentRootStyleConflicts = ({
     for (const style of targetData.styles.values()) {
       if (
         targetRootSourceIds.has(style.styleSourceId) &&
-        isKeyframesProperty(style.property)
+        isKeyframesProperty(style.property) &&
+        isStatelessKeyframesState(style.state)
       ) {
-        usedGlobalKeyframeNames.add(getKeyframesName(style.property));
+        usedKeyframeNames.add(getKeyframesName(style.property));
       }
     }
   }
   for (const style of fragment.styles) {
     if (
       incomingRootStyleSourceIds.has(style.styleSourceId) &&
-      isKeyframesProperty(style.property)
+      isKeyframesProperty(style.property) &&
+      isStatelessKeyframesState(style.state)
     ) {
-      usedGlobalKeyframeNames.add(getKeyframesName(style.property));
+      usedKeyframeNames.add(getKeyframesName(style.property));
     }
   }
 
   const keyframeRenameMap = new Map<string, string>();
   const droppedNonKeyframeStyles = new Set<StyleDecl>();
   for (const { incomingStyle } of conflicts) {
-    if (isKeyframesProperty(incomingStyle.property)) {
+    if (
+      isKeyframesProperty(incomingStyle.property) &&
+      isStatelessKeyframesState(incomingStyle.state)
+    ) {
       const oldName = getKeyframesName(incomingStyle.property);
       if (keyframeRenameMap.has(oldName) === false) {
-        const newName = getUniqueNameWithSuffix(
-          oldName,
-          usedGlobalKeyframeNames
-        );
-        usedGlobalKeyframeNames.add(newName);
+        let newName: string;
+        if (isLocalKeyframesName(oldName)) {
+          const customName = getLocalKeyframesCustomName(oldName);
+          do {
+            newName = createLocalKeyframesName(createId("nano"), customName);
+          } while (usedKeyframeNames.has(newName));
+        } else {
+          newName = getUniqueNameWithSuffix(oldName, usedKeyframeNames);
+        }
+        usedKeyframeNames.add(newName);
         keyframeRenameMap.set(oldName, newName);
       }
     } else {
@@ -1488,20 +1508,20 @@ export const resolveFragmentRootStyleConflicts = ({
     if (droppedNonKeyframeStyles.has(style)) {
       continue;
     }
-    if (
-      incomingRootStyleSourceIds.has(style.styleSourceId) &&
-      isKeyframesProperty(style.property)
-    ) {
-      const renamed = keyframeRenameMap.get(getKeyframesName(style.property));
-      if (renamed !== undefined) {
-        nextStyles.push({
-          ...style,
-          property: toKeyframesProperty(renamed),
-        });
-        continue;
-      }
+    if (keyframeRenameMap.size === 0) {
+      nextStyles.push(style);
+      continue;
     }
-    if (keyframeRenameMap.size > 0) {
+    if (incomingRootStyleSourceIds.has(style.styleSourceId)) {
+      const renamed = applyKeyframeRename(style, keyframeRenameMap);
+      nextStyles.push(
+        renamed.property !== style.property || renamed.value !== style.value
+          ? { ...style, property: renamed.property, value: renamed.value }
+          : style
+      );
+      continue;
+    }
+    if (isKeyframesProperty(style.property) === false) {
       const nextValue = renameAnimationNamesInStyleValue(
         style.property,
         style.value,

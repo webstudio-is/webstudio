@@ -177,6 +177,19 @@ describe("parseKeyframesBlock", () => {
     expect(parseKeyframesBlock("").canDelete).toBe(true);
     expect(parseKeyframesBlock("  /* empty */  ").canDelete).toBe(true);
   });
+
+  test("reports a diagnostic on an unclosed-brace @keyframes rule even after an earlier parse error", () => {
+    const source = `@keyframes a { 0% { broken } }\n@keyframes b { 0% { opacity: 0;`;
+    const parsed = parseKeyframesBlock(source);
+    expect(parsed.canDelete).toBe(false);
+    expect(parsed.keyframes.has("@keyframes b")).toBe(false);
+    const secondRuleStart = source.indexOf("@keyframes b");
+    expect(
+      parsed.diagnostics.some(
+        (diagnostic) => diagnostic.from >= secondRuleStart
+      )
+    ).toBe(true);
+  });
 });
 
 describe("getOwnedEditableKeyframes", () => {

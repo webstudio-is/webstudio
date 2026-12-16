@@ -185,9 +185,9 @@ test("keeps hidden and uploaded image layers when editing a gradient", async () 
       declarations={[{ property: "background-image", value: stored }]}
       sourceDeclarations={[]}
       readonly={false}
-      onApply={(next) => {
-        changes = next;
-        return next.newStyles;
+      onApplyDocument={({ styles }) => {
+        changes = styles;
+        return { appliedStyles: styles.newStyles };
       }}
     />
   );
@@ -240,7 +240,7 @@ test("inline Advanced editor renders stored longhands as editable shorthands", a
       declarations={declarations}
       sourceDeclarations={[]}
       readonly={false}
-      onApply={() => {}}
+      onApplyDocument={() => {}}
     />
   );
   await vi.waitFor(() => {
@@ -259,7 +259,7 @@ test("centered Local editor renders stored longhands as editable shorthands", as
       readonly={false}
       open
       onOpenChange={() => {}}
-      onApply={() => {}}
+      onApplyDocument={() => {}}
     />
   );
   await vi.waitFor(() => {
@@ -276,7 +276,7 @@ test.each(["inline", "centered"])(
       declarations,
       sourceDeclarations,
       readonly: false,
-      onApply: () => {},
+      onApplyDocument: () => {},
     };
     const container = render(
       mode === "inline" ? (
@@ -340,7 +340,7 @@ test("centered search finds every source and keeps Local editable", async () => 
       readonly={false}
       open
       onOpenChange={() => {}}
-      onApply={() => {}}
+      onApplyDocument={() => {}}
     />
   );
   const trigger = document.querySelector<HTMLButtonElement>(
@@ -397,7 +397,7 @@ test("centered search starts empty each time the dialog opens", async () => {
         readonly={false}
         open={open}
         onOpenChange={() => {}}
-        onApply={() => {}}
+        onApplyDocument={() => {}}
       />
     </TooltipProvider>
   );
@@ -444,7 +444,7 @@ test.each(["metaKey", "ctrlKey"] as const)(
         readonly={false}
         open
         onOpenChange={() => {}}
-        onApply={() => {}}
+        onApplyDocument={() => {}}
       />
     );
     const editor = document.querySelector<HTMLElement>(".cm-content")!;
@@ -470,7 +470,7 @@ test("Cmd+F opens search from the centered dialog header", () => {
       readonly={false}
       open
       onOpenChange={() => {}}
-      onApply={() => {}}
+      onApplyDocument={() => {}}
     />
   );
   const headerButton = document.querySelector<HTMLButtonElement>(
@@ -497,7 +497,7 @@ test("closing the centered search clears its query", async () => {
       readonly={false}
       open
       onOpenChange={() => {}}
-      onApply={() => {}}
+      onApplyDocument={() => {}}
     />
   );
   const trigger = document.querySelector<HTMLButtonElement>(
@@ -533,7 +533,7 @@ test("Cmd+F focuses the inline editor search", () => {
       declarations={declarations}
       sourceDeclarations={sourceDeclarations}
       readonly={false}
-      onApply={() => {}}
+      onApplyDocument={() => {}}
     />
   );
   const editor = container.querySelector<HTMLElement>(".cm-content")!;
@@ -587,7 +587,7 @@ test("Enter adds a separator before a new declaration line", async () => {
       readonly={false}
       open
       onOpenChange={() => {}}
-      onApply={() => {}}
+      onApplyDocument={() => {}}
     />
   );
   const editor = document.querySelector<HTMLElement>(".cm-content");
@@ -648,8 +648,10 @@ test("blocks edits to generated local keyframe names with an Advanced tooltip", 
       ]}
       sourceDeclarations={[]}
       readonly={false}
-      onApply={(next) => next.newStyles}
-      onApplyKeyframes={(next) => next.newKeyframes}
+      onApplyDocument={({ styles, keyframes }) => ({
+        appliedStyles: styles.newStyles,
+        appliedKeyframes: keyframes?.newKeyframes,
+      })}
     />
   );
 
@@ -708,16 +710,16 @@ test("edits keyframes owned by the selected style source", async () => {
         },
       ]}
       readonly={false}
-      onApply={(next) => {
-        appliedStyles = next;
-        return next.newStyles;
+      onApplyDocument={({ styles, keyframes }) => {
+        appliedStyles = styles;
+        appliedKeyframes = keyframes;
+        return {
+          appliedStyles: styles.newStyles,
+          appliedKeyframes: keyframes?.newKeyframes,
+        };
       }}
-      onApplyKeyframes={(next) => {
-        appliedKeyframes = next;
-        return next.newKeyframes;
-      }}
-      onPreviewKeyframes={(next) => {
-        previewedKeyframes.push(next);
+      onPreviewDocument={(preview) => {
+        previewedKeyframes.push(preview?.keyframes);
       }}
     />
   );
@@ -785,10 +787,12 @@ test("malformed keyframes edit sets canDelete false without dropping existing de
       ]}
       sourceDeclarations={[]}
       readonly={false}
-      onApply={(next) => next.newStyles}
-      onApplyKeyframes={(next) => {
-        appliedKeyframes = next;
-        return next.oldKeyframes;
+      onApplyDocument={({ styles, keyframes }) => {
+        appliedKeyframes = keyframes;
+        return {
+          appliedStyles: styles.newStyles,
+          appliedKeyframes: keyframes?.oldKeyframes,
+        };
       }}
     />
   );
@@ -838,9 +842,7 @@ test("shows only keyframes owned by the selected style source", () => {
   const groups = getStyleSourceGroups(code);
   expect(groups.map((group) => group.source)).toEqual(["local", "keyframes"]);
 
-  const protectedRanges = getProtectedStyleSourceRanges(groups, {
-    editableKeyframes: true,
-  });
+  const protectedRanges = getProtectedStyleSourceRanges(groups);
   expect(protectedRanges[0].inclusive).toBe(false);
   expect(protectedRanges[1].inclusive).toBe(false);
 
@@ -849,6 +851,35 @@ test("shows only keyframes owned by the selected style source", () => {
     "@keyframes fadeIn",
   ]);
   expect(code).not.toContain("@keyframes otherSourceAnim");
+});
+
+test("formats global keyframes as a distinct read-only group without duplicating owned keyframes", () => {
+  const code = formatStyleSources(new Map(), [], new Map(), {
+    localKeyframes: new Map([["@keyframes fadeIn", sampleKeyframesValue]]),
+    globalKeyframes: new Map([
+      ["@keyframes fadeIn", sampleKeyframesValue],
+      ["@keyframes slideUp", sampleKeyframesValue],
+      ["@keyframes hiddenAnim", { ...sampleKeyframesValue, hidden: true }],
+    ]),
+  });
+
+  const groups = getStyleSourceGroups(code);
+  expect(groups.map((group) => group.source)).toEqual([
+    "local",
+    "keyframes",
+    "globalKeyframes",
+  ]);
+
+  const protectedRanges = getProtectedStyleSourceRanges(groups);
+  expect(protectedRanges[1].inclusive).toBe(false);
+  expect(protectedRanges[2].inclusive).toBe(true);
+
+  expect(Array.from(parseKeyframesStyleGroup(code).keyframes.keys())).toEqual([
+    "@keyframes fadeIn",
+  ]);
+  expect(code.match(/@keyframes fadeIn\b/g)).toHaveLength(1);
+  expect(code).toContain("/* Global keyframes */\n@keyframes slideUp {");
+  expect(code).not.toContain("@keyframes hiddenAnim");
 });
 
 test("omits the empty keyframes section from the Advanced styles source", () => {
@@ -877,13 +908,15 @@ test("centered modal editor applies keyframes on close and resets preview", asyn
       readonly={false}
       open
       onOpenChange={onOpenChange}
-      onApply={(next) => next.newStyles}
-      onApplyKeyframes={(next) => {
-        appliedKeyframes = next;
-        return next.newKeyframes;
+      onApplyDocument={({ styles, keyframes }) => {
+        appliedKeyframes = keyframes;
+        return {
+          appliedStyles: styles.newStyles,
+          appliedKeyframes: keyframes?.newKeyframes,
+        };
       }}
-      onPreviewKeyframes={(next) => {
-        previews.push(next);
+      onPreviewDocument={(preview) => {
+        previews.push(preview?.keyframes);
       }}
     />
   );
@@ -959,10 +992,12 @@ test("hovering an owned @keyframes header offers Reset and deletes the rule", as
         },
       ]}
       readonly={false}
-      onApply={(next) => next.newStyles}
-      onApplyKeyframes={(next) => {
-        appliedKeyframes = next;
-        return next.newKeyframes;
+      onApplyDocument={({ styles, keyframes }) => {
+        appliedKeyframes = keyframes;
+        return {
+          appliedStyles: styles.newStyles,
+          appliedKeyframes: keyframes?.newKeyframes,
+        };
       }}
     />
   );
@@ -1000,4 +1035,77 @@ test("hovering an owned @keyframes header offers Reset and deletes the rule", as
   expect(view.state.doc.toString()).not.toContain(
     `@keyframes ${generatedName}`
   );
+});
+
+test("allows inserting a newline above a leading generated ws-kf-* rule", () => {
+  const generatedName = "ws-kf-a1b2c3d4";
+  const container = render(
+    <StyleBlockEditor
+      inline
+      declarations={[]}
+      keyframes={[
+        {
+          property: `@keyframes ${generatedName}`,
+          value: sampleKeyframesValue,
+        },
+      ]}
+      sourceDeclarations={[]}
+      readonly={false}
+      onApplyDocument={({ styles, keyframes }) => ({
+        appliedStyles: styles.newStyles,
+        appliedKeyframes: keyframes?.newKeyframes,
+      })}
+    />
+  );
+
+  const view = EditorView.findFromDOM(
+    container.querySelector<HTMLElement>(".cm-content")!
+  )!;
+  const doc = view.state.doc.toString();
+  const ruleStart = doc.indexOf(`@keyframes ${generatedName}`);
+  expect(ruleStart).toBeGreaterThan(-1);
+
+  act(() => {
+    view.dispatch({
+      changes: { from: ruleStart, to: ruleStart, insert: "\n" },
+    });
+  });
+
+  expect(view.state.doc.toString()).toContain(
+    `/* Keyframes */\n\n@keyframes ${generatedName}`
+  );
+
+  // Typing `@` on the blank line above the leading generated rule must not be blocked.
+  const blankLinePos = view.state.doc.toString().indexOf("\n\n@keyframes ") + 1;
+  act(() => {
+    view.dispatch({
+      changes: { from: blankLinePos, to: blankLinePos, insert: "@" },
+    });
+  });
+  expect(view.state.doc.toString()).toContain(
+    `/* Keyframes */\n@\n@keyframes ${generatedName}`
+  );
+  act(() => {
+    view.dispatch({
+      changes: { from: blankLinePos, to: blankLinePos + 1, insert: "" },
+    });
+  });
+
+  // Corrupting the header between the generated name and `{` or deleting `{` must be blocked.
+  const updatedDoc = view.state.doc.toString();
+  const braceIndex = updatedDoc.indexOf("{", updatedDoc.indexOf(generatedName));
+  expect(braceIndex).toBeGreaterThan(-1);
+  act(() => {
+    view.dispatch({
+      changes: { from: braceIndex, to: braceIndex, insert: "x" },
+    });
+  });
+  expect(view.state.doc.toString()).toBe(updatedDoc);
+
+  act(() => {
+    view.dispatch({
+      changes: { from: braceIndex, to: braceIndex + 1, insert: "" },
+    });
+  });
+  expect(view.state.doc.toString()).toBe(updatedDoc);
 });

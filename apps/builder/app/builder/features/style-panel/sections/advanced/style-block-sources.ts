@@ -10,6 +10,7 @@ import {
 import type { ComputedStyleDecl } from "~/shared/style-object-model";
 import { getAdvancedStyleSource } from "./stores";
 import {
+  extractKeyframesRuleRanges,
   formatKeyframesBlock,
   parseKeyframesBlock,
   type KeyframesRuleRange,
@@ -22,7 +23,8 @@ export type StyleBlockEditorSource =
   | "keyframes"
   | "cascaded"
   | "preset"
-  | "globalVariables";
+  | "globalVariables"
+  | "globalKeyframes";
 
 const sourceTitles: Record<StyleBlockEditorSource, string> = {
   local: "Local",
@@ -30,6 +32,7 @@ const sourceTitles: Record<StyleBlockEditorSource, string> = {
   cascaded: "Cascaded or inherited",
   preset: "Preset",
   globalVariables: "Global variables",
+  globalKeyframes: "Global keyframes",
 };
 
 export type StyleSourceGroup = {
@@ -55,14 +58,8 @@ export type StyleSourcePropertyRange = {
   declarationTo: number;
 };
 
-export type StyleSourceKeyframeRange = KeyframesRuleRange & {
-  source: "keyframes";
-};
-
-export const isEditableStyleSource = (
-  source: StyleBlockEditorSource,
-  editableKeyframes = false
-) => source === "local" || (editableKeyframes && source === "keyframes");
+export const isEditableStyleSource = (source: StyleBlockEditorSource) =>
+  source === "local" || source === "keyframes";
 
 const formatDeclarations = (declarations: ComputedStyleDecl[]) =>
   declarations
@@ -77,6 +74,7 @@ export const formatStyleSources = (
   cssVars: Map<string, string>,
   options?: {
     localKeyframes?: ReadonlyMap<KeyframesProperty, KeyframesValue>;
+    globalKeyframes?: ReadonlyMap<KeyframesProperty, KeyframesValue>;
   }
 ) => {
   const local = formatStyleBlock(localStyles, cssVars);
@@ -102,6 +100,30 @@ export const formatStyleSources = (
       groups.push({
         source,
         value: formatDeclarations(entries),
+      });
+    }
+  }
+
+  if (options?.globalKeyframes !== undefined) {
+    const nonLocalGlobalKeyframes = new Map<
+      KeyframesProperty,
+      KeyframesValue
+    >();
+    for (const [property, value] of options.globalKeyframes) {
+      if (
+        value.hidden !== true &&
+        options.localKeyframes?.has(property) !== true
+      ) {
+        nonLocalGlobalKeyframes.set(property, value);
+      }
+    }
+    const formattedGlobalKeyframes = formatKeyframesBlock(
+      nonLocalGlobalKeyframes
+    );
+    if (formattedGlobalKeyframes !== "") {
+      groups.push({
+        source: "globalKeyframes",
+        value: formattedGlobalKeyframes,
       });
     }
   }
@@ -146,12 +168,10 @@ export const getStyleSourceGroups = (code: string): StyleSourceGroup[] => {
 };
 
 export const getProtectedStyleSourceRanges = (
-  groups: StyleSourceGroup[],
-  options?: { editableKeyframes?: boolean }
-): ProtectedStyleSourceRange[] => {
-  const editableKeyframes = options?.editableKeyframes ?? false;
-  return groups.map((group, index) => {
-    const editable = isEditableStyleSource(group.source, editableKeyframes);
+  groups: StyleSourceGroup[]
+): ProtectedStyleSourceRange[] =>
+  groups.map((group, index) => {
+    const editable = isEditableStyleSource(group.source);
     return {
       from: group.from,
       to: editable ? group.contentFrom : group.to,
@@ -159,14 +179,13 @@ export const getProtectedStyleSourceRanges = (
       protectLeadingNewline: index > 0,
     };
   });
-};
 
 export const getStyleSourcePropertyRanges = (
   code: string
 ): StyleSourcePropertyRange[] => {
   const ranges: StyleSourcePropertyRange[] = [];
   for (const group of getStyleSourceGroups(code)) {
-    if (group.source === "keyframes") {
+    if (group.source === "keyframes" || group.source === "globalKeyframes") {
       continue;
     }
     let ast;
@@ -196,35 +215,72 @@ export const getStyleSourcePropertyRanges = (
   return ranges;
 };
 
+const offsetKeyframesRuleRange = (
+  range: KeyframesRuleRange,
+  offset: number
+): KeyframesRuleRange => ({
+  ...range,
+  from: range.from + offset,
+  to: range.to + offset,
+  headerFrom: range.headerFrom + offset,
+  headerTo: range.headerTo + offset,
+  blockFrom: range.blockFrom + offset,
+});
+
+export type StyleSourceKeyframesRuleRange = KeyframesRuleRange & {
+  source: "keyframes" | "globalKeyframes";
+};
+
 export const getStyleSourceKeyframeRanges = (
-  code: string
-): StyleSourceKeyframeRange[] => {
-  const ranges: StyleSourceKeyframeRange[] = [];
+  code: string,
+  options?: {
+    allowGlobalNames?: boolean;
+    sources?: ReadonlyArray<"keyframes" | "globalKeyframes">;
+  }
+): StyleSourceKeyframesRuleRange[] => {
+  const allowedSources = options?.sources ?? ["keyframes"];
+  const ranges: StyleSourceKeyframesRuleRange[] = [];
   for (const group of getStyleSourceGroups(code)) {
-    if (group.source !== "keyframes") {
+    if (group.source !== "keyframes" && group.source !== "globalKeyframes") {
       continue;
     }
-    const parsed = parseKeyframesBlock(
+    if (!allowedSources.includes(group.source)) {
+      continue;
+    }
+    const ruleRanges = extractKeyframesRuleRanges(
       code.slice(group.contentFrom, group.to),
-      {
-        allowGlobalNames: true,
-      }
+      group.source === "globalKeyframes" ? { allowGlobalNames: true } : options
     );
-    for (const range of parsed.ruleRanges) {
+    for (const range of ruleRanges) {
       ranges.push({
-        ...range,
+        ...offsetKeyframesRuleRange(range, group.contentFrom),
         source: group.source,
-        from: range.from + group.contentFrom,
-        to: range.to + group.contentFrom,
-        headerFrom: range.headerFrom + group.contentFrom,
-        headerTo: range.headerTo + group.contentFrom,
-        nameFrom: range.nameFrom + group.contentFrom,
-        nameTo: range.nameTo + group.contentFrom,
       });
     }
   }
   return ranges;
 };
+
+const shiftParsedBlockOffsets = <
+  T extends {
+    diagnostics: Array<{ from: number; to: number }>;
+    overriddenRanges: Array<{ from: number; to: number }>;
+  },
+>(
+  parsed: T,
+  offset: number
+): T => ({
+  ...parsed,
+  diagnostics: parsed.diagnostics.map((diagnostic) => ({
+    ...diagnostic,
+    from: diagnostic.from + offset,
+    to: diagnostic.to + offset,
+  })),
+  overriddenRanges: parsed.overriddenRanges.map(({ from, to }) => ({
+    from: from + offset,
+    to: to + offset,
+  })),
+});
 
 export const parseLocalStyleGroup = (
   code: string,
@@ -237,19 +293,7 @@ export const parseLocalStyleGroup = (
     group === undefined ? "" : code.slice(group.contentFrom, group.to),
     cssVars
   );
-  const offset = group?.contentFrom ?? 0;
-  return {
-    ...parsed,
-    diagnostics: parsed.diagnostics.map((diagnostic) => ({
-      ...diagnostic,
-      from: diagnostic.from + offset,
-      to: diagnostic.to + offset,
-    })),
-    overriddenRanges: parsed.overriddenRanges.map(({ from, to }) => ({
-      from: from + offset,
-      to: to + offset,
-    })),
-  };
+  return shiftParsedBlockOffsets(parsed, group?.contentFrom ?? 0);
 };
 
 export const parseKeyframesStyleGroup = (
@@ -275,22 +319,9 @@ export const parseKeyframesStyleGroup = (
   const offset = group.contentFrom;
   return {
     hasGroup: true,
-    ...parsed,
-    diagnostics: parsed.diagnostics.map((diagnostic) => ({
-      ...diagnostic,
-      from: diagnostic.from + offset,
-      to: diagnostic.to + offset,
-    })),
-    overriddenRanges: parsed.overriddenRanges.map(({ from, to }) => ({
-      from: from + offset,
-      to: to + offset,
-    })),
-    ruleRanges: parsed.ruleRanges.map((range) => ({
-      ...range,
-      from: range.from + offset,
-      to: range.to + offset,
-      headerFrom: range.headerFrom + offset,
-      headerTo: range.headerTo + offset,
-    })),
+    ...shiftParsedBlockOffsets(parsed, offset),
+    ruleRanges: parsed.ruleRanges.map((range) =>
+      offsetKeyframesRuleRange(range, offset)
+    ),
   };
 };

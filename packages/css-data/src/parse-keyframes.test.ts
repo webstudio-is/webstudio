@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
+  analyzeCssKeyframes,
   camelCaseProperty,
-  collectUnextractableKeyframeNames,
   parseCssKeyframes,
 } from "./parse-css";
 
@@ -94,6 +94,7 @@ describe("parseCssKeyframes", () => {
     expect(
       parseCssKeyframes(`
         @keyframes none { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes default { from { opacity: 0; } to { opacity: 1; } }
         @keyframes badStop { 150% { opacity: 0; } }
         @keyframes negStop { -10% { opacity: 0; } }
         @keyframes compoundStop { 0% 50% { opacity: 0; } }
@@ -103,7 +104,7 @@ describe("parseCssKeyframes", () => {
   });
 
   test("collects @keyframes names that appear inside unsupported at-rules or unrepresentable @media", () => {
-    const unextractable = collectUnextractableKeyframeNames(`
+    const { unextractableNames: unextractable } = analyzeCssKeyframes(`
       @keyframes clean { from { opacity: 0; } to { opacity: 1; } }
       @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
       @supports (display: grid) {
@@ -122,6 +123,123 @@ describe("parseCssKeyframes", () => {
       "nestedSupports",
       "pulse",
       "rangeOnly",
+    ]);
+  });
+
+  test("ignores !important declarations, rejects nested rules in stops, and handles uppercase @media features/units", () => {
+    expect(
+      parseCssKeyframes(`
+        @keyframes importantOnly {
+          from { opacity: 0 !important; color: red; }
+          to { opacity: 1; }
+        }
+        @keyframes withNested {
+          from { opacity: 0; @media (min-width: 1px) { color: red; } }
+        }
+        @media (MIN-WIDTH: 50rem) {
+          @keyframes remMedia { from { opacity: 0; } to { opacity: 1; } }
+        }
+        @media (min-width: 500px) {
+          @keyframes upperPx { from { opacity: 0.2; } to { opacity: 0.8; } }
+        }
+        @media (MIN-WIDTH: 500PX) {
+          @keyframes upperPx { from { ; opacity: 0;; } to { opacity: 1;; } }
+        }
+        @media (min-width: 500px) and (max-width: 800px) {
+          @keyframes upperAnd { from { opacity: 0.2; } to { opacity: 0.8; } }
+        }
+        @media (MIN-WIDTH: 500PX) AND (MAX-WIDTH: 800PX) {
+          @keyframes upperAnd { from { opacity: 0; } to { opacity: 1; } }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          @keyframes upperKeyword { from { opacity: 0.2; } to { opacity: 0.8; } }
+        }
+        @media (PREFERS-REDUCED-MOTION: REDUCE) {
+          @keyframes upperKeyword { from { opacity: 0; } to { opacity: 1; } }
+        }
+        @media (min-width: 768px) and (min-width: 50%) {
+          @keyframes generalEnclosed { from { opacity: 0; } to { opacity: 1; } }
+        }
+        @media (min-width: calc(100px + 200px)) {
+          @keyframes calcWidth { from { opacity: 0; } to { opacity: 1; } }
+        }
+        @media (min-width: 0) and (max-width: 768px) {
+          @keyframes unitlessWidth { from { opacity: 0; } to { opacity: 1; } }
+        }
+        @media (min-width: 500px) foo {
+          @keyframes badIdent { from { opacity: 0; } to { opacity: 1; } }
+        }
+      `)
+    ).toEqual([
+      {
+        name: "importantOnly",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                color: { type: "keyword", value: "red" },
+              },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
+      {
+        name: "upperPx",
+        breakpoint: "(min-width:500px)",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
+      {
+        name: "upperAnd",
+        breakpoint: "(min-width:500px) and (max-width:800px)",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
+      {
+        name: "upperKeyword",
+        breakpoint: "(prefers-reduced-motion:reduce)",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
     ]);
   });
 });

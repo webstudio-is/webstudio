@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useStore } from "@nanostores/react";
 import { matchSorter } from "match-sorter";
 import {
@@ -18,8 +18,8 @@ import {
   isLocalKeyframesName,
   isValidKeyframesName,
 } from "@webstudio-is/css-engine";
-import { $selectedOrLastStyleSourceSelector } from "~/shared/nano-states";
 import { $availableKeyframeNames } from "../../shared/model";
+import { useCommitOnUnmount } from "../../shared/use-commit-on-unmount";
 
 type KeyframeSourceOption =
   | { type: "local"; label: string }
@@ -28,6 +28,7 @@ type KeyframeSourceOption =
 export const AnimationNameControl = ({
   keyframeName,
   localLabel,
+  canRenameLocal = true,
   disabled,
   onSelectLocal,
   onSelectLocalLabel,
@@ -35,19 +36,16 @@ export const AnimationNameControl = ({
 }: {
   keyframeName: string;
   localLabel: string;
+  canRenameLocal?: boolean;
   disabled?: boolean;
   onSelectLocal: () => void;
-  onSelectLocalLabel: (label: string) => void;
+  onSelectLocalLabel: (label: string) => boolean | void;
   onSelectName: (name: string) => void;
 }) => {
   const globalKeyframeNames = useStore($availableKeyframeNames);
-  const styleSourceId = useStore(
-    $selectedOrLastStyleSourceSelector
-  )?.styleSourceId;
   const isLocal = isLocalKeyframesName(keyframeName);
   const displayValue = isLocal ? localLabel : keyframeName;
   const [inputValue, setInputValue] = useState(displayValue);
-  const commitRef = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
     setInputValue(displayValue);
@@ -69,7 +67,7 @@ export const AnimationNameControl = ({
       return;
     }
     if (trimmed === "") {
-      if (isLocal) {
+      if (isLocal && canRenameLocal) {
         onSelectLocalLabel("");
       }
       setInputValue(displayValue);
@@ -88,9 +86,9 @@ export const AnimationNameControl = ({
       onSelectName(matchedGlobal);
       return;
     }
-    if (isLocal && isValidKeyframesName(trimmed)) {
-      setInputValue(trimmed);
-      onSelectLocalLabel(trimmed);
+    if (isLocal && canRenameLocal && isValidKeyframesName(trimmed)) {
+      const renamed = onSelectLocalLabel(trimmed);
+      setInputValue(renamed === false ? displayValue : trimmed);
       return;
     }
     // Restore current selection instead of overwriting local keyframes
@@ -98,25 +96,11 @@ export const AnimationNameControl = ({
     setInputValue(displayValue);
   };
 
-  commitRef.current =
-    disabled || inputValue === displayValue || styleSourceId === undefined
+  const { commitNow: commitDraft, cancel: cancelDraft } = useCommitOnUnmount(
+    disabled || inputValue === displayValue
       ? undefined
-      : () => {
-          if (
-            $selectedOrLastStyleSourceSelector.get()?.styleSourceId ===
-            styleSourceId
-          ) {
-            commitSelection(inputValue);
-          }
-        };
-
-  const commitDraft = () => {
-    const commit = commitRef.current;
-    commitRef.current = undefined;
-    commit?.();
-  };
-
-  useEffect(() => () => commitDraft(), []);
+      : () => commitSelection(inputValue)
+  );
 
   const {
     items,
@@ -136,7 +120,7 @@ export const AnimationNameControl = ({
     selectedItem: undefined,
     itemToString: (item) => item?.label ?? "",
     onItemSelect: (selected) => {
-      commitRef.current = undefined;
+      cancelDraft();
       if (selected.type === "local") {
         setInputValue(localLabel);
         onSelectLocal();
@@ -150,10 +134,18 @@ export const AnimationNameControl = ({
         setInputValue(nextValue);
       }
     },
-    match: (search, itemsToFilter, itemToString) =>
-      search === "" || search === displayValue
-        ? itemsToFilter
-        : matchSorter(itemsToFilter, search, { keys: [itemToString] }),
+    match: (search, itemsToFilter, itemToString) => {
+      if (search === "" || search === displayValue) {
+        return itemsToFilter;
+      }
+      const matched = matchSorter(itemsToFilter, search, {
+        keys: [itemToString],
+      });
+      return [
+        ...matched.filter((item) => item.type === "local"),
+        ...matched.filter((item) => item.type === "global"),
+      ];
+    },
   });
 
   const localItems = items.filter((item) => item.type === "local");
@@ -178,7 +170,7 @@ export const AnimationNameControl = ({
         }
       }
       if (event.key === "Escape") {
-        commitRef.current = undefined;
+        cancelDraft();
         setInputValue(displayValue);
         closeMenu();
       }
