@@ -47,6 +47,7 @@ import { CssValueInput } from "../../shared/css-value-input";
 import { $visibleAdvancedStyleDeclarations } from "../advanced/stores";
 import { getOwnedEditableKeyframes } from "../advanced/keyframes-css";
 import { formatStyleSources } from "../advanced/style-block-sources";
+import { Section as AdvancedSection } from "../advanced/advanced";
 import { Section as KeyframesSection } from "../keyframes/keyframes";
 import { sections } from "../sections";
 import { Section as AnimationsSection } from "./animations";
@@ -479,7 +480,12 @@ describe("Animations and Global Keyframes style panel sections", () => {
     setupProject();
     selectInstance(["childId", "parentId", "bodyId"]);
 
-    const container = renderSection(<AnimationsSection />);
+    const container = renderSection(
+      <>
+        <AnimationsSection />
+        <AdvancedSection />
+      </>
+    );
     const addButton = Array.from(container.querySelectorAll("button")).find(
       (button) =>
         button.getAttribute("aria-expanded") === null &&
@@ -594,6 +600,12 @@ describe("Animations and Global Keyframes style panel sections", () => {
           decl.property === `@keyframes ${generatedName}`
       )
     ).toBe(true);
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(container.querySelector(".cm-content")?.textContent).toContain(
+      `@keyframes ${generatedName}`
+    );
     expect(
       Array.from($styles.get().values()).some(
         (decl) =>
@@ -649,6 +661,148 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(clearedGeneratedName).not.toBe(generatedName);
     expect(getLocalKeyframesCustomName(clearedGeneratedName)).toBeUndefined();
     expect(container.textContent).toContain("Animation 1: 0s ease 0s");
+  });
+
+  test("commits custom local keyframe names to Advanced styles with open combobox suggestions and on panel dismiss", async () => {
+    setupProject();
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(
+      <>
+        <AnimationsSection />
+        <AdvancedSection />
+      </>
+    );
+    const typeSequentially = (input: HTMLInputElement, value: string) => {
+      act(() => setInputValue(input, ""));
+      let current = "";
+      for (const ch of value) {
+        current += ch;
+        act(() => setInputValue(input, current));
+      }
+    };
+    const openAnimationPopover = async () => {
+      const trigger = Array.from(
+        container.querySelectorAll<HTMLButtonElement>(
+          'button[aria-haspopup="dialog"]'
+        )
+      )[0];
+      expect(trigger).toBeDefined();
+      await act(async () => {
+        trigger!.click();
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      return document.body.querySelector<HTMLInputElement>(
+        'input[name="animation-name"]'
+      )!;
+    };
+    const waitFrame = async () => {
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+    };
+
+    const addButton = Array.from(container.querySelectorAll("button")).find(
+      (button) =>
+        button.getAttribute("aria-expanded") === null &&
+        button.querySelector("svg") !== null
+    );
+    expect(addButton).toBeDefined();
+    act(() => addButton!.click());
+
+    // 1. Typing a name that matches a global suggestion ("fade" -> "fadeIn")
+    // and pressing Enter without highlighting a menu item commits the local name.
+    let nameInput = await openAnimationPopover();
+    act(() => nameInput.focus());
+    typeSequentially(nameInput, "fade");
+    act(() => {
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    await waitFrame();
+    expect(container.querySelector(".cm-content")?.textContent).toMatch(
+      /@keyframes ws-kf-fade-[A-Za-z0-9_-]{8}/
+    );
+
+    // 2. Typing a name that matches the current local suggestion ("fa" -> "fade")
+    // and blurring commits the local name instead of clearing the input.
+    act(() => nameInput.focus());
+    typeSequentially(nameInput, "fa");
+    act(() => {
+      nameInput.blur();
+    });
+    await waitFrame();
+    expect(nameInput.value).toBe("fa");
+    expect(container.querySelector(".cm-content")?.textContent).toMatch(
+      /@keyframes ws-kf-fa-[A-Za-z0-9_-]{8}/
+    );
+
+    // 3. Typing a custom name and clicking outside the floating panel commits
+    // before the panel unmounts.
+    act(() => nameInput.focus());
+    typeSequentially(nameInput, "pulse");
+    await act(async () => {
+      document.body.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, cancelable: true })
+      );
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    await waitFrame();
+    const advancedAfterDismiss =
+      container.querySelector(".cm-content")?.textContent ?? "";
+    expect(advancedAfterDismiss).toMatch(
+      /animation-name: ws-kf-pulse-[A-Za-z0-9_-]{8};/
+    );
+    expect(advancedAfterDismiss).toMatch(
+      /@keyframes ws-kf-pulse-[A-Za-z0-9_-]{8}/
+    );
+
+    // 4. Escape discards the draft so closing the panel does not rename.
+    nameInput = await openAnimationPopover();
+    act(() => nameInput.focus());
+    typeSequentially(nameInput, "discarded");
+    act(() => {
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      );
+    });
+    expect(nameInput.value).toBe("pulse");
+    await act(async () => {
+      document.body.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, cancelable: true })
+      );
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    await waitFrame();
+    expect(container.querySelector(".cm-content")?.textContent).toBe(
+      advancedAfterDismiss
+    );
+
+    // 5. Clicking a global suggestion prevents blur-commit and selects the global
+    // keyframe instead of renaming the local keyframe to the typed prefix.
+    nameInput = await openAnimationPopover();
+    act(() => nameInput.focus());
+    typeSequentially(nameInput, "fade");
+    const globalOption = Array.from(
+      document.body.querySelectorAll<HTMLLIElement>('[role="option"]')
+    ).find((option) => option.textContent === "fadeIn");
+    expect(globalOption).toBeDefined();
+    await act(async () => {
+      const mousedown = new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+      });
+      globalOption!.dispatchEvent(mousedown);
+      expect(mousedown.defaultPrevented).toBe(true);
+      globalOption!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    await waitFrame();
+    const advancedAfterGlobalSelect =
+      container.querySelector(".cm-content")?.textContent ?? "";
+    expect(advancedAfterGlobalSelect).toContain("animation-name: fadeIn;");
+    expect(advancedAfterGlobalSelect).not.toContain("ws-kf-fade-");
   });
 
   test("Global Root Keyframes section reuses shared editor, renames across breakpoints and references, and protects referenced delete", async () => {

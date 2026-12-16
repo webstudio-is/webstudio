@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
 import { matchSorter } from "match-sorter";
 import {
@@ -18,6 +18,7 @@ import {
   isLocalKeyframesName,
   isValidKeyframesName,
 } from "@webstudio-is/css-engine";
+import { $selectedOrLastStyleSourceSelector } from "~/shared/nano-states";
 import { $availableKeyframeNames } from "../../shared/model";
 
 type KeyframeSourceOption =
@@ -40,9 +41,13 @@ export const AnimationNameControl = ({
   onSelectName: (name: string) => void;
 }) => {
   const globalKeyframeNames = useStore($availableKeyframeNames);
+  const styleSourceId = useStore(
+    $selectedOrLastStyleSourceSelector
+  )?.styleSourceId;
   const isLocal = isLocalKeyframesName(keyframeName);
   const displayValue = isLocal ? localLabel : keyframeName;
   const [inputValue, setInputValue] = useState(displayValue);
+  const commitRef = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
     setInputValue(displayValue);
@@ -93,9 +98,30 @@ export const AnimationNameControl = ({
     setInputValue(displayValue);
   };
 
+  commitRef.current =
+    disabled || inputValue === displayValue || styleSourceId === undefined
+      ? undefined
+      : () => {
+          if (
+            $selectedOrLastStyleSourceSelector.get()?.styleSourceId ===
+            styleSourceId
+          ) {
+            commitSelection(inputValue);
+          }
+        };
+
+  const commitDraft = () => {
+    const commit = commitRef.current;
+    commitRef.current = undefined;
+    commit?.();
+  };
+
+  useEffect(() => () => commitDraft(), []);
+
   const {
     items,
     isOpen,
+    highlightedIndex,
     getComboboxProps,
     getToggleButtonProps,
     getInputProps,
@@ -110,6 +136,7 @@ export const AnimationNameControl = ({
     selectedItem: undefined,
     itemToString: (item) => item?.label ?? "",
     onItemSelect: (selected) => {
+      commitRef.current = undefined;
       if (selected.type === "local") {
         setInputValue(localLabel);
         onSelectLocal();
@@ -119,7 +146,9 @@ export const AnimationNameControl = ({
       }
     },
     onChange: (nextValue) => {
-      setInputValue(nextValue ?? "");
+      if (nextValue !== undefined) {
+        setInputValue(nextValue);
+      }
     },
     match: (search, itemsToFilter, itemToString) =>
       search === "" || search === displayValue
@@ -132,16 +161,24 @@ export const AnimationNameControl = ({
 
   const inputProps = getInputProps({
     onBlur: () => {
-      if (isOpen === false || items.length === 0) {
-        commitSelection(inputValue);
+      commitDraft();
+      if (isOpen) {
+        closeMenu();
       }
     },
     onKeyDown: (event) => {
       event.stopPropagation();
-      if (event.key === "Enter" && (isOpen === false || items.length === 0)) {
-        commitSelection(inputValue);
+      if (
+        event.key === "Enter" &&
+        (isOpen === false || items.length === 0 || highlightedIndex === -1)
+      ) {
+        commitDraft();
+        if (isOpen) {
+          closeMenu();
+        }
       }
       if (event.key === "Escape") {
+        commitRef.current = undefined;
         setInputValue(displayValue);
         closeMenu();
       }
@@ -167,7 +204,11 @@ export const AnimationNameControl = ({
           />
         </ComboboxAnchor>
         <ComboboxContent align="end" sideOffset={5}>
-          <ComboboxListbox {...getMenuProps()}>
+          <ComboboxListbox
+            {...getMenuProps({
+              onMouseDown: (event) => event.preventDefault(),
+            })}
+          >
             <ComboboxScrollArea>
               {localItems.map((item, index) => (
                 <ComboboxListboxItem
