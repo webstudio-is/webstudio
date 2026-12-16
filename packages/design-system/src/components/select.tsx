@@ -10,7 +10,7 @@ import {
   useEffect,
   useRef,
 } from "react";
-import { rawTheme, styled, theme } from "../stitches.config";
+import { rawTheme, styled, theme, type CSS } from "../stitches.config";
 import {
   menuCss,
   menuItemCss,
@@ -163,6 +163,7 @@ type TriggerPassThroughProps = Omit<
 
 export type SelectProps<Option = SelectOption> = {
   options: readonly Option[];
+  contentCss?: CSS;
   defaultValue?: Option;
   value?: Option;
   onChange?: (option: Option) => void;
@@ -209,6 +210,7 @@ const SelectBase = <Option,>(
     getValue = defaultGetValue,
     getDescription,
     getItemProps,
+    contentCss,
     name,
     children,
     prefix,
@@ -271,6 +273,7 @@ const SelectBase = <Option,>(
       </Primitive.Trigger>
       <Primitive.Portal>
         <SelectContent
+          css={contentCss}
           position="popper"
           sideOffset={Number.parseFloat(rawTheme.spacing[3])}
         >

@@ -55,3 +55,31 @@ test.each(["light", "dark"] as const)(
     }
   }
 );
+
+test("select menu supports a minimum width larger than its trigger", async () => {
+  const container = document.createElement("div");
+  container.style.width = "80px";
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    act(() =>
+      root.render(
+        <Select
+          fullWidth
+          options={["entry-crossing", "exit-crossing"]}
+          contentCss={{ minWidth: "160px" }}
+        />
+      )
+    );
+    const trigger = container.querySelector<HTMLButtonElement>("button")!;
+    await act(async () => userEvent.click(trigger));
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="listbox"]')).not.toBeNull()
+    );
+    const list = document.querySelector<HTMLElement>('[role="listbox"]')!;
+    expect(list.getBoundingClientRect().width).toBeGreaterThanOrEqual(160);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
