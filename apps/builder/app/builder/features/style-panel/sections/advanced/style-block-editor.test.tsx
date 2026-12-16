@@ -832,7 +832,6 @@ test("shows only keyframes owned by the selected style source", () => {
     new Map(),
     {
       localKeyframes: new Map([["@keyframes fadeIn", sampleKeyframesValue]]),
-      editableKeyframes: true,
     }
   );
 
@@ -850,6 +849,17 @@ test("shows only keyframes owned by the selected style source", () => {
     "@keyframes fadeIn",
   ]);
   expect(code).not.toContain("@keyframes otherSourceAnim");
+});
+
+test("omits the empty keyframes section from the Advanced styles source", () => {
+  const code = formatStyleSources(new Map(), [], new Map(), {
+    localKeyframes: new Map(),
+  });
+
+  expect(code).not.toContain("/* Keyframes */");
+  expect(getStyleSourceGroups(code).map((group) => group.source)).toEqual([
+    "local",
+  ]);
 });
 
 test("centered modal editor applies keyframes on close and resets preview", async () => {

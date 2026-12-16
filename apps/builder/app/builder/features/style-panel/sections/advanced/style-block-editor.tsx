@@ -1003,7 +1003,6 @@ export const StyleBlockEditor = ({
       editableKeyframes
         ? {
             localKeyframes,
-            editableKeyframes: true,
           }
         : undefined
     );

@@ -245,7 +245,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
       new Map(),
       $visibleAdvancedStyleDeclarations.get(),
       new Map(),
-      { localKeyframes: rootKeyframes, editableKeyframes: true }
+      { localKeyframes: rootKeyframes }
     );
     expect(advancedStyles).toContain("@keyframes fadeIn {");
     expect(advancedStyles).toContain("0% {");

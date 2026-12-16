@@ -77,7 +77,6 @@ export const formatStyleSources = (
   cssVars: Map<string, string>,
   options?: {
     localKeyframes?: ReadonlyMap<KeyframesProperty, KeyframesValue>;
-    editableKeyframes?: boolean;
   }
 ) => {
   const local = formatStyleBlock(localStyles, cssVars);
@@ -87,7 +86,7 @@ export const formatStyleSources = (
 
   if (options?.localKeyframes !== undefined) {
     const ownedKeyframes = formatKeyframesBlock(options.localKeyframes);
-    if (options.editableKeyframes === true || ownedKeyframes !== "") {
+    if (ownedKeyframes !== "") {
       groups.push({ source: "keyframes", value: ownedKeyframes });
     }
   }
