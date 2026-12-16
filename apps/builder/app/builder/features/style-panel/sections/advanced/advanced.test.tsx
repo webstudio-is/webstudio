@@ -470,6 +470,21 @@ describe("Advanced editable authored @keyframes", () => {
 
   test("does not show base breakpoint keyframes on mobile and writes a mobile definition", () => {
     setupProject();
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "mobile",
+          property: "@keyframes mobileAnim",
+        }),
+        {
+          styleSourceId: "root-local",
+          breakpointId: "mobile",
+          property: "@keyframes mobileAnim",
+          value: kfValue,
+        }
+      )
+    );
     selectInstance([ROOT_INSTANCE_ID]);
     $selectedBreakpointId.set("mobile");
 
@@ -611,6 +626,21 @@ describe("Advanced editable authored @keyframes", () => {
         id: tagStyleId,
         tag: "div",
       })
+    );
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey({
+          styleSourceId: tagStyleId,
+          breakpointId: "base",
+          property: "@keyframes ws-kf-tag1",
+        }),
+        {
+          styleSourceId: tagStyleId,
+          breakpointId: "base",
+          property: "@keyframes ws-kf-tag1",
+          value: kfValue,
+        }
+      )
     );
     selectInstance(["childId", "bodyId"]);
     $temporaryTagStyleId.set(tagStyleId);
