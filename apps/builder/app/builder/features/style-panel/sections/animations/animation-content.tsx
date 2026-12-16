@@ -20,7 +20,7 @@ import {
 } from "@webstudio-is/css-engine";
 import { $selectedOrLastStyleSourceSelector } from "~/shared/nano-states";
 import { Keyframes } from "~/builder/shared/keyframes/animation-keyframes";
-import { PropertyInlineLabel } from "../../property-label";
+import { PropertyLabel } from "../../property-label";
 import {
   CssValueInput,
   CssValueInputContainer,
@@ -92,7 +92,7 @@ const AnimationKeyframesEditor = ({
             gridTemplateColumns: `1fr ${theme.spacing[23]}`,
           }}
         >
-          <PropertyInlineLabel
+          <PropertyLabel
             label="Name"
             description={propertyDescriptions.animationName}
             properties={["animation-name"]}
@@ -202,7 +202,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
             gridTemplateColumns: `1fr ${theme.spacing[23]}`,
           }}
         >
-          <PropertyInlineLabel
+          <PropertyLabel
             label="Duration"
             description={propertyDescriptions.animationDuration}
             properties={["animation-duration"]}
@@ -227,7 +227,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
             }}
           />
 
-          <PropertyInlineLabel
+          <PropertyLabel
             label="Delay"
             description={propertyDescriptions.animationDelay}
             properties={["animation-delay"]}
@@ -250,7 +250,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
             }}
           />
 
-          <PropertyInlineLabel
+          <PropertyLabel
             label="Easing"
             description={propertyDescriptions.animationTimingFunction}
             properties={["animation-timing-function"]}
@@ -285,7 +285,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
             }}
           />
 
-          <PropertyInlineLabel
+          <PropertyLabel
             label="Iterations"
             description={propertyDescriptions.animationIterationCount}
             properties={["animation-iteration-count"]}
@@ -320,7 +320,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
             }}
           />
 
-          <PropertyInlineLabel
+          <PropertyLabel
             label="Direction"
             description={propertyDescriptions.animationDirection}
             properties={["animation-direction"]}
@@ -347,7 +347,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
             }}
           />
 
-          <PropertyInlineLabel
+          <PropertyLabel
             label="Fill mode"
             description={propertyDescriptions.animationFillMode}
             properties={["animation-fill-mode"]}
@@ -374,7 +374,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
             }}
           />
 
-          <PropertyInlineLabel
+          <PropertyLabel
             label="Play state"
             description={propertyDescriptions.animationPlayState}
             properties={["animation-play-state"]}
@@ -401,7 +401,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
             }}
           />
 
-          <PropertyInlineLabel
+          <PropertyLabel
             label="Composition"
             description={propertyDescriptions.animationComposition}
             properties={["animation-composition"]}

@@ -375,6 +375,61 @@ describe("Animations and Global Keyframes style panel sections", () => {
     ).toBe("Animation 2");
   });
 
+  test("animation properties use resettable property labels", async () => {
+    setupProject();
+    const animationName: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [{ type: "unparsed", value: "ws-kf-local1" }],
+      },
+    };
+    const animationDuration: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationDuration",
+      value: { type: "unparsed", value: "200ms" },
+    };
+    const styles = new Map($styles.get());
+    for (const styleDecl of [animationName, animationDuration]) {
+      styles.set(getStyleDeclKey(styleDecl), styleDecl);
+    }
+    $styles.set(styles);
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    const animationTrigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]'
+    );
+    expect(animationTrigger).not.toBeNull();
+    await act(async () => {
+      animationTrigger!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const durationLabel = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent === "Duration");
+    expect(durationLabel).toBeDefined();
+    act(() => durationLabel!.click());
+
+    const resetButton = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent?.includes("Reset value"));
+    expect(resetButton).toBeDefined();
+    act(() => resetButton!.click());
+
+    expect(
+      Array.from($styles.get().values()).some(
+        (styleDecl) =>
+          styleDecl.styleSourceId === "child-local" &&
+          styleDecl.property === "animationDuration"
+      )
+    ).toBe(false);
+  });
+
   test("hides local keyframe stops when a global keyframe name is selected", async () => {
     setupProject();
     const childAnimation: StyleDecl = {
