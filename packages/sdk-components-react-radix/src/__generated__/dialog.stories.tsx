@@ -109,6 +109,42 @@ const Story = {
     box-sizing: border-box
   }
 }
+@keyframes ws-kf-dialog-overlay-in-dlgoi001 {
+  0% {
+    opacity: 0
+  }
+  100% {
+    opacity: 1
+  }
+}
+@keyframes ws-kf-dialog-overlay-out-dlgoo001 {
+  0% {
+    opacity: 1
+  }
+  100% {
+    opacity: 0
+  }
+}
+@keyframes ws-kf-dialog-content-in-dlgci001 {
+  0% {
+    opacity: 0;
+    transform: scale(0.95)
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1)
+  }
+}
+@keyframes ws-kf-dialog-content-out-dlgco001 {
+  0% {
+    opacity: 1;
+    transform: scale(1)
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.95)
+  }
+}
 @media all {
   .w-button-1 {
     display: inline-flex;
@@ -154,7 +190,17 @@ const Story = {
     backdrop-filter: blur(0 1px 2px 0 rgb(0 0 0/0.05));
     display: flex;
     overflow-x: auto;
-    overflow-y: auto
+    overflow-y: auto;
+    animation-duration: var(--dialog-overlay-duration, 200ms);
+    animation-timing-function: var(--dialog-overlay-easing, cubic-bezier(0.16, 1, 0.3, 1))
+  }
+  .w-dialog-overlay-1[data-state="closed"] {
+    animation-name: ws-kf-dialog-overlay-out-dlgoo001;
+    animation-duration: max(var(--dialog-overlay-duration, 200ms),var(--dialog-content-duration, 200ms));
+    animation-fill-mode: forwards
+  }
+  .w-dialog-overlay-1[data-state="open"] {
+    animation-name: ws-kf-dialog-overlay-in-dlgoi001
   }
   .w-dialog-content-1 {
     width: 100%;
@@ -167,9 +213,18 @@ const Story = {
     background-color: rgb(255 255 255 / 1);
     box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
     position: relative;
+    animation-duration: var(--dialog-content-duration, 200ms);
+    animation-timing-function: var(--dialog-content-easing, cubic-bezier(0.16, 1, 0.3, 1));
     border: 1px solid rgb(226 232 240 / 1);
     margin: auto;
     padding: 1.5rem
+  }
+  .w-dialog-content-1[data-state="closed"] {
+    animation-name: ws-kf-dialog-content-out-dlgco001;
+    animation-fill-mode: forwards
+  }
+  .w-dialog-content-1[data-state="open"] {
+    animation-name: ws-kf-dialog-content-in-dlgci001
   }
   .w-dialog-header {
     display: flex;

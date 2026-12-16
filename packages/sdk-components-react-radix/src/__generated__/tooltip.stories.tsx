@@ -58,6 +58,26 @@ const Story = {
     box-sizing: border-box
   }
 }
+@keyframes ws-kf-tooltip-in-ttpi0001 {
+  0% {
+    opacity: 0;
+    transform: scale(0.95)
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1)
+  }
+}
+@keyframes ws-kf-tooltip-out-ttpo0001 {
+  0% {
+    opacity: 1;
+    transform: scale(1)
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.95)
+  }
+}
 @media all {
   .w-button-1 {
     display: inline-flex;
@@ -107,7 +127,20 @@ const Story = {
     font-size: 0.875rem;
     line-height: 1.25rem;
     color: rgb(2 8 23 / 1);
-    box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)
+    box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+    transform-origin: var(--radix-tooltip-content-transform-origin);
+    animation-duration: var(--tooltip-content-duration, 150ms);
+    animation-timing-function: var(--tooltip-content-easing, cubic-bezier(0.16, 1, 0.3, 1))
+  }
+  .w-tooltip-content-1[data-state="closed"] {
+    animation-name: ws-kf-tooltip-out-ttpo0001;
+    animation-fill-mode: forwards
+  }
+  .w-tooltip-content-1[data-state="delayed-open"] {
+    animation-name: ws-kf-tooltip-in-ttpi0001
+  }
+  .w-tooltip-content-1[data-state="instant-open"] {
+    animation-name: ws-kf-tooltip-in-ttpi0001
   }
 }
       `}

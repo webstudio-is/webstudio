@@ -31,8 +31,46 @@ import {
 } from "./shared/theme";
 import { CheckMarkIcon } from "@webstudio-is/icons/svg";
 import { iconEmbedStyle } from "./shared/styles";
+import { createLocalKeyframes } from "./shared/keyframes";
 
-const createSelectItem = (value: string, label: string) => {
+const selectIn = createLocalKeyframes("seli0001", "select-in", [
+  {
+    offset: 0,
+    styles: css`
+      opacity: 0;
+      transform: scale(0.95);
+    `,
+  },
+  {
+    offset: 1,
+    styles: css`
+      opacity: 1;
+      transform: scale(1);
+    `,
+  },
+]);
+
+const createSelectItem = (value: string, label: string, index: number) => {
+  const selectIndicatorIn = createLocalKeyframes(
+    `slii000${index + 1}`,
+    "select-indicator-in",
+    [
+      {
+        offset: 0,
+        styles: css`
+          opacity: 0;
+          transform: scale(0.75);
+        `,
+      },
+      {
+        offset: 1,
+        styles: css`
+          opacity: 1;
+          transform: scale(1);
+        `,
+      },
+    ]
+  );
   return (
     <SelectItem
       value={value}
@@ -63,15 +101,24 @@ const createSelectItem = (value: string, label: string) => {
     >
       <SelectItemIndicator
         // absolute left-2 flex h-3.5 w-3.5 items-center justify-center
-        ws:style={css`
-          position: absolute;
-          left: ${spacing[2]};
-          display: flex;
-          height: ${height[3.5]};
-          width: ${width[3.5]};
-          align-items: center;
-          justify-content: center;
-        `}
+        ws:style={[
+          ...css`
+            position: absolute;
+            left: ${spacing[2]};
+            display: flex;
+            height: ${height[3.5]};
+            width: ${width[3.5]};
+            align-items: center;
+            justify-content: center;
+            animation-name: ${selectIndicatorIn.name};
+            animation-duration: var(--select-item-indicator-duration, 150ms);
+            animation-timing-function: var(
+              --select-item-indicator-easing,
+              ease-out
+            );
+          `,
+          selectIndicatorIn.declaration,
+        ]}
       >
         {setInstanceMeta(
           { label: "Indicator Icon" },
@@ -138,17 +185,29 @@ export const meta: TemplateMeta = {
         // data-[side=left]:-translate-x-1
         // data-[side=right]:translate-x-1
         // data-[side=top]:-translate-y-1
-        ws:style={css`
-          position: relative;
-          z-index: ${zIndex[50]};
-          min-width: 8rem;
-          overflow: hidden;
-          border-radius: ${borderRadius.md};
-          border: ${borderWidth.DEFAULT} solid ${colors.border};
-          background-color: ${colors.popover};
-          color: ${colors.popoverForeground};
-          box-shadow: ${boxShadow.md};
-        `}
+        ws:style={[
+          ...css`
+            position: relative;
+            z-index: ${zIndex[50]};
+            min-width: 8rem;
+            overflow: hidden;
+            border-radius: ${borderRadius.md};
+            border: ${borderWidth.DEFAULT} solid ${colors.border};
+            background-color: ${colors.popover};
+            color: ${colors.popoverForeground};
+            box-shadow: ${boxShadow.md};
+            transform-origin: var(--radix-select-content-transform-origin);
+            animation-duration: var(--select-content-duration, 150ms);
+            animation-timing-function: var(
+              --select-content-easing,
+              cubic-bezier(0.16, 1, 0.3, 1)
+            );
+            &[data-state="open"] {
+              animation-name: ${selectIn.name};
+            }
+          `,
+          selectIn.declaration,
+        ]}
       >
         <SelectViewport
           // p-1
@@ -161,9 +220,9 @@ export const meta: TemplateMeta = {
             min-width: var(--radix-select-trigger-width);
           `}
         >
-          {createSelectItem("light", "Light")}
-          {createSelectItem("dark", "Dark")}
-          {createSelectItem("system", "System")}
+          {createSelectItem("light", "Light", 0)}
+          {createSelectItem("dark", "Dark", 1)}
+          {createSelectItem("system", "System", 2)}
         </SelectViewport>
       </SelectContent>
     </Select>

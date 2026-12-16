@@ -18,7 +18,10 @@ const Component = () => {
             {"Click to toggle content"}
           </Button>
         </CollapsibleTrigger>
-        <CollapsibleContent className={`w-collapsible-content`}>
+        <CollapsibleContent
+          forceMount={true}
+          className={`w-collapsible-content w-collapsible-content-1`}
+        >
           <Text className={`w-text`}>{"Collapsible Content"}</Text>
         </CollapsibleContent>
       </Collapsible>
@@ -63,6 +66,22 @@ const Story = {
     box-sizing: border-box
   }
 }
+@keyframes ws-kf-collapsible-down-cold0001 {
+  0% {
+    height: 0
+  }
+  100% {
+    height: var(--radix-collapsible-content-height)
+  }
+}
+@keyframes ws-kf-collapsible-up-colu0001 {
+  0% {
+    height: var(--radix-collapsible-content-height, 0)
+  }
+  100% {
+    height: 0
+  }
+}
 @media all {
   .w-button-1 {
     display: inline-flex;
@@ -95,6 +114,19 @@ const Story = {
   .w-button-1:hover {
     background-color: rgb(241 245 249 / 1);
     color: rgb(15 23 42 / 1)
+  }
+  .w-collapsible-content-1 {
+    overflow-x: hidden;
+    overflow-y: hidden;
+    animation-duration: var(--collapsible-content-duration, 200ms);
+    animation-timing-function: var(--collapsible-content-easing, ease-out)
+  }
+  .w-collapsible-content-1[data-state="closed"] {
+    height: 0;
+    animation-name: ws-kf-collapsible-up-colu0001
+  }
+  .w-collapsible-content-1[data-state="open"] {
+    animation-name: ws-kf-collapsible-down-cold0001
   }
 }
       `}

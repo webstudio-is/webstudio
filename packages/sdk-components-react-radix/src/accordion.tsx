@@ -15,6 +15,7 @@ import {
   Content,
 } from "@radix-ui/react-accordion";
 import { getIndexWithinAncestorFromProps } from "@webstudio-is/sdk/runtime";
+import { useCollapsibleContentMotion } from "./shared/collapsible-motion";
 
 export const Accordion = forwardRef<
   HTMLDivElement,
@@ -60,6 +61,18 @@ export const AccordionContent: ForwardRefExoticComponent<
   Omit<ComponentPropsWithoutRef<typeof Content>, "asChild" | "forceMount"> & {
     forceMount?: boolean;
   } & RefAttributes<HTMLDivElement>
-> = forwardRef(({ forceMount, ...props }, ref) => (
-  <Content ref={ref} forceMount={forceMount ? true : undefined} {...props} />
-));
+> = forwardRef(({ forceMount, style, ...props }, ref) => {
+  const motion = useCollapsibleContentMotion({
+    forceMount,
+    forwardedRef: ref,
+    style,
+  });
+  return (
+    <Content
+      ref={motion.ref}
+      forceMount={forceMount ? true : undefined}
+      style={motion.style}
+      {...props}
+    />
+  );
+});

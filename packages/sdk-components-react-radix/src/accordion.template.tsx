@@ -30,8 +30,49 @@ import {
 } from "./shared/theme";
 import { ChevronDownIcon } from "@webstudio-is/icons/svg";
 import { iconEmbedStyle } from "./shared/styles";
+import { createLocalKeyframes } from "./shared/keyframes";
 
-const createAccordionItem = (triggerText: string, contentText: string) => {
+const createAccordionItem = (
+  triggerText: string,
+  contentText: string,
+  index: number
+) => {
+  const accordionDown = createLocalKeyframes(
+    `accd000${index + 1}`,
+    "accordion-down",
+    [
+      {
+        offset: 0,
+        styles: css`
+          height: 0;
+        `,
+      },
+      {
+        offset: 1,
+        styles: css`
+          height: var(--radix-accordion-content-height);
+        `,
+      },
+    ]
+  );
+  const accordionUp = createLocalKeyframes(
+    `accu000${index + 1}`,
+    "accordion-up",
+    [
+      {
+        offset: 0,
+        styles: css`
+          height: var(--radix-accordion-content-height, 0);
+        `,
+      },
+      {
+        offset: 1,
+        styles: css`
+          height: 0;
+        `,
+      },
+    ]
+  );
   return (
     <AccordionItem
       // border-b
@@ -87,20 +128,29 @@ const createAccordionItem = (triggerText: string, contentText: string) => {
       </AccordionHeader>
       <AccordionContent
         forceMount={true}
-        // overflow-hidden text-sm transition-all data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down
+        // overflow-hidden text-sm data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down
         // pb-4 pt-0
-        ws:style={css`
-          overflow: hidden;
-          font-size: ${fontSize.sm};
-          line-height: ${fontSizeLineHeight.sm};
-          transition: ${transition.all};
-          &[data-state="closed"] {
-            height: 0;
-          }
-          &[data-state="open"] {
-            height: var(--radix-accordion-content-height);
-          }
-        `}
+        ws:style={[
+          ...css`
+            overflow: hidden;
+            font-size: ${fontSize.sm};
+            line-height: ${fontSizeLineHeight.sm};
+            animation-duration: var(--accordion-content-duration, 200ms);
+            animation-timing-function: var(
+              --accordion-content-easing,
+              ease-out
+            );
+            &[data-state="closed"] {
+              height: 0;
+              animation-name: ${accordionUp.name};
+            }
+            &[data-state="open"] {
+              animation-name: ${accordionDown.name};
+            }
+          `,
+          accordionDown.declaration,
+          accordionUp.declaration,
+        ]}
       >
         {new PlaceholderValue(contentText)}
       </AccordionContent>
@@ -125,15 +175,18 @@ export const meta: TemplateMeta = {
     <Accordion collapsible={true} value="0">
       {createAccordionItem(
         "Is it accessible?",
-        "Yes. It adheres to the WAI-ARIA design pattern."
+        "Yes. It adheres to the WAI-ARIA design pattern.",
+        0
       )}
       {createAccordionItem(
         "Is it styled?",
-        "Yes. It comes with default styles that matches the other components' aesthetic."
+        "Yes. It comes with default styles that matches the other components' aesthetic.",
+        1
       )}
       {createAccordionItem(
         "Is it animated?",
-        "Yes. It's animated by default, but you can disable it if you prefer."
+        "Yes. It's animated by default, but you can disable it if you prefer.",
+        2
       )}
     </Accordion>
   ),

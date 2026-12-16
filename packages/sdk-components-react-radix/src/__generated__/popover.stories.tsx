@@ -85,6 +85,26 @@ const Story = {
     box-sizing: border-box
   }
 }
+@keyframes ws-kf-popover-in-popi0001 {
+  0% {
+    opacity: 0;
+    transform: scale(0.95)
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1)
+  }
+}
+@keyframes ws-kf-popover-out-popo0001 {
+  0% {
+    opacity: 1;
+    transform: scale(1)
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.95)
+  }
+}
 @media all {
   .w-button-1 {
     display: inline-flex;
@@ -128,9 +148,19 @@ const Story = {
     background-color: rgb(255 255 255 / 1);
     color: rgb(2 8 23 / 1);
     box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+    transform-origin: var(--radix-popover-content-transform-origin);
+    animation-duration: var(--popover-content-duration, 150ms);
+    animation-timing-function: var(--popover-content-easing, cubic-bezier(0.16, 1, 0.3, 1));
     outline: medium none currentcolor;
     border: 1px solid rgb(226 232 240 / 1);
     padding: 1rem
+  }
+  .w-popover-content-1[data-state="closed"] {
+    animation-name: ws-kf-popover-out-popo0001;
+    animation-fill-mode: forwards
+  }
+  .w-popover-content-1[data-state="open"] {
+    animation-name: ws-kf-popover-in-popi0001
   }
   .w-close-button-1 {
     position: absolute;

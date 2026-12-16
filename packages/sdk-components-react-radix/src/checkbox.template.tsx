@@ -19,6 +19,49 @@ import {
   width,
 } from "./shared/theme";
 import { iconEmbedStyle } from "./shared/styles";
+import { createLocalKeyframes } from "./shared/keyframes";
+
+const checkboxIndicatorIn = createLocalKeyframes(
+  "chki0001",
+  "checkbox-indicator-in",
+  [
+    {
+      offset: 0,
+      styles: css`
+        opacity: 0;
+        transform: scale(0.75);
+      `,
+    },
+    {
+      offset: 1,
+      styles: css`
+        opacity: 1;
+        transform: scale(1);
+      `,
+    },
+  ]
+);
+
+const checkboxIndicatorOut = createLocalKeyframes(
+  "chko0001",
+  "checkbox-indicator-out",
+  [
+    {
+      offset: 0,
+      styles: css`
+        opacity: 1;
+        transform: scale(1);
+      `,
+    },
+    {
+      offset: 1,
+      styles: css`
+        opacity: 0;
+        transform: scale(0.75);
+      `,
+    },
+  ]
+);
 
 export const meta: TemplateMeta = {
   category: "radix",
@@ -62,12 +105,32 @@ export const meta: TemplateMeta = {
       >
         <CheckboxIndicator
           // flex items-center justify-center text-current
-          ws:style={css`
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: currentColor;
-          `}
+          ws:style={[
+            ...css`
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              color: currentColor;
+              animation-duration: var(--checkbox-indicator-duration, 150ms);
+              animation-timing-function: var(
+                --checkbox-indicator-easing,
+                ease-out
+              );
+              &[data-state="checked"] {
+                animation-name: ${checkboxIndicatorIn.name};
+              }
+              &[data-state="indeterminate"] {
+                animation-name: ${checkboxIndicatorIn.name};
+              }
+              &[data-state="unchecked"] {
+                color: ${colors.primaryForeground};
+                animation-name: ${checkboxIndicatorOut.name};
+                animation-fill-mode: forwards;
+              }
+            `,
+            checkboxIndicatorIn.declaration,
+            checkboxIndicatorOut.declaration,
+          ]}
         >
           {setInstanceMeta(
             { label: "Indicator Icon" },

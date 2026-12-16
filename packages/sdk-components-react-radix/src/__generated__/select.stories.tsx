@@ -127,6 +127,46 @@ const Story = {
     box-sizing: border-box
   }
 }
+@keyframes ws-kf-select-in-seli0001 {
+  0% {
+    opacity: 0;
+    transform: scale(0.95)
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1)
+  }
+}
+@keyframes ws-kf-select-indicator-in-slii0001 {
+  0% {
+    opacity: 0;
+    transform: scale(0.75)
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1)
+  }
+}
+@keyframes ws-kf-select-indicator-in-slii0002 {
+  0% {
+    opacity: 0;
+    transform: scale(0.75)
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1)
+  }
+}
+@keyframes ws-kf-select-indicator-in-slii0003 {
+  0% {
+    opacity: 0;
+    transform: scale(0.75)
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1)
+  }
+}
 @media all {
   .w-select-trigger-1 {
     display: flex;
@@ -171,7 +211,13 @@ const Story = {
     background-color: rgb(255 255 255 / 1);
     color: rgb(2 8 23 / 1);
     box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+    transform-origin: var(--radix-select-content-transform-origin);
+    animation-duration: var(--select-content-duration, 150ms);
+    animation-timing-function: var(--select-content-easing, cubic-bezier(0.16, 1, 0.3, 1));
     border: 1px solid rgb(226 232 240 / 1)
+  }
+  .w-select-content-1[data-state="open"] {
+    animation-name: ws-kf-select-in-seli0001
   }
   .w-select-viewport-1 {
     height: var(--radix-select-trigger-height);
@@ -214,7 +260,10 @@ const Story = {
     height: 0.875rem;
     width: 0.875rem;
     align-items: center;
-    justify-content: center
+    justify-content: center;
+    animation-name: ws-kf-select-indicator-in-slii0001;
+    animation-duration: var(--select-item-indicator-duration, 150ms);
+    animation-timing-function: var(--select-item-indicator-easing, ease-out)
   }
   .w-indicator-icon {
     display: block;
@@ -257,7 +306,10 @@ const Story = {
     height: 0.875rem;
     width: 0.875rem;
     align-items: center;
-    justify-content: center
+    justify-content: center;
+    animation-name: ws-kf-select-indicator-in-slii0002;
+    animation-duration: var(--select-item-indicator-duration, 150ms);
+    animation-timing-function: var(--select-item-indicator-easing, ease-out)
   }
   .w-indicator-icon-1 {
     display: block;
@@ -300,7 +352,10 @@ const Story = {
     height: 0.875rem;
     width: 0.875rem;
     align-items: center;
-    justify-content: center
+    justify-content: center;
+    animation-name: ws-kf-select-indicator-in-slii0003;
+    animation-duration: var(--select-item-indicator-duration, 150ms);
+    animation-timing-function: var(--select-item-indicator-easing, ease-out)
   }
   .w-indicator-icon-2 {
     display: block;

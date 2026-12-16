@@ -8,6 +8,7 @@ import {
   useEffect,
 } from "react";
 import { Root, Trigger, Content } from "@radix-ui/react-collapsible";
+import { useCollapsibleContentMotion } from "./shared/collapsible-motion";
 
 export const Collapsible = forwardRef<
   HTMLDivElement,
@@ -44,7 +45,19 @@ export const CollapsibleContent = forwardRef<
     /** Used to force mounting when more control is needed. Useful when controlling animation with React animation libraries or keeping content available in the DOM. */
     forceMount?: boolean;
   }
->(({ forceMount, ...props }, ref) => {
+>(({ forceMount, style, ...props }, ref) => {
   const contentProps = forceMount ? { forceMount: true as const } : {};
-  return <Content ref={ref} {...contentProps} {...props} />;
+  const motion = useCollapsibleContentMotion({
+    forceMount,
+    forwardedRef: ref,
+    style,
+  });
+  return (
+    <Content
+      ref={motion.ref}
+      style={motion.style}
+      {...contentProps}
+      {...props}
+    />
+  );
 });

@@ -11,6 +11,37 @@ import {
   CollapsibleTrigger,
 } from "./components";
 import { getButtonStyle } from "./shared/styles";
+import { createLocalKeyframes } from "./shared/keyframes";
+
+const collapsibleDown = createLocalKeyframes("cold0001", "collapsible-down", [
+  {
+    offset: 0,
+    styles: css`
+      height: 0;
+    `,
+  },
+  {
+    offset: 1,
+    styles: css`
+      height: var(--radix-collapsible-content-height);
+    `,
+  },
+]);
+
+const collapsibleUp = createLocalKeyframes("colu0001", "collapsible-up", [
+  {
+    offset: 0,
+    styles: css`
+      height: var(--radix-collapsible-content-height, 0);
+    `,
+  },
+  {
+    offset: 1,
+    styles: css`
+      height: 0;
+    `,
+  },
+]);
 
 export const meta: TemplateMeta = {
   category: "radix",
@@ -26,15 +57,25 @@ export const meta: TemplateMeta = {
       </CollapsibleTrigger>
       <CollapsibleContent
         forceMount={true}
-        ws:style={css`
-          overflow: hidden;
-          &[data-state="closed"] {
-            height: 0;
-          }
-          &[data-state="open"] {
-            height: var(--radix-collapsible-content-height);
-          }
-        `}
+        ws:style={[
+          ...css`
+            overflow: hidden;
+            animation-duration: var(--collapsible-content-duration, 200ms);
+            animation-timing-function: var(
+              --collapsible-content-easing,
+              ease-out
+            );
+            &[data-state="closed"] {
+              height: 0;
+              animation-name: ${collapsibleUp.name};
+            }
+            &[data-state="open"] {
+              animation-name: ${collapsibleDown.name};
+            }
+          `,
+          collapsibleDown.declaration,
+          collapsibleUp.declaration,
+        ]}
       >
         <Text>{new PlaceholderValue("Collapsible Content")}</Text>
       </CollapsibleContent>

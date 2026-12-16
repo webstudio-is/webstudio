@@ -121,6 +121,38 @@ const Story = {
     box-sizing: border-box
   }
 }
+@keyframes ws-kf-sheet-overlay-in-shtoi001 {
+  0% {
+    opacity: 0
+  }
+  100% {
+    opacity: 1
+  }
+}
+@keyframes ws-kf-sheet-overlay-out-shtoo001 {
+  0% {
+    opacity: 1
+  }
+  100% {
+    opacity: 0
+  }
+}
+@keyframes ws-kf-sheet-content-in-shtci001 {
+  0% {
+    transform: translateX(-100%)
+  }
+  100% {
+    transform: translateX(0)
+  }
+}
+@keyframes ws-kf-sheet-content-out-shtco001 {
+  0% {
+    transform: translateX(0)
+  }
+  100% {
+    transform: translateX(-100%)
+  }
+}
 @media all {
   .w-button-1 {
     display: inline-flex;
@@ -173,8 +205,18 @@ const Story = {
     backdrop-filter: blur(0 1px 2px 0 rgb(0 0 0/0.05));
     display: flex;
     flex-direction: column;
-    overflow-x: auto;
-    overflow-y: auto
+    overflow-x: hidden;
+    overflow-y: auto;
+    animation-duration: var(--sheet-overlay-duration, 200ms);
+    animation-timing-function: var(--sheet-overlay-easing, cubic-bezier(0.16, 1, 0.3, 1))
+  }
+  .w-sheet-overlay[data-state="closed"] {
+    animation-name: ws-kf-sheet-overlay-out-shtoo001;
+    animation-duration: max(var(--sheet-overlay-duration, 200ms),var(--sheet-content-close-duration, 200ms));
+    animation-fill-mode: forwards
+  }
+  .w-sheet-overlay[data-state="open"] {
+    animation-name: ws-kf-sheet-overlay-in-shtoi001
   }
   .w-sheet-content {
     width: 100%;
@@ -189,8 +231,18 @@ const Story = {
     margin-right: auto;
     max-width: 24rem;
     flex-grow: 1;
+    animation-timing-function: var(--sheet-content-easing, cubic-bezier(0.16, 1, 0.3, 1));
     border: 1px solid rgb(226 232 240 / 1);
     padding: 1.5rem
+  }
+  .w-sheet-content[data-state="closed"] {
+    animation-name: ws-kf-sheet-content-out-shtco001;
+    animation-duration: var(--sheet-content-close-duration, 200ms);
+    animation-fill-mode: forwards
+  }
+  .w-sheet-content[data-state="open"] {
+    animation-name: ws-kf-sheet-content-in-shtci001;
+    animation-duration: var(--sheet-content-open-duration, 300ms)
   }
   .w-sheet-header {
     display: flex;

@@ -137,6 +137,54 @@ const Story = {
     padding: 0px
   }
 }
+@keyframes ws-kf-accordion-down-accd0001 {
+  0% {
+    height: 0
+  }
+  100% {
+    height: var(--radix-accordion-content-height)
+  }
+}
+@keyframes ws-kf-accordion-up-accu0001 {
+  0% {
+    height: var(--radix-accordion-content-height, 0)
+  }
+  100% {
+    height: 0
+  }
+}
+@keyframes ws-kf-accordion-down-accd0002 {
+  0% {
+    height: 0
+  }
+  100% {
+    height: var(--radix-accordion-content-height)
+  }
+}
+@keyframes ws-kf-accordion-up-accu0002 {
+  0% {
+    height: var(--radix-accordion-content-height, 0)
+  }
+  100% {
+    height: 0
+  }
+}
+@keyframes ws-kf-accordion-down-accd0003 {
+  0% {
+    height: 0
+  }
+  100% {
+    height: var(--radix-accordion-content-height)
+  }
+}
+@keyframes ws-kf-accordion-up-accu0003 {
+  0% {
+    height: var(--radix-accordion-content-height, 0)
+  }
+  100% {
+    height: 0
+  }
+}
 @media all {
   .w-item-1 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -186,17 +234,15 @@ const Story = {
     overflow-y: hidden;
     font-size: 0.875rem;
     line-height: 1.25rem;
-    transition-property: all;
-    transition-duration: 150ms;
-    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-    transition-delay: 0s;
-    transition-behavior: normal
+    animation-duration: var(--accordion-content-duration, 200ms);
+    animation-timing-function: var(--accordion-content-easing, ease-out)
   }
   .w-item-content-1[data-state="closed"] {
-    height: 0
+    height: 0;
+    animation-name: ws-kf-accordion-up-accu0001
   }
   .w-item-content-1[data-state="open"] {
-    height: var(--radix-accordion-content-height)
+    animation-name: ws-kf-accordion-down-accd0001
   }
   .w-item-2 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -246,17 +292,15 @@ const Story = {
     overflow-y: hidden;
     font-size: 0.875rem;
     line-height: 1.25rem;
-    transition-property: all;
-    transition-duration: 150ms;
-    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-    transition-delay: 0s;
-    transition-behavior: normal
+    animation-duration: var(--accordion-content-duration, 200ms);
+    animation-timing-function: var(--accordion-content-easing, ease-out)
   }
   .w-item-content-2[data-state="closed"] {
-    height: 0
+    height: 0;
+    animation-name: ws-kf-accordion-up-accu0002
   }
   .w-item-content-2[data-state="open"] {
-    height: var(--radix-accordion-content-height)
+    animation-name: ws-kf-accordion-down-accd0002
   }
   .w-item-3 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -306,17 +350,15 @@ const Story = {
     overflow-y: hidden;
     font-size: 0.875rem;
     line-height: 1.25rem;
-    transition-property: all;
-    transition-duration: 150ms;
-    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-    transition-delay: 0s;
-    transition-behavior: normal
+    animation-duration: var(--accordion-content-duration, 200ms);
+    animation-timing-function: var(--accordion-content-easing, ease-out)
   }
   .w-item-content-3[data-state="closed"] {
-    height: 0
+    height: 0;
+    animation-name: ws-kf-accordion-up-accu0003
   }
   .w-item-content-3[data-state="open"] {
-    height: var(--radix-accordion-content-height)
+    animation-name: ws-kf-accordion-down-accd0003
   }
 }
       `}

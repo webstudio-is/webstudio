@@ -17,6 +17,7 @@ import {
   boxShadow,
   spacing,
 } from "./shared/theme";
+import { createLocalKeyframes } from "./shared/keyframes";
 
 /**
  * Styles source without animations:
@@ -60,13 +61,41 @@ const tabsTriggerStyle = css`
 `;
 
 // mt-2 ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2
-const tabsContentStyle = css`
-  margin-top: ${spacing[2]};
-  &:focus-visible {
-    outline: none;
-    box-shadow: ${boxShadow.ring};
-  }
-`;
+const createTabsContentStyle = (index: number) => {
+  const tabsContentIn = createLocalKeyframes(
+    `tabi000${index + 1}`,
+    "tabs-content-in",
+    [
+      {
+        offset: 0,
+        styles: css`
+          opacity: 0;
+        `,
+      },
+      {
+        offset: 1,
+        styles: css`
+          opacity: 1;
+        `,
+      },
+    ]
+  );
+  return [
+    ...css`
+      margin-top: ${spacing[2]};
+      animation-duration: var(--tabs-content-duration, 150ms);
+      animation-timing-function: var(--tabs-content-easing, ease-out);
+      &:focus-visible {
+        outline: none;
+        box-shadow: ${boxShadow.ring};
+      }
+      &[data-state="active"] {
+        animation-name: ${tabsContentIn.name};
+      }
+    `,
+    tabsContentIn.declaration,
+  ];
+};
 
 export const meta: TemplateMeta = {
   category: "radix",
@@ -95,10 +124,10 @@ export const meta: TemplateMeta = {
           {new PlaceholderValue("Password")}
         </TabsTrigger>
       </TabsList>
-      <TabsContent ws:style={tabsContentStyle}>
+      <TabsContent ws:style={createTabsContentStyle(0)}>
         {new PlaceholderValue("Make changes to your account here.")}
       </TabsContent>
-      <TabsContent ws:style={tabsContentStyle}>
+      <TabsContent ws:style={createTabsContentStyle(1)}>
         {new PlaceholderValue("Change your password here.")}
       </TabsContent>
     </Tabs>
