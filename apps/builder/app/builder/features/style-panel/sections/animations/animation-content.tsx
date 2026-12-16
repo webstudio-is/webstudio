@@ -139,7 +139,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
     animationIterationCount,
     animationDirection,
     animationFillMode,
-    animationPlayState,
+    ,
     animationComposition,
   ] = styles.slice(1);
 
@@ -166,10 +166,6 @@ export const AnimationContent = ({ index }: { index: number }) => {
   const fillModeLayer = getAnimationPropertyLayers(
     styles,
     "animation-fill-mode"
-  )[index];
-  const playStateLayer = getAnimationPropertyLayers(
-    styles,
-    "animation-play-state"
   )[index];
   const compositionLayer = getAnimationPropertyLayers(
     styles,
@@ -371,33 +367,6 @@ export const AnimationContent = ({ index }: { index: number }) => {
             onDelete={(options) => resetLayerItem(animationFillMode, options)}
             onUpdate={(value, options) => {
               setAnimationLayerItem(animationFillMode, index, value, options);
-            }}
-          />
-
-          <PropertyLabel
-            label="Play state"
-            description={propertyDescriptions.animationPlayState}
-            properties={["animation-play-state"]}
-          />
-          <CssValueInputContainer
-            disabled={readonly}
-            property="animation-play-state"
-            styleSource={animationPlayState.source.name}
-            getOptions={() => [
-              ...(keywordValues["animation-play-state"] ?? []).map(
-                (keyword) => ({
-                  type: "keyword" as const,
-                  value: keyword,
-                })
-              ),
-              ...$availableVariables.get(),
-            ]}
-            value={
-              playStateLayer ?? propertiesData["animation-play-state"].initial
-            }
-            onDelete={(options) => resetLayerItem(animationPlayState, options)}
-            onUpdate={(value, options) => {
-              setAnimationLayerItem(animationPlayState, index, value, options);
             }}
           />
 
