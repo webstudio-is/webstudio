@@ -1,4 +1,8 @@
 import { afterAll, afterEach, expect, test, vi } from "vitest";
+import {
+  createKeyframesId,
+  isGlobalKeyframesValue,
+} from "@webstudio-is/css-engine";
 import { setEnv } from "@webstudio-is/feature-flags";
 import { renderData, ws } from "@webstudio-is/template";
 import { createDefaultPages } from "@webstudio-is/project-build";
@@ -200,10 +204,13 @@ test("paste <style> with @keyframes imports into :root style source without crea
   const decl = Array.from($styles.get().values()).find(
     (style) =>
       style.styleSourceId === rootStyleSourceId &&
-      style.property === "@keyframes fadeIn"
+      isGlobalKeyframesValue(style.value) &&
+      style.value.name === "fadeIn"
   );
+  expect(decl?.property).toMatch(/^@keyframes k[0-9a-z]+$/);
   expect(decl?.value).toEqual({
     type: "keyframes",
+    name: "fadeIn",
     value: [
       {
         offset: 0,
@@ -230,12 +237,14 @@ test("resolves conflicting pasted @keyframes with the existing root style confli
       ],
     ])
   );
+  const existingId = createKeyframesId("existing-root-fadeIn");
   const existingDecl: StyleDecl = {
     styleSourceId: "root-local",
     breakpointId: "base",
-    property: "@keyframes fadeIn",
+    property: `@keyframes ${existingId}`,
     value: {
       type: "keyframes",
+      name: "fadeIn",
       value: [
         {
           offset: 0,
@@ -259,22 +268,35 @@ test("resolves conflicting pasted @keyframes with the existing root style confli
     </style>
   `;
 
-  // "ours" keeps existing keyframes
+  const getRootFadeInDecls = () =>
+    Array.from($styles.get().values()).filter(
+      (style) =>
+        style.styleSourceId === "root-local" &&
+        isGlobalKeyframesValue(style.value) &&
+        style.value.name === "fadeIn"
+    );
+
+  // "ours" keeps existing keyframes, authored name, and internal ID
   const conflictSpy = vi
     .spyOn(builderApi, "showRootStyleConflictDialog")
     .mockResolvedValueOnce("ours");
   expect(await html.onPaste?.(incomingHtml)).toEqual(pasteHandled);
   expect(conflictSpy).toHaveBeenCalledTimes(1);
-  expect($styles.get().get(getStyleDeclKey(existingDecl))?.value).toEqual(
-    existingDecl.value
+  expect(getRootFadeInDecls()).toHaveLength(1);
+  expect($styles.get().get(getStyleDeclKey(existingDecl))).toEqual(
+    existingDecl
   );
 
-  // "theirs" replaces with incoming keyframes
+  // "theirs" replaces stops while preserving authored name and stable internal ID
   conflictSpy.mockResolvedValueOnce("theirs");
   expect(await html.onPaste?.(incomingHtml)).toEqual(pasteHandled);
   expect(conflictSpy).toHaveBeenCalledTimes(2);
-  expect($styles.get().get(getStyleDeclKey(existingDecl))?.value).toEqual({
+  expect(getRootFadeInDecls()).toHaveLength(1);
+  const replacedDecl = $styles.get().get(getStyleDeclKey(existingDecl));
+  expect(replacedDecl?.property).toBe(`@keyframes ${existingId}`);
+  expect(replacedDecl?.value).toEqual({
     type: "keyframes",
+    name: "fadeIn",
     value: [
       {
         offset: 0,
@@ -287,7 +309,11 @@ test("resolves conflicting pasted @keyframes with the existing root style confli
     ],
   });
 
-  // Identical keyframes do not trigger conflict dialog
+  // Identical keyframes do not trigger conflict dialog and keep stable ID/name
   expect(await html.onPaste?.(incomingHtml)).toEqual(pasteHandled);
   expect(conflictSpy).toHaveBeenCalledTimes(2);
+  expect(getRootFadeInDecls()).toHaveLength(1);
+  expect($styles.get().get(getStyleDeclKey(existingDecl))?.property).toBe(
+    `@keyframes ${existingId}`
+  );
 });
