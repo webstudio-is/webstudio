@@ -122,7 +122,7 @@ describe("parseKeyframesBlock", () => {
     });
   });
 
-  test("enforces scope rules for root global names vs non-root local ws-kf-* names", () => {
+  test("enforces scope rules for root global names vs non-root suffixed and legacy ws-kf-* local names", () => {
     const nonRootGlobal = parseKeyframesBlock(
       "@keyframes fadeIn { 0% { opacity: 0; } }",
       { allowGlobalNames: false }
@@ -132,16 +132,25 @@ describe("parseKeyframesBlock", () => {
     expect(nonRootGlobal.diagnostics).toHaveLength(1);
 
     const nonRootLocal = parseKeyframesBlock(
-      "@keyframes ws-kf-local1 { 0% { opacity: 0; } 100% { opacity: 1; } }",
+      `
+        @keyframes fade-in-a1b2c3d4 { 0% { opacity: 0; } 100% { opacity: 1; } }
+        @keyframes -b2c3d4e5 { 0% { opacity: 0; } 100% { opacity: 1; } }
+        @keyframes ws-kf-local1 { 0% { opacity: 0; } 100% { opacity: 1; } }
+      `,
       { allowGlobalNames: false }
     );
     expect(nonRootLocal.diagnostics).toEqual([]);
     expect(nonRootLocal.canDelete).toBe(true);
-    expect(nonRootLocal.keyframes.has("@keyframes ws-kf-local1")).toBe(true);
+    expect(Array.from(nonRootLocal.keyframes.keys())).toEqual([
+      "@keyframes fade-in-a1b2c3d4",
+      "@keyframes -b2c3d4e5",
+      "@keyframes ws-kf-local1",
+    ]);
 
     const rootMixed = parseKeyframesBlock(
       `
         @keyframes fadeIn { 0% { opacity: 0; } }
+        @keyframes fade-in-a1b2c3d4 { 0% { opacity: 1; } }
         @keyframes ws-kf-root1 { 0% { opacity: 1; } }
       `,
       { allowGlobalNames: true }
@@ -150,6 +159,7 @@ describe("parseKeyframesBlock", () => {
     expect(rootMixed.canDelete).toBe(true);
     expect(Array.from(rootMixed.keyframes.keys())).toEqual([
       "@keyframes fadeIn",
+      "@keyframes fade-in-a1b2c3d4",
       "@keyframes ws-kf-root1",
     ]);
   });
@@ -204,6 +214,12 @@ describe("getOwnedEditableKeyframes", () => {
       {
         styleSourceId: "root-local",
         breakpointId: "base",
+        property: "@keyframes fade-in-a1b2c3d4",
+        value,
+      },
+      {
+        styleSourceId: "root-local",
+        breakpointId: "base",
         property: "@keyframes ws-kf-root1",
         value,
       },
@@ -243,7 +259,11 @@ describe("getOwnedEditableKeyframes", () => {
         breakpointId: "base",
         allowGlobalNames: true,
       }).map((item) => item.property)
-    ).toEqual(["@keyframes fadeIn", "@keyframes ws-kf-root1"]);
+    ).toEqual([
+      "@keyframes fadeIn",
+      "@keyframes fade-in-a1b2c3d4",
+      "@keyframes ws-kf-root1",
+    ]);
 
     expect(
       getOwnedEditableKeyframes(styles, {
@@ -251,6 +271,6 @@ describe("getOwnedEditableKeyframes", () => {
         breakpointId: "base",
         allowGlobalNames: false,
       }).map((item) => item.property)
-    ).toEqual(["@keyframes ws-kf-root1"]);
+    ).toEqual(["@keyframes fade-in-a1b2c3d4", "@keyframes ws-kf-root1"]);
   });
 });

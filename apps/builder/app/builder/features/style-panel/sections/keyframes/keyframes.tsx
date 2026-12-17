@@ -10,6 +10,7 @@ import {
   Flex,
   FloatingPanel,
   Grid,
+  InputErrorsTooltip,
   InputField,
   InteractiveListArrowFocus,
   InteractiveListItem,
@@ -43,6 +44,7 @@ import {
   isLocalKeyframesName,
   isStatelessKeyframesState,
   isValidKeyframesName,
+  LOCAL_KEYFRAMES_PREFIX,
   toKeyframesProperty,
   type CssProperty,
   type KeyframesProperty,
@@ -80,6 +82,7 @@ import {
   $styles,
 } from "~/shared/sync/data-stores";
 import { Keyframes } from "~/builder/shared/keyframes/animation-keyframes";
+import { invalidKeyframeNameError } from "~/builder/shared/keyframes/keyframe-helpers";
 import {
   getPriorityStyleValueSource,
   PropertyInfo,
@@ -382,6 +385,25 @@ const renameGlobalKeyframeAcrossProject = (
   return true;
 };
 
+const getGlobalKeyframeNameError = (
+  name: string,
+  existingGlobalNames: ReadonlySet<string>
+): string | undefined => {
+  if (isValidKeyframesName(name) === false) {
+    return invalidKeyframeNameError;
+  }
+  if (name.startsWith(LOCAL_KEYFRAMES_PREFIX)) {
+    return "Names starting with `ws-kf-` are reserved for local keyframes.";
+  }
+  if (isLocalKeyframesName(name)) {
+    return "This name is reserved for a unique local keyframe.";
+  }
+  if (existingGlobalNames.has(name)) {
+    return "A global keyframe with this name already exists.";
+  }
+  return undefined;
+};
+
 const KeyframeNameInput = ({
   name,
   existingGlobalNames,
@@ -395,29 +417,29 @@ const KeyframeNameInput = ({
 }) => {
   const inputId = useId();
   const [inputValue, setInputValue] = useState(name);
-  const [isInvalid, setIsInvalid] = useState(false);
+  const [error, setError] = useState<string>();
 
   useEffect(() => {
     setInputValue(name);
-    setIsInvalid(false);
+    setError(undefined);
   }, [name]);
 
   const commitName = (rawName: string) => {
     const trimmed = rawName.trim();
     if (trimmed === name) {
       setInputValue(name);
-      setIsInvalid(false);
+      setError(undefined);
       return;
     }
-    if (
-      isValidKeyframesName(trimmed) === false ||
-      isLocalKeyframesName(trimmed) ||
-      existingGlobalNames.has(trimmed)
-    ) {
-      setIsInvalid(true);
+    const validationError = getGlobalKeyframeNameError(
+      trimmed,
+      existingGlobalNames
+    );
+    if (validationError !== undefined) {
+      setError(validationError);
       return;
     }
-    setIsInvalid(false);
+    setError(undefined);
     const renamed = onRename(trimmed);
     setInputValue(renamed ? trimmed : name);
   };
@@ -438,32 +460,34 @@ const KeyframeNameInput = ({
       }}
     >
       <Label htmlFor={inputId}>Name</Label>
-      <InputField
-        id={inputId}
-        disabled={disabled}
-        value={inputValue}
-        color={isInvalid ? "error" : undefined}
-        onChange={(event) => {
-          setInputValue(event.target.value);
-          setIsInvalid(false);
-        }}
-        onBlur={() => {
-          cancelPendingCommit();
-          commitName(inputValue);
-        }}
-        onKeyDown={(event) => {
-          event.stopPropagation();
-          if (event.key === "Enter") {
+      <InputErrorsTooltip errors={error ? [error] : undefined}>
+        <InputField
+          id={inputId}
+          disabled={disabled}
+          value={inputValue}
+          color={error ? "error" : undefined}
+          onChange={(event) => {
+            setInputValue(event.target.value);
+            setError(undefined);
+          }}
+          onBlur={() => {
             cancelPendingCommit();
             commitName(inputValue);
-          }
-          if (event.key === "Escape") {
-            cancelPendingCommit();
-            setInputValue(name);
-            setIsInvalid(false);
-          }
-        }}
-      />
+          }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === "Enter") {
+              cancelPendingCommit();
+              commitName(inputValue);
+            }
+            if (event.key === "Escape") {
+              cancelPendingCommit();
+              setInputValue(name);
+              setError(undefined);
+            }
+          }}
+        />
+      </InputErrorsTooltip>
     </Grid>
   );
 };

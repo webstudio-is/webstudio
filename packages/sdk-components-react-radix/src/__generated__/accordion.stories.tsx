@@ -137,7 +137,7 @@ const Story = {
     padding: 0px
   }
 }
-@keyframes ws-kf-accordion-down-accd0001 {
+@keyframes accordion-down-accd0001 {
   0% {
     height: 0
   }
@@ -145,7 +145,7 @@ const Story = {
     height: var(--radix-accordion-content-height)
   }
 }
-@keyframes ws-kf-accordion-up-accu0001 {
+@keyframes accordion-up-dd0b18ba {
   0% {
     height: var(--radix-accordion-content-height, 0)
   }
@@ -153,7 +153,7 @@ const Story = {
     height: 0
   }
 }
-@keyframes ws-kf-accordion-down-accd0002 {
+@keyframes accordion-down-accd0002 {
   0% {
     height: 0
   }
@@ -161,7 +161,7 @@ const Story = {
     height: var(--radix-accordion-content-height)
   }
 }
-@keyframes ws-kf-accordion-up-accu0002 {
+@keyframes accordion-up-dc0b1727 {
   0% {
     height: var(--radix-accordion-content-height, 0)
   }
@@ -169,7 +169,7 @@ const Story = {
     height: 0
   }
 }
-@keyframes ws-kf-accordion-down-accd0003 {
+@keyframes accordion-down-accd0003 {
   0% {
     height: 0
   }
@@ -177,7 +177,7 @@ const Story = {
     height: var(--radix-accordion-content-height)
   }
 }
-@keyframes ws-kf-accordion-up-accu0003 {
+@keyframes accordion-up-db0b1594 {
   0% {
     height: var(--radix-accordion-content-height, 0)
   }
@@ -239,10 +239,10 @@ const Story = {
   }
   .w-item-content-1[data-state="closed"] {
     height: 0;
-    animation-name: ws-kf-accordion-up-accu0001
+    animation-name: accordion-up-dd0b18ba
   }
   .w-item-content-1[data-state="open"] {
-    animation-name: ws-kf-accordion-down-accd0001
+    animation-name: accordion-down-accd0001
   }
   .w-item-2 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -297,10 +297,10 @@ const Story = {
   }
   .w-item-content-2[data-state="closed"] {
     height: 0;
-    animation-name: ws-kf-accordion-up-accu0002
+    animation-name: accordion-up-dc0b1727
   }
   .w-item-content-2[data-state="open"] {
-    animation-name: ws-kf-accordion-down-accd0002
+    animation-name: accordion-down-accd0002
   }
   .w-item-3 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -355,10 +355,10 @@ const Story = {
   }
   .w-item-content-3[data-state="closed"] {
     height: 0;
-    animation-name: ws-kf-accordion-up-accu0003
+    animation-name: accordion-up-db0b1594
   }
   .w-item-content-3[data-state="open"] {
-    animation-name: ws-kf-accordion-down-accd0003
+    animation-name: accordion-down-accd0003
   }
 }
       `}

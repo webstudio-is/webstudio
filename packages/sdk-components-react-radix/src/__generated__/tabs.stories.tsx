@@ -77,7 +77,7 @@ const Story = {
     padding: 0px
   }
 }
-@keyframes ws-kf-tabs-content-in-tabi0001 {
+@keyframes tabs-content-in-ef7e567c {
   0% {
     opacity: 0
   }
@@ -85,7 +85,7 @@ const Story = {
     opacity: 1
   }
 }
-@keyframes ws-kf-tabs-content-in-tabi0002 {
+@keyframes tabs-content-in-b27e5b35 {
   0% {
     opacity: 0
   }
@@ -191,7 +191,7 @@ const Story = {
     outline: medium none currentcolor
   }
   .w-tab-content-1[data-state="active"] {
-    animation-name: ws-kf-tabs-content-in-tabi0001
+    animation-name: tabs-content-in-ef7e567c
   }
   .w-tab-content-2 {
     margin-top: 0.5rem;
@@ -203,7 +203,7 @@ const Story = {
     outline: medium none currentcolor
   }
   .w-tab-content-2[data-state="active"] {
-    animation-name: ws-kf-tabs-content-in-tabi0002
+    animation-name: tabs-content-in-b27e5b35
   }
 }
       `}

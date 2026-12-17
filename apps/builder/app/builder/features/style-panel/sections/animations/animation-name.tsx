@@ -10,6 +10,7 @@ import {
   ComboboxRoot,
   ComboboxScrollArea,
   ComboboxSeparator,
+  InputErrorsTooltip,
   InputField,
   NestedInputButton,
   useCombobox,
@@ -18,6 +19,7 @@ import {
   isLocalKeyframesName,
   isValidKeyframesName,
 } from "@webstudio-is/css-engine";
+import { invalidKeyframeNameError } from "~/builder/shared/keyframes/keyframe-helpers";
 import { $availableKeyframeNames } from "../../shared/model";
 import { useCommitOnUnmount } from "../../shared/use-commit-on-unmount";
 
@@ -46,9 +48,11 @@ export const AnimationNameControl = ({
   const isLocal = isLocalKeyframesName(keyframeName);
   const displayValue = isLocal ? localLabel : keyframeName;
   const [inputValue, setInputValue] = useState(displayValue);
+  const [error, setError] = useState<string>();
 
   useEffect(() => {
     setInputValue(displayValue);
+    setError(undefined);
   }, [displayValue]);
 
   const options: KeyframeSourceOption[] = [
@@ -63,10 +67,12 @@ export const AnimationNameControl = ({
   const commitSelection = (rawValue: string) => {
     const trimmed = rawValue.trim();
     if (trimmed === displayValue) {
+      setError(undefined);
       setInputValue(displayValue);
       return;
     }
     if (trimmed === "") {
+      setError(undefined);
       if (isLocal && canRenameLocal) {
         onSelectLocalLabel("");
       }
@@ -74,6 +80,7 @@ export const AnimationNameControl = ({
       return;
     }
     if (trimmed === localLabel) {
+      setError(undefined);
       setInputValue(localLabel);
       onSelectLocal();
       return;
@@ -82,17 +89,24 @@ export const AnimationNameControl = ({
       (globalName) => globalName === trimmed
     );
     if (matchedGlobal !== undefined) {
+      setError(undefined);
       setInputValue(matchedGlobal);
       onSelectName(matchedGlobal);
       return;
     }
     if (isLocal && canRenameLocal && isValidKeyframesName(trimmed)) {
+      setError(undefined);
       const renamed = onSelectLocalLabel(trimmed);
       setInputValue(renamed === false ? displayValue : trimmed);
       return;
     }
     // Restore current selection instead of overwriting local keyframes
     // or referencing an undefined CSS @keyframes name.
+    setError(
+      isValidKeyframesName(trimmed) === false
+        ? invalidKeyframeNameError
+        : undefined
+    );
     setInputValue(displayValue);
   };
 
@@ -121,6 +135,7 @@ export const AnimationNameControl = ({
     itemToString: (item) => item?.label ?? "",
     onItemSelect: (selected) => {
       cancelDraft();
+      setError(undefined);
       if (selected.type === "local") {
         setInputValue(localLabel);
         onSelectLocal();
@@ -132,6 +147,7 @@ export const AnimationNameControl = ({
     onChange: (nextValue) => {
       if (nextValue !== undefined) {
         setInputValue(nextValue);
+        setError(undefined);
       }
     },
     match: (search, itemsToFilter, itemToString) => {
@@ -164,7 +180,11 @@ export const AnimationNameControl = ({
         event.key === "Enter" &&
         (isOpen === false || items.length === 0 || highlightedIndex === -1)
       ) {
-        commitDraft();
+        if (inputValue === displayValue) {
+          setError(undefined);
+        } else {
+          commitDraft();
+        }
         if (isOpen) {
           closeMenu();
         }
@@ -172,69 +192,73 @@ export const AnimationNameControl = ({
       if (event.key === "Escape") {
         cancelDraft();
         setInputValue(displayValue);
+        setError(undefined);
         closeMenu();
       }
     },
   });
 
   return (
-    <ComboboxRoot open={isOpen && items.length > 0}>
-      <div {...getComboboxProps()}>
-        <ComboboxAnchor>
-          <InputField
-            {...inputProps}
-            name="animation-name"
-            disabled={disabled}
-            suffix={
-              <NestedInputButton
-                {...(disabled ? {} : getToggleButtonProps())}
-                disabled={disabled}
-                data-state={isOpen ? "open" : "closed"}
-                tabIndex={-1}
-              />
-            }
-          />
-        </ComboboxAnchor>
-        <ComboboxContent align="end" sideOffset={5}>
-          <ComboboxListbox
-            {...getMenuProps({
-              onMouseDown: (event) => event.preventDefault(),
-            })}
-          >
-            <ComboboxScrollArea>
-              {localItems.map((item, index) => (
-                <ComboboxListboxItem
-                  {...getItemProps({ item, index })}
-                  key="local"
-                  selected={isLocal}
-                >
-                  {item.label}
-                </ComboboxListboxItem>
-              ))}
-              {localItems.length > 0 && globalItems.length > 0 && (
-                <ComboboxSeparator />
-              )}
-              {globalItems.length > 0 && (
-                <>
-                  <ComboboxLabel>Global</ComboboxLabel>
-                  {globalItems.map((item, index) => (
-                    <ComboboxListboxItem
-                      {...getItemProps({
-                        item,
-                        index: localItems.length + index,
-                      })}
-                      key={item.name}
-                      selected={!isLocal && item.name === keyframeName}
-                    >
-                      {item.label}
-                    </ComboboxListboxItem>
-                  ))}
-                </>
-              )}
-            </ComboboxScrollArea>
-          </ComboboxListbox>
-        </ComboboxContent>
-      </div>
-    </ComboboxRoot>
+    <InputErrorsTooltip errors={error ? [error] : undefined}>
+      <ComboboxRoot open={isOpen && items.length > 0}>
+        <div {...getComboboxProps()}>
+          <ComboboxAnchor>
+            <InputField
+              {...inputProps}
+              name="animation-name"
+              color={error ? "error" : undefined}
+              disabled={disabled}
+              suffix={
+                <NestedInputButton
+                  {...(disabled ? {} : getToggleButtonProps())}
+                  disabled={disabled}
+                  data-state={isOpen ? "open" : "closed"}
+                  tabIndex={-1}
+                />
+              }
+            />
+          </ComboboxAnchor>
+          <ComboboxContent align="end" sideOffset={5}>
+            <ComboboxListbox
+              {...getMenuProps({
+                onMouseDown: (event) => event.preventDefault(),
+              })}
+            >
+              <ComboboxScrollArea>
+                {localItems.map((item, index) => (
+                  <ComboboxListboxItem
+                    {...getItemProps({ item, index })}
+                    key="local"
+                    selected={isLocal}
+                  >
+                    {item.label}
+                  </ComboboxListboxItem>
+                ))}
+                {localItems.length > 0 && globalItems.length > 0 && (
+                  <ComboboxSeparator />
+                )}
+                {globalItems.length > 0 && (
+                  <>
+                    <ComboboxLabel>Global</ComboboxLabel>
+                    {globalItems.map((item, index) => (
+                      <ComboboxListboxItem
+                        {...getItemProps({
+                          item,
+                          index: localItems.length + index,
+                        })}
+                        key={item.name}
+                        selected={!isLocal && item.name === keyframeName}
+                      >
+                        {item.label}
+                      </ComboboxListboxItem>
+                    ))}
+                  </>
+                )}
+              </ComboboxScrollArea>
+            </ComboboxListbox>
+          </ComboboxContent>
+        </div>
+      </ComboboxRoot>
+    </InputErrorsTooltip>
   );
 };

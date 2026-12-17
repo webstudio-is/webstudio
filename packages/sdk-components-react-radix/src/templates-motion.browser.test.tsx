@@ -1,3 +1,4 @@
+import { createLocalKeyframesName } from "@webstudio-is/css-engine";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import { Accordion as AccordionStory } from "./__generated__/accordion.stories";
@@ -72,7 +73,8 @@ describe("Radix template motion runtime (browser)", () => {
     expect(
       openAnimations.some(
         (animation) =>
-          animation.animationName === "ws-kf-collapsible-down-cold0001"
+          animation.animationName ===
+          createLocalKeyframesName("cold0001", "collapsible-down")
       )
     ).toBe(true);
 
@@ -112,7 +114,8 @@ describe("Radix template motion runtime (browser)", () => {
     expect(
       (content.getAnimations() as CSSAnimation[]).some(
         (animation) =>
-          animation.animationName === "ws-kf-collapsible-up-colu0001"
+          animation.animationName ===
+          createLocalKeyframesName("colu0001", "collapsible-up")
       )
     ).toBe(true);
 
@@ -134,7 +137,8 @@ describe("Radix template motion runtime (browser)", () => {
     expect(
       (content.getAnimations() as CSSAnimation[]).some(
         (animation) =>
-          animation.animationName === "ws-kf-collapsible-down-cold0001"
+          animation.animationName ===
+          createLocalKeyframesName("cold0001", "collapsible-down")
       )
     ).toBe(true);
   });
@@ -171,12 +175,15 @@ describe("Radix template motion runtime (browser)", () => {
     expect(
       (panels[1].getAnimations() as CSSAnimation[]).some(
         (animation) =>
-          animation.animationName === "ws-kf-accordion-down-accd0002"
+          animation.animationName ===
+          createLocalKeyframesName("accd0002", "accordion-down")
       )
     ).toBe(true);
     expect(
       (panels[0].getAnimations() as CSSAnimation[]).some(
-        (animation) => animation.animationName === "ws-kf-accordion-up-accu0001"
+        (animation) =>
+          animation.animationName ===
+          createLocalKeyframesName("accu0001", "accordion-up")
       )
     ).toBe(true);
 
@@ -195,7 +202,8 @@ describe("Radix template motion runtime (browser)", () => {
     expect(
       (panels[0].getAnimations() as CSSAnimation[]).some(
         (animation) =>
-          animation.animationName === "ws-kf-accordion-down-accd0001"
+          animation.animationName ===
+          createLocalKeyframesName("accd0001", "accordion-down")
       )
     ).toBe(true);
   });
@@ -234,7 +242,10 @@ describe("Radix template motion runtime (browser)", () => {
 
     let contentExitEnded = false;
     dialog.addEventListener("animationend", (event) => {
-      if (event.animationName === "ws-kf-dialog-content-out-dlgco001") {
+      if (
+        event.animationName ===
+        createLocalKeyframesName("dlgco001", "dialog-content-out")
+      ) {
         contentExitEnded = true;
       }
     });
@@ -288,7 +299,10 @@ describe("Radix template motion runtime (browser)", () => {
 
     let sheetExitEnded = false;
     sheet.addEventListener("animationend", (event) => {
-      if (event.animationName === "ws-kf-sheet-content-out-shtco001") {
+      if (
+        event.animationName ===
+        createLocalKeyframesName("shtco001", "sheet-content-out")
+      ) {
         sheetExitEnded = true;
       }
     });
@@ -331,7 +345,8 @@ describe("Radix template motion runtime (browser)", () => {
     expect(
       (panels[1].getAnimations() as CSSAnimation[]).some(
         (animation) =>
-          animation.animationName === "ws-kf-tabs-content-in-tabi0002"
+          animation.animationName ===
+          createLocalKeyframesName("tabi0002", "tabs-content-in")
       )
     ).toBe(true);
     expect(getComputedStyle(panels[1]).animationFillMode).toBe("none");
@@ -345,7 +360,8 @@ describe("Radix template motion runtime (browser)", () => {
     expect(
       (panels[0].getAnimations() as CSSAnimation[]).some(
         (animation) =>
-          animation.animationName === "ws-kf-tabs-content-in-tabi0001"
+          animation.animationName ===
+          createLocalKeyframesName("tabi0001", "tabs-content-in")
       )
     ).toBe(true);
   });
@@ -385,7 +401,8 @@ describe("Radix template motion runtime (browser)", () => {
     let viewportExitEnded = false;
     ltrViewport.addEventListener("animationend", (event) => {
       if (
-        event.animationName === "ws-kf-navigation-menu-viewport-out-nmvo0001"
+        event.animationName ===
+        createLocalKeyframesName("nmvo0001", "navigation-menu-viewport-out")
       ) {
         viewportExitEnded = true;
       }
@@ -456,14 +473,17 @@ describe("Radix template motion runtime (browser)", () => {
         (entering?.getAnimations() as CSSAnimation[]).some(
           (animation) =>
             animation.animationName ===
-            "ws-kf-navigation-menu-enter-from-start-nmfs0002"
+            createLocalKeyframesName(
+              "nmfs0002",
+              "navigation-menu-enter-from-start"
+            )
         )
       ).toBe(true);
       expect(
         (exiting?.getAnimations() as CSSAnimation[]).some(
           (animation) =>
             animation.animationName ===
-            "ws-kf-navigation-menu-exit-to-end-nmte0001"
+            createLocalKeyframesName("nmte0001", "navigation-menu-exit-to-end")
         )
       ).toBe(true);
     });
@@ -479,7 +499,10 @@ describe("Radix template motion runtime (browser)", () => {
 
     let exitEnded = false;
     popover.addEventListener("animationend", (event) => {
-      if (event.animationName === "ws-kf-popover-out-popo0001") {
+      if (
+        event.animationName ===
+        createLocalKeyframesName("popo0001", "popover-out")
+      ) {
         exitEnded = true;
       }
     });
@@ -533,7 +556,10 @@ describe("Radix template motion runtime (browser)", () => {
 
     let exitEnded = false;
     tooltipContent.addEventListener("animationend", (event) => {
-      if (event.animationName === "ws-kf-tooltip-out-ttpo0001") {
+      if (
+        event.animationName ===
+        createLocalKeyframesName("ttpo0001", "tooltip-out")
+      ) {
         exitEnded = true;
       }
     });
@@ -577,7 +603,9 @@ describe("Radix template motion runtime (browser)", () => {
     expect(delayedContent.getAttribute("data-state")).toBe("delayed-open");
     expect(
       (delayedContent.getAnimations() as CSSAnimation[]).some(
-        (animation) => animation.animationName === "ws-kf-tooltip-in-ttpi0001"
+        (animation) =>
+          animation.animationName ===
+          createLocalKeyframesName("ttpi0001", "tooltip-in")
       )
     ).toBe(true);
     await waitMs(220);
@@ -601,7 +629,10 @@ describe("Radix template motion runtime (browser)", () => {
 
     let checkboxExitEnded = false;
     checkboxIndicator.addEventListener("animationend", (event) => {
-      if (event.animationName === "ws-kf-checkbox-indicator-out-chko0001") {
+      if (
+        event.animationName ===
+        createLocalKeyframesName("chko0001", "checkbox-indicator-out")
+      ) {
         checkboxExitEnded = true;
       }
     });
@@ -633,7 +664,10 @@ describe("Radix template motion runtime (browser)", () => {
 
     let radioExitEnded = false;
     radioIndicator1.addEventListener("animationend", (event) => {
-      if (event.animationName === "ws-kf-radio-indicator-out-rado0001") {
+      if (
+        event.animationName ===
+        createLocalKeyframesName("rado0001", "radio-indicator-out")
+      ) {
         radioExitEnded = true;
       }
     });

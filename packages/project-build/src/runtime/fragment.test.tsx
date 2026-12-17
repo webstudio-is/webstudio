@@ -1641,7 +1641,9 @@ describe("keyframes", () => {
       const clonedLocalItem = pastedAnimDecl.value.value[1];
       expect(clonedLocalItem.type).toBe("unparsed");
       if (clonedLocalItem.type === "unparsed") {
-        expect(clonedLocalItem.value).toMatch(/^ws-kf-/);
+        expect(clonedLocalItem.value).toMatch(
+          /^Local-bounce-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/
+        );
         expect(clonedLocalItem.value).not.toBe(localKeyframeName);
         expect(getLocalKeyframesCustomName(clonedLocalItem.value)).toBe(
           "Local-bounce"
@@ -1840,7 +1842,10 @@ describe("keyframes", () => {
       conflictResolution: "theirs",
     });
     const insertedKeyframes = Array.from(targetData.styles.values()).filter(
-      (decl) => decl.property.startsWith("@keyframes ws-kf-")
+      (decl) =>
+        /^@keyframes card-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/.test(
+          decl.property
+        )
     );
     expect(insertedKeyframes).toHaveLength(2);
     expect(new Set(insertedKeyframes.map((decl) => decl.property)).size).toBe(

@@ -118,7 +118,7 @@ const Story = {
     padding: 0px
   }
 }
-@keyframes ws-kf-radio-indicator-in-radi0001 {
+@keyframes radio-indicator-in-ee78fb70 {
   0% {
     opacity: 0;
     transform: scale(0.5)
@@ -128,7 +128,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes ws-kf-radio-indicator-out-rado0001 {
+@keyframes radio-indicator-out-cf168782 {
   0% {
     opacity: 1;
     transform: scale(1)
@@ -138,7 +138,7 @@ const Story = {
     transform: scale(0.5)
   }
 }
-@keyframes ws-kf-radio-indicator-in-radi0002 {
+@keyframes radio-indicator-in-b1790029 {
   0% {
     opacity: 0;
     transform: scale(0.5)
@@ -148,7 +148,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes ws-kf-radio-indicator-out-rado0002 {
+@keyframes radio-indicator-out-de1685ef {
   0% {
     opacity: 1;
     transform: scale(1)
@@ -158,7 +158,7 @@ const Story = {
     transform: scale(0.5)
   }
 }
-@keyframes ws-kf-radio-indicator-in-radi0003 {
+@keyframes radio-indicator-in-c078fe96 {
   0% {
     opacity: 0;
     transform: scale(0.5)
@@ -168,7 +168,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes ws-kf-radio-indicator-out-rado0003 {
+@keyframes radio-indicator-out-ed16845c {
   0% {
     opacity: 1;
     transform: scale(1)
@@ -218,10 +218,10 @@ const Story = {
     animation-timing-function: var(--radio-group-indicator-easing, ease-out)
   }
   .w-radio-group-indicator-1[data-state="checked"] {
-    animation-name: ws-kf-radio-indicator-in-radi0001
+    animation-name: radio-indicator-in-ee78fb70
   }
   .w-radio-group-indicator-1[data-state="unchecked"] {
-    animation-name: ws-kf-radio-indicator-out-rado0001;
+    animation-name: radio-indicator-out-cf168782;
     animation-fill-mode: forwards
   }
   .w-indicator-icon {
@@ -263,10 +263,10 @@ const Story = {
     animation-timing-function: var(--radio-group-indicator-easing, ease-out)
   }
   .w-radio-group-indicator-2[data-state="checked"] {
-    animation-name: ws-kf-radio-indicator-in-radi0002
+    animation-name: radio-indicator-in-b1790029
   }
   .w-radio-group-indicator-2[data-state="unchecked"] {
-    animation-name: ws-kf-radio-indicator-out-rado0002;
+    animation-name: radio-indicator-out-de1685ef;
     animation-fill-mode: forwards
   }
   .w-indicator-icon-1 {
@@ -308,10 +308,10 @@ const Story = {
     animation-timing-function: var(--radio-group-indicator-easing, ease-out)
   }
   .w-radio-group-indicator-3[data-state="checked"] {
-    animation-name: ws-kf-radio-indicator-in-radi0003
+    animation-name: radio-indicator-in-c078fe96
   }
   .w-radio-group-indicator-3[data-state="unchecked"] {
-    animation-name: ws-kf-radio-indicator-out-rado0003;
+    animation-name: radio-indicator-out-ed16845c;
     animation-fill-mode: forwards
   }
   .w-indicator-icon-2 {

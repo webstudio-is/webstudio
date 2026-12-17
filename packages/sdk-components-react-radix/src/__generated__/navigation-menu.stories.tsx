@@ -263,7 +263,7 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes ws-kf-navigation-menu-enter-from-start-nmfs0001 {
+@keyframes navigation-menu-enter-from-start-d0c254dc {
   0% {
     opacity: 0;
     transform: translateX(-200px)
@@ -273,7 +273,7 @@ const Story = {
     transform: translateX(0)
   }
 }
-@keyframes ws-kf-navigation-menu-enter-from-end-nmfe0001 {
+@keyframes navigation-menu-enter-from-end-a20cffc6 {
   0% {
     opacity: 0;
     transform: translateX(200px)
@@ -283,7 +283,7 @@ const Story = {
     transform: translateX(0)
   }
 }
-@keyframes ws-kf-navigation-menu-exit-to-start-nmts0001 {
+@keyframes navigation-menu-exit-to-start-a2bdd986 {
   0% {
     opacity: 1;
     transform: translateX(0)
@@ -293,7 +293,7 @@ const Story = {
     transform: translateX(-200px)
   }
 }
-@keyframes ws-kf-navigation-menu-exit-to-end-nmte0001 {
+@keyframes navigation-menu-exit-to-end-d1732e9c {
   0% {
     opacity: 1;
     transform: translateX(0)
@@ -303,7 +303,7 @@ const Story = {
     transform: translateX(200px)
   }
 }
-@keyframes ws-kf-navigation-menu-enter-from-start-nmfs0002 {
+@keyframes navigation-menu-enter-from-start-d3c25995 {
   0% {
     opacity: 0;
     transform: translateX(-200px)
@@ -313,7 +313,7 @@ const Story = {
     transform: translateX(0)
   }
 }
-@keyframes ws-kf-navigation-menu-enter-from-end-nmfe0002 {
+@keyframes navigation-menu-enter-from-end-b10cfe33 {
   0% {
     opacity: 0;
     transform: translateX(200px)
@@ -323,7 +323,7 @@ const Story = {
     transform: translateX(0)
   }
 }
-@keyframes ws-kf-navigation-menu-exit-to-start-nmts0002 {
+@keyframes navigation-menu-exit-to-start-b1bdd7f3 {
   0% {
     opacity: 1;
     transform: translateX(0)
@@ -333,7 +333,7 @@ const Story = {
     transform: translateX(-200px)
   }
 }
-@keyframes ws-kf-navigation-menu-exit-to-end-nmte0002 {
+@keyframes navigation-menu-exit-to-end-d4733355 {
   0% {
     opacity: 1;
     transform: translateX(0)
@@ -343,7 +343,7 @@ const Story = {
     transform: translateX(200px)
   }
 }
-@keyframes ws-kf-navigation-menu-viewport-in-nmvi0001 {
+@keyframes navigation-menu-viewport-in-d80fce3a {
   0% {
     opacity: 0;
     transform: scale(0.95)
@@ -353,7 +353,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes ws-kf-navigation-menu-viewport-out-nmvo0001 {
+@keyframes navigation-menu-viewport-out-ed929428 {
   0% {
     opacity: 1;
     transform: scale(1)
@@ -445,17 +445,17 @@ const Story = {
     padding: 1rem
   }
   .w-menu-content-1[data-motion="from-end"] {
-    animation-name: ws-kf-navigation-menu-enter-from-end-nmfe0001
+    animation-name: navigation-menu-enter-from-end-a20cffc6
   }
   .w-menu-content-1[data-motion="from-start"] {
-    animation-name: ws-kf-navigation-menu-enter-from-start-nmfs0001
+    animation-name: navigation-menu-enter-from-start-d0c254dc
   }
   .w-menu-content-1[data-motion="to-end"] {
-    animation-name: ws-kf-navigation-menu-exit-to-end-nmte0001;
+    animation-name: navigation-menu-exit-to-end-d1732e9c;
     animation-fill-mode: forwards
   }
   .w-menu-content-1[data-motion="to-start"] {
-    animation-name: ws-kf-navigation-menu-exit-to-start-nmts0001;
+    animation-name: navigation-menu-exit-to-start-a2bdd986;
     animation-fill-mode: forwards
   }
   .w-content {
@@ -667,17 +667,17 @@ const Story = {
     padding: 1rem
   }
   .w-menu-content-2[data-motion="from-end"] {
-    animation-name: ws-kf-navigation-menu-enter-from-end-nmfe0002
+    animation-name: navigation-menu-enter-from-end-b10cfe33
   }
   .w-menu-content-2[data-motion="from-start"] {
-    animation-name: ws-kf-navigation-menu-enter-from-start-nmfs0002
+    animation-name: navigation-menu-enter-from-start-d3c25995
   }
   .w-menu-content-2[data-motion="to-end"] {
-    animation-name: ws-kf-navigation-menu-exit-to-end-nmte0002;
+    animation-name: navigation-menu-exit-to-end-d4733355;
     animation-fill-mode: forwards
   }
   .w-menu-content-2[data-motion="to-start"] {
-    animation-name: ws-kf-navigation-menu-exit-to-start-nmts0002;
+    animation-name: navigation-menu-exit-to-start-b1bdd7f3;
     animation-fill-mode: forwards
   }
   .w-content-1 {
@@ -1009,11 +1009,11 @@ const Story = {
     border: 1px solid rgb(226 232 240 / 1)
   }
   .w-menu-viewport-1[data-state="closed"] {
-    animation-name: ws-kf-navigation-menu-viewport-out-nmvo0001;
+    animation-name: navigation-menu-viewport-out-ed929428;
     animation-fill-mode: forwards
   }
   .w-menu-viewport-1[data-state="open"] {
-    animation-name: ws-kf-navigation-menu-viewport-in-nmvi0001
+    animation-name: navigation-menu-viewport-in-d80fce3a
   }
 }
       `}

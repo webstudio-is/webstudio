@@ -66,7 +66,7 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes ws-kf-collapsible-down-cold0001 {
+@keyframes collapsible-down-b84609cc {
   0% {
     height: 0
   }
@@ -74,7 +74,7 @@ const Story = {
     height: var(--radix-collapsible-content-height)
   }
 }
-@keyframes ws-kf-collapsible-up-colu0001 {
+@keyframes collapsible-up-acf279df {
   0% {
     height: var(--radix-collapsible-content-height, 0)
   }
@@ -123,10 +123,10 @@ const Story = {
   }
   .w-collapsible-content-1[data-state="closed"] {
     height: 0;
-    animation-name: ws-kf-collapsible-up-colu0001
+    animation-name: collapsible-up-acf279df
   }
   .w-collapsible-content-1[data-state="open"] {
-    animation-name: ws-kf-collapsible-down-cold0001
+    animation-name: collapsible-down-b84609cc
   }
 }
       `}

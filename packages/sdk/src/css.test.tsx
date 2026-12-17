@@ -704,7 +704,7 @@ test("generate presets only for used tags", () => {
   );
 });
 
-test("emits literal Global Root @keyframes and private local ws-kf-* @keyframes while ignoring non-root named or stateful @keyframes", () => {
+test("emits literal Global Root @keyframes and private local suffixed and legacy ws-kf-* @keyframes while ignoring non-root named or stateful @keyframes", () => {
   const data = renderData(
     <Body ws:id="body">
       <Box ws:id="card" />
@@ -751,7 +751,7 @@ test("emits literal Global Root @keyframes and private local ws-kf-* @keyframes 
   const cardLocalDecl: StyleDecl = {
     styleSourceId: "card-local",
     breakpointId: "base",
-    property: "@keyframes ws-kf-card1",
+    property: "@keyframes card-pop-a1b2c3d4",
     value: {
       type: "keyframes",
       value: [
@@ -766,7 +766,13 @@ test("emits literal Global Root @keyframes and private local ws-kf-* @keyframes 
       ],
     },
   };
-  // Non-root named @keyframes (not ws-kf-*) must NOT emit as a global rule
+  const cardLegacyLocalDecl: StyleDecl = {
+    styleSourceId: "card-local",
+    breakpointId: "base",
+    property: "@keyframes ws-kf-card1",
+    value: kfValue,
+  };
+  // Non-root named @keyframes (neither suffixed hash nor legacy ws-kf-*) must NOT emit as a global rule
   const nonRootNamedDecl: StyleDecl = {
     styleSourceId: "card-local",
     breakpointId: "base",
@@ -780,7 +786,8 @@ test("emits literal Global Root @keyframes and private local ws-kf-* @keyframes 
     value: {
       type: "layers",
       value: [
-        { type: "unparsed", value: "ws-kf-card1", label: "Card bounce" },
+        { type: "unparsed", value: "card-pop-a1b2c3d4", label: "Card bounce" },
+        { type: "unparsed", value: "ws-kf-card1" },
         { type: "unparsed", value: "fadeIn", label: "Global fade" },
         { type: "unparsed", value: "externalAnim" },
       ],
@@ -810,6 +817,7 @@ test("emits literal Global Root @keyframes and private local ws-kf-* @keyframes 
       [getStyleDeclKey(rootStatefulDecl), rootStatefulDecl],
       [getStyleDeclKey(hiddenGlobalDecl), hiddenGlobalDecl],
       [getStyleDeclKey(cardLocalDecl), cardLocalDecl],
+      [getStyleDeclKey(cardLegacyLocalDecl), cardLegacyLocalDecl],
       [getStyleDeclKey(nonRootNamedDecl), nonRootNamedDecl],
       [getStyleDeclKey(cardAnimationDecl), cardAnimationDecl],
     ]),
@@ -822,9 +830,10 @@ test("emits literal Global Root @keyframes and private local ws-kf-* @keyframes 
     expect(output).toContain(
       "@media all and (max-width: 767px) {\n  @keyframes mobilePop {"
     );
+    expect(output).toContain("@keyframes card-pop-a1b2c3d4 {");
     expect(output).toContain("@keyframes ws-kf-card1 {");
     expect(output).toContain(
-      "animation-name: ws-kf-card1, fadeIn, externalAnim"
+      "animation-name: card-pop-a1b2c3d4, ws-kf-card1, fadeIn, externalAnim"
     );
     expect(output).not.toContain("--ws-kf-");
     expect(output).not.toContain("hiddenAnim");

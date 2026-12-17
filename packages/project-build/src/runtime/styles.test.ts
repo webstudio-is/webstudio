@@ -2146,7 +2146,9 @@ describe("runtime style operations", () => {
     );
     expect(addedKf).toBeDefined();
     expect(addedKf?.property).not.toBe(`@keyframes ${localKfName}`);
-    expect(addedKf?.property).toMatch(/^@keyframes ws-kf-bounce-/);
+    expect(addedKf?.property).toMatch(
+      /^@keyframes bounce-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/
+    );
     const renamedKfName = addedKf?.property.slice("@keyframes ".length);
     expect(addedAnim?.value).toEqual({
       type: "layers",

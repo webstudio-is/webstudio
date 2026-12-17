@@ -482,7 +482,7 @@ const curatedPublicApiOperationDocumentation = [
     examples: [
       "webstudio get-styles --instance instance-id --json",
       'MCP tool: get-styles {"instanceIds":[":root"],"property":"@keyframes bounce","verbose":true}',
-      'MCP tool: get-styles {"instanceIds":["instance-id"],"property":"@keyframes ws-kf-example","verbose":true}',
+      'MCP tool: get-styles {"instanceIds":["instance-id"],"property":"@keyframes fade-in-a1b2c3d4","verbose":true}',
     ],
   },
   {
@@ -501,7 +501,7 @@ const curatedPublicApiOperationDocumentation = [
     examples: [
       "webstudio update-styles --input styles.json --json",
       'MCP tool: update-styles {"updates":[{"instanceId":":root","property":"@keyframes bounce","value":{"type":"keyframes","value":[{"offset":0,"styles":{"transform":{"type":"unparsed","value":"translateY(0)"}}},{"offset":0.5,"styles":{"transform":{"type":"unparsed","value":"translateY(-20px)"}}},{"offset":1,"styles":{"transform":{"type":"unparsed","value":"translateY(0)"}}}]}},{"instanceId":"instance-id","property":"animation-name","value":{"type":"unparsed","value":"bounce"}}]}',
-      'MCP tool: update-styles {"updates":[{"instanceId":"instance-id","property":"@keyframes ws-kf-example","value":{"type":"keyframes","value":[{"offset":0,"styles":{"opacity":{"type":"unit","value":0,"unit":"number"}}},{"offset":1,"styles":{"opacity":{"type":"unit","value":1,"unit":"number"}}}]}},{"instanceId":"instance-id","property":"animation-name","value":{"type":"unparsed","value":"ws-kf-example"}}]}',
+      'MCP tool: update-styles {"updates":[{"instanceId":"instance-id","property":"@keyframes fade-in-a1b2c3d4","value":{"type":"keyframes","value":[{"offset":0,"styles":{"opacity":{"type":"unit","value":0,"unit":"number"}}},{"offset":1,"styles":{"opacity":{"type":"unit","value":1,"unit":"number"}}}]}},{"instanceId":"instance-id","property":"animation-name","value":{"type":"unparsed","value":"fade-in-a1b2c3d4"}}]}',
     ],
   },
   {

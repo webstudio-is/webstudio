@@ -1,3 +1,6 @@
+export const invalidKeyframeNameError =
+  "Use a CSS identifier, such as `fade-in`. Spaces and reserved names such as `none`, `default`, and `inherit` aren’t allowed.";
+
 // [0, undefined, undefined, 0.5, undefined, 1]
 export const findInsertionIndex = (
   keyframes: { offset?: number | undefined }[],

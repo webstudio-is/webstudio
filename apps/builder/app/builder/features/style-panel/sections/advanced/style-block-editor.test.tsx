@@ -634,56 +634,61 @@ const sampleKeyframesValue: KeyframesValue = {
   ],
 };
 
-test("blocks edits to generated local keyframe names with an Advanced tooltip", async () => {
-  const generatedName = "ws-kf-a1b2c3d4";
-  const container = render(
-    <StyleBlockEditor
-      inline
-      declarations={[]}
-      keyframes={[
-        {
-          property: `@keyframes ${generatedName}`,
-          value: sampleKeyframesValue,
-        },
-      ]}
-      sourceDeclarations={[]}
-      readonly={false}
-      onApplyDocument={({ styles, keyframes }) => ({
-        appliedStyles: styles.newStyles,
-        appliedKeyframes: keyframes?.newKeyframes,
-      })}
-    />
-  );
-
-  const editor = await vi.waitFor(() => {
-    const element = container.querySelector<HTMLElement>(".cm-content");
-    expect(element).not.toBeNull();
-    return element!;
-  });
-  const view = EditorView.findFromDOM(editor)!;
-  const before = view.state.doc.toString();
-  const nameFrom = before.indexOf(generatedName);
-  act(() => {
-    view.dispatch({
-      changes: {
-        from: nameFrom,
-        to: nameFrom + generatedName.length,
-        insert: "ws-kf-renamed",
-      },
-    });
-  });
-
-  expect(view.state.doc.toString()).toBe(before);
-  await vi.waitFor(() => {
-    const message =
-      "This animation uses a unique generated name. Create reusable global keyframes on Global Root.";
-    expect(
-      document.querySelector(".cm-style-block-blocked-tooltip")?.textContent
-    ).toContain(message);
-    expect(document.querySelector("[aria-live]")?.textContent).toContain(
-      message
+test("blocks edits to generated local keyframe names (new hash suffix and legacy ws-kf-*) with an Advanced tooltip", async () => {
+  for (const generatedName of [
+    "fade-in-a1b2c3d4",
+    "-a1b2c3d4",
+    "ws-kf-a1b2c3d4",
+  ]) {
+    const container = render(
+      <StyleBlockEditor
+        inline
+        declarations={[]}
+        keyframes={[
+          {
+            property: `@keyframes ${generatedName}`,
+            value: sampleKeyframesValue,
+          },
+        ]}
+        sourceDeclarations={[]}
+        readonly={false}
+        onApplyDocument={({ styles, keyframes }) => ({
+          appliedStyles: styles.newStyles,
+          appliedKeyframes: keyframes?.newKeyframes,
+        })}
+      />
     );
-  });
+
+    const editor = await vi.waitFor(() => {
+      const element = container.querySelector<HTMLElement>(".cm-content");
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    const view = EditorView.findFromDOM(editor)!;
+    const before = view.state.doc.toString();
+    const nameFrom = before.indexOf(generatedName);
+    act(() => {
+      view.dispatch({
+        changes: {
+          from: nameFrom,
+          to: nameFrom + generatedName.length,
+          insert: "renamed-local",
+        },
+      });
+    });
+
+    expect(view.state.doc.toString()).toBe(before);
+    await vi.waitFor(() => {
+      const message =
+        "This animation uses a unique generated name. Create reusable global keyframes on Global Root.";
+      expect(
+        document.querySelector(".cm-style-block-blocked-tooltip")?.textContent
+      ).toContain(message);
+      expect(document.querySelector("[aria-live]")?.textContent).toContain(
+        message
+      );
+    });
+  }
 });
 
 test("edits keyframes owned by the selected style source", async () => {

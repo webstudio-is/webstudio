@@ -1250,7 +1250,7 @@ describe("simulateConditionBreakpoints", () => {
   });
 });
 
-test("canvas styles emit literal Global Root @keyframes and private local ws-kf-* @keyframes while ignoring non-root named and stateful @keyframes", async () => {
+test("canvas styles emit literal Global Root @keyframes and private local suffixed and legacy ws-kf-* @keyframes while ignoring non-root named and stateful @keyframes", async () => {
   const previous = {
     breakpoints: $breakpoints.get(),
     styleSources: $styleSources.get(),
@@ -1295,6 +1295,12 @@ test("canvas styles emit literal Global Root @keyframes and private local ws-kf-
     const boxLocalKf = createStyleDecl({
       styleSourceId: "box-local",
       breakpointId: "base",
+      property: "@keyframes box-intro-a1b2c3d4",
+      value: kfValue,
+    });
+    const boxLegacyLocalKf = createStyleDecl({
+      styleSourceId: "box-local",
+      breakpointId: "base",
       property: "@keyframes ws-kf-box1",
       value: kfValue,
     });
@@ -1305,6 +1311,12 @@ test("canvas styles emit literal Global Root @keyframes and private local ws-kf-
       value: kfValue,
     });
     const tagLocalKf = createStyleDecl({
+      styleSourceId: "tag-div",
+      breakpointId: "base",
+      property: "@keyframes -c3d4e5f6",
+      value: kfValue,
+    });
+    const tagLegacyLocalKf = createStyleDecl({
       styleSourceId: "tag-div",
       breakpointId: "base",
       property: "@keyframes ws-kf-tag1",
@@ -1323,7 +1335,8 @@ test("canvas styles emit literal Global Root @keyframes and private local ws-kf-
       value: {
         type: "layers",
         value: [
-          { type: "unparsed", value: "ws-kf-box1", label: "Box intro" },
+          { type: "unparsed", value: "box-intro-a1b2c3d4", label: "Box intro" },
+          { type: "unparsed", value: "ws-kf-box1" },
           { type: "unparsed", value: "fadeIn", label: "Global fade" },
         ],
       },
@@ -1355,9 +1368,11 @@ test("canvas styles emit literal Global Root @keyframes and private local ws-kf-
         ["root-local:base:@keyframes fadeIn:", rootGlobalKf],
         ["root-local:mobile:@keyframes mobilePop:", rootMobileKf],
         ["root-local:base:@keyframes invalidStateful::hover", rootStatefulKf],
-        ["box-local:base:@keyframes ws-kf-box1:", boxLocalKf],
+        ["box-local:base:@keyframes box-intro-a1b2c3d4:", boxLocalKf],
+        ["box-local:base:@keyframes ws-kf-box1:", boxLegacyLocalKf],
         ["box-local:base:@keyframes leakedGlobal:", boxNonRootNamedKf],
-        ["tag-div:base:@keyframes ws-kf-tag1:", tagLocalKf],
+        ["tag-div:base:@keyframes -c3d4e5f6:", tagLocalKf],
+        ["tag-div:base:@keyframes ws-kf-tag1:", tagLegacyLocalKf],
         ["tag-div:base:@keyframes tagLeaked:", tagNonLocalKf],
         ["box-local:base:animationName:", animDecl],
       ])
@@ -1377,14 +1392,16 @@ test("canvas styles emit literal Global Root @keyframes and private local ws-kf-
     expect(userCss).toContain(
       "@media all and (max-width: 767px) {\n  @keyframes mobilePop {"
     );
+    expect(userCss).toContain("@keyframes box-intro-a1b2c3d4 {");
     expect(userCss).toContain("@keyframes ws-kf-box1 {");
-    expect(userCss).toContain("ws-kf-box1, fadeIn");
+    expect(userCss).toContain("box-intro-a1b2c3d4, ws-kf-box1, fadeIn");
     expect(userCss).not.toContain("--ws-kf-");
     expect(userCss).not.toContain("invalidStateful");
     expect(userCss).not.toContain("leakedGlobal");
     expect(userCss).not.toContain("Box intro");
     expect(userCss).not.toContain("Global fade");
 
+    expect(tagCss).toContain("@keyframes -c3d4e5f6 {");
     expect(tagCss).toContain("@keyframes ws-kf-tag1 {");
     expect(tagCss).not.toContain("tagLeaked");
   } finally {

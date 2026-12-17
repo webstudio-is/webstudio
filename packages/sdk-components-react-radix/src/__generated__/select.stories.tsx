@@ -127,7 +127,7 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes ws-kf-select-in-seli0001 {
+@keyframes select-in-ca4d9919 {
   0% {
     opacity: 0;
     transform: scale(0.95)
@@ -137,7 +137,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes ws-kf-select-indicator-in-slii0001 {
+@keyframes select-indicator-in-f5163a83 {
   0% {
     opacity: 0;
     transform: scale(0.75)
@@ -147,7 +147,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes ws-kf-select-indicator-in-slii0002 {
+@keyframes select-indicator-in-f6163c16 {
   0% {
     opacity: 0;
     transform: scale(0.75)
@@ -157,7 +157,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes ws-kf-select-indicator-in-slii0003 {
+@keyframes select-indicator-in-f7163da9 {
   0% {
     opacity: 0;
     transform: scale(0.75)
@@ -217,7 +217,7 @@ const Story = {
     border: 1px solid rgb(226 232 240 / 1)
   }
   .w-select-content-1[data-state="open"] {
-    animation-name: ws-kf-select-in-seli0001
+    animation-name: select-in-ca4d9919
   }
   .w-select-viewport-1 {
     height: var(--radix-select-trigger-height);
@@ -261,7 +261,7 @@ const Story = {
     width: 0.875rem;
     align-items: center;
     justify-content: center;
-    animation-name: ws-kf-select-indicator-in-slii0001;
+    animation-name: select-indicator-in-f5163a83;
     animation-duration: var(--select-item-indicator-duration, 150ms);
     animation-timing-function: var(--select-item-indicator-easing, ease-out)
   }
@@ -307,7 +307,7 @@ const Story = {
     width: 0.875rem;
     align-items: center;
     justify-content: center;
-    animation-name: ws-kf-select-indicator-in-slii0002;
+    animation-name: select-indicator-in-f6163c16;
     animation-duration: var(--select-item-indicator-duration, 150ms);
     animation-timing-function: var(--select-item-indicator-easing, ease-out)
   }
@@ -353,7 +353,7 @@ const Story = {
     width: 0.875rem;
     align-items: center;
     justify-content: center;
-    animation-name: ws-kf-select-indicator-in-slii0003;
+    animation-name: select-indicator-in-f7163da9;
     animation-duration: var(--select-item-indicator-duration, 150ms);
     animation-timing-function: var(--select-item-indicator-easing, ease-out)
   }

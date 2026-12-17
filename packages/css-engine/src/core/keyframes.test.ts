@@ -7,6 +7,7 @@ import {
   getKeyframesName,
   isKeyframesProperty,
   isLocalKeyframesName,
+  LOCAL_KEYFRAMES_PREFIX,
   isValidKeyframesName,
   toKeyframesProperty,
 } from "./keyframes";
@@ -25,7 +26,8 @@ describe("keyframes helpers", () => {
     expect(hyphenateProperty(property)).toBe("@keyframes fadeIn");
   });
 
-  test("validates keyframe names and local prefix helpers", () => {
+  test("validates keyframe names, suffixed local hash helpers, and legacy ws-kf-* compatibility", () => {
+    expect(LOCAL_KEYFRAMES_PREFIX).toBe("ws-kf-");
     expect(isValidKeyframesName("fadeIn")).toBe(true);
     expect(isValidKeyframesName("slide-up_2")).toBe(true);
     expect(isValidKeyframesName("-custom")).toBe(true);
@@ -41,23 +43,77 @@ describe("keyframes helpers", () => {
     expect(isValidKeyframesName("fade;}")).toBe(false);
     expect(isValidKeyframesName("123anim")).toBe(false);
 
+    // Direct 8-char mixed-hex id starting with [a-f] is preserved verbatim
+    expect(createLocalKeyframesName("a1b2c3d4")).toBe("-a1b2c3d4");
+    expect(createLocalKeyframesName("a1b2c3d4", "fade-in")).toBe(
+      "fade-in-a1b2c3d4"
+    );
+    expect(isValidKeyframesName("-a1b2c3d4")).toBe(true);
+    expect(isLocalKeyframesName("-a1b2c3d4")).toBe(true);
+    expect(getLocalKeyframesCustomName("-a1b2c3d4")).toBeUndefined();
+
+    // Arbitrary ids hash deterministically to -[a-f][0-9a-f]{7} with >= 1 digit
     const localName = createLocalKeyframesName("abc-123");
-    expect(localName).toBe("ws-kf-abc-123");
-    expect(createLocalKeyframesName("abcdefghijklmnop")).toBe("ws-kf-abcdefgh");
+    expect(localName).toMatch(/^-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/);
+    expect(createLocalKeyframesName("abc-123")).toBe(localName);
+    expect(createLocalKeyframesName("abcdefghijklmnop")).not.toBe(localName);
+    expect(isValidKeyframesName(localName)).toBe(true);
     expect(isLocalKeyframesName(localName)).toBe(true);
-    expect(isLocalKeyframesName("fadeIn")).toBe(false);
-    expect(createLocalKeyframesName("!!!")).toBe("ws-kf-anim");
+    expect(getLocalKeyframesCustomName(localName)).toBeUndefined();
+
+    const symbolIdName = createLocalKeyframesName("!!!");
+    expect(symbolIdName).toMatch(/^-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/);
+    expect(isValidKeyframesName(symbolIdName)).toBe(true);
+    expect(isLocalKeyframesName(symbolIdName)).toBe(true);
+
     const namedLocalName = createLocalKeyframesName("abcdefgh", "hero-fade");
-    expect(namedLocalName).toBe("ws-kf-hero-fade-abcdefgh");
+    expect(namedLocalName).toMatch(
+      /^hero-fade-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/
+    );
     expect(isValidKeyframesName(namedLocalName)).toBe(true);
+    expect(isLocalKeyframesName(namedLocalName)).toBe(true);
     expect(getLocalKeyframesCustomName(namedLocalName)).toBe("hero-fade");
     expect(
       getLocalKeyframesCustomName(createLocalKeyframesName("abc", "hero-fade"))
     ).toBe("hero-fade");
-    expect(getLocalKeyframesCustomName(localName)).toBeUndefined();
+    expect(
+      getLocalKeyframesCustomName(createLocalKeyframesName("abc", "animation"))
+    ).toBe("animation");
+    expect(
+      getLocalKeyframesCustomName(createLocalKeyframesName("abc", "--custom"))
+    ).toBe("--custom");
+    const newNameWithLegacyPrefix = createLocalKeyframesName(
+      "a1b2c3d4",
+      "ws-kf-hero"
+    );
+    expect(newNameWithLegacyPrefix).toBe("ws-kf-hero-a1b2c3d4");
+    expect(getLocalKeyframesCustomName(newNameWithLegacyPrefix)).toBe(
+      "ws-kf-hero"
+    );
+
+    // Ordinary global names, 8-letter words, dates, and all-letter hex words are NOT local
+    expect(isLocalKeyframesName("fadeIn")).toBe(false);
+    expect(isLocalKeyframesName("slide-out-backward")).toBe(false);
+    expect(isLocalKeyframesName("accordion-collapse")).toBe(false);
+    expect(isLocalKeyframesName("hero-20250101")).toBe(false);
+    expect(isLocalKeyframesName("fade-in-deadbeef")).toBe(false);
+    expect(isLocalKeyframesName("fade-in-1234abcd")).toBe(false);
+    expect(isLocalKeyframesName("--a1b2c3d4")).toBe(false);
+    expect(isLocalKeyframesName("none-a1b2c3d4")).toBe(false);
+
+    // Legacy ws-kf-* names remain recognized indefinitely with custom-label/fallback compatibility
+    expect(isLocalKeyframesName("ws-kf-abc-123")).toBe(true);
+    expect(getLocalKeyframesCustomName("ws-kf-abc-123")).toBeUndefined();
+    expect(isLocalKeyframesName("ws-kf-a1b2c3d4")).toBe(true);
+    expect(getLocalKeyframesCustomName("ws-kf-a1b2c3d4")).toBeUndefined();
+    expect(isLocalKeyframesName("ws-kf-hero-fade-abcdefgh")).toBe(true);
+    expect(getLocalKeyframesCustomName("ws-kf-hero-fade-abcdefgh")).toBe(
+      "hero-fade"
+    );
     expect(getLocalKeyframesCustomName("ws-kf---custom-abcdefgh")).toBe(
       "--custom"
     );
+    expect(isLocalKeyframesName("ws-kf-bad name")).toBe(true);
   });
 
   test("computes and formats auto and explicit offsets", () => {

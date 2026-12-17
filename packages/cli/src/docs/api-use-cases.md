@@ -711,7 +711,7 @@ Commands:
 - MCP tool: update-styles {"updates":[{"instanceId":":root","property":"@keyframes bounce","value":{"type":"keyframes","value":[{"offset":0,"styles":{"transform":{"type":"unparsed","value":"translateY(0)"}}},{"offset":0.5,"styles":{"transform":{"type":"unparsed","value":"translateY(-20px)"}}},{"offset":1,"styles":{"transform":{"type":"unparsed","value":"translateY(0)"}}}]}},{"instanceId":"<instanceId>","property":"animation-name","value":{"type":"unparsed","value":"bounce"}},{"instanceId":"<instanceId>","property":"animation-duration","value":{"type":"unit","value":1,"unit":"s"}}]}
 - MCP tool: get-styles {"instanceIds":[":root"],"property":"@keyframes bounce","verbose":true}
 
-For a private animation, define `@keyframes ws-kf-<id>` on the element and use that same generated name for its `animation-name`. Non-local named keyframes belong on `":root"`. Use `get-styles` with the instance id and keyframe property to inspect local definitions.
+For a private animation, define `@keyframes <name>-<hash>` (or `-<hash>`, where `<hash>` is an 8-character lowercase hex suffix starting with `a`-`f` and containing a digit, such as `fade-in-a1b2c3d4`) on the element and use that same generated name for its `animation-name`. Non-local named keyframes belong on `":root"`. Use `get-styles` with the instance id and keyframe property to inspect local definitions.
 
 ## Delete local styles
 

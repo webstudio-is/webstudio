@@ -297,6 +297,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     const generatedLocalName =
       firstLayer?.type === "unparsed" ? firstLayer.value : "";
     expect(isLocalKeyframesName(generatedLocalName)).toBe(true);
+    expect(generatedLocalName).toMatch(/^-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/);
 
     // Local @keyframes must be stored stateless (state: undefined)
     const addedLocalKf = styles.find(
@@ -732,7 +733,10 @@ describe("Animations and Global Keyframes style panel sections", () => {
     });
     await waitFrame();
     expect(container.querySelector(".cm-content")?.textContent).toMatch(
-      /@keyframes ws-kf-fade-[A-Za-z0-9_-]{8}/
+      /@keyframes fade-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}/
+    );
+    expect(container.querySelector(".cm-content")?.textContent).not.toContain(
+      "ws-kf-fade-"
     );
 
     // 2. Typing a name that matches the current local suggestion ("fa" -> "fade")
@@ -745,7 +749,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     await waitFrame();
     expect(nameInput.value).toBe("fa");
     expect(container.querySelector(".cm-content")?.textContent).toMatch(
-      /@keyframes ws-kf-fa-[A-Za-z0-9_-]{8}/
+      /@keyframes fa-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}/
     );
 
     // 3. Typing a custom name and clicking outside the floating panel commits
@@ -762,10 +766,10 @@ describe("Animations and Global Keyframes style panel sections", () => {
     const advancedAfterDismiss =
       container.querySelector(".cm-content")?.textContent ?? "";
     expect(advancedAfterDismiss).toMatch(
-      /animation-name: ws-kf-pulse-[A-Za-z0-9_-]{8};/
+      /animation-name: pulse-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7};/
     );
     expect(advancedAfterDismiss).toMatch(
-      /@keyframes ws-kf-pulse-[A-Za-z0-9_-]{8}/
+      /@keyframes pulse-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}/
     );
 
     // 4. Escape discards the draft so closing the panel does not rename.
@@ -812,7 +816,9 @@ describe("Animations and Global Keyframes style panel sections", () => {
     const advancedAfterGlobalSelect =
       container.querySelector(".cm-content")?.textContent ?? "";
     expect(advancedAfterGlobalSelect).toContain("animation-name: fadeIn;");
-    expect(advancedAfterGlobalSelect).not.toContain("ws-kf-fade-");
+    expect(advancedAfterGlobalSelect).not.toMatch(
+      /fade-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}/
+    );
   });
 
   test("Global Root Keyframes section reuses shared editor, renames across breakpoints and references, and protects referenced delete", async () => {
@@ -2004,5 +2010,314 @@ describe("Animations and Global Keyframes style panel sections", () => {
       ],
     });
     expect($styles.get().has(getStyleDeclKey(kfSecond))).toBe(true);
+  });
+
+  test("shows error tooltips for invalid syntax, reserved prefix, and duplicate names in Global Keyframes without losing edit/revert behavior", async () => {
+    setupProject();
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = renderSection(<KeyframesSection />);
+    const fadeInTrigger = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-haspopup="dialog"]'
+      )
+    ).find((button) => button.textContent?.includes("fadeIn"));
+    expect(fadeInTrigger).toBeDefined();
+
+    await act(async () => {
+      fadeInTrigger!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const nameLabel = Array.from(document.body.querySelectorAll("label")).find(
+      (label) => label.textContent === "Name" && label.htmlFor !== ""
+    );
+    expect(nameLabel).toBeDefined();
+    const nameInput = document.getElementById(
+      nameLabel!.htmlFor
+    ) as HTMLInputElement | null;
+    expect(nameInput).not.toBeNull();
+
+    const getErrorTooltipText = () =>
+      document.body.querySelector('[role="tooltip"]')?.textContent ?? null;
+
+    // Product contract: exact approved user-facing error copy.
+    const syntaxError =
+      "Use a CSS identifier, such as `fade-in`. Spaces and reserved names such as `none`, `default`, and `inherit` aren’t allowed.";
+    const prefixError =
+      "Names starting with `ws-kf-` are reserved for local keyframes.";
+    const localSuffixError =
+      "This name is reserved for a unique local keyframe.";
+    const duplicateError = "A global keyframe with this name already exists.";
+
+    // 1. Invalid syntax (spaces) via Enter shows syntax error tooltip and preserves draft text
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "fade in");
+      nameInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBe(syntaxError);
+    });
+    expect(nameInput!.value).toBe("fade in");
+    expect(nameInput!.getAttribute("data-color")).toBe("error");
+    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
+
+    // 2. Editing clears error; reserved CSS name via blur shows syntax error tooltip
+    act(() => {
+      setInputValue(nameInput!, "none");
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBeNull();
+    });
+    expect(nameInput!.getAttribute("data-color")).toBeNull();
+    act(() => {
+      nameInput!.blur();
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBe(syntaxError);
+    });
+    expect(nameInput!.value).toBe("none");
+    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
+
+    // 3. Reserved legacy local keyframe prefix shows legacy prefix-specific tooltip
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "ws-kf-custom");
+      nameInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBe(prefixError);
+    });
+    expect(nameInput!.value).toBe("ws-kf-custom");
+    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
+
+    // 3b. Reserved suffixed local hash names (named and unnamed) show the new reserved tooltip
+    act(() => {
+      setInputValue(nameInput!, "fade-in-a1b2c3d4");
+      nameInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBe(localSuffixError);
+    });
+    expect(nameInput!.value).toBe("fade-in-a1b2c3d4");
+    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
+
+    act(() => {
+      setInputValue(nameInput!, "-a1b2c3d4");
+      nameInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBe(localSuffixError);
+    });
+    expect(nameInput!.value).toBe("-a1b2c3d4");
+    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
+
+    // 4. Existing global keyframe name shows duplicate-specific tooltip
+    act(() => {
+      setInputValue(nameInput!, "hiddenGlobal");
+      nameInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBe(duplicateError);
+    });
+    expect(nameInput!.value).toBe("hiddenGlobal");
+    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
+
+    // 5. Escape reverts to current name and dismisses error tooltip
+    act(() => {
+      nameInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBeNull();
+    });
+    expect(nameInput!.value).toBe("fadeIn");
+    expect(nameInput!.getAttribute("data-color")).toBeNull();
+
+    // 6. Valid CSS identifier commits cleanly without an error tooltip
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "fade-in");
+      nameInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    expect(getErrorTooltipText()).toBeNull();
+    expect($styles.get().has("root-local:base:@keyframes fade-in:")).toBe(true);
+    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(false);
+  });
+
+  test("shows syntax error tooltip in Animations keyframe-name input while preserving revert and selection behavior", async () => {
+    setupProject();
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    const addButton = Array.from(container.querySelectorAll("button")).find(
+      (button) =>
+        button.getAttribute("aria-expanded") === null &&
+        button.querySelector("svg") !== null
+    );
+    expect(addButton).toBeDefined();
+    act(() => addButton!.click());
+
+    const animationTrigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]'
+    );
+    expect(animationTrigger).not.toBeNull();
+    await act(async () => {
+      animationTrigger!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const nameInput = document.body.querySelector<HTMLInputElement>(
+      'input[name="animation-name"]'
+    );
+    expect(nameInput).not.toBeNull();
+    expect(nameInput!.value).toBe("Animation 1");
+
+    const getChildAnimationName = () => {
+      const decl = Array.from($styles.get().values()).find(
+        (styleDecl) =>
+          styleDecl.styleSourceId === "child-local" &&
+          styleDecl.breakpointId === "base" &&
+          styleDecl.property === "animationName"
+      );
+      return decl?.value.type === "layers" &&
+        decl.value.value[0]?.type === "unparsed"
+        ? decl.value.value[0].value
+        : undefined;
+    };
+    const originalName = getChildAnimationName();
+    expect(originalName).toBeDefined();
+
+    const getErrorTooltipText = () =>
+      document.body.querySelector('[role="tooltip"]')?.textContent ?? null;
+
+    // Product contract: exact approved user-facing syntax error copy.
+    const syntaxError =
+      "Use a CSS identifier, such as `fade-in`. Spaces and reserved names such as `none`, `default`, and `inherit` aren’t allowed.";
+
+    // 1. Invalid syntax (space) on local animation shows tooltip, reverts input, and preserves local keyframe
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "Hero fade");
+      nameInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBe(syntaxError);
+    });
+    expect(nameInput!.value).toBe("Animation 1");
+    expect(nameInput!.getAttribute("data-color")).toBe("error");
+    expect(getChildAnimationName()).toBe(originalName);
+
+    // 2. Typing clears tooltip; valid custom local name commits
+    act(() => {
+      setInputValue(nameInput!, "Hero-fade");
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBeNull();
+    });
+    expect(nameInput!.getAttribute("data-color")).toBeNull();
+    act(() => {
+      nameInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    const renamedLocal = getChildAnimationName();
+    expect(renamedLocal).toBeDefined();
+    expect(getLocalKeyframesCustomName(renamedLocal!)).toBe("Hero-fade");
+    expect(nameInput!.value).toBe("Hero-fade");
+    expect(getErrorTooltipText()).toBeNull();
+
+    // 3. Reserved CSS keyword via blur shows syntax error tooltip and reverts to current label
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "inherit");
+      nameInput!.blur();
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBe(syntaxError);
+    });
+    expect(nameInput!.value).toBe("Hero-fade");
+    expect(getChildAnimationName()).toBe(renamedLocal);
+
+    // 4. Escape clears error tooltip
+    act(() => {
+      nameInput!.focus();
+      nameInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBeNull();
+    });
+    expect(nameInput!.getAttribute("data-color")).toBeNull();
+
+    // 5. Selecting global keyframe works; unknown valid identifier reverts without syntax error
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "fadeIn");
+      nameInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    expect(getChildAnimationName()).toBe("fadeIn");
+    expect(nameInput!.value).toBe("fadeIn");
+    expect(getErrorTooltipText()).toBeNull();
+
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "unknownGlobal");
+      nameInput!.blur();
+    });
+    expect(nameInput!.value).toBe("fadeIn");
+    expect(getChildAnimationName()).toBe("fadeIn");
+    expect(getErrorTooltipText()).toBeNull();
+
+    // 6. Invalid syntax while global keyframe is selected shows tooltip and preserves selection
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "bad name");
+      nameInput!.blur();
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBe(syntaxError);
+    });
+    expect(nameInput!.value).toBe("fadeIn");
+    expect(getChildAnimationName()).toBe("fadeIn");
+
+    // 7. Selecting local option from the combobox clears tooltip and switches back to local keyframes
+    const toggleButton =
+      nameInput!.parentElement?.querySelector<HTMLButtonElement>("button");
+    expect(toggleButton).not.toBeNull();
+    act(() => {
+      toggleButton!.click();
+    });
+    const localOption = Array.from(
+      document.body.querySelectorAll<HTMLLIElement>('[role="option"]')
+    ).find((option) => option.textContent === "Animation 1");
+    expect(localOption).toBeDefined();
+    await act(async () => {
+      localOption!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    await vi.waitFor(() => {
+      expect(getErrorTooltipText()).toBeNull();
+    });
+    expect(isLocalKeyframesName(getChildAnimationName()!)).toBe(true);
   });
 });
