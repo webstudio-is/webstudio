@@ -4,25 +4,24 @@ import * as csstree from "css-tree";
 import {
   analyzeCssKeyframes,
   camelCaseProperty,
-  getCssSyntaxErrorDetails,
   hasUnsupportedCssTemplateRules,
   normalizeSupportedMediaPrelude,
   parseCss,
   parseCssValue,
   parseMediaQuery,
+  parseValidatedCssAst,
   scopeLocalKeyframes,
   shorthandProperties,
   validateSelector,
 } from "@webstudio-is/css-data";
 import {
   equalMedia,
-  getKeyframesName,
-  getLocalKeyframesCustomName,
+  getKeyframesId,
   hyphenateProperty,
   isAllowedKeyframesScope,
+  isGlobalKeyframesValue,
   isKeyframesProperty,
-  isLegacyLocalKeyframesName,
-  isLocalKeyframesName,
+  isLocalKeyframesValue,
   isStatelessKeyframesState,
   styleValue,
   toKeyframesProperty,
@@ -3204,9 +3203,10 @@ export const createStyleDeclarationDeletePayload = ({
       selection,
     ])
   );
+  const styleList = Array.from(styles);
   const removedStyleKeys = getExistingStyleDeletionKeys({
     deletions,
-    styles,
+    styles: styleList,
     getStyleKey: (deletion) => {
       const styleSourceId = getLocalStyleSourceIdWithCreated({
         createdLocalSourceIds: new Map(),
@@ -3219,12 +3219,38 @@ export const createStyleDeclarationDeletePayload = ({
       if (styleSourceId === undefined) {
         return;
       }
-      return getStyleDeclKeyFromInput({
+      const exactKey = getStyleDeclKeyFromInput({
         styleSourceId,
         breakpoint: deletion.breakpoint,
         state: deletion.state,
         property: deletion.property,
       });
+      if (
+        deletion.instanceId === ROOT_INSTANCE_ID &&
+        isKeyframesProperty(deletion.property) &&
+        isStatelessKeyframesState(deletion.state)
+      ) {
+        const targetBreakpoint = deletion.breakpoint ?? DEFAULT_BREAKPOINT_ID;
+        const hasExact = styleList.some(
+          (styleDecl) => getStyleDeclKey(styleDecl) === exactKey
+        );
+        if (hasExact === false) {
+          const authoredName = getKeyframesId(deletion.property);
+          const matchedGlobal = styleList.find(
+            (styleDecl) =>
+              styleDecl.styleSourceId === styleSourceId &&
+              styleDecl.breakpointId === targetBreakpoint &&
+              isStatelessKeyframesState(styleDecl.state) &&
+              isKeyframesProperty(styleDecl.property) &&
+              isGlobalKeyframesValue(styleDecl.value) &&
+              styleDecl.value.name === authoredName
+          );
+          if (matchedGlobal !== undefined) {
+            return getStyleDeclKey(matchedGlobal);
+          }
+        }
+      }
+      return exactKey;
     },
   });
   return {
@@ -3513,8 +3539,10 @@ const assertValidKeyframesUpdate = ({
   if (parsed.errors.length > 0) {
     return throwBuilderRuntimeError("BAD_REQUEST", parsed.errors[0]);
   }
-  const name = getKeyframesName(property);
-  if (isAllowedKeyframesScope(name, isRootTarget) === false) {
+  const id = getKeyframesId(property);
+  if (
+    isAllowedKeyframesScope(id, normalizedValue.data, isRootTarget) === false
+  ) {
     return throwBuilderRuntimeError(
       "BAD_REQUEST",
       "Global keyframes can only be defined on Global Root"
@@ -3598,49 +3626,6 @@ type ParsedCssStyleDecl = {
   value: StyleValue;
 };
 
-const validateKeyframeStopDeclarations = (atrule: csstree.Atrule) => {
-  if (atrule.block === null) {
-    return;
-  }
-  for (const child of atrule.block.children) {
-    if (child.type !== "Rule" || child.block === null) {
-      continue;
-    }
-    const declarationChunks: string[] = [];
-    for (const stopChild of child.block.children) {
-      if (
-        stopChild.type !== "Declaration" ||
-        stopChild.important === true ||
-        typeof stopChild.important === "string"
-      ) {
-        continue;
-      }
-      declarationChunks.push(csstree.generate(stopChild));
-    }
-    if (declarationChunks.length === 0) {
-      continue;
-    }
-    const parsedStop = parseCss(
-      `.ws-kf{${declarationChunks.join(";")}}`,
-      new Map()
-    );
-    if (parsedStop.errors.length > 0) {
-      throwBuilderRuntimeError("BAD_REQUEST", parsedStop.errors[0]);
-    }
-    for (const decl of parsedStop.styles) {
-      if (
-        decl.value.type === "invalid" ||
-        decl.value.type === "guaranteedInvalid"
-      ) {
-        throwBuilderRuntimeError(
-          "BAD_REQUEST",
-          `Invalid CSS value for property "${decl.property}" in @keyframes`
-        );
-      }
-    }
-  }
-};
-
 const parseCssStyleUpdate = (
   update: z.infer<typeof cssStyleUpdateInput>
 ): ParsedCssStyleDecl[] => {
@@ -3651,26 +3636,17 @@ const parseCssStyleUpdate = (
     );
   }
   const wrappedCss = `.styles{ ${update.css} }`;
-  const syntaxError = getCssSyntaxErrorDetails(wrappedCss);
-  if (syntaxError !== undefined) {
+  const { ast, error: syntaxError } = parseValidatedCssAst(wrappedCss);
+  if (syntaxError !== undefined || ast === undefined) {
     return throwBuilderRuntimeError(
       "BAD_REQUEST",
-      `Invalid CSS syntax: ${syntaxError.message}`
+      `Invalid CSS syntax: ${syntaxError?.message ?? "Unexpected input"}`
     );
   }
-  if (hasUnsupportedCssTemplateRules(update.css)) {
+  if (hasUnsupportedCssTemplateRules(update.css, ast)) {
     return throwBuilderRuntimeError(
       "BAD_REQUEST",
       "CSS input supports declarations, @media rules, and @keyframes rules only"
-    );
-  }
-  let ast: csstree.CssNode;
-  try {
-    ast = csstree.parse(update.css, { context: "declarationList" });
-  } catch (error) {
-    return throwBuilderRuntimeError(
-      "BAD_REQUEST",
-      `Invalid CSS syntax: ${error instanceof Error ? error.message : String(error)}`
     );
   }
   let hasMediaAtrule = false;
@@ -3679,8 +3655,7 @@ const parseCssStyleUpdate = (
       if (node.type !== "Atrule") {
         return;
       }
-      const lowerName = node.name.toLowerCase();
-      if (lowerName === "media") {
+      if (node.name.toLowerCase() === "media") {
         hasMediaAtrule = true;
         if (normalizeSupportedMediaPrelude(node.prelude).valid === false) {
           const prelude = node.prelude
@@ -3691,8 +3666,6 @@ const parseCssStyleUpdate = (
             `Unsupported @media rule "${prelude}"`
           );
         }
-      } else if (lowerName === "keyframes") {
-        validateKeyframeStopDeclarations(node);
       }
     },
   });
@@ -3702,7 +3675,7 @@ const parseCssStyleUpdate = (
       "Cannot combine @media rules in css with an explicit breakpoint id"
     );
   }
-  const parsedCss = parseCss(wrappedCss, new Map());
+  const parsedCss = parseCss(wrappedCss, new Map(), ast);
   if (parsedCss.errors.length > 0) {
     return throwBuilderRuntimeError("BAD_REQUEST", parsedCss.errors[0]);
   }
@@ -3717,11 +3690,19 @@ const parseCssStyleUpdate = (
       );
     }
   }
-  const { keyframes, unextractableNames } = analyzeCssKeyframes(
+  const {
+    keyframes,
+    unextractableNames,
+    errors: keyframeErrors,
+  } = analyzeCssKeyframes(
     wrappedCss,
     new Map(),
-    { includeNestedRules: true }
+    { includeNestedRules: true },
+    ast
   );
+  if (keyframeErrors.length > 0) {
+    return throwBuilderRuntimeError("BAD_REQUEST", keyframeErrors[0]);
+  }
   if (unextractableNames.size > 0) {
     return throwBuilderRuntimeError(
       "BAD_REQUEST",
@@ -3756,59 +3737,46 @@ const parseCssStyleUpdate = (
   return declarations;
 };
 
-const collectUnambiguousLocalKeyframesBySource = (
+const collectExistingKeyframesBySource = (
   styles: Iterable<StyleDecl>,
-  styleSourceIds: ReadonlySet<StyleSource["id"]>
+  styleSourceScopeById: ReadonlyMap<StyleSource["id"], boolean>
 ): Map<StyleSource["id"], Map<string, string>> => {
-  const candidatesBySource = new Map<
-    StyleSource["id"],
-    Map<string, Set<string>>
-  >();
+  const existingBySource = new Map<StyleSource["id"], Map<string, string>>();
   for (const styleDecl of styles) {
+    const isRootTarget = styleSourceScopeById.get(styleDecl.styleSourceId);
     if (
-      styleSourceIds.has(styleDecl.styleSourceId) === false ||
+      isRootTarget === undefined ||
       isKeyframesProperty(styleDecl.property) === false ||
       styleDecl.value.type !== "keyframes" ||
       isStatelessKeyframesState(styleDecl.state) === false
     ) {
       continue;
     }
-    const existingName = getKeyframesName(styleDecl.property);
-    if (
-      isLocalKeyframesName(existingName) === false &&
-      isLegacyLocalKeyframesName(existingName) === false
-    ) {
-      continue;
-    }
-    const customName = getLocalKeyframesCustomName(existingName);
-    if (customName === undefined) {
-      continue;
-    }
-    let byCustomName = candidatesBySource.get(styleDecl.styleSourceId);
-    if (byCustomName === undefined) {
-      byCustomName = new Map();
-      candidatesBySource.set(styleDecl.styleSourceId, byCustomName);
-    }
-    let names = byCustomName.get(customName);
-    if (names === undefined) {
-      names = new Set();
-      byCustomName.set(customName, names);
-    }
-    names.add(existingName);
-  }
-  const unambiguousBySource = new Map<StyleSource["id"], Map<string, string>>();
-  for (const [styleSourceId, byCustomName] of candidatesBySource) {
-    const resolved = new Map<string, string>();
-    for (const [customName, names] of byCustomName) {
-      if (names.size === 1) {
-        resolved.set(customName, Array.from(names)[0]!);
+    const existingId = getKeyframesId(styleDecl.property);
+    let resolved = existingBySource.get(styleDecl.styleSourceId);
+    if (isRootTarget) {
+      if (isGlobalKeyframesValue(styleDecl.value) === false) {
+        continue;
       }
-    }
-    if (resolved.size > 0) {
-      unambiguousBySource.set(styleSourceId, resolved);
+      if (resolved === undefined) {
+        resolved = new Map();
+        existingBySource.set(styleDecl.styleSourceId, resolved);
+      }
+      if (resolved.has(styleDecl.value.name) === false) {
+        resolved.set(styleDecl.value.name, existingId);
+      }
+    } else {
+      if (isLocalKeyframesValue(styleDecl.value) === false) {
+        continue;
+      }
+      if (resolved === undefined) {
+        resolved = new Map();
+        existingBySource.set(styleDecl.styleSourceId, resolved);
+      }
+      resolved.set(existingId, existingId);
     }
   }
-  return unambiguousBySource;
+  return existingBySource;
 };
 
 export const updateStyleDeclarations = (
@@ -3852,7 +3820,7 @@ export const updateStyleDeclarations = (
       isRootTarget: boolean;
     }>
   >();
-  const nonRootCssStyleSourceIds = new Set<StyleSource["id"]>();
+  const cssStyleSourceScopeById = new Map<StyleSource["id"], boolean>();
 
   // Resolve target local style sources in strict update order so
   // createLocalIfMissing: false behaves identically across mixed updates.
@@ -3899,16 +3867,14 @@ export const updateStyleDeclarations = (
       cssEntriesByStyleSourceId.set(sourcePlan.styleSourceId, group);
     }
     group.push({ index, declarations, isRootTarget });
-    if (isRootTarget === false) {
-      nonRootCssStyleSourceIds.add(sourcePlan.styleSourceId);
-    }
+    cssStyleSourceScopeById.set(sourcePlan.styleSourceId, isRootTarget);
   }
 
-  const localNamesByStyleSourceId =
-    nonRootCssStyleSourceIds.size > 0
-      ? collectUnambiguousLocalKeyframesBySource(
+  const existingKeyframesByStyleSourceId =
+    cssStyleSourceScopeById.size > 0
+      ? collectExistingKeyframesBySource(
           styleState.styles.values(),
-          nonRootCssStyleSourceIds
+          cssStyleSourceScopeById
         )
       : new Map<StyleSource["id"], Map<string, string>>();
 
@@ -3922,7 +3888,7 @@ export const updateStyleDeclarations = (
       styleSourceId,
       combined,
       isRootTarget,
-      localNamesByStyleSourceId.get(styleSourceId)
+      existingKeyframesByStyleSourceId.get(styleSourceId)
     );
     let offset = 0;
     for (const entry of entries) {

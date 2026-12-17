@@ -291,12 +291,15 @@ export type KeyframesValue = {
   type: "keyframes";
   value: KeyframeItem[];
   hidden?: boolean;
+  /** Authored CSS @keyframes name for global definitions; omitted for local definitions. */
+  name?: string;
 };
 
 export const keyframesValue: z.ZodType<KeyframesValue> = z.object({
   type: z.literal("keyframes"),
   value: z.array(keyframeItem),
   hidden: z.boolean().optional(),
+  name: z.string().optional(),
 });
 
 export const styleValue = z.union([

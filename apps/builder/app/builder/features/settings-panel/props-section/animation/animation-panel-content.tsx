@@ -33,7 +33,7 @@ import {
   toValue,
   type StyleValue,
 } from "@webstudio-is/css-engine";
-import { Keyframes } from "~/builder/shared/keyframes/animation-keyframes";
+import { Keyframes } from "~/builder/features/style-panel/shared/keyframes/animation-keyframes";
 import { humanizeString } from "~/shared/string-utils";
 
 import {
@@ -1027,7 +1027,6 @@ export const AnimationPanelContent = ({
 
       <Keyframes
         value={value.keyframes}
-        CssValueInput={CssValueInput}
         getCssVars={() => $cssVarsMap.get()}
         getAvailableVariables={() => $availableVariables.get()}
         getAvailableUnitVariables={() => $availableUnitVariables.get()}

@@ -2,27 +2,8 @@ import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
-import { toValue } from "@webstudio-is/css-engine";
 import type { AnimationKeyframe } from "@webstudio-is/sdk";
 import { Keyframes } from "./animation-keyframes";
-import type { KeyframeCssValueInputComponent } from "./animation-transforms";
-
-const TestCssValueInput: KeyframeCssValueInputComponent = ({
-  id,
-  property,
-  value,
-  disabled,
-  placeholder,
-}) => (
-  <input
-    id={id}
-    name={property}
-    disabled={disabled}
-    placeholder={placeholder}
-    readOnly
-    value={value ? toValue(value) : ""}
-  />
-);
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -79,7 +60,6 @@ const renderKeyframes = ({
         <Keyframes
           value={populatedKeyframes}
           disabled={disabled}
-          CssValueInput={TestCssValueInput}
           getCssVars={() => new Map()}
           getAvailableVariables={() => []}
           getAvailableUnitVariables={() => []}
@@ -121,32 +101,11 @@ describe("Keyframes shared component", () => {
     });
 
     // Offset + 6 transform inputs (2x translate, 2x scale, 1x rotate, 1x opacity) are all disabled
-    const translateInputs = Array.from(
-      document.body.querySelectorAll<HTMLInputElement>(
-        'input[name="translate"]'
-      )
+    const inputs = Array.from(
+      document.body.querySelectorAll<HTMLInputElement>("input")
     );
-    const scaleInputs = Array.from(
-      document.body.querySelectorAll<HTMLInputElement>('input[name="scale"]')
-    );
-    const rotateInputs = Array.from(
-      document.body.querySelectorAll<HTMLInputElement>('input[name="rotate"]')
-    );
-    const opacityInputs = Array.from(
-      document.body.querySelectorAll<HTMLInputElement>('input[name="opacity"]')
-    );
-    expect(translateInputs).toHaveLength(2);
-    expect(scaleInputs).toHaveLength(2);
-    expect(rotateInputs).toHaveLength(1);
-    // 1 Offset input (property="opacity") + 1 Opacity transform input
-    expect(opacityInputs).toHaveLength(2);
-
-    for (const input of [
-      ...translateInputs,
-      ...scaleInputs,
-      ...rotateInputs,
-      ...opacityInputs,
-    ]) {
+    expect(inputs).toHaveLength(7);
+    for (const input of inputs) {
       expect(input.disabled).toBe(true);
     }
 

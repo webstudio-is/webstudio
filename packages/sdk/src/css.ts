@@ -2,7 +2,8 @@ import { kebabCase } from "change-case";
 import {
   createRegularStyleSheet,
   generateAtomic,
-  getKeyframesName,
+  getKeyframesCssName,
+  getKeyframesId,
   isAllowedKeyframesScope,
   isKeyframesProperty,
   isStatelessKeyframesState,
@@ -48,7 +49,8 @@ const isRenderableKeyframesDecl = (
     return false;
   }
   return isAllowedKeyframesScope(
-    getKeyframesName(styleDecl.property),
+    getKeyframesId(styleDecl.property),
+    styleDecl.value,
     allowGlobalNames
   );
 };
@@ -83,7 +85,7 @@ export const addKeyframesRules = ({
     } else {
       sheet.setKeyframesRule(
         getStyleDeclKey(styleDecl),
-        getKeyframesName(styleDecl.property),
+        getKeyframesCssName(styleDecl.property, styleDecl.value),
         styleDecl.value,
         styleDecl.breakpointId
       );
@@ -94,7 +96,7 @@ export const addKeyframesRules = ({
     for (const styleDecl of rootKeyframesBySourceId.get(styleSourceId) ?? []) {
       sheet.setKeyframesRule(
         getStyleDeclKey(styleDecl),
-        getKeyframesName(styleDecl.property),
+        getKeyframesCssName(styleDecl.property, styleDecl.value),
         styleDecl.value,
         styleDecl.breakpointId
       );

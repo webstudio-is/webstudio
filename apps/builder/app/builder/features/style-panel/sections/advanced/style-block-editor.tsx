@@ -67,9 +67,10 @@ import {
   propertyDescriptions,
 } from "@webstudio-is/css-data";
 import {
-  isLegacyLocalKeyframesName,
-  isLocalKeyframesName,
+  isGlobalKeyframesValue,
+  isLocalKeyframesValue,
   hyphenateProperty,
+  toKeyframesProperty,
   toValue,
   type CssProperty,
   type CssStyleMap,
@@ -200,7 +201,7 @@ const blockedEditTooltip = StateField.define<CodeMirrorTooltip | null>({
 });
 
 const createProtectedEditFilter = (
-  allowGlobalKeyframesRef: MutableRefObject<boolean>
+  localKeyframePropertiesRef: MutableRefObject<ReadonlySet<KeyframesProperty>>
 ) =>
   EditorState.transactionFilter.of((transaction) => {
     if (!transaction.docChanged || transaction.annotation(ExternalChange)) {
@@ -218,12 +219,14 @@ const createProtectedEditFilter = (
       );
     const protectedRanges = getProtectedStyleSourceRanges(currentGroups);
     const generatedKeyframeNameRanges = getStyleSourceKeyframeRanges(
-      currentDoc
-    ).filter(
-      ({ name }) =>
-        isLocalKeyframesName(name) ||
-        (allowGlobalKeyframesRef.current === false &&
-          isLegacyLocalKeyframesName(name))
+      currentDoc,
+      {
+        allowGlobalNames: true,
+        localKeyframeProperties: localKeyframePropertiesRef.current,
+        sources: ["keyframes"],
+      }
+    ).filter(({ property }) =>
+      localKeyframePropertiesRef.current.has(property)
     );
     let blocked = changedGroups;
     let blockedHeading = changedGroups;
@@ -307,6 +310,9 @@ type GlobalKeyframesDeclaration = KeyframesDeclaration & {
 type Props = {
   declarations: Declaration[];
   keyframes?: KeyframesDeclaration[];
+  localKeyframeProperties?: ReadonlySet<KeyframesProperty>;
+  globalKeyframePropertiesByName?: ReadonlyMap<string, KeyframesProperty>;
+  globalIdNamespace?: string;
   globalKeyframes?: GlobalKeyframesDeclaration[];
   allowGlobalKeyframes?: boolean;
   sourceDeclarations: ComputedStyleDecl[];
@@ -413,11 +419,20 @@ const parseLocalGroupWithCssVars = (code: string) => {
   return { cssVars, local };
 };
 
-const parseStyleBlockDocument = (code: string, allowGlobalNames: boolean) => {
+const parseStyleBlockDocument = (
+  code: string,
+  allowGlobalNames: boolean,
+  localKeyframeProperties: ReadonlySet<KeyframesProperty>,
+  globalKeyframePropertiesByName: ReadonlyMap<string, KeyframesProperty>,
+  globalIdNamespace?: string
+) => {
   const { cssVars, local } = parseLocalGroupWithCssVars(code);
   const keyframes = parseKeyframesStyleGroup(code, {
     cssVars,
     allowGlobalNames,
+    localKeyframeProperties,
+    globalKeyframePropertiesByName,
+    globalIdNamespace,
   });
   return { cssVars, local, keyframes };
 };
@@ -460,6 +475,7 @@ const createPropertyInfoTooltip = ({
   pos,
   end,
   property,
+  title,
   code,
   value,
   source,
@@ -471,6 +487,7 @@ const createPropertyInfoTooltip = ({
   pos: number;
   end: number;
   property: CssProperty;
+  title?: string;
   code: string;
   value: StyleValue | undefined;
   source: ComputedStyleDecl | undefined;
@@ -511,7 +528,7 @@ const createPropertyInfoTooltip = ({
             }}
           >
             <PropertyInfo
-              title={property}
+              title={title ?? property}
               code={code}
               property={property}
               description={description}
@@ -530,6 +547,9 @@ const useStyleBlockExtensions = ({
   inline,
   readonly,
   allowGlobalKeyframesRef,
+  localKeyframePropertiesRef,
+  globalKeyframePropertiesByNameRef,
+  globalIdNamespaceRef,
   colorSwatches,
   sourceDeclarationsRef,
   globalKeyframesRef,
@@ -540,6 +560,11 @@ const useStyleBlockExtensions = ({
   inline: boolean;
   readonly: boolean;
   allowGlobalKeyframesRef: MutableRefObject<boolean>;
+  localKeyframePropertiesRef: MutableRefObject<ReadonlySet<KeyframesProperty>>;
+  globalKeyframePropertiesByNameRef: MutableRefObject<
+    ReadonlyMap<string, KeyframesProperty>
+  >;
+  globalIdNamespaceRef: MutableRefObject<string | undefined>;
   colorSwatches: Extension;
   sourceDeclarationsRef: MutableRefObject<ComputedStyleDecl[]>;
   globalKeyframesRef: MutableRefObject<
@@ -577,7 +602,13 @@ const useStyleBlockExtensions = ({
         (group) => !isEditableStyleSource(group.source)
       );
       const { local: localParsed, keyframes: parsedKeyframes } =
-        parseStyleBlockDocument(value, allowGlobalKeyframesRef.current);
+        parseStyleBlockDocument(
+          value,
+          allowGlobalKeyframesRef.current,
+          localKeyframePropertiesRef.current,
+          globalKeyframePropertiesByNameRef.current,
+          globalIdNamespaceRef.current
+        );
       return Decoration.set(
         [
           ...(firstReadOnlyGroup !== undefined
@@ -689,7 +720,7 @@ const useStyleBlockExtensions = ({
       ),
       sourceColorTheme,
       blockedEditTooltip,
-      createProtectedEditFilter(allowGlobalKeyframesRef),
+      createProtectedEditFilter(localKeyframePropertiesRef),
       hoverTooltip((view, position) => {
         const docText = view.state.doc.toString();
         const range = getStyleSourcePropertyRanges(docText).find(
@@ -757,6 +788,10 @@ const useStyleBlockExtensions = ({
 
         const keyframeRange = getStyleSourceKeyframeRanges(docText, {
           allowGlobalNames: allowGlobalKeyframesRef.current,
+          localKeyframeProperties: localKeyframePropertiesRef.current,
+          globalKeyframePropertiesByName:
+            globalKeyframePropertiesByNameRef.current,
+          globalIdNamespace: globalIdNamespaceRef.current,
           sources: ["keyframes", "globalKeyframes"],
         }).find(
           ({ headerFrom, headerTo }) =>
@@ -775,13 +810,22 @@ const useStyleBlockExtensions = ({
           allowGlobalNames: isEditableKeyframe
             ? allowGlobalKeyframesRef.current
             : true,
+          localKeyframeProperties: isEditableKeyframe
+            ? localKeyframePropertiesRef.current
+            : undefined,
+          globalKeyframePropertiesByName:
+            globalKeyframePropertiesByNameRef.current,
+          globalIdNamespace: globalIdNamespaceRef.current,
         }).keyframes.get(keyframeRange.property);
         const rawSource = isEditableKeyframe
           ? sourceDeclarationsRef.current.find(
               (declaration) => declaration.property === keyframeRange.property
             )
           : globalKeyframesRef.current?.find(
-              (item) => item.property === keyframeRange.property
+              (item) =>
+                item.property === keyframeRange.property ||
+                (isGlobalKeyframesValue(item.value) &&
+                  item.value.name === keyframeRange.name)
             )?.declaration;
         const source =
           isEditableKeyframe || rawSource === undefined
@@ -794,6 +838,7 @@ const useStyleBlockExtensions = ({
           pos: keyframeRange.headerFrom,
           end: keyframeRange.headerTo,
           property: keyframeRange.property,
+          title: toKeyframesProperty(keyframeRange.name),
           code: ruleCode,
           value: parsedRule ?? source?.cascadedValue,
           source,
@@ -838,7 +883,10 @@ const useStyleBlockExtensions = ({
       linter((view) => {
         const { local, keyframes } = parseStyleBlockDocument(
           view.state.doc.toString(),
-          allowGlobalKeyframesRef.current
+          allowGlobalKeyframesRef.current,
+          localKeyframePropertiesRef.current,
+          globalKeyframePropertiesByNameRef.current,
+          globalIdNamespaceRef.current
         );
         return [...local.diagnostics, ...keyframes.diagnostics];
       }),
@@ -851,6 +899,9 @@ const useStyleBlockExtensions = ({
     inline,
     readonly,
     allowGlobalKeyframesRef,
+    localKeyframePropertiesRef,
+    globalKeyframePropertiesByNameRef,
+    globalIdNamespaceRef,
     sourceDeclarationsRef,
     globalKeyframesRef,
     editorViewRef,
@@ -862,6 +913,9 @@ const useStyleBlockExtensions = ({
 export const StyleBlockEditor = ({
   declarations,
   keyframes,
+  localKeyframeProperties,
+  globalKeyframePropertiesByName,
+  globalIdNamespace,
   globalKeyframes,
   allowGlobalKeyframes = true,
   sourceDeclarations,
@@ -895,6 +949,37 @@ export const StyleBlockEditor = ({
   >(new Map());
   const allowGlobalKeyframesRef = useRef(allowGlobalKeyframes);
   allowGlobalKeyframesRef.current = allowGlobalKeyframes;
+  const resolvedLocalKeyframeProperties = useMemo(() => {
+    const properties = new Set<KeyframesProperty>(localKeyframeProperties);
+    for (const { property, value } of keyframes ?? []) {
+      if (isLocalKeyframesValue(value)) {
+        properties.add(property);
+      }
+    }
+    return properties;
+  }, [keyframes, localKeyframeProperties]);
+  const localKeyframePropertiesRef = useRef<ReadonlySet<KeyframesProperty>>(
+    resolvedLocalKeyframeProperties
+  );
+  localKeyframePropertiesRef.current = resolvedLocalKeyframeProperties;
+  const resolvedGlobalKeyframePropertiesByName = useMemo(() => {
+    const map = new Map<string, KeyframesProperty>(
+      globalKeyframePropertiesByName
+    );
+    for (const { property, value } of keyframes ?? []) {
+      if (isGlobalKeyframesValue(value)) {
+        map.set(value.name, property);
+      }
+    }
+    return map;
+  }, [keyframes, globalKeyframePropertiesByName]);
+  const globalKeyframePropertiesByNameRef = useRef<
+    ReadonlyMap<string, KeyframesProperty>
+  >(resolvedGlobalKeyframePropertiesByName);
+  globalKeyframePropertiesByNameRef.current =
+    resolvedGlobalKeyframePropertiesByName;
+  const globalIdNamespaceRef = useRef(globalIdNamespace);
+  globalIdNamespaceRef.current = globalIdNamespace;
   const sourceDeclarationsRef = useRef(sourceDeclarations);
   const globalKeyframesRef = useRef(globalKeyframes);
   const editorViewRef = useRef<EditorView>();
@@ -989,7 +1074,10 @@ export const StyleBlockEditor = ({
       globalKeyframesRef.current = globalKeyframes;
       const { local, keyframes: parsedKeyframes } = parseStyleBlockDocument(
         nextCode,
-        allowGlobalKeyframesRef.current
+        allowGlobalKeyframesRef.current,
+        localKeyframePropertiesRef.current,
+        globalKeyframePropertiesByNameRef.current,
+        globalIdNamespaceRef.current
       );
       initialParsedRef.current = local.styleMap;
       initialParsedKeyframesRef.current = parsedKeyframes.keyframes;
@@ -1047,7 +1135,13 @@ export const StyleBlockEditor = ({
       return;
     }
     const { local: parsed, keyframes: parsedKeyframes } =
-      parseStyleBlockDocument(codeRef.current, allowGlobalKeyframesRef.current);
+      parseStyleBlockDocument(
+        codeRef.current,
+        allowGlobalKeyframesRef.current,
+        localKeyframePropertiesRef.current,
+        globalKeyframePropertiesByNameRef.current,
+        globalIdNamespaceRef.current
+      );
     const styleChanges: ApplyChanges = {
       oldStyles: oldStylesRef.current,
       initialParsedStyles: initialParsedRef.current,
@@ -1122,6 +1216,9 @@ export const StyleBlockEditor = ({
     inline,
     readonly,
     allowGlobalKeyframesRef,
+    localKeyframePropertiesRef,
+    globalKeyframePropertiesByNameRef,
+    globalIdNamespaceRef,
     colorSwatches,
     sourceDeclarationsRef,
     globalKeyframesRef,
@@ -1200,7 +1297,13 @@ export const StyleBlockEditor = ({
           codeRef.current = value;
           setCode(value);
           const { local: localParsed, keyframes: parsedKeyframes } =
-            parseStyleBlockDocument(value, allowGlobalKeyframesRef.current);
+            parseStyleBlockDocument(
+              value,
+              allowGlobalKeyframesRef.current,
+              localKeyframePropertiesRef.current,
+              globalKeyframePropertiesByNameRef.current,
+              globalIdNamespaceRef.current
+            );
           const previewStyles = preserveLayerMetadata(
             oldStylesRef.current,
             initialParsedRef.current,

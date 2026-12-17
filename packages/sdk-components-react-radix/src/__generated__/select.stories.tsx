@@ -127,7 +127,7 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes select-in-dd585331 {
+@keyframes kys1b8x {
   0% {
     opacity: 0;
     transform: scale(0.95)
@@ -137,7 +137,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes select-indicator-in-fe0cf747 {
+@keyframes k1yhn2vb {
   0% {
     opacity: 0;
     transform: scale(0.75)
@@ -147,7 +147,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes select-indicator-in-a984b26e {
+@keyframes k2n2qni {
   0% {
     opacity: 0;
     transform: scale(0.75)
@@ -157,7 +157,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes select-indicator-in-a9ed6810 {
+@keyframes kg2mbyo {
   0% {
     opacity: 0;
     transform: scale(0.75)
@@ -217,7 +217,7 @@ const Story = {
     border: 1px solid rgb(226 232 240 / 1)
   }
   .w-select-content-1[data-state="open"] {
-    animation-name: select-in-dd585331
+    animation-name: kys1b8x
   }
   .w-select-viewport-1 {
     height: var(--radix-select-trigger-height);
@@ -261,7 +261,7 @@ const Story = {
     width: 0.875rem;
     align-items: center;
     justify-content: center;
-    animation-name: select-indicator-in-fe0cf747;
+    animation-name: k1yhn2vb;
     animation-duration: var(--select-item-indicator-duration, 150ms);
     animation-timing-function: var(--select-item-indicator-easing, ease-out)
   }
@@ -307,7 +307,7 @@ const Story = {
     width: 0.875rem;
     align-items: center;
     justify-content: center;
-    animation-name: select-indicator-in-a984b26e;
+    animation-name: k2n2qni;
     animation-duration: var(--select-item-indicator-duration, 150ms);
     animation-timing-function: var(--select-item-indicator-easing, ease-out)
   }
@@ -353,7 +353,7 @@ const Story = {
     width: 0.875rem;
     align-items: center;
     justify-content: center;
-    animation-name: select-indicator-in-a9ed6810;
+    animation-name: kg2mbyo;
     animation-duration: var(--select-item-indicator-duration, 150ms);
     animation-timing-function: var(--select-item-indicator-easing, ease-out)
   }

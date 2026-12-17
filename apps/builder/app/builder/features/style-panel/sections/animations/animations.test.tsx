@@ -6,9 +6,9 @@ import { CompletionContext } from "@codemirror/autocomplete";
 import { Label, TooltipProvider } from "@webstudio-is/design-system";
 import "@webstudio-is/design-system/global.css";
 import {
-  getLocalKeyframesCustomName,
-  isLocalKeyframesName,
-  isValidKeyframesName,
+  isGlobalKeyframesValue,
+  isLocalKeyframesValue,
+  type KeyframesValue,
 } from "@webstudio-is/css-engine";
 import { renderData, ws } from "@webstudio-is/template";
 import { createDefaultPages } from "@webstudio-is/project-build";
@@ -25,7 +25,7 @@ import {
   blockCompletionSource,
   cssBlockLanguage,
 } from "~/builder/shared/css-editor/style-block-parse";
-import { Keyframes } from "~/builder/shared/keyframes/animation-keyframes";
+import { Keyframes } from "../../shared/keyframes/animation-keyframes";
 import { registerContainers } from "~/shared/sync/sync-stores";
 import {
   $breakpoints,
@@ -46,7 +46,6 @@ import {
 } from "~/shared/nano-states";
 import { $availableKeyframeNames, $globalKeyframes } from "../../shared/model";
 import { ReadonlyProvider } from "../../shared/readonly";
-import { CssValueInput } from "../../shared/css-value-input";
 import { $visibleAdvancedStyleDeclarations } from "../advanced/stores";
 import { getOwnedEditableKeyframes } from "../advanced/keyframes-css";
 import { formatStyleSources } from "../advanced/style-block-sources";
@@ -129,15 +128,16 @@ const setupProject = () => {
   const rootFadeIn: StyleDecl = {
     styleSourceId: "root-local",
     breakpointId: "base",
-    property: "@keyframes fadeIn",
-    value: kfValue,
+    property: "@keyframes -a1b2c3d4",
+    value: { ...kfValue, name: "fadeIn" },
   };
   const rootMobileFadeIn: StyleDecl = {
     styleSourceId: "root-local",
     breakpointId: "mobile",
-    property: "@keyframes fadeIn",
+    property: "@keyframes -a1b2c3d4",
     value: {
       type: "keyframes",
+      name: "fadeIn",
       value: [
         {
           offset: 0,
@@ -153,13 +153,13 @@ const setupProject = () => {
   const rootHidden: StyleDecl = {
     styleSourceId: "root-local",
     breakpointId: "base",
-    property: "@keyframes hiddenGlobal",
-    value: { ...kfValue, hidden: true },
+    property: "@keyframes -b2c3d4e5",
+    value: { ...kfValue, name: "hiddenGlobal", hidden: true },
   };
   const childLocalKf: StyleDecl = {
     styleSourceId: "child-local",
     breakpointId: "base",
-    property: "@keyframes ws-kf-local1",
+    property: "@keyframes -c3d4e5f6",
     value: kfValue,
   };
   $styles.set(
@@ -216,25 +216,32 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(keyframesIndex).toBeGreaterThan(-1);
   });
 
-  test("shows global keyframes as CSS in Advanced and excludes them from animation suggestions", () => {
+  test("shows global keyframes as CSS in Advanced, allows root local/global coexistence, and excludes hidden/local/invalid entries from global suggestions", () => {
     setupProject();
-    // Add invalid stateful root keyframe and non-root named keyframe to verify filtering
+    // Add invalid stateful root keyframe, non-root global keyframe, and valid root local keyframe
     const nextStyles = new Map($styles.get());
     const statefulRoot: StyleDecl = {
       styleSourceId: "root-local",
       breakpointId: "base",
       state: ":hover",
-      property: "@keyframes hoverGlobal",
-      value: kfValue,
+      property: "@keyframes -d4e5f6a7",
+      value: { ...kfValue, name: "hoverGlobal" },
     };
     const nonRootNamed: StyleDecl = {
       styleSourceId: "parent-local",
       breakpointId: "base",
-      property: "@keyframes leakedLocal",
+      property: "@keyframes -e5f6a7b8",
+      value: { ...kfValue, name: "leakedLocal" },
+    };
+    const rootLocalKf: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes -f6a7b8c9",
       value: kfValue,
     };
     nextStyles.set(getStyleDeclKey(statefulRoot), statefulRoot);
     nextStyles.set(getStyleDeclKey(nonRootNamed), nonRootNamed);
+    nextStyles.set(getStyleDeclKey(rootLocalKf), rootLocalKf);
     $styles.set(nextStyles);
 
     selectInstance(["childId", "parentId", "bodyId"]);
@@ -259,6 +266,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
       { localKeyframes: rootKeyframes }
     );
     expect(advancedStyles).toContain("@keyframes fadeIn {");
+    expect(advancedStyles).toContain("@keyframes -f6a7b8c9 {");
     expect(advancedStyles).toContain("0% {");
     expect(advancedStyles).not.toContain("@keyframes hiddenGlobal {");
   });
@@ -296,10 +304,9 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(firstLayer?.type).toBe("unparsed");
     const generatedLocalName =
       firstLayer?.type === "unparsed" ? firstLayer.value : "";
-    expect(isLocalKeyframesName(generatedLocalName)).toBe(true);
-    expect(generatedLocalName).toMatch(/^-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/);
+    expect(generatedLocalName).toMatch(/^k[0-9a-z]+$/);
 
-    // Local @keyframes must be stored stateless (state: undefined)
+    // Local @keyframes must be stored stateless (state: undefined) without an authored name
     const addedLocalKf = styles.find(
       (decl) =>
         decl.styleSourceId === "child-local" &&
@@ -307,6 +314,9 @@ describe("Animations and Global Keyframes style panel sections", () => {
     );
     expect(addedLocalKf).toBeDefined();
     expect(addedLocalKf?.state).toBeUndefined();
+    expect(
+      addedLocalKf !== undefined && isLocalKeyframesValue(addedLocalKf.value)
+    ).toBe(true);
 
     expect(
       document.body.querySelector('input[name="animation-name"]')
@@ -395,7 +405,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
       property: "animationName",
       value: {
         type: "layers",
-        value: [{ type: "unparsed", value: "ws-kf-local1" }],
+        value: [{ type: "unparsed", value: "-c3d4e5f6" }],
       },
     };
     const animationDuration: StyleDecl = {
@@ -487,7 +497,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(keyframesAddButton?.disabled).toBe(true);
   });
 
-  test("includes a validated custom name in generated local keyframes", async () => {
+  test("keeps local keyframes unnamed with stable internal IDs and switches to global keyframes from combobox suggestions", async () => {
     setupProject();
     selectInstance(["childId", "parentId", "bodyId"]);
 
@@ -497,6 +507,11 @@ describe("Animations and Global Keyframes style panel sections", () => {
         <AdvancedSection />
       </>
     );
+    const waitFrame = async () => {
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+    };
     const addButton = Array.from(container.querySelectorAll("button")).find(
       (button) =>
         button.getAttribute("aria-expanded") === null &&
@@ -518,286 +533,65 @@ describe("Animations and Global Keyframes style panel sections", () => {
 
     const nameInput = document.body.querySelector<HTMLInputElement>(
       'input[name="animation-name"]'
-    );
-    expect(nameInput?.value).toBe("Animation 1");
+    )!;
+    expect(nameInput.value).toBe("Animation 1");
     const originalAnimation = Array.from($styles.get().values()).find(
       (decl) =>
         decl.styleSourceId === "child-local" &&
         decl.breakpointId === "base" &&
         decl.property === "animationName"
     );
-    const originalName =
+    const originalId =
       originalAnimation?.value.type === "layers" &&
       originalAnimation.value.value[0]?.type === "unparsed"
         ? originalAnimation.value.value[0].value
         : "";
-    expect(isLocalKeyframesName(originalName)).toBe(true);
-    const responsiveKeyframes: StyleDecl = {
-      styleSourceId: "child-local",
-      breakpointId: "mobile",
-      property: `@keyframes ${originalName}`,
-      value: kfValue,
-    };
-    const hoverAnimation: StyleDecl = {
-      styleSourceId: "child-local",
-      breakpointId: "base",
-      state: ":hover",
-      property: "animationName",
-      value: {
-        type: "layers",
-        value: [{ type: "unparsed", value: originalName }],
-      },
-    };
-    const shorthandAnimation: StyleDecl = {
-      styleSourceId: "child-local",
-      breakpointId: "mobile",
-      property: "animation" as StyleDecl["property"],
-      value: { type: "unparsed", value: `1s ease ${originalName}` },
-    };
-    const stylesWithReferences = new Map($styles.get());
-    for (const styleDecl of [
-      responsiveKeyframes,
-      hoverAnimation,
-      shorthandAnimation,
-    ]) {
-      stylesWithReferences.set(getStyleDeclKey(styleDecl), styleDecl);
-    }
-    $styles.set(stylesWithReferences);
+    expect(originalId).toMatch(/^k[0-9a-z]+$/);
 
+    // Typing a custom name does NOT rename local keyframes; it reverts to "Animation 1".
     act(() => {
-      nameInput!.focus();
-      setInputValue(nameInput!, "Hero fade");
-      nameInput!.blur();
-    });
-    const afterInvalidName = Array.from($styles.get().values()).find(
-      (decl) =>
-        decl.styleSourceId === "child-local" &&
-        decl.breakpointId === "base" &&
-        decl.property === "animationName"
-    );
-    expect(afterInvalidName?.value).toMatchObject({
-      type: "layers",
-      value: [{ type: "unparsed", value: originalName }],
-    });
-
-    act(() => {
-      nameInput!.focus();
-      setInputValue(nameInput!, "Hero-fade");
-      nameInput!.blur();
-    });
-
-    const savedAnimation = Array.from($styles.get().values()).find(
-      (decl) =>
-        decl.styleSourceId === "child-local" &&
-        decl.breakpointId === "base" &&
-        decl.property === "animationName"
-    );
-    const savedName =
-      savedAnimation?.value.type === "layers"
-        ? savedAnimation.value.value[0]
-        : undefined;
-    expect(savedName?.type).toBe("unparsed");
-    const generatedName = savedName?.type === "unparsed" ? savedName.value : "";
-    expect(generatedName).not.toBe(originalName);
-    expect(getLocalKeyframesCustomName(generatedName)).toBe("Hero-fade");
-    expect(isValidKeyframesName(generatedName)).toBe(true);
-    expect(savedName?.type === "unparsed" ? savedName.label : undefined).toBe(
-      undefined
-    );
-    expect(
-      Array.from($styles.get().values()).some(
-        (decl) =>
-          decl.styleSourceId === "child-local" &&
-          decl.property === `@keyframes ${generatedName}`
-      )
-    ).toBe(true);
-    await act(async () => {
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
-    expect(container.querySelector(".cm-content")?.textContent).toContain(
-      `@keyframes ${generatedName}`
-    );
-    expect(
-      Array.from($styles.get().values()).some(
-        (decl) =>
-          decl.styleSourceId === "child-local" &&
-          decl.property === `@keyframes ${originalName}`
-      )
-    ).toBe(false);
-    expect(
-      $styles.get().has(
-        getStyleDeclKey({
-          ...responsiveKeyframes,
-          property: `@keyframes ${generatedName}`,
-        })
-      )
-    ).toBe(true);
-    expect(
-      $styles.get().get(getStyleDeclKey(hoverAnimation))?.value
-    ).toMatchObject({
-      type: "layers",
-      value: [{ type: "unparsed", value: generatedName }],
-    });
-    const renamedShorthandAnimationName = Array.from(
-      $styles.get().values()
-    ).find(
-      (decl) =>
-        decl.styleSourceId === "child-local" &&
-        decl.breakpointId === "mobile" &&
-        decl.property === "animationName"
-    );
-    expect(renamedShorthandAnimationName?.value).toMatchObject({
-      type: "unparsed",
-      value: generatedName,
-    });
-    expect(container.textContent).toContain("Hero-fade: 0s ease 0s");
-
-    act(() => {
-      nameInput!.focus();
-      setInputValue(nameInput!, "");
-      nameInput!.blur();
-    });
-    const clearedAnimation = Array.from($styles.get().values()).find(
-      (decl) =>
-        decl.styleSourceId === "child-local" &&
-        decl.breakpointId === "base" &&
-        decl.property === "animationName"
-    );
-    const clearedName =
-      clearedAnimation?.value.type === "layers"
-        ? clearedAnimation.value.value[0]
-        : undefined;
-    const clearedGeneratedName =
-      clearedName?.type === "unparsed" ? clearedName.value : "";
-    expect(clearedGeneratedName).not.toBe(generatedName);
-    expect(getLocalKeyframesCustomName(clearedGeneratedName)).toBeUndefined();
-    expect(container.textContent).toContain("Animation 1: 0s ease 0s");
-  });
-
-  test("commits custom local keyframe names to Advanced styles with open combobox suggestions and on panel dismiss", async () => {
-    setupProject();
-    selectInstance(["childId", "parentId", "bodyId"]);
-
-    const container = renderSection(
-      <>
-        <AnimationsSection />
-        <AdvancedSection />
-      </>
-    );
-    const typeSequentially = (input: HTMLInputElement, value: string) => {
-      act(() => setInputValue(input, ""));
-      let current = "";
-      for (const ch of value) {
-        current += ch;
-        act(() => setInputValue(input, current));
-      }
-    };
-    const openAnimationPopover = async () => {
-      const trigger = Array.from(
-        container.querySelectorAll<HTMLButtonElement>(
-          'button[aria-haspopup="dialog"]'
-        )
-      )[0];
-      expect(trigger).toBeDefined();
-      await act(async () => {
-        trigger!.click();
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      });
-      return document.body.querySelector<HTMLInputElement>(
-        'input[name="animation-name"]'
-      )!;
-    };
-    const waitFrame = async () => {
-      await act(async () => {
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      });
-    };
-
-    const addButton = Array.from(container.querySelectorAll("button")).find(
-      (button) =>
-        button.getAttribute("aria-expanded") === null &&
-        button.querySelector("svg") !== null
-    );
-    expect(addButton).toBeDefined();
-    act(() => addButton!.click());
-
-    // 1. Typing a name that matches a global suggestion ("fade" -> "fadeIn")
-    // and pressing Enter without highlighting a menu item commits the local name.
-    let nameInput = await openAnimationPopover();
-    act(() => nameInput.focus());
-    typeSequentially(nameInput, "fade");
-    act(() => {
-      nameInput.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-      );
-    });
-    await waitFrame();
-    expect(container.querySelector(".cm-content")?.textContent).toMatch(
-      /@keyframes fade-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}/
-    );
-    expect(container.querySelector(".cm-content")?.textContent).not.toContain(
-      "ws-kf-fade-"
-    );
-
-    // 2. Typing a name that matches the current local suggestion ("fa" -> "fade")
-    // and blurring commits the local name instead of clearing the input.
-    act(() => nameInput.focus());
-    typeSequentially(nameInput, "fa");
-    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "Hero-fade");
       nameInput.blur();
     });
     await waitFrame();
-    expect(nameInput.value).toBe("fa");
-    expect(container.querySelector(".cm-content")?.textContent).toMatch(
-      /@keyframes fa-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}/
+    expect(nameInput.value).toBe("Animation 1");
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: `@keyframes ${originalId}`,
+        })
+      )
+    ).toBe(true);
+    expect(container.querySelector(".cm-content")?.textContent).toContain(
+      `@keyframes ${originalId}`
     );
 
-    // 3. Typing a custom name and clicking outside the floating panel commits
-    // before the panel unmounts.
-    act(() => nameInput.focus());
-    typeSequentially(nameInput, "pulse");
-    await act(async () => {
-      document.body.dispatchEvent(
-        new PointerEvent("pointerdown", { bubbles: true, cancelable: true })
-      );
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
-    await waitFrame();
-    const advancedAfterDismiss =
-      container.querySelector(".cm-content")?.textContent ?? "";
-    expect(advancedAfterDismiss).toMatch(
-      /animation-name: pulse-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7};/
-    );
-    expect(advancedAfterDismiss).toMatch(
-      /@keyframes pulse-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}/
-    );
-
-    // 4. Escape discards the draft so closing the panel does not rename.
-    nameInput = await openAnimationPopover();
-    act(() => nameInput.focus());
-    typeSequentially(nameInput, "discarded");
+    // Clearing the input also restores "Animation 1" without changing the local keyframe ID.
     act(() => {
-      nameInput.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
-      );
-    });
-    expect(nameInput.value).toBe("pulse");
-    await act(async () => {
-      document.body.dispatchEvent(
-        new PointerEvent("pointerdown", { bubbles: true, cancelable: true })
-      );
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      nameInput.focus();
+      setInputValue(nameInput, "");
+      nameInput.blur();
     });
     await waitFrame();
-    expect(container.querySelector(".cm-content")?.textContent).toBe(
-      advancedAfterDismiss
-    );
+    expect(nameInput.value).toBe("Animation 1");
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: `@keyframes ${originalId}`,
+        })
+      )
+    ).toBe(true);
 
-    // 5. Clicking a global suggestion prevents blur-commit and selects the global
-    // keyframe instead of renaming the local keyframe to the typed prefix.
-    nameInput = await openAnimationPopover();
-    act(() => nameInput.focus());
-    typeSequentially(nameInput, "fade");
+    // Clicking a global suggestion switches to the global keyframe and cleans up the local keyframe.
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "fade");
+    });
     const globalOption = Array.from(
       document.body.querySelectorAll<HTMLLIElement>('[role="option"]')
     ).find((option) => option.textContent === "fadeIn");
@@ -816,12 +610,18 @@ describe("Animations and Global Keyframes style panel sections", () => {
     const advancedAfterGlobalSelect =
       container.querySelector(".cm-content")?.textContent ?? "";
     expect(advancedAfterGlobalSelect).toContain("animation-name: fadeIn;");
-    expect(advancedAfterGlobalSelect).not.toMatch(
-      /fade-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}/
-    );
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: `@keyframes ${originalId}`,
+        })
+      )
+    ).toBe(false);
   });
 
-  test("Global Root Keyframes section reuses shared editor, renames across breakpoints and references, and protects referenced delete", async () => {
+  test("Global Root Keyframes section reuses shared editor, preserves stable ID on rename across breakpoints and references, and protects referenced delete", async () => {
     setupProject();
     // Add an animation-name reference on childId pointing to global fadeIn.
     const childAnimDecl: StyleDecl = {
@@ -852,11 +652,12 @@ describe("Animations and Global Keyframes style panel sections", () => {
     );
     expect(addButton).toBeDefined();
     act(() => addButton!.click());
-    expect(
-      Array.from($styles.get().values()).some(
-        (decl) => decl.property === "@keyframes animation"
-      )
-    ).toBe(true);
+    const addedGlobal = Array.from($styles.get().values()).find(
+      (decl) =>
+        isGlobalKeyframesValue(decl.value) && decl.value.name === "animation"
+    );
+    expect(addedGlobal).toBeDefined();
+    expect(addedGlobal?.property).toMatch(/^@keyframes k[0-9a-z]+$/);
     expect(document.body.textContent).not.toContain("Offset");
 
     // Open fadeIn item to rename it
@@ -893,17 +694,22 @@ describe("Animations and Global Keyframes style panel sections", () => {
     });
 
     const afterRename = Array.from($styles.get().values());
-    // Both base and mobile breakpoint definitions renamed and remain stateless
+    // Both base and mobile breakpoint definitions keep the SAME stable internal ID and rename value.name
     expect(
       afterRename.filter(
         (decl) =>
           decl.styleSourceId === "root-local" &&
-          decl.property === "@keyframes fadeSlow" &&
+          decl.property === "@keyframes -a1b2c3d4" &&
+          isGlobalKeyframesValue(decl.value) &&
+          decl.value.name === "fadeSlow" &&
           decl.state === undefined
       )
     ).toHaveLength(2);
     expect(
-      afterRename.some((decl) => decl.property === "@keyframes fadeIn")
+      afterRename.some(
+        (decl) =>
+          isGlobalKeyframesValue(decl.value) && decl.value.name === "fadeIn"
+      )
     ).toBe(false);
     // Child reference is updated to fadeSlow without adding display metadata.
     const updatedChildRef = afterRename.find(
@@ -921,7 +727,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
       Array.from($styles.get()).filter(
         ([, decl]) =>
           !(
-            decl.property === "@keyframes fadeSlow" &&
+            decl.property === "@keyframes -a1b2c3d4" &&
             decl.breakpointId === "mobile"
           )
       )
@@ -951,7 +757,10 @@ describe("Animations and Global Keyframes style panel sections", () => {
     // Referenced global keyframe is NOT silently deleted; confirmation dialog opens
     expect(
       Array.from($styles.get().values()).some(
-        (decl) => decl.property === "@keyframes fadeSlow"
+        (decl) =>
+          decl.property === "@keyframes -a1b2c3d4" &&
+          isGlobalKeyframesValue(decl.value) &&
+          decl.value.name === "fadeSlow"
       )
     ).toBe(true);
     expect(document.body.textContent).toContain("Delete confirmation");
@@ -1028,7 +837,6 @@ describe("Animations and Global Keyframes style panel sections", () => {
               },
             ]}
             disabled
-            CssValueInput={CssValueInput}
             getCssVars={() => new Map()}
             getAvailableVariables={() => []}
             getAvailableUnitVariables={() => []}
@@ -1150,18 +958,11 @@ describe("Animations and Global Keyframes style panel sections", () => {
       property: "animationName",
       value: {
         type: "layers",
-        value: [{ type: "unparsed", value: "ws-kf-myFade-12345678" }],
+        value: [{ type: "unparsed", value: "-c3d4e5f6" }],
       },
-    };
-    const localKfDecl: StyleDecl = {
-      styleSourceId: "child-local",
-      breakpointId: "base",
-      property: "@keyframes ws-kf-myFade-12345678",
-      value: kfValue,
     };
     const nextStyles = new Map($styles.get());
     nextStyles.set(getStyleDeclKey(animationDecl), animationDecl);
-    nextStyles.set(getStyleDeclKey(localKfDecl), localKfDecl);
     $styles.set(nextStyles);
     selectInstance(["childId", "parentId", "bodyId"]);
 
@@ -1178,12 +979,15 @@ describe("Animations and Global Keyframes style panel sections", () => {
     )!;
     act(() => {
       nameInput.focus();
-      setInputValue(nameInput, "fade");
+      setInputValue(nameInput, "a");
     });
     const options = Array.from(
       document.body.querySelectorAll<HTMLLIElement>('[role="option"]')
     );
-    expect(options.map((el) => el.textContent)).toEqual(["myFade", "fadeIn"]);
+    expect(options.map((el) => el.textContent)).toEqual([
+      "Animation 1",
+      "fadeIn",
+    ]);
     await act(async () => {
       options[1]!.click();
       await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -1265,7 +1069,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
 
   test("deleting a local animation removes responsive @keyframes breakpoint overrides and clears stale animation shorthand on rename", async () => {
     setupProject();
-    const localName = "ws-kf-box-12345678";
+    const localName = "-a1b2c3d4";
     const baseKf: StyleDecl = {
       styleSourceId: "child-local",
       breakpointId: "base",
@@ -1301,8 +1105,8 @@ describe("Animations and Global Keyframes style panel sections", () => {
     $styles.set(nextStyles);
 
     // 1. Renaming global keyframe via KeyframesSection panel dismiss (outside click / unmount)
-    //    commits the rename, deletes the stale expanded `animation` shorthand on parent-local,
-    //    and preserves & rewrites the var()-containing `animation` shorthand on body-local.
+    //    commits the rename while preserving the stable internal ID, deletes the stale expanded
+    //    `animation` shorthand on parent-local, and rewrites the var()-containing shorthand on body-local.
     selectInstance([ROOT_INSTANCE_ID]);
     const kfContainer = renderSection(<KeyframesSection />);
     const kfTrigger = kfContainer.querySelector<HTMLButtonElement>(
@@ -1326,15 +1130,21 @@ describe("Animations and Global Keyframes style panel sections", () => {
       );
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
-    // Panel must stay closed (stale openDefinitionName closure must not re-open it).
+    // Panel must stay closed.
     expect(
       Array.from(
         document.body.querySelectorAll<HTMLInputElement>("input")
       ).find((input) => input.value === "fadeRenamed")
     ).toBeUndefined();
-    expect($styles.get().has("root-local:base:@keyframes fadeRenamed:")).toBe(
-      true
-    );
+    const renamedRootDecl = $styles
+      .get()
+      .get("root-local:base:@keyframes -a1b2c3d4:");
+    expect(
+      renamedRootDecl !== undefined &&
+        isGlobalKeyframesValue(renamedRootDecl.value)
+        ? renamedRootDecl.value.name
+        : undefined
+    ).toBe("fadeRenamed");
     expect($styles.get().has(getStyleDeclKey(globalShorthandDecl))).toBe(false);
     expect(
       $styles.get().get("parent-local:base:animationName:")?.value
@@ -1487,37 +1297,37 @@ describe("Animations and Global Keyframes style panel sections", () => {
     const tokenBaseFadeIn: StyleDecl = {
       styleSourceId: "root-token",
       breakpointId: "base",
-      property: "@keyframes fadeIn",
-      value: kfValue,
+      property: "@keyframes -a1b2c3d4",
+      value: { ...kfValue, name: "fadeIn" },
     };
     const tokenBaseInherited: StyleDecl = {
       styleSourceId: "root-token",
       breakpointId: "base",
-      property: "@keyframes tokenOnly",
-      value: kfValue,
+      property: "@keyframes -b2c3d4e5",
+      value: { ...kfValue, name: "tokenOnly" },
     };
     const localBaseFadeIn: StyleDecl = {
       styleSourceId: "root-local",
       breakpointId: "base",
-      property: "@keyframes fadeIn",
-      value: kfValue,
+      property: "@keyframes -a1b2c3d4",
+      value: { ...kfValue, name: "fadeIn" },
     };
     const localBaseSlideUp: StyleDecl = {
       styleSourceId: "root-local",
       breakpointId: "base",
-      property: "@keyframes slideUp",
-      value: kfValue,
+      property: "@keyframes -c3d4e5f6",
+      value: { ...kfValue, name: "slideUp" },
     };
     const localMobileOnly: StyleDecl = {
       styleSourceId: "root-local",
       breakpointId: "mobile",
-      property: "@keyframes mobileOnly",
-      value: kfValue,
+      property: "@keyframes -d4e5f6a7",
+      value: { ...kfValue, name: "mobileOnly" },
     };
     const localPrivateKf: StyleDecl = {
       styleSourceId: "root-local",
       breakpointId: "base",
-      property: "@keyframes root-a1b2c3d4",
+      property: "@keyframes -e5f6a7b8",
       value: kfValue,
     };
     $styles.set(
@@ -1708,13 +1518,13 @@ describe("Animations and Global Keyframes style panel sections", () => {
       property: "animationName",
       value: {
         type: "layers",
-        value: [{ type: "unparsed", value: "ws-kf-local1" }],
+        value: [{ type: "unparsed", value: "-c3d4e5f6" }],
       },
     };
     const childLocalKeyframes: StyleDecl = {
       styleSourceId: "child-local",
       breakpointId: "base",
-      property: "@keyframes ws-kf-local1",
+      property: "@keyframes -c3d4e5f6",
       value: kfValue,
     };
     const childDuration: StyleDecl = {
@@ -1812,7 +1622,9 @@ describe("Animations and Global Keyframes style panel sections", () => {
     await openFirstEditor();
     clickResetName();
     expect($styles.get().has(getStyleDeclKey(childGlobalName))).toBe(false);
-    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
+    expect($styles.get().has("root-local:base:@keyframes -a1b2c3d4:")).toBe(
+      true
+    );
     expect($styles.get().get(getStyleDeclKey(childDuration))?.value).toEqual(
       childDuration.value
     );
@@ -1821,7 +1633,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     const sharedKf: StyleDecl = {
       styleSourceId: "child-local",
       breakpointId: "base",
-      property: "@keyframes ws-kf-shared1",
+      property: "@keyframes -b2c3d4e5",
       value: kfValue,
     };
     const childSharedName: StyleDecl = {
@@ -1830,7 +1642,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
       property: "animationName",
       value: {
         type: "layers",
-        value: [{ type: "unparsed", value: "ws-kf-shared1" }],
+        value: [{ type: "unparsed", value: "-b2c3d4e5" }],
       },
     };
     const parentRef: StyleDecl = {
@@ -1839,7 +1651,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
       property: "animationName",
       value: {
         type: "layers",
-        value: [{ type: "unparsed", value: "ws-kf-shared1" }],
+        value: [{ type: "unparsed", value: "-b2c3d4e5" }],
       },
     };
     act(() => {
@@ -1863,13 +1675,13 @@ describe("Animations and Global Keyframes style panel sections", () => {
     const kfFirst: StyleDecl = {
       styleSourceId: "child-local",
       breakpointId: "base",
-      property: "@keyframes ws-kf-first1",
+      property: "@keyframes -a1b2c3d4",
       value: kfValue,
     };
     const kfSecond: StyleDecl = {
       styleSourceId: "child-local",
       breakpointId: "base",
-      property: "@keyframes ws-kf-second1",
+      property: "@keyframes -b2c3d4e5",
       value: kfValue,
     };
     const multiName: StyleDecl = {
@@ -1879,8 +1691,8 @@ describe("Animations and Global Keyframes style panel sections", () => {
       value: {
         type: "layers",
         value: [
-          { type: "unparsed", value: "ws-kf-first1" },
-          { type: "unparsed", value: "ws-kf-second1" },
+          { type: "unparsed", value: "-a1b2c3d4" },
+          { type: "unparsed", value: "-b2c3d4e5" },
         ],
       },
     };
@@ -1960,7 +1772,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
       type: "layers",
       value: [
         { type: "keyword", value: "none" },
-        { type: "unparsed", value: "ws-kf-second1" },
+        { type: "unparsed", value: "-b2c3d4e5" },
       ],
     });
     expect($styles.get().get(getStyleDeclKey(multiDuration))?.value).toEqual(
@@ -1983,8 +1795,8 @@ describe("Animations and Global Keyframes style panel sections", () => {
           value: {
             type: "layers",
             value: [
-              { type: "unparsed", value: "ws-kf-second1" },
-              { type: "unparsed", value: "ws-kf-second1" },
+              { type: "unparsed", value: "-b2c3d4e5" },
+              { type: "unparsed", value: "-b2c3d4e5" },
             ],
           },
         })
@@ -2006,13 +1818,13 @@ describe("Animations and Global Keyframes style panel sections", () => {
       type: "layers",
       value: [
         { type: "keyword", value: "none" },
-        { type: "unparsed", value: "ws-kf-second1" },
+        { type: "unparsed", value: "-b2c3d4e5" },
       ],
     });
     expect($styles.get().has(getStyleDeclKey(kfSecond))).toBe(true);
   });
 
-  test("shows error tooltips for invalid syntax, reserved local hash names, and duplicate names while allowing ws-kf-* as global names", async () => {
+  test("shows error tooltips for invalid syntax and duplicate names while allowing ordinary hash-looking and ws-kf-* global names", async () => {
     setupProject();
     selectInstance([ROOT_INSTANCE_ID]);
 
@@ -2040,12 +1852,16 @@ describe("Animations and Global Keyframes style panel sections", () => {
 
     const getErrorTooltipText = () =>
       document.body.querySelector('[role="tooltip"]')?.textContent ?? null;
+    const getRootFadeName = () => {
+      const decl = $styles.get().get("root-local:base:@keyframes -a1b2c3d4:");
+      return decl !== undefined && isGlobalKeyframesValue(decl.value)
+        ? decl.value.name
+        : undefined;
+    };
 
     // Product contract: exact approved user-facing error copy.
     const syntaxError =
       "Use a CSS identifier, such as `fade-in`. Spaces and reserved names such as `none`, `default`, and `inherit` aren’t allowed.";
-    const localSuffixError =
-      "This name is reserved for a unique local keyframe.";
     const duplicateError = "A global keyframe with this name already exists.";
 
     // 1. Invalid syntax (spaces) via Enter shows syntax error tooltip and preserves draft text
@@ -2061,7 +1877,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     });
     expect(nameInput!.value).toBe("fade in");
     expect(nameInput!.getAttribute("data-color")).toBe("error");
-    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
+    expect(getRootFadeName()).toBe("fadeIn");
 
     // 2. Editing clears error; reserved CSS name via blur shows syntax error tooltip
     act(() => {
@@ -2078,36 +1894,11 @@ describe("Animations and Global Keyframes style panel sections", () => {
       expect(getErrorTooltipText()).toBe(syntaxError);
     });
     expect(nameInput!.value).toBe("none");
-    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
+    expect(getRootFadeName()).toBe("fadeIn");
 
-    // 3. Reserved suffixed local hash names (named and unnamed) show the reserved tooltip
+    // 3. Existing global keyframe name shows duplicate-specific tooltip
     act(() => {
       nameInput!.focus();
-      setInputValue(nameInput!, "fade-in-a1b2c3d4");
-      nameInput!.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-      );
-    });
-    await vi.waitFor(() => {
-      expect(getErrorTooltipText()).toBe(localSuffixError);
-    });
-    expect(nameInput!.value).toBe("fade-in-a1b2c3d4");
-    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
-
-    act(() => {
-      setInputValue(nameInput!, "-a1b2c3d4");
-      nameInput!.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-      );
-    });
-    await vi.waitFor(() => {
-      expect(getErrorTooltipText()).toBe(localSuffixError);
-    });
-    expect(nameInput!.value).toBe("-a1b2c3d4");
-    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
-
-    // 4. Existing global keyframe name shows duplicate-specific tooltip
-    act(() => {
       setInputValue(nameInput!, "hiddenGlobal");
       nameInput!.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
@@ -2117,9 +1908,9 @@ describe("Animations and Global Keyframes style panel sections", () => {
       expect(getErrorTooltipText()).toBe(duplicateError);
     });
     expect(nameInput!.value).toBe("hiddenGlobal");
-    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
+    expect(getRootFadeName()).toBe("fadeIn");
 
-    // 5. Escape reverts to current name and dismisses error tooltip
+    // 4. Escape reverts to current name and dismisses error tooltip
     act(() => {
       nameInput!.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
@@ -2131,42 +1922,24 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(nameInput!.value).toBe("fadeIn");
     expect(nameInput!.getAttribute("data-color")).toBeNull();
 
-    // 6. Valid CSS identifier (including legacy ws-kf-* prefix) commits cleanly without an error tooltip
-    act(() => {
-      nameInput!.focus();
-      setInputValue(nameInput!, "ws-kf-custom");
-      nameInput!.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-      );
-    });
-    expect(getErrorTooltipText()).toBeNull();
-    expect($styles.get().has("root-local:base:@keyframes ws-kf-custom:")).toBe(
-      true
-    );
-    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(false);
-    expect(container.textContent).toContain("ws-kf-custom");
-
-    // And another valid CSS identifier commits cleanly on the renamed keyframe
-    const currentLabel = Array.from(
-      document.body.querySelectorAll("label")
-    ).find((label) => label.textContent === "Name" && label.htmlFor !== "");
-    expect(currentLabel).toBeDefined();
-    const currentInput = document.getElementById(
-      currentLabel!.htmlFor
-    ) as HTMLInputElement | null;
-    expect(currentInput).not.toBeNull();
-    act(() => {
-      currentInput!.focus();
-      setInputValue(currentInput!, "fade-in");
-      currentInput!.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-      );
-    });
-    expect(getErrorTooltipText()).toBeNull();
-    expect($styles.get().has("root-local:base:@keyframes fade-in:")).toBe(true);
-    expect($styles.get().has("root-local:base:@keyframes ws-kf-custom:")).toBe(
-      false
-    );
+    // 5. Ordinary hash-looking global names and ws-kf-* prefix commit cleanly on the same stable ID
+    for (const allowedName of [
+      "fade-in-a1b2c3d4",
+      "-a1b2c3d4",
+      "ws-kf-custom",
+      "fade-in",
+    ]) {
+      act(() => {
+        nameInput!.focus();
+        setInputValue(nameInput!, allowedName);
+        nameInput!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+        );
+      });
+      expect(getErrorTooltipText()).toBeNull();
+      expect(getRootFadeName()).toBe(allowedName);
+      expect(container.textContent).toContain(allowedName);
+    }
   });
 
   test("shows syntax error tooltip in Animations keyframe-name input while preserving revert and selection behavior", async () => {
@@ -2209,8 +1982,8 @@ describe("Animations and Global Keyframes style panel sections", () => {
         ? decl.value.value[0].value
         : undefined;
     };
-    const originalName = getChildAnimationName();
-    expect(originalName).toBeDefined();
+    const originalId = getChildAnimationName();
+    expect(originalId).toMatch(/^k[0-9a-z]+$/);
 
     const getErrorTooltipText = () =>
       document.body.querySelector('[role="tooltip"]')?.textContent ?? null;
@@ -2232,9 +2005,9 @@ describe("Animations and Global Keyframes style panel sections", () => {
     });
     expect(nameInput!.value).toBe("Animation 1");
     expect(nameInput!.getAttribute("data-color")).toBe("error");
-    expect(getChildAnimationName()).toBe(originalName);
+    expect(getChildAnimationName()).toBe(originalId);
 
-    // 2. Typing clears tooltip; valid custom local name commits
+    // 2. Typing clears tooltip; valid non-global identifier reverts without renaming local keyframe
     act(() => {
       setInputValue(nameInput!, "Hero-fade");
     });
@@ -2247,10 +2020,8 @@ describe("Animations and Global Keyframes style panel sections", () => {
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
       );
     });
-    const renamedLocal = getChildAnimationName();
-    expect(renamedLocal).toBeDefined();
-    expect(getLocalKeyframesCustomName(renamedLocal!)).toBe("Hero-fade");
-    expect(nameInput!.value).toBe("Hero-fade");
+    expect(getChildAnimationName()).toBe(originalId);
+    expect(nameInput!.value).toBe("Animation 1");
     expect(getErrorTooltipText()).toBeNull();
 
     // 3. Reserved CSS keyword via blur shows syntax error tooltip and reverts to current label
@@ -2262,8 +2033,8 @@ describe("Animations and Global Keyframes style panel sections", () => {
     await vi.waitFor(() => {
       expect(getErrorTooltipText()).toBe(syntaxError);
     });
-    expect(nameInput!.value).toBe("Hero-fade");
-    expect(getChildAnimationName()).toBe(renamedLocal);
+    expect(nameInput!.value).toBe("Animation 1");
+    expect(getChildAnimationName()).toBe(originalId);
 
     // 4. Escape clears error tooltip
     act(() => {
@@ -2328,6 +2099,121 @@ describe("Animations and Global Keyframes style panel sections", () => {
     await vi.waitFor(() => {
       expect(getErrorTooltipText()).toBeNull();
     });
-    expect(isLocalKeyframesName(getChildAnimationName()!)).toBe(true);
+    const switchedBackId = getChildAnimationName();
+    expect(switchedBackId).toMatch(/^k[0-9a-z]+$/);
+    const switchedBackDecl = $styles.get().get(
+      getStyleDeclKey({
+        styleSourceId: "child-local",
+        breakpointId: "base",
+        property: `@keyframes ${switchedBackId}`,
+      })
+    );
+    expect(
+      switchedBackDecl !== undefined &&
+        isLocalKeyframesValue(switchedBackDecl.value)
+    ).toBe(true);
+  });
+
+  test("marks root token global keyframe as overwritten when a later root source overrides the same authored name under a different internal ID", () => {
+    const tokenKeyframes: KeyframesValue = {
+      type: "keyframes",
+      name: "fadeIn",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.1 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    };
+    const localKeyframes: KeyframesValue = {
+      type: "keyframes",
+      name: "fadeIn",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.6 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    };
+    const tokenDecl: StyleDecl = {
+      styleSourceId: "root-token",
+      breakpointId: "base",
+      property: "@keyframes ktoken1",
+      value: tokenKeyframes,
+    };
+    const localDecl: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes klocal2",
+      value: localKeyframes,
+    };
+
+    setupProject();
+    $styleSources.set(
+      new Map([
+        ["root-token", { id: "root-token", type: "token", name: "Theme" }],
+        ["root-local", { id: "root-local", type: "local" }],
+        ["body-local", { id: "body-local", type: "local" }],
+        ["parent-local", { id: "parent-local", type: "local" }],
+        ["child-local", { id: "child-local", type: "local" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-token", "root-local"],
+          },
+        ],
+        ["bodyId", { instanceId: "bodyId", values: ["body-local"] }],
+        ["parentId", { instanceId: "parentId", values: ["parent-local"] }],
+        ["childId", { instanceId: "childId", values: ["child-local"] }],
+      ])
+    );
+    $styles.set(
+      new Map([
+        [getStyleDeclKey(tokenDecl), tokenDecl],
+        [getStyleDeclKey(localDecl), localDecl],
+      ])
+    );
+    selectInstance([ROOT_INSTANCE_ID]);
+    $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-token"]]));
+
+    const globals = $globalKeyframes.get();
+    expect(globals).toHaveLength(1);
+    expect(globals[0]?.id).toBe("ktoken1");
+    expect(globals[0]?.property).toBe("@keyframes ktoken1");
+    expect(globals[0]?.value).toEqual(tokenKeyframes);
+    expect(globals[0]?.declaration.source).toMatchObject({
+      name: "overwritten",
+      styleSourceId: "root-local",
+      breakpointId: "base",
+    });
+
+    // Render the section while root-token is selected and verify delete removes ktoken1 (not klocal2)
+    const container = renderSection(<KeyframesSection />);
+    const itemButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button")
+    ).filter((button) => button.getAttribute("aria-haspopup") === null);
+    // Delete button is the last action button on the single global keyframe row
+    const rowDeleteButton = itemButtons.at(-1);
+    expect(rowDeleteButton?.disabled).toBe(false);
+
+    act(() => {
+      rowDeleteButton?.click();
+    });
+
+    expect($styles.get().has(getStyleDeclKey(tokenDecl))).toBe(false);
+    expect($styles.get().has(getStyleDeclKey(localDecl))).toBe(true);
   });
 });

@@ -1,15 +1,14 @@
 import { describe, expect, test } from "vitest";
 import {
   calcKeyframeOffsets,
-  createLocalKeyframesName,
+  createKeyframesId,
   formatKeyframeOffset,
-  getLocalKeyframesCustomName,
-  getKeyframesName,
+  getKeyframesCssName,
+  getKeyframesId,
   isAllowedKeyframesScope,
+  isGlobalKeyframesValue,
   isKeyframesProperty,
-  isLegacyLocalKeyframesName,
-  isLocalKeyframesName,
-  LOCAL_KEYFRAMES_PREFIX,
+  isLocalKeyframesValue,
   isValidKeyframesName,
   toKeyframesProperty,
 } from "./keyframes";
@@ -19,17 +18,55 @@ import { toValue } from "./to-value";
 import { styleValue, type KeyframesValue } from "../schema";
 
 describe("keyframes helpers", () => {
-  test("property helpers preserve authored case", () => {
-    const property = toKeyframesProperty("fadeIn");
-    expect(property).toBe("@keyframes fadeIn");
+  test("property helpers preserve stable internal IDs and resolve emitted CSS names", () => {
+    const id = createKeyframesId("fadeIn");
+    const property = toKeyframesProperty(id);
+    expect(property).toBe(`@keyframes ${id}`);
     expect(isKeyframesProperty(property)).toBe(true);
     expect(isKeyframesProperty("animation-name")).toBe(false);
-    expect(getKeyframesName(property)).toBe("fadeIn");
-    expect(hyphenateProperty(property)).toBe("@keyframes fadeIn");
+    expect(getKeyframesId(property)).toBe(id);
+    expect(hyphenateProperty(property)).toBe(property);
+
+    const localValue: KeyframesValue = { type: "keyframes", value: [] };
+    const globalValue: KeyframesValue = {
+      type: "keyframes",
+      name: "fadeIn",
+      value: [],
+    };
+    expect(getKeyframesCssName(property, localValue)).toBe(id);
+    expect(getKeyframesCssName(property, globalValue)).toBe("fadeIn");
   });
 
-  test("validates keyframe names, suffixed local hash helpers, and legacy ws-kf-* compatibility", () => {
-    expect(LOCAL_KEYFRAMES_PREFIX).toBe("ws-kf-");
+  test("validates keyframe names, stable IDs, and name-based global vs local scope", () => {
+    const localValue: KeyframesValue = { type: "keyframes", value: [] };
+    const globalValue: KeyframesValue = {
+      type: "keyframes",
+      name: "fadeIn",
+      value: [],
+    };
+    const hashLookingGlobalValue: KeyframesValue = {
+      type: "keyframes",
+      name: "hero-a1b2c3d4",
+      value: [],
+    };
+    const dashHashGlobalValue: KeyframesValue = {
+      type: "keyframes",
+      name: "-a1b2c3d4",
+      value: [],
+    };
+    expect(isGlobalKeyframesValue(globalValue)).toBe(true);
+    expect(isLocalKeyframesValue(globalValue)).toBe(false);
+    expect(isGlobalKeyframesValue(localValue)).toBe(false);
+    expect(isLocalKeyframesValue(localValue)).toBe(true);
+    expect(isLocalKeyframesValue({ type: "keyword", value: "none" })).toBe(
+      false
+    );
+    expect(isGlobalKeyframesValue({ type: "keyword", value: "none" })).toBe(
+      false
+    );
+    expect(styleValue.safeParse(localValue).success).toBe(true);
+    expect(styleValue.safeParse(globalValue).success).toBe(true);
+
     expect(isValidKeyframesName("fadeIn")).toBe(true);
     expect(isValidKeyframesName("slide-up_2")).toBe(true);
     expect(isValidKeyframesName("-custom")).toBe(true);
@@ -45,101 +82,54 @@ describe("keyframes helpers", () => {
     expect(isValidKeyframesName("fade;}")).toBe(false);
     expect(isValidKeyframesName("123anim")).toBe(false);
 
-    // Hash-like ids are still hashed so output format does not depend on input shape.
-    const hashLikeIdName = createLocalKeyframesName("a1b2c3d4");
-    expect(hashLikeIdName).not.toBe("-a1b2c3d4");
-    expect(hashLikeIdName).toMatch(/^-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/);
-    expect(createLocalKeyframesName("a1b2c3d4", "fade-in")).toMatch(
-      /^fade-in-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/
-    );
-    expect(isValidKeyframesName(hashLikeIdName)).toBe(true);
-    expect(isLocalKeyframesName(hashLikeIdName)).toBe(true);
-    expect(getLocalKeyframesCustomName(hashLikeIdName)).toBeUndefined();
+    // Hash-like seeds are still hashed so output format does not depend on input shape.
+    const hashLikeId = createKeyframesId("a1b2c3d4");
+    expect(hashLikeId).not.toBe("a1b2c3d4");
+    expect(hashLikeId).toMatch(/^k[0-9a-z]+$/);
+    expect(isValidKeyframesName(hashLikeId)).toBe(true);
 
-    // Arbitrary ids hash deterministically via @emotion/hash to -[a-f][0-9a-f]{7} with >= 1 digit
-    const localName = createLocalKeyframesName("abc-123");
-    expect(localName).toBe("-cc9f1398");
-    expect(localName).toMatch(/^-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/);
-    expect(createLocalKeyframesName("abc-123")).toBe(localName);
-    expect(createLocalKeyframesName("abcdefghijklmnop")).not.toBe(localName);
-    expect(isValidKeyframesName(localName)).toBe(true);
-    expect(isLocalKeyframesName(localName)).toBe(true);
-    expect(getLocalKeyframesCustomName(localName)).toBeUndefined();
+    // Arbitrary seeds hash deterministically via @emotion/hash with a single-letter prefix
+    const stableId = createKeyframesId("abc-123");
+    expect(stableId).toMatch(/^k[0-9a-z]+$/);
+    expect(createKeyframesId("abc-123")).toBe(stableId);
+    expect(createKeyframesId("abcdefghijklmnop")).not.toBe(stableId);
+    expect(isValidKeyframesName(stableId)).toBe(true);
 
-    const symbolIdName = createLocalKeyframesName("!!!");
-    expect(symbolIdName).toBe("-b316f72c");
-    expect(symbolIdName).toMatch(/^-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/);
-    expect(isValidKeyframesName(symbolIdName)).toBe(true);
-    expect(isLocalKeyframesName(symbolIdName)).toBe(true);
+    const symbolId = createKeyframesId("!!!");
+    expect(symbolId).toMatch(/^k[0-9a-z]+$/);
+    expect(isValidKeyframesName(symbolId)).toBe(true);
 
-    // Covers empty id (0-padded, leading digit normalized to [a-f]) and all-letter raw hex (digit injected)
-    expect(createLocalKeyframesName("")).toBe("-a0000000");
-    expect(isValidKeyframesName(createLocalKeyframesName(""))).toBe(true);
-    expect(isLocalKeyframesName(createLocalKeyframesName(""))).toBe(true);
-    const allLetterRawHexName = createLocalKeyframesName("k4938");
-    expect(allLetterRawHexName).toBe("-bdfffcb7");
-    expect(isValidKeyframesName(allLetterRawHexName)).toBe(true);
-    expect(isLocalKeyframesName(allLetterRawHexName)).toBe(true);
+    // Empty seed hashes to "0" in @emotion/hash, prefixed with "k" so it stays a valid CSS identifier.
+    expect(createKeyframesId("")).toBe("k0");
+    expect(isValidKeyframesName(createKeyframesId(""))).toBe(true);
 
-    const namedLocalName = createLocalKeyframesName("abcdefgh", "hero-fade");
-    expect(namedLocalName).toBe("hero-fade-d4a7f137");
-    expect(namedLocalName).toMatch(
-      /^hero-fade-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/
-    );
-    expect(isValidKeyframesName(namedLocalName)).toBe(true);
-    expect(isLocalKeyframesName(namedLocalName)).toBe(true);
-    expect(getLocalKeyframesCustomName(namedLocalName)).toBe("hero-fade");
+    // Scope depends strictly on authored name presence, NOT on ID/hash shape.
+    expect(isAllowedKeyframesScope(stableId, globalValue, true)).toBe(true);
+    expect(isAllowedKeyframesScope(stableId, globalValue, false)).toBe(false);
     expect(
-      getLocalKeyframesCustomName(createLocalKeyframesName("abc", "hero-fade"))
-    ).toBe("hero-fade");
+      isAllowedKeyframesScope(stableId, hashLookingGlobalValue, true)
+    ).toBe(true);
     expect(
-      getLocalKeyframesCustomName(createLocalKeyframesName("abc", "animation"))
-    ).toBe("animation");
+      isAllowedKeyframesScope(stableId, hashLookingGlobalValue, false)
+    ).toBe(false);
+    expect(isAllowedKeyframesScope(stableId, dashHashGlobalValue, true)).toBe(
+      true
+    );
+    expect(isAllowedKeyframesScope(stableId, dashHashGlobalValue, false)).toBe(
+      false
+    );
     expect(
-      getLocalKeyframesCustomName(createLocalKeyframesName("abc", "--custom"))
-    ).toBe("--custom");
-    const newNameWithLegacyPrefix = createLocalKeyframesName(
-      "a1b2c3d4",
-      "ws-kf-hero"
-    );
-    expect(newNameWithLegacyPrefix).toMatch(
-      /^ws-kf-hero-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/
-    );
-    expect(getLocalKeyframesCustomName(newNameWithLegacyPrefix)).toBe(
-      "ws-kf-hero"
-    );
+      isAllowedKeyframesScope(
+        stableId,
+        { type: "keyframes", name: "bad name", value: [] },
+        true
+      )
+    ).toBe(false);
 
-    // Ordinary global names, 8-letter words, dates, and all-letter hex words are NOT local
-    expect(isLocalKeyframesName("fadeIn")).toBe(false);
-    expect(isLocalKeyframesName("slide-out-backward")).toBe(false);
-    expect(isLocalKeyframesName("accordion-collapse")).toBe(false);
-    expect(isLocalKeyframesName("hero-20250101")).toBe(false);
-    expect(isLocalKeyframesName("fade-in-deadbeef")).toBe(false);
-    expect(isLocalKeyframesName("fade-in-1234abcd")).toBe(false);
-    expect(isLocalKeyframesName("--a1b2c3d4")).toBe(false);
-    expect(isLocalKeyframesName("none-a1b2c3d4")).toBe(false);
-
-    // Legacy ws-kf-* prefix is no longer reserved for new global names,
-    // while saved legacy ws-kf-* names remain recognized for compatibility.
-    expect(isLocalKeyframesName("ws-kf-custom")).toBe(false);
-    expect(isLegacyLocalKeyframesName("ws-kf-custom")).toBe(true);
-    expect(isAllowedKeyframesScope("ws-kf-custom", true)).toBe(true);
-    expect(isAllowedKeyframesScope("ws-kf-local1", false)).toBe(true);
-    expect(isAllowedKeyframesScope("fadeIn", false)).toBe(false);
-    expect(isLegacyLocalKeyframesName("ws-kf-abc-123")).toBe(true);
-    expect(getLocalKeyframesCustomName("ws-kf-abc-123")).toBeUndefined();
-    expect(isLocalKeyframesName("ws-kf-a1b2c3d4")).toBe(true);
-    expect(isLegacyLocalKeyframesName("ws-kf-a1b2c3d4")).toBe(true);
-    expect(getLocalKeyframesCustomName("ws-kf-a1b2c3d4")).toBeUndefined();
-    expect(isLegacyLocalKeyframesName("ws-kf-hero-fade-abcdefgh")).toBe(true);
-    expect(getLocalKeyframesCustomName("ws-kf-hero-fade-abcdefgh")).toBe(
-      "hero-fade"
-    );
-    expect(getLocalKeyframesCustomName("ws-kf---custom-abcdefgh")).toBe(
-      "--custom"
-    );
-    expect(isLegacyLocalKeyframesName("ws-kf-bad name")).toBe(true);
-    expect(isAllowedKeyframesScope("ws-kf-bad name", false)).toBe(false);
+    // Local definitions (no authored name) are allowed on both root and non-root.
+    expect(isAllowedKeyframesScope(stableId, localValue, true)).toBe(true);
+    expect(isAllowedKeyframesScope(stableId, localValue, false)).toBe(true);
+    expect(isAllowedKeyframesScope("bad id", localValue, false)).toBe(false);
   });
 
   test("computes and formats auto and explicit offsets", () => {
@@ -181,7 +171,7 @@ describe("keyframes helpers", () => {
     const labeledLayers = {
       type: "layers" as const,
       value: [
-        { type: "unparsed" as const, value: "ws-kf-abc", label: "Hero fade" },
+        { type: "unparsed" as const, value: "-a1b2c3d4", label: "Hero fade" },
         { type: "unparsed" as const, value: "fadeIn", label: "Card pulse" },
         { type: "keyword" as const, value: "none", label: "Disabled slot" },
         { type: "var" as const, value: "custom-anim", label: "Token anim" },
@@ -189,7 +179,7 @@ describe("keyframes helpers", () => {
     };
     expect(styleValue.safeParse(labeledLayers).success).toBe(true);
     expect(toValue(labeledLayers)).toBe(
-      "ws-kf-abc, fadeIn, none, var(--custom-anim)"
+      "-a1b2c3d4, fadeIn, none, var(--custom-anim)"
     );
 
     const sheet = createRegularStyleSheet({ name: "test" });

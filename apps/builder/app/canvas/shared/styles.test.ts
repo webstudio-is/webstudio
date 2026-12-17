@@ -1250,7 +1250,7 @@ describe("simulateConditionBreakpoints", () => {
   });
 });
 
-test("canvas styles emit literal Global Root @keyframes and private local suffixed and legacy ws-kf-* @keyframes while ignoring non-root named and stateful @keyframes", async () => {
+test("canvas styles emit literal Global Root @keyframes and private local @keyframes while ignoring non-root named and stateful @keyframes", async () => {
   const previous = {
     breakpoints: $breakpoints.get(),
     styleSources: $styleSources.get(),
@@ -1276,39 +1276,51 @@ test("canvas styles emit literal Global Root @keyframes and private local suffix
     const rootGlobalKf = createStyleDecl({
       styleSourceId: "root-local",
       breakpointId: "base",
-      property: "@keyframes fadeIn",
+      property: "@keyframes -a1b2c3d4",
+      value: { ...kfValue, name: "fadeIn" },
+    });
+    const rootHashNamedGlobalKf = createStyleDecl({
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes -b1c2d3e4",
+      value: { ...kfValue, name: "hero-d4e5f6a7" },
+    });
+    const rootLocalKf = createStyleDecl({
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes -e1f2a3b4",
       value: kfValue,
     });
     const rootMobileKf = createStyleDecl({
       styleSourceId: "root-local",
       breakpointId: "mobile",
-      property: "@keyframes mobilePop",
-      value: kfValue,
+      property: "@keyframes -b2c3d4e5",
+      value: { ...kfValue, name: "mobilePop" },
     });
     const rootStatefulKf = createStyleDecl({
       styleSourceId: "root-local",
       breakpointId: "base",
       state: ":hover",
-      property: "@keyframes invalidStateful",
-      value: kfValue,
+      property: "@keyframes -c2d3e4f5",
+      value: { ...kfValue, name: "invalidStateful" },
     });
     const boxLocalKf = createStyleDecl({
       styleSourceId: "box-local",
       breakpointId: "base",
-      property: "@keyframes box-intro-a1b2c3d4",
-      value: kfValue,
-    });
-    const boxLegacyLocalKf = createStyleDecl({
-      styleSourceId: "box-local",
-      breakpointId: "base",
-      property: "@keyframes ws-kf-box1",
+      property: "@keyframes -d1e2f3a4",
       value: kfValue,
     });
     const boxNonRootNamedKf = createStyleDecl({
       styleSourceId: "box-local",
       breakpointId: "base",
-      property: "@keyframes leakedGlobal",
-      value: kfValue,
+      property: "@keyframes -d2e3f4a5",
+      value: { ...kfValue, name: "leakedGlobal" },
+    });
+    const boxNonRootHashedGlobalKf = createStyleDecl({
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "@keyframes -e5f6a7b8",
+      value: { ...kfValue, name: "fake-box-e5f6a7b8" },
     });
     const tagLocalKf = createStyleDecl({
       styleSourceId: "tag-div",
@@ -1316,17 +1328,11 @@ test("canvas styles emit literal Global Root @keyframes and private local suffix
       property: "@keyframes -c3d4e5f6",
       value: kfValue,
     });
-    const tagLegacyLocalKf = createStyleDecl({
-      styleSourceId: "tag-div",
-      breakpointId: "base",
-      property: "@keyframes ws-kf-tag1",
-      value: kfValue,
-    });
     const tagNonLocalKf = createStyleDecl({
       styleSourceId: "tag-div",
       breakpointId: "base",
-      property: "@keyframes tagLeaked",
-      value: kfValue,
+      property: "@keyframes -f1a2b3c4",
+      value: { ...kfValue, name: "tagLeaked" },
     });
     const animDecl = createStyleDecl({
       styleSourceId: "box-local",
@@ -1335,8 +1341,7 @@ test("canvas styles emit literal Global Root @keyframes and private local suffix
       value: {
         type: "layers",
         value: [
-          { type: "unparsed", value: "box-intro-a1b2c3d4", label: "Box intro" },
-          { type: "unparsed", value: "ws-kf-box1" },
+          { type: "unparsed", value: "-d1e2f3a4", label: "Box intro" },
           { type: "unparsed", value: "fadeIn", label: "Global fade" },
         ],
       },
@@ -1365,15 +1370,16 @@ test("canvas styles emit literal Global Root @keyframes and private local suffix
     );
     $styles.set(
       new Map([
-        ["root-local:base:@keyframes fadeIn:", rootGlobalKf],
-        ["root-local:mobile:@keyframes mobilePop:", rootMobileKf],
-        ["root-local:base:@keyframes invalidStateful::hover", rootStatefulKf],
-        ["box-local:base:@keyframes box-intro-a1b2c3d4:", boxLocalKf],
-        ["box-local:base:@keyframes ws-kf-box1:", boxLegacyLocalKf],
-        ["box-local:base:@keyframes leakedGlobal:", boxNonRootNamedKf],
+        ["root-local:base:@keyframes -a1b2c3d4:", rootGlobalKf],
+        ["root-local:base:@keyframes -b1c2d3e4:", rootHashNamedGlobalKf],
+        ["root-local:base:@keyframes -e1f2a3b4:", rootLocalKf],
+        ["root-local:mobile:@keyframes -b2c3d4e5:", rootMobileKf],
+        ["root-local:base:@keyframes -c2d3e4f5::hover", rootStatefulKf],
+        ["box-local:base:@keyframes -d1e2f3a4:", boxLocalKf],
+        ["box-local:base:@keyframes -d2e3f4a5:", boxNonRootNamedKf],
+        ["box-local:base:@keyframes -e5f6a7b8:", boxNonRootHashedGlobalKf],
         ["tag-div:base:@keyframes -c3d4e5f6:", tagLocalKf],
-        ["tag-div:base:@keyframes ws-kf-tag1:", tagLegacyLocalKf],
-        ["tag-div:base:@keyframes tagLeaked:", tagNonLocalKf],
+        ["tag-div:base:@keyframes -f1a2b3c4:", tagNonLocalKf],
         ["box-local:base:animationName:", animDecl],
       ])
     );
@@ -1389,20 +1395,21 @@ test("canvas styles emit literal Global Root @keyframes and private local suffix
         ?.textContent ?? "";
 
     expect(userCss).toContain("@keyframes fadeIn {");
+    expect(userCss).toContain("@keyframes hero-d4e5f6a7 {");
+    expect(userCss).toContain("@keyframes -e1f2a3b4 {");
     expect(userCss).toContain(
       "@media all and (max-width: 767px) {\n  @keyframes mobilePop {"
     );
-    expect(userCss).toContain("@keyframes box-intro-a1b2c3d4 {");
-    expect(userCss).toContain("@keyframes ws-kf-box1 {");
-    expect(userCss).toContain("box-intro-a1b2c3d4, ws-kf-box1, fadeIn");
+    expect(userCss).toContain("@keyframes -d1e2f3a4 {");
+    expect(userCss).toContain("-d1e2f3a4, fadeIn");
     expect(userCss).not.toContain("--ws-kf-");
     expect(userCss).not.toContain("invalidStateful");
     expect(userCss).not.toContain("leakedGlobal");
+    expect(userCss).not.toContain("fake-box-e5f6a7b8");
     expect(userCss).not.toContain("Box intro");
     expect(userCss).not.toContain("Global fade");
 
     expect(tagCss).toContain("@keyframes -c3d4e5f6 {");
-    expect(tagCss).toContain("@keyframes ws-kf-tag1 {");
     expect(tagCss).not.toContain("tagLeaked");
   } finally {
     unsubscribe();
@@ -1430,9 +1437,10 @@ test("ephemeral keyframe preview preserves Global Root cascade order and cleans 
     const tokenKf: StyleDecl = createStyleDecl({
       styleSourceId: "root-token",
       breakpointId: "base",
-      property: "@keyframes shared",
+      property: "@keyframes -a1b2c3d4",
       value: {
         type: "keyframes",
+        name: "shared",
         value: [
           {
             offset: 0,
@@ -1444,9 +1452,10 @@ test("ephemeral keyframe preview preserves Global Root cascade order and cleans 
     const localKf: StyleDecl = createStyleDecl({
       styleSourceId: "root-local",
       breakpointId: "base",
-      property: "@keyframes shared",
+      property: "@keyframes -a1b2c3d4",
       value: {
         type: "keyframes",
+        name: "shared",
         value: [
           {
             offset: 0,
@@ -1488,8 +1497,8 @@ test("ephemeral keyframe preview preserves Global Root cascade order and cleans 
     );
     $styles.set(
       new Map([
-        ["root-token:base:@keyframes shared:", tokenKf],
-        ["root-local:base:@keyframes shared:", localKf],
+        ["root-token:base:@keyframes -a1b2c3d4:", tokenKf],
+        ["root-local:base:@keyframes -a1b2c3d4:", localKf],
       ])
     );
     $allSelectedInstanceSelectors.set([[ROOT_INSTANCE_ID]]);

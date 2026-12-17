@@ -77,7 +77,7 @@ const Story = {
     padding: 0px
   }
 }
-@keyframes tabs-content-in-b16eecec {
+@keyframes k1d8by0c {
   0% {
     opacity: 0
   }
@@ -85,7 +85,7 @@ const Story = {
     opacity: 1
   }
 }
-@keyframes tabs-content-in-d750a73f {
+@keyframes k1nqpzr3 {
   0% {
     opacity: 0
   }
@@ -191,7 +191,7 @@ const Story = {
     outline: medium none currentcolor
   }
   .w-tab-content-1[data-state="active"] {
-    animation-name: tabs-content-in-b16eecec
+    animation-name: k1d8by0c
   }
   .w-tab-content-2 {
     margin-top: 0.5rem;
@@ -203,7 +203,7 @@ const Story = {
     outline: medium none currentcolor
   }
   .w-tab-content-2[data-state="active"] {
-    animation-name: tabs-content-in-d750a73f
+    animation-name: k1nqpzr3
   }
 }
       `}

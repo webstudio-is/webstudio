@@ -14,12 +14,14 @@ import {
   renameAnimationNamesInStyleValue,
 } from "@webstudio-is/css-data";
 import {
-  createLocalKeyframesName,
-  getKeyframesName,
-  getLocalKeyframesCustomName,
+  createKeyframesId,
+  getKeyframesCssName,
+  getKeyframesId,
+  isGlobalKeyframesValue,
   isKeyframesProperty,
-  isLocalKeyframesName,
+  isLocalKeyframesValue,
   isStatelessKeyframesState,
+  toKeyframesProperty,
   toValue,
 } from "@webstudio-is/css-engine";
 import { produce } from "immer";
@@ -1384,13 +1386,14 @@ export const resolveFragmentRootStyleConflicts = ({
           mergedBreakpointIds.get(incomingStyle.breakpointId) ??
           incomingStyle.breakpointId;
         conflictingGlobalKeyframes.set(
-          `${targetBreakpointId}:${incomingStyle.property}`,
+          `${targetBreakpointId}:${incomingStyle.value.name}`,
           existingStyle
         );
       } else {
         droppedStyles.add(incomingStyle);
       }
     }
+    const targetStyleList = Array.from(targetData.styles.values());
     const nextStyles: StyleDecl[] = [];
     for (const style of fragment.styles) {
       if (droppedStyles.has(style)) {
@@ -1403,7 +1406,7 @@ export const resolveFragmentRootStyleConflicts = ({
         const targetBreakpointId =
           mergedBreakpointIds.get(style.breakpointId) ?? style.breakpointId;
         const existingWinnerStyle = conflictingGlobalKeyframes.get(
-          `${targetBreakpointId}:${style.property}`
+          `${targetBreakpointId}:${style.value.name}`
         );
         if (existingWinnerStyle !== undefined) {
           const incomingSource = fragmentStyleSourceById.get(
@@ -1415,13 +1418,12 @@ export const resolveFragmentRootStyleConflicts = ({
               : undefined;
           const existingTokenStyle =
             existingTokenId !== undefined
-              ? targetData.styles.get(
-                  getStyleDeclKey({
-                    ...style,
-                    styleSourceId: existingTokenId,
-                    breakpointId: targetBreakpointId,
-                    state: undefined,
-                  })
+              ? targetStyleList.find(
+                  (candidate) =>
+                    candidate.styleSourceId === existingTokenId &&
+                    candidate.breakpointId === targetBreakpointId &&
+                    isGlobalKeyframesDecl(candidate) &&
+                    candidate.value.name === style.value.name
                 )
               : undefined;
           if (
@@ -1429,7 +1431,11 @@ export const resolveFragmentRootStyleConflicts = ({
             toValue(existingTokenStyle.value) ===
               toValue(existingWinnerStyle.value)
           ) {
-            nextStyles.push({ ...style, value: existingTokenStyle.value });
+            nextStyles.push({
+              ...style,
+              property: existingTokenStyle.property,
+              value: existingTokenStyle.value,
+            });
           }
           continue;
         }
@@ -1447,6 +1453,8 @@ export const resolveFragmentRootStyleConflicts = ({
   // existing non-keyframe root styles on conflict.
 
   const usedKeyframeNames = new Set<string>();
+  const usedRootKeyframeIds = new Set<string>();
+  const targetRootKeyframeIds = new Set<string>();
   const targetRootSelection =
     targetData.styleSourceSelections.get(ROOT_INSTANCE_ID);
   if (targetRootSelection !== undefined) {
@@ -1455,9 +1463,13 @@ export const resolveFragmentRootStyleConflicts = ({
       if (
         targetRootSourceIds.has(style.styleSourceId) &&
         isKeyframesProperty(style.property) &&
+        style.value.type === "keyframes" &&
         isStatelessKeyframesState(style.state)
       ) {
-        usedKeyframeNames.add(getKeyframesName(style.property));
+        const id = getKeyframesId(style.property);
+        usedRootKeyframeIds.add(id);
+        targetRootKeyframeIds.add(id);
+        usedKeyframeNames.add(getKeyframesCssName(style.property, style.value));
       }
     }
   }
@@ -1465,32 +1477,58 @@ export const resolveFragmentRootStyleConflicts = ({
     if (
       incomingRootStyleSourceIds.has(style.styleSourceId) &&
       isKeyframesProperty(style.property) &&
+      style.value.type === "keyframes" &&
       isStatelessKeyframesState(style.state)
     ) {
-      usedKeyframeNames.add(getKeyframesName(style.property));
+      usedRootKeyframeIds.add(getKeyframesId(style.property));
+      usedKeyframeNames.add(getKeyframesCssName(style.property, style.value));
     }
   }
 
   const keyframeRenameMap = new Map<string, string>();
+  const collidingGlobalIdRemap = new Map<string, string>();
   const droppedNonKeyframeStyles = new Set<StyleDecl>();
   for (const { incomingStyle } of conflicts) {
     if (
       isKeyframesProperty(incomingStyle.property) &&
+      incomingStyle.value.type === "keyframes" &&
       isStatelessKeyframesState(incomingStyle.state)
     ) {
-      const oldName = getKeyframesName(incomingStyle.property);
-      if (keyframeRenameMap.has(oldName) === false) {
-        let newName: string;
-        if (isLocalKeyframesName(oldName)) {
-          const customName = getLocalKeyframesCustomName(oldName);
+      const incomingId = getKeyframesId(incomingStyle.property);
+      if (isLocalKeyframesValue(incomingStyle.value)) {
+        if (keyframeRenameMap.has(incomingId) === false) {
+          let newId: string;
           do {
-            newName = createLocalKeyframesName(createId("nano"), customName);
-          } while (usedKeyframeNames.has(newName));
-        } else {
-          newName = getUniqueNameWithSuffix(oldName, usedKeyframeNames);
+            newId = createKeyframesId(createId("nano"));
+          } while (
+            usedKeyframeNames.has(newId) ||
+            usedRootKeyframeIds.has(newId)
+          );
+          usedKeyframeNames.add(newId);
+          usedRootKeyframeIds.add(newId);
+          keyframeRenameMap.set(incomingId, newId);
         }
-        usedKeyframeNames.add(newName);
-        keyframeRenameMap.set(oldName, newName);
+      } else if (isGlobalKeyframesValue(incomingStyle.value)) {
+        const oldName = incomingStyle.value.name;
+        if (keyframeRenameMap.has(oldName) === false) {
+          const newName = getUniqueNameWithSuffix(oldName, usedKeyframeNames);
+          usedKeyframeNames.add(newName);
+          keyframeRenameMap.set(oldName, newName);
+        }
+        if (
+          targetRootKeyframeIds.has(incomingId) &&
+          collidingGlobalIdRemap.has(incomingId) === false
+        ) {
+          let newId: string;
+          do {
+            newId = createKeyframesId(createId("nano"));
+          } while (
+            usedKeyframeNames.has(newId) ||
+            usedRootKeyframeIds.has(newId)
+          );
+          usedRootKeyframeIds.add(newId);
+          collidingGlobalIdRemap.set(incomingId, newId);
+        }
       }
     } else {
       droppedNonKeyframeStyles.add(incomingStyle);
@@ -1508,15 +1546,27 @@ export const resolveFragmentRootStyleConflicts = ({
     if (droppedNonKeyframeStyles.has(style)) {
       continue;
     }
-    if (keyframeRenameMap.size === 0) {
+    if (keyframeRenameMap.size === 0 && collidingGlobalIdRemap.size === 0) {
       nextStyles.push(style);
       continue;
     }
     if (incomingRootStyleSourceIds.has(style.styleSourceId)) {
       const renamed = applyKeyframeRename(style, keyframeRenameMap);
+      let nextProperty = renamed.property;
+      if (
+        isKeyframesProperty(nextProperty) &&
+        isGlobalKeyframesValue(renamed.value)
+      ) {
+        const remappedId = collidingGlobalIdRemap.get(
+          getKeyframesId(nextProperty)
+        );
+        if (remappedId !== undefined) {
+          nextProperty = toKeyframesProperty(remappedId);
+        }
+      }
       nextStyles.push(
-        renamed.property !== style.property || renamed.value !== style.value
-          ? { ...style, property: renamed.property, value: renamed.value }
+        nextProperty !== style.property || renamed.value !== style.value
+          ? { ...style, property: nextProperty, value: renamed.value }
           : style
       );
       continue;

@@ -12,9 +12,8 @@ import {
 } from "./fragment";
 import { describe, expect, test } from "vitest";
 import {
-  createLocalKeyframesName,
+  createKeyframesId,
   createRegularStyleSheet,
-  getLocalKeyframesCustomName,
   type StyleProperty,
 } from "@webstudio-is/css-engine";
 import { createDefaultPages } from "@webstudio-is/project-build";
@@ -1460,7 +1459,19 @@ describe("keyframes", () => {
     return { targetData, baseBreakpointId };
   };
 
-  const createOpacityKeyframes = (
+  const createGlobalOpacityKeyframes = (
+    name: string,
+    ...opacities: number[]
+  ): StyleDecl["value"] => ({
+    type: "keyframes",
+    name,
+    value: opacities.map((value, index) => ({
+      offset: opacities.length === 1 ? 0 : index / (opacities.length - 1),
+      styles: { opacity: { type: "unit", unit: "number", value } },
+    })),
+  });
+
+  const createLocalOpacityKeyframes = (
     ...opacities: number[]
   ): StyleDecl["value"] => ({
     type: "keyframes",
@@ -1471,10 +1482,7 @@ describe("keyframes", () => {
   });
 
   test("resolves conflicting pasted global @keyframes with keepBoth while preserving row labels and cloning private local keyframes", () => {
-    const localKeyframeName = createLocalKeyframesName(
-      "localA123",
-      "Local-bounce"
-    );
+    const localKeyframeId = createKeyframesId("localA123");
     const { targetData, baseBreakpointId } =
       createTargetDataWithBaseBreakpoint();
     targetData.styleSources.set("root-local", {
@@ -1488,8 +1496,8 @@ describe("keyframes", () => {
     const existingFadeIn: StyleDecl = {
       styleSourceId: "root-local",
       breakpointId: baseBreakpointId,
-      property: "@keyframes fadeIn",
-      value: createOpacityKeyframes(0, 1),
+      property: `@keyframes ${createKeyframesId("target:fadeIn")}`,
+      value: createGlobalOpacityKeyframes("fadeIn", 0, 1),
     };
     targetData.styles.set(getStyleDeclKey(existingFadeIn), existingFadeIn);
 
@@ -1549,14 +1557,14 @@ describe("keyframes", () => {
         {
           styleSourceId: "in-root",
           breakpointId: baseBreakpointId,
-          property: "@keyframes fadeIn",
-          value: createOpacityKeyframes(0.3, 1),
+          property: `@keyframes ${createKeyframesId("incoming:fadeIn")}`,
+          value: createGlobalOpacityKeyframes("fadeIn", 0.3, 1),
         },
         {
           styleSourceId: "in-box",
           breakpointId: baseBreakpointId,
-          property: `@keyframes ${localKeyframeName}`,
-          value: existingFadeIn.value,
+          property: `@keyframes ${localKeyframeId}`,
+          value: createLocalOpacityKeyframes(0, 1),
         },
         {
           styleSourceId: "in-box",
@@ -1572,7 +1580,7 @@ describe("keyframes", () => {
               },
               {
                 type: "unparsed" as const,
-                value: localKeyframeName,
+                value: localKeyframeId,
               },
             ],
           },
@@ -1593,7 +1601,10 @@ describe("keyframes", () => {
     });
 
     expect(
-      resolved.styles.some((style) => style.property === "@keyframes fadeIn-1")
+      resolved.styles.some(
+        (style) =>
+          style.value.type === "keyframes" && style.value.name === "fadeIn-1"
+      )
     ).toBe(true);
     expect(resolved.props[0]).toEqual(
       expect.objectContaining({
@@ -1623,10 +1634,13 @@ describe("keyframes", () => {
     const rootStyleDecls = Array.from(targetData.styles.values()).filter(
       (style) => style.styleSourceId === "root-local"
     );
-    expect(rootStyleDecls.map((style) => style.property).sort()).toEqual([
-      "@keyframes fadeIn",
-      "@keyframes fadeIn-1",
-    ]);
+    expect(
+      rootStyleDecls
+        .map((style) =>
+          style.value.type === "keyframes" ? style.value.name : undefined
+        )
+        .sort()
+    ).toEqual(["fadeIn", "fadeIn-1"]);
 
     const pastedAnimDecl = Array.from(targetData.styles.values()).find(
       (style) => style.property === "animationName"
@@ -1641,13 +1655,8 @@ describe("keyframes", () => {
       const clonedLocalItem = pastedAnimDecl.value.value[1];
       expect(clonedLocalItem.type).toBe("unparsed");
       if (clonedLocalItem.type === "unparsed") {
-        expect(clonedLocalItem.value).toMatch(
-          /^Local-bounce-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/
-        );
-        expect(clonedLocalItem.value).not.toBe(localKeyframeName);
-        expect(getLocalKeyframesCustomName(clonedLocalItem.value)).toBe(
-          "Local-bounce"
-        );
+        expect(clonedLocalItem.value).toMatch(/^k[0-9a-z]+$/);
+        expect(clonedLocalItem.value).not.toBe(localKeyframeId);
         expect(
           Array.from(targetData.styles.values()).some(
             (style) => style.property === `@keyframes ${clonedLocalItem.value}`
@@ -1657,9 +1666,11 @@ describe("keyframes", () => {
     }
   });
 
-  test("preserves :root private ws-kf-* name when merging across projects and remaps colliding token ws-kf-* on fork", () => {
+  test("preserves :root private local keyframe ID when merging across projects and remaps colliding token local keyframe on fork", () => {
     const { targetData, baseBreakpointId } =
       createTargetDataWithBaseBreakpoint();
+    const rootLocalId = createKeyframesId("root1234");
+    const cardLocalId = createKeyframesId("card1234");
     targetData.styleSources.set("target-root-local", {
       type: "local",
       id: "target-root-local",
@@ -1676,20 +1687,20 @@ describe("keyframes", () => {
     const rootLocalKf: StyleDecl = {
       styleSourceId: "target-root-local",
       breakpointId: baseBreakpointId,
-      property: "@keyframes ws-kf-root1234",
-      value: createOpacityKeyframes(0.1),
+      property: `@keyframes ${rootLocalId}`,
+      value: createLocalOpacityKeyframes(0.1),
     };
     const tokenKf: StyleDecl = {
       styleSourceId: "existing-card-token",
       breakpointId: baseBreakpointId,
-      property: "@keyframes ws-kf-card1234",
-      value: createOpacityKeyframes(0),
+      property: `@keyframes ${cardLocalId}`,
+      value: createLocalOpacityKeyframes(0),
     };
     const tokenAnim: StyleDecl = {
       styleSourceId: "existing-card-token",
       breakpointId: baseBreakpointId,
       property: "animationName",
-      value: { type: "unparsed", value: "ws-kf-card1234" },
+      value: { type: "unparsed", value: cardLocalId },
     };
     targetData.styles.set(getStyleDeclKey(rootLocalKf), rootLocalKf);
     targetData.styles.set(getStyleDeclKey(tokenKf), tokenKf);
@@ -1721,20 +1732,20 @@ describe("keyframes", () => {
         {
           styleSourceId: "src-root-local",
           breakpointId: baseBreakpointId,
-          property: "@keyframes ws-kf-root1234",
-          value: createOpacityKeyframes(0.9),
+          property: `@keyframes ${rootLocalId}`,
+          value: createLocalOpacityKeyframes(0.9),
         },
         {
           styleSourceId: "src-card-token",
           breakpointId: baseBreakpointId,
-          property: "@keyframes ws-kf-card1234",
-          value: createOpacityKeyframes(0.5),
+          property: `@keyframes ${cardLocalId}`,
+          value: createLocalOpacityKeyframes(0.5),
         },
         {
           styleSourceId: "src-card-token",
           breakpointId: baseBreakpointId,
           property: "animationName",
-          value: { type: "unparsed", value: "ws-kf-card1234" },
+          value: { type: "unparsed", value: cardLocalId },
         },
       ],
       assets: [],
@@ -1748,17 +1759,17 @@ describe("keyframes", () => {
       conflictResolution: "theirs",
     });
 
-    // Merging into existing :root local style source must keep ws-kf-root1234 (no duplicate).
+    // Merging into existing :root local style source must keep the local keyframe ID (no duplicate).
     const rootKeyframes = Array.from(targetData.styles.values()).filter(
       (style) =>
         style.styleSourceId === "target-root-local" &&
         style.property.startsWith("@keyframes ")
     );
     expect(rootKeyframes.map((style) => style.property)).toEqual([
-      "@keyframes ws-kf-root1234",
+      `@keyframes ${rootLocalId}`,
     ]);
 
-    // Forked token ("Card-1") must remap its colliding ws-kf-card1234 keyframe.
+    // Forked token ("Card-1") must remap its colliding local keyframe.
     const forkedToken = Array.from(targetData.styleSources.values()).find(
       (source) => source.type === "token" && source.name === "Card-1"
     );
@@ -1772,7 +1783,7 @@ describe("keyframes", () => {
     const forkedAnim = forkedStyles.find(
       (style) => style.property === "animationName"
     );
-    expect(forkedKf?.property).not.toBe("@keyframes ws-kf-card1234");
+    expect(forkedKf?.property).not.toBe(`@keyframes ${cardLocalId}`);
     expect(forkedAnim?.value).toEqual({
       type: "unparsed",
       value: forkedKf?.property.slice("@keyframes ".length),
@@ -1780,10 +1791,10 @@ describe("keyframes", () => {
   });
 
   test("renames colliding local keyframes between two new tokens in the same fragment", () => {
-    const sharedLocalName = createLocalKeyframesName("dup12345", "card");
+    const sharedLocalId = createKeyframesId("dup12345");
     const { targetData, baseBreakpointId } =
       createTargetDataWithBaseBreakpoint();
-    const stopValue = createOpacityKeyframes(0, 1);
+    const stopValue = createLocalOpacityKeyframes(0, 1);
     const fragment: WebstudioFragment = {
       instances: [
         {
@@ -1810,26 +1821,26 @@ describe("keyframes", () => {
         {
           styleSourceId: "tok-a",
           breakpointId: baseBreakpointId,
-          property: `@keyframes ${sharedLocalName}`,
+          property: `@keyframes ${sharedLocalId}`,
           value: stopValue,
         },
         {
           styleSourceId: "tok-a",
           breakpointId: baseBreakpointId,
           property: "animationName",
-          value: { type: "unparsed", value: sharedLocalName },
+          value: { type: "unparsed", value: sharedLocalId },
         },
         {
           styleSourceId: "tok-b",
           breakpointId: baseBreakpointId,
-          property: `@keyframes ${sharedLocalName}`,
+          property: `@keyframes ${sharedLocalId}`,
           value: stopValue,
         },
         {
           styleSourceId: "tok-b",
           breakpointId: baseBreakpointId,
           property: "animationName",
-          value: { type: "unparsed", value: sharedLocalName },
+          value: { type: "unparsed", value: sharedLocalId },
         },
       ],
     };
@@ -1842,23 +1853,20 @@ describe("keyframes", () => {
       conflictResolution: "theirs",
     });
     const insertedKeyframes = Array.from(targetData.styles.values()).filter(
-      (decl) =>
-        /^@keyframes card-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/.test(
-          decl.property
-        )
+      (decl) => /^@keyframes k[0-9a-z]+$/.test(decl.property)
     );
     expect(insertedKeyframes).toHaveLength(2);
     expect(new Set(insertedKeyframes.map((decl) => decl.property)).size).toBe(
       2
     );
     for (const kfDecl of insertedKeyframes) {
-      const kfName = kfDecl.property.slice("@keyframes ".length);
+      const kfId = kfDecl.property.slice("@keyframes ".length);
       const animDecl = Array.from(targetData.styles.values()).find(
         (decl) =>
           decl.styleSourceId === kfDecl.styleSourceId &&
           decl.property === "animationName"
       );
-      expect(animDecl?.value).toEqual({ type: "unparsed", value: kfName });
+      expect(animDecl?.value).toEqual({ type: "unparsed", value: kfId });
     }
   });
 
@@ -1881,14 +1889,14 @@ describe("keyframes", () => {
     const existingKf: StyleDecl = {
       styleSourceId: "root-token",
       breakpointId: baseBreakpointId,
-      property: "@keyframes pulse",
-      value: createOpacityKeyframes(0.2),
+      property: `@keyframes ${createKeyframesId("token:pulse")}`,
+      value: createGlobalOpacityKeyframes("pulse", 0.2),
     };
-    const identicalKfValue = createOpacityKeyframes(0.5);
+    const identicalKfValue = createGlobalOpacityKeyframes("steady", 0.5);
     const existingIdenticalKf: StyleDecl = {
       styleSourceId: "root-token",
       breakpointId: baseBreakpointId,
-      property: "@keyframes steady",
+      property: `@keyframes ${createKeyframesId("token:steady")}`,
       value: identicalKfValue,
     };
     const existingTokenColor: StyleDecl = {
@@ -1907,7 +1915,8 @@ describe("keyframes", () => {
       existingTokenColor
     );
 
-    const incomingKfValue = createOpacityKeyframes(0.8);
+    const incomingPulseId = createKeyframesId("in:pulse");
+    const incomingKfValue = createGlobalOpacityKeyframes("pulse", 0.8);
     const fragment: WebstudioFragment = {
       instances: [
         {
@@ -1928,13 +1937,13 @@ describe("keyframes", () => {
         {
           styleSourceId: "incoming-root-local",
           breakpointId: baseBreakpointId,
-          property: "@keyframes pulse",
+          property: `@keyframes ${incomingPulseId}`,
           value: incomingKfValue,
         },
         {
           styleSourceId: "incoming-root-local",
           breakpointId: baseBreakpointId,
-          property: "@keyframes steady",
+          property: `@keyframes ${createKeyframesId("in:steady")}`,
           value: identicalKfValue,
         },
       ],
@@ -1973,14 +1982,14 @@ describe("keyframes", () => {
         getStyleDeclKey({
           styleSourceId: "root-local",
           breakpointId: baseBreakpointId,
-          property: "@keyframes pulse",
+          property: `@keyframes ${incomingPulseId}`,
         })
       )?.value
     ).toEqual(incomingKfValue);
   });
 
   test("ignores private local keyframes on :root tokens for root conflict detection and renames colliding local keyframes when merging into a non-owning token", () => {
-    const sharedLocalName = createLocalKeyframesName("shared12", "shared");
+    const sharedLocalId = createKeyframesId("shared12");
     const { targetData, baseBreakpointId } =
       createTargetDataWithBaseBreakpoint();
     targetData.styleSources.set("other-token", {
@@ -2000,8 +2009,8 @@ describe("keyframes", () => {
     const otherKf: StyleDecl = {
       styleSourceId: "other-token",
       breakpointId: baseBreakpointId,
-      property: `@keyframes ${sharedLocalName}`,
-      value: createOpacityKeyframes(0.1),
+      property: `@keyframes ${sharedLocalId}`,
+      value: createLocalOpacityKeyframes(0.1),
     };
     targetData.styles.set(getStyleDeclKey(otherKf), otherKf);
 
@@ -2026,14 +2035,14 @@ describe("keyframes", () => {
         {
           styleSourceId: "incoming-card",
           breakpointId: baseBreakpointId,
-          property: `@keyframes ${sharedLocalName}`,
-          value: createOpacityKeyframes(0.9),
+          property: `@keyframes ${sharedLocalId}`,
+          value: createLocalOpacityKeyframes(0.9),
         },
         {
           styleSourceId: "incoming-card",
           breakpointId: baseBreakpointId,
           property: "animationName",
-          value: { type: "unparsed", value: sharedLocalName },
+          value: { type: "unparsed", value: sharedLocalId },
         },
       ],
       dataSources: [],
@@ -2046,8 +2055,8 @@ describe("keyframes", () => {
       detectFragmentRootStyleConflicts({ fragment, targetData })
     ).toHaveLength(0);
 
-    // Merging into existing "Card" (which does not own sharedLocalName) must rename
-    // sharedLocalName so it does not collide with "Other".
+    // Merging into existing "Card" (which does not own sharedLocalId) must rename
+    // sharedLocalId so it does not collide with "Other".
     insertWebstudioFragmentCopy({
       data: targetData,
       fragment,
@@ -2061,8 +2070,8 @@ describe("keyframes", () => {
         decl.property.startsWith("@keyframes ")
     );
     expect(cardKeyframes).toHaveLength(1);
-    expect(cardKeyframes[0].property).not.toBe(`@keyframes ${sharedLocalName}`);
-    const renamedName = cardKeyframes[0].property.slice("@keyframes ".length);
+    expect(cardKeyframes[0].property).not.toBe(`@keyframes ${sharedLocalId}`);
+    const renamedId = cardKeyframes[0].property.slice("@keyframes ".length);
     expect(
       targetData.styles.get(
         getStyleDeclKey({
@@ -2071,14 +2080,14 @@ describe("keyframes", () => {
           property: "animationName",
         })
       )?.value
-    ).toEqual({ type: "unparsed", value: renamedName });
+    ).toEqual({ type: "unparsed", value: renamedId });
     expect(targetData.styles.get(getStyleDeclKey(otherKf))).toEqual(otherKf);
   });
 
-  test("preserves custom name on keepBoth for :root local ws-kf-*, avoids token fork on ours, and clears shadowed :root local on token theirs", () => {
+  test("assigns fresh internal ID on keepBoth for :root local keyframes, avoids token fork on ours, and clears shadowed :root local on token theirs", () => {
     const { targetData, baseBreakpointId } =
       createTargetDataWithBaseBreakpoint();
-    const privateName = createLocalKeyframesName("root1234", "bounce");
+    const privateId = createKeyframesId("root1234");
     targetData.styleSources.set("target-theme", {
       type: "token",
       id: "target-theme",
@@ -2095,14 +2104,14 @@ describe("keyframes", () => {
     const existingPrivateKf: StyleDecl = {
       styleSourceId: "root-local",
       breakpointId: baseBreakpointId,
-      property: `@keyframes ${privateName}`,
-      value: createOpacityKeyframes(0.1),
+      property: `@keyframes ${privateId}`,
+      value: createLocalOpacityKeyframes(0.1),
     };
     const existingRootPulse: StyleDecl = {
       styleSourceId: "root-local",
       breakpointId: baseBreakpointId,
-      property: "@keyframes pulse",
-      value: createOpacityKeyframes(0.2),
+      property: `@keyframes ${createKeyframesId("root:pulse")}`,
+      value: createGlobalOpacityKeyframes("pulse", 0.2),
     };
     const existingThemeColor: StyleDecl = {
       styleSourceId: "target-theme",
@@ -2113,8 +2122,8 @@ describe("keyframes", () => {
     const existingThemeFade: StyleDecl = {
       styleSourceId: "target-theme",
       breakpointId: baseBreakpointId,
-      property: "@keyframes fadeIn",
-      value: createOpacityKeyframes(0, 1),
+      property: `@keyframes ${createKeyframesId("theme:fadeIn")}`,
+      value: createGlobalOpacityKeyframes("fadeIn", 0, 1),
     };
     targetData.styles.set(
       getStyleDeclKey(existingPrivateKf),
@@ -2133,7 +2142,7 @@ describe("keyframes", () => {
       existingThemeFade
     );
 
-    // 1. keepBoth on conflicting :root local ws-kf-* keeps valid custom name format.
+    // 1. keepBoth on conflicting :root local keyframes assigns a new internal ID without a custom name.
     const privateConflictFragment: WebstudioFragment = {
       instances: [
         { type: "instance", id: "b1", component: "Box", children: [] },
@@ -2149,8 +2158,8 @@ describe("keyframes", () => {
         {
           styleSourceId: "in-root-local",
           breakpointId: baseBreakpointId,
-          property: `@keyframes ${privateName}`,
-          value: createOpacityKeyframes(0.9),
+          property: `@keyframes ${privateId}`,
+          value: createLocalOpacityKeyframes(0.9),
         },
       ],
       dataSources: [],
@@ -2163,12 +2172,8 @@ describe("keyframes", () => {
       resolution: "keepBoth",
     });
     const renamedPrivateProp = keepBothResolved.styles[0]?.property;
-    expect(renamedPrivateProp).not.toBe(`@keyframes ${privateName}`);
-    expect(
-      getLocalKeyframesCustomName(
-        renamedPrivateProp.slice("@keyframes ".length)
-      )
-    ).toBe("bounce");
+    expect(renamedPrivateProp).not.toBe(`@keyframes ${privateId}`);
+    expect(renamedPrivateProp).toMatch(/^@keyframes k[0-9a-z]+$/);
 
     // 2. ours on :root token differing only in global @keyframes preserves existing token value (no token conflict/fork).
     const oursTokenFragment: WebstudioFragment = {
@@ -2192,8 +2197,8 @@ describe("keyframes", () => {
         {
           styleSourceId: "in-theme",
           breakpointId: baseBreakpointId,
-          property: "@keyframes fadeIn",
-          value: createOpacityKeyframes(0.4, 1),
+          property: `@keyframes ${createKeyframesId("in-theme:fadeIn")}`,
+          value: createGlobalOpacityKeyframes("fadeIn", 0.4, 1),
         },
       ],
       dataSources: [],
@@ -2207,13 +2212,15 @@ describe("keyframes", () => {
     });
     expect(
       oursResolved.styles.find(
-        (style) => style.property === "@keyframes fadeIn"
+        (style) =>
+          style.value.type === "keyframes" && style.value.name === "fadeIn"
       )?.value
     ).toEqual(existingThemeFade.value);
 
     // 3. theirs on :root token with unrelated :root local styles still clears
     //    shadowed @keyframes pulse on later root-local.
-    const incomingPulseValue = createOpacityKeyframes(0.8);
+    const incomingPulseId = createKeyframesId("in-theme-2:pulse");
+    const incomingPulseValue = createGlobalOpacityKeyframes("pulse", 0.8);
     const theirsTokenFragment: WebstudioFragment = {
       instances: [
         { type: "instance", id: "b3", component: "Box", children: [] },
@@ -2235,7 +2242,7 @@ describe("keyframes", () => {
         {
           styleSourceId: "in-theme-2",
           breakpointId: baseBreakpointId,
-          property: "@keyframes pulse",
+          property: `@keyframes ${incomingPulseId}`,
           value: incomingPulseValue,
         },
         {
@@ -2264,7 +2271,7 @@ describe("keyframes", () => {
         getStyleDeclKey({
           styleSourceId: "target-theme",
           breakpointId: baseBreakpointId,
-          property: "@keyframes pulse",
+          property: `@keyframes ${incomingPulseId}`,
         })
       )?.value
     ).toEqual(incomingPulseValue);
@@ -2277,14 +2284,14 @@ describe("keyframes", () => {
     const multiTargetThemeFade: StyleDecl = {
       styleSourceId: "target-theme",
       breakpointId: baseBreakpointId,
-      property: "@keyframes fadeIn",
-      value: createOpacityKeyframes(0.1),
+      property: `@keyframes ${createKeyframesId("mt-theme:fadeIn")}`,
+      value: createGlobalOpacityKeyframes("fadeIn", 0.1),
     };
     const multiTargetLocalFade: StyleDecl = {
       styleSourceId: "target-root-local",
       breakpointId: baseBreakpointId,
-      property: "@keyframes fadeIn",
-      value: createOpacityKeyframes(0.2),
+      property: `@keyframes ${createKeyframesId("mt-local:fadeIn")}`,
+      value: createGlobalOpacityKeyframes("fadeIn", 0.2),
     };
     multiTargetData.styleSources.set("target-theme", {
       type: "token",
@@ -2329,14 +2336,14 @@ describe("keyframes", () => {
         {
           styleSourceId: "in-theme",
           breakpointId: baseBreakpointId,
-          property: "@keyframes fadeIn",
-          value: createOpacityKeyframes(0.1),
+          property: `@keyframes ${createKeyframesId("id-theme:fadeIn")}`,
+          value: createGlobalOpacityKeyframes("fadeIn", 0.1),
         },
         {
           styleSourceId: "in-root-local",
           breakpointId: baseBreakpointId,
-          property: "@keyframes fadeIn",
-          value: createOpacityKeyframes(0.2),
+          property: `@keyframes ${createKeyframesId("id-local:fadeIn")}`,
+          value: createGlobalOpacityKeyframes("fadeIn", 0.2),
         },
       ],
       dataSources: [],
@@ -2350,6 +2357,8 @@ describe("keyframes", () => {
       })
     ).toEqual([]);
 
+    const multiIncomingBrandFadeId = createKeyframesId("brand:fadeIn");
+    const multiIncomingLocalFadeId = createKeyframesId("brand-local:fadeIn");
     const multiIncomingFragment: WebstudioFragment = {
       ...identicalCascadeFragment,
       styleSources: [
@@ -2366,14 +2375,14 @@ describe("keyframes", () => {
         {
           styleSourceId: "in-brand",
           breakpointId: baseBreakpointId,
-          property: "@keyframes fadeIn",
-          value: createOpacityKeyframes(0.6),
+          property: `@keyframes ${multiIncomingBrandFadeId}`,
+          value: createGlobalOpacityKeyframes("fadeIn", 0.6),
         },
         {
           styleSourceId: "in-root-local",
           breakpointId: baseBreakpointId,
-          property: "@keyframes fadeIn",
-          value: createOpacityKeyframes(0.9),
+          property: `@keyframes ${multiIncomingLocalFadeId}`,
+          value: createGlobalOpacityKeyframes("fadeIn", 0.9),
         },
       ],
     };
@@ -2406,13 +2415,13 @@ describe("keyframes", () => {
         getStyleDeclKey({
           styleSourceId: insertedBrandId!,
           breakpointId: baseBreakpointId,
-          property: "@keyframes fadeIn",
+          property: `@keyframes ${multiIncomingBrandFadeId}`,
         })
       )
     ).toBe(false);
     expect(
       multiTargetData.styles.get(getStyleDeclKey(multiTargetLocalFade))?.value
-    ).toEqual(createOpacityKeyframes(0.9));
+    ).toEqual(createGlobalOpacityKeyframes("fadeIn", 0.9));
 
     // 5. "ours" followed by insertWebstudioFragmentCopy preserves later
     //    target-root-local override (both when matching token merges and when it forks).
@@ -2432,8 +2441,8 @@ describe("keyframes", () => {
         {
           styleSourceId: "in-theme-ours",
           breakpointId: baseBreakpointId,
-          property: "@keyframes fadeIn",
-          value: createOpacityKeyframes(0.4),
+          property: `@keyframes ${createKeyframesId("ours-theme:fadeIn")}`,
+          value: createGlobalOpacityKeyframes("fadeIn", 0.4),
         },
       ],
     };
@@ -2474,22 +2483,191 @@ describe("keyframes", () => {
     expect(
       oursTargetForMerge.styles.get(getStyleDeclKey(multiTargetLocalFade))
         ?.value
-    ).toEqual(createOpacityKeyframes(0.2));
+    ).toEqual(createGlobalOpacityKeyframes("fadeIn", 0.2));
     const rootOrderAfterOurs =
       oursTargetForMerge.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ??
       [];
     const lastFadeInAfterOurs = [...rootOrderAfterOurs]
       .reverse()
-      .map((styleSourceId) =>
-        oursTargetForMerge.styles.get(
-          getStyleDeclKey({
-            styleSourceId,
-            breakpointId: baseBreakpointId,
-            property: "@keyframes fadeIn",
-          })
+      .flatMap((styleSourceId) =>
+        Array.from(oursTargetForMerge.styles.values()).filter(
+          (decl) =>
+            decl.styleSourceId === styleSourceId &&
+            decl.breakpointId === baseBreakpointId &&
+            decl.value.type === "keyframes" &&
+            decl.value.name === "fadeIn"
         )
       )
-      .find((decl) => decl !== undefined);
-    expect(lastFadeInAfterOurs?.value).toEqual(createOpacityKeyframes(0.2));
+      .at(0);
+    expect(lastFadeInAfterOurs?.value).toEqual(
+      createGlobalOpacityKeyframes("fadeIn", 0.2)
+    );
+  });
+
+  test("preserves existing :root global and local keyframes when incoming :root keyframes collide on internal ID", () => {
+    const sharedId = createKeyframesId("shared-root-id");
+    const targetLocalId = createKeyframesId("target-root-local-id");
+    const incomingLocalCollidingId = createKeyframesId("target-global-id");
+
+    // 1. Incoming global keyframe ("heroReveal") shares internal ID with target global ("fadeIn")
+    //    AND another incoming global ("slideIn") shares internal ID with target :root local keyframe
+    //    AND an incoming :root local keyframe shares internal ID with target global ("pulse").
+    const { targetData, baseBreakpointId } =
+      createTargetDataWithBaseBreakpoint();
+    targetData.styleSources.set("target-root-local", {
+      type: "local",
+      id: "target-root-local",
+    });
+    targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["target-root-local"],
+    });
+    const targetGlobalFade: StyleDecl = {
+      styleSourceId: "target-root-local",
+      breakpointId: baseBreakpointId,
+      property: `@keyframes ${sharedId}`,
+      value: createGlobalOpacityKeyframes("fadeIn", 0.1),
+    };
+    const targetLocalKf: StyleDecl = {
+      styleSourceId: "target-root-local",
+      breakpointId: baseBreakpointId,
+      property: `@keyframes ${targetLocalId}`,
+      value: createLocalOpacityKeyframes(0.2),
+    };
+    const targetGlobalPulse: StyleDecl = {
+      styleSourceId: "target-root-local",
+      breakpointId: baseBreakpointId,
+      property: `@keyframes ${incomingLocalCollidingId}`,
+      value: createGlobalOpacityKeyframes("pulse", 0.3),
+    };
+    targetData.styles.set(getStyleDeclKey(targetGlobalFade), targetGlobalFade);
+    targetData.styles.set(getStyleDeclKey(targetLocalKf), targetLocalKf);
+    targetData.styles.set(
+      getStyleDeclKey(targetGlobalPulse),
+      targetGlobalPulse
+    );
+
+    const incomingFragment: WebstudioFragment = {
+      instances: [
+        { type: "instance", id: "box-1", component: "Box", children: [] },
+      ],
+      children: [{ type: "id", value: "box-1" }],
+      dataSources: [],
+      resources: [],
+      props: [],
+      breakpoints: [{ id: baseBreakpointId, label: "Base" }],
+      styleSources: [{ type: "local", id: "incoming-root-local" }],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["incoming-root-local"] },
+      ],
+      styles: [
+        {
+          styleSourceId: "incoming-root-local",
+          breakpointId: baseBreakpointId,
+          property: `@keyframes ${sharedId}`,
+          value: createGlobalOpacityKeyframes("heroReveal", 0.7),
+        },
+        {
+          styleSourceId: "incoming-root-local",
+          breakpointId: baseBreakpointId,
+          property: `@keyframes ${targetLocalId}`,
+          value: createGlobalOpacityKeyframes("slideIn", 0.8),
+        },
+        {
+          styleSourceId: "incoming-root-local",
+          breakpointId: baseBreakpointId,
+          property: `@keyframes ${incomingLocalCollidingId}`,
+          value: createLocalOpacityKeyframes(0.3),
+        },
+        {
+          styleSourceId: "incoming-root-local",
+          breakpointId: baseBreakpointId,
+          property: "animationName",
+          value: { type: "unparsed", value: incomingLocalCollidingId },
+        },
+      ],
+      assets: [],
+    };
+
+    // No spurious conflict should be reported for unrelated keyframes sharing an internal ID.
+    expect(
+      detectFragmentRootStyleConflicts({
+        fragment: incomingFragment,
+        targetData,
+      })
+    ).toEqual([]);
+
+    insertWebstudioFragmentCopy({
+      data: targetData,
+      fragment: incomingFragment,
+      availableVariables: [],
+      projectId: "",
+      conflictResolution: "theirs",
+    });
+
+    const rootStyles = Array.from(targetData.styles.values()).filter(
+      (decl) => decl.styleSourceId === "target-root-local"
+    );
+    const rootGlobalsByName = new Map(
+      rootStyles
+        .filter(
+          (decl) =>
+            decl.value.type === "keyframes" && decl.value.name !== undefined
+        )
+        .map((decl) => [
+          decl.value.type === "keyframes" ? decl.value.name! : "",
+          decl,
+        ])
+    );
+    const rootLocals = rootStyles.filter(
+      (decl) => decl.value.type === "keyframes" && decl.value.name === undefined
+    );
+
+    // All 4 global keyframes exist without overwriting one another.
+    expect(Array.from(rootGlobalsByName.keys()).sort()).toEqual([
+      "fadeIn",
+      "heroReveal",
+      "pulse",
+      "slideIn",
+    ]);
+    expect(rootGlobalsByName.get("fadeIn")?.property).toBe(
+      `@keyframes ${sharedId}`
+    );
+    expect(rootGlobalsByName.get("fadeIn")?.value).toEqual(
+      createGlobalOpacityKeyframes("fadeIn", 0.1)
+    );
+    expect(rootGlobalsByName.get("heroReveal")?.property).not.toBe(
+      `@keyframes ${sharedId}`
+    );
+    expect(rootGlobalsByName.get("pulse")?.property).toBe(
+      `@keyframes ${incomingLocalCollidingId}`
+    );
+    expect(rootGlobalsByName.get("slideIn")?.property).not.toBe(
+      `@keyframes ${targetLocalId}`
+    );
+
+    // Both target local and remapped incoming local survive, and animationName points to the remapped ID.
+    expect(rootLocals).toHaveLength(2);
+    expect(
+      rootLocals.find((decl) => decl.property === `@keyframes ${targetLocalId}`)
+        ?.value
+    ).toEqual(createLocalOpacityKeyframes(0.2));
+    const remappedIncomingLocal = rootLocals.find(
+      (decl) => decl.property !== `@keyframes ${targetLocalId}`
+    );
+    expect(remappedIncomingLocal).toBeDefined();
+    expect(remappedIncomingLocal?.property).not.toBe(
+      `@keyframes ${incomingLocalCollidingId}`
+    );
+    const remappedIncomingLocalId = remappedIncomingLocal?.property.slice(
+      "@keyframes ".length
+    );
+    const rootAnimDecl = rootStyles.find(
+      (decl) => decl.property === "animationName"
+    );
+    expect(rootAnimDecl?.value).toEqual({
+      type: "unparsed",
+      value: remappedIncomingLocalId,
+    });
   });
 });

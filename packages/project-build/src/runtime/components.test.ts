@@ -1891,9 +1891,10 @@ test("scopes authored @keyframes and rewrites animation references in insert-fra
     (decl) => decl.property === "animationDuration"
   );
 
-  expect(keyframeDecl?.property).toMatch(
-    /^@keyframes pulse-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/
-  );
+  expect(keyframeDecl?.property).toMatch(/^@keyframes k[0-9a-z]+$/);
+  expect(
+    keyframeDecl?.value.type === "keyframes" ? keyframeDecl.value.name : "wrong"
+  ).toBeUndefined();
   const scopedName = keyframeDecl?.property.slice("@keyframes ".length);
   expect(animationNameDecl?.value).toEqual({
     type: "unparsed",

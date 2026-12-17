@@ -1,7 +1,3 @@
-import {
-  getLocalKeyframesCustomName,
-  isLocalKeyframesName,
-} from "@webstudio-is/css-engine";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import { Accordion as AccordionStory } from "./__generated__/accordion.stories";
@@ -27,9 +23,30 @@ import {
   TooltipTrigger,
 } from "./components";
 
-const isScopedLocalKeyframe = (name: string, customName: string) =>
-  isLocalKeyframesName(name) &&
-  getLocalKeyframesCustomName(name) === customName;
+const INTERNAL_KEYFRAME_ID_PATTERN = /^k[0-9a-z]+$/;
+
+const getStoryStateAnimationName = (
+  styleText: string,
+  element: Element,
+  stateSelector: string
+): string => {
+  const escapedState = stateSelector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const className of Array.from(element.classList)) {
+    const escapedClass = className.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = styleText.match(
+      new RegExp(
+        `\\.${escapedClass}${escapedState}\\s*\\{[^}]*animation-name:\\s*([^;\\s}]+)`
+      )
+    );
+    if (match?.[1]) {
+      expect(match[1]).toMatch(INTERNAL_KEYFRAME_ID_PATTERN);
+      return match[1];
+    }
+  }
+  throw new Error(
+    `Expected animation-name for .${Array.from(element.classList).join(".")}${stateSelector}`
+  );
+};
 
 const nextAnimationFrames = async (count = 2) => {
   for (let index = 0; index < count; index += 1) {
@@ -51,9 +68,21 @@ afterEach(() => {
 describe("Radix template motion runtime (browser)", () => {
   test("Collapsible uses Radix Presence without forceMount, animates open/exit motion, and measures dynamic height and padding", async () => {
     const { container, getByRole } = render(CollapsibleStory.render());
+    const styleText = container.querySelector("style")!.textContent ?? "";
     const content = container.querySelector<HTMLElement>(
       ".w-collapsible-content-1"
     )!;
+    const collapsibleDown = getStoryStateAnimationName(
+      styleText,
+      content,
+      '[data-state="open"]'
+    );
+    const collapsibleUp = getStoryStateAnimationName(
+      styleText,
+      content,
+      '[data-state="closed"]'
+    );
+    expect(collapsibleDown).not.toBe(collapsibleUp);
     expect(content).not.toBeNull();
     expect(content.getAttribute("data-state")).toBe("closed");
     expect(content.hidden).toBe(true);
@@ -81,8 +110,8 @@ describe("Radix template motion runtime (browser)", () => {
 
     const openAnimations = content.getAnimations() as CSSAnimation[];
     expect(
-      openAnimations.some((animation) =>
-        isScopedLocalKeyframe(animation.animationName, "collapsible-down")
+      openAnimations.some(
+        (animation) => animation.animationName === collapsibleDown
       )
     ).toBe(true);
 
@@ -112,7 +141,7 @@ describe("Radix template motion runtime (browser)", () => {
 
     let exitEnded = false;
     content.addEventListener("animationend", (event) => {
-      if (isScopedLocalKeyframe(event.animationName, "collapsible-up")) {
+      if (event.animationName === collapsibleUp) {
         exitEnded = true;
       }
     });
@@ -128,8 +157,8 @@ describe("Radix template motion runtime (browser)", () => {
       expect(measuredCloseHeight).toBeGreaterThanOrEqual(grownHeight - 1);
     });
     expect(
-      (content.getAnimations() as CSSAnimation[]).some((animation) =>
-        isScopedLocalKeyframe(animation.animationName, "collapsible-up")
+      (content.getAnimations() as CSSAnimation[]).some(
+        (animation) => animation.animationName === collapsibleUp
       )
     ).toBe(true);
 
@@ -154,18 +183,35 @@ describe("Radix template motion runtime (browser)", () => {
       );
     });
     expect(
-      (content.getAnimations() as CSSAnimation[]).some((animation) =>
-        isScopedLocalKeyframe(animation.animationName, "collapsible-down")
+      (content.getAnimations() as CSSAnimation[]).some(
+        (animation) => animation.animationName === collapsibleDown
       )
     ).toBe(true);
   });
 
   test("Accordion uses Radix Presence without forceMount, animates open/exit motion, and measures dynamic height and padding", async () => {
     const { container, getAllByRole } = render(AccordionStory.render());
+    const styleText = container.querySelector("style")!.textContent ?? "";
     const panels = Array.from(
       container.querySelectorAll<HTMLElement>('[role="region"]')
     );
     expect(panels).toHaveLength(3);
+    const panel0Down = getStoryStateAnimationName(
+      styleText,
+      panels[0],
+      '[data-state="open"]'
+    );
+    const panel0Up = getStoryStateAnimationName(
+      styleText,
+      panels[0],
+      '[data-state="closed"]'
+    );
+    const panel1Down = getStoryStateAnimationName(
+      styleText,
+      panels[1],
+      '[data-state="open"]'
+    );
+    expect(panel0Down).not.toBe(panel0Up);
     expect(panels[0].getAttribute("data-state")).toBe("open");
     expect(panels[1].getAttribute("data-state")).toBe("closed");
     expect(panels[2].getAttribute("data-state")).toBe("closed");
@@ -196,7 +242,7 @@ describe("Radix template motion runtime (browser)", () => {
 
     let panel0ExitEnded = false;
     panels[0].addEventListener("animationend", (event) => {
-      if (isScopedLocalKeyframe(event.animationName, "accordion-up")) {
+      if (event.animationName === panel0Up) {
         panel0ExitEnded = true;
       }
     });
@@ -221,13 +267,13 @@ describe("Radix template motion runtime (browser)", () => {
     });
 
     expect(
-      (panels[1].getAnimations() as CSSAnimation[]).some((animation) =>
-        isScopedLocalKeyframe(animation.animationName, "accordion-down")
+      (panels[1].getAnimations() as CSSAnimation[]).some(
+        (animation) => animation.animationName === panel1Down
       )
     ).toBe(true);
     expect(
-      (panels[0].getAnimations() as CSSAnimation[]).some((animation) =>
-        isScopedLocalKeyframe(animation.animationName, "accordion-up")
+      (panels[0].getAnimations() as CSSAnimation[]).some(
+        (animation) => animation.animationName === panel0Up
       )
     ).toBe(true);
 
@@ -252,8 +298,8 @@ describe("Radix template motion runtime (browser)", () => {
       );
     });
     expect(
-      (panels[0].getAnimations() as CSSAnimation[]).some((animation) =>
-        isScopedLocalKeyframe(animation.animationName, "accordion-down")
+      (panels[0].getAnimations() as CSSAnimation[]).some(
+        (animation) => animation.animationName === panel0Down
       )
     ).toBe(true);
   });
@@ -268,10 +314,16 @@ describe("Radix template motion runtime (browser)", () => {
       "180ms"
     );
 
-    const { getByRole } = render(DialogStory.render());
+    const { container, getByRole } = render(DialogStory.render());
+    const styleText = container.querySelector("style")!.textContent ?? "";
     fireEvent.click(getByRole("button", { name: "Button" }));
 
     const dialog = await waitFor(() => getByRole("dialog"));
+    const dialogContentOut = getStoryStateAnimationName(
+      styleText,
+      dialog,
+      '[data-state="closed"]'
+    );
     await waitMs(240);
 
     // Resting open DialogContent must not retain transform: matrix(...) from forwards fill
@@ -292,7 +344,7 @@ describe("Radix template motion runtime (browser)", () => {
 
     let contentExitEnded = false;
     dialog.addEventListener("animationend", (event) => {
-      if (isScopedLocalKeyframe(event.animationName, "dialog-content-out")) {
+      if (event.animationName === dialogContentOut) {
         contentExitEnded = true;
       }
     });
@@ -331,10 +383,18 @@ describe("Radix template motion runtime (browser)", () => {
       "180ms"
     );
 
-    const { getByRole } = render(<div dir="rtl">{SheetStory.render()}</div>);
+    const { container, getByRole } = render(
+      <div dir="rtl">{SheetStory.render()}</div>
+    );
+    const styleText = container.querySelector("style")!.textContent ?? "";
     fireEvent.click(getByRole("button"));
 
     const sheet = await waitFor(() => getByRole("dialog"));
+    const sheetContentOut = getStoryStateAnimationName(
+      styleText,
+      sheet,
+      '[data-state="closed"]'
+    );
     const overlay = sheet.parentElement!;
 
     // During RTL slide-in, overlay hides horizontal overflow so no horizontal scrollbar appears
@@ -346,7 +406,7 @@ describe("Radix template motion runtime (browser)", () => {
 
     let sheetExitEnded = false;
     sheet.addEventListener("animationend", (event) => {
-      if (isScopedLocalKeyframe(event.animationName, "sheet-content-out")) {
+      if (event.animationName === sheetContentOut) {
         sheetExitEnded = true;
       }
     });
@@ -370,9 +430,20 @@ describe("Radix template motion runtime (browser)", () => {
 
   test("TabsContent suppresses initial mount animation and runs fade animation on subsequent tab switches", async () => {
     const { container, getAllByRole } = render(TabsStory.render());
+    const styleText = container.querySelector("style")!.textContent ?? "";
     const tabs = getAllByRole("tab");
     const panels = Array.from(
       container.querySelectorAll<HTMLElement>('[role="tabpanel"]')
+    );
+    const panel0Active = getStoryStateAnimationName(
+      styleText,
+      panels[0],
+      '[data-state="active"]'
+    );
+    const panel1Active = getStoryStateAnimationName(
+      styleText,
+      panels[1],
+      '[data-state="active"]'
     );
 
     expect(panels[0].getAttribute("data-state")).toBe("active");
@@ -387,8 +458,8 @@ describe("Radix template motion runtime (browser)", () => {
     });
     expect(panels[1].style.animationDuration).toBe("");
     expect(
-      (panels[1].getAnimations() as CSSAnimation[]).some((animation) =>
-        isScopedLocalKeyframe(animation.animationName, "tabs-content-in")
+      (panels[1].getAnimations() as CSSAnimation[]).some(
+        (animation) => animation.animationName === panel1Active
       )
     ).toBe(true);
     expect(getComputedStyle(panels[1]).animationFillMode).toBe("none");
@@ -400,8 +471,8 @@ describe("Radix template motion runtime (browser)", () => {
     });
     expect(panels[0].style.animationDuration).toBe("");
     expect(
-      (panels[0].getAnimations() as CSSAnimation[]).some((animation) =>
-        isScopedLocalKeyframe(animation.animationName, "tabs-content-in")
+      (panels[0].getAnimations() as CSSAnimation[]).some(
+        (animation) => animation.animationName === panel0Active
       )
     ).toBe(true);
   });
@@ -437,15 +508,15 @@ describe("Radix template motion runtime (browser)", () => {
 
     const ltrViewport =
       ltr.container.querySelector<HTMLElement>(".w-menu-viewport-1")!;
+    const viewportOut = getStoryStateAnimationName(
+      styleText,
+      ltrViewport,
+      '[data-state="closed"]'
+    );
     expect(getComputedStyle(ltrViewport).transform).toBe("none");
     let viewportExitEnded = false;
     ltrViewport.addEventListener("animationend", (event) => {
-      if (
-        isScopedLocalKeyframe(
-          event.animationName,
-          "navigation-menu-viewport-out"
-        )
-      ) {
+      if (event.animationName === viewportOut) {
         viewportExitEnded = true;
       }
     });
@@ -511,36 +582,46 @@ describe("Radix template motion runtime (browser)", () => {
         rtl.container.querySelector<HTMLElement>(".w-menu-content-2");
       expect(exiting?.getAttribute("data-motion")).toBe("to-end");
       expect(entering?.getAttribute("data-motion")).toBe("from-start");
+      const enterFromStart = getStoryStateAnimationName(
+        styleText,
+        entering!,
+        '[data-motion="from-start"]'
+      );
+      const exitToEnd = getStoryStateAnimationName(
+        styleText,
+        exiting!,
+        '[data-motion="to-end"]'
+      );
       expect(
-        (entering?.getAnimations() as CSSAnimation[]).some((animation) =>
-          isScopedLocalKeyframe(
-            animation.animationName,
-            "navigation-menu-enter-from-start"
-          )
+        (entering?.getAnimations() as CSSAnimation[]).some(
+          (animation) => animation.animationName === enterFromStart
         )
       ).toBe(true);
       expect(
-        (exiting?.getAnimations() as CSSAnimation[]).some((animation) =>
-          isScopedLocalKeyframe(
-            animation.animationName,
-            "navigation-menu-exit-to-end"
-          )
+        (exiting?.getAnimations() as CSSAnimation[]).some(
+          (animation) => animation.animationName === exitToEnd
         )
       ).toBe(true);
     });
   });
 
   test("Popover releases transform after open and plays exit animation before unmount", async () => {
-    const { getByRole } = render(PopoverStory.render());
+    const { container, getByRole } = render(PopoverStory.render());
+    const styleText = container.querySelector("style")!.textContent ?? "";
     fireEvent.click(getByRole("button", { name: "Button" }));
 
     const popover = await waitFor(() => getByRole("dialog"));
+    const popoverOut = getStoryStateAnimationName(
+      styleText,
+      popover,
+      '[data-state="closed"]'
+    );
     await waitMs(220);
     expect(getComputedStyle(popover).transform).toBe("none");
 
     let exitEnded = false;
     popover.addEventListener("animationend", (event) => {
-      if (isScopedLocalKeyframe(event.animationName, "popover-out")) {
+      if (event.animationName === popoverOut) {
         exitEnded = true;
       }
     });
@@ -589,12 +670,22 @@ describe("Radix template motion runtime (browser)", () => {
       return element!;
     });
     expect(tooltipContent.getAttribute("data-state")).toBe("instant-open");
+    const tooltipIn = getStoryStateAnimationName(
+      styleText,
+      tooltipContent,
+      '[data-state="delayed-open"]'
+    );
+    const tooltipOut = getStoryStateAnimationName(
+      styleText,
+      tooltipContent,
+      '[data-state="closed"]'
+    );
     await waitMs(220);
     expect(getComputedStyle(tooltipContent).transform).toBe("none");
 
     let exitEnded = false;
     tooltipContent.addEventListener("animationend", (event) => {
-      if (isScopedLocalKeyframe(event.animationName, "tooltip-out")) {
+      if (event.animationName === tooltipOut) {
         exitEnded = true;
       }
     });
@@ -637,8 +728,8 @@ describe("Radix template motion runtime (browser)", () => {
     });
     expect(delayedContent.getAttribute("data-state")).toBe("delayed-open");
     expect(
-      (delayedContent.getAnimations() as CSSAnimation[]).some((animation) =>
-        isScopedLocalKeyframe(animation.animationName, "tooltip-in")
+      (delayedContent.getAnimations() as CSSAnimation[]).some(
+        (animation) => animation.animationName === tooltipIn
       )
     ).toBe(true);
     await waitMs(220);
@@ -647,6 +738,8 @@ describe("Radix template motion runtime (browser)", () => {
 
   test("Checkbox and RadioGroup indicators animate in, release transform, and play exit animation before unmount", async () => {
     const checkbox = render(CheckboxStory.render());
+    const checkboxStyleText =
+      checkbox.container.querySelector("style")!.textContent ?? "";
     const checkboxButton = checkbox.getByRole("checkbox");
     fireEvent.click(checkboxButton);
     const checkboxIndicator = await waitFor(
@@ -656,15 +749,18 @@ describe("Radix template motion runtime (browser)", () => {
         )!
     );
     expect(checkboxIndicator).not.toBeNull();
+    const checkboxIndicatorOut = getStoryStateAnimationName(
+      checkboxStyleText,
+      checkboxIndicator,
+      '[data-state="unchecked"]'
+    );
     await waitMs(200);
     expect(getComputedStyle(checkboxIndicator).transform).toBe("none");
     const checkedIndicatorColor = getComputedStyle(checkboxIndicator).color;
 
     let checkboxExitEnded = false;
     checkboxIndicator.addEventListener("animationend", (event) => {
-      if (
-        isScopedLocalKeyframe(event.animationName, "checkbox-indicator-out")
-      ) {
+      if (event.animationName === checkboxIndicatorOut) {
         checkboxExitEnded = true;
       }
     });
@@ -682,6 +778,8 @@ describe("Radix template motion runtime (browser)", () => {
     cleanup();
 
     const radio = render(RadioGroupStory.render());
+    const radioStyleText =
+      radio.container.querySelector("style")!.textContent ?? "";
     const radios = radio.getAllByRole("radio");
     fireEvent.click(radios[0]);
     const radioIndicator1 = await waitFor(
@@ -691,12 +789,17 @@ describe("Radix template motion runtime (browser)", () => {
         )!
     );
     expect(radioIndicator1).not.toBeNull();
+    const radioIndicatorOut = getStoryStateAnimationName(
+      radioStyleText,
+      radioIndicator1,
+      '[data-state="unchecked"]'
+    );
     await waitMs(200);
     expect(getComputedStyle(radioIndicator1).transform).toBe("none");
 
     let radioExitEnded = false;
     radioIndicator1.addEventListener("animationend", (event) => {
-      if (isScopedLocalKeyframe(event.animationName, "radio-indicator-out")) {
+      if (event.animationName === radioIndicatorOut) {
         radioExitEnded = true;
       }
     });

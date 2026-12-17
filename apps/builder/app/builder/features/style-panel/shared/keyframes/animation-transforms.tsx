@@ -1,4 +1,4 @@
-import { type ComponentType, type ReactNode, useState } from "react";
+import { type ReactNode, useState } from "react";
 import {
   PanelContent,
   EnhancedTooltip,
@@ -9,7 +9,6 @@ import {
 import {
   toValue,
   type CssProperty,
-  type KeywordValue,
   type StyleValue,
   type TupleValue,
   type Unit,
@@ -22,6 +21,7 @@ import {
   YAxisIcon,
   ZAxisRotateIcon,
 } from "@webstudio-is/icons";
+import { CssValueInput } from "../css-value-input";
 
 export type KeyframeStyleUpdateOptions = {
   isEphemeral?: boolean;
@@ -32,29 +32,6 @@ export type KeyframeIntermediateStyleValue = {
   value: string;
   unit?: Unit;
 };
-
-export type KeyframeCssValueInputProps = {
-  id?: string;
-  disabled?: boolean;
-  placeholder?: string;
-  icon?: ReactNode;
-  styleSource: "local" | "default";
-  property: CssProperty;
-  value: StyleValue | undefined;
-  intermediateValue: StyleValue | KeyframeIntermediateStyleValue | undefined;
-  getOptions?: () => Array<KeywordValue | VarValue>;
-  unitOptions?: Array<{ id: Unit; label: string; type: "unit" }>;
-  onChange: (
-    value: StyleValue | KeyframeIntermediateStyleValue | undefined
-  ) => void;
-  onHighlight: (value: StyleValue | undefined) => void;
-  onChangeComplete: (event: { value: StyleValue }) => void;
-  onAbort: () => void;
-  onReset: () => void;
-};
-
-export type KeyframeCssValueInputComponent =
-  ComponentType<KeyframeCssValueInputProps>;
 
 const isTupleItem = (value: StyleValue): value is TupleValue["value"][number] =>
   value.type === "unit" || value.type === "var" || value.type === "unparsed";
@@ -70,7 +47,6 @@ export const transformProperties: CssProperty[] = [
 const CONTROLS_GAP = 4 + 16 + 4;
 
 const TransformValueInput = ({
-  CssValueInput,
   property,
   styleSource,
   icon,
@@ -80,7 +56,6 @@ const TransformValueInput = ({
   onUpdate,
   onDelete,
 }: {
-  CssValueInput: KeyframeCssValueInputComponent;
   property: CssProperty;
   styleSource: "local" | "default";
   icon?: ReactNode;
@@ -153,14 +128,12 @@ const TransformValueInput = ({
 export const AnimationTransforms = ({
   styles,
   disabled,
-  CssValueInput,
   getAvailableUnitVariables,
   onUpdate,
   onDelete,
 }: {
   styles: Record<CssProperty, undefined | StyleValue>;
   disabled?: boolean;
-  CssValueInput: KeyframeCssValueInputComponent;
   getAvailableUnitVariables: () => VarValue[];
   onUpdate: (
     property: CssProperty,
@@ -232,7 +205,6 @@ export const AnimationTransforms = ({
         </ResettableLabel>
         <Grid columns={2} css={{ gap: CONTROLS_GAP }}>
           <TransformValueInput
-            CssValueInput={CssValueInput}
             property="translate"
             styleSource={styles.translate ? "local" : "default"}
             icon={<XAxisIcon />}
@@ -257,7 +229,6 @@ export const AnimationTransforms = ({
             onDelete={handleTranslateDelete}
           />
           <TransformValueInput
-            CssValueInput={CssValueInput}
             property="translate"
             styleSource={styles.translate ? "local" : "default"}
             icon={<YAxisIcon />}
@@ -302,7 +273,6 @@ export const AnimationTransforms = ({
           css={{ gridTemplateColumns: "1fr 16px 1fr" }}
         >
           <TransformValueInput
-            CssValueInput={CssValueInput}
             property="scale"
             styleSource={styles.scale ? "local" : "default"}
             icon={<XAxisIcon />}
@@ -351,7 +321,6 @@ export const AnimationTransforms = ({
             />
           </EnhancedTooltip>
           <TransformValueInput
-            CssValueInput={CssValueInput}
             property="scale"
             styleSource={styles.scale ? "local" : "default"}
             icon={<YAxisIcon />}
@@ -394,7 +363,6 @@ export const AnimationTransforms = ({
             Rotate
           </ResettableLabel>
           <TransformValueInput
-            CssValueInput={CssValueInput}
             property="rotate"
             styleSource={styles.rotate ? "local" : "default"}
             icon={<ZAxisRotateIcon />}
@@ -432,7 +400,6 @@ export const AnimationTransforms = ({
             Opacity
           </ResettableLabel>
           <TransformValueInput
-            CssValueInput={CssValueInput}
             property="opacity"
             styleSource={styles.opacity ? "local" : "default"}
             disabled={disabled}

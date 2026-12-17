@@ -24101,6 +24101,9 @@ export const runtimeOperationContractData = [
                 hidden: {
                   type: "boolean",
                 },
+                name: {
+                  type: "string",
+                },
               },
               required: ["type", "value"],
             },
@@ -39207,6 +39210,9 @@ export const runtimeOperationContractData = [
                 hidden: {
                   type: "boolean",
                 },
+                name: {
+                  type: "string",
+                },
               },
               required: ["type", "value"],
             },
@@ -52471,6 +52477,9 @@ export const runtimeOperationContractData = [
                 hidden: {
                   type: "boolean",
                 },
+                name: {
+                  type: "string",
+                },
               },
               required: ["type", "value"],
             },
@@ -59519,6 +59528,9 @@ export const runtimeOperationContractData = [
                 hidden: {
                   type: "boolean",
                 },
+                name: {
+                  type: "string",
+                },
               },
               required: ["type", "value"],
             },
@@ -65730,6 +65742,9 @@ export const runtimeOperationContractData = [
                 },
                 hidden: {
                   type: "boolean",
+                },
+                name: {
+                  type: "string",
                 },
               },
               required: ["type", "value"],
@@ -75243,6 +75258,9 @@ export const runtimeOperationContractData = [
                 },
                 hidden: {
                   type: "boolean",
+                },
+                name: {
+                  type: "string",
                 },
               },
               required: ["type", "value"],

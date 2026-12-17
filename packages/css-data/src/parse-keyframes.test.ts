@@ -2,6 +2,10 @@ import { describe, expect, test } from "vitest";
 import {
   analyzeCssKeyframes,
   camelCaseProperty,
+  getSupportedKeyframesName,
+  hasUnsupportedCssTemplateRules,
+  parseCss,
+  parseCssAst,
   parseCssKeyframes,
   validateKeyframesName,
 } from "./parse-css";
@@ -277,9 +281,9 @@ describe("parseCssKeyframes", () => {
     ]);
   });
 
-  test("validateKeyframesName reuses CSS @keyframes parsing and rejects invalid or injected names", () => {
+  test("validateKeyframesName reuses the CSS engine identifier validator and rejects invalid or escaped names", () => {
     expect(validateKeyframesName("fadeIn")).toEqual({ success: true });
-    expect(validateKeyframesName("ws-kf-custom")).toEqual({ success: true });
+    expect(validateKeyframesName("hero-a1b2c3d4")).toEqual({ success: true });
     expect(validateKeyframesName("-custom")).toEqual({ success: true });
     expect(validateKeyframesName("--custom")).toEqual({ success: true });
 
@@ -296,10 +300,122 @@ describe("parseCssKeyframes", () => {
       "123anim",
       "-123",
       '"fadeIn"',
+      "a\\62",
       "fadeIn {} @keyframes evil",
       "/* comment */ fadeIn",
     ]) {
       expect(validateKeyframesName(invalid).success, invalid).toBe(false);
     }
+  });
+
+  test("reuses parsed stylesheet AST across parseCss and parseCssKeyframes and surfaces stop validation errors", () => {
+    const css = `
+      .styles {
+        @media only screen and (MAX-WIDTH: 767PX) {
+          color: blue;
+          @keyframes fadeIn {
+            from { --op: 0.25; opacity: var(--op); }
+            to { opacity: not-a-number; }
+          }
+        }
+      }
+    `;
+    const ast = parseCssAst(css);
+    expect(ast).toBeDefined();
+    const parsedStyles = parseCss(css, new Map(), ast);
+    const analyzedKeyframes = analyzeCssKeyframes(
+      css,
+      new Map(),
+      { includeNestedRules: true },
+      ast
+    );
+    expect(parsedStyles.styles).toEqual([
+      {
+        breakpoint: "(max-width:767px)",
+        selector: ".styles",
+        property: "color",
+        value: { type: "keyword", value: "blue" },
+      },
+    ]);
+    expect(analyzedKeyframes.keyframes).toEqual([
+      {
+        breakpoint: "(max-width:767px)",
+        name: "fadeIn",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                "--op": { type: "unit", unit: "number", value: 0.25 },
+                opacity: { type: "var", value: "op" },
+              },
+            },
+            {
+              offset: 1,
+              styles: {},
+            },
+          ],
+        },
+      },
+    ]);
+    expect(analyzedKeyframes.errors).toEqual([
+      'Invalid CSS value for property "opacity" in @keyframes',
+    ]);
+    expect(
+      parseCssKeyframes(css, new Map(), { includeNestedRules: true }, ast)
+    ).toEqual(analyzedKeyframes.keyframes);
+  });
+
+  test("getSupportedKeyframesName validates structure without rejecting stop values", () => {
+    const validAst = parseCssAst(
+      "@keyframes fadeIn { from { opacity: not-a-number; } to { opacity: 1 !important; } }"
+    );
+    const invalidStopAst = parseCssAst(
+      "@keyframes bad { .nested { opacity: 0; } }"
+    );
+    expect(validAst?.type).toBe("StyleSheet");
+    expect(invalidStopAst?.type).toBe("StyleSheet");
+    if (validAst?.type === "StyleSheet") {
+      const rule = validAst.children.first;
+      expect(rule?.type).toBe("Atrule");
+      if (rule?.type === "Atrule") {
+        expect(getSupportedKeyframesName(rule)).toBe("fadeIn");
+      }
+    }
+    if (invalidStopAst?.type === "StyleSheet") {
+      const rule = invalidStopAst.children.first;
+      expect(rule?.type).toBe("Atrule");
+      if (rule?.type === "Atrule") {
+        expect(getSupportedKeyframesName(rule)).toBeUndefined();
+      }
+    }
+  });
+
+  test("hasUnsupportedCssTemplateRules reuses a pre-parsed wrapped stylesheet AST", () => {
+    const validSource = `
+      color: red;
+      @media (max-width: 767px) {
+        opacity: 0.5;
+      }
+      @keyframes fadeIn {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+    `;
+    const validAst = parseCssAst(`.styles{ ${validSource} }`);
+    expect(hasUnsupportedCssTemplateRules(validSource, validAst)).toBe(false);
+
+    const unsupportedSupports = `@supports (display: grid) { display: grid; }`;
+    const supportsAst = parseCssAst(`.styles{ ${unsupportedSupports} }`);
+    expect(
+      hasUnsupportedCssTemplateRules(unsupportedSupports, supportsAst)
+    ).toBe(true);
+
+    const breakoutSource = `color: red; } .evil { color: blue;`;
+    const breakoutAst = parseCssAst(`.styles{ ${breakoutSource} }`);
+    expect(hasUnsupportedCssTemplateRules(breakoutSource, breakoutAst)).toBe(
+      true
+    );
   });
 });

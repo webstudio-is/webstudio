@@ -1,75 +1,38 @@
 import hash from "@emotion/hash";
 import { cssWideKeywords } from "../css";
-import type { KeyframesProperty } from "../schema";
+import type { KeyframesProperty, KeyframesValue, StyleValue } from "../schema";
 
 export const KEYFRAMES_PROPERTY_PREFIX = "@keyframes ";
-/** Legacy local-name prefix retained for saved projects and API compatibility. */
-export const LOCAL_KEYFRAMES_PREFIX = "ws-kf-";
-const LOCAL_KEYFRAMES_HASH_LENGTH = 8;
-const localKeyframesHashPattern = /^(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/;
-
-const hashLocalKeyframesId = (id: string): string => {
-  const hashed = Number.parseInt(hash(id), 36);
-  const hexChars = hashed
-    .toString(16)
-    .padStart(LOCAL_KEYFRAMES_HASH_LENGTH, "0")
-    .split("");
-  // First char must be [a-f] so unnamed `-<hash>` is a valid CSS <custom-ident>.
-  if (hexChars[0] < "a" || hexChars[0] > "f") {
-    hexChars[0] = "abcdef"[hashed % 6]!;
-  }
-  // Require at least one digit [0-9] so 8-letter words are never misclassified.
-  if (hexChars.some((char) => char >= "0" && char <= "9") === false) {
-    hexChars[LOCAL_KEYFRAMES_HASH_LENGTH - 1] = String((hashed >>> 4) % 10);
-  }
-  return hexChars.join("");
-};
-
-const parseSuffixedLocalKeyframesName = (
-  name: string
-): { customName: string | undefined; hash: string } | undefined => {
-  const separatorIndex = name.length - LOCAL_KEYFRAMES_HASH_LENGTH - 1;
-  if (separatorIndex < 0 || name[separatorIndex] !== "-") {
-    return undefined;
-  }
-  const hash = name.slice(separatorIndex + 1);
-  if (localKeyframesHashPattern.test(hash) === false) {
-    return undefined;
-  }
-  if (separatorIndex === 0) {
-    return { customName: undefined, hash };
-  }
-  const customName = name.slice(0, separatorIndex);
-  if (isValidKeyframesName(customName) === false) {
-    return undefined;
-  }
-  return { customName, hash };
-};
 
 export const isKeyframesProperty = (
   property: string
 ): property is KeyframesProperty =>
   property.startsWith(KEYFRAMES_PROPERTY_PREFIX);
 
-export const toKeyframesProperty = (name: string): KeyframesProperty =>
-  `${KEYFRAMES_PROPERTY_PREFIX}${name}`;
+export const toKeyframesProperty = (id: string): KeyframesProperty =>
+  `${KEYFRAMES_PROPERTY_PREFIX}${id}`;
 
-export const getKeyframesName = (property: KeyframesProperty): string =>
+export const getKeyframesId = (property: KeyframesProperty): string =>
   property.slice(KEYFRAMES_PROPERTY_PREFIX.length);
 
-export const isLegacyLocalKeyframesName = (name: string): boolean =>
-  name.startsWith(LOCAL_KEYFRAMES_PREFIX);
+export const isGlobalKeyframesValue = (
+  value: StyleValue
+): value is KeyframesValue & { name: string } =>
+  value.type === "keyframes" && value.name !== undefined;
 
-export const isLocalKeyframesName = (name: string): boolean =>
-  parseSuffixedLocalKeyframesName(name) !== undefined;
+export const isLocalKeyframesValue = (
+  value: StyleValue
+): value is KeyframesValue & { name?: undefined } =>
+  value.type === "keyframes" && value.name === undefined;
 
-export const createLocalKeyframesName = (id: string, name?: string): string => {
-  const hash = hashLocalKeyframesId(id);
-  if (name !== undefined && isValidKeyframesName(name)) {
-    return `${name}-${hash}`;
-  }
-  return `-${hash}`;
-};
+export const getKeyframesCssName = (
+  property: KeyframesProperty,
+  value: KeyframesValue
+): string =>
+  isGlobalKeyframesValue(value) ? value.name : getKeyframesId(property);
+
+// "k" makes sure hash always starts with a letter.
+export const createKeyframesId = (seed: string): string => `k${hash(seed)}`;
 
 const validKeyframesNamePattern = /^(?:--|-?[\p{L}_])[\p{L}\p{N}_-]*$/u;
 
@@ -88,39 +51,17 @@ export const isStatelessKeyframesState = (state: string | undefined): boolean =>
   state === undefined || state === "";
 
 export const isAllowedKeyframesScope = (
-  name: string,
+  id: string,
+  value: StyleValue,
   allowGlobalNames: boolean
-): boolean =>
-  isValidKeyframesName(name) &&
-  (allowGlobalNames ||
-    isLocalKeyframesName(name) ||
-    isLegacyLocalKeyframesName(name));
-
-export const getLocalKeyframesCustomName = (
-  name: string
-): string | undefined => {
-  // This exact form is ambiguous: old `ws-kf-<8-char-id>` names overlap a
-  // new local keyframe whose custom name is `ws-kf`. Preserve the old fallback.
-  if (
-    isLegacyLocalKeyframesName(name) &&
-    name.length === LOCAL_KEYFRAMES_PREFIX.length + LOCAL_KEYFRAMES_HASH_LENGTH
-  ) {
-    return;
+): boolean => {
+  if (value.type !== "keyframes" || isValidKeyframesName(id) === false) {
+    return false;
   }
-  const suffixedName = parseSuffixedLocalKeyframesName(name);
-  if (suffixedName !== undefined) {
-    return suffixedName.customName;
+  if (value.name !== undefined) {
+    return allowGlobalNames && isValidKeyframesName(value.name);
   }
-  if (isLegacyLocalKeyframesName(name)) {
-    const idSeparator = name.length - LOCAL_KEYFRAMES_HASH_LENGTH - 1;
-    if (
-      idSeparator <= LOCAL_KEYFRAMES_PREFIX.length ||
-      name[idSeparator] !== "-"
-    ) {
-      return;
-    }
-    return name.slice(LOCAL_KEYFRAMES_PREFIX.length, idSeparator);
-  }
+  return true;
 };
 
 const OFFSET_MULTIPLIER = 10000;

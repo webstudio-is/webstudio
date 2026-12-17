@@ -1431,14 +1431,20 @@ test("scopes authored @keyframes per non-root style source and rewrites animatio
     </ws.root>
   );
 
-  // :root keeps global @keyframes name verbatim
-  expect(
-    styles.some(
-      (decl) =>
-        decl.styleSourceId === ":root:ws:style" &&
-        decl.property === "@keyframes globalFade"
-    )
-  ).toBe(true);
+  // :root stores global @keyframes with a stable internal ID and authored CSS name
+  const rootGlobal = styles.find(
+    (decl) =>
+      decl.styleSourceId === ":root:ws:style" &&
+      decl.property.startsWith("@keyframes ")
+  );
+  expect(rootGlobal).toBeDefined();
+  expect(rootGlobal?.property.slice("@keyframes ".length)).toMatch(
+    /^k[0-9a-z]+$/
+  );
+  expect(rootGlobal?.value).toMatchObject({
+    type: "keyframes",
+    name: "globalFade",
+  });
 
   const localKeyframes = styles.filter(
     (decl) =>
@@ -1446,11 +1452,17 @@ test("scopes authored @keyframes per non-root style source and rewrites animatio
       decl.property.startsWith("@keyframes ")
   );
   expect(localKeyframes).toHaveLength(2);
-  const firstName = localKeyframes[0].property.slice("@keyframes ".length);
-  const secondName = localKeyframes[1].property.slice("@keyframes ".length);
-  expect(firstName).toMatch(/^panel-in-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/);
-  expect(secondName).toMatch(/^panel-in-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/);
-  expect(firstName).not.toBe(secondName);
+  const firstId = localKeyframes[0].property.slice("@keyframes ".length);
+  const secondId = localKeyframes[1].property.slice("@keyframes ".length);
+  expect(firstId).toMatch(/^k[0-9a-z]+$/);
+  expect(secondId).toMatch(/^k[0-9a-z]+$/);
+  expect(firstId).not.toBe(secondId);
+  expect(localKeyframes[0].value).toMatchObject({ type: "keyframes" });
+  expect(
+    localKeyframes[0].value.type === "keyframes"
+      ? localKeyframes[0].value.name
+      : "unexpected"
+  ).toBeUndefined();
 
   const animationNameDecls = styles.filter(
     (decl) => decl.property === "animationName"
@@ -1458,10 +1470,10 @@ test("scopes authored @keyframes per non-root style source and rewrites animatio
   expect(animationNameDecls).toHaveLength(2);
   expect(animationNameDecls[0].value).toEqual({
     type: "unparsed",
-    value: `${firstName},externalGlobal`,
+    value: `${firstId},externalGlobal`,
   });
   expect(animationNameDecls[1].value).toEqual({
     type: "unparsed",
-    value: `${secondName},externalGlobal`,
+    value: `${secondId},externalGlobal`,
   });
 });

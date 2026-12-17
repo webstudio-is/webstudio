@@ -128,7 +128,7 @@ const Story = {
     padding: 0px
   }
 }
-@keyframes accordion-down-c5828be2 {
+@keyframes k1j1cde {
   0% {
     height: 0
   }
@@ -136,7 +136,7 @@ const Story = {
     height: var(--radix-accordion-content-height)
   }
 }
-@keyframes accordion-up-b62713c0 {
+@keyframes k1ejgzpc {
   0% {
     height: var(--radix-accordion-content-height)
   }
@@ -144,7 +144,7 @@ const Story = {
     height: 0
   }
 }
-@keyframes accordion-down-f8138f3b {
+@keyframes kxber0b {
   0% {
     height: 0
   }
@@ -152,7 +152,7 @@ const Story = {
     height: var(--radix-accordion-content-height)
   }
 }
-@keyframes accordion-up-c21df282 {
+@keyframes k1huzama {
   0% {
     height: var(--radix-accordion-content-height)
   }
@@ -160,7 +160,7 @@ const Story = {
     height: 0
   }
 }
-@keyframes accordion-down-bf9e46b3 {
+@keyframes k1h60rsj {
   0% {
     height: 0
   }
@@ -168,7 +168,7 @@ const Story = {
     height: var(--radix-accordion-content-height)
   }
 }
-@keyframes accordion-up-e03ca647 {
+@keyframes k1q7u8nb {
   0% {
     height: var(--radix-accordion-content-height)
   }
@@ -229,11 +229,11 @@ const Story = {
     animation-timing-function: var(--accordion-content-easing, ease-out)
   }
   .w-item-content-1[data-state="closed"] {
-    animation-name: accordion-up-b62713c0;
+    animation-name: k1ejgzpc;
     animation-fill-mode: forwards
   }
   .w-item-content-1[data-state="open"] {
-    animation-name: accordion-down-c5828be2
+    animation-name: k1j1cde
   }
   .w-item-2 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -287,11 +287,11 @@ const Story = {
     animation-timing-function: var(--accordion-content-easing, ease-out)
   }
   .w-item-content-2[data-state="closed"] {
-    animation-name: accordion-up-c21df282;
+    animation-name: k1huzama;
     animation-fill-mode: forwards
   }
   .w-item-content-2[data-state="open"] {
-    animation-name: accordion-down-f8138f3b
+    animation-name: kxber0b
   }
   .w-item-3 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -345,11 +345,11 @@ const Story = {
     animation-timing-function: var(--accordion-content-easing, ease-out)
   }
   .w-item-content-3[data-state="closed"] {
-    animation-name: accordion-up-e03ca647;
+    animation-name: k1q7u8nb;
     animation-fill-mode: forwards
   }
   .w-item-content-3[data-state="open"] {
-    animation-name: accordion-down-bf9e46b3
+    animation-name: k1h60rsj
   }
 }
       `}

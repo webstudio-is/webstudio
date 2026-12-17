@@ -118,7 +118,7 @@ const Story = {
     padding: 0px
   }
 }
-@keyframes radio-indicator-in-c454bc6a {
+@keyframes k5n2wkq {
   0% {
     opacity: 0;
     transform: scale(0.5)
@@ -128,7 +128,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes radio-indicator-out-d09f80a7 {
+@keyframes k1lvvlbb {
   0% {
     opacity: 1;
     transform: scale(1)
@@ -138,7 +138,7 @@ const Story = {
     transform: scale(0.5)
   }
 }
-@keyframes radio-indicator-in-f2e119d7 {
+@keyframes k1ve1xhz {
   0% {
     opacity: 0;
     transform: scale(0.5)
@@ -148,7 +148,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes radio-indicator-out-b9e382fb {
+@keyframes kbmexh7 {
   0% {
     opacity: 1;
     transform: scale(1)
@@ -158,7 +158,7 @@ const Story = {
     transform: scale(0.5)
   }
 }
-@keyframes radio-indicator-in-d397bf37 {
+@keyframes k10ifynr {
   0% {
     opacity: 0;
     transform: scale(0.5)
@@ -168,7 +168,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes radio-indicator-out-fa40b151 {
+@keyframes k16sscb5 {
   0% {
     opacity: 1;
     transform: scale(1)
@@ -218,10 +218,10 @@ const Story = {
     animation-timing-function: var(--radio-group-indicator-easing, ease-out)
   }
   .w-radio-group-indicator-1[data-state="checked"] {
-    animation-name: radio-indicator-in-c454bc6a
+    animation-name: k5n2wkq
   }
   .w-radio-group-indicator-1[data-state="unchecked"] {
-    animation-name: radio-indicator-out-d09f80a7;
+    animation-name: k1lvvlbb;
     animation-fill-mode: forwards
   }
   .w-indicator-icon {
@@ -263,10 +263,10 @@ const Story = {
     animation-timing-function: var(--radio-group-indicator-easing, ease-out)
   }
   .w-radio-group-indicator-2[data-state="checked"] {
-    animation-name: radio-indicator-in-f2e119d7
+    animation-name: k1ve1xhz
   }
   .w-radio-group-indicator-2[data-state="unchecked"] {
-    animation-name: radio-indicator-out-b9e382fb;
+    animation-name: kbmexh7;
     animation-fill-mode: forwards
   }
   .w-indicator-icon-1 {
@@ -308,10 +308,10 @@ const Story = {
     animation-timing-function: var(--radio-group-indicator-easing, ease-out)
   }
   .w-radio-group-indicator-3[data-state="checked"] {
-    animation-name: radio-indicator-in-d397bf37
+    animation-name: k10ifynr
   }
   .w-radio-group-indicator-3[data-state="unchecked"] {
-    animation-name: radio-indicator-out-fa40b151;
+    animation-name: k16sscb5;
     animation-fill-mode: forwards
   }
   .w-indicator-icon-2 {

@@ -1609,7 +1609,9 @@ describe("style tag to tokens", () => {
       const keyframesDecl = fragment.styles.find(
         (s) =>
           s.styleSourceId === rootStyleSourceId &&
-          s.property === "@keyframes spin"
+          s.property.startsWith("@keyframes ") &&
+          s.value.type === "keyframes" &&
+          s.value.name === "spin"
       );
       expect(keyframesDecl).toBeDefined();
       expect(keyframesDecl!.value.type).toBe("keyframes");
@@ -1635,7 +1637,10 @@ describe("style tag to tokens", () => {
       );
       expect(rootSelection).toBeDefined();
       const keyframesDecl = fragment.styles.find(
-        (s) => s.property === "@keyframes pulse"
+        (s) =>
+          s.property.startsWith("@keyframes ") &&
+          s.value.type === "keyframes" &&
+          s.value.name === "pulse"
       );
       expect(keyframesDecl).toBeDefined();
       expect(keyframesDecl!.value.type).toBe("keyframes");
@@ -2969,7 +2974,9 @@ describe("style tag to tokens", () => {
         fragment.styles.find(
           (s) =>
             s.styleSourceId === rootSelection!.values[0] &&
-            s.property === "@keyframes fadeIn"
+            s.property.startsWith("@keyframes ") &&
+            s.value.type === "keyframes" &&
+            s.value.name === "fadeIn"
         )
       ).toBeDefined();
       const htmlEmbed = fragment.instances.find(
@@ -3010,7 +3017,9 @@ describe("style tag to tokens", () => {
         fragment.styles.some(
           (s) =>
             s.styleSourceId === rootSelection!.values[0] &&
-            s.property === "@keyframes pulse"
+            s.property.startsWith("@keyframes ") &&
+            s.value.type === "keyframes" &&
+            s.value.name === "pulse"
         )
       ).toBe(true);
 
@@ -3123,10 +3132,14 @@ describe("style tag to tokens", () => {
 
       // Conflicting `pulse` must NOT be extracted; non-conflicting `fadeIn` IS extracted
       expect(
-        fragment.styles.some((s) => s.property === "@keyframes pulse")
+        fragment.styles.some(
+          (s) => s.value.type === "keyframes" && s.value.name === "pulse"
+        )
       ).toBe(false);
       expect(
-        fragment.styles.some((s) => s.property === "@keyframes fadeIn")
+        fragment.styles.some(
+          (s) => s.value.type === "keyframes" && s.value.name === "fadeIn"
+        )
       ).toBe(true);
 
       // HtmlEmbed retains BOTH base @keyframes pulse and @supports @keyframes pulse,

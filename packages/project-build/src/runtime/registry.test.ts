@@ -2497,8 +2497,8 @@ describe("builder runtime read families", () => {
               name: "Bad Global Keyframes Token",
               declarations: [
                 {
-                  property: "@keyframes fade-in",
-                  value: validKeyframes,
+                  property: "@keyframes -a1b2c3d4",
+                  value: { ...validKeyframes, name: "fade-in" },
                 },
               ],
             },

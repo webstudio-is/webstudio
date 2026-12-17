@@ -16,17 +16,21 @@ import {
 } from "@webstudio-is/sdk";
 import {
   analyzeCssKeyframes,
+  getSupportedKeyframesName,
   normalizeSupportedMediaPrelude,
   parseCss,
+  parseCssAst,
   parseCssKeyframes,
-  parseKeyframesAtrule,
   extractCssCustomProperties,
   parseClassBasedSelector,
   parseMediaQuery,
   type ParsedStyleDecl,
   type ParsedClassSelector,
 } from "@webstudio-is/css-data";
-import { toKeyframesProperty } from "@webstudio-is/css-engine";
+import {
+  createKeyframesId,
+  toKeyframesProperty,
+} from "@webstudio-is/css-engine";
 import { richTextContentTags } from "./content-model";
 import { setIsSubsetOf } from "./set-utils";
 import {
@@ -216,10 +220,10 @@ const classifyRules = (
  */
 const buildLeftoverCss = (
   cssText: string,
-  cssVars: Map<string, string> = new Map(),
-  unextractableKeyframeNames: ReadonlySet<string> = new Set()
+  unextractableKeyframeNames: ReadonlySet<string> = new Set(),
+  parsedAst?: csstree.CssNode
 ): string => {
-  const ast = csstree.parse(cssText);
+  const ast = parsedAst ?? csstree.parse(cssText);
   const parts: string[] = [];
 
   /** Re-use parseClassBasedSelector as single source of truth */
@@ -273,7 +277,6 @@ const buildLeftoverCss = (
         const leftover = collectNonClassFromAtrule(
           node,
           getLeftoverRule,
-          cssVars,
           unextractableKeyframeNames
         );
         if (leftover) {
@@ -288,14 +291,13 @@ const buildLeftoverCss = (
 const collectNonClassFromAtrule = (
   node: csstree.Atrule,
   getLeftoverRule: (rule: csstree.Rule) => string | undefined,
-  cssVars: Map<string, string>,
   unextractableKeyframeNames: ReadonlySet<string>
 ): string | undefined => {
   const atruleName = node.name.toLowerCase();
   if (atruleName === "keyframes") {
-    const parsedKf = parseKeyframesAtrule(node, cssVars);
-    return parsedKf === undefined ||
-      unextractableKeyframeNames.has(parsedKf.name)
+    const keyframeName = getSupportedKeyframesName(node);
+    return keyframeName === undefined ||
+      unextractableKeyframeNames.has(keyframeName)
       ? csstree.generate(node)
       : undefined;
   }
@@ -318,7 +320,6 @@ const collectNonClassFromAtrule = (
         const nested = collectNonClassFromAtrule(
           child,
           getLeftoverRule,
-          cssVars,
           unextractableKeyframeNames
         );
         if (nested) {
@@ -489,14 +490,15 @@ export const generateFragmentFromHtml = (
 
   // Extract all CSS custom properties across all rules so cross-rule var()
   // references (e.g. --clr defined in .parent, used in .child) can be resolved.
-  const allCssVars = extractCssCustomProperties(allCssText);
+  const allCssAst = parseCssAst(allCssText);
+  const allCssVars = extractCssCustomProperties(allCssText, allCssAst);
 
   // Parse all CSS and classify rules
-  const { styles: allDecls } = parseCss(allCssText, allCssVars);
+  const { styles: allDecls } = parseCss(allCssText, allCssVars, allCssAst);
   const {
     keyframes: parsedAllKeyframes,
     unextractableNames: unextractableKeyframeNames,
-  } = analyzeCssKeyframes(allCssText, allCssVars);
+  } = analyzeCssKeyframes(allCssText, allCssVars, {}, allCssAst);
   const allKeyframes = parsedAllKeyframes.filter(
     (kf) => unextractableKeyframeNames.has(kf.name) === false
   );
@@ -520,8 +522,9 @@ export const generateFragmentFromHtml = (
       styleTagActions.push({ type: "skip" });
       continue;
     }
-    const { styles: parsedDecls } = parseCss(text, allCssVars);
-    const tagKeyframes = parseCssKeyframes(text, allCssVars).filter(
+    const tagAst = parseCssAst(text);
+    const { styles: parsedDecls } = parseCss(text, allCssVars, tagAst);
+    const tagKeyframes = parseCssKeyframes(text, allCssVars, {}, tagAst).filter(
       (kf) => unextractableKeyframeNames.has(kf.name) === false
     );
     const {
@@ -541,8 +544,8 @@ export const generateFragmentFromHtml = (
     } else {
       const leftover = buildLeftoverCss(
         text,
-        allCssVars,
-        unextractableKeyframeNames
+        unextractableKeyframeNames,
+        tagAst
       );
       if (leftover.length > 0) {
         styleTagActions.push({ type: "leftover", css: leftover });
@@ -1070,8 +1073,13 @@ export const generateFragmentFromHtml = (
       styles.push({
         styleSourceId: rootStyleSourceId,
         breakpointId,
-        property: toKeyframesProperty(keyframeRule.name),
-        value: normalizeKeyframesValue(keyframeRule.value),
+        property: toKeyframesProperty(
+          createKeyframesId(`${rootStyleSourceId}:global:${keyframeRule.name}`)
+        ),
+        value: normalizeKeyframesValue({
+          ...keyframeRule.value,
+          name: keyframeRule.name,
+        }),
       });
     }
   }

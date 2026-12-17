@@ -15,9 +15,10 @@ import {
   type Styles,
 } from "@webstudio-is/sdk";
 import {
-  createLocalKeyframesName,
+  createKeyframesId,
   createRegularStyleSheet,
-  isLocalKeyframesName,
+  isGlobalKeyframesValue,
+  isLocalKeyframesValue,
   type StyleProperty,
   type StyleValue,
 } from "@webstudio-is/css-engine";
@@ -2076,8 +2077,8 @@ describe("runtime style operations", () => {
     ).toThrow(/Expected keyframes style value/i);
   });
 
-  test("extractDesignToken renames copied private ws-kf-* keyframes and references when keeping local styles", () => {
-    const localKfName = "ws-kf-bounce-12345678";
+  test("extractDesignToken renames copied private local keyframes and references when keeping local styles", () => {
+    const localKfName = "bounce-a1b2c3d4";
     const keyframesValue = {
       type: "keyframes" as const,
       value: [
@@ -2149,9 +2150,7 @@ describe("runtime style operations", () => {
     );
     expect(addedKf).toBeDefined();
     expect(addedKf?.property).not.toBe(`@keyframes ${localKfName}`);
-    expect(addedKf?.property).toMatch(
-      /^@keyframes bounce-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/
-    );
+    expect(addedKf?.property).toMatch(/^@keyframes k[0-9a-z]+$/);
     const renamedKfName = addedKf?.property.slice("@keyframes ".length);
     expect(addedAnim?.value).toEqual({
       type: "layers",
@@ -5108,20 +5107,16 @@ describe("updateStyleDeclarations CSS-string support", () => {
     );
 
     const written = getStylePatches(mutation);
-    const expectedFade = createLocalKeyframesName(
-      "box-local:fade-in",
-      "fade-in"
-    );
-    const expectedSlide = createLocalKeyframesName(
-      "box-local:slide-up",
-      "slide-up"
-    );
-    expect(isLocalKeyframesName(expectedFade)).toBe(true);
-    expect(isLocalKeyframesName(expectedSlide)).toBe(true);
+    const expectedFade = createKeyframesId("box-local:fade-in");
+    const expectedSlide = createKeyframesId("box-local:slide-up");
+    expect(expectedFade).toMatch(/^k[0-9a-z]+$/);
+    expect(expectedSlide).toMatch(/^k[0-9a-z]+$/);
+    expect(expectedFade).not.toBe(expectedSlide);
 
-    expect(
-      written.find((decl) => decl.property === `@keyframes ${expectedFade}`)
-    ).toMatchObject({
+    const writtenFade = written.find(
+      (decl) => decl.property === `@keyframes ${expectedFade}`
+    );
+    expect(writtenFade).toMatchObject({
       styleSourceId: "box-local",
       breakpointId: "base",
       value: {
@@ -5138,6 +5133,7 @@ describe("updateStyleDeclarations CSS-string support", () => {
         ],
       },
     });
+    expect(writtenFade && isLocalKeyframesValue(writtenFade.value)).toBe(true);
     expect(
       written.find((decl) => decl.property === `@keyframes ${expectedSlide}`)
     ).toBeDefined();
@@ -5207,7 +5203,7 @@ describe("updateStyleDeclarations CSS-string support", () => {
       { createId: () => `local-${++idCounter}` }
     );
 
-    const expectedPop = createLocalKeyframesName("local-1:pop", "pop");
+    const expectedPop = createKeyframesId("local-1:pop");
     const written = getStylePatches(mutation);
     expect(
       written.find((decl) => decl.property === `@keyframes ${expectedPop}`)
@@ -5217,10 +5213,9 @@ describe("updateStyleDeclarations CSS-string support", () => {
     ).toEqual({ type: "unparsed", value: expectedPop });
   });
 
-  test("links separate animation references to unambiguous existing local keyframes and falls back to globals", () => {
-    const uiLocalName = createLocalKeyframesName("random-ui-nano", "fade-in");
-    const ambigA = createLocalKeyframesName("ambig-a", "dup");
-    const ambigB = createLocalKeyframesName("ambig-b", "dup");
+  test("updates existing local keyframes in place by internal ID and keeps global references literal", () => {
+    const existingLocalId = createKeyframesId("random-ui-nano");
+    const globalBounceId = createKeyframesId("root-local:global:bounce");
     const kfValue: StyleValue = {
       type: "keyframes",
       value: [
@@ -5238,25 +5233,13 @@ describe("updateStyleDeclarations CSS-string support", () => {
       {
         styleSourceId: "root-local",
         breakpointId: "base",
-        property: "@keyframes bounce",
-        value: kfValue,
+        property: `@keyframes ${globalBounceId}`,
+        value: { ...kfValue, name: "bounce" },
       },
       {
         styleSourceId: "box-local",
         breakpointId: "base",
-        property: `@keyframes ${uiLocalName}`,
-        value: kfValue,
-      },
-      {
-        styleSourceId: "box-local",
-        breakpointId: "base",
-        property: `@keyframes ${ambigA}`,
-        value: kfValue,
-      },
-      {
-        styleSourceId: "box-local",
-        breakpointId: "base",
-        property: `@keyframes ${ambigB}`,
+        property: `@keyframes ${existingLocalId}`,
         value: kfValue,
       },
     ];
@@ -5272,23 +5255,25 @@ describe("updateStyleDeclarations CSS-string support", () => {
         updates: [
           {
             instanceId: "box",
-            css: "animation-name: fade-in, bounce, dup;",
+            css: `@keyframes ${existingLocalId} { from { opacity: 0.4; } to { opacity: 1; } } animation-name: ${existingLocalId}, bounce;`,
           },
         ],
       }),
       { createId: () => "unused" }
     );
-    const animDecl = getStylePatches(mutation).find(
-      (decl) => decl.property === "animationName"
-    );
-    // Unambiguous UI-created local keyframe is linked; global bounce and ambiguous dup are untouched
-    expect(animDecl?.value).toEqual({
+    const patches = getStylePatches(mutation);
+    expect(
+      patches.find((decl) => decl.property === `@keyframes ${existingLocalId}`)
+    ).toBeDefined();
+    expect(
+      patches.find((decl) => decl.property === "animationName")?.value
+    ).toEqual({
       type: "unparsed",
-      value: `${uiLocalName},bounce,dup`,
+      value: `${existingLocalId},bounce`,
     });
   });
 
-  test("retains literal @keyframes names on :root and supports legacy JSON updates in the same call", () => {
+  test("stores global @keyframes on :root with stable internal IDs, authored names, idempotency, and root local coexistence", () => {
     const state = createStyleState();
     const mutation = updateStyleDeclarations(
       state,
@@ -5313,13 +5298,17 @@ describe("updateStyleDeclarations CSS-string support", () => {
     );
 
     const written = getStylePatches(mutation);
+    const expectedBounceId = createKeyframesId("root-local:global:bounce");
+    const rootBounce = written.find(
+      (decl) =>
+        decl.styleSourceId === "root-local" &&
+        decl.property === `@keyframes ${expectedBounceId}`
+    );
+    expect(rootBounce).toBeDefined();
+    expect(rootBounce && isGlobalKeyframesValue(rootBounce.value)).toBe(true);
     expect(
-      written.find(
-        (decl) =>
-          decl.styleSourceId === "root-local" &&
-          decl.property === "@keyframes bounce"
-      )
-    ).toBeDefined();
+      rootBounce?.value.type === "keyframes" ? rootBounce.value.name : undefined
+    ).toBe("bounce");
     expect(
       written.find(
         (decl) =>
@@ -5333,6 +5322,83 @@ describe("updateStyleDeclarations CSS-string support", () => {
           decl.styleSourceId === "box-local" && decl.property === "opacity"
       )?.value
     ).toEqual({ type: "unit", value: 0.9, unit: "number" });
+
+    // Re-updating :root global @keyframes is idempotent and preserves an existing UI-generated ID,
+    // while coexisting with a :root local keyframe (no authored name).
+    const uiGlobalId = createKeyframesId("ui-global-seed");
+    const rootLocalId = createKeyframesId("ui-root-local-seed");
+    state.styles.set(`root-local:base:@keyframes ${uiGlobalId}:`, {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: `@keyframes ${uiGlobalId}`,
+      value: {
+        type: "keyframes",
+        name: "hero-a1b2c3d4",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+          },
+        ],
+      },
+    });
+    state.styles.set(`root-local:base:@keyframes ${rootLocalId}:`, {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: `@keyframes ${rootLocalId}`,
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", value: 0.2, unit: "number" } },
+          },
+        ],
+      },
+    });
+    const repeatGlobal = updateStyleDeclarations(
+      state,
+      styleUpdateDeclarationsInput.parse({
+        updates: [
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            css: "@keyframes hero-a1b2c3d4 { from { opacity: 0.5; } to { opacity: 1; } }",
+          },
+        ],
+      }),
+      { createId: () => "unused" }
+    );
+    const repeatGlobalPatches = repeatGlobal.payload
+      .filter((change) => change.namespace === "styles")
+      .flatMap((change) => change.patches);
+    expect(repeatGlobalPatches).toHaveLength(1);
+    expect(repeatGlobalPatches[0]).toMatchObject({
+      op: "replace",
+      path: [`root-local:base:@keyframes ${uiGlobalId}:`],
+    });
+    expect(state.styles.has(`root-local:base:@keyframes ${rootLocalId}:`)).toBe(
+      true
+    );
+
+    // getStyleDeclarations and deleteStyleDeclarations match :root global keyframes by authored CSS name
+    const fetchedByName = getStyleDeclarations(state, {
+      instanceIds: [ROOT_INSTANCE_ID],
+      property: "@keyframes hero-a1b2c3d4",
+      verbose: true,
+    });
+    expect(fetchedByName.declarations).toHaveLength(1);
+    expect(fetchedByName.declarations[0]).toMatchObject({
+      property: `@keyframes ${uiGlobalId}`,
+      value: expect.objectContaining({ name: "hero-a1b2c3d4" }),
+    });
+    const deleteByName = deleteStyleDeclarations(state, {
+      deletions: [
+        { instanceId: ROOT_INSTANCE_ID, property: "@keyframes hero-a1b2c3d4" },
+      ],
+    });
+    expect(deleteByName.result.styleKeys).toEqual([
+      `root-local:base:@keyframes ${uiGlobalId}:`,
+    ]);
   });
 
   test("preserves breakpoint and state coordinates and rejects unmapped responsive @media instead of flattening", () => {
@@ -5364,10 +5430,7 @@ describe("updateStyleDeclarations CSS-string support", () => {
     );
 
     const written = getStylePatches(mutation);
-    const expectedFade = createLocalKeyframesName(
-      "box-local:fade-in",
-      "fade-in"
-    );
+    const expectedFade = createKeyframesId("box-local:fade-in");
     expect(
       written.find(
         (decl) =>
@@ -5464,7 +5527,7 @@ describe("updateStyleDeclarations CSS-string support", () => {
     ).toThrow("Keyframes declarations cannot have a state selector");
   });
 
-  test("rejects invalid @keyframes stop declarations, handles case-insensitive @media, respects createLocalIfMissing order, and scopes ws-kf-* on non-root", () => {
+  test("rejects invalid @keyframes stop declarations, handles case-insensitive @media, respects createLocalIfMissing order, and scopes hash-like names properly", () => {
     const state = createStyleState();
 
     // Invalid declaration inside a keyframe stop must fail loudly instead of silently dropping
@@ -5497,7 +5560,7 @@ describe("updateStyleDeclarations CSS-string support", () => {
       { createId: () => "unused" }
     );
     const mediaWritten = getStylePatches(mediaMutation);
-    const expectedPop = createLocalKeyframesName("box-local:pop", "pop");
+    const expectedPop = createKeyframesId("box-local:pop");
     expect(
       mediaWritten.find(
         (decl) => decl.breakpointId === "mobile" && decl.property === "color"
@@ -5511,37 +5574,32 @@ describe("updateStyleDeclarations CSS-string support", () => {
       )
     ).toBeDefined();
 
-    // Reverse-ordered CSS updates in one batch still link atomically, and ws-kf-* on non-root is scoped per instance
+    // Reverse-ordered CSS updates in one batch still link atomically, and hash-looking names work as ordinary globals on :root
     const scopedMutation = updateStyleDeclarations(
       state,
       styleUpdateDeclarationsInput.parse({
         updates: [
-          { instanceId: "box", css: "animation: ws-kf-hero 200ms ease;" },
+          { instanceId: "box", css: "animation: hero-a1b2c3d4 200ms ease;" },
           {
             instanceId: "box",
-            css: "@keyframes ws-kf-hero { from { opacity: 0; } to { opacity: 1; } }",
+            css: "@keyframes hero-a1b2c3d4 { from { opacity: 0; } to { opacity: 1; } }",
           },
           {
             instanceId: "box2",
-            css: "@keyframes ws-kf-hero { from { opacity: 0.5; } to { opacity: 1; } } animation-name: ws-kf-hero;",
+            css: "@keyframes hero-a1b2c3d4 { from { opacity: 0.5; } to { opacity: 1; } } animation-name: hero-a1b2c3d4;",
           },
           {
             instanceId: ROOT_INSTANCE_ID,
-            css: "@keyframes ws-kf-hero { from { opacity: 0; } to { opacity: 1; } }",
+            css: "@keyframes hero-a1b2c3d4 { from { opacity: 0; } to { opacity: 1; } }",
           },
         ],
       }),
       { createId: () => "unused" }
     );
     const scopedWritten = getStylePatches(scopedMutation);
-    const box1Scoped = createLocalKeyframesName(
-      "box-local:ws-kf-hero",
-      "ws-kf-hero"
-    );
-    const box2Scoped = createLocalKeyframesName(
-      "box2-local:ws-kf-hero",
-      "ws-kf-hero"
-    );
+    const box1Scoped = createKeyframesId("box-local:hero-a1b2c3d4");
+    const box2Scoped = createKeyframesId("box2-local:hero-a1b2c3d4");
+    const rootGlobalId = createKeyframesId("root-local:global:hero-a1b2c3d4");
     expect(box1Scoped).not.toBe(box2Scoped);
     expect(
       scopedWritten.find(
@@ -5568,7 +5626,9 @@ describe("updateStyleDeclarations CSS-string support", () => {
       scopedWritten.find(
         (decl) =>
           decl.styleSourceId === "root-local" &&
-          decl.property === "@keyframes ws-kf-hero"
+          decl.property === `@keyframes ${rootGlobalId}` &&
+          decl.value.type === "keyframes" &&
+          decl.value.name === "hero-a1b2c3d4"
       )
     ).toBeDefined();
 
@@ -5597,5 +5657,79 @@ describe("updateStyleDeclarations CSS-string support", () => {
         { createId: () => "local-1" }
       )
     ).toThrow("Local style source not found for instance");
+  });
+
+  test("getStyleDeclarations propertyFilter matches global @keyframes by authored name", () => {
+    const heroId = createKeyframesId("root-local:global:heroReveal");
+    const otherId = createKeyframesId("root-local:global:fadeOut");
+    const heroDecl: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: `@keyframes ${heroId}`,
+      value: {
+        type: "keyframes",
+        name: "heroReveal",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const otherDecl: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: `@keyframes ${otherId}`,
+      value: {
+        type: "keyframes",
+        name: "fadeOut",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+        ],
+      },
+    };
+    const styleSources: StyleSources = new Map([
+      ["root-local", { id: "root-local", type: "local" }],
+    ]);
+    const styleSourceSelections: StyleSourceSelections = new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+    ]);
+    const styles: Styles = new Map([
+      [getStyleDeclKey(heroDecl), heroDecl],
+      [getStyleDeclKey(otherDecl), otherDecl],
+    ]);
+
+    const byAuthoredFragment = getStyleDeclarations(
+      { styles, styleSources, styleSourceSelections },
+      { instanceIds: [ROOT_INSTANCE_ID], propertyFilter: "heroReveal" }
+    );
+    expect(byAuthoredFragment.declarations).toHaveLength(1);
+    expect(byAuthoredFragment.declarations[0]?.property).toBe(
+      `@keyframes ${heroId}`
+    );
+
+    const byPrefixedAuthoredFragment = getStyleDeclarations(
+      { styles, styleSources, styleSourceSelections },
+      { instanceIds: [ROOT_INSTANCE_ID], propertyFilter: "@keyframes hero" }
+    );
+    expect(byPrefixedAuthoredFragment.declarations).toHaveLength(1);
+    expect(byPrefixedAuthoredFragment.declarations[0]?.property).toBe(
+      `@keyframes ${heroId}`
+    );
   });
 });

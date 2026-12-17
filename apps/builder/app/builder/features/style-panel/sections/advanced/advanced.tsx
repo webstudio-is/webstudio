@@ -12,7 +12,7 @@ import {
 } from "@webstudio-is/design-system";
 import { EllipsesIcon } from "@webstudio-is/icons";
 import {
-  getKeyframesName,
+  getKeyframesId,
   hyphenateProperty,
   isAllowedKeyframesScope,
   isKeyframesProperty,
@@ -58,6 +58,8 @@ import { useReadonly } from "../../shared/readonly";
 import { StyleBlockEditor } from "./style-block-editor";
 import {
   getOwnedEditableKeyframes,
+  getOwnedGlobalKeyframePropertiesByName,
+  getOwnedLocalKeyframeProperties,
   type ApplyKeyframesChanges,
 } from "./keyframes-css";
 import type { ApplyChanges } from "~/builder/shared/css-editor/style-block-parse";
@@ -164,6 +166,22 @@ export const Section = () => {
           allowGlobalNames: allowGlobalKeyframes,
         });
 
+  const ownedLocalKeyframeProperties =
+    styleSourceSelector === undefined
+      ? new Set<KeyframesProperty>()
+      : getOwnedLocalKeyframeProperties(
+          styles,
+          styleSourceSelector.styleSourceId
+        );
+
+  const ownedGlobalKeyframePropertiesByName =
+    styleSourceSelector === undefined
+      ? new Map<string, KeyframesProperty>()
+      : getOwnedGlobalKeyframePropertiesByName(
+          styles,
+          styleSourceSelector.styleSourceId
+        );
+
   const isCurrentSelection = () =>
     selectionKey !== undefined && selectionKey === getStyleBlockSelectionKey();
 
@@ -194,7 +212,7 @@ export const Section = () => {
       mentionedProperties: ReadonlySet<Property>;
       canDelete: boolean;
       stateless?: boolean;
-      canSet?: (property: Property) => boolean;
+      canSet?: (property: Property, value: Value) => boolean;
     }
   ): Map<Property, Value> => {
     const applied = new Map(oldMap);
@@ -210,16 +228,18 @@ export const Section = () => {
       }
     }
     for (const [property, value] of newMap) {
-      if (canSet !== undefined && canSet(property) === false) {
+      if (canSet !== undefined && canSet(property, value) === false) {
         continue;
       }
       const previous = oldMap.get(property);
       const initialParsed = initialParsedMap.get(property);
-      if (
-        previous === undefined ||
-        initialParsed === undefined ||
-        toValue(initialParsed) !== toValue(value)
-      ) {
+      const isSameValue =
+        initialParsed !== undefined &&
+        toValue(initialParsed) === toValue(value) &&
+        (initialParsed.type !== "keyframes" ||
+          value.type !== "keyframes" ||
+          initialParsed.name === value.name);
+      if (previous === undefined || !isSameValue) {
         batch.setProperty(property, propertyOptions)(value);
         applied.set(property, value);
       }
@@ -256,9 +276,10 @@ export const Section = () => {
             mentionedProperties: keyframeChanges.mentionedProperties,
             canDelete: keyframeChanges.canDelete,
             stateless: true,
-            canSet: (property) =>
+            canSet: (property, value) =>
               isAllowedKeyframesScope(
-                getKeyframesName(property),
+                getKeyframesId(property),
+                value,
                 allowGlobalKeyframes
               ),
           });
@@ -318,12 +339,16 @@ export const Section = () => {
         blockKeyframes.map(({ property, value }) => [property, value])
       );
       for (const [property, value] of previewKeyframes) {
-        const name = getKeyframesName(property);
-        if (!isAllowedKeyframesScope(name, allowGlobalKeyframes)) {
+        const id = getKeyframesId(property);
+        if (!isAllowedKeyframesScope(id, value, allowGlobalKeyframes)) {
           continue;
         }
         const saved = savedKeyframes.get(property);
-        if (saved === undefined || toValue(saved) !== toValue(value)) {
+        if (
+          saved === undefined ||
+          toValue(saved) !== toValue(value) ||
+          saved.name !== value.name
+        ) {
           ephemeralStyles.push({
             breakpointId: selectedBreakpoint.id,
             styleSourceId: styleSourceSelector.styleSourceId,
@@ -404,6 +429,9 @@ export const Section = () => {
             inline
             declarations={blockDeclarations}
             keyframes={blockKeyframes}
+            localKeyframeProperties={ownedLocalKeyframeProperties}
+            globalKeyframePropertiesByName={ownedGlobalKeyframePropertiesByName}
+            globalIdNamespace={styleSourceSelector?.styleSourceId}
             globalKeyframes={visibleAdvancedGlobalKeyframes}
             allowGlobalKeyframes={allowGlobalKeyframes}
             sourceDeclarations={visibleAdvancedStyleDeclarations}
@@ -420,6 +448,9 @@ export const Section = () => {
           key={selectionKey}
           declarations={blockDeclarations}
           keyframes={blockKeyframes}
+          localKeyframeProperties={ownedLocalKeyframeProperties}
+          globalKeyframePropertiesByName={ownedGlobalKeyframePropertiesByName}
+          globalIdNamespace={styleSourceSelector?.styleSourceId}
           globalKeyframes={visibleAdvancedGlobalKeyframes}
           allowGlobalKeyframes={allowGlobalKeyframes}
           sourceDeclarations={visibleAdvancedStyleDeclarations}

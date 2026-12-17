@@ -40,9 +40,10 @@ import {
   validateKeyframesName,
 } from "@webstudio-is/css-data";
 import {
-  getKeyframesName,
+  createKeyframesId,
+  getKeyframesId,
+  isGlobalKeyframesValue,
   isKeyframesProperty,
-  isLocalKeyframesName,
   isStatelessKeyframesState,
   toKeyframesProperty,
   type CssProperty,
@@ -50,6 +51,7 @@ import {
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
+  createId,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
   type StyleDecl,
@@ -79,7 +81,7 @@ import {
   $styleSources,
   $styles,
 } from "~/shared/sync/data-stores";
-import { Keyframes } from "~/builder/shared/keyframes/animation-keyframes";
+import { Keyframes } from "../../shared/keyframes/animation-keyframes";
 import {
   getPriorityStyleValueSource,
   PropertyInfo,
@@ -102,7 +104,6 @@ import {
   resetEphemeralStyles,
   setProperty,
 } from "../../shared/use-style-data";
-import { CssValueInput } from "../../shared/css-value-input";
 
 export const properties = [] satisfies CssProperty[];
 
@@ -146,15 +147,14 @@ const renameGlobalKeyframeAcrossProject = (
     styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
   );
 
-  const oldProperty = toKeyframesProperty(oldName);
-  const newProperty = toKeyframesProperty(newName);
   const rootDeclarationsToRename: StyleDecl[] = [];
 
   for (const styleDecl of styles.values()) {
     if (
       rootStyleSourceIds.has(styleDecl.styleSourceId) &&
-      styleDecl.property === oldProperty &&
-      styleDecl.value.type === "keyframes" &&
+      isKeyframesProperty(styleDecl.property) &&
+      isGlobalKeyframesValue(styleDecl.value) &&
+      styleDecl.value.name === oldName &&
       isStatelessKeyframesState(styleDecl.state)
     ) {
       const styleSource = styleSources.get(styleDecl.styleSourceId);
@@ -221,12 +221,7 @@ const renameGlobalKeyframeAcrossProject = (
     breakpoint: string;
     state?: string;
     property: string;
-  }> = rootDeclarationsToRename.map((styleDecl) => ({
-    instanceId: ROOT_INSTANCE_ID,
-    styleSourceId: styleDecl.styleSourceId,
-    breakpoint: styleDecl.breakpointId,
-    property: oldProperty,
-  }));
+  }> = [];
 
   const selectedUpdates: Array<{
     instanceId: string;
@@ -240,8 +235,11 @@ const renameGlobalKeyframeAcrossProject = (
     instanceId: ROOT_INSTANCE_ID,
     styleSourceId: styleDecl.styleSourceId,
     breakpoint: styleDecl.breakpointId,
-    property: newProperty,
-    value: styleDecl.value,
+    property: styleDecl.property,
+    value: {
+      ...(styleDecl.value as Extract<StyleValue, { type: "keyframes" }>),
+      name: newName,
+    },
   }));
 
   const unattachedTokenUpdates = new Map<
@@ -328,10 +326,14 @@ const renameGlobalKeyframeAcrossProject = (
   // stay unexpanded (e.g. due to var()) are rewritten rather than deleted after
   // update, while expanded shorthands leave no stale `animation` declaration.
   const operations: RuntimeMutationOperation[] = [
-    {
-      id: "styles.deleteSelectedDeclarations",
-      input: { deletions: selectedDeletions },
-    },
+    ...(selectedDeletions.length > 0
+      ? [
+          {
+            id: "styles.deleteSelectedDeclarations" as const,
+            input: { deletions: selectedDeletions },
+          },
+        ]
+      : []),
     ...Array.from(
       unattachedTokenDeletions,
       ([designTokenId, deletions]): RuntimeMutationOperation => ({
@@ -363,9 +365,6 @@ const getGlobalKeyframeNameError = (
   const validation = validateKeyframesName(name);
   if (validation.success === false) {
     return validation.error;
-  }
-  if (isLocalKeyframesName(name)) {
-    return "This name is reserved for a unique local keyframe.";
   }
   if (existingGlobalNames.has(name)) {
     return "A global keyframe with this name already exists.";
@@ -502,7 +501,6 @@ const GlobalKeyframeItem = ({
             <Keyframes
               value={value.value}
               disabled={readonly}
-              CssValueInput={CssValueInput}
               getCssVars={() => $cssVarsMap.get()}
               getAvailableVariables={() => $availableVariables.get()}
               getAvailableUnitVariables={() => $availableUnitVariables.get()}
@@ -564,8 +562,9 @@ const GlobalKeyframeItem = ({
 
 export const Section = () => {
   const [isOpen, setIsOpen] = useOpenState(label);
-  const [openDefinitionName, setOpenDefinitionName] = useState<string>();
+  const [openDefinitionId, setOpenDefinitionId] = useState<string>();
   const [pendingDelete, setPendingDelete] = useState<{
+    id: string;
     name: string;
     property: KeyframesProperty;
     referenceCount: number;
@@ -580,7 +579,7 @@ export const Section = () => {
   const globalKeyframes = useStore($globalKeyframes);
 
   useEffect(() => {
-    setOpenDefinitionName(undefined);
+    setOpenDefinitionId(undefined);
     setPendingDelete(undefined);
   }, [selectedInstance?.id]);
 
@@ -589,20 +588,21 @@ export const Section = () => {
   );
 
   const allRootKeyframeNames = new Set<string>();
+  const allRootKeyframeIds = new Set<string>();
   for (const styleDecl of styles.values()) {
     if (
       rootStyleSourceIds.has(styleDecl.styleSourceId) &&
       isKeyframesProperty(styleDecl.property) &&
       isStatelessKeyframesState(styleDecl.state)
     ) {
-      const name = getKeyframesName(styleDecl.property);
-      if (isLocalKeyframesName(name) === false) {
-        allRootKeyframeNames.add(name);
+      allRootKeyframeIds.add(getKeyframesId(styleDecl.property));
+      if (isGlobalKeyframesValue(styleDecl.value)) {
+        allRootKeyframeNames.add(styleDecl.value.name);
       }
     }
   }
 
-  const localKeyframeNames = new Set<string>();
+  const localKeyframeIds = new Set<string>();
   if (selectedBreakpoint !== undefined && styleSourceSelector !== undefined) {
     for (const definition of globalKeyframes) {
       const key = getStyleDeclKey({
@@ -612,7 +612,7 @@ export const Section = () => {
         property: definition.property,
       });
       if (styles.has(key)) {
-        localKeyframeNames.add(definition.name);
+        localKeyframeIds.add(definition.id);
       }
     }
   }
@@ -629,9 +629,14 @@ export const Section = () => {
   const handleAdd = () => {
     setIsOpen(true);
     const nextName = getNextKeyframeName(allRootKeyframeNames);
-    setProperty(toKeyframesProperty(nextName))(defaultKeyframesValue, {
-      stateless: true,
-    });
+    let id: string;
+    do {
+      id = createKeyframesId(createId("nano"));
+    } while (allRootKeyframeIds.has(id));
+    setProperty(toKeyframesProperty(id))(
+      { ...defaultKeyframesValue, name: nextName },
+      { stateless: true }
+    );
   };
 
   const handleReset = () => {
@@ -639,12 +644,12 @@ export const Section = () => {
       return;
     }
     const ownedProperties = globalKeyframes
-      .filter((definition) => localKeyframeNames.has(definition.name))
+      .filter((definition) => localKeyframeIds.has(definition.id))
       .map((definition) => definition.property);
     if (ownedProperties.length === 0) {
       return;
     }
-    setOpenDefinitionName(undefined);
+    setOpenDefinitionId(undefined);
     setPendingDelete(undefined);
     publishStyleUpdates(
       ownedProperties.map((property) => ({
@@ -656,13 +661,7 @@ export const Section = () => {
   };
 
   const handleRename = (oldName: string, newName: string): boolean => {
-    const renamed = renameGlobalKeyframeAcrossProject(oldName, newName);
-    if (renamed) {
-      setOpenDefinitionName((current) =>
-        current === oldName ? newName : current
-      );
-    }
-    return renamed;
+    return renameGlobalKeyframeAcrossProject(oldName, newName);
   };
 
   const handleDelete = (definition: GlobalKeyframe) => {
@@ -680,8 +679,9 @@ export const Section = () => {
       if (
         key !== deletedKey &&
         rootStyleSourceIds.has(styleDecl.styleSourceId) &&
-        styleDecl.property === definition.property &&
-        styleDecl.value.type === "keyframes" &&
+        isKeyframesProperty(styleDecl.property) &&
+        isGlobalKeyframesValue(styleDecl.value) &&
+        styleDecl.value.name === definition.name &&
         styleDecl.value.hidden !== true &&
         isStatelessKeyframesState(styleDecl.state) &&
         doesBreakpointApplyTo(
@@ -698,6 +698,7 @@ export const Section = () => {
       const referenceCount = countKeyframeReferences(styles, definition.name);
       if (referenceCount > 0) {
         setPendingDelete({
+          id: definition.id,
           name: definition.name,
           property: definition.property,
           referenceCount,
@@ -705,8 +706,8 @@ export const Section = () => {
         return;
       }
     }
-    if (openDefinitionName === definition.name) {
-      setOpenDefinitionName(undefined);
+    if (openDefinitionId === definition.id) {
+      setOpenDefinitionId(undefined);
     }
     deleteProperty(definition.property, { stateless: true });
   };
@@ -757,15 +758,15 @@ export const Section = () => {
             <Flex direction="column">
               {globalKeyframes.map((definition, index) => (
                 <GlobalKeyframeItem
-                  key={definition.name}
+                  key={definition.id}
                   definition={definition}
                   index={index}
                   existingGlobalNames={allRootKeyframeNames}
-                  isLocal={localKeyframeNames.has(definition.name)}
-                  isOpen={openDefinitionName === definition.name}
+                  isLocal={localKeyframeIds.has(definition.id)}
+                  isOpen={openDefinitionId === definition.id}
                   readonly={readonly}
                   onOpenChange={(open) => {
-                    setOpenDefinitionName(open ? definition.name : undefined);
+                    setOpenDefinitionId(open ? definition.id : undefined);
                   }}
                   onRename={handleRename}
                   onDelete={handleDelete}
@@ -803,8 +804,8 @@ export const Section = () => {
               color="destructive"
               onClick={() => {
                 if (pendingDelete !== undefined) {
-                  if (openDefinitionName === pendingDelete.name) {
-                    setOpenDefinitionName(undefined);
+                  if (openDefinitionId === pendingDelete.id) {
+                    setOpenDefinitionId(undefined);
                   }
                   deleteProperty(pendingDelete.property, { stateless: true });
                 }

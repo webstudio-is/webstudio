@@ -15,18 +15,17 @@ import {
   propertyDescriptions,
 } from "@webstudio-is/css-data";
 import {
+  isLocalKeyframesValue,
   toKeyframesProperty,
   type KeyframesValue,
 } from "@webstudio-is/css-engine";
+import type { ComputedStyleDecl } from "~/shared/style-object-model";
 import { $selectedOrLastStyleSourceSelector } from "~/shared/nano-states";
-import { Keyframes } from "~/builder/shared/keyframes/animation-keyframes";
+import { $styles } from "~/shared/sync/data-stores";
+import { Keyframes } from "../../shared/keyframes/animation-keyframes";
 import { PropertyLabel } from "../../property-label";
+import { CssValueInputContainer } from "../../shared/css-value-input";
 import {
-  CssValueInput,
-  CssValueInputContainer,
-} from "../../shared/css-value-input";
-import {
-  $availableKeyframeNames,
   $availableUnitVariables,
   $availableVariables,
   $cssVarsMap,
@@ -46,7 +45,7 @@ import {
   getAnimationItemName,
   getAnimationLocalLabel,
   getAnimationNameLayers,
-  isLocalAnimationName,
+  isLocalAnimationKeyframe,
   resetAnimationEntryName,
   selectAnimationEntryName,
   setAnimationLayerItem,
@@ -77,33 +76,31 @@ const playbackPropertyRows: ReadonlyArray<{
 
 const AnimationKeyframesEditor = ({
   keyframeName,
+  keyframeStyleDecl,
   localLabel,
   readonly,
   hasLocalKeyframes,
   onResetName,
   onSelectLocal,
-  onSelectLocalLabel,
   onSelectName,
 }: {
   keyframeName: string;
+  keyframeStyleDecl: ComputedStyleDecl;
   localLabel: string;
   readonly: boolean;
   hasLocalKeyframes: boolean;
   onResetName: () => void;
   onSelectLocal: () => void;
-  onSelectLocalLabel: (label: string) => boolean;
   onSelectName: (nextName: string) => void;
 }) => {
-  const property = toKeyframesProperty(keyframeName);
-  const styleDecl = useComputedStyleDecl(property, { stateless: true });
   const styleSourceSelector = useStore($selectedOrLastStyleSourceSelector);
 
   const currentValue: KeyframesValue =
-    hasLocalKeyframes && styleDecl.cascadedValue.type === "keyframes"
-      ? styleDecl.cascadedValue
+    hasLocalKeyframes && keyframeStyleDecl.cascadedValue.type === "keyframes"
+      ? keyframeStyleDecl.cascadedValue
       : defaultKeyframesValue;
 
-  const ownerStyleSourceId = styleDecl.source.styleSourceId;
+  const ownerStyleSourceId = keyframeStyleDecl.source.styleSourceId;
   const isOwnedBySelectedSource =
     ownerStyleSourceId === undefined ||
     ownerStyleSourceId === styleSourceSelector?.styleSourceId;
@@ -132,16 +129,14 @@ const AnimationKeyframesEditor = ({
           />
           <AnimationNameControl
             keyframeName={keyframeName}
+            isLocal={hasLocalKeyframes}
             localLabel={localLabel}
-            canRenameLocal={isOwnedBySelectedSource}
             disabled={readonly}
             onSelectLocal={onSelectLocal}
-            onSelectLocalLabel={onSelectLocalLabel}
             onSelectName={onSelectName}
           />
         </PanelContent>
       }
-      CssValueInput={CssValueInput}
       getCssVars={() => $cssVarsMap.get()}
       getAvailableVariables={() => $availableVariables.get()}
       getAvailableUnitVariables={() => $availableUnitVariables.get()}
@@ -163,6 +158,7 @@ const AnimationKeyframesEditor = ({
 
 export const AnimationContent = ({ index }: { index: number }) => {
   const readonly = useReadonly();
+  const stylesMap = useStore($styles);
   const styles = useComputedStyles(animationLongHandProperties);
   const styleByProperty = new Map(
     styles.map((styleDecl) => [styleDecl.property, styleDecl])
@@ -171,11 +167,17 @@ export const AnimationContent = ({ index }: { index: number }) => {
   const nameLayers = getAnimationNameLayers(animationName);
   const nameLayer = nameLayers[index];
   const keyframeName = getAnimationItemName(nameLayer);
-  const globalKeyframeNames = useStore($availableKeyframeNames);
-  const hasLocalKeyframes = isLocalAnimationName(
-    keyframeName,
-    globalKeyframeNames
+  const keyframeStyleDecl = useComputedStyleDecl(
+    toKeyframesProperty(keyframeName),
+    { stateless: true }
   );
+  const hasLocalKeyframes =
+    isLocalKeyframesValue(keyframeStyleDecl.cascadedValue) &&
+    isLocalAnimationKeyframe(
+      keyframeName,
+      stylesMap,
+      animationName.source.styleSourceId
+    );
 
   const resetLayerItem = (
     styleDecl: (typeof styles)[number],
@@ -259,18 +261,13 @@ export const AnimationContent = ({ index }: { index: number }) => {
         <Grid css={{ paddingBlock: theme.panel.paddingBlock }}>
           <AnimationKeyframesEditor
             keyframeName={keyframeName}
+            keyframeStyleDecl={keyframeStyleDecl}
             localLabel={getAnimationLocalLabel(nameLayer, index)}
             readonly={readonly}
             hasLocalKeyframes={hasLocalKeyframes}
             onResetName={() => resetAnimationEntryName(animationName, index)}
             onSelectLocal={() =>
               selectAnimationEntryName(animationName, index, { type: "local" })
-            }
-            onSelectLocalLabel={(label) =>
-              selectAnimationEntryName(animationName, index, {
-                type: "label",
-                label,
-              })
             }
             onSelectName={(nextName) =>
               selectAnimationEntryName(animationName, index, {

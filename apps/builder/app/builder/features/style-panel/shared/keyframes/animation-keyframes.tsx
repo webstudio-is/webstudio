@@ -22,11 +22,11 @@ import {
 import { MinusIcon, PlusIcon } from "@webstudio-is/icons";
 import type { AnimationKeyframe } from "@webstudio-is/sdk";
 import { LocalStyleBlockEditor } from "~/builder/shared/css-editor/local-style-block-editor";
+import { CssValueInput } from "../css-value-input";
 import { findInsertionIndex, moveItem } from "./keyframe-helpers";
 import {
   AnimationTransforms,
   transformProperties,
-  type KeyframeCssValueInputComponent,
   type KeyframeIntermediateStyleValue,
 } from "./animation-transforms";
 
@@ -45,14 +45,12 @@ const OffsetInput = ({
   value,
   placeholder,
   disabled,
-  CssValueInput,
   onChange,
 }: {
   id: string;
   value: number | undefined;
   placeholder: number;
   disabled?: boolean;
-  CssValueInput: KeyframeCssValueInputComponent;
   onChange: (value: number | undefined) => void;
 }) => {
   const [intermediateValue, setIntermediateValue] = useState<
@@ -128,7 +126,6 @@ const Keyframe = ({
   index,
   offsetPlaceholder,
   disabled,
-  CssValueInput,
   getCssVars,
   getAvailableVariables,
   getAvailableUnitVariables,
@@ -140,7 +137,6 @@ const Keyframe = ({
   index: number;
   offsetPlaceholder: number;
   disabled?: boolean;
-  CssValueInput: KeyframeCssValueInputComponent;
   getCssVars: () => Map<string, string>;
   getAvailableVariables: () => ReadonlyArray<{ value: string }>;
   getAvailableUnitVariables: () => VarValue[];
@@ -182,7 +178,6 @@ const Keyframe = ({
               value={value.offset}
               placeholder={offsetPlaceholder}
               disabled={disabled}
-              CssValueInput={CssValueInput}
               onChange={(offset) => {
                 onChange({ ...value, offset }, false);
               }}
@@ -192,7 +187,6 @@ const Keyframe = ({
           <AnimationTransforms
             styles={value.styles}
             disabled={disabled}
-            CssValueInput={CssValueInput}
             getAvailableUnitVariables={getAvailableUnitVariables}
             onUpdate={(property, newValue, options) => {
               const styles = { ...value.styles, [property]: newValue };
@@ -259,7 +253,6 @@ export const Keyframes = ({
   value: keyframes,
   disabled,
   header,
-  CssValueInput,
   getCssVars,
   getAvailableVariables,
   getAvailableUnitVariables,
@@ -268,7 +261,6 @@ export const Keyframes = ({
   value: AnimationKeyframe[];
   disabled?: boolean;
   header?: ReactNode;
-  CssValueInput: KeyframeCssValueInputComponent;
   getCssVars: () => Map<string, string>;
   getAvailableVariables: () => ReadonlyArray<{ value: string }>;
   getAvailableUnitVariables: () => VarValue[];
@@ -319,7 +311,6 @@ export const Keyframes = ({
               index={index}
               offsetPlaceholder={offsets[index]}
               disabled={disabled}
-              CssValueInput={CssValueInput}
               getCssVars={getCssVars}
               getAvailableVariables={getAvailableVariables}
               getAvailableUnitVariables={getAvailableUnitVariables}

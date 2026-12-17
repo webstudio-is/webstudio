@@ -704,7 +704,7 @@ test("generate presets only for used tags", () => {
   );
 });
 
-test("emits literal Global Root @keyframes and private local suffixed and legacy ws-kf-* @keyframes while ignoring non-root named or stateful @keyframes", () => {
+test("emits literal Global Root @keyframes and private local @keyframes while ignoring non-root named or stateful @keyframes", () => {
   const data = renderData(
     <Body ws:id="body">
       <Box ws:id="card" />
@@ -726,32 +726,44 @@ test("emits literal Global Root @keyframes and private local suffixed and legacy
   const rootGlobalDecl: StyleDecl = {
     styleSourceId: "root-local",
     breakpointId: "base",
-    property: "@keyframes fadeIn",
-    value: kfValue,
+    property: "@keyframes -a1000001",
+    value: { ...kfValue, name: "fadeIn" },
   };
   const rootMobileDecl: StyleDecl = {
     styleSourceId: "root-local",
     breakpointId: "mobile",
-    property: "@keyframes mobilePop",
-    value: kfValue,
+    property: "@keyframes -a1000002",
+    value: { ...kfValue, name: "mobilePop" },
   };
   const rootStatefulDecl: StyleDecl = {
     styleSourceId: "root-local",
     breakpointId: "base",
     state: ":hover",
-    property: "@keyframes invalidStateful",
-    value: kfValue,
+    property: "@keyframes -a1000003",
+    value: { ...kfValue, name: "invalidStateful" },
   };
   const hiddenGlobalDecl: StyleDecl = {
     styleSourceId: "root-local",
     breakpointId: "base",
-    property: "@keyframes hiddenAnim",
-    value: { ...kfValue, hidden: true },
+    property: "@keyframes -a1000004",
+    value: { ...kfValue, name: "hiddenAnim", hidden: true },
+  };
+  const rootHashLookingGlobalDecl: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes -a1000005",
+    value: { ...kfValue, name: "hero-d4e5f6a7" },
+  };
+  const rootLocalDecl: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes -c3d4e5f6",
+    value: kfValue,
   };
   const cardLocalDecl: StyleDecl = {
     styleSourceId: "card-local",
     breakpointId: "base",
-    property: "@keyframes card-pop-a1b2c3d4",
+    property: "@keyframes -a1b2c3d4",
     value: {
       type: "keyframes",
       value: [
@@ -766,18 +778,24 @@ test("emits literal Global Root @keyframes and private local suffixed and legacy
       ],
     },
   };
-  const cardLegacyLocalDecl: StyleDecl = {
+  const cardSecondLocalDecl: StyleDecl = {
     styleSourceId: "card-local",
     breakpointId: "base",
-    property: "@keyframes ws-kf-card1",
+    property: "@keyframes -b2c3d4e5",
     value: kfValue,
   };
-  // Non-root named @keyframes (neither suffixed hash nor legacy ws-kf-*) must NOT emit as a global rule
+  // Non-root global @keyframes (with authored name) must NOT emit, even if name looks hashed
   const nonRootNamedDecl: StyleDecl = {
     styleSourceId: "card-local",
     breakpointId: "base",
-    property: "@keyframes leakedGlobal",
-    value: kfValue,
+    property: "@keyframes -d1000001",
+    value: { ...kfValue, name: "leakedGlobal" },
+  };
+  const nonRootHashedGlobalDecl: StyleDecl = {
+    styleSourceId: "card-local",
+    breakpointId: "base",
+    property: "@keyframes -d1000002",
+    value: { ...kfValue, name: "fake-local-e5f6a7b8" },
   };
   const cardAnimationDecl: StyleDecl = {
     styleSourceId: "card-local",
@@ -786,8 +804,8 @@ test("emits literal Global Root @keyframes and private local suffixed and legacy
     value: {
       type: "layers",
       value: [
-        { type: "unparsed", value: "card-pop-a1b2c3d4", label: "Card bounce" },
-        { type: "unparsed", value: "ws-kf-card1" },
+        { type: "unparsed", value: "-a1b2c3d4", label: "Card bounce" },
+        { type: "unparsed", value: "-b2c3d4e5" },
         { type: "unparsed", value: "fadeIn", label: "Global fade" },
         { type: "unparsed", value: "externalAnim" },
       ],
@@ -813,12 +831,15 @@ test("emits literal Global Root @keyframes and private local suffixed and legacy
     ]),
     styles: new Map([
       [getStyleDeclKey(rootGlobalDecl), rootGlobalDecl],
+      [getStyleDeclKey(rootHashLookingGlobalDecl), rootHashLookingGlobalDecl],
+      [getStyleDeclKey(rootLocalDecl), rootLocalDecl],
       [getStyleDeclKey(rootMobileDecl), rootMobileDecl],
       [getStyleDeclKey(rootStatefulDecl), rootStatefulDecl],
       [getStyleDeclKey(hiddenGlobalDecl), hiddenGlobalDecl],
       [getStyleDeclKey(cardLocalDecl), cardLocalDecl],
-      [getStyleDeclKey(cardLegacyLocalDecl), cardLegacyLocalDecl],
+      [getStyleDeclKey(cardSecondLocalDecl), cardSecondLocalDecl],
       [getStyleDeclKey(nonRootNamedDecl), nonRootNamedDecl],
+      [getStyleDeclKey(nonRootHashedGlobalDecl), nonRootHashedGlobalDecl],
       [getStyleDeclKey(cardAnimationDecl), cardAnimationDecl],
     ]),
     componentMetas: new Map(),
@@ -827,18 +848,22 @@ test("emits literal Global Root @keyframes and private local suffixed and legacy
 
   for (const output of [cssText, atomicCssText]) {
     expect(output).toContain("@keyframes fadeIn {");
+    expect(output).toContain("@keyframes hero-d4e5f6a7 {");
+    expect(output).toContain("@keyframes -c3d4e5f6 {");
     expect(output).toContain(
       "@media all and (max-width: 767px) {\n  @keyframes mobilePop {"
     );
-    expect(output).toContain("@keyframes card-pop-a1b2c3d4 {");
-    expect(output).toContain("@keyframes ws-kf-card1 {");
+    expect(output).toContain("@keyframes -a1b2c3d4 {");
+    expect(output).toContain("@keyframes -b2c3d4e5 {");
     expect(output).toContain(
-      "animation-name: card-pop-a1b2c3d4, ws-kf-card1, fadeIn, externalAnim"
+      "animation-name: -a1b2c3d4, -b2c3d4e5, fadeIn, externalAnim"
     );
+    expect(output).not.toContain("@keyframes -a1000001");
     expect(output).not.toContain("--ws-kf-");
     expect(output).not.toContain("hiddenAnim");
     expect(output).not.toContain("invalidStateful");
     expect(output).not.toContain("leakedGlobal");
+    expect(output).not.toContain("fake-local-e5f6a7b8");
     expect(output).not.toContain("Card bounce");
     expect(output).not.toContain("Global fade");
   }
@@ -876,9 +901,10 @@ test("skips invalid @keyframes declarations and orders Global Root @keyframes by
   const localWinner: StyleDecl = {
     styleSourceId: "root-local",
     breakpointId: "base",
-    property: "@keyframes fadeIn",
+    property: "@keyframes -a2000001",
     value: {
       type: "keyframes",
+      name: "fadeIn",
       value: [
         {
           offset: 0,
@@ -890,9 +916,10 @@ test("skips invalid @keyframes declarations and orders Global Root @keyframes by
   const tokenBase: StyleDecl = {
     styleSourceId: "root-token",
     breakpointId: "base",
-    property: "@keyframes fadeIn",
+    property: "@keyframes -a2000002",
     value: {
       type: "keyframes",
+      name: "fadeIn",
       value: [
         {
           offset: 0,
@@ -904,14 +931,23 @@ test("skips invalid @keyframes declarations and orders Global Root @keyframes by
   const malformedValue: StyleDecl = {
     styleSourceId: "root-local",
     breakpointId: "base",
-    property: "@keyframes brokenVal",
+    property: "@keyframes -a2000003",
     value: { type: "unparsed", value: "foo" },
   };
   const invalidName: StyleDecl = {
     styleSourceId: "root-local",
     breakpointId: "base",
-    property: "@keyframes bad name",
-    value: localWinner.value,
+    property: "@keyframes -a2000004",
+    value: {
+      type: "keyframes",
+      name: "bad name",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.9 } },
+        },
+      ],
+    },
   };
 
   // Insert root-local BEFORE root-token in styles Map, while selection puts

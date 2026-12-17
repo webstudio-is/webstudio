@@ -109,7 +109,7 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes dialog-overlay-in-a176e032 {
+@keyframes kemkoi {
   0% {
     opacity: 0
   }
@@ -117,7 +117,7 @@ const Story = {
     opacity: 1
   }
 }
-@keyframes dialog-overlay-out-a70bcbd0 {
+@keyframes k1ydq6o {
   0% {
     opacity: 1
   }
@@ -125,7 +125,7 @@ const Story = {
     opacity: 0
   }
 }
-@keyframes dialog-content-in-ab341e6a {
+@keyframes kbzjqzu {
   0% {
     opacity: 0;
     transform: scale(0.95)
@@ -135,7 +135,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes dialog-content-out-a7df9270 {
+@keyframes k1aku8hc {
   0% {
     opacity: 1;
     transform: scale(1)
@@ -195,12 +195,12 @@ const Story = {
     animation-timing-function: var(--dialog-overlay-easing, cubic-bezier(0.16, 1, 0.3, 1))
   }
   .w-dialog-overlay-1[data-state="closed"] {
-    animation-name: dialog-overlay-out-a70bcbd0;
+    animation-name: k1ydq6o;
     animation-duration: max(var(--dialog-overlay-duration, 200ms),var(--dialog-content-duration, 200ms));
     animation-fill-mode: forwards
   }
   .w-dialog-overlay-1[data-state="open"] {
-    animation-name: dialog-overlay-in-a176e032
+    animation-name: kemkoi
   }
   .w-dialog-content-1 {
     width: 100%;
@@ -220,11 +220,11 @@ const Story = {
     padding: 1.5rem
   }
   .w-dialog-content-1[data-state="closed"] {
-    animation-name: dialog-content-out-a7df9270;
+    animation-name: k1aku8hc;
     animation-fill-mode: forwards
   }
   .w-dialog-content-1[data-state="open"] {
-    animation-name: dialog-content-in-ab341e6a
+    animation-name: kbzjqzu
   }
   .w-dialog-header {
     display: flex;

@@ -18,7 +18,6 @@ import {
 import { validateKeyframesName } from "@webstudio-is/css-data";
 import { $availableKeyframeNames } from "../../shared/model";
 import { useCommitOnUnmount } from "../../shared/use-commit-on-unmount";
-import { isLocalAnimationName } from "./animation-layers";
 
 type KeyframeSourceOption =
   | { type: "local"; label: string }
@@ -26,23 +25,20 @@ type KeyframeSourceOption =
 
 export const AnimationNameControl = ({
   keyframeName,
+  isLocal,
   localLabel,
-  canRenameLocal = true,
   disabled,
   onSelectLocal,
-  onSelectLocalLabel,
   onSelectName,
 }: {
   keyframeName: string;
+  isLocal: boolean;
   localLabel: string;
-  canRenameLocal?: boolean;
   disabled?: boolean;
   onSelectLocal: () => void;
-  onSelectLocalLabel: (label: string) => boolean | void;
   onSelectName: (name: string) => void;
 }) => {
   const globalKeyframeNames = useStore($availableKeyframeNames);
-  const isLocal = isLocalAnimationName(keyframeName, globalKeyframeNames);
   const displayValue = isLocal ? localLabel : keyframeName;
   const [inputValue, setInputValue] = useState(displayValue);
   const [error, setError] = useState<string>();
@@ -70,9 +66,6 @@ export const AnimationNameControl = ({
     }
     if (trimmed === "") {
       setError(undefined);
-      if (isLocal && canRenameLocal) {
-        onSelectLocalLabel("");
-      }
       setInputValue(displayValue);
       return;
     }
@@ -92,13 +85,7 @@ export const AnimationNameControl = ({
       return;
     }
     const validation = validateKeyframesName(trimmed);
-    if (isLocal && canRenameLocal && validation.success) {
-      setError(undefined);
-      const renamed = onSelectLocalLabel(trimmed);
-      setInputValue(renamed === false ? displayValue : trimmed);
-      return;
-    }
-    // Restore current selection instead of overwriting local keyframes
+    // Restore current selection instead of renaming local keyframes
     // or referencing an undefined CSS @keyframes name.
     setError(validation.success ? undefined : validation.error);
     setInputValue(displayValue);
