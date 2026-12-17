@@ -1348,6 +1348,104 @@ export const designTokenExtractInput = z.object({
   removeLocalProps: z.array(z.string()).optional(),
 });
 
+export const styleSourceDefineStateInput = z.object({
+  instanceId: z.string(),
+  styleSourceId: z.string().optional(),
+  selector: z.string().min(1),
+  label: z.string().optional(),
+});
+
+export const defineStyleSourceState = (
+  state: Pick<
+    BuilderState,
+    "instances" | "styleSources" | "styleSourceSelections"
+  >,
+  input: z.infer<typeof styleSourceDefineStateInput>,
+  context: { createId: () => string }
+) => {
+  const current = getRequiredStyleMutationState({
+    ...state,
+    styles: new Map(),
+  });
+  assertStyleInstances(current.instances, [input.instanceId]);
+  const validation = validateSelector(input.selector);
+  if (!validation.success) {
+    return throwBuilderRuntimeError("BAD_REQUEST", validation.error);
+  }
+  const styleSources = new Map(current.styleSources);
+  const styleSourceSelections = new Map(current.styleSourceSelections);
+  // The local-source helper mutates selection values; isolate them from the input.
+  const selection = styleSourceSelections.get(input.instanceId);
+  if (selection) {
+    styleSourceSelections.set(input.instanceId, {
+      ...selection,
+      values: [...selection.values],
+    });
+  }
+  const id =
+    input.styleSourceId ??
+    getOrCreateLocalStyleSourceIdMutable({
+      instanceId: input.instanceId,
+      styleSources,
+      styleSourceSelections,
+      createId: context.createId,
+    });
+  const tag = getTagFromStyleId(id);
+  const source =
+    styleSources.get(id) ??
+    (tag ? { type: "tag" as const, id, tag } : undefined);
+  if (
+    !source ||
+    (source.type !== "tag" &&
+      !styleSourceSelections.get(input.instanceId)?.values.includes(id))
+  ) {
+    return throwBuilderRuntimeError("NOT_FOUND", "Style source not found");
+  }
+  if (source.type === "token" && source.locked) {
+    return throwBuilderRuntimeError("BAD_REQUEST", "Style source is locked");
+  }
+  const states = [...(source.states ?? [])];
+  const index = states.findIndex(({ selector }) => selector === input.selector);
+  const entry = {
+    selector: input.selector,
+    ...(input.label ? { label: input.label } : {}),
+  };
+  if (index === -1) {
+    states.push(entry);
+  } else {
+    states[index] = entry;
+  }
+  const payload: BuilderPatchChange[] = [
+    {
+      namespace: "styleSources",
+      patches: [
+        {
+          op: current.styleSources.has(id) ? "replace" : "add",
+          path: [id],
+          value: { ...source, states },
+        },
+      ],
+    },
+  ];
+  if (!deepEqual(selection, styleSourceSelections.get(input.instanceId))) {
+    payload.push({
+      namespace: "styleSourceSelections",
+      patches: [
+        {
+          op: selection ? "replace" : "add",
+          path: [input.instanceId],
+          value: styleSourceSelections.get(input.instanceId),
+        },
+      ],
+    });
+  }
+  return createRuntimeMutation({
+    payload,
+    result: { styleSourceId: id },
+    invalidatesNamespaces: ["styleSources", "styleSourceSelections"],
+  });
+};
+
 export const styleSourceRenameInput = z.object({
   styleSourceId: z.string(),
   name: z.string(),
@@ -2538,6 +2636,9 @@ export const duplicateStyleSource = (
     id: tokenId,
     name: `${styleSource.name} (copy)`,
   });
+  if (styleSource.states) {
+    nextStyleSource.states = structuredClone(styleSource.states);
+  }
   const stylePatches = [];
   for (const styleDecl of styleState.styles.values()) {
     if (styleDecl.styleSourceId !== input.styleSourceId) {
@@ -2612,6 +2713,9 @@ export const convertLocalStyleSourceToToken = (
     id: styleSourceId,
     name: input.name ?? "Local (Copy)",
   });
+  if (existingStyleSource?.states) {
+    nextStyleSource.states = structuredClone(existingStyleSource.states);
+  }
   const selection = styleState.styleSourceSelections.get(input.instanceId);
   const selectionValues = selection?.values ?? [];
   const payload: BuilderPatchChange[] = [

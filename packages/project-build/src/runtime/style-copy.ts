@@ -109,7 +109,8 @@ export const getStyleSourceStylesSignature = (
   styleSourceId: StyleSource["id"],
   styles: StyleDecl[],
   breakpoints: Map<Breakpoint["id"], Breakpoint>,
-  mergedBreakpointIds: Map<Breakpoint["id"], Breakpoint["id"]>
+  mergedBreakpointIds: Map<Breakpoint["id"], Breakpoint["id"]>,
+  states: StyleSource["states"] = []
 ): string => {
   const tokenStyles = styles
     .filter((decl) => decl.styleSourceId === styleSourceId)
@@ -126,7 +127,14 @@ export const getStyleSourceStylesSignature = (
     })
     .sort()
     .join(";");
-  return tokenStyles;
+  return (
+    tokenStyles +
+    (states.length
+      ? JSON.stringify(
+          [...states].sort((a, b) => a.selector.localeCompare(b.selector))
+        )
+      : "")
+  );
 };
 
 /**
@@ -135,6 +143,7 @@ export const getStyleSourceStylesSignature = (
  */
 export const findTokenWithMatchingStyles = ({
   tokenName,
+  tokenStates,
   tokenStyles,
   existingTokens,
   existingStyles,
@@ -142,6 +151,7 @@ export const findTokenWithMatchingStyles = ({
   mergedBreakpointIds,
 }: {
   tokenName: string;
+  tokenStates?: StyleSource["states"];
   tokenStyles: StyleDecl[];
   existingTokens: StyleSource[];
   existingStyles: StyleDecl[];
@@ -171,7 +181,8 @@ export const findTokenWithMatchingStyles = ({
     tempId,
     tokenStyles.map((style) => ({ ...style, styleSourceId: tempId })),
     breakpoints,
-    mergedBreakpointIds
+    mergedBreakpointIds,
+    tokenStates
   );
 
   // Check if any existing token with the same name has matching styles
@@ -180,7 +191,8 @@ export const findTokenWithMatchingStyles = ({
       existing.id,
       existingStyles,
       breakpoints,
-      mergedBreakpointIds
+      mergedBreakpointIds,
+      existing.states
     );
     if (existingSignature === signature) {
       return { hasConflict: false, matchingToken: existing };
@@ -233,6 +245,7 @@ export const detectTokenConflicts = ({
 
     const result = findTokenWithMatchingStyles({
       tokenName: styleSource.name,
+      tokenStates: styleSource.states,
       tokenStyles: fragmentStyles.filter(
         (decl) => decl.styleSourceId === styleSource.id
       ),
@@ -367,6 +380,7 @@ export const insertStyleSources = ({
       // Same name exists - compare styles to decide if we can reuse
       const result = findTokenWithMatchingStyles({
         tokenName: styleSource.name,
+        tokenStates: styleSource.states,
         tokenStyles: fragmentStyles.filter(
           (decl) => decl.styleSourceId === originalFragmentTokenId
         ),
@@ -401,6 +415,22 @@ export const insertStyleSources = ({
 
           // Map the fragment token to the existing token
           styleSourceIdMap.set(originalFragmentTokenId, existingToken.id);
+
+          if (styleSource.states?.length) {
+            const states = new Map(
+              (existingToken.states ?? []).map((state) => [
+                state.selector,
+                state,
+              ])
+            );
+            for (const state of styleSource.states) {
+              states.set(state.selector, state);
+            }
+            updatedStyleSources.set(existingToken.id, {
+              ...existingToken,
+              states: [...states.values()],
+            });
+          }
 
           // Mark the existing token for style insertion
           // This will allow the fragment styles to be added/merged

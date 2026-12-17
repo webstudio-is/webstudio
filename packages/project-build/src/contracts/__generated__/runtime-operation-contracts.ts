@@ -11374,6 +11374,22 @@ export const runtimeOperationContractData = [
                               id: {
                                 type: "string",
                               },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
                               name: {
                                 type: "string",
                               },
@@ -11393,6 +11409,22 @@ export const runtimeOperationContractData = [
                               id: {
                                 type: "string",
                               },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
                               tag: {
                                 type: "string",
                               },
@@ -11408,6 +11440,22 @@ export const runtimeOperationContractData = [
                               },
                               id: {
                                 type: "string",
+                              },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
                               },
                             },
                             required: ["type", "id"],
@@ -14656,6 +14704,22 @@ export const runtimeOperationContractData = [
                               id: {
                                 type: "string",
                               },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
                               name: {
                                 type: "string",
                               },
@@ -14675,6 +14739,22 @@ export const runtimeOperationContractData = [
                               id: {
                                 type: "string",
                               },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
                               tag: {
                                 type: "string",
                               },
@@ -14690,6 +14770,22 @@ export const runtimeOperationContractData = [
                               },
                               id: {
                                 type: "string",
+                              },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
                               },
                             },
                             required: ["type", "id"],
@@ -18057,6 +18153,22 @@ export const runtimeOperationContractData = [
                               id: {
                                 type: "string",
                               },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
                               name: {
                                 type: "string",
                               },
@@ -18076,6 +18188,22 @@ export const runtimeOperationContractData = [
                               id: {
                                 type: "string",
                               },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
                               tag: {
                                 type: "string",
                               },
@@ -18091,6 +18219,22 @@ export const runtimeOperationContractData = [
                               },
                               id: {
                                 type: "string",
+                              },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
                               },
                             },
                             required: ["type", "id"],
@@ -21339,6 +21483,22 @@ export const runtimeOperationContractData = [
                               id: {
                                 type: "string",
                               },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
                               name: {
                                 type: "string",
                               },
@@ -21358,6 +21518,22 @@ export const runtimeOperationContractData = [
                               id: {
                                 type: "string",
                               },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
                               tag: {
                                 type: "string",
                               },
@@ -21373,6 +21549,22 @@ export const runtimeOperationContractData = [
                               },
                               id: {
                                 type: "string",
+                              },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
                               },
                             },
                             required: ["type", "id"],
@@ -27706,6 +27898,22 @@ export const runtimeOperationContractData = [
                                     id: {
                                       type: "string",
                                     },
+                                    states: {
+                                      type: "array",
+                                      items: {
+                                        type: "object",
+                                        properties: {
+                                          selector: {
+                                            type: "string",
+                                            minLength: 1,
+                                          },
+                                          label: {
+                                            type: "string",
+                                          },
+                                        },
+                                        required: ["selector"],
+                                      },
+                                    },
                                     name: {
                                       type: "string",
                                     },
@@ -27725,6 +27933,22 @@ export const runtimeOperationContractData = [
                                     id: {
                                       type: "string",
                                     },
+                                    states: {
+                                      type: "array",
+                                      items: {
+                                        type: "object",
+                                        properties: {
+                                          selector: {
+                                            type: "string",
+                                            minLength: 1,
+                                          },
+                                          label: {
+                                            type: "string",
+                                          },
+                                        },
+                                        required: ["selector"],
+                                      },
+                                    },
                                     tag: {
                                       type: "string",
                                     },
@@ -27740,6 +27964,22 @@ export const runtimeOperationContractData = [
                                     },
                                     id: {
                                       type: "string",
+                                    },
+                                    states: {
+                                      type: "array",
+                                      items: {
+                                        type: "object",
+                                        properties: {
+                                          selector: {
+                                            type: "string",
+                                            minLength: 1,
+                                          },
+                                          label: {
+                                            type: "string",
+                                          },
+                                        },
+                                        required: ["selector"],
+                                      },
                                     },
                                   },
                                   required: ["type", "id"],
@@ -31196,6 +31436,22 @@ export const runtimeOperationContractData = [
                                     id: {
                                       type: "string",
                                     },
+                                    states: {
+                                      type: "array",
+                                      items: {
+                                        type: "object",
+                                        properties: {
+                                          selector: {
+                                            type: "string",
+                                            minLength: 1,
+                                          },
+                                          label: {
+                                            type: "string",
+                                          },
+                                        },
+                                        required: ["selector"],
+                                      },
+                                    },
                                     name: {
                                       type: "string",
                                     },
@@ -31215,6 +31471,22 @@ export const runtimeOperationContractData = [
                                     id: {
                                       type: "string",
                                     },
+                                    states: {
+                                      type: "array",
+                                      items: {
+                                        type: "object",
+                                        properties: {
+                                          selector: {
+                                            type: "string",
+                                            minLength: 1,
+                                          },
+                                          label: {
+                                            type: "string",
+                                          },
+                                        },
+                                        required: ["selector"],
+                                      },
+                                    },
                                     tag: {
                                       type: "string",
                                     },
@@ -31230,6 +31502,22 @@ export const runtimeOperationContractData = [
                                     },
                                     id: {
                                       type: "string",
+                                    },
+                                    states: {
+                                      type: "array",
+                                      items: {
+                                        type: "object",
+                                        properties: {
+                                          selector: {
+                                            type: "string",
+                                            minLength: 1,
+                                          },
+                                          label: {
+                                            type: "string",
+                                          },
+                                        },
+                                        required: ["selector"],
+                                      },
                                     },
                                   },
                                   required: ["type", "id"],
@@ -45810,6 +46098,22 @@ export const runtimeOperationContractData = [
                               id: {
                                 type: "string",
                               },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
                               name: {
                                 type: "string",
                               },
@@ -45829,6 +46133,22 @@ export const runtimeOperationContractData = [
                               id: {
                                 type: "string",
                               },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
                               tag: {
                                 type: "string",
                               },
@@ -45844,6 +46164,22 @@ export const runtimeOperationContractData = [
                               },
                               id: {
                                 type: "string",
+                              },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
                               },
                             },
                             required: ["type", "id"],
@@ -49171,6 +49507,22 @@ export const runtimeOperationContractData = [
                               id: {
                                 type: "string",
                               },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
                               name: {
                                 type: "string",
                               },
@@ -49190,6 +49542,22 @@ export const runtimeOperationContractData = [
                               id: {
                                 type: "string",
                               },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
+                              },
                               tag: {
                                 type: "string",
                               },
@@ -49205,6 +49573,22 @@ export const runtimeOperationContractData = [
                               },
                               id: {
                                 type: "string",
+                              },
+                              states: {
+                                type: "array",
+                                items: {
+                                  type: "object",
+                                  properties: {
+                                    selector: {
+                                      type: "string",
+                                      minLength: 1,
+                                    },
+                                    label: {
+                                      type: "string",
+                                    },
+                                  },
+                                  required: ["selector"],
+                                },
                               },
                             },
                             required: ["type", "id"],
@@ -56162,6 +56546,22 @@ export const runtimeOperationContractData = [
                       id: {
                         type: "string",
                       },
+                      states: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          properties: {
+                            selector: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                            label: {
+                              type: "string",
+                            },
+                          },
+                          required: ["selector"],
+                        },
+                      },
                       name: {
                         type: "string",
                       },
@@ -56181,6 +56581,22 @@ export const runtimeOperationContractData = [
                       id: {
                         type: "string",
                       },
+                      states: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          properties: {
+                            selector: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                            label: {
+                              type: "string",
+                            },
+                          },
+                          required: ["selector"],
+                        },
+                      },
                       tag: {
                         type: "string",
                       },
@@ -56196,6 +56612,22 @@ export const runtimeOperationContractData = [
                       },
                       id: {
                         type: "string",
+                      },
+                      states: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          properties: {
+                            selector: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                            label: {
+                              type: "string",
+                            },
+                          },
+                          required: ["selector"],
+                        },
                       },
                     },
                     required: ["type", "id"],
@@ -62140,6 +62572,22 @@ export const runtimeOperationContractData = [
                       id: {
                         type: "string",
                       },
+                      states: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          properties: {
+                            selector: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                            label: {
+                              type: "string",
+                            },
+                          },
+                          required: ["selector"],
+                        },
+                      },
                       name: {
                         type: "string",
                       },
@@ -62159,6 +62607,22 @@ export const runtimeOperationContractData = [
                       id: {
                         type: "string",
                       },
+                      states: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          properties: {
+                            selector: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                            label: {
+                              type: "string",
+                            },
+                          },
+                          required: ["selector"],
+                        },
+                      },
                       tag: {
                         type: "string",
                       },
@@ -62174,6 +62638,22 @@ export const runtimeOperationContractData = [
                       },
                       id: {
                         type: "string",
+                      },
+                      states: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          properties: {
+                            selector: {
+                              type: "string",
+                              minLength: 1,
+                            },
+                            label: {
+                              type: "string",
+                            },
+                          },
+                          required: ["selector"],
+                        },
                       },
                     },
                     required: ["type", "id"],
@@ -71164,6 +71644,45 @@ export const runtimeOperationContractData = [
     ],
     writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     invalidatesNamespaces: ["styles", "styleSources", "styleSourceSelections"],
+    retryOnConflict: false,
+  },
+  {
+    id: "styleSources.defineState",
+    command: "define-style-source-state",
+    client: "defineStyleSourceState",
+    kind: "mutation",
+    inputSchema: {
+      type: "object",
+      properties: {
+        instanceId: {
+          type: "string",
+        },
+        styleSourceId: {
+          type: "string",
+        },
+        selector: {
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          type: "string",
+        },
+      },
+      required: ["instanceId", "selector"],
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        styleSourceId: {
+          type: "string",
+        },
+      },
+      required: ["styleSourceId"],
+      additionalProperties: {},
+    },
+    readNamespaces: ["instances", "styleSources", "styleSourceSelections"],
+    writeNamespaces: ["styleSources", "styleSourceSelections"],
+    invalidatesNamespaces: ["styleSources", "styleSourceSelections"],
     retryOnConflict: false,
   },
   {
