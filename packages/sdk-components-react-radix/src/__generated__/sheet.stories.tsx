@@ -121,7 +121,7 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes sheet-overlay-in-b3743fed {
+@keyframes sheet-overlay-in-fe4cbce1 {
   0% {
     opacity: 0
   }
@@ -129,7 +129,7 @@ const Story = {
     opacity: 1
   }
 }
-@keyframes sheet-overlay-out-afb4db4f {
+@keyframes sheet-overlay-out-f696a810 {
   0% {
     opacity: 1
   }
@@ -137,7 +137,7 @@ const Story = {
     opacity: 0
   }
 }
-@keyframes sheet-content-in-da929951 {
+@keyframes sheet-content-in-f966cb57 {
   0% {
     transform: translateX(-100%)
   }
@@ -145,7 +145,7 @@ const Story = {
     transform: translateX(0)
   }
 }
-@keyframes sheet-content-out-fd0202ab {
+@keyframes sheet-content-out-df5741f9 {
   0% {
     transform: translateX(0)
   }
@@ -211,12 +211,12 @@ const Story = {
     animation-timing-function: var(--sheet-overlay-easing, cubic-bezier(0.16, 1, 0.3, 1))
   }
   .w-sheet-overlay[data-state="closed"] {
-    animation-name: sheet-overlay-out-afb4db4f;
+    animation-name: sheet-overlay-out-f696a810;
     animation-duration: max(var(--sheet-overlay-duration, 200ms),var(--sheet-content-close-duration, 200ms));
     animation-fill-mode: forwards
   }
   .w-sheet-overlay[data-state="open"] {
-    animation-name: sheet-overlay-in-b3743fed
+    animation-name: sheet-overlay-in-fe4cbce1
   }
   .w-sheet-content {
     width: 100%;
@@ -236,12 +236,12 @@ const Story = {
     padding: 1.5rem
   }
   .w-sheet-content[data-state="closed"] {
-    animation-name: sheet-content-out-fd0202ab;
+    animation-name: sheet-content-out-df5741f9;
     animation-duration: var(--sheet-content-close-duration, 200ms);
     animation-fill-mode: forwards
   }
   .w-sheet-content[data-state="open"] {
-    animation-name: sheet-content-in-da929951;
+    animation-name: sheet-content-in-f966cb57;
     animation-duration: var(--sheet-content-open-duration, 300ms)
   }
   .w-sheet-header {

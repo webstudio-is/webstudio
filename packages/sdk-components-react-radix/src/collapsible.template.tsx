@@ -11,37 +11,6 @@ import {
   CollapsibleTrigger,
 } from "./components";
 import { getButtonStyle } from "./shared/styles";
-import { createLocalKeyframes } from "./shared/keyframes";
-
-const collapsibleDown = createLocalKeyframes("cold0001", "collapsible-down", [
-  {
-    offset: 0,
-    styles: css`
-      height: 0;
-    `,
-  },
-  {
-    offset: 1,
-    styles: css`
-      height: var(--radix-collapsible-content-height);
-    `,
-  },
-]);
-
-const collapsibleUp = createLocalKeyframes("colu0001", "collapsible-up", [
-  {
-    offset: 0,
-    styles: css`
-      height: var(--radix-collapsible-content-height, 0);
-    `,
-  },
-  {
-    offset: 1,
-    styles: css`
-      height: 0;
-    `,
-  },
-]);
 
 export const meta: TemplateMeta = {
   category: "radix",
@@ -56,26 +25,37 @@ export const meta: TemplateMeta = {
         </Button>
       </CollapsibleTrigger>
       <CollapsibleContent
-        forceMount={true}
-        ws:style={[
-          ...css`
-            overflow: hidden;
-            animation-duration: var(--collapsible-content-duration, 200ms);
-            animation-timing-function: var(
-              --collapsible-content-easing,
-              ease-out
-            );
-            &[data-state="closed"] {
+        ws:style={css`
+          overflow: hidden;
+          animation-duration: var(--collapsible-content-duration, 200ms);
+          animation-timing-function: var(
+            --collapsible-content-easing,
+            ease-out
+          );
+          &[data-state="closed"] {
+            animation-name: collapsible-up;
+            animation-fill-mode: forwards;
+          }
+          &[data-state="open"] {
+            animation-name: collapsible-down;
+          }
+          @keyframes collapsible-down {
+            0% {
               height: 0;
-              animation-name: ${collapsibleUp.name};
             }
-            &[data-state="open"] {
-              animation-name: ${collapsibleDown.name};
+            100% {
+              height: var(--radix-collapsible-content-height);
             }
-          `,
-          collapsibleDown.declaration,
-          collapsibleUp.declaration,
-        ]}
+          }
+          @keyframes collapsible-up {
+            0% {
+              height: var(--radix-collapsible-content-height);
+            }
+            100% {
+              height: 0;
+            }
+          }
+        `}
       >
         <Text>{new PlaceholderValue("Collapsible Content")}</Text>
       </CollapsibleContent>

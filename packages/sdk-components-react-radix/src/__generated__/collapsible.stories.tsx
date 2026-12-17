@@ -19,7 +19,6 @@ const Component = () => {
           </Button>
         </CollapsibleTrigger>
         <CollapsibleContent
-          forceMount={true}
           className={`w-collapsible-content w-collapsible-content-1`}
         >
           <Text className={`w-text`}>{"Collapsible Content"}</Text>
@@ -66,7 +65,7 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes collapsible-down-b84609cc {
+@keyframes collapsible-down-fd058655 {
   0% {
     height: 0
   }
@@ -74,9 +73,9 @@ const Story = {
     height: var(--radix-collapsible-content-height)
   }
 }
-@keyframes collapsible-up-acf279df {
+@keyframes collapsible-up-f67ea931 {
   0% {
-    height: var(--radix-collapsible-content-height, 0)
+    height: var(--radix-collapsible-content-height)
   }
   100% {
     height: 0
@@ -122,11 +121,11 @@ const Story = {
     animation-timing-function: var(--collapsible-content-easing, ease-out)
   }
   .w-collapsible-content-1[data-state="closed"] {
-    height: 0;
-    animation-name: collapsible-up-acf279df
+    animation-name: collapsible-up-f67ea931;
+    animation-fill-mode: forwards
   }
   .w-collapsible-content-1[data-state="open"] {
-    animation-name: collapsible-down-b84609cc
+    animation-name: collapsible-down-fd058655
   }
 }
       `}

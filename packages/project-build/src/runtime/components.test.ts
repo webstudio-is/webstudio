@@ -1856,11 +1856,54 @@ test("inspects webstudio jsx fragment syntax without evaluation", () => {
 test("rejects unsupported css rules after interpolation", async () => {
   await expect(
     parseWebstudioJsxFragment(
-      '<ws.element ws:tag="div" ws:style={css`${"@keyframes pulse { 0% { opacity: 0; } 100% { opacity: 1; } }"} animation-name: pulse;`} />'
+      '<ws.element ws:tag="div" ws:style={css`${"@supports (display: grid) { color: red; }"}`} />'
     )
   ).rejects.toThrow(
-    "css templates do not support selectors or at-rules such as @keyframes"
+    "css templates do not support selectors or unsupported at-rules"
   );
+  await expect(
+    parseWebstudioJsxFragment(
+      '<ws.element ws:tag="div" ws:style={css`${".child { color: red; }"}`} />'
+    )
+  ).rejects.toThrow(
+    "css templates do not support selectors or unsupported at-rules"
+  );
+});
+
+test("scopes authored @keyframes and rewrites animation references in insert-fragment css templates", async () => {
+  const parent = createParent();
+  const fragment = await parseWebstudioJsxFragment(
+    '<ws.element ws:tag="div" ws:style={css`@keyframes pulse { 0% { opacity: 0; } 100% { opacity: 1; } } animation: pulse 300ms ease-out;`} />'
+  );
+  const mutation = insertFragment(
+    createState(parent),
+    { parentInstanceId: parent.id, fragment },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const addedStyles = getAddedValues<StyleDecl>(mutation, "styles");
+  const keyframeDecl = addedStyles.find((decl) =>
+    decl.property.startsWith("@keyframes ")
+  );
+  const animationNameDecl = addedStyles.find(
+    (decl) => decl.property === "animationName"
+  );
+  const animationDurationDecl = addedStyles.find(
+    (decl) => decl.property === "animationDuration"
+  );
+
+  expect(keyframeDecl?.property).toMatch(
+    /^@keyframes pulse-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/
+  );
+  const scopedName = keyframeDecl?.property.slice("@keyframes ".length);
+  expect(animationNameDecl?.value).toEqual({
+    type: "unparsed",
+    value: scopedName,
+  });
+  expect(animationDurationDecl?.value).toEqual({
+    type: "unit",
+    value: 300,
+    unit: "ms",
+  });
 });
 
 test("explains unmatched jsx without implying session state", async () => {

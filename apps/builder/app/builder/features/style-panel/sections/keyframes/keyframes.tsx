@@ -37,18 +37,16 @@ import {
   collectAnimationNamesInStyleValue,
   getAnimationRewritableProperty,
   renameAnimationNamesInStyleValue,
+  validateKeyframesName,
 } from "@webstudio-is/css-data";
 import {
   getKeyframesName,
   isKeyframesProperty,
   isLocalKeyframesName,
   isStatelessKeyframesState,
-  isValidKeyframesName,
-  LOCAL_KEYFRAMES_PREFIX,
   toKeyframesProperty,
   type CssProperty,
   type KeyframesProperty,
-  type KeyframesValue,
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
@@ -82,7 +80,6 @@ import {
   $styles,
 } from "~/shared/sync/data-stores";
 import { Keyframes } from "~/builder/shared/keyframes/animation-keyframes";
-import { invalidKeyframeNameError } from "~/builder/shared/keyframes/keyframe-helpers";
 import {
   getPriorityStyleValueSource,
   PropertyInfo,
@@ -100,8 +97,10 @@ import { useReadonly } from "../../shared/readonly";
 import { getDots } from "../../shared/style-section";
 import { useCommitOnUnmount } from "../../shared/use-commit-on-unmount";
 import {
+  deleteProperty,
   publishStyleUpdates,
   resetEphemeralStyles,
+  setProperty,
 } from "../../shared/use-style-data";
 import { CssValueInput } from "../../shared/css-value-input";
 
@@ -115,34 +114,6 @@ const getNextKeyframeName = (existingNames: Iterable<string>): string => {
     return "animation";
   }
   return getUniqueNameWithSuffix("animation", existing);
-};
-
-const setRootKeyframeDeclaration = (
-  property: KeyframesProperty,
-  value: KeyframesValue,
-  options?: { isEphemeral?: boolean }
-) => {
-  publishStyleUpdates(
-    [
-      {
-        operation: "set",
-        property,
-        value,
-        stateless: true,
-      },
-    ],
-    options
-  );
-};
-
-const deleteRootKeyframeDeclaration = (property: KeyframesProperty) => {
-  publishStyleUpdates([
-    {
-      operation: "delete",
-      property,
-      stateless: true,
-    },
-  ]);
 };
 
 const countKeyframeReferences = (
@@ -389,11 +360,9 @@ const getGlobalKeyframeNameError = (
   name: string,
   existingGlobalNames: ReadonlySet<string>
 ): string | undefined => {
-  if (isValidKeyframesName(name) === false) {
-    return invalidKeyframeNameError;
-  }
-  if (name.startsWith(LOCAL_KEYFRAMES_PREFIX)) {
-    return "Names starting with `ws-kf-` are reserved for local keyframes.";
+  const validation = validateKeyframesName(name);
+  if (validation.success === false) {
+    return validation.error;
   }
   if (isLocalKeyframesName(name)) {
     return "This name is reserved for a unique local keyframe.";
@@ -543,10 +512,9 @@ const GlobalKeyframeItem = ({
                   return;
                 }
                 if (nextKeyframes !== undefined) {
-                  setRootKeyframeDeclaration(
-                    property,
+                  setProperty(property)(
                     { ...value, value: nextKeyframes },
-                    { isEphemeral }
+                    { isEphemeral, stateless: true }
                   );
                 }
               }}
@@ -569,10 +537,13 @@ const GlobalKeyframeItem = ({
               tabIndex={-1}
               icon={isHidden ? <EyeClosedIcon /> : <EyeOpenIcon />}
               onPressedChange={() => {
-                setRootKeyframeDeclaration(property, {
-                  ...value,
-                  hidden: !isHidden,
-                });
+                setProperty(property)(
+                  {
+                    ...value,
+                    hidden: !isHidden,
+                  },
+                  { stateless: true }
+                );
               }}
             />
             <SmallIconButton
@@ -658,10 +629,9 @@ export const Section = () => {
   const handleAdd = () => {
     setIsOpen(true);
     const nextName = getNextKeyframeName(allRootKeyframeNames);
-    setRootKeyframeDeclaration(
-      toKeyframesProperty(nextName),
-      defaultKeyframesValue
-    );
+    setProperty(toKeyframesProperty(nextName))(defaultKeyframesValue, {
+      stateless: true,
+    });
   };
 
   const handleReset = () => {
@@ -738,7 +708,7 @@ export const Section = () => {
     if (openDefinitionName === definition.name) {
       setOpenDefinitionName(undefined);
     }
-    deleteRootKeyframeDeclaration(definition.property);
+    deleteProperty(definition.property, { stateless: true });
   };
 
   return (
@@ -836,7 +806,7 @@ export const Section = () => {
                   if (openDefinitionName === pendingDelete.name) {
                     setOpenDefinitionName(undefined);
                   }
-                  deleteRootKeyframeDeclaration(pendingDelete.property);
+                  deleteProperty(pendingDelete.property, { stateless: true });
                 }
                 setPendingDelete(undefined);
               }}

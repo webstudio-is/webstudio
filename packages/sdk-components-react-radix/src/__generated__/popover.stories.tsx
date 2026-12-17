@@ -85,7 +85,7 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes popover-in-b6055998 {
+@keyframes popover-in-b7a35899 {
   0% {
     opacity: 0;
     transform: scale(0.95)
@@ -95,7 +95,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes popover-out-c6a2e5aa {
+@keyframes popover-out-ba3348db {
   0% {
     opacity: 1;
     transform: scale(1)
@@ -156,11 +156,11 @@ const Story = {
     padding: 1rem
   }
   .w-popover-content-1[data-state="closed"] {
-    animation-name: popover-out-c6a2e5aa;
+    animation-name: popover-out-ba3348db;
     animation-fill-mode: forwards
   }
   .w-popover-content-1[data-state="open"] {
-    animation-name: popover-in-b6055998
+    animation-name: popover-in-b7a35899
   }
   .w-close-button-1 {
     position: absolute;

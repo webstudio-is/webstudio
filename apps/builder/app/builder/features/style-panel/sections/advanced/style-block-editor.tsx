@@ -67,6 +67,7 @@ import {
   propertyDescriptions,
 } from "@webstudio-is/css-data";
 import {
+  isLegacyLocalKeyframesName,
   isLocalKeyframesName,
   hyphenateProperty,
   toValue,
@@ -198,92 +199,102 @@ const blockedEditTooltip = StateField.define<CodeMirrorTooltip | null>({
   provide: (field) => showTooltip.from(field),
 });
 
-const protectedEditFilter = EditorState.transactionFilter.of((transaction) => {
-  if (!transaction.docChanged || transaction.annotation(ExternalChange)) {
-    return transaction;
-  }
-  const currentDoc = transaction.startState.doc.toString();
-  const nextDoc = transaction.newDoc.toString();
-  const currentGroups = getStyleSourceGroups(currentDoc);
-  const nextGroups = getStyleSourceGroups(nextDoc);
-  const changedGroups =
-    currentGroups.length !== nextGroups.length ||
-    nextGroups[0]?.from !== 0 ||
-    currentGroups.some(
-      (group, index) => group.source !== nextGroups[index]?.source
+const createProtectedEditFilter = (
+  allowGlobalKeyframesRef: MutableRefObject<boolean>
+) =>
+  EditorState.transactionFilter.of((transaction) => {
+    if (!transaction.docChanged || transaction.annotation(ExternalChange)) {
+      return transaction;
+    }
+    const currentDoc = transaction.startState.doc.toString();
+    const nextDoc = transaction.newDoc.toString();
+    const currentGroups = getStyleSourceGroups(currentDoc);
+    const nextGroups = getStyleSourceGroups(nextDoc);
+    const changedGroups =
+      currentGroups.length !== nextGroups.length ||
+      nextGroups[0]?.from !== 0 ||
+      currentGroups.some(
+        (group, index) => group.source !== nextGroups[index]?.source
+      );
+    const protectedRanges = getProtectedStyleSourceRanges(currentGroups);
+    const generatedKeyframeNameRanges = getStyleSourceKeyframeRanges(
+      currentDoc
+    ).filter(
+      ({ name }) =>
+        isLocalKeyframesName(name) ||
+        (allowGlobalKeyframesRef.current === false &&
+          isLegacyLocalKeyframesName(name))
     );
-  const protectedRanges = getProtectedStyleSourceRanges(currentGroups);
-  const generatedKeyframeNameRanges = getStyleSourceKeyframeRanges(
-    currentDoc
-  ).filter(({ name }) => isLocalKeyframesName(name));
-  let blocked = changedGroups;
-  let blockedHeading = changedGroups;
-  let blockedPos = transaction.startState.selection.main.head;
-  let blockedMessage: string | undefined;
-  transaction.changes.iterChangedRanges((from, to, newFrom, newTo) => {
-    for (const range of generatedKeyframeNameRanges) {
-      const hitsHeaderOrBrace =
-        (from === to && from >= range.headerFrom && from <= range.blockFrom) ||
-        (from < to && from < range.blockFrom + 1 && to > range.headerFrom);
-      const deletesWholeRule =
-        newFrom === newTo && from <= range.from && to >= range.to;
-      const insertedText = nextDoc.slice(newFrom, newTo);
-      const insertsBeforeRule =
-        from === to && from === range.headerFrom && /\s$/.test(insertedText);
-      const editsHeaderWhitespace =
-        from >= range.headerTo &&
-        to <= range.blockFrom &&
-        /^\s*$/.test(insertedText);
-      if (
-        hitsHeaderOrBrace &&
-        !deletesWholeRule &&
-        !insertsBeforeRule &&
-        !editsHeaderWhitespace
-      ) {
+    let blocked = changedGroups;
+    let blockedHeading = changedGroups;
+    let blockedPos = transaction.startState.selection.main.head;
+    let blockedMessage: string | undefined;
+    transaction.changes.iterChangedRanges((from, to, newFrom, newTo) => {
+      for (const range of generatedKeyframeNameRanges) {
+        const hitsHeaderOrBrace =
+          (from === to &&
+            from >= range.headerFrom &&
+            from <= range.blockFrom) ||
+          (from < to && from < range.blockFrom + 1 && to > range.headerFrom);
+        const deletesWholeRule =
+          newFrom === newTo && from <= range.from && to >= range.to;
+        const insertedText = nextDoc.slice(newFrom, newTo);
+        const insertsBeforeRule =
+          from === to && from === range.headerFrom && /\s$/.test(insertedText);
+        const editsHeaderWhitespace =
+          from >= range.headerTo &&
+          to <= range.blockFrom &&
+          /^\s*$/.test(insertedText);
+        if (
+          hitsHeaderOrBrace &&
+          !deletesWholeRule &&
+          !insertsBeforeRule &&
+          !editsHeaderWhitespace
+        ) {
+          blocked = true;
+          blockedPos = from;
+          blockedMessage = generatedKeyframesNameMessage;
+        }
+      }
+      for (let index = 0; index < protectedRanges.length; index += 1) {
+        const range = protectedRanges[index];
+        const group = currentGroups[index];
+        const protectedFrom =
+          range.protectLeadingNewline && currentDoc[range.from - 1] === "\n"
+            ? range.from - 1
+            : range.from;
+        const hitsRange =
+          (from === to &&
+            (range.inclusive
+              ? from >= range.from && from <= range.to
+              : from > range.from && from < range.to)) ||
+          (from < to && from < range.to && to > protectedFrom);
+        if (!hitsRange) {
+          continue;
+        }
         blocked = true;
         blockedPos = from;
-        blockedMessage = generatedKeyframesNameMessage;
+        const hitsHeading =
+          (from === to && from >= group.from && from < group.contentFrom) ||
+          (from < to && from < group.contentFrom && to > protectedFrom);
+        blockedHeading ||= hitsHeading;
+        if (group.source === "globalKeyframes" && !hitsHeading) {
+          blockedMessage = blockedGlobalKeyframesMessage;
+        }
       }
-    }
-    for (let index = 0; index < protectedRanges.length; index += 1) {
-      const range = protectedRanges[index];
-      const group = currentGroups[index];
-      const protectedFrom =
-        range.protectLeadingNewline && currentDoc[range.from - 1] === "\n"
-          ? range.from - 1
-          : range.from;
-      const hitsRange =
-        (from === to &&
-          (range.inclusive
-            ? from >= range.from && from <= range.to
-            : from > range.from && from < range.to)) ||
-        (from < to && from < range.to && to > protectedFrom);
-      if (!hitsRange) {
-        continue;
-      }
-      blocked = true;
-      blockedPos = from;
-      const hitsHeading =
-        (from === to && from >= group.from && from < group.contentFrom) ||
-        (from < to && from < group.contentFrom && to > protectedFrom);
-      blockedHeading ||= hitsHeading;
-      if (group.source === "globalKeyframes" && !hitsHeading) {
-        blockedMessage = blockedGlobalKeyframesMessage;
-      }
-    }
+    });
+    const message =
+      blockedMessage ??
+      (blockedHeading ? blockedHeadingMessage : blockedEditMessage);
+    return blocked
+      ? {
+          effects: [
+            blockedEdit.of({ pos: blockedPos, message }),
+            EditorView.announce.of(message),
+          ],
+        }
+      : transaction;
   });
-  const message =
-    blockedMessage ??
-    (blockedHeading ? blockedHeadingMessage : blockedEditMessage);
-  return blocked
-    ? {
-        effects: [
-          blockedEdit.of({ pos: blockedPos, message }),
-          EditorView.announce.of(message),
-        ],
-      }
-    : transaction;
-});
 
 type Declaration = { property: CssProperty; value: StyleValue };
 type KeyframesDeclaration = {
@@ -678,7 +689,7 @@ const useStyleBlockExtensions = ({
       ),
       sourceColorTheme,
       blockedEditTooltip,
-      protectedEditFilter,
+      createProtectedEditFilter(allowGlobalKeyframesRef),
       hoverTooltip((view, position) => {
         const docText = view.state.doc.toString();
         const range = getStyleSourcePropertyRanges(docText).find(

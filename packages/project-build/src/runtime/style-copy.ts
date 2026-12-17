@@ -3,6 +3,7 @@ import {
   getLocalKeyframesCustomName,
   getKeyframesName,
   isKeyframesProperty,
+  isLegacyLocalKeyframesName,
   isLocalKeyframesName,
   isStatelessKeyframesState,
   toKeyframesProperty,
@@ -48,7 +49,9 @@ const getLocalKeyframeName = (
     return undefined;
   }
   const name = getKeyframesName(property);
-  return isLocalKeyframesName(name) ? name : undefined;
+  return isLocalKeyframesName(name) || isLegacyLocalKeyframesName(name)
+    ? name
+    : undefined;
 };
 
 const groupLocalKeyframesBySource = (

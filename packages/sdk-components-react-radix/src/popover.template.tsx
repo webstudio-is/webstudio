@@ -18,7 +18,6 @@ import {
   PopoverTrigger,
 } from "./components";
 import { getButtonStyle, iconEmbedStyle } from "./shared/styles";
-import { createLocalKeyframes } from "./shared/keyframes";
 import {
   borderRadius,
   borderWidth,
@@ -30,40 +29,6 @@ import {
   height,
   opacity,
 } from "./shared/theme";
-
-const popoverIn = createLocalKeyframes("popi0001", "popover-in", [
-  {
-    offset: 0,
-    styles: css`
-      opacity: 0;
-      transform: scale(0.95);
-    `,
-  },
-  {
-    offset: 1,
-    styles: css`
-      opacity: 1;
-      transform: scale(1);
-    `,
-  },
-]);
-
-const popoverOut = createLocalKeyframes("popo0001", "popover-out", [
-  {
-    offset: 0,
-    styles: css`
-      opacity: 1;
-      transform: scale(1);
-    `,
-  },
-  {
-    offset: 1,
-    styles: css`
-      opacity: 0;
-      transform: scale(0.95);
-    `,
-  },
-]);
 
 /**
  * Styles source without animations:
@@ -88,34 +53,50 @@ export const meta: TemplateMeta = {
         /**
          *  z-50 w-72 rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none
          **/
-        ws:style={[
-          ...css`
-            z-index: ${zIndex[50]};
-            width: ${width[72]};
-            border-radius: ${borderRadius.md};
-            border: ${borderWidth.DEFAULT} solid ${colors.border};
-            background-color: ${colors.popover};
-            padding: ${spacing[4]};
-            color: ${colors.popoverForeground};
-            box-shadow: ${boxShadow.md};
-            outline: none;
-            transform-origin: var(--radix-popover-content-transform-origin);
-            animation-duration: var(--popover-content-duration, 150ms);
-            animation-timing-function: var(
-              --popover-content-easing,
-              cubic-bezier(0.16, 1, 0.3, 1)
-            );
-            &[data-state="open"] {
-              animation-name: ${popoverIn.name};
+        ws:style={css`
+          z-index: ${zIndex[50]};
+          width: ${width[72]};
+          border-radius: ${borderRadius.md};
+          border: ${borderWidth.DEFAULT} solid ${colors.border};
+          background-color: ${colors.popover};
+          padding: ${spacing[4]};
+          color: ${colors.popoverForeground};
+          box-shadow: ${boxShadow.md};
+          outline: none;
+          transform-origin: var(--radix-popover-content-transform-origin);
+          animation-duration: var(--popover-content-duration, 150ms);
+          animation-timing-function: var(
+            --popover-content-easing,
+            cubic-bezier(0.16, 1, 0.3, 1)
+          );
+          &[data-state="open"] {
+            animation-name: popover-in;
+          }
+          &[data-state="closed"] {
+            animation-name: popover-out;
+            animation-fill-mode: forwards;
+          }
+          @keyframes popover-in {
+            0% {
+              opacity: 0;
+              transform: scale(0.95);
             }
-            &[data-state="closed"] {
-              animation-name: ${popoverOut.name};
-              animation-fill-mode: forwards;
+            100% {
+              opacity: 1;
+              transform: scale(1);
             }
-          `,
-          popoverIn.declaration,
-          popoverOut.declaration,
-        ]}
+          }
+          @keyframes popover-out {
+            0% {
+              opacity: 1;
+              transform: scale(1);
+            }
+            100% {
+              opacity: 0;
+              transform: scale(0.95);
+            }
+          }
+        `}
       >
         <Text>{new PlaceholderValue("The text you can edit")}</Text>
         {setInstanceMeta(

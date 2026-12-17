@@ -39,67 +39,6 @@ import {
   zIndex,
 } from "./shared/theme";
 import { getButtonStyle, iconEmbedStyle } from "./shared/styles";
-import { createLocalKeyframes } from "./shared/keyframes";
-
-const sheetOverlayIn = createLocalKeyframes("shtoi001", "sheet-overlay-in", [
-  {
-    offset: 0,
-    styles: css`
-      opacity: 0;
-    `,
-  },
-  {
-    offset: 1,
-    styles: css`
-      opacity: 1;
-    `,
-  },
-]);
-
-const sheetOverlayOut = createLocalKeyframes("shtoo001", "sheet-overlay-out", [
-  {
-    offset: 0,
-    styles: css`
-      opacity: 1;
-    `,
-  },
-  {
-    offset: 1,
-    styles: css`
-      opacity: 0;
-    `,
-  },
-]);
-
-const sheetContentIn = createLocalKeyframes("shtci001", "sheet-content-in", [
-  {
-    offset: 0,
-    styles: css`
-      transform: translateX(-100%);
-    `,
-  },
-  {
-    offset: 1,
-    styles: css`
-      transform: translateX(0);
-    `,
-  },
-]);
-
-const sheetContentOut = createLocalKeyframes("shtco001", "sheet-content-out", [
-  {
-    offset: 0,
-    styles: css`
-      transform: translateX(0);
-    `,
-  },
-  {
-    offset: 1,
-    styles: css`
-      transform: translateX(-100%);
-    `,
-  },
-]);
 
 /**
  * Styles source without animations:
@@ -136,38 +75,50 @@ export const meta: TemplateMeta = {
            * fixed inset-0 z-50 bg-background/80 backdrop-blur-sm
            * flex
            **/
-          ws:style={[
-            ...css`
-              position: fixed;
-              inset: 0;
-              z-index: ${zIndex[50]};
-              background-color: rgb(255 255 255 / 0.8);
-              backdrop-filter: ${blur.sm};
-              /* To allow positioning Content */
-              display: flex;
-              flex-direction: column;
-              overflow-x: hidden;
-              overflow-y: auto;
-              animation-duration: var(--sheet-overlay-duration, 200ms);
-              animation-timing-function: var(
-                --sheet-overlay-easing,
-                cubic-bezier(0.16, 1, 0.3, 1)
+          ws:style={css`
+            position: fixed;
+            inset: 0;
+            z-index: ${zIndex[50]};
+            background-color: rgb(255 255 255 / 0.8);
+            backdrop-filter: ${blur.sm};
+            /* To allow positioning Content */
+            display: flex;
+            flex-direction: column;
+            overflow-x: hidden;
+            overflow-y: auto;
+            animation-duration: var(--sheet-overlay-duration, 200ms);
+            animation-timing-function: var(
+              --sheet-overlay-easing,
+              cubic-bezier(0.16, 1, 0.3, 1)
+            );
+            &[data-state="open"] {
+              animation-name: sheet-overlay-in;
+            }
+            &[data-state="closed"] {
+              animation-name: sheet-overlay-out;
+              animation-duration: max(
+                var(--sheet-overlay-duration, 200ms),
+                var(--sheet-content-close-duration, 200ms)
               );
-              &[data-state="open"] {
-                animation-name: ${sheetOverlayIn.name};
+              animation-fill-mode: forwards;
+            }
+            @keyframes sheet-overlay-in {
+              0% {
+                opacity: 0;
               }
-              &[data-state="closed"] {
-                animation-name: ${sheetOverlayOut.name};
-                animation-duration: max(
-                  var(--sheet-overlay-duration, 200ms),
-                  var(--sheet-content-close-duration, 200ms)
-                );
-                animation-fill-mode: forwards;
+              100% {
+                opacity: 1;
               }
-            `,
-            sheetOverlayIn.declaration,
-            sheetOverlayOut.declaration,
-          ]}
+            }
+            @keyframes sheet-overlay-out {
+              0% {
+                opacity: 1;
+              }
+              100% {
+                opacity: 0;
+              }
+            }
+          `}
         >
           {setInstanceMeta(
             { label: "Sheet Content" },
@@ -178,45 +129,54 @@ export const meta: TemplateMeta = {
                * m-auto
                * border bg-background p-6 shadow-lg
                **/
-              ws:style={[
-                ...css`
-                  width: ${width.full};
-                  z-index: ${zIndex[50]};
-                  display: flex;
-                  flex-direction: column;
-                  gap: ${spacing[4]};
-                  border: ${borderWidth.DEFAULT} solid ${colors.border};
-                  background-color: ${colors.background};
-                  padding: ${spacing[6]};
-                  box-shadow: ${boxShadow.lg};
-                  position: relative;
-                  /* side=left */
-                  margin-right: auto;
-                  max-width: ${maxWidth.sm};
-                  flex-grow: 1;
-                  animation-timing-function: var(
-                    --sheet-content-easing,
-                    cubic-bezier(0.16, 1, 0.3, 1)
+              ws:style={css`
+                width: ${width.full};
+                z-index: ${zIndex[50]};
+                display: flex;
+                flex-direction: column;
+                gap: ${spacing[4]};
+                border: ${borderWidth.DEFAULT} solid ${colors.border};
+                background-color: ${colors.background};
+                padding: ${spacing[6]};
+                box-shadow: ${boxShadow.lg};
+                position: relative;
+                /* side=left */
+                margin-right: auto;
+                max-width: ${maxWidth.sm};
+                flex-grow: 1;
+                animation-timing-function: var(
+                  --sheet-content-easing,
+                  cubic-bezier(0.16, 1, 0.3, 1)
+                );
+                &[data-state="open"] {
+                  animation-name: sheet-content-in;
+                  animation-duration: var(--sheet-content-open-duration, 300ms);
+                }
+                &[data-state="closed"] {
+                  animation-name: sheet-content-out;
+                  animation-duration: var(
+                    --sheet-content-close-duration,
+                    200ms
                   );
-                  &[data-state="open"] {
-                    animation-name: ${sheetContentIn.name};
-                    animation-duration: var(
-                      --sheet-content-open-duration,
-                      300ms
-                    );
+                  animation-fill-mode: forwards;
+                }
+                @keyframes sheet-content-in {
+                  0% {
+                    transform: translateX(-100%);
                   }
-                  &[data-state="closed"] {
-                    animation-name: ${sheetContentOut.name};
-                    animation-duration: var(
-                      --sheet-content-close-duration,
-                      200ms
-                    );
-                    animation-fill-mode: forwards;
+                  100% {
+                    transform: translateX(0);
                   }
-                `,
-                sheetContentIn.declaration,
-                sheetContentOut.declaration,
-              ]}
+                }
+                @keyframes sheet-content-out {
+                  0% {
+                    transform: translateX(0);
+                  }
+                  100% {
+                    transform: translateX(-100%);
+                  }
+                }
+              `}
             >
               {setInstanceMeta(
                 { label: "Navigation" },

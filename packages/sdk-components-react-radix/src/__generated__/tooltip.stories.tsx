@@ -58,7 +58,7 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes tooltip-in-f8c91475 {
+@keyframes tooltip-in-bbd3e521 {
   0% {
     opacity: 0;
     transform: scale(0.95)
@@ -68,7 +68,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes tooltip-out-b82c51e3 {
+@keyframes tooltip-out-d5ecd961 {
   0% {
     opacity: 1;
     transform: scale(1)
@@ -133,14 +133,14 @@ const Story = {
     animation-timing-function: var(--tooltip-content-easing, cubic-bezier(0.16, 1, 0.3, 1))
   }
   .w-tooltip-content-1[data-state="closed"] {
-    animation-name: tooltip-out-b82c51e3;
+    animation-name: tooltip-out-d5ecd961;
     animation-fill-mode: forwards
   }
   .w-tooltip-content-1[data-state="delayed-open"] {
-    animation-name: tooltip-in-f8c91475
+    animation-name: tooltip-in-bbd3e521
   }
   .w-tooltip-content-1[data-state="instant-open"] {
-    animation-name: tooltip-in-f8c91475
+    animation-name: tooltip-in-bbd3e521
   }
 }
       `}

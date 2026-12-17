@@ -24,57 +24,14 @@ import {
   width,
 } from "./shared/theme";
 import { iconEmbedStyle } from "./shared/styles";
-import { createLocalKeyframes } from "./shared/keyframes";
 
 const createRadioGroupItem = ({
   value,
   label,
-  index,
 }: {
   value: string;
   label: string;
-  index: number;
 }) => {
-  const radioIndicatorIn = createLocalKeyframes(
-    `radi000${index + 1}`,
-    "radio-indicator-in",
-    [
-      {
-        offset: 0,
-        styles: css`
-          opacity: 0;
-          transform: scale(0.5);
-        `,
-      },
-      {
-        offset: 1,
-        styles: css`
-          opacity: 1;
-          transform: scale(1);
-        `,
-      },
-    ]
-  );
-  const radioIndicatorOut = createLocalKeyframes(
-    `rado000${index + 1}`,
-    "radio-indicator-out",
-    [
-      {
-        offset: 0,
-        styles: css`
-          opacity: 1;
-          transform: scale(1);
-        `,
-      },
-      {
-        offset: 1,
-        styles: css`
-          opacity: 0;
-          transform: scale(0.5);
-        `,
-      },
-    ]
-  );
   return (
     <Label
       // flex items-center space-x-2
@@ -108,27 +65,43 @@ const createRadioGroupItem = ({
         `}
       >
         <RadioGroupIndicator
-          ws:style={[
-            ...css`
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              animation-duration: var(--radio-group-indicator-duration, 150ms);
-              animation-timing-function: var(
-                --radio-group-indicator-easing,
-                ease-out
-              );
-              &[data-state="checked"] {
-                animation-name: ${radioIndicatorIn.name};
+          ws:style={css`
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            animation-duration: var(--radio-group-indicator-duration, 150ms);
+            animation-timing-function: var(
+              --radio-group-indicator-easing,
+              ease-out
+            );
+            &[data-state="checked"] {
+              animation-name: radio-indicator-in;
+            }
+            &[data-state="unchecked"] {
+              animation-name: radio-indicator-out;
+              animation-fill-mode: forwards;
+            }
+            @keyframes radio-indicator-in {
+              0% {
+                opacity: 0;
+                transform: scale(0.5);
               }
-              &[data-state="unchecked"] {
-                animation-name: ${radioIndicatorOut.name};
-                animation-fill-mode: forwards;
+              100% {
+                opacity: 1;
+                transform: scale(1);
               }
-            `,
-            radioIndicatorIn.declaration,
-            radioIndicatorOut.declaration,
-          ]}
+            }
+            @keyframes radio-indicator-out {
+              0% {
+                opacity: 1;
+                transform: scale(1);
+              }
+              100% {
+                opacity: 0;
+                transform: scale(0.5);
+              }
+            }
+          `}
         >
           {setInstanceMeta(
             { label: "Indicator Icon" },
@@ -155,13 +128,9 @@ export const meta: TemplateMeta = {
         gap: ${spacing[2]};
       `}
     >
-      {createRadioGroupItem({ value: "default", label: "Default", index: 0 })}
-      {createRadioGroupItem({
-        value: "comfortable",
-        label: "Comfortable",
-        index: 1,
-      })}
-      {createRadioGroupItem({ value: "compact", label: "Compact", index: 2 })}
+      {createRadioGroupItem({ value: "default", label: "Default" })}
+      {createRadioGroupItem({ value: "comfortable", label: "Comfortable" })}
+      {createRadioGroupItem({ value: "compact", label: "Compact" })}
     </RadioGroup>
   ),
 };

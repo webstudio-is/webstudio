@@ -30,12 +30,12 @@ import {
 } from "./instances-utils";
 import { descendantComponent, rootComponent } from "./core-metas";
 
-export type RenderableKeyframesStyleDecl = StyleDecl & {
+type RenderableKeyframesStyleDecl = StyleDecl & {
   property: KeyframesProperty;
   value: KeyframesValue;
 };
 
-export const isRenderableKeyframesDecl = (
+const isRenderableKeyframesDecl = (
   styleDecl: StyleDecl,
   allowGlobalNames: boolean
 ): styleDecl is RenderableKeyframesStyleDecl => {
@@ -61,13 +61,12 @@ export const addKeyframesRules = ({
   sheet: StyleSheetRegular;
   styles: Iterable<StyleDecl>;
   rootStyleSourceOrder: readonly string[];
-}): string[] => {
+}): void => {
   const rootStyleSourceIds = new Set(rootStyleSourceOrder);
   const rootKeyframesBySourceId = new Map<
     string,
     RenderableKeyframesStyleDecl[]
   >();
-  const addedKeys: string[] = [];
 
   for (const styleDecl of styles) {
     const isRootSource = rootStyleSourceIds.has(styleDecl.styleSourceId);
@@ -82,31 +81,25 @@ export const addKeyframesRules = ({
       }
       list.push(styleDecl);
     } else {
-      const key = getStyleDeclKey(styleDecl);
       sheet.setKeyframesRule(
-        key,
+        getStyleDeclKey(styleDecl),
         getKeyframesName(styleDecl.property),
         styleDecl.value,
         styleDecl.breakpointId
       );
-      addedKeys.push(key);
     }
   }
 
   for (const styleSourceId of rootStyleSourceOrder) {
     for (const styleDecl of rootKeyframesBySourceId.get(styleSourceId) ?? []) {
-      const key = getStyleDeclKey(styleDecl);
       sheet.setKeyframesRule(
-        key,
+        getStyleDeclKey(styleDecl),
         getKeyframesName(styleDecl.property),
         styleDecl.value,
         styleDecl.breakpointId
       );
-      addedKeys.push(key);
     }
   }
-
-  return addedKeys;
 };
 
 export const addFontRules = ({
@@ -271,6 +264,7 @@ export const generateCss = ({
     }
   }
 
+  const tagKeyframes: StyleDecl[] = [];
   const userKeyframes: StyleDecl[] = [];
   for (const styleDecl of styles.values()) {
     const styleSource = styleSources.get(styleDecl.styleSourceId);
@@ -278,18 +272,7 @@ export const generateCss = ({
     const sheet = isTagStyleSource ? tagStyleSheet : userSheet;
     if (isKeyframesProperty(styleDecl.property)) {
       if (usedStyleSourceIds.has(styleDecl.styleSourceId)) {
-        if (isTagStyleSource) {
-          if (isRenderableKeyframesDecl(styleDecl, false)) {
-            tagStyleSheet.setKeyframesRule(
-              getStyleDeclKey(styleDecl),
-              getKeyframesName(styleDecl.property),
-              styleDecl.value,
-              styleDecl.breakpointId
-            );
-          }
-        } else {
-          userKeyframes.push(styleDecl);
-        }
+        (isTagStyleSource ? tagKeyframes : userKeyframes).push(styleDecl);
       }
       continue;
     }
@@ -301,6 +284,11 @@ export const generateCss = ({
       value: styleDecl.value,
     });
   }
+  addKeyframesRules({
+    sheet: tagStyleSheet,
+    styles: tagKeyframes,
+    rootStyleSourceOrder: [],
+  });
   addKeyframesRules({
     sheet: userSheet,
     styles: userKeyframes,

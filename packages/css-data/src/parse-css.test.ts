@@ -167,6 +167,19 @@ describe("Parse CSS", () => {
       hasUnsupportedCssTemplateRules(
         "@keyframes fade { from { opacity: 0 } to { opacity: 1 } }"
       )
+    ).toBe(false);
+    expect(
+      hasUnsupportedCssTemplateRules(
+        "@media (min-width: 768px) { @keyframes fade { from { opacity: 0 } } }"
+      )
+    ).toBe(false);
+    expect(
+      hasUnsupportedCssTemplateRules(
+        "@keyframes 123bad { from { opacity: 0 } }"
+      )
+    ).toBe(true);
+    expect(
+      hasUnsupportedCssTemplateRules("@keyframes fade { .bad { opacity: 0 } }")
     ).toBe(true);
     expect(
       hasUnsupportedCssTemplateRules(
@@ -174,10 +187,54 @@ describe("Parse CSS", () => {
       )
     ).toBe(true);
     expect(
-      hasUnsupportedCssTemplateRules(
-        "@media (min-width: 768px) { @keyframes fade { from { opacity: 0 } } }"
-      )
+      hasUnsupportedCssTemplateRules("@supports (display: grid) { color: red }")
     ).toBe(true);
+    expect(
+      hasUnsupportedCssTemplateRules('@import "https://example.com/a.css";')
+    ).toBe(true);
+  });
+
+  test("preserves declarations following @keyframes inside a rule without leaking stop custom properties", () => {
+    expect(
+      parseCss(
+        ".styles { --op: 1; @keyframes fade { from { --op: 0; opacity: var(--op); } to { opacity: 1; } } animation-name: fade; border-color: rgb(0 0 0 / var(--op)); }",
+        new Map()
+      ).styles
+    ).toEqual(
+      expect.arrayContaining([
+        {
+          selector: ".styles",
+          property: "animation-name",
+          value: { type: "unparsed", value: "fade" },
+        },
+        {
+          selector: ".styles",
+          property: "border-top-color",
+          value: {
+            type: "color",
+            colorSpace: "srgb",
+            components: [0, 0, 0],
+            alpha: 1,
+          },
+        },
+      ])
+    );
+  });
+
+  test("normalizes case-insensitive @media only screen and px width units", () => {
+    expect(
+      parseCss(
+        ".styles { @media only screen and (MAX-WIDTH: 767PX) { color: blue; } }",
+        new Map()
+      ).styles
+    ).toEqual([
+      {
+        breakpoint: "(max-width:767px)",
+        selector: ".styles",
+        property: "color",
+        value: { type: "keyword", value: "blue" },
+      },
+    ]);
   });
 
   test("longhand property name with keyword value", () => {

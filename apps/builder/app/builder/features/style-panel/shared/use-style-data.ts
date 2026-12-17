@@ -31,7 +31,11 @@ export type StyleUpdate =
       listed?: boolean;
     };
 
-export type StyleUpdateOptions = { isEphemeral?: boolean; listed?: boolean };
+export type StyleUpdateOptions = {
+  isEphemeral?: boolean;
+  listed?: boolean;
+  stateless?: boolean;
+};
 
 export type SetValue = (
   style: StyleValue,
@@ -96,9 +100,10 @@ const publishUpdates = (
   }
 
   const resolveTarget = (update: StyleUpdate) => {
-    const rawState = update.stateless
-      ? undefined
-      : (update.state ?? styleSourceSelector.state);
+    const rawState =
+      update.stateless || options.stateless
+        ? undefined
+        : (update.state ?? styleSourceSelector.state);
     const state =
       rawState !== undefined && rawState !== "" ? rawState : undefined;
     return {

@@ -1,7 +1,12 @@
 import * as csstree from "css-tree";
 import {
+  createLocalKeyframesName,
   cssWideKeywords,
+  getKeyframesName,
   hyphenateProperty,
+  isKeyframesProperty,
+  isLocalKeyframesName,
+  toKeyframesProperty,
   toValue,
   type CssProperty,
   type LayerValueItem,
@@ -567,4 +572,56 @@ export const splitAnimationStyleValueLayers = (
     return items;
   }
   return [];
+};
+
+export const scopeLocalKeyframes = <
+  Decl extends { property: CssProperty; value: StyleValue; state?: string },
+>(
+  styleSourceId: string,
+  decls: Decl[],
+  allowGlobalNames: boolean,
+  existingLocalNames?: ReadonlyMap<string, string>
+): Decl[] => {
+  if (allowGlobalNames) {
+    return decls;
+  }
+  const renameMap = new Map<string, string>(existingLocalNames);
+  for (const decl of decls) {
+    if (
+      isKeyframesProperty(decl.property) === false ||
+      decl.value.type !== "keyframes"
+    ) {
+      continue;
+    }
+    const rawName = getKeyframesName(decl.property);
+    if (isLocalKeyframesName(rawName) || renameMap.has(rawName)) {
+      continue;
+    }
+    renameMap.set(
+      rawName,
+      createLocalKeyframesName(`${styleSourceId}:${rawName}`, rawName)
+    );
+  }
+  if (renameMap.size === 0) {
+    return decls;
+  }
+  return decls.map((decl) => {
+    if (isKeyframesProperty(decl.property) && decl.value.type === "keyframes") {
+      const renamed = renameMap.get(getKeyframesName(decl.property));
+      if (renamed !== undefined) {
+        return {
+          ...decl,
+          state: undefined,
+          property: toKeyframesProperty(renamed),
+        };
+      }
+      return decl;
+    }
+    const nextValue = renameAnimationNamesInStyleValue(
+      decl.property,
+      decl.value,
+      renameMap
+    );
+    return nextValue === decl.value ? decl : { ...decl, value: nextValue };
+  });
 };

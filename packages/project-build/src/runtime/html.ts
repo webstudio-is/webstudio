@@ -214,9 +214,6 @@ const classifyRules = (
  * - For mixed comma-separated selectors (.card, div {}), only the non-class
  *   portions are kept
  */
-const isUnsupportedMediaPrelude = (prelude: csstree.Atrule["prelude"]) =>
-  normalizeSupportedMediaPrelude(prelude).valid === false;
-
 const buildLeftoverCss = (
   cssText: string,
   cssVars: Map<string, string> = new Map(),
@@ -304,7 +301,7 @@ const collectNonClassFromAtrule = (
   }
   if (atruleName === "media") {
     // Check if this @media is unsupported (e.g. print, non-px width)
-    if (isUnsupportedMediaPrelude(node.prelude)) {
+    if (normalizeSupportedMediaPrelude(node.prelude).valid === false) {
       return csstree.generate(node);
     }
     if (!node.block) {

@@ -1,5 +1,9 @@
-import { parseCss } from "@webstudio-is/css-data";
-import type { CssProperty, StyleValue } from "@webstudio-is/css-engine";
+import { parseCss, parseCssKeyframes } from "@webstudio-is/css-data";
+import {
+  toKeyframesProperty,
+  type CssProperty,
+  type StyleValue,
+} from "@webstudio-is/css-engine";
 
 export type TemplateStyleDecl = {
   breakpoint?: string;
@@ -16,6 +20,17 @@ export const parseTemplateCss = (source: string): TemplateStyleDecl[] => {
     new Map()
   ).styles) {
     styles.push({ breakpoint, state, property: property, value });
+  }
+  for (const { breakpoint, name, value } of parseCssKeyframes(
+    cssString,
+    new Map(),
+    { includeNestedRules: true }
+  )) {
+    styles.push({
+      breakpoint,
+      property: toKeyframesProperty(name),
+      value,
+    });
   }
   return styles;
 };

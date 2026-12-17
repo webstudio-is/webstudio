@@ -704,14 +704,18 @@ Commands:
 
 ## Create and use keyframe animations
 
-Use the virtual root (`":root"`) to define a named keyframe animation for the whole project. Keyframes are style declarations with a property named `@keyframes <name>` and a value of type `keyframes`. Then set `animation-name` and other animation properties on the element that should animate.
+Prefer standard CSS strings in `update-styles` (or `ws:style={css\`...\`}`in`insert-fragment`) instead of hand-writing JSON `StyleValue` objects.
+
+Use the virtual root (`":root"`) to define a reusable global `@keyframes <name>` rule with its literal name, then reference that name with `animation` or `animation-name` on animated elements.
+
+For a private animation on an element, write a normal human-readable `@keyframes <name>` rule and matching `animation` / `animation-name` CSS directly on that element. Webstudio automatically generates the scoped internal local keyframe identifier and rewrites matching animation references on that element — do not invent hashes manually. Structured `{ property, value }` JSON updates remain supported for compatibility.
 
 Commands:
 
-- MCP tool: update-styles {"updates":[{"instanceId":":root","property":"@keyframes bounce","value":{"type":"keyframes","value":[{"offset":0,"styles":{"transform":{"type":"unparsed","value":"translateY(0)"}}},{"offset":0.5,"styles":{"transform":{"type":"unparsed","value":"translateY(-20px)"}}},{"offset":1,"styles":{"transform":{"type":"unparsed","value":"translateY(0)"}}}]}},{"instanceId":"<instanceId>","property":"animation-name","value":{"type":"unparsed","value":"bounce"}},{"instanceId":"<instanceId>","property":"animation-duration","value":{"type":"unit","value":1,"unit":"s"}}]}
+- MCP tool: update-styles {"updates":[{"instanceId":":root","css":"@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }"},{"instanceId":"<instanceId>","css":"animation: bounce 1s ease-in-out infinite;"}]}
+- MCP tool: update-styles {"updates":[{"instanceId":"<instanceId>","css":"@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } } animation: fade-in 300ms ease-out;"}]}
 - MCP tool: get-styles {"instanceIds":[":root"],"property":"@keyframes bounce","verbose":true}
-
-For a private animation, define `@keyframes <name>-<hash>` (or `-<hash>`, where `<hash>` is an 8-character lowercase hex suffix starting with `a`-`f` and containing a digit, such as `fade-in-a1b2c3d4`) on the element and use that same generated name for its `animation-name`. Non-local named keyframes belong on `":root"`. Use `get-styles` with the instance id and keyframe property to inspect local definitions.
+- MCP tool: get-styles {"instanceIds":["<instanceId>"],"propertyFilter":"@keyframes ","verbose":true}
 
 ## Delete local styles
 

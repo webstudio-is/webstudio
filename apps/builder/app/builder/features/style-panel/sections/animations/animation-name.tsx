@@ -15,13 +15,10 @@ import {
   NestedInputButton,
   useCombobox,
 } from "@webstudio-is/design-system";
-import {
-  isLocalKeyframesName,
-  isValidKeyframesName,
-} from "@webstudio-is/css-engine";
-import { invalidKeyframeNameError } from "~/builder/shared/keyframes/keyframe-helpers";
+import { validateKeyframesName } from "@webstudio-is/css-data";
 import { $availableKeyframeNames } from "../../shared/model";
 import { useCommitOnUnmount } from "../../shared/use-commit-on-unmount";
+import { isLocalAnimationName } from "./animation-layers";
 
 type KeyframeSourceOption =
   | { type: "local"; label: string }
@@ -45,7 +42,7 @@ export const AnimationNameControl = ({
   onSelectName: (name: string) => void;
 }) => {
   const globalKeyframeNames = useStore($availableKeyframeNames);
-  const isLocal = isLocalKeyframesName(keyframeName);
+  const isLocal = isLocalAnimationName(keyframeName, globalKeyframeNames);
   const displayValue = isLocal ? localLabel : keyframeName;
   const [inputValue, setInputValue] = useState(displayValue);
   const [error, setError] = useState<string>();
@@ -94,7 +91,8 @@ export const AnimationNameControl = ({
       onSelectName(matchedGlobal);
       return;
     }
-    if (isLocal && canRenameLocal && isValidKeyframesName(trimmed)) {
+    const validation = validateKeyframesName(trimmed);
+    if (isLocal && canRenameLocal && validation.success) {
       setError(undefined);
       const renamed = onSelectLocalLabel(trimmed);
       setInputValue(renamed === false ? displayValue : trimmed);
@@ -102,11 +100,7 @@ export const AnimationNameControl = ({
     }
     // Restore current selection instead of overwriting local keyframes
     // or referencing an undefined CSS @keyframes name.
-    setError(
-      isValidKeyframesName(trimmed) === false
-        ? invalidKeyframeNameError
-        : undefined
-    );
+    setError(validation.success ? undefined : validation.error);
     setInputValue(displayValue);
   };
 

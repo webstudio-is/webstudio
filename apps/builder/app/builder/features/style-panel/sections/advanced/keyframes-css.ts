@@ -16,7 +16,6 @@ import {
   hyphenateProperty,
   isAllowedKeyframesScope,
   isKeyframesProperty,
-  isLocalKeyframesName,
   isStatelessKeyframesState,
   isValidKeyframesName,
   toKeyframesProperty,
@@ -430,7 +429,7 @@ export const parseKeyframesBlock = (
       continue;
     }
 
-    if (!allowGlobalNames && !isLocalKeyframesName(rawName)) {
+    if (!isAllowedKeyframesScope(rawName, allowGlobalNames)) {
       canDelete = false;
       diagnostics.push({
         from,

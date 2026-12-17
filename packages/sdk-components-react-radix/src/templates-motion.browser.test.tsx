@@ -1,4 +1,7 @@
-import { createLocalKeyframesName } from "@webstudio-is/css-engine";
+import {
+  getLocalKeyframesCustomName,
+  isLocalKeyframesName,
+} from "@webstudio-is/css-engine";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import { Accordion as AccordionStory } from "./__generated__/accordion.stories";
@@ -24,6 +27,10 @@ import {
   TooltipTrigger,
 } from "./components";
 
+const isScopedLocalKeyframe = (name: string, customName: string) =>
+  isLocalKeyframesName(name) &&
+  getLocalKeyframesCustomName(name) === customName;
+
 const nextAnimationFrames = async (count = 2) => {
   for (let index = 0; index < count; index += 1) {
     await new Promise<void>((resolve) =>
@@ -42,13 +49,15 @@ afterEach(() => {
 });
 
 describe("Radix template motion runtime (browser)", () => {
-  test("Collapsible measures content height on open/close with forceMount, interpolates smoothly, and rests at height: auto", async () => {
+  test("Collapsible uses Radix Presence without forceMount, animates open/exit motion, and measures dynamic height and padding", async () => {
     const { container, getByRole } = render(CollapsibleStory.render());
     const content = container.querySelector<HTMLElement>(
       ".w-collapsible-content-1"
     )!;
     expect(content).not.toBeNull();
     expect(content.getAttribute("data-state")).toBe("closed");
+    expect(content.hidden).toBe(true);
+    expect(content.childNodes).toHaveLength(0);
     expect(content.getBoundingClientRect().height).toBe(0);
     // Initial mount animation is suppressed
     expect(
@@ -64,6 +73,7 @@ describe("Radix template motion runtime (browser)", () => {
 
     await waitFor(() => {
       expect(content.getAttribute("data-state")).toBe("open");
+      expect(content.hidden).toBe(false);
       expect(
         content.style.getPropertyValue("--radix-collapsible-content-height")
       ).toMatch(/^[1-9]\d*(\.\d+)?px$/);
@@ -71,10 +81,8 @@ describe("Radix template motion runtime (browser)", () => {
 
     const openAnimations = content.getAnimations() as CSSAnimation[];
     expect(
-      openAnimations.some(
-        (animation) =>
-          animation.animationName ===
-          createLocalKeyframesName("cold0001", "collapsible-down")
+      openAnimations.some((animation) =>
+        isScopedLocalKeyframe(animation.animationName, "collapsible-down")
       )
     ).toBe(true);
 
@@ -92,58 +100,67 @@ describe("Radix template motion runtime (browser)", () => {
     const initialOpenHeight = content.getBoundingClientRect().height;
     expect(initialOpenHeight).toBeGreaterThan(0);
 
-    // Dynamic growth while open must not be clipped by a stale pixel height,
-    // and vertical padding on the content panel must still measure full open
-    // height on close rather than stopping at the border-box padding height.
+    // Dynamic growth and vertical padding while open must not be clipped by a stale pixel height,
+    // and Radix must re-measure the full padded height when closing.
     content.style.paddingBottom = "16px";
+    const textChild = content.querySelector<HTMLElement>(".w-text")!;
     const extraLine = document.createElement("div");
     extraLine.style.height = "60px";
-    content.appendChild(extraLine);
+    textChild.appendChild(extraLine);
     const grownHeight = content.getBoundingClientRect().height;
     expect(grownHeight).toBeGreaterThanOrEqual(initialOpenHeight + 70);
 
-    // Close measures updated height and runs close animation
+    let exitEnded = false;
+    content.addEventListener("animationend", (event) => {
+      if (isScopedLocalKeyframe(event.animationName, "collapsible-up")) {
+        exitEnded = true;
+      }
+    });
+
+    // Close measures updated height and keeps content visible until exit animation finishes
     fireEvent.click(trigger);
     await waitFor(() => {
       expect(content.getAttribute("data-state")).toBe("closed");
+      expect(content.hidden).toBe(false);
       const measuredCloseHeight = Number.parseFloat(
         content.style.getPropertyValue("--radix-collapsible-content-height")
       );
       expect(measuredCloseHeight).toBeGreaterThanOrEqual(grownHeight - 1);
     });
     expect(
-      (content.getAnimations() as CSSAnimation[]).some(
-        (animation) =>
-          animation.animationName ===
-          createLocalKeyframesName("colu0001", "collapsible-up")
+      (content.getAnimations() as CSSAnimation[]).some((animation) =>
+        isScopedLocalKeyframe(animation.animationName, "collapsible-up")
       )
     ).toBe(true);
 
-    await waitMs(260);
-    // With padding-bottom: 16px and border-box height: 0, resting closed height equals the padding box
-    expect(content.getBoundingClientRect().height).toBe(16);
-    // Content remains force-mounted in DOM
-    expect(container.contains(content)).toBe(true);
+    // After exit animation finishes, Radix hides the region and unmounts its children
+    await waitFor(() => {
+      expect(exitEnded).toBe(true);
+      expect(content.hidden).toBe(true);
+    });
+    expect(content.childNodes).toHaveLength(0);
+    expect(content.getBoundingClientRect().height).toBe(0);
 
-    // Re-opening again measures and animates smoothly
+    // Re-opening with padding still applied measures the padded height and animates smoothly
     fireEvent.click(trigger);
     await waitFor(() => {
       expect(content.getAttribute("data-state")).toBe("open");
+      expect(content.hidden).toBe(false);
       const measuredReopenHeight = Number.parseFloat(
         content.style.getPropertyValue("--radix-collapsible-content-height")
       );
-      expect(measuredReopenHeight).toBeGreaterThanOrEqual(grownHeight - 1);
+      expect(measuredReopenHeight).toBeGreaterThanOrEqual(
+        initialOpenHeight + 15
+      );
     });
     expect(
-      (content.getAnimations() as CSSAnimation[]).some(
-        (animation) =>
-          animation.animationName ===
-          createLocalKeyframesName("cold0001", "collapsible-down")
+      (content.getAnimations() as CSSAnimation[]).some((animation) =>
+        isScopedLocalKeyframe(animation.animationName, "collapsible-down")
       )
     ).toBe(true);
   });
 
-  test("Accordion opens, closes, and re-opens force-mounted panels with measured height and no initial flash", async () => {
+  test("Accordion uses Radix Presence without forceMount, animates open/exit motion, and measures dynamic height and padding", async () => {
     const { container, getAllByRole } = render(AccordionStory.render());
     const panels = Array.from(
       container.querySelectorAll<HTMLElement>('[role="region"]')
@@ -152,11 +169,37 @@ describe("Radix template motion runtime (browser)", () => {
     expect(panels[0].getAttribute("data-state")).toBe("open");
     expect(panels[1].getAttribute("data-state")).toBe("closed");
     expect(panels[2].getAttribute("data-state")).toBe("closed");
-    expect(panels[0].getBoundingClientRect().height).toBeGreaterThan(0);
+    expect(panels[0].hidden).toBe(false);
+    expect(panels[1].hidden).toBe(true);
+    expect(panels[2].hidden).toBe(true);
+    expect(panels[1].childNodes).toHaveLength(0);
+    expect(panels[2].childNodes).toHaveLength(0);
+    const initialPanel0Height = panels[0].getBoundingClientRect().height;
+    expect(initialPanel0Height).toBeGreaterThan(0);
     expect(panels[1].getBoundingClientRect().height).toBe(0);
     expect(panels[2].getBoundingClientRect().height).toBe(0);
+    expect(
+      panels[0]
+        .getAnimations()
+        .filter((animation) => animation.playState === "running")
+    ).toHaveLength(0);
 
     await nextAnimationFrames(2);
+
+    // Add vertical padding and dynamic height to the initially open panel before closing it
+    panels[0].style.paddingBottom = "16px";
+    const extraLine = document.createElement("div");
+    extraLine.style.height = "60px";
+    panels[0].appendChild(extraLine);
+    const grownPanel0Height = panels[0].getBoundingClientRect().height;
+    expect(grownPanel0Height).toBeGreaterThanOrEqual(initialPanel0Height + 70);
+
+    let panel0ExitEnded = false;
+    panels[0].addEventListener("animationend", (event) => {
+      if (isScopedLocalKeyframe(event.animationName, "accordion-up")) {
+        panel0ExitEnded = true;
+      }
+    });
 
     const triggers = getAllByRole("button");
     fireEvent.click(triggers[1]);
@@ -164,46 +207,53 @@ describe("Radix template motion runtime (browser)", () => {
     await waitFor(() => {
       expect(panels[1].getAttribute("data-state")).toBe("open");
       expect(panels[0].getAttribute("data-state")).toBe("closed");
+      expect(panels[1].hidden).toBe(false);
+      expect(panels[0].hidden).toBe(false);
       expect(
         panels[1].style.getPropertyValue("--radix-collapsible-content-height")
       ).toMatch(/^[1-9]\d*(\.\d+)?px$/);
-      expect(
+      const measuredPanel0CloseHeight = Number.parseFloat(
         panels[0].style.getPropertyValue("--radix-collapsible-content-height")
-      ).toMatch(/^[1-9]\d*(\.\d+)?px$/);
+      );
+      expect(measuredPanel0CloseHeight).toBeGreaterThanOrEqual(
+        grownPanel0Height - 1
+      );
     });
 
     expect(
-      (panels[1].getAnimations() as CSSAnimation[]).some(
-        (animation) =>
-          animation.animationName ===
-          createLocalKeyframesName("accd0002", "accordion-down")
+      (panels[1].getAnimations() as CSSAnimation[]).some((animation) =>
+        isScopedLocalKeyframe(animation.animationName, "accordion-down")
       )
     ).toBe(true);
     expect(
-      (panels[0].getAnimations() as CSSAnimation[]).some(
-        (animation) =>
-          animation.animationName ===
-          createLocalKeyframesName("accu0001", "accordion-up")
+      (panels[0].getAnimations() as CSSAnimation[]).some((animation) =>
+        isScopedLocalKeyframe(animation.animationName, "accordion-up")
       )
     ).toBe(true);
 
-    await waitMs(260);
+    await waitFor(() => {
+      expect(panel0ExitEnded).toBe(true);
+      expect(panels[0].hidden).toBe(true);
+    });
+    extraLine.remove();
     expect(panels[0].getBoundingClientRect().height).toBe(0);
     expect(panels[1].getBoundingClientRect().height).toBeGreaterThan(0);
 
-    // Re-open item 0
+    // Re-open item 0 with vertical padding still applied
     fireEvent.click(triggers[0]);
     await waitFor(() => {
       expect(panels[0].getAttribute("data-state")).toBe("open");
-      expect(
+      expect(panels[0].hidden).toBe(false);
+      const measuredPanel0ReopenHeight = Number.parseFloat(
         panels[0].style.getPropertyValue("--radix-collapsible-content-height")
-      ).toMatch(/^[1-9]\d*(\.\d+)?px$/);
+      );
+      expect(measuredPanel0ReopenHeight).toBeGreaterThanOrEqual(
+        initialPanel0Height + 15
+      );
     });
     expect(
-      (panels[0].getAnimations() as CSSAnimation[]).some(
-        (animation) =>
-          animation.animationName ===
-          createLocalKeyframesName("accd0001", "accordion-down")
+      (panels[0].getAnimations() as CSSAnimation[]).some((animation) =>
+        isScopedLocalKeyframe(animation.animationName, "accordion-down")
       )
     ).toBe(true);
   });
@@ -242,10 +292,7 @@ describe("Radix template motion runtime (browser)", () => {
 
     let contentExitEnded = false;
     dialog.addEventListener("animationend", (event) => {
-      if (
-        event.animationName ===
-        createLocalKeyframesName("dlgco001", "dialog-content-out")
-      ) {
+      if (isScopedLocalKeyframe(event.animationName, "dialog-content-out")) {
         contentExitEnded = true;
       }
     });
@@ -299,10 +346,7 @@ describe("Radix template motion runtime (browser)", () => {
 
     let sheetExitEnded = false;
     sheet.addEventListener("animationend", (event) => {
-      if (
-        event.animationName ===
-        createLocalKeyframesName("shtco001", "sheet-content-out")
-      ) {
+      if (isScopedLocalKeyframe(event.animationName, "sheet-content-out")) {
         sheetExitEnded = true;
       }
     });
@@ -343,10 +387,8 @@ describe("Radix template motion runtime (browser)", () => {
     });
     expect(panels[1].style.animationDuration).toBe("");
     expect(
-      (panels[1].getAnimations() as CSSAnimation[]).some(
-        (animation) =>
-          animation.animationName ===
-          createLocalKeyframesName("tabi0002", "tabs-content-in")
+      (panels[1].getAnimations() as CSSAnimation[]).some((animation) =>
+        isScopedLocalKeyframe(animation.animationName, "tabs-content-in")
       )
     ).toBe(true);
     expect(getComputedStyle(panels[1]).animationFillMode).toBe("none");
@@ -358,10 +400,8 @@ describe("Radix template motion runtime (browser)", () => {
     });
     expect(panels[0].style.animationDuration).toBe("");
     expect(
-      (panels[0].getAnimations() as CSSAnimation[]).some(
-        (animation) =>
-          animation.animationName ===
-          createLocalKeyframesName("tabi0001", "tabs-content-in")
+      (panels[0].getAnimations() as CSSAnimation[]).some((animation) =>
+        isScopedLocalKeyframe(animation.animationName, "tabs-content-in")
       )
     ).toBe(true);
   });
@@ -401,8 +441,10 @@ describe("Radix template motion runtime (browser)", () => {
     let viewportExitEnded = false;
     ltrViewport.addEventListener("animationend", (event) => {
       if (
-        event.animationName ===
-        createLocalKeyframesName("nmvo0001", "navigation-menu-viewport-out")
+        isScopedLocalKeyframe(
+          event.animationName,
+          "navigation-menu-viewport-out"
+        )
       ) {
         viewportExitEnded = true;
       }
@@ -470,20 +512,19 @@ describe("Radix template motion runtime (browser)", () => {
       expect(exiting?.getAttribute("data-motion")).toBe("to-end");
       expect(entering?.getAttribute("data-motion")).toBe("from-start");
       expect(
-        (entering?.getAnimations() as CSSAnimation[]).some(
-          (animation) =>
-            animation.animationName ===
-            createLocalKeyframesName(
-              "nmfs0002",
-              "navigation-menu-enter-from-start"
-            )
+        (entering?.getAnimations() as CSSAnimation[]).some((animation) =>
+          isScopedLocalKeyframe(
+            animation.animationName,
+            "navigation-menu-enter-from-start"
+          )
         )
       ).toBe(true);
       expect(
-        (exiting?.getAnimations() as CSSAnimation[]).some(
-          (animation) =>
-            animation.animationName ===
-            createLocalKeyframesName("nmte0001", "navigation-menu-exit-to-end")
+        (exiting?.getAnimations() as CSSAnimation[]).some((animation) =>
+          isScopedLocalKeyframe(
+            animation.animationName,
+            "navigation-menu-exit-to-end"
+          )
         )
       ).toBe(true);
     });
@@ -499,10 +540,7 @@ describe("Radix template motion runtime (browser)", () => {
 
     let exitEnded = false;
     popover.addEventListener("animationend", (event) => {
-      if (
-        event.animationName ===
-        createLocalKeyframesName("popo0001", "popover-out")
-      ) {
+      if (isScopedLocalKeyframe(event.animationName, "popover-out")) {
         exitEnded = true;
       }
     });
@@ -556,10 +594,7 @@ describe("Radix template motion runtime (browser)", () => {
 
     let exitEnded = false;
     tooltipContent.addEventListener("animationend", (event) => {
-      if (
-        event.animationName ===
-        createLocalKeyframesName("ttpo0001", "tooltip-out")
-      ) {
+      if (isScopedLocalKeyframe(event.animationName, "tooltip-out")) {
         exitEnded = true;
       }
     });
@@ -602,10 +637,8 @@ describe("Radix template motion runtime (browser)", () => {
     });
     expect(delayedContent.getAttribute("data-state")).toBe("delayed-open");
     expect(
-      (delayedContent.getAnimations() as CSSAnimation[]).some(
-        (animation) =>
-          animation.animationName ===
-          createLocalKeyframesName("ttpi0001", "tooltip-in")
+      (delayedContent.getAnimations() as CSSAnimation[]).some((animation) =>
+        isScopedLocalKeyframe(animation.animationName, "tooltip-in")
       )
     ).toBe(true);
     await waitMs(220);
@@ -630,8 +663,7 @@ describe("Radix template motion runtime (browser)", () => {
     let checkboxExitEnded = false;
     checkboxIndicator.addEventListener("animationend", (event) => {
       if (
-        event.animationName ===
-        createLocalKeyframesName("chko0001", "checkbox-indicator-out")
+        isScopedLocalKeyframe(event.animationName, "checkbox-indicator-out")
       ) {
         checkboxExitEnded = true;
       }
@@ -664,10 +696,7 @@ describe("Radix template motion runtime (browser)", () => {
 
     let radioExitEnded = false;
     radioIndicator1.addEventListener("animationend", (event) => {
-      if (
-        event.animationName ===
-        createLocalKeyframesName("rado0001", "radio-indicator-out")
-      ) {
+      if (isScopedLocalKeyframe(event.animationName, "radio-indicator-out")) {
         radioExitEnded = true;
       }
     });

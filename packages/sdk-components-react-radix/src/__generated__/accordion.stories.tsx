@@ -29,10 +29,7 @@ const Component = () => {
               </Box>
             </AccordionTrigger>
           </AccordionHeader>
-          <AccordionContent
-            forceMount={true}
-            className={`w-item-content w-item-content-1`}
-          >
+          <AccordionContent className={`w-item-content w-item-content-1`}>
             {"Yes. It adheres to the WAI-ARIA design pattern."}
           </AccordionContent>
         </AccordionItem>
@@ -50,10 +47,7 @@ const Component = () => {
               </Box>
             </AccordionTrigger>
           </AccordionHeader>
-          <AccordionContent
-            forceMount={true}
-            className={`w-item-content w-item-content-2`}
-          >
+          <AccordionContent className={`w-item-content w-item-content-2`}>
             {
               "Yes. It comes with default styles that matches the other components' aesthetic."
             }
@@ -73,10 +67,7 @@ const Component = () => {
               </Box>
             </AccordionTrigger>
           </AccordionHeader>
-          <AccordionContent
-            forceMount={true}
-            className={`w-item-content w-item-content-3`}
-          >
+          <AccordionContent className={`w-item-content w-item-content-3`}>
             {
               "Yes. It's animated by default, but you can disable it if you prefer."
             }
@@ -137,7 +128,7 @@ const Story = {
     padding: 0px
   }
 }
-@keyframes accordion-down-accd0001 {
+@keyframes accordion-down-c5828be2 {
   0% {
     height: 0
   }
@@ -145,15 +136,15 @@ const Story = {
     height: var(--radix-accordion-content-height)
   }
 }
-@keyframes accordion-up-dd0b18ba {
+@keyframes accordion-up-b62713c0 {
   0% {
-    height: var(--radix-accordion-content-height, 0)
+    height: var(--radix-accordion-content-height)
   }
   100% {
     height: 0
   }
 }
-@keyframes accordion-down-accd0002 {
+@keyframes accordion-down-f8138f3b {
   0% {
     height: 0
   }
@@ -161,15 +152,15 @@ const Story = {
     height: var(--radix-accordion-content-height)
   }
 }
-@keyframes accordion-up-dc0b1727 {
+@keyframes accordion-up-c21df282 {
   0% {
-    height: var(--radix-accordion-content-height, 0)
+    height: var(--radix-accordion-content-height)
   }
   100% {
     height: 0
   }
 }
-@keyframes accordion-down-accd0003 {
+@keyframes accordion-down-bf9e46b3 {
   0% {
     height: 0
   }
@@ -177,9 +168,9 @@ const Story = {
     height: var(--radix-accordion-content-height)
   }
 }
-@keyframes accordion-up-db0b1594 {
+@keyframes accordion-up-e03ca647 {
   0% {
-    height: var(--radix-accordion-content-height, 0)
+    height: var(--radix-accordion-content-height)
   }
   100% {
     height: 0
@@ -238,11 +229,11 @@ const Story = {
     animation-timing-function: var(--accordion-content-easing, ease-out)
   }
   .w-item-content-1[data-state="closed"] {
-    height: 0;
-    animation-name: accordion-up-dd0b18ba
+    animation-name: accordion-up-b62713c0;
+    animation-fill-mode: forwards
   }
   .w-item-content-1[data-state="open"] {
-    animation-name: accordion-down-accd0001
+    animation-name: accordion-down-c5828be2
   }
   .w-item-2 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -296,11 +287,11 @@ const Story = {
     animation-timing-function: var(--accordion-content-easing, ease-out)
   }
   .w-item-content-2[data-state="closed"] {
-    height: 0;
-    animation-name: accordion-up-dc0b1727
+    animation-name: accordion-up-c21df282;
+    animation-fill-mode: forwards
   }
   .w-item-content-2[data-state="open"] {
-    animation-name: accordion-down-accd0002
+    animation-name: accordion-down-f8138f3b
   }
   .w-item-3 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -354,11 +345,11 @@ const Story = {
     animation-timing-function: var(--accordion-content-easing, ease-out)
   }
   .w-item-content-3[data-state="closed"] {
-    height: 0;
-    animation-name: accordion-up-db0b1594
+    animation-name: accordion-up-e03ca647;
+    animation-fill-mode: forwards
   }
   .w-item-content-3[data-state="open"] {
-    animation-name: accordion-down-accd0003
+    animation-name: accordion-down-bf9e46b3
   }
 }
       `}

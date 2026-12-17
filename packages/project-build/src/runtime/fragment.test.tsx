@@ -1979,7 +1979,8 @@ describe("keyframes", () => {
     ).toEqual(incomingKfValue);
   });
 
-  test("ignores private ws-kf-* on :root tokens for root conflict detection and renames colliding ws-kf-* when merging into a non-owning token", () => {
+  test("ignores private local keyframes on :root tokens for root conflict detection and renames colliding local keyframes when merging into a non-owning token", () => {
+    const sharedLocalName = createLocalKeyframesName("shared12", "shared");
     const { targetData, baseBreakpointId } =
       createTargetDataWithBaseBreakpoint();
     targetData.styleSources.set("other-token", {
@@ -1999,7 +2000,7 @@ describe("keyframes", () => {
     const otherKf: StyleDecl = {
       styleSourceId: "other-token",
       breakpointId: baseBreakpointId,
-      property: "@keyframes ws-kf-shared12",
+      property: `@keyframes ${sharedLocalName}`,
       value: createOpacityKeyframes(0.1),
     };
     targetData.styles.set(getStyleDeclKey(otherKf), otherKf);
@@ -2025,14 +2026,14 @@ describe("keyframes", () => {
         {
           styleSourceId: "incoming-card",
           breakpointId: baseBreakpointId,
-          property: "@keyframes ws-kf-shared12",
+          property: `@keyframes ${sharedLocalName}`,
           value: createOpacityKeyframes(0.9),
         },
         {
           styleSourceId: "incoming-card",
           breakpointId: baseBreakpointId,
           property: "animationName",
-          value: { type: "unparsed", value: "ws-kf-shared12" },
+          value: { type: "unparsed", value: sharedLocalName },
         },
       ],
       dataSources: [],
@@ -2040,13 +2041,13 @@ describe("keyframes", () => {
       assets: [],
     };
 
-    // Private ws-kf-* on a :root token must not trigger Global Root style conflicts.
+    // Private local keyframes on a :root token must not trigger Global Root style conflicts.
     expect(
       detectFragmentRootStyleConflicts({ fragment, targetData })
     ).toHaveLength(0);
 
-    // Merging into existing "Card" (which does not own ws-kf-shared12) must rename
-    // ws-kf-shared12 so it does not collide with "Other".
+    // Merging into existing "Card" (which does not own sharedLocalName) must rename
+    // sharedLocalName so it does not collide with "Other".
     insertWebstudioFragmentCopy({
       data: targetData,
       fragment,
@@ -2060,7 +2061,7 @@ describe("keyframes", () => {
         decl.property.startsWith("@keyframes ")
     );
     expect(cardKeyframes).toHaveLength(1);
-    expect(cardKeyframes[0].property).not.toBe("@keyframes ws-kf-shared12");
+    expect(cardKeyframes[0].property).not.toBe(`@keyframes ${sharedLocalName}`);
     const renamedName = cardKeyframes[0].property.slice("@keyframes ".length);
     expect(
       targetData.styles.get(

@@ -2991,14 +2991,18 @@ export const mcpArgumentExamples: Record<
       property: "@keyframes bounce",
       verbose: true,
     },
+    {
+      instanceIds: ["instance-id"],
+      propertyFilter: "@keyframes ",
+      verbose: true,
+    },
   ],
   "update-styles": [
     {
       updates: [
         {
           instanceId: "instance-id",
-          property: "color",
-          value: { type: "keyword", value: "red" },
+          css: "color: red;",
         },
       ],
     },
@@ -3006,34 +3010,19 @@ export const mcpArgumentExamples: Record<
       updates: [
         {
           instanceId: ":root",
-          property: "@keyframes bounce",
-          value: {
-            type: "keyframes",
-            value: [
-              {
-                offset: 0,
-                styles: {
-                  transform: { type: "unparsed", value: "translateY(0)" },
-                },
-              },
-              {
-                offset: 1,
-                styles: {
-                  transform: { type: "unparsed", value: "translateY(-20px)" },
-                },
-              },
-            ],
-          },
+          css: "@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }",
         },
         {
           instanceId: "instance-id",
-          property: "animation-name",
-          value: { type: "unparsed", value: "bounce" },
+          css: "animation: bounce 1s ease-in-out infinite;",
         },
+      ],
+    },
+    {
+      updates: [
         {
           instanceId: "instance-id",
-          property: "animation-duration",
-          value: { type: "unit", value: 1, unit: "s" },
+          css: "@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } } animation: fade-in 300ms ease-out;",
         },
       ],
     },

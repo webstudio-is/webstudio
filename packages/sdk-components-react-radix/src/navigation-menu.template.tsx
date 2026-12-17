@@ -25,7 +25,6 @@ import {
   NavigationMenuViewport,
 } from "./components";
 import { getButtonStyle, iconEmbedStyle } from "./shared/styles";
-import { createLocalKeyframes } from "./shared/keyframes";
 import {
   borderRadius,
   borderWidth,
@@ -201,129 +200,7 @@ const componentsMenuContent = setInstanceMeta(
   </Box>
 );
 
-const navViewportIn = createLocalKeyframes(
-  "nmvi0001",
-  "navigation-menu-viewport-in",
-  [
-    {
-      offset: 0,
-      styles: css`
-        opacity: 0;
-        transform: scale(0.95);
-      `,
-    },
-    {
-      offset: 1,
-      styles: css`
-        opacity: 1;
-        transform: scale(1);
-      `,
-    },
-  ]
-);
-
-const navViewportOut = createLocalKeyframes(
-  "nmvo0001",
-  "navigation-menu-viewport-out",
-  [
-    {
-      offset: 0,
-      styles: css`
-        opacity: 1;
-        transform: scale(1);
-      `,
-    },
-    {
-      offset: 1,
-      styles: css`
-        opacity: 0;
-        transform: scale(0.95);
-      `,
-    },
-  ]
-);
-
-const createMenuItem = (title: string, content: ReactNode, index: number) => {
-  const enterFromStart = createLocalKeyframes(
-    `nmfs000${index + 1}`,
-    "navigation-menu-enter-from-start",
-    [
-      {
-        offset: 0,
-        styles: css`
-          opacity: 0;
-          transform: translateX(-200px);
-        `,
-      },
-      {
-        offset: 1,
-        styles: css`
-          opacity: 1;
-          transform: translateX(0);
-        `,
-      },
-    ]
-  );
-  const enterFromEnd = createLocalKeyframes(
-    `nmfe000${index + 1}`,
-    "navigation-menu-enter-from-end",
-    [
-      {
-        offset: 0,
-        styles: css`
-          opacity: 0;
-          transform: translateX(200px);
-        `,
-      },
-      {
-        offset: 1,
-        styles: css`
-          opacity: 1;
-          transform: translateX(0);
-        `,
-      },
-    ]
-  );
-  const exitToStart = createLocalKeyframes(
-    `nmts000${index + 1}`,
-    "navigation-menu-exit-to-start",
-    [
-      {
-        offset: 0,
-        styles: css`
-          opacity: 1;
-          transform: translateX(0);
-        `,
-      },
-      {
-        offset: 1,
-        styles: css`
-          opacity: 0;
-          transform: translateX(-200px);
-        `,
-      },
-    ]
-  );
-  const exitToEnd = createLocalKeyframes(
-    `nmte000${index + 1}`,
-    "navigation-menu-exit-to-end",
-    [
-      {
-        offset: 0,
-        styles: css`
-          opacity: 1;
-          transform: translateX(0);
-        `,
-      },
-      {
-        offset: 1,
-        styles: css`
-          opacity: 0;
-          transform: translateX(200px);
-        `,
-      },
-    ]
-  );
+const createMenuItem = (title: string, content: ReactNode) => {
   return (
     <NavigationMenuItem>
       <NavigationMenuTrigger>
@@ -363,38 +240,72 @@ const createMenuItem = (title: string, content: ReactNode, index: number) => {
       </NavigationMenuTrigger>
       <NavigationMenuContent
         // left-0 top-0 absolute w-max
-        ws:style={[
-          ...css`
-            left: 0;
-            top: 0;
-            position: absolute;
-            width: max-content;
-            padding: ${spacing[4]};
-            animation-duration: var(--navigation-menu-content-duration, 200ms);
-            animation-timing-function: var(
-              --navigation-menu-content-easing,
-              ease-out
-            );
-            &[data-motion="from-start"] {
-              animation-name: ${enterFromStart.name};
+        ws:style={css`
+          left: 0;
+          top: 0;
+          position: absolute;
+          width: max-content;
+          padding: ${spacing[4]};
+          animation-duration: var(--navigation-menu-content-duration, 200ms);
+          animation-timing-function: var(
+            --navigation-menu-content-easing,
+            ease-out
+          );
+          &[data-motion="from-start"] {
+            animation-name: navigation-menu-enter-from-start;
+          }
+          &[data-motion="from-end"] {
+            animation-name: navigation-menu-enter-from-end;
+          }
+          &[data-motion="to-start"] {
+            animation-name: navigation-menu-exit-to-start;
+            animation-fill-mode: forwards;
+          }
+          &[data-motion="to-end"] {
+            animation-name: navigation-menu-exit-to-end;
+            animation-fill-mode: forwards;
+          }
+          @keyframes navigation-menu-enter-from-start {
+            0% {
+              opacity: 0;
+              transform: translateX(-200px);
             }
-            &[data-motion="from-end"] {
-              animation-name: ${enterFromEnd.name};
+            100% {
+              opacity: 1;
+              transform: translateX(0);
             }
-            &[data-motion="to-start"] {
-              animation-name: ${exitToStart.name};
-              animation-fill-mode: forwards;
+          }
+          @keyframes navigation-menu-enter-from-end {
+            0% {
+              opacity: 0;
+              transform: translateX(200px);
             }
-            &[data-motion="to-end"] {
-              animation-name: ${exitToEnd.name};
-              animation-fill-mode: forwards;
+            100% {
+              opacity: 1;
+              transform: translateX(0);
             }
-          `,
-          enterFromStart.declaration,
-          enterFromEnd.declaration,
-          exitToStart.declaration,
-          exitToEnd.declaration,
-        ]}
+          }
+          @keyframes navigation-menu-exit-to-start {
+            0% {
+              opacity: 1;
+              transform: translateX(0);
+            }
+            100% {
+              opacity: 0;
+              transform: translateX(-200px);
+            }
+          }
+          @keyframes navigation-menu-exit-to-end {
+            0% {
+              opacity: 1;
+              transform: translateX(0);
+            }
+            100% {
+              opacity: 0;
+              transform: translateX(200px);
+            }
+          }
+        `}
       >
         {content}
       </NavigationMenuContent>
@@ -449,8 +360,8 @@ export const meta: TemplateMeta = {
           gap: ${spacing[1]};
         `}
       >
-        {createMenuItem("About", aboutMenuContent, 0)}
-        {createMenuItem("Components", componentsMenuContent, 1)}
+        {createMenuItem("About", aboutMenuContent)}
+        {createMenuItem("Components", componentsMenuContent)}
         {createMenuLink("Standalone")}
       </NavigationMenuList>
       {setInstanceMeta(
@@ -476,47 +387,63 @@ export const meta: TemplateMeta = {
             data-[state=open]:animate-in data-[state=closed]:animate-out
             data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-90
           */
-            ws:style={[
-              ...css`
-                position: relative;
-                margin-top: ${spacing[1.5]};
-                overflow: hidden;
-                border-radius: ${borderRadius.md};
-                border: ${borderWidth.DEFAULT} solid ${colors.border};
-                background-color: ${colors.popover};
-                color: ${colors.popoverForeground};
-                box-shadow: ${boxShadow.lg};
-                height: var(--radix-navigation-menu-viewport-height);
-                width: var(--radix-navigation-menu-viewport-width);
-                transform-origin: top center;
-                transition-property: width, height;
-                transition-duration: var(
-                  --navigation-menu-viewport-duration,
-                  200ms
-                );
-                transition-timing-function: var(
-                  --navigation-menu-viewport-easing,
-                  ease-out
-                );
-                animation-duration: var(
-                  --navigation-menu-viewport-duration,
-                  200ms
-                );
-                animation-timing-function: var(
-                  --navigation-menu-viewport-easing,
-                  ease-out
-                );
-                &[data-state="open"] {
-                  animation-name: ${navViewportIn.name};
+            ws:style={css`
+              position: relative;
+              margin-top: ${spacing[1.5]};
+              overflow: hidden;
+              border-radius: ${borderRadius.md};
+              border: ${borderWidth.DEFAULT} solid ${colors.border};
+              background-color: ${colors.popover};
+              color: ${colors.popoverForeground};
+              box-shadow: ${boxShadow.lg};
+              height: var(--radix-navigation-menu-viewport-height);
+              width: var(--radix-navigation-menu-viewport-width);
+              transform-origin: top center;
+              transition-property: width, height;
+              transition-duration: var(
+                --navigation-menu-viewport-duration,
+                200ms
+              );
+              transition-timing-function: var(
+                --navigation-menu-viewport-easing,
+                ease-out
+              );
+              animation-duration: var(
+                --navigation-menu-viewport-duration,
+                200ms
+              );
+              animation-timing-function: var(
+                --navigation-menu-viewport-easing,
+                ease-out
+              );
+              &[data-state="open"] {
+                animation-name: navigation-menu-viewport-in;
+              }
+              &[data-state="closed"] {
+                animation-name: navigation-menu-viewport-out;
+                animation-fill-mode: forwards;
+              }
+              @keyframes navigation-menu-viewport-in {
+                0% {
+                  opacity: 0;
+                  transform: scale(0.95);
                 }
-                &[data-state="closed"] {
-                  animation-name: ${navViewportOut.name};
-                  animation-fill-mode: forwards;
+                100% {
+                  opacity: 1;
+                  transform: scale(1);
                 }
-              `,
-              navViewportIn.declaration,
-              navViewportOut.declaration,
-            ]}
+              }
+              @keyframes navigation-menu-viewport-out {
+                0% {
+                  opacity: 1;
+                  transform: scale(1);
+                }
+                100% {
+                  opacity: 0;
+                  transform: scale(0.95);
+                }
+              }
+            `}
           />
         </Box>
       )}

@@ -1517,7 +1517,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     const localPrivateKf: StyleDecl = {
       styleSourceId: "root-local",
       breakpointId: "base",
-      property: "@keyframes ws-kf-root1",
+      property: "@keyframes root-a1b2c3d4",
       value: kfValue,
     };
     $styles.set(
@@ -2012,7 +2012,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect($styles.get().has(getStyleDeclKey(kfSecond))).toBe(true);
   });
 
-  test("shows error tooltips for invalid syntax, reserved prefix, and duplicate names in Global Keyframes without losing edit/revert behavior", async () => {
+  test("shows error tooltips for invalid syntax, reserved local hash names, and duplicate names while allowing ws-kf-* as global names", async () => {
     setupProject();
     selectInstance([ROOT_INSTANCE_ID]);
 
@@ -2044,8 +2044,6 @@ describe("Animations and Global Keyframes style panel sections", () => {
     // Product contract: exact approved user-facing error copy.
     const syntaxError =
       "Use a CSS identifier, such as `fade-in`. Spaces and reserved names such as `none`, `default`, and `inherit` aren’t allowed.";
-    const prefixError =
-      "Names starting with `ws-kf-` are reserved for local keyframes.";
     const localSuffixError =
       "This name is reserved for a unique local keyframe.";
     const duplicateError = "A global keyframe with this name already exists.";
@@ -2082,22 +2080,9 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(nameInput!.value).toBe("none");
     expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
 
-    // 3. Reserved legacy local keyframe prefix shows legacy prefix-specific tooltip
+    // 3. Reserved suffixed local hash names (named and unnamed) show the reserved tooltip
     act(() => {
       nameInput!.focus();
-      setInputValue(nameInput!, "ws-kf-custom");
-      nameInput!.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-      );
-    });
-    await vi.waitFor(() => {
-      expect(getErrorTooltipText()).toBe(prefixError);
-    });
-    expect(nameInput!.value).toBe("ws-kf-custom");
-    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
-
-    // 3b. Reserved suffixed local hash names (named and unnamed) show the new reserved tooltip
-    act(() => {
       setInputValue(nameInput!, "fade-in-a1b2c3d4");
       nameInput!.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
@@ -2146,17 +2131,42 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(nameInput!.value).toBe("fadeIn");
     expect(nameInput!.getAttribute("data-color")).toBeNull();
 
-    // 6. Valid CSS identifier commits cleanly without an error tooltip
+    // 6. Valid CSS identifier (including legacy ws-kf-* prefix) commits cleanly without an error tooltip
     act(() => {
       nameInput!.focus();
-      setInputValue(nameInput!, "fade-in");
+      setInputValue(nameInput!, "ws-kf-custom");
       nameInput!.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
       );
     });
     expect(getErrorTooltipText()).toBeNull();
-    expect($styles.get().has("root-local:base:@keyframes fade-in:")).toBe(true);
+    expect($styles.get().has("root-local:base:@keyframes ws-kf-custom:")).toBe(
+      true
+    );
     expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(false);
+    expect(container.textContent).toContain("ws-kf-custom");
+
+    // And another valid CSS identifier commits cleanly on the renamed keyframe
+    const currentLabel = Array.from(
+      document.body.querySelectorAll("label")
+    ).find((label) => label.textContent === "Name" && label.htmlFor !== "");
+    expect(currentLabel).toBeDefined();
+    const currentInput = document.getElementById(
+      currentLabel!.htmlFor
+    ) as HTMLInputElement | null;
+    expect(currentInput).not.toBeNull();
+    act(() => {
+      currentInput!.focus();
+      setInputValue(currentInput!, "fade-in");
+      currentInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    expect(getErrorTooltipText()).toBeNull();
+    expect($styles.get().has("root-local:base:@keyframes fade-in:")).toBe(true);
+    expect($styles.get().has("root-local:base:@keyframes ws-kf-custom:")).toBe(
+      false
+    );
   });
 
   test("shows syntax error tooltip in Animations keyframe-name input while preserving revert and selection behavior", async () => {

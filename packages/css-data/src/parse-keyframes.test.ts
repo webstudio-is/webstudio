@@ -3,6 +3,7 @@ import {
   analyzeCssKeyframes,
   camelCaseProperty,
   parseCssKeyframes,
+  validateKeyframesName,
 } from "./parse-css";
 
 describe("parseCssKeyframes", () => {
@@ -241,5 +242,64 @@ describe("parseCssKeyframes", () => {
         },
       },
     ]);
+  });
+
+  test("parses @keyframes nested inside rule blocks when includeNestedRules is enabled", () => {
+    const nestedCss = `
+      .styles {
+        animation-name: fade-in;
+        @keyframes fade-in {
+          0% { opacity: 0; }
+          100% { opacity: 1; }
+        }
+      }
+    `;
+    expect(parseCssKeyframes(nestedCss)).toEqual([]);
+    expect(
+      parseCssKeyframes(nestedCss, new Map(), { includeNestedRules: true })
+    ).toEqual([
+      {
+        name: "fade-in",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
+  test("validateKeyframesName reuses CSS @keyframes parsing and rejects invalid or injected names", () => {
+    expect(validateKeyframesName("fadeIn")).toEqual({ success: true });
+    expect(validateKeyframesName("ws-kf-custom")).toEqual({ success: true });
+    expect(validateKeyframesName("-custom")).toEqual({ success: true });
+    expect(validateKeyframesName("--custom")).toEqual({ success: true });
+
+    for (const invalid of [
+      "",
+      "none",
+      "NONE",
+      "default",
+      "inherit",
+      "initial",
+      "unset",
+      "fade in",
+      "fade;}",
+      "123anim",
+      "-123",
+      '"fadeIn"',
+      "fadeIn {} @keyframes evil",
+      "/* comment */ fadeIn",
+    ]) {
+      expect(validateKeyframesName(invalid).success, invalid).toBe(false);
+    }
   });
 });

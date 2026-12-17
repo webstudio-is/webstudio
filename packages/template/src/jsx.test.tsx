@@ -1397,3 +1397,71 @@ test("render camel-cased ws component as canonical kebab-case", () => {
     },
   ]);
 });
+
+test("scopes authored @keyframes per non-root style source and rewrites animation-name references while preserving :root globals", () => {
+  const sharedPanelStyle = css`
+    &[data-state="open"] {
+      animation-name: panel-in, externalGlobal;
+    }
+    @keyframes panel-in {
+      0% {
+        opacity: 0;
+      }
+      100% {
+        opacity: 1;
+      }
+    }
+  `;
+  const { styles } = renderTemplate(
+    <ws.root
+      ws:id=":root"
+      ws:style={css`
+        @keyframes globalFade {
+          from {
+            opacity: 0;
+          }
+          to {
+            opacity: 1;
+          }
+        }
+      `}
+    >
+      <div ws:style={sharedPanelStyle} />
+      <div ws:style={sharedPanelStyle} />
+    </ws.root>
+  );
+
+  // :root keeps global @keyframes name verbatim
+  expect(
+    styles.some(
+      (decl) =>
+        decl.styleSourceId === ":root:ws:style" &&
+        decl.property === "@keyframes globalFade"
+    )
+  ).toBe(true);
+
+  const localKeyframes = styles.filter(
+    (decl) =>
+      decl.styleSourceId !== ":root:ws:style" &&
+      decl.property.startsWith("@keyframes ")
+  );
+  expect(localKeyframes).toHaveLength(2);
+  const firstName = localKeyframes[0].property.slice("@keyframes ".length);
+  const secondName = localKeyframes[1].property.slice("@keyframes ".length);
+  expect(firstName).toMatch(/^panel-in-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/);
+  expect(secondName).toMatch(/^panel-in-(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/);
+  expect(firstName).not.toBe(secondName);
+
+  const animationNameDecls = styles.filter(
+    (decl) => decl.property === "animationName"
+  );
+  expect(animationNameDecls).toHaveLength(2);
+  expect(animationNameDecls[0].value).toEqual({
+    type: "unparsed",
+    value: `${firstName},externalGlobal`,
+  });
+  expect(animationNameDecls[1].value).toEqual({
+    type: "unparsed",
+    value: `${secondName},externalGlobal`,
+  });
+});

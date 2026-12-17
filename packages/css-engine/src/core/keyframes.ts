@@ -1,3 +1,4 @@
+import hash from "@emotion/hash";
 import { cssWideKeywords } from "../css";
 import type { KeyframesProperty } from "../schema";
 
@@ -7,31 +8,19 @@ export const LOCAL_KEYFRAMES_PREFIX = "ws-kf-";
 const LOCAL_KEYFRAMES_HASH_LENGTH = 8;
 const localKeyframesHashPattern = /^(?=[0-9a-f]*[0-9])[a-f][0-9a-f]{7}$/;
 
-const fnv1a32 = (input: string): number => {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < input.length; index += 1) {
-    hash ^= input.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-};
-
 const hashLocalKeyframesId = (id: string): string => {
-  if (localKeyframesHashPattern.test(id)) {
-    return id;
-  }
-  const hash = fnv1a32(id);
-  const hexChars = hash
+  const hashed = Number.parseInt(hash(id), 36);
+  const hexChars = hashed
     .toString(16)
     .padStart(LOCAL_KEYFRAMES_HASH_LENGTH, "0")
     .split("");
   // First char must be [a-f] so unnamed `-<hash>` is a valid CSS <custom-ident>.
   if (hexChars[0] < "a" || hexChars[0] > "f") {
-    hexChars[0] = "abcdef"[hash % 6]!;
+    hexChars[0] = "abcdef"[hashed % 6]!;
   }
   // Require at least one digit [0-9] so 8-letter words are never misclassified.
   if (hexChars.some((char) => char >= "0" && char <= "9") === false) {
-    hexChars[LOCAL_KEYFRAMES_HASH_LENGTH - 1] = String((hash >>> 4) % 10);
+    hexChars[LOCAL_KEYFRAMES_HASH_LENGTH - 1] = String((hashed >>> 4) % 10);
   }
   return hexChars.join("");
 };
@@ -68,11 +57,10 @@ export const toKeyframesProperty = (name: string): KeyframesProperty =>
 export const getKeyframesName = (property: KeyframesProperty): string =>
   property.slice(KEYFRAMES_PROPERTY_PREFIX.length);
 
-const isLegacyLocalKeyframesName = (name: string): boolean =>
+export const isLegacyLocalKeyframesName = (name: string): boolean =>
   name.startsWith(LOCAL_KEYFRAMES_PREFIX);
 
 export const isLocalKeyframesName = (name: string): boolean =>
-  isLegacyLocalKeyframesName(name) ||
   parseSuffixedLocalKeyframesName(name) !== undefined;
 
 export const createLocalKeyframesName = (id: string, name?: string): string => {
@@ -104,7 +92,9 @@ export const isAllowedKeyframesScope = (
   allowGlobalNames: boolean
 ): boolean =>
   isValidKeyframesName(name) &&
-  (allowGlobalNames || isLocalKeyframesName(name));
+  (allowGlobalNames ||
+    isLocalKeyframesName(name) ||
+    isLegacyLocalKeyframesName(name));
 
 export const getLocalKeyframesCustomName = (
   name: string

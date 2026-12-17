@@ -15,7 +15,6 @@ import {
   propertyDescriptions,
 } from "@webstudio-is/css-data";
 import {
-  isLocalKeyframesName,
   toKeyframesProperty,
   type KeyframesValue,
 } from "@webstudio-is/css-engine";
@@ -27,6 +26,7 @@ import {
   CssValueInputContainer,
 } from "../../shared/css-value-input";
 import {
+  $availableKeyframeNames,
   $availableUnitVariables,
   $availableVariables,
   $cssVarsMap,
@@ -38,6 +38,7 @@ import { useReadonly } from "../../shared/readonly";
 import {
   deleteProperty,
   resetEphemeralStyles,
+  setProperty,
 } from "../../shared/use-style-data";
 import {
   animationLongHandProperties,
@@ -45,10 +46,10 @@ import {
   getAnimationItemName,
   getAnimationLocalLabel,
   getAnimationNameLayers,
+  isLocalAnimationName,
   resetAnimationEntryName,
   selectAnimationEntryName,
   setAnimationLayerItem,
-  setLocalKeyframesValue,
   type AnimationLonghandProperty,
 } from "./animation-layers";
 import { AnimationNameControl } from "./animation-name";
@@ -150,10 +151,9 @@ const AnimationKeyframesEditor = ({
           return;
         }
         if (nextKeyframes !== undefined && hasLocalKeyframes) {
-          setLocalKeyframesValue(
-            keyframeName,
+          setProperty(toKeyframesProperty(keyframeName))(
             { ...currentValue, value: nextKeyframes },
-            { isEphemeral }
+            { isEphemeral, stateless: true }
           );
         }
       }}
@@ -171,7 +171,11 @@ export const AnimationContent = ({ index }: { index: number }) => {
   const nameLayers = getAnimationNameLayers(animationName);
   const nameLayer = nameLayers[index];
   const keyframeName = getAnimationItemName(nameLayer);
-  const hasLocalKeyframes = isLocalKeyframesName(keyframeName);
+  const globalKeyframeNames = useStore($availableKeyframeNames);
+  const hasLocalKeyframes = isLocalAnimationName(
+    keyframeName,
+    globalKeyframeNames
+  );
 
   const resetLayerItem = (
     styleDecl: (typeof styles)[number],

@@ -38,9 +38,7 @@ export const isKeyframesStyleValue = (value: unknown): boolean =>
 
 export const normalizeKeyframesValue = <T>(value: T): T => {
   if (
-    typeof value !== "object" ||
-    value === null ||
-    (value as { type?: unknown }).type !== "keyframes" ||
+    isKeyframesStyleValue(value) === false ||
     Array.isArray((value as { value?: unknown }).value) === false
   ) {
     return value;

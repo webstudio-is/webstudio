@@ -71,7 +71,7 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes checkbox-indicator-in-d12827d5 {
+@keyframes checkbox-indicator-in-bdc7a897 {
   0% {
     opacity: 0;
     transform: scale(0.75)
@@ -81,7 +81,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes checkbox-indicator-out-c08a9bc3 {
+@keyframes checkbox-indicator-out-f4a8a052 {
   0% {
     opacity: 1;
     transform: scale(1)
@@ -129,14 +129,14 @@ const Story = {
     animation-timing-function: var(--checkbox-indicator-easing, ease-out)
   }
   .w-checkbox-indicator-1[data-state="checked"] {
-    animation-name: checkbox-indicator-in-d12827d5
+    animation-name: checkbox-indicator-in-bdc7a897
   }
   .w-checkbox-indicator-1[data-state="indeterminate"] {
-    animation-name: checkbox-indicator-in-d12827d5
+    animation-name: checkbox-indicator-in-bdc7a897
   }
   .w-checkbox-indicator-1[data-state="unchecked"] {
     color: hsl(210 40% 98% / 1);
-    animation-name: checkbox-indicator-out-c08a9bc3;
+    animation-name: checkbox-indicator-out-f4a8a052;
     animation-fill-mode: forwards
   }
   .w-indicator-icon {

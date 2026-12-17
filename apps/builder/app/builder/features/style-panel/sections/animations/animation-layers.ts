@@ -4,18 +4,18 @@ import {
   renameAnimationNamesInStyleValue,
   propertiesData,
   splitAnimationStyleValueLayers,
+  validateKeyframesName,
 } from "@webstudio-is/css-data";
 import {
   createLocalKeyframesName,
   getLocalKeyframesCustomName,
   hyphenateProperty,
+  isLegacyLocalKeyframesName,
   isLocalKeyframesName,
   isStatelessKeyframesState,
-  isValidKeyframesName,
   toKeyframesProperty,
   toValue,
   type CssProperty,
-  type KeyframesValue,
   type LayerValueItem,
   type StyleValue,
 } from "@webstudio-is/css-engine";
@@ -31,7 +31,10 @@ import {
 } from "~/shared/nano-states";
 import { $styles } from "~/shared/sync/data-stores";
 import type { ComputedStyleDecl } from "~/shared/style-object-model";
-import { defaultKeyframesValue } from "../../shared/model";
+import {
+  $availableKeyframeNames,
+  defaultKeyframesValue,
+} from "../../shared/model";
 import {
   createBatchUpdate,
   publishStyleUpdates,
@@ -53,6 +56,14 @@ export const animationLongHandProperties = [
 
 export type AnimationLonghandProperty =
   (typeof animationLongHandProperties)[number];
+
+export const isLocalAnimationName = (
+  name: string,
+  globalKeyframeNames: readonly string[] = $availableKeyframeNames.get()
+): boolean =>
+  isLocalKeyframesName(name) ||
+  (isLegacyLocalKeyframesName(name) &&
+    globalKeyframeNames.includes(name) === false);
 
 const isLocalKeyframeReferencedElsewhere = (
   localName: string,
@@ -87,7 +98,7 @@ const shouldDeleteLocalKeyframe = (
   remainingNames: ReadonlySet<string>
 ): boolean => {
   if (
-    isLocalKeyframesName(localName) === false ||
+    isLocalAnimationName(localName) === false ||
     remainingNames.has(localName)
   ) {
     return false;
@@ -148,24 +159,6 @@ const createLocalKeyframeDeletionUpdates = (
   return updates;
 };
 
-export const setLocalKeyframesValue = (
-  localName: string,
-  value: KeyframesValue,
-  options?: StyleUpdateOptions
-) => {
-  publishStyleUpdates(
-    [
-      {
-        operation: "set",
-        property: toKeyframesProperty(localName),
-        value,
-        stateless: true,
-      },
-    ],
-    options
-  );
-};
-
 export const getAnimationItemName = (
   item: LayerValueItem | undefined
 ): string =>
@@ -188,7 +181,7 @@ export const getAnimationRowTitle = (
   index: number
 ): string => {
   const rawName = getAnimationItemName(nameLayer);
-  return isLocalKeyframesName(rawName)
+  return isLocalAnimationName(rawName)
     ? getAnimationLocalLabel(nameLayer, index)
     : rawName;
 };
@@ -721,10 +714,10 @@ export const selectAnimationEntryName = (
 
   if (selection.type === "label") {
     if (
-      !isLocalKeyframesName(currentName) ||
+      !isLocalAnimationName(currentName) ||
       currentItem?.type !== "unparsed" ||
       (selection.label !== "" &&
-        isValidKeyframesName(selection.label) === false)
+        validateKeyframesName(selection.label).success === false)
     ) {
       return false;
     }
@@ -743,7 +736,7 @@ export const selectAnimationEntryName = (
   }
 
   if (selection.type === "local") {
-    if (isLocalKeyframesName(currentName)) {
+    if (isLocalAnimationName(currentName)) {
       return false;
     }
     const localName = createLocalKeyframesName(createId("nano"));
@@ -776,7 +769,7 @@ export const selectAnimationEntryName = (
   if (
     trimmed === "" ||
     trimmed === currentName ||
-    isValidKeyframesName(trimmed) === false ||
+    validateKeyframesName(trimmed).success === false ||
     isLocalKeyframesName(trimmed)
   ) {
     return false;

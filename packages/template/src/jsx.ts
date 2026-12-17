@@ -4,6 +4,7 @@ import {
   animationAction,
   encodeDataSourceVariable,
   getStyleDeclKey,
+  ROOT_INSTANCE_ID,
   tags,
 } from "@webstudio-is/sdk";
 import type {
@@ -23,7 +24,11 @@ import { showAttribute } from "@webstudio-is/react-sdk";
 import { mapAttributeNames } from "@webstudio-is/content-engine/jsx-attributes";
 import { isMdxTemplateComponentName } from "@webstudio-is/content-engine/mdx";
 import { parseTemplateCss, type TemplateStyleDecl } from "./css";
-import { camelCaseProperty, parseMediaQuery } from "@webstudio-is/css-data";
+import {
+  camelCaseProperty,
+  parseMediaQuery,
+  scopeLocalKeyframes,
+} from "@webstudio-is/css-data";
 
 export class TemplateValidationError extends Error {}
 
@@ -896,7 +901,12 @@ export const renderTemplate = (
       instanceId,
       values: [styleSourceId],
     });
-    for (const { breakpoint, state, property, value } of localStyles) {
+    const scopedStyles = scopeLocalKeyframes(
+      styleSourceId,
+      localStyles,
+      instanceId === ROOT_INSTANCE_ID
+    );
+    for (const { breakpoint, state, property, value } of scopedStyles) {
       const breakpointId = getBreakpointId(breakpoint);
       if (breakpointId === undefined) {
         continue;
@@ -911,6 +921,9 @@ export const renderTemplate = (
     }
   }
   // process tokens and add them to style sources
+  const rootTokenIds = new Set(
+    (tokensByInstanceId.get(ROOT_INSTANCE_ID) ?? []).map(getTokenId)
+  );
   const processedTokens = new Set<Token>();
   for (const [instanceId, tokens] of tokensByInstanceId) {
     const tokenIds: string[] = [];
@@ -930,7 +943,12 @@ export const renderTemplate = (
       if (token.styles === undefined) {
         referenceTokenIds.push(tokenId);
       }
-      for (const { breakpoint, state, property, value } of token.styles ?? []) {
+      const scopedTokenStyles = scopeLocalKeyframes(
+        tokenId,
+        token.styles ?? [],
+        rootTokenIds.has(tokenId)
+      );
+      for (const { breakpoint, state, property, value } of scopedTokenStyles) {
         const breakpointId = getBreakpointId(breakpoint);
         if (breakpointId === undefined) {
           continue;

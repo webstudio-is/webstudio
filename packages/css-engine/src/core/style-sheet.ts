@@ -99,6 +99,9 @@ export class StyleSheet {
   deleteKeyframesRule(id: string) {
     this.#keyframesRules.delete(id);
   }
+  clearKeyframesRules() {
+    this.#keyframesRules.clear();
+  }
   generateWith({
     nestingRules,
     transformValue,

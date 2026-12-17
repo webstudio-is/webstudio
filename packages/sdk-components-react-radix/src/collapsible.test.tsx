@@ -18,7 +18,7 @@ const componentIds = new Map<TemplateComponent, string>([
   [CollapsibleContent, getRadixComponentId("CollapsibleContent")],
 ]);
 
-test("enables Force Mount for new Collapsible Content instances", () => {
+test("omits Force Mount on the default Collapsible template while keeping the explicit prop", () => {
   const fragment = renderTemplate(meta.template, undefined, [], {
     componentIds,
   });
@@ -34,7 +34,7 @@ test("enables Force Mount for new Collapsible Content instances", () => {
       ({ instanceId, name }) =>
         instanceId === content?.id && name === "forceMount"
     )
-  ).toMatchObject({ type: "boolean", value: true });
+  ).toBeUndefined();
   expect(propsCollapsibleContent.forceMount).toMatchObject({
     control: "boolean",
     type: "boolean",

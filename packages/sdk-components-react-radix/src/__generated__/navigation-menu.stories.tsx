@@ -263,7 +263,7 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes navigation-menu-enter-from-start-d0c254dc {
+@keyframes navigation-menu-enter-from-start-d6e439e3 {
   0% {
     opacity: 0;
     transform: translateX(-200px)
@@ -273,7 +273,7 @@ const Story = {
     transform: translateX(0)
   }
 }
-@keyframes navigation-menu-enter-from-end-a20cffc6 {
+@keyframes navigation-menu-enter-from-end-d6eddcd9 {
   0% {
     opacity: 0;
     transform: translateX(200px)
@@ -283,7 +283,7 @@ const Story = {
     transform: translateX(0)
   }
 }
-@keyframes navigation-menu-exit-to-start-a2bdd986 {
+@keyframes navigation-menu-exit-to-start-ff66a2e3 {
   0% {
     opacity: 1;
     transform: translateX(0)
@@ -293,7 +293,7 @@ const Story = {
     transform: translateX(-200px)
   }
 }
-@keyframes navigation-menu-exit-to-end-d1732e9c {
+@keyframes navigation-menu-exit-to-end-bd1a941b {
   0% {
     opacity: 1;
     transform: translateX(0)
@@ -303,7 +303,7 @@ const Story = {
     transform: translateX(200px)
   }
 }
-@keyframes navigation-menu-enter-from-start-d3c25995 {
+@keyframes navigation-menu-enter-from-start-cbd023d8 {
   0% {
     opacity: 0;
     transform: translateX(-200px)
@@ -313,7 +313,7 @@ const Story = {
     transform: translateX(0)
   }
 }
-@keyframes navigation-menu-enter-from-end-b10cfe33 {
+@keyframes navigation-menu-enter-from-end-b35daa95 {
   0% {
     opacity: 0;
     transform: translateX(200px)
@@ -323,7 +323,7 @@ const Story = {
     transform: translateX(0)
   }
 }
-@keyframes navigation-menu-exit-to-start-b1bdd7f3 {
+@keyframes navigation-menu-exit-to-start-f9639da7 {
   0% {
     opacity: 1;
     transform: translateX(0)
@@ -333,7 +333,7 @@ const Story = {
     transform: translateX(-200px)
   }
 }
-@keyframes navigation-menu-exit-to-end-d4733355 {
+@keyframes navigation-menu-exit-to-end-f115e4ae {
   0% {
     opacity: 1;
     transform: translateX(0)
@@ -343,7 +343,7 @@ const Story = {
     transform: translateX(200px)
   }
 }
-@keyframes navigation-menu-viewport-in-d80fce3a {
+@keyframes navigation-menu-viewport-in-cff76aca {
   0% {
     opacity: 0;
     transform: scale(0.95)
@@ -353,7 +353,7 @@ const Story = {
     transform: scale(1)
   }
 }
-@keyframes navigation-menu-viewport-out-ed929428 {
+@keyframes navigation-menu-viewport-out-e46db0d0 {
   0% {
     opacity: 1;
     transform: scale(1)
@@ -445,17 +445,17 @@ const Story = {
     padding: 1rem
   }
   .w-menu-content-1[data-motion="from-end"] {
-    animation-name: navigation-menu-enter-from-end-a20cffc6
+    animation-name: navigation-menu-enter-from-end-d6eddcd9
   }
   .w-menu-content-1[data-motion="from-start"] {
-    animation-name: navigation-menu-enter-from-start-d0c254dc
+    animation-name: navigation-menu-enter-from-start-d6e439e3
   }
   .w-menu-content-1[data-motion="to-end"] {
-    animation-name: navigation-menu-exit-to-end-d1732e9c;
+    animation-name: navigation-menu-exit-to-end-bd1a941b;
     animation-fill-mode: forwards
   }
   .w-menu-content-1[data-motion="to-start"] {
-    animation-name: navigation-menu-exit-to-start-a2bdd986;
+    animation-name: navigation-menu-exit-to-start-ff66a2e3;
     animation-fill-mode: forwards
   }
   .w-content {
@@ -667,17 +667,17 @@ const Story = {
     padding: 1rem
   }
   .w-menu-content-2[data-motion="from-end"] {
-    animation-name: navigation-menu-enter-from-end-b10cfe33
+    animation-name: navigation-menu-enter-from-end-b35daa95
   }
   .w-menu-content-2[data-motion="from-start"] {
-    animation-name: navigation-menu-enter-from-start-d3c25995
+    animation-name: navigation-menu-enter-from-start-cbd023d8
   }
   .w-menu-content-2[data-motion="to-end"] {
-    animation-name: navigation-menu-exit-to-end-d4733355;
+    animation-name: navigation-menu-exit-to-end-f115e4ae;
     animation-fill-mode: forwards
   }
   .w-menu-content-2[data-motion="to-start"] {
-    animation-name: navigation-menu-exit-to-start-b1bdd7f3;
+    animation-name: navigation-menu-exit-to-start-f9639da7;
     animation-fill-mode: forwards
   }
   .w-content-1 {
@@ -1009,11 +1009,11 @@ const Story = {
     border: 1px solid rgb(226 232 240 / 1)
   }
   .w-menu-viewport-1[data-state="closed"] {
-    animation-name: navigation-menu-viewport-out-ed929428;
+    animation-name: navigation-menu-viewport-out-e46db0d0;
     animation-fill-mode: forwards
   }
   .w-menu-viewport-1[data-state="open"] {
-    animation-name: navigation-menu-viewport-in-d80fce3a
+    animation-name: navigation-menu-viewport-in-cff76aca
   }
 }
       `}

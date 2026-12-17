@@ -70645,48 +70645,83 @@ export const runtimeOperationContractData = [
           minItems: 1,
           type: "array",
           items: {
-            type: "object",
-            properties: {
-              instanceId: {
-                type: "string",
-              },
-              property: {
-                type: "string",
-              },
-              value: {
-                description: "Typed CSS StyleValue object.",
+            anyOf: [
+              {
                 type: "object",
                 properties: {
-                  type: {
+                  instanceId: {
                     type: "string",
                   },
-                },
-                required: ["type"],
-                additionalProperties: {},
-                examples: [
-                  {
-                    type: "keyword",
-                    value: "red",
+                  property: {
+                    type: "string",
                   },
-                ],
+                  value: {
+                    description: "Typed CSS StyleValue object.",
+                    type: "object",
+                    properties: {
+                      type: {
+                        type: "string",
+                      },
+                    },
+                    required: ["type"],
+                    additionalProperties: {},
+                    examples: [
+                      {
+                        type: "keyword",
+                        value: "red",
+                      },
+                    ],
+                  },
+                  breakpoint: {
+                    description:
+                      "Breakpoint id from list-breakpoints; omit for the base.",
+                    type: "string",
+                  },
+                  state: {
+                    type: "string",
+                  },
+                  listed: {
+                    type: "boolean",
+                  },
+                  createLocalIfMissing: {
+                    type: "boolean",
+                  },
+                },
+                required: ["instanceId", "property", "value"],
+                additionalProperties: false,
               },
-              breakpoint: {
-                description:
-                  "Breakpoint id from list-breakpoints; omit for the base.",
-                type: "string",
+              {
+                type: "object",
+                properties: {
+                  instanceId: {
+                    type: "string",
+                  },
+                  css: {
+                    type: "string",
+                    minLength: 1,
+                    description:
+                      "Standard CSS declarations, @media rules, and/or @keyframes rules for this instance. Non-root @keyframes are automatically scoped and linked to matching animation/animation-name references.",
+                    examples: ["color: red;"],
+                  },
+                  breakpoint: {
+                    description:
+                      "Breakpoint id from list-breakpoints; omit for the base.",
+                    type: "string",
+                  },
+                  state: {
+                    type: "string",
+                  },
+                  listed: {
+                    type: "boolean",
+                  },
+                  createLocalIfMissing: {
+                    type: "boolean",
+                  },
+                },
+                required: ["instanceId", "css"],
+                additionalProperties: false,
               },
-              state: {
-                type: "string",
-              },
-              listed: {
-                type: "boolean",
-              },
-              createLocalIfMissing: {
-                type: "boolean",
-              },
-            },
-            required: ["instanceId", "property", "value"],
-            additionalProperties: false,
+            ],
           },
         },
       },

@@ -173,6 +173,12 @@ export const hasUnsupportedCssTemplateRules = (source: string): boolean => {
         if (node.type === "Declaration") {
           declarationDepth += 1;
         }
+        if (node.type === "Atrule" && node.name.toLowerCase() === "keyframes") {
+          if (parseKeyframesAtrule(node) === undefined) {
+            unsupported = true;
+          }
+          return walkSkip;
+        }
         if (
           node.type === "Rule" ||
           (node.type === "Raw" && declarationDepth === 0) ||
@@ -890,9 +896,9 @@ export const parseCss = (
     return { styles: [], errors };
   }
 
-  // Track context as we traverse — use a stack to support nested @media
+  // Track context as we traverse — use stacks to support nested @media and @keyframes
   const atruleStack: csstree.Atrule[] = [];
-  let currentRule: csstree.Rule | undefined;
+  const ruleStack: csstree.Rule[] = [];
   // Custom properties declared in the current rule, used to resolve var() in shorthand expansion.
   // Pre-populated for each rule (two-pass) so that forward references like
   //   border-color: rgb(x y z / var(--op));  --op: 0.6;
@@ -900,15 +906,22 @@ export const parseCss = (
   const customProperties = new Map<string, string>();
   const emptyCustomProperties = new Map<string, string>();
 
+  const isInsideUnsupportedAtrule = () =>
+    atruleStack.some((atrule) => atrule.name.toLowerCase() !== "media");
+
   const collectRuleCustomProperties = (rule: csstree.Rule) => {
     customProperties.clear();
     csstree.walk(rule, {
-      visit: "Declaration",
       enter(node) {
-        const decl = node as csstree.Declaration;
-        const prop = normalizeProperty(decl.property);
+        if (node.type === "Atrule" && node.name.toLowerCase() !== "media") {
+          return walkSkip;
+        }
+        if (node.type !== "Declaration") {
+          return;
+        }
+        const prop = normalizeProperty(node.property);
         if (prop.startsWith("--")) {
-          const value = getRawDeclarationValue(css, decl);
+          const value = getRawDeclarationValue(css, node);
           if (value !== undefined && isValidCustomPropertyValue(value)) {
             customProperties.set(prop, normalizeCustomPropertyValue(value));
           }
@@ -922,16 +935,24 @@ export const parseCss = (
       if (node.type === "Atrule") {
         atruleStack.push(node);
       } else if (node.type === "Rule") {
-        currentRule = node;
-        collectRuleCustomProperties(node);
+        ruleStack.push(node);
+        if (isInsideUnsupportedAtrule() === false) {
+          collectRuleCustomProperties(node);
+        }
       }
     },
     leave(node) {
       if (node.type === "Atrule") {
         atruleStack.pop();
       } else if (node.type === "Rule") {
-        currentRule = undefined;
+        ruleStack.pop();
+        const parentRule = ruleStack.at(-1);
+        if (parentRule !== undefined && isInsideUnsupportedAtrule() === false) {
+          collectRuleCustomProperties(parentRule);
+        }
       }
+
+      const currentRule = ruleStack.at(-1);
 
       // Process declarations
       if (
@@ -943,7 +964,7 @@ export const parseCss = (
       }
 
       // All enclosing at-rules must be @media — reject @supports, @keyframes, etc.
-      if (atruleStack.some((atrule) => atrule.name.toLowerCase() !== "media")) {
+      if (isInsideUnsupportedAtrule()) {
         return;
       }
 
@@ -962,25 +983,32 @@ export const parseCss = (
               if (node.type === "MediaQuery") {
                 // Mutates AST in-place to normalize media type for breakpoint string generation;
                 // the AST is discarded after parseCss returns so this is safe.
-                if (node.mediaType === "screen" || node.mediaType === "all") {
+                const mediaType = node.mediaType?.toLowerCase();
+                if (mediaType === "screen" || mediaType === "all") {
                   node.mediaType = null;
                 }
-                if (node.mediaType === "print") {
+                if (mediaType === "print") {
                   hasPrintMedia = true;
+                }
+                if (node.modifier?.toLowerCase() === "only") {
+                  node.modifier = null;
                 }
               }
               if (node.type === "Feature") {
-                currentFeatureName = node.name;
+                currentFeatureName = node.name.toLowerCase();
+                node.name = currentFeatureName;
               }
               // Only reject non-px units on width features (min-width, max-width)
               if (
                 node.type === "Dimension" &&
-                node.unit !== "px" &&
-                options.preserveNonPixelWidth !== true &&
                 (currentFeatureName === "min-width" ||
                   currentFeatureName === "max-width")
               ) {
-                hasNonPxWidthUnit = true;
+                if (node.unit.toLowerCase() === "px") {
+                  node.unit = "px";
+                } else if (options.preserveNonPixelWidth !== true) {
+                  hasNonPxWidthUnit = true;
+                }
               }
             },
             leave: (node) => {
@@ -1482,6 +1510,64 @@ const extractKeyframesName = (node: csstree.Atrule): string | undefined => {
   return name;
 };
 
+const INVALID_KEYFRAMES_NAME_ERROR =
+  "Use a CSS identifier, such as `fade-in`. Spaces and reserved names such as `none`, `default`, and `inherit` aren’t allowed.";
+
+type KeyframesNameValidationResult =
+  | { success: true }
+  | { success: false; error: string };
+
+/**
+ * Validates a CSS `@keyframes` identifier using the CSS parser and the owning
+ * keyframe-name extractor so UI inputs share the exact same rules as `@keyframes`.
+ */
+export const validateKeyframesName = (
+  name: string
+): KeyframesNameValidationResult => {
+  if (name.length === 0) {
+    return { success: false, error: INVALID_KEYFRAMES_NAME_ERROR };
+  }
+  let hasParseError = false;
+  let ast: csstree.CssNode;
+  try {
+    ast = csstree.parse(`@keyframes ${name} {}`, {
+      onParseError: () => {
+        hasParseError = true;
+      },
+    });
+  } catch {
+    return { success: false, error: INVALID_KEYFRAMES_NAME_ERROR };
+  }
+  if (hasParseError || ast.type !== "StyleSheet" || ast.children.size !== 1) {
+    return { success: false, error: INVALID_KEYFRAMES_NAME_ERROR };
+  }
+  const [rule] = ast.children.toArray();
+  if (
+    rule?.type !== "Atrule" ||
+    rule.name.toLowerCase() !== "keyframes" ||
+    rule.block === null ||
+    rule.block.children.size !== 0 ||
+    rule.prelude === null ||
+    rule.prelude.type !== "AtrulePrelude"
+  ) {
+    return { success: false, error: INVALID_KEYFRAMES_NAME_ERROR };
+  }
+  const preludeParts = rule.prelude.children
+    .toArray()
+    .filter((child) => child.type !== "WhiteSpace");
+  if (
+    preludeParts.length !== 1 ||
+    preludeParts[0]?.type !== "Identifier" ||
+    preludeParts[0].name !== name
+  ) {
+    return { success: false, error: INVALID_KEYFRAMES_NAME_ERROR };
+  }
+  if (extractKeyframesName(rule) === undefined) {
+    return { success: false, error: INVALID_KEYFRAMES_NAME_ERROR };
+  }
+  return { success: true };
+};
+
 export const parseKeyframesAtrule = (
   node: csstree.Atrule,
   cssVars: Map<string, string> = new Map()
@@ -1681,7 +1767,8 @@ const getSupportedMediaBreakpoint = (
 
 export const analyzeCssKeyframes = (
   css: string,
-  cssVars: Map<string, string> = new Map()
+  cssVars: Map<string, string> = new Map(),
+  options: { includeNestedRules?: boolean } = {}
 ): {
   keyframes: ParsedKeyframesRule[];
   unextractableNames: Set<string>;
@@ -1704,6 +1791,14 @@ export const analyzeCssKeyframes = (
     insideUnsupportedAtrule: boolean
   ) => {
     for (const node of children) {
+      if (
+        options.includeNestedRules === true &&
+        node.type === "Rule" &&
+        node.block !== null
+      ) {
+        visitChildren(node.block.children, mediaStack, insideUnsupportedAtrule);
+        continue;
+      }
       if (node.type !== "Atrule") {
         continue;
       }
@@ -1754,5 +1849,7 @@ export const analyzeCssKeyframes = (
 
 export const parseCssKeyframes = (
   css: string,
-  cssVars: Map<string, string> = new Map()
-): ParsedKeyframesRule[] => analyzeCssKeyframes(css, cssVars).keyframes;
+  cssVars: Map<string, string> = new Map(),
+  options: { includeNestedRules?: boolean } = {}
+): ParsedKeyframesRule[] =>
+  analyzeCssKeyframes(css, cssVars, options).keyframes;
