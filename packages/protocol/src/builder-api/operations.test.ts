@@ -167,17 +167,19 @@ describe("public api operation catalog", () => {
       getPublicApiOperation("update-styles").inputSchema?.properties?.updates;
     expect(styleUpdatesSchema).toMatchObject({ type: "array" });
     const updateVariants = (
-      styleUpdatesSchema?.items as
+      styleUpdatesSchema as
         | {
-            anyOf?: {
-              properties?: {
-                property?: { type?: string };
-                css?: { type?: string };
-              };
-            }[];
+            items?: {
+              anyOf?: {
+                properties?: {
+                  property?: { type?: string };
+                  css?: { type?: string };
+                };
+              }[];
+            };
           }
         | undefined
-    )?.anyOf;
+    )?.items?.anyOf;
     expect(
       updateVariants?.some(
         ({ properties }) => properties?.property?.type === "string"
