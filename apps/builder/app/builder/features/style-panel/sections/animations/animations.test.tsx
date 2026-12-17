@@ -1,9 +1,10 @@
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { CompletionContext } from "@codemirror/autocomplete";
-import { TooltipProvider } from "@webstudio-is/design-system";
+import { Label, TooltipProvider } from "@webstudio-is/design-system";
+import "@webstudio-is/design-system/global.css";
 import {
   getLocalKeyframesCustomName,
   isLocalKeyframesName,
@@ -39,10 +40,12 @@ import {
   $registeredComponentMetas,
   $selectedBreakpointId,
   $selectedPageId,
+  $selectedStyleSources,
   $selectedStyleState,
   selectInstance,
 } from "~/shared/nano-states";
 import { $availableKeyframeNames, $globalKeyframes } from "../../shared/model";
+import { ReadonlyProvider } from "../../shared/readonly";
 import { CssValueInput } from "../../shared/css-value-input";
 import { $visibleAdvancedStyleDeclarations } from "../advanced/stores";
 import { getOwnedEditableKeyframes } from "../advanced/keyframes-css";
@@ -66,6 +69,7 @@ let root: Root | undefined;
 afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
+  $selectedStyleSources.set(new Map());
   $selectedStyleState.set(undefined);
   $selectedBreakpointId.set("base");
   document.body.innerHTML = "";
@@ -1457,5 +1461,548 @@ describe("Animations and Global Keyframes style panel sections", () => {
       );
     });
     expect($styles.get().has(getStyleDeclKey(singleDurationDecl))).toBe(false);
+  });
+
+  test("Global Root Keyframes section header indicates source color and resets only active style source definitions", async () => {
+    setupProject();
+    $styleSources.set(
+      new Map($styleSources.get()).set("root-token", {
+        type: "token",
+        id: "root-token",
+        name: "Theme",
+      })
+    );
+    $styleSourceSelections.set(
+      new Map($styleSourceSelections.get()).set(ROOT_INSTANCE_ID, {
+        instanceId: ROOT_INSTANCE_ID,
+        values: ["root-token", "root-local"],
+      })
+    );
+    const tokenBaseFadeIn: StyleDecl = {
+      styleSourceId: "root-token",
+      breakpointId: "base",
+      property: "@keyframes fadeIn",
+      value: kfValue,
+    };
+    const tokenBaseInherited: StyleDecl = {
+      styleSourceId: "root-token",
+      breakpointId: "base",
+      property: "@keyframes tokenOnly",
+      value: kfValue,
+    };
+    const localBaseFadeIn: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fadeIn",
+      value: kfValue,
+    };
+    const localBaseSlideUp: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes slideUp",
+      value: kfValue,
+    };
+    const localMobileOnly: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "mobile",
+      property: "@keyframes mobileOnly",
+      value: kfValue,
+    };
+    const localPrivateKf: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes ws-kf-root1",
+      value: kfValue,
+    };
+    $styles.set(
+      new Map(
+        [
+          tokenBaseFadeIn,
+          tokenBaseInherited,
+          localBaseFadeIn,
+          localBaseSlideUp,
+          localMobileOnly,
+          localPrivateKf,
+        ].map((decl) => [getStyleDeclKey(decl), decl])
+      )
+    );
+    selectInstance([ROOT_INSTANCE_ID]);
+    // Reset stays stateless even when a state is selected on Global Root
+    $selectedStyleState.set(":hover");
+
+    const container = renderSection(
+      <>
+        <KeyframesSection />
+        <Label color="local" data-ref="local">
+          Local
+        </Label>
+        <Label color="remote" data-ref="remote">
+          Remote
+        </Label>
+        <Label color="overwritten" data-ref="overwritten">
+          Overwritten
+        </Label>
+      </>
+    );
+    const getHeaderLabel = () => {
+      const label = Array.from(
+        container.querySelectorAll<HTMLButtonElement>("button")
+      ).find((button) => button.textContent === "Keyframes");
+      expect(label).toBeDefined();
+      return label!;
+    };
+    const getRefBackground = (color: "local" | "remote" | "overwritten") =>
+      getComputedStyle(
+        container.querySelector<HTMLElement>(`[data-ref="${color}"]`)!
+      ).backgroundColor;
+
+    // 1. On mobile with root-local active: local color, Alt+click clears only mobile local definition
+    act(() => {
+      $selectedBreakpointId.set("mobile");
+    });
+    const headerLabel = getHeaderLabel();
+    await vi.waitFor(() => {
+      expect(getComputedStyle(headerLabel).backgroundColor).toBe(
+        getRefBackground("local")
+      );
+    });
+    act(() => {
+      headerLabel.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          altKey: true,
+        })
+      );
+    });
+    expect($styles.get().has(getStyleDeclKey(localMobileOnly))).toBe(false);
+    expect($styles.get().has(getStyleDeclKey(localBaseFadeIn))).toBe(true);
+    expect($styles.get().has(getStyleDeclKey(localBaseSlideUp))).toBe(true);
+    expect($styles.get().has(getStyleDeclKey(tokenBaseInherited))).toBe(true);
+    await vi.waitFor(() => {
+      expect(getComputedStyle(headerLabel).backgroundColor).toBe(
+        getRefBackground("remote")
+      );
+    });
+
+    // 2. On base with root-local active: tooltip Reset clears root-local global keyframes only
+    act(() => {
+      $selectedBreakpointId.set("base");
+    });
+    await vi.waitFor(() => {
+      expect(getComputedStyle(headerLabel).backgroundColor).toBe(
+        getRefBackground("local")
+      );
+    });
+    act(() => headerLabel.click());
+    const resetButton = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent?.includes("Reset value"));
+    expect(resetButton).toBeDefined();
+    expect(resetButton?.disabled).toBe(false);
+    act(() => resetButton!.click());
+
+    expect($styles.get().has(getStyleDeclKey(localBaseFadeIn))).toBe(false);
+    expect($styles.get().has(getStyleDeclKey(localBaseSlideUp))).toBe(false);
+    expect($styles.get().has(getStyleDeclKey(tokenBaseFadeIn))).toBe(true);
+    expect($styles.get().has(getStyleDeclKey(tokenBaseInherited))).toBe(true);
+    expect($styles.get().has(getStyleDeclKey(localPrivateKf))).toBe(true);
+
+    // Header now reflects remote source color, has no Reset button, and ignores Alt+click
+    await vi.waitFor(() => {
+      expect(getComputedStyle(headerLabel).backgroundColor).toBe(
+        getRefBackground("remote")
+      );
+    });
+    act(() => headerLabel.click());
+    expect(
+      Array.from(
+        document.body.querySelectorAll<HTMLButtonElement>("button")
+      ).find((button) => button.textContent?.includes("Reset value"))
+    ).toBeUndefined();
+    act(() => {
+      headerLabel.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          altKey: true,
+        })
+      );
+    });
+    expect($styles.get().has(getStyleDeclKey(tokenBaseFadeIn))).toBe(true);
+    expect($styles.get().has(getStyleDeclKey(tokenBaseInherited))).toBe(true);
+
+    // 3. Overwritten source: root-token active while root-local overrides fadeIn
+    act(() => {
+      $styles.set(
+        new Map($styles.get()).set(
+          getStyleDeclKey(localBaseFadeIn),
+          localBaseFadeIn
+        )
+      );
+      $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-token"]]));
+    });
+    await vi.waitFor(() => {
+      expect(getComputedStyle(headerLabel).backgroundColor).toBe(
+        getRefBackground("overwritten")
+      );
+    });
+    act(() => {
+      headerLabel.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          altKey: true,
+        })
+      );
+    });
+    expect($styles.get().has(getStyleDeclKey(tokenBaseFadeIn))).toBe(false);
+    expect($styles.get().has(getStyleDeclKey(tokenBaseInherited))).toBe(false);
+    expect($styles.get().has(getStyleDeclKey(localBaseFadeIn))).toBe(true);
+    await vi.waitFor(() => {
+      expect(getComputedStyle(headerLabel).backgroundColor).toBe(
+        getRefBackground("remote")
+      );
+    });
+
+    // 4. Readonly mode disables reset
+    act(() => {
+      $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-local"]]));
+    });
+    const readonlyContainer = renderSection(
+      <ReadonlyProvider value={true}>
+        <KeyframesSection />
+      </ReadonlyProvider>
+    );
+    const readonlyHeader = Array.from(
+      readonlyContainer.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent === "Keyframes")!;
+    act(() => {
+      readonlyHeader.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          altKey: true,
+        })
+      );
+    });
+    expect($styles.get().has(getStyleDeclKey(localBaseFadeIn))).toBe(true);
+    act(() => readonlyHeader.click());
+    const readonlyResetButton = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent?.includes("Reset value"));
+    expect(readonlyResetButton?.disabled).toBe(true);
+  });
+
+  test("resetting Name on a single animation preserves playback properties and cleans up only unreferenced local keyframes", async () => {
+    setupProject();
+    const childLocalName: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [{ type: "unparsed", value: "ws-kf-local1" }],
+      },
+    };
+    const childLocalKeyframes: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "@keyframes ws-kf-local1",
+      value: kfValue,
+    };
+    const childDuration: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationDuration",
+      value: { type: "layers", value: [{ type: "unit", unit: "s", value: 1 }] },
+    };
+    const childEasing: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationTimingFunction",
+      value: { type: "layers", value: [{ type: "keyword", value: "ease-in" }] },
+    };
+    const childDelay: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationDelay",
+      value: {
+        type: "layers",
+        value: [{ type: "unit", unit: "ms", value: 200 }],
+      },
+    };
+    const nextStyles = new Map($styles.get());
+    for (const decl of [
+      childLocalName,
+      childLocalKeyframes,
+      childDuration,
+      childEasing,
+      childDelay,
+    ]) {
+      nextStyles.set(getStyleDeclKey(decl), decl);
+    }
+    $styles.set(nextStyles);
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    const openFirstEditor = async () => {
+      const trigger = container.querySelector<HTMLButtonElement>(
+        'button[aria-haspopup="dialog"]'
+      )!;
+      expect(trigger).not.toBeNull();
+      await act(async () => {
+        trigger.click();
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+    };
+    const clickResetName = () => {
+      const nameLabel = Array.from(
+        document.body.querySelectorAll<HTMLButtonElement>("button")
+      ).find((button) => button.textContent === "Name");
+      expect(nameLabel).toBeDefined();
+      act(() => nameLabel!.click());
+      const resetButton = Array.from(
+        document.body.querySelectorAll<HTMLButtonElement>("button")
+      ).find((button) => button.textContent?.includes("Reset value"));
+      expect(resetButton).toBeDefined();
+      act(() => resetButton!.click());
+    };
+
+    // 1. Unreferenced generated local keyframe: cleaned up, playback properties preserved
+    expect($styles.get().has(getStyleDeclKey(childLocalKeyframes))).toBe(true);
+    await openFirstEditor();
+    clickResetName();
+    expect($styles.get().has(getStyleDeclKey(childLocalName))).toBe(false);
+    expect($styles.get().has(getStyleDeclKey(childLocalKeyframes))).toBe(false);
+    expect($styles.get().get(getStyleDeclKey(childDuration))?.value).toEqual(
+      childDuration.value
+    );
+    expect($styles.get().get(getStyleDeclKey(childEasing))?.value).toEqual(
+      childEasing.value
+    );
+    expect($styles.get().get(getStyleDeclKey(childDelay))?.value).toEqual(
+      childDelay.value
+    );
+
+    // 2. Global keyframe: animationName removed, playback preserved, global @keyframes untouched
+    const childGlobalName: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [{ type: "unparsed", value: "fadeIn" }],
+      },
+    };
+    act(() => {
+      $styles.set(
+        new Map($styles.get()).set(
+          getStyleDeclKey(childGlobalName),
+          childGlobalName
+        )
+      );
+    });
+    await openFirstEditor();
+    clickResetName();
+    expect($styles.get().has(getStyleDeclKey(childGlobalName))).toBe(false);
+    expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
+    expect($styles.get().get(getStyleDeclKey(childDuration))?.value).toEqual(
+      childDuration.value
+    );
+
+    // 3. Local keyframe referenced elsewhere (another style source): @keyframes preserved
+    const sharedKf: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "@keyframes ws-kf-shared1",
+      value: kfValue,
+    };
+    const childSharedName: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [{ type: "unparsed", value: "ws-kf-shared1" }],
+      },
+    };
+    const parentRef: StyleDecl = {
+      styleSourceId: "parent-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [{ type: "unparsed", value: "ws-kf-shared1" }],
+      },
+    };
+    act(() => {
+      const updated = new Map($styles.get());
+      updated.set(getStyleDeclKey(sharedKf), sharedKf);
+      updated.set(getStyleDeclKey(childSharedName), childSharedName);
+      updated.set(getStyleDeclKey(parentRef), parentRef);
+      $styles.set(updated);
+    });
+    await openFirstEditor();
+    clickResetName();
+    expect($styles.get().has(getStyleDeclKey(childSharedName))).toBe(false);
+    expect($styles.get().has(getStyleDeclKey(sharedKf))).toBe(true);
+    expect($styles.get().get(getStyleDeclKey(childDuration))?.value).toEqual(
+      childDuration.value
+    );
+  });
+
+  test("resetting Name in a multi-animation list resets only that animation-name layer and preserves all playback properties and other entries", async () => {
+    setupProject();
+    const kfFirst: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "@keyframes ws-kf-first1",
+      value: kfValue,
+    };
+    const kfSecond: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "@keyframes ws-kf-second1",
+      value: kfValue,
+    };
+    const multiName: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [
+          { type: "unparsed", value: "ws-kf-first1" },
+          { type: "unparsed", value: "ws-kf-second1" },
+        ],
+      },
+    };
+    const multiDuration: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationDuration",
+      value: {
+        type: "layers",
+        value: [
+          { type: "unit", unit: "s", value: 1 },
+          { type: "unit", unit: "s", value: 2 },
+        ],
+      },
+    };
+    const multiEasing: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationTimingFunction",
+      value: {
+        type: "layers",
+        value: [
+          { type: "keyword", value: "ease-in" },
+          { type: "keyword", value: "linear" },
+        ],
+      },
+    };
+    const multiDelay: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationDelay",
+      value: {
+        type: "layers",
+        value: [
+          { type: "unit", unit: "ms", value: 100 },
+          { type: "unit", unit: "ms", value: 300 },
+        ],
+      },
+    };
+    const nextStyles = new Map($styles.get());
+    for (const decl of [
+      kfFirst,
+      kfSecond,
+      multiName,
+      multiDuration,
+      multiEasing,
+      multiDelay,
+    ]) {
+      nextStyles.set(getStyleDeclKey(decl), decl);
+    }
+    $styles.set(nextStyles);
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    const firstTrigger = container.querySelectorAll<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]'
+    )[0];
+    expect(firstTrigger).toBeDefined();
+    await act(async () => {
+      firstTrigger!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const nameLabel = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent === "Name")!;
+    expect(nameLabel).toBeDefined();
+    act(() => nameLabel.click());
+    const resetButton = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent?.includes("Reset value"))!;
+    expect(resetButton).toBeDefined();
+    act(() => resetButton.click());
+
+    // Only layer 0 animation-name resets to none; all playback layers and entry 1 remain intact
+    expect($styles.get().get(getStyleDeclKey(multiName))?.value).toEqual({
+      type: "layers",
+      value: [
+        { type: "keyword", value: "none" },
+        { type: "unparsed", value: "ws-kf-second1" },
+      ],
+    });
+    expect($styles.get().get(getStyleDeclKey(multiDuration))?.value).toEqual(
+      multiDuration.value
+    );
+    expect($styles.get().get(getStyleDeclKey(multiEasing))?.value).toEqual(
+      multiEasing.value
+    );
+    expect($styles.get().get(getStyleDeclKey(multiDelay))?.value).toEqual(
+      multiDelay.value
+    );
+    expect($styles.get().has(getStyleDeclKey(kfFirst))).toBe(false);
+    expect($styles.get().has(getStyleDeclKey(kfSecond))).toBe(true);
+
+    // When both layers reference the same local keyframe, resetting layer 0 preserves the shared @keyframes
+    act(() => {
+      $styles.set(
+        new Map($styles.get()).set(getStyleDeclKey(multiName), {
+          ...multiName,
+          value: {
+            type: "layers",
+            value: [
+              { type: "unparsed", value: "ws-kf-second1" },
+              { type: "unparsed", value: "ws-kf-second1" },
+            ],
+          },
+        })
+      );
+    });
+    const resetAgainLabel = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent === "Name")!;
+    act(() => {
+      resetAgainLabel.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          altKey: true,
+        })
+      );
+    });
+    expect($styles.get().get(getStyleDeclKey(multiName))?.value).toEqual({
+      type: "layers",
+      value: [
+        { type: "keyword", value: "none" },
+        { type: "unparsed", value: "ws-kf-second1" },
+      ],
+    });
+    expect($styles.get().has(getStyleDeclKey(kfSecond))).toBe(true);
   });
 });

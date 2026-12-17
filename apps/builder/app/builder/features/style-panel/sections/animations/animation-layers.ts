@@ -62,10 +62,8 @@ const isLocalKeyframeReferencedElsewhere = (
 ): boolean => {
   const normalizedExcludedState = excludedState ?? "";
   for (const styleDecl of $styles.get().values()) {
-    if (styleDecl.styleSourceId !== excludedStyleSourceId) {
-      continue;
-    }
     if (
+      styleDecl.styleSourceId === excludedStyleSourceId &&
       styleDecl.breakpointId === excludedBreakpointId &&
       (styleDecl.state ?? "") === normalizedExcludedState &&
       styleDecl.property === "animationName"
@@ -655,6 +653,57 @@ export const swapAnimationEntries = (
     });
   }
   batch.publish();
+};
+
+export const resetAnimationEntryName = (
+  animationNameDecl: ComputedStyleDecl,
+  index: number
+) => {
+  const nameLayers = getAnimationNameLayers(animationNameDecl);
+  const currentItem = nameLayers[index];
+  if (currentItem === undefined) {
+    return;
+  }
+  const currentName = getAnimationItemName(currentItem);
+  const updates: StyleUpdate[] = [];
+  let remainingNames: ReadonlySet<string>;
+
+  if (nameLayers.length <= 1) {
+    updates.push({
+      operation: "delete",
+      property: "animation-name",
+    });
+    remainingNames = new Set();
+  } else {
+    if (currentItem.type === "keyword" && currentItem.value === "none") {
+      return;
+    }
+    const initialName = propertiesData["animation-name"]
+      .initial as LayerValueItem;
+    const isHidden = currentItem.hidden === true;
+    const nextLayers = [...nameLayers];
+    nextLayers[index] = isHidden
+      ? { ...initialName, hidden: true }
+      : initialName;
+    updates.push({
+      operation: "set",
+      property: "animation-name",
+      value: {
+        type: "layers",
+        value: nextLayers,
+      },
+    });
+    remainingNames = new Set(
+      nextLayers
+        .filter((_, itemIndex) => itemIndex !== index)
+        .map((item) => getAnimationItemName(item))
+    );
+  }
+
+  updates.push(
+    ...createLocalKeyframeDeletionUpdates([currentName], remainingNames)
+  );
+  publishStyleUpdates(updates);
 };
 
 export const selectAnimationEntryName = (

@@ -41,11 +41,11 @@ import {
 } from "../../shared/use-style-data";
 import {
   animationLongHandProperties,
-  deleteAnimationEntry,
   getAlignedPropertyLayers,
   getAnimationItemName,
   getAnimationLocalLabel,
   getAnimationNameLayers,
+  resetAnimationEntryName,
   selectAnimationEntryName,
   setAnimationLayerItem,
   setLocalKeyframesValue,
@@ -161,13 +161,7 @@ const AnimationKeyframesEditor = ({
   );
 };
 
-export const AnimationContent = ({
-  index,
-  onDelete,
-}: {
-  index: number;
-  onDelete?: () => void;
-}) => {
+export const AnimationContent = ({ index }: { index: number }) => {
   const readonly = useReadonly();
   const styles = useComputedStyles(animationLongHandProperties);
   const styleByProperty = new Map(
@@ -264,9 +258,7 @@ export const AnimationContent = ({
             localLabel={getAnimationLocalLabel(nameLayer, index)}
             readonly={readonly}
             hasLocalKeyframes={hasLocalKeyframes}
-            onResetName={() =>
-              onDelete ? onDelete() : deleteAnimationEntry(styles, index)
-            }
+            onResetName={() => resetAnimationEntryName(animationName, index)}
             onSelectLocal={() =>
               selectAnimationEntryName(animationName, index, { type: "local" })
             }

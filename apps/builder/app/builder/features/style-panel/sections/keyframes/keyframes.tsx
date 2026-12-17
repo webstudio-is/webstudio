@@ -15,6 +15,7 @@ import {
   InteractiveListItem,
   Label,
   PanelContent,
+  ResettableLabel,
   ScrollArea,
   SectionTitle,
   SectionTitleButton,
@@ -79,6 +80,10 @@ import {
   $styles,
 } from "~/shared/sync/data-stores";
 import { Keyframes } from "~/builder/shared/keyframes/animation-keyframes";
+import {
+  getPriorityStyleValueSource,
+  PropertyInfo,
+} from "../../property-label";
 import {
   $availableUnitVariables,
   $availableVariables,
@@ -621,6 +626,10 @@ export const Section = () => {
     (definition) => definition.declaration
   );
   const dots = getDots(sectionDecls);
+  const styleValueSourceColor = getPriorityStyleValueSource(sectionDecls);
+  const hasResettableDeclarations = sectionDecls.some(
+    ({ source }) => source.name === "local" || source.name === "overwritten"
+  );
 
   const handleAdd = () => {
     setIsOpen(true);
@@ -628,6 +637,27 @@ export const Section = () => {
     setRootKeyframeDeclaration(
       toKeyframesProperty(nextName),
       defaultKeyframesValue
+    );
+  };
+
+  const handleReset = () => {
+    if (readonly) {
+      return;
+    }
+    const ownedProperties = globalKeyframes
+      .filter((definition) => localKeyframeNames.has(definition.name))
+      .map((definition) => definition.property);
+    if (ownedProperties.length === 0) {
+      return;
+    }
+    setOpenDefinitionName(undefined);
+    setPendingDelete(undefined);
+    publishStyleUpdates(
+      ownedProperties.map((property) => ({
+        operation: "delete",
+        property,
+        stateless: true,
+      }))
     );
   };
 
@@ -707,7 +737,24 @@ export const Section = () => {
               />
             }
           >
-            <SectionTitleLabel>{label}</SectionTitleLabel>
+            <ResettableLabel
+              asChild
+              color={styleValueSourceColor}
+              onReset={hasResettableDeclarations ? handleReset : undefined}
+              resetDisabled={readonly}
+              content={
+                sectionDecls.length > 0 ? (
+                  <PropertyInfo
+                    title={label}
+                    property={sectionDecls[0].property}
+                    description={undefined}
+                    styles={sectionDecls}
+                  />
+                ) : undefined
+              }
+            >
+              <SectionTitleLabel>{label}</SectionTitleLabel>
+            </ResettableLabel>
           </SectionTitle>
         }
       >

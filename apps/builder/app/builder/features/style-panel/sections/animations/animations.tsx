@@ -182,12 +182,7 @@ export const Section = () => {
                   onOpenChange={(open) => {
                     setOpenIndex(open ? index : undefined);
                   }}
-                  content={
-                    <AnimationContent
-                      index={index}
-                      onDelete={() => handleDelete(index)}
-                    />
-                  }
+                  content={<AnimationContent index={index} />}
                 >
                   <InteractiveListItem
                     id={id}
