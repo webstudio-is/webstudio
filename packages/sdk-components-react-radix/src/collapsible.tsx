@@ -52,13 +52,35 @@ export const CollapsibleContent = forwardRef<
     /** Used to force mounting when more control is needed. Useful when controlling animation with React animation libraries or keeping content available in the DOM. */
     forceMount?: boolean;
   }
->(({ forceMount, ...props }, ref) => {
+>(({ forceMount, style, ...props }, ref) => {
   const isOpen = useContext(CollapsibleOpenContext);
+  const [initialIsOpen] = useState(isOpen);
+  const [hasStateChanged, setHasStateChanged] = useState(false);
+  if (hasStateChanged === false && isOpen !== initialIsOpen) {
+    setHasStateChanged(true);
+  }
   const contentProps = forceMount ? { forceMount: true as const } : {};
   // React 18 serializes inert="" to the HTML boolean attribute without warnings.
   const inertProps =
     forceMount && isOpen === false
       ? ({ inert: "" } as Record<string, unknown>)
       : {};
-  return <Content ref={ref} {...contentProps} {...inertProps} {...props} />;
+  // Fast-forward initial mount animation past completion so force-mounted SSR markup starts at rest.
+  const resolvedStyle =
+    forceMount &&
+    isOpen !== undefined &&
+    hasStateChanged === false &&
+    style?.animation === undefined &&
+    style?.animationDelay === undefined
+      ? { animationDelay: "-99999s", ...style }
+      : style;
+  return (
+    <Content
+      ref={ref}
+      {...contentProps}
+      {...inertProps}
+      {...props}
+      style={resolvedStyle}
+    />
+  );
 });

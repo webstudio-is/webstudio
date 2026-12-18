@@ -347,6 +347,11 @@ describe("Radix template motion", () => {
     expect(defaultSsrHtml).toContain("Open");
     expect(defaultSsrHtml).not.toContain("Closed");
     expect(defaultSsrHtml).not.toContain("animation-duration:0s");
+    expect(defaultSsrHtml).not.toContain("animation-delay:-99999s");
+    expect(defaultSsrHtml).not.toContain("inert=");
+    expect(defaultSsrHtml).toMatch(
+      /<div[^>]*data-state="open"[^>]*>Open<\/div>/
+    );
 
     const forceMountSsrHtml = renderToStaticMarkup(
       <radixComponents.Accordion collapsible={true} value="0">
@@ -365,7 +370,8 @@ describe("Radix template motion", () => {
     expect(forceMountSsrHtml).toContain("Open");
     expect(forceMountSsrHtml).toContain("Closed");
     expect(forceMountSsrHtml).not.toContain("animation-duration:0s");
-    // Open panel is interactive in SSR HTML; closed force-mounted panel is inert before hydration.
+    // Open panel is interactive in SSR HTML; closed force-mounted panel is inert.
+    // Both suppress initial pre-hydration mount animation without setting animation-duration:0s.
     expect(forceMountSsrHtml).toMatch(
       /<div[^>]*data-state="open"[^>]*>Open<\/div>/
     );
@@ -373,7 +379,51 @@ describe("Radix template motion", () => {
       /<div[^>]*data-state="open"[^>]*inert=""[^>]*>Open<\/div>/
     );
     expect(forceMountSsrHtml).toMatch(
-      /<div(?=[^>]*data-state="closed")(?=[^>]*inert="")[^>]*>Closed<\/div>/
+      /<div(?=[^>]*data-state="open")(?=[^>]*animation-delay:-99999s)[^>]*>Open<\/div>/
+    );
+    expect(forceMountSsrHtml).toMatch(
+      /<div(?=[^>]*data-state="closed")(?=[^>]*inert="")(?=[^>]*animation-delay:-99999s)[^>]*>Closed<\/div>/
+    );
+
+    const customAccordionStyleSsrHtml = renderToStaticMarkup(
+      <radixComponents.Accordion collapsible={true} value="">
+        <radixComponents.AccordionItem value="0">
+          <radixComponents.AccordionContent
+            forceMount={true}
+            style={{ color: "rgb(1, 2, 3)" }}
+          >
+            CustomColor
+          </radixComponents.AccordionContent>
+        </radixComponents.AccordionItem>
+        <radixComponents.AccordionItem value="1">
+          <radixComponents.AccordionContent
+            forceMount={true}
+            style={{ animationDelay: "120ms" }}
+          >
+            CustomDelay
+          </radixComponents.AccordionContent>
+        </radixComponents.AccordionItem>
+        <radixComponents.AccordionItem value="2">
+          <radixComponents.AccordionContent
+            forceMount={true}
+            style={{ animation: "custom-exit 150ms linear" }}
+          >
+            CustomShorthand
+          </radixComponents.AccordionContent>
+        </radixComponents.AccordionItem>
+      </radixComponents.Accordion>
+    );
+    expect(customAccordionStyleSsrHtml).toMatch(
+      /<div(?=[^>]*color:rgb\(1, 2, 3\))(?=[^>]*animation-delay:-99999s)[^>]*>CustomColor<\/div>/
+    );
+    expect(customAccordionStyleSsrHtml).toMatch(
+      /<div[^>]*animation-delay:120ms[^>]*>CustomDelay<\/div>/
+    );
+    expect(customAccordionStyleSsrHtml).toMatch(
+      /<div[^>]*animation:custom-exit 150ms linear[^>]*>CustomShorthand<\/div>/
+    );
+    expect(customAccordionStyleSsrHtml).not.toMatch(
+      /<div[^>]*animation-delay:-99999s[^>]*>Custom(?:Delay|Shorthand)<\/div>/
     );
 
     // Chevron transition is preserved
@@ -425,6 +475,8 @@ describe("Radix template motion", () => {
     );
     expect(defaultSsrHtml).not.toContain("Closed");
     expect(defaultSsrHtml).not.toContain("animation-duration:0s");
+    expect(defaultSsrHtml).not.toContain("animation-delay:-99999s");
+    expect(defaultSsrHtml).not.toContain("inert=");
 
     const forceMountSsrHtml = renderToStaticMarkup(
       <radixComponents.Collapsible>
@@ -436,8 +488,19 @@ describe("Radix template motion", () => {
     expect(forceMountSsrHtml).toContain("Closed");
     expect(forceMountSsrHtml).not.toContain("animation-duration:0s");
     expect(forceMountSsrHtml).toMatch(
-      /<div(?=[^>]*data-state="closed")(?=[^>]*inert="")[^>]*>Closed<\/div>/
+      /<div(?=[^>]*data-state="closed")(?=[^>]*inert="")(?=[^>]*animation-delay:-99999s)[^>]*>Closed<\/div>/
     );
+
+    const defaultOpenSsrHtml = renderToStaticMarkup(
+      <radixComponents.Collapsible open={true}>
+        <radixComponents.CollapsibleContent>
+          Open
+        </radixComponents.CollapsibleContent>
+      </radixComponents.Collapsible>
+    );
+    expect(defaultOpenSsrHtml).toContain("Open");
+    expect(defaultOpenSsrHtml).not.toContain("animation-delay:-99999s");
+    expect(defaultOpenSsrHtml).not.toContain("inert=");
 
     const openForceMountSsrHtml = renderToStaticMarkup(
       <radixComponents.Collapsible open={true}>
@@ -448,9 +511,44 @@ describe("Radix template motion", () => {
     );
     expect(openForceMountSsrHtml).toContain("Open");
     expect(openForceMountSsrHtml).toMatch(
-      /<div[^>]*data-state="open"[^>]*>Open<\/div>/
+      /<div(?=[^>]*data-state="open")(?=[^>]*animation-delay:-99999s)[^>]*>Open<\/div>/
     );
     expect(openForceMountSsrHtml).not.toContain("inert=");
+
+    const customCollapsibleStyleSsrHtml = renderToStaticMarkup(
+      <radixComponents.Collapsible>
+        <radixComponents.CollapsibleContent
+          forceMount={true}
+          style={{ color: "rgb(4, 5, 6)" }}
+        >
+          CustomColor
+        </radixComponents.CollapsibleContent>
+        <radixComponents.CollapsibleContent
+          forceMount={true}
+          style={{ animationDelay: "90ms" }}
+        >
+          CustomDelay
+        </radixComponents.CollapsibleContent>
+        <radixComponents.CollapsibleContent
+          forceMount={true}
+          style={{ animation: "custom-collapse 150ms ease" }}
+        >
+          CustomShorthand
+        </radixComponents.CollapsibleContent>
+      </radixComponents.Collapsible>
+    );
+    expect(customCollapsibleStyleSsrHtml).toMatch(
+      /<div(?=[^>]*color:rgb\(4, 5, 6\))(?=[^>]*animation-delay:-99999s)[^>]*>CustomColor<\/div>/
+    );
+    expect(customCollapsibleStyleSsrHtml).toMatch(
+      /<div[^>]*animation-delay:90ms[^>]*>CustomDelay<\/div>/
+    );
+    expect(customCollapsibleStyleSsrHtml).toMatch(
+      /<div[^>]*animation:custom-collapse 150ms ease[^>]*>CustomShorthand<\/div>/
+    );
+    expect(customCollapsibleStyleSsrHtml).not.toMatch(
+      /<div[^>]*animation-delay:-99999s[^>]*>Custom(?:Delay|Shorthand)<\/div>/
+    );
 
     expect(cssText).toMatch(
       new RegExp(

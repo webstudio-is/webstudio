@@ -1,4 +1,11 @@
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
+import { hydrateRoot } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { Accordion as AccordionStory } from "./__generated__/accordion.stories";
 import { Checkbox as CheckboxStory } from "./__generated__/checkbox.stories";
@@ -578,6 +585,276 @@ describe("Radix template motion runtime (browser)", () => {
 
       expect(consoleErrorSpy).not.toHaveBeenCalled();
     } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  test("SSR pre-hydration paint of force-mounted closed Collapsible and Accordion does not flash open or animate collapse-up, and preserves subsequent expand/collapse", async () => {
+    const consoleErrorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    const collapsibleStory = render(CollapsibleStory.render());
+    const collapsibleStyleText =
+      collapsibleStory.container.querySelector("style")!.textContent ?? "";
+    const collapsibleContentEl =
+      collapsibleStory.container.querySelector<HTMLElement>(
+        ".w-collapsible-content-1"
+      )!;
+    const collapsibleContentClass = collapsibleContentEl.className;
+    const collapsibleAnimationDelay = collapsibleContentEl.style.animationDelay;
+    const collapsibleInnerHtml = collapsibleContentEl.innerHTML;
+    expect(collapsibleAnimationDelay).toBe("-99999s");
+    cleanup();
+
+    const accordionStory = render(AccordionStory.render());
+    const accordionStyleText =
+      accordionStory.container.querySelector("style")!.textContent ?? "";
+    const accordionPanelsData = Array.from(
+      accordionStory.container.querySelectorAll<HTMLElement>('[role="region"]')
+    ).map((panel) => ({
+      className: panel.className,
+      state: panel.getAttribute("data-state")!,
+      animationDelay: panel.style.animationDelay,
+      innerHTML: panel.innerHTML,
+    }));
+    expect(accordionPanelsData[0].animationDelay).toBe("-99999s");
+    expect(accordionPanelsData[1].animationDelay).toBe("-99999s");
+    expect(accordionPanelsData[2].animationDelay).toBe("-99999s");
+    cleanup();
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    let hydratedRoot: ReturnType<typeof hydrateRoot> | undefined;
+
+    try {
+      // 1. Pre-hydration Collapsible SSR HTML using the component's emitted delay (closed, inert, no animation)
+      container.innerHTML = `
+        <style>${collapsibleStyleText}</style>
+        <div class="${collapsibleContentClass}" data-state="closed" inert="" style="animation-delay:${collapsibleAnimationDelay}">${collapsibleInnerHtml}</div>
+      `;
+      const ssrCollapsibleContent = container.querySelector<HTMLElement>(
+        ".w-collapsible-content-1"
+      )!;
+      expect(ssrCollapsibleContent.inert).toBe(true);
+      expect(ssrCollapsibleContent.getBoundingClientRect().height).toBe(0);
+      expect(getComputedStyle(ssrCollapsibleContent).visibility).toBe("hidden");
+      expect(
+        ssrCollapsibleContent
+          .getAnimations()
+          .filter((animation) => animation.playState === "running")
+      ).toHaveLength(0);
+
+      await waitMs(40);
+      expect(ssrCollapsibleContent.getBoundingClientRect().height).toBe(0);
+      expect(getComputedStyle(ssrCollapsibleContent).visibility).toBe("hidden");
+
+      // Hydrate exact SSR Collapsible DOM with deterministic IDs and verify delay clears on open/close toggles.
+      const HydratableCollapsible = () => (
+        <>
+          <style>{collapsibleStyleText}</style>
+          <Collapsible>
+            <CollapsibleTrigger>
+              <button
+                type="button"
+                aria-controls="ssr-collapsible-content"
+                className="w-button w-button-1"
+              >
+                Toggle SSR
+              </button>
+            </CollapsibleTrigger>
+            <CollapsibleContent
+              forceMount={true}
+              id="ssr-collapsible-content"
+              className="w-collapsible-content w-collapsible-content-1"
+            >
+              <div className="w-box w-box-1">
+                <div className="w-text">Collapsible Content</div>
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        </>
+      );
+      const hydrationProbe = render(<HydratableCollapsible />);
+      const probeHtml = hydrationProbe.container.innerHTML.replace(
+        /\s*(?:transition-duration:\s*0s|animation-name:\s*none|--radix-collapsible-content-(?:height|width):\s*[^;"]+);?\s*/g,
+        ""
+      );
+      hydrationProbe.unmount();
+
+      container.innerHTML = probeHtml;
+      const preHydrationEl = container.querySelector<HTMLElement>(
+        "#ssr-collapsible-content"
+      )!;
+      // Match React SSR's compact style serialization (browser CSSOM adds space/semicolon when serializing innerHTML).
+      preHydrationEl.setAttribute(
+        "style",
+        `animation-delay:${collapsibleAnimationDelay}`
+      );
+      expect(preHydrationEl.style.animationDelay).toBe("-99999s");
+      expect(preHydrationEl.getBoundingClientRect().height).toBe(0);
+      expect(getComputedStyle(preHydrationEl).visibility).toBe("hidden");
+
+      await act(async () => {
+        hydratedRoot = hydrateRoot(container, <HydratableCollapsible />);
+      });
+      await nextAnimationFrames(2);
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+      expect(preHydrationEl.style.animationDelay).toBe("-99999s");
+
+      const hydratedTrigger = container.querySelector<HTMLButtonElement>(
+        'button[aria-controls="ssr-collapsible-content"]'
+      )!;
+      fireEvent.click(hydratedTrigger);
+      await waitFor(() => {
+        expect(preHydrationEl.getAttribute("data-state")).toBe("open");
+        expect(preHydrationEl.style.animationDelay).toBe("");
+        expect(preHydrationEl.inert).toBe(false);
+        expect(getComputedStyle(preHydrationEl).visibility).toBe("visible");
+        expect(
+          (preHydrationEl.getAnimations() as CSSAnimation[]).some(
+            (animation) => animation.animationName === "expand-down"
+          )
+        ).toBe(true);
+      });
+
+      await waitMs(220);
+      let hydratedCollapseEnded = false;
+      preHydrationEl.addEventListener("animationend", (event) => {
+        if (event.animationName === "collapse-up") {
+          hydratedCollapseEnded = true;
+        }
+      });
+      fireEvent.click(hydratedTrigger);
+      await waitFor(() => {
+        expect(preHydrationEl.getAttribute("data-state")).toBe("closed");
+        expect(preHydrationEl.style.animationDelay).toBe("");
+        expect(preHydrationEl.inert).toBe(true);
+        expect(
+          (preHydrationEl.getAnimations() as CSSAnimation[]).some(
+            (animation) => animation.animationName === "collapse-up"
+          )
+        ).toBe(true);
+      });
+      await waitFor(() => {
+        expect(hydratedCollapseEnded).toBe(true);
+        expect(getComputedStyle(preHydrationEl).visibility).toBe("hidden");
+      });
+
+      hydratedRoot?.unmount();
+      hydratedRoot = undefined;
+
+      // 2. Pre-hydration Accordion SSR HTML (item 0 open at full height, items 1 & 2 closed & collapsed)
+      container.innerHTML = `
+        <style>${accordionStyleText}</style>
+        ${accordionPanelsData
+          .map(
+            (panel) =>
+              `<div class="${panel.className}" role="region" data-state="${panel.state}"${panel.state === "closed" ? ' inert=""' : ""} style="animation-delay:${panel.animationDelay}">${panel.innerHTML}</div>`
+          )
+          .join("")}
+      `;
+      const ssrPanels = Array.from(
+        container.querySelectorAll<HTMLElement>('[role="region"]')
+      );
+      expect(ssrPanels[0].inert).toBe(false);
+      expect(ssrPanels[0].getBoundingClientRect().height).toBeGreaterThan(0);
+      expect(getComputedStyle(ssrPanels[0]).visibility).toBe("visible");
+      expect(
+        ssrPanels[0]
+          .getAnimations()
+          .filter((animation) => animation.playState === "running")
+      ).toHaveLength(0);
+      for (const closedPanel of [ssrPanels[1], ssrPanels[2]]) {
+        expect(closedPanel.inert).toBe(true);
+        expect(closedPanel.getBoundingClientRect().height).toBe(0);
+        expect(getComputedStyle(closedPanel).visibility).toBe("hidden");
+        expect(
+          closedPanel
+            .getAnimations()
+            .filter((animation) => animation.playState === "running")
+        ).toHaveLength(0);
+      }
+
+      await waitMs(40);
+      for (const closedPanel of [ssrPanels[1], ssrPanels[2]]) {
+        expect(closedPanel.getBoundingClientRect().height).toBe(0);
+        expect(getComputedStyle(closedPanel).visibility).toBe("hidden");
+      }
+
+      // 3. Accordion post-mount toggle clears delay on toggled panels and runs expand-down / collapse-up
+      container.innerHTML = "";
+      const accordionLive = render(AccordionStory.render(), { container });
+      const livePanels = Array.from(
+        container.querySelectorAll<HTMLElement>('[role="region"]')
+      );
+      const liveTriggers = accordionLive.getAllByRole("button");
+      expect(livePanels[0].style.animationDelay).toBe("-99999s");
+      expect(livePanels[1].style.animationDelay).toBe("-99999s");
+      expect(livePanels[2].style.animationDelay).toBe("-99999s");
+
+      await nextAnimationFrames(2);
+      let panel0Collapsed = false;
+      livePanels[0].addEventListener("animationend", (event) => {
+        if (event.animationName === "collapse-up") {
+          panel0Collapsed = true;
+        }
+      });
+      fireEvent.click(liveTriggers[1]);
+      await waitFor(() => {
+        expect(livePanels[0].getAttribute("data-state")).toBe("closed");
+        expect(livePanels[0].style.animationDelay).toBe("");
+        expect(livePanels[1].getAttribute("data-state")).toBe("open");
+        expect(livePanels[1].style.animationDelay).toBe("");
+        expect(livePanels[2].style.animationDelay).toBe("-99999s");
+        expect(
+          (livePanels[0].getAnimations() as CSSAnimation[]).some(
+            (animation) => animation.animationName === "collapse-up"
+          )
+        ).toBe(true);
+        expect(
+          (livePanels[1].getAnimations() as CSSAnimation[]).some(
+            (animation) => animation.animationName === "expand-down"
+          )
+        ).toBe(true);
+      });
+      await waitFor(() => {
+        expect(panel0Collapsed).toBe(true);
+        expect(getComputedStyle(livePanels[0]).visibility).toBe("hidden");
+      });
+      accordionLive.unmount();
+
+      // 4. Caller animation shorthand is preserved across toggles without React style conflict warnings
+      const customRender = render(
+        <Collapsible>
+          <CollapsibleTrigger>
+            <button type="button">Toggle Custom</button>
+          </CollapsibleTrigger>
+          <CollapsibleContent
+            forceMount={true}
+            className="custom-collapsible-content"
+            style={{ animation: "custom-open 150ms linear" }}
+          >
+            Custom Content
+          </CollapsibleContent>
+        </Collapsible>
+      );
+      const customPanel = customRender.container.querySelector<HTMLElement>(
+        ".custom-collapsible-content"
+      )!;
+      expect(customPanel.style.animationDelay).toBe("0s");
+      await nextAnimationFrames(2);
+      fireEvent.click(
+        customRender.getByRole("button", { name: "Toggle Custom" })
+      );
+      await waitFor(() => {
+        expect(customPanel.getAttribute("data-state")).toBe("open");
+      });
+      expect(customPanel.style.animationName).toBe("custom-open");
+      expect(customPanel.style.animationDelay).toBe("0s");
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      hydratedRoot?.unmount();
+      container.remove();
       consoleErrorSpy.mockRestore();
     }
   });
