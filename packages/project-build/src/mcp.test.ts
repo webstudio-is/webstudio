@@ -8354,6 +8354,50 @@ describe("project session mcp adapter", () => {
     expect(toolNames).not.toContain("components.search");
   });
 
+  test("routes authored animation fragments to native animation discovery", async () => {
+    const adapter = createProjectSessionMcpCore({
+      operations: publicMcpOperations,
+      createProjectSession: createSessionFactory(),
+      executeOperation: createExecuteOperation(),
+    });
+
+    const guide = await adapter.callTool({
+      name: "meta.guide",
+      input: {
+        brief: "Create an animated background with CSS keyframes",
+        authoredFragment: true,
+      },
+    });
+    const data = guide.structuredContent.data as {
+      tools: Array<{ name: string }>;
+      nativeAnimation: {
+        component: string;
+        discover: Array<{ tool: string; input: Record<string, unknown> }>;
+        loopingViewAction: { type: string; iterations: string };
+      };
+    };
+
+    expect(data.tools.map(({ name }) => name)).toEqual(
+      expect.arrayContaining(["components.search", "components.get"])
+    );
+    expect(data.nativeAnimation).toEqual({
+      component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+      discover: [
+        {
+          tool: "components.search",
+          input: { brief: "animation" },
+        },
+        {
+          tool: "components.get",
+          input: {
+            component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+          },
+        },
+      ],
+      loopingViewAction: { type: "view", iterations: "infinite" },
+    });
+  });
+
   test("does not infer authored fragment routing from brief prose", async () => {
     const adapter = createProjectSessionMcpCore({
       operations: publicMcpOperations,

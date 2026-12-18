@@ -5246,6 +5246,21 @@ const getCoverageInsertNextInput = (input: unknown) => {
 const normalize = (value: string) =>
   value.toLowerCase().replace(/[^a-z0-9]+/g, " ");
 
+const hasAnimationIntent = (brief: string) =>
+  normalize(brief)
+    .split(" ")
+    .some((word) =>
+      [
+        "animation",
+        "animations",
+        "animate",
+        "animated",
+        "animating",
+        "keyframe",
+        "keyframes",
+      ].includes(word)
+    );
+
 const discoveryStopWords = new Set([
   "and",
   "clear",
@@ -5679,6 +5694,7 @@ const animationComponentGuidanceByComponent = new Map<string, string>([
       "For view actions, common settings are axis, subject, insetStart, insetEnd, isPinned, debug, and animations. Use subject only when another element should drive progress.",
       "For scroll actions, common settings are axis, source (nearest, root, or closest), isPinned, debug, and animations.",
       'Each animation needs keyframes; timing is optional and defaults to {}. In keyframes[].styles, use CSS property names with raw CSS strings such as transform:"translateX(-75%)"; update-props parses them into Webstudio style data. Timing can use rangeStart/rangeEnd, fill, easing, duration, delay, and iterations. Duration makes Range End unnecessary because duration defines when the animation ends.',
+      'For a repeating in-view effect, use an action with type:"view", define its visible range with rangeStart/rangeEnd, and set timing.iterations:"infinite". Use duration to set how long each iteration takes.',
       'Use fill:"backwards" for in animations from animation styles to canvas styles, and fill:"forwards" for out animations from canvas styles to animation styles.',
       "Direct child animations expose --index and --total to support staggered formulas such as calc(var(--index) * 20%).",
       "For polished pages, design the instance's normal canvas styles as the final state, then set the Animation Group keyframes to the starting or ending animated state.",
@@ -7475,17 +7491,24 @@ const getMetaGuide = ({
     return getReadOnlyMetaGuide(brief, tools);
   }
   const isSmallCorrection = taskScope === "small-value-or-reference-correction";
+  const isAnimationTask = hasAnimationIntent(brief);
   const goalGuide =
     workflow === "general"
       ? undefined
       : metaGoalGuides.find(({ id }) => id === workflow);
-  const matchedTools =
+  const animationComponentTools = isAnimationTask
+    ? tools.filter((tool) =>
+        ["components.search", "components.get"].includes(tool.name)
+      )
+    : [];
+  const rankedTools =
     goalGuide === undefined
       ? getMatchingTools(brief, tools)
           .filter(
             (tool) =>
               workflowOnlyGuideToolNames.has(tool.name) === false &&
               (authoredFragment === false ||
+                animationComponentTools.includes(tool) ||
                 (tool.name.startsWith("components.") === false &&
                   tool.name.startsWith("templates.") === false)) &&
               (authoredFragment === false ||
@@ -7494,6 +7517,15 @@ const getMetaGuide = ({
           )
           .slice(0, 12)
       : getExactToolSelection(goalGuide.tools, tools).tools;
+  const matchedTools =
+    goalGuide === undefined && animationComponentTools.length > 0
+      ? [
+          ...animationComponentTools,
+          ...rankedTools.filter(
+            (tool) => animationComponentTools.includes(tool) === false
+          ),
+        ].slice(0, 12)
+      : rankedTools;
   const searchProjectTool = tools.find(
     (tool) => tool.name === "search-project"
   );
@@ -7518,6 +7550,9 @@ const getMetaGuide = ({
       ? "Call search-project once with the known value or id, then make the smallest semantic edit and run targeted assertions."
       : undefined,
     "Use the fewest discovery calls needed for the immediate action.",
+    isAnimationTask
+      ? 'Before choosing custom code for animation, call components.search with {"brief":"animation"}, then inspect @webstudio-is/sdk-components-animation:AnimateChildren with components.get. Prefer the native Animation Group when it meets the request; use HtmlEmbed only when custom HTML or JavaScript is needed.'
+      : undefined,
     "Call permissions or status only when the task depends on capabilities or local session freshness.",
     matches.some((tool) => tool.annotations.localCapable) &&
     matches.some((tool) => tool.name === "verify-font-assets") === false
@@ -7570,6 +7605,30 @@ const getMetaGuide = ({
         ) ?? [],
       authoredFragment,
     },
+    ...(isAnimationTask
+      ? {
+          nativeAnimation: {
+            component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+            discover: [
+              {
+                tool: "components.search",
+                input: { brief: "animation" },
+              },
+              {
+                tool: "components.get",
+                input: {
+                  component:
+                    "@webstudio-is/sdk-components-animation:AnimateChildren",
+                },
+              },
+            ],
+            loopingViewAction: {
+              type: "view",
+              iterations: "infinite",
+            },
+          },
+        }
+      : {}),
     ...generalGuide,
     ...(isSmallCorrection && goalGuide === undefined
       ? {

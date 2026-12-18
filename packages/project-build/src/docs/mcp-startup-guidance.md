@@ -4,6 +4,8 @@ When `report-issue` is available and the user explicitly asks to report a proble
 
 If a mutation returns an unclear transport or response error, make one read-only check to see whether it committed and include that outcome in the report. For browser startup failures, include the selected browser family, whether fallback was attempted, and any shown exit signal or code, but never an executable path. The CLI adds bounded failure diagnostics automatically; do not paraphrase missing values as facts.
 
+Before using HTML Embed or custom CSS keyframes for an effect, search for a native component. For keyframe animation, call `components.search` with `{"brief":"animation"}`, then inspect `@webstudio-is/sdk-components-animation:AnimateChildren` with `components.get`; use HTML Embed when the requested behavior needs custom HTML or JavaScript.
+
 ## Content Block completion
 
 Content Block work is not complete after one editable heading works. For every creation, migration, or repair, with or without MDX, inventory all intended editor-owned fields and their write destinations before implementation. Use semantic controls (calendar for dates, image picker for image replacement), keep fixed wording separate from direct writable bindings, and preserve existing field types and wording. Verify each field through Content mode, saved data, and reload; restore test values. Report passed, failed, or not tested per field. Missing or read-only required controls are unfinished requirements. Never substitute a correct preview or MCP write for the UI test.
