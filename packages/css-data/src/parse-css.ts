@@ -97,6 +97,28 @@ const getCssErrorOffset = (error: unknown, maxOffset: number) =>
     ? Math.min((error as { offset: number }).offset, maxOffset)
     : undefined;
 
+export const extractKeyframesNameToken = (
+  node: csstree.Atrule
+): string | undefined => {
+  if (node.prelude === null || node.prelude.type !== "AtrulePrelude") {
+    return undefined;
+  }
+  const parts = node.prelude.children
+    .toArray()
+    .filter((child) => child.type !== "WhiteSpace" && child.type !== "Comment");
+  if (parts.length !== 1) {
+    return undefined;
+  }
+  const [first] = parts;
+  if (first.type === "Identifier") {
+    return csstree.ident.decode(first.name);
+  }
+  if (first.type === "String") {
+    return first.value;
+  }
+  return undefined;
+};
+
 const parseValidatedCssStylesheet = (
   css: string
 ): {
@@ -1517,36 +1539,6 @@ export const extractKeyframeSelectorOffsets = (
   return offsets.length > 0 ? offsets : undefined;
 };
 
-export const extractKeyframesNameToken = (
-  node: csstree.Atrule
-): string | undefined => {
-  if (node.prelude === null || node.prelude.type !== "AtrulePrelude") {
-    return undefined;
-  }
-  const parts = node.prelude.children
-    .toArray()
-    .filter((child) => child.type !== "WhiteSpace" && child.type !== "Comment");
-  if (parts.length !== 1) {
-    return undefined;
-  }
-  const [first] = parts;
-  if (first.type === "Identifier") {
-    return csstree.ident.decode(first.name);
-  }
-  if (first.type === "String") {
-    return first.value;
-  }
-  return undefined;
-};
-
-const extractKeyframesName = (node: csstree.Atrule): string | undefined => {
-  const name = extractKeyframesNameToken(node);
-  if (name === undefined || isValidKeyframesName(name) === false) {
-    return undefined;
-  }
-  return name;
-};
-
 const INVALID_KEYFRAMES_NAME_ERROR =
   "Use a CSS identifier, such as `fade-in`. Spaces and reserved names such as `none`, `default`, and `inherit` aren’t allowed.";
 
@@ -1580,8 +1572,8 @@ const validateKeyframesAtruleStructure = (
   if (node.name.toLowerCase() !== "keyframes" || node.block === null) {
     return undefined;
   }
-  const name = extractKeyframesName(node);
-  if (name === undefined) {
+  const name = extractKeyframesNameToken(node);
+  if (name === undefined || isValidKeyframesName(name) === false) {
     return undefined;
   }
   const stops: ValidatedKeyframesStructure["stops"] = [];
@@ -1931,7 +1923,7 @@ export const analyzeCssKeyframes = (
       }
       const lowerName = node.name.toLowerCase();
       if (lowerName === "keyframes") {
-        const name = extractKeyframesName(node);
+        const name = extractKeyframesNameToken(node);
         if (name === undefined) {
           continue;
         }

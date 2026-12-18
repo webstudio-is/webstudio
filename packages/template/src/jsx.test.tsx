@@ -889,6 +889,43 @@ test("generate breakpoints", () => {
   ]);
 });
 
+test("keeps condition-only media queries and the base breakpoint distinct", () => {
+  const { breakpoints, styles } = renderTemplate(
+    <Body
+      ws:style={css`
+        @media (prefers-color-scheme: dark) {
+          color: white;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          color: gray;
+        }
+        color: black;
+      `}
+    />
+  );
+
+  expect(breakpoints).toEqual([
+    {
+      id: "0",
+      label: "prefers-color-scheme:dark",
+      condition: "prefers-color-scheme:dark",
+    },
+    {
+      id: "1",
+      label: "prefers-reduced-motion:reduce",
+      condition: "prefers-reduced-motion:reduce",
+    },
+    { id: "base", label: "" },
+  ]);
+  expect(
+    styles.map(({ breakpointId, value }) => [breakpointId, value])
+  ).toEqual([
+    ["0", { type: "keyword", value: "white" }],
+    ["1", { type: "keyword", value: "gray" }],
+    ["base", { type: "keyword", value: "black" }],
+  ]);
+});
+
 test("render variable used in prop expression", () => {
   const count = new Variable("count", 1);
   const { props, dataSources } = renderTemplate(
@@ -1398,7 +1435,7 @@ test("render camel-cased ws component as canonical kebab-case", () => {
   ]);
 });
 
-test("scopes authored @keyframes per non-root style source and rewrites animation-name references while preserving :root globals", () => {
+test("hoists authored @keyframes onto Global Root local style source with literal CSS names and preserves animation-name references", () => {
   const sharedPanelStyle = css`
     &[data-state="open"] {
       animation-name: panel-in, externalGlobal;
@@ -1412,7 +1449,7 @@ test("scopes authored @keyframes per non-root style source and rewrites animatio
       }
     }
   `;
-  const { styles } = renderTemplate(
+  const { styles, styleSourceSelections } = renderTemplate(
     <ws.root
       ws:id=":root"
       ws:style={css`
@@ -1431,38 +1468,34 @@ test("scopes authored @keyframes per non-root style source and rewrites animatio
     </ws.root>
   );
 
-  // :root stores global @keyframes with a stable internal ID and authored CSS name
-  const rootGlobal = styles.find(
-    (decl) =>
-      decl.styleSourceId === ":root:ws:style" &&
-      decl.property.startsWith("@keyframes ")
-  );
-  expect(rootGlobal).toBeDefined();
-  expect(rootGlobal?.property.slice("@keyframes ".length)).toMatch(
-    /^k[0-9a-z]+$/
-  );
-  expect(rootGlobal?.value).toMatchObject({
-    type: "keyframes",
-    name: "globalFade",
-  });
-
-  const localKeyframes = styles.filter(
-    (decl) =>
-      decl.styleSourceId !== ":root:ws:style" &&
-      decl.property.startsWith("@keyframes ")
-  );
-  expect(localKeyframes).toHaveLength(2);
-  const firstId = localKeyframes[0].property.slice("@keyframes ".length);
-  const secondId = localKeyframes[1].property.slice("@keyframes ".length);
-  expect(firstId).toMatch(/^k[0-9a-z]+$/);
-  expect(secondId).toMatch(/^k[0-9a-z]+$/);
-  expect(firstId).not.toBe(secondId);
-  expect(localKeyframes[0].value).toMatchObject({ type: "keyframes" });
   expect(
-    localKeyframes[0].value.type === "keyframes"
-      ? localKeyframes[0].value.name
-      : "unexpected"
-  ).toBeUndefined();
+    styleSourceSelections.find((sel) => sel.instanceId === ":root")?.values
+  ).toEqual([":root:ws:style"]);
+
+  const keyframesDecls = styles.filter((decl) =>
+    decl.property.startsWith("@keyframes ")
+  );
+  expect(keyframesDecls).toHaveLength(2);
+  expect(
+    keyframesDecls.every((decl) => decl.styleSourceId === ":root:ws:style")
+  ).toBe(true);
+  expect(keyframesDecls.map((decl) => decl.property)).toEqual([
+    "@keyframes globalFade",
+    "@keyframes panel-in",
+  ]);
+  expect(keyframesDecls[0].value).toEqual({
+    type: "keyframes",
+    value: [
+      {
+        offset: 0,
+        styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+      },
+      {
+        offset: 1,
+        styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+      },
+    ],
+  });
 
   const animationNameDecls = styles.filter(
     (decl) => decl.property === "animationName"
@@ -1470,10 +1503,10 @@ test("scopes authored @keyframes per non-root style source and rewrites animatio
   expect(animationNameDecls).toHaveLength(2);
   expect(animationNameDecls[0].value).toEqual({
     type: "unparsed",
-    value: `${firstId},externalGlobal`,
+    value: "panel-in,externalGlobal",
   });
   expect(animationNameDecls[1].value).toEqual({
     type: "unparsed",
-    value: `${secondId},externalGlobal`,
+    value: "panel-in,externalGlobal",
   });
 });

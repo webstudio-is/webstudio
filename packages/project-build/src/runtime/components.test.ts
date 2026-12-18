@@ -1870,10 +1870,16 @@ test("rejects unsupported css rules after interpolation", async () => {
   );
 });
 
-test("scopes authored @keyframes and rewrites animation references in insert-fragment css templates", async () => {
+test("rejects authored @keyframes in insert-fragment css templates while allowing animation references", async () => {
+  await expect(
+    parseWebstudioJsxFragment(
+      '<ws.element ws:tag="div" ws:style={css`@keyframes pulse { 0% { opacity: 0; } 100% { opacity: 1; } } animation: pulse 300ms ease-out;`} />'
+    )
+  ).rejects.toThrow("Global keyframes can only be defined on Global Root");
+
   const parent = createParent();
   const fragment = await parseWebstudioJsxFragment(
-    '<ws.element ws:tag="div" ws:style={css`@keyframes pulse { 0% { opacity: 0; } 100% { opacity: 1; } } animation: pulse 300ms ease-out;`} />'
+    '<ws.element ws:tag="div" ws:style={css`animation: pulse 300ms ease-out;`} />'
   );
   const mutation = insertFragment(
     createState(parent),
@@ -1881,30 +1887,83 @@ test("scopes authored @keyframes and rewrites animation references in insert-fra
     { createId: createIdFactory(), projectId: "project-id" }
   );
   const addedStyles = getAddedValues<StyleDecl>(mutation, "styles");
-  const keyframeDecl = addedStyles.find((decl) =>
-    decl.property.startsWith("@keyframes ")
-  );
-  const animationNameDecl = addedStyles.find(
-    (decl) => decl.property === "animationName"
-  );
-  const animationDurationDecl = addedStyles.find(
-    (decl) => decl.property === "animationDuration"
-  );
-
-  expect(keyframeDecl?.property).toMatch(/^@keyframes k[0-9a-z]+$/);
   expect(
-    keyframeDecl?.value.type === "keyframes" ? keyframeDecl.value.name : "wrong"
-  ).toBeUndefined();
-  const scopedName = keyframeDecl?.property.slice("@keyframes ".length);
-  expect(animationNameDecl?.value).toEqual({
+    addedStyles.find((decl) => decl.property === "animationName")?.value
+  ).toEqual({
     type: "unparsed",
-    value: scopedName,
+    value: "pulse",
   });
-  expect(animationDurationDecl?.value).toEqual({
+  expect(
+    addedStyles.find((decl) => decl.property === "animationDuration")?.value
+  ).toEqual({
     type: "unit",
     value: 300,
     unit: "ms",
   });
+});
+
+test("inserting a Radix component template hoists its @keyframes onto Global Root and preserves existing root definitions", async () => {
+  const parent = createParent();
+  const state = createState(parent);
+  state.styleSources.set("root-local", { type: "local", id: "root-local" });
+  state.styleSourceSelections.set(":root", {
+    instanceId: ":root",
+    values: ["root-local"],
+  });
+  const customDialogFade: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes dialog-overlay-in",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.25 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.9 } },
+        },
+      ],
+    },
+  };
+  state.styles.set(
+    `${customDialogFade.styleSourceId}:${customDialogFade.breakpointId}:${customDialogFade.property}:`,
+    customDialogFade
+  );
+
+  const mutation = await insertComponent(
+    state,
+    {
+      parentInstanceId: parent.id,
+      component: "@webstudio-is/sdk-components-react-radix:Dialog",
+    },
+    {
+      createId: createIdFactory(),
+      projectId: "project-id",
+    }
+  );
+  const addedStyles = getAddedValues<StyleDecl>(mutation, "styles");
+  const addedKeyframes = addedStyles.filter((decl) =>
+    decl.property.startsWith("@keyframes ")
+  );
+  // Existing customized :root @keyframes dialog-overlay-in is preserved ("ours"), while missing keyframes are added onto root-local.
+  expect(
+    addedKeyframes.some(
+      (decl) => decl.property === "@keyframes dialog-overlay-in"
+    )
+  ).toBe(false);
+  expect(
+    addedKeyframes.some(
+      (decl) =>
+        decl.styleSourceId === "root-local" &&
+        decl.property === "@keyframes dialog-content-in"
+    )
+  ).toBe(true);
+  expect(
+    addedKeyframes.every((decl) => decl.styleSourceId === "root-local")
+  ).toBe(true);
 });
 
 test("explains unmatched jsx without implying session state", async () => {

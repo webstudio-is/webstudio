@@ -71,24 +71,25 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes k1gnnpnb {
+@keyframes zoom-in {
   0% {
     opacity: 0;
-    transform: scale(0.75)
+    transform: scale3d(0.3, 0.3, 0.3)
   }
-  100% {
-    opacity: 1;
-    transform: scale(1)
+  50% {
+    opacity: 1
   }
 }
-@keyframes k1vvtsgi {
+@keyframes zoom-out {
   0% {
-    opacity: 1;
-    transform: scale(1)
+    opacity: 1
+  }
+  50% {
+    opacity: 0;
+    transform: scale3d(0.3, 0.3, 0.3)
   }
   100% {
-    opacity: 0;
-    transform: scale(0.75)
+    opacity: 0
   }
 }
 @media all {
@@ -125,18 +126,17 @@ const Story = {
     align-items: center;
     justify-content: center;
     color: currentcolor;
-    animation-duration: var(--checkbox-indicator-duration, 150ms);
-    animation-timing-function: var(--checkbox-indicator-easing, ease-out)
+    animation-duration: var(--radix-checkbox-duration, 150ms)
   }
   .w-checkbox-indicator-1[data-state="checked"] {
-    animation-name: k1gnnpnb
+    animation-name: zoom-in
   }
   .w-checkbox-indicator-1[data-state="indeterminate"] {
-    animation-name: k1gnnpnb
+    animation-name: zoom-in
   }
   .w-checkbox-indicator-1[data-state="unchecked"] {
     color: hsl(210 40% 98% / 1);
-    animation-name: k1vvtsgi;
+    animation-name: zoom-out;
     animation-fill-mode: forwards
   }
   .w-indicator-icon {

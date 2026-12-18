@@ -27,10 +27,7 @@ import {
   type ParsedStyleDecl,
   type ParsedClassSelector,
 } from "@webstudio-is/css-data";
-import {
-  createKeyframesId,
-  toKeyframesProperty,
-} from "@webstudio-is/css-engine";
+import { toKeyframesProperty } from "@webstudio-is/css-engine";
 import { richTextContentTags } from "./content-model";
 import { setIsSubsetOf } from "./set-utils";
 import {
@@ -1073,13 +1070,8 @@ export const generateFragmentFromHtml = (
       styles.push({
         styleSourceId: rootStyleSourceId,
         breakpointId,
-        property: toKeyframesProperty(
-          createKeyframesId(`${rootStyleSourceId}:global:${keyframeRule.name}`)
-        ),
-        value: normalizeKeyframesValue({
-          ...keyframeRule.value,
-          name: keyframeRule.name,
-        }),
+        property: toKeyframesProperty(keyframeRule.name),
+        value: normalizeKeyframesValue(keyframeRule.value),
       });
     }
   }

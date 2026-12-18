@@ -190,7 +190,7 @@ describe("animation keyframes helpers", () => {
         collectAnimationNamesInStyleValue("animation-name", {
           type: "layers",
           value: [
-            { type: "unparsed", value: "fadeIn", label: "Intro" },
+            { type: "unparsed", value: "fadeIn" },
             { type: "keyword", value: "none" },
             { type: "unparsed", value: "slideUp" },
           ],
@@ -300,13 +300,5 @@ describe("animation keyframes helpers", () => {
       value: "1s fadeIn-2",
       hidden: true,
     });
-
-    expect(
-      splitAnimationStyleValueLayers("animation-name", {
-        type: "unparsed",
-        value: "fadeIn",
-        label: "Single label",
-      })
-    ).toEqual([{ type: "unparsed", value: "fadeIn", label: "Single label" }]);
   });
 });

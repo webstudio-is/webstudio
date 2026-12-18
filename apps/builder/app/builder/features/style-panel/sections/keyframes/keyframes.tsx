@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
 import {
   Button,
@@ -40,9 +40,7 @@ import {
   validateKeyframesName,
 } from "@webstudio-is/css-data";
 import {
-  createKeyframesId,
-  getKeyframesId,
-  isGlobalKeyframesValue,
+  getKeyframesName,
   isKeyframesProperty,
   isStatelessKeyframesState,
   toKeyframesProperty,
@@ -51,9 +49,9 @@ import {
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
-  createId,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
+  type Instance,
   type StyleDecl,
 } from "@webstudio-is/sdk";
 import {
@@ -73,6 +71,7 @@ import {
   $selectedBreakpoint,
   $selectedInstance,
   $selectedOrLastStyleSourceSelector,
+  $selectedStyleSource,
 } from "~/shared/nano-states";
 import {
   $breakpoints,
@@ -91,15 +90,24 @@ import {
   $availableVariables,
   $cssVarsMap,
   $globalKeyframes,
+  $keyframesFocusRequest,
   defaultKeyframesValue,
   doesBreakpointApplyTo,
   type GlobalKeyframe,
 } from "../../shared/model";
 import { useReadonly } from "../../shared/readonly";
 import { getDots } from "../../shared/style-section";
+import {
+  InstanceList,
+  showInstance,
+} from "../../../command-panel/shared/instance-list";
+import {
+  $commandContent,
+  closeCommandPanel,
+  openCommandPanel,
+} from "../../../command-panel/command-state";
 import { useCommitOnUnmount } from "../../shared/use-commit-on-unmount";
 import {
-  deleteProperty,
   publishStyleUpdates,
   resetEphemeralStyles,
   setProperty,
@@ -117,22 +125,56 @@ const getNextKeyframeName = (existingNames: Iterable<string>): string => {
   return getUniqueNameWithSuffix("animation", existing);
 };
 
-const countKeyframeReferences = (
+type KeyframeReferences = {
+  name: string;
+  count: number;
+  instanceIds: Set<Instance["id"]>;
+};
+
+const getKeyframeReferences = (
   styles: ReadonlyMap<string, StyleDecl>,
-  name: string
-): number => {
+  name: string,
+  instanceIdsByStyleSourceId: ReadonlyMap<string, ReadonlySet<Instance["id"]>>
+): KeyframeReferences => {
   let count = 0;
+  const instanceIds = new Set<Instance["id"]>();
   for (const styleDecl of styles.values()) {
     if (
+      getAnimationRewritableProperty(styleDecl.property) === undefined ||
       collectAnimationNamesInStyleValue(
         styleDecl.property,
         styleDecl.value
-      ).has(name)
+      ).has(name) === false
     ) {
-      count += 1;
+      continue;
+    }
+    count += 1;
+    for (const instanceId of instanceIdsByStyleSourceId.get(
+      styleDecl.styleSourceId
+    ) ?? []) {
+      instanceIds.add(instanceId);
     }
   }
-  return count;
+  return { name, count, instanceIds };
+};
+
+type PendingKeyframeRemoval = {
+  action: "delete" | "reset";
+  properties: KeyframesProperty[];
+  references: KeyframeReferences[];
+};
+
+const showKeyframeUsages = (instanceIds: Set<Instance["id"]>) => {
+  $commandContent.set(
+    <InstanceList
+      instanceIds={instanceIds}
+      onSelect={(instanceId) => {
+        showInstance(instanceId, "style");
+        closeCommandPanel();
+      }}
+    />
+  );
+  openCommandPanel();
 };
 
 const renameGlobalKeyframeAcrossProject = (
@@ -143,18 +185,21 @@ const renameGlobalKeyframeAcrossProject = (
   const styleSources = $styleSources.get();
   const styleSourceSelections = $styleSourceSelections.get();
   const instances = $instances.get();
-  const rootStyleSourceIds = new Set(
-    styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
+  const rootLocalStyleSourceIds = new Set(
+    (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []).filter(
+      (id) => styleSources.get(id)?.type === "local"
+    )
   );
+  const oldProperty = toKeyframesProperty(oldName);
+  const newProperty = toKeyframesProperty(newName);
 
   const rootDeclarationsToRename: StyleDecl[] = [];
 
   for (const styleDecl of styles.values()) {
     if (
-      rootStyleSourceIds.has(styleDecl.styleSourceId) &&
-      isKeyframesProperty(styleDecl.property) &&
-      isGlobalKeyframesValue(styleDecl.value) &&
-      styleDecl.value.name === oldName &&
+      rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
+      styleDecl.property === oldProperty &&
+      styleDecl.value.type === "keyframes" &&
       isStatelessKeyframesState(styleDecl.state)
     ) {
       const styleSource = styleSources.get(styleDecl.styleSourceId);
@@ -221,7 +266,12 @@ const renameGlobalKeyframeAcrossProject = (
     breakpoint: string;
     state?: string;
     property: string;
-  }> = [];
+  }> = rootDeclarationsToRename.map((styleDecl) => ({
+    instanceId: ROOT_INSTANCE_ID,
+    styleSourceId: styleDecl.styleSourceId,
+    breakpoint: styleDecl.breakpointId,
+    property: oldProperty,
+  }));
 
   const selectedUpdates: Array<{
     instanceId: string;
@@ -235,11 +285,8 @@ const renameGlobalKeyframeAcrossProject = (
     instanceId: ROOT_INSTANCE_ID,
     styleSourceId: styleDecl.styleSourceId,
     breakpoint: styleDecl.breakpointId,
-    property: styleDecl.property,
-    value: {
-      ...(styleDecl.value as Extract<StyleValue, { type: "keyframes" }>),
-      name: newName,
-    },
+    property: newProperty,
+    value: styleDecl.value,
   }));
 
   const unattachedTokenUpdates = new Map<
@@ -562,48 +609,87 @@ const GlobalKeyframeItem = ({
 
 export const Section = () => {
   const [isOpen, setIsOpen] = useOpenState(label);
-  const [openDefinitionId, setOpenDefinitionId] = useState<string>();
-  const [pendingDelete, setPendingDelete] = useState<{
-    id: string;
-    name: string;
-    property: KeyframesProperty;
-    referenceCount: number;
-  }>();
+  const [openDefinitionName, setOpenDefinitionName] = useState<string>();
+  const [pendingRemoval, setPendingRemoval] =
+    useState<PendingKeyframeRemoval>();
+  const addButtonRef = useRef<HTMLButtonElement>(null);
   const readonly = useReadonly();
   const selectedInstance = useStore($selectedInstance);
   const selectedBreakpoint = useStore($selectedBreakpoint);
+  const selectedStyleSource = useStore($selectedStyleSource);
   const styleSourceSelector = useStore($selectedOrLastStyleSourceSelector);
   const breakpoints = useStore($breakpoints);
   const styleSourceSelections = useStore($styleSourceSelections);
+  const styleSources = useStore($styleSources);
   const styles = useStore($styles);
   const globalKeyframes = useStore($globalKeyframes);
+  const focusRequest = useStore($keyframesFocusRequest);
+
+  const isRootLocalSource =
+    selectedInstance?.id === ROOT_INSTANCE_ID &&
+    selectedStyleSource?.type === "local";
+  const effectiveReadonly = readonly || isRootLocalSource === false;
 
   useEffect(() => {
-    setOpenDefinitionId(undefined);
-    setPendingDelete(undefined);
+    setPendingRemoval(undefined);
+    if ($keyframesFocusRequest.get() === undefined) {
+      setOpenDefinitionName(undefined);
+    }
   }, [selectedInstance?.id]);
 
-  const rootStyleSourceIds = new Set(
-    styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
-  );
+  useEffect(() => {
+    if (
+      focusRequest === undefined ||
+      selectedInstance?.id !== ROOT_INSTANCE_ID
+    ) {
+      return;
+    }
+    setIsOpen(true);
+    if (
+      focusRequest.name !== undefined &&
+      globalKeyframes.some((item) => item.name === focusRequest.name)
+    ) {
+      setOpenDefinitionName(focusRequest.name);
+    } else {
+      setOpenDefinitionName(undefined);
+      addButtonRef.current?.scrollIntoView?.({ block: "nearest" });
+      addButtonRef.current?.focus();
+    }
+    $keyframesFocusRequest.set(undefined);
+  }, [focusRequest, globalKeyframes, selectedInstance?.id, setIsOpen]);
 
+  const rootLocalStyleSourceIds = new Set(
+    (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []).filter(
+      (id) => styleSources.get(id)?.type === "local"
+    )
+  );
+  const instanceIdsByStyleSourceId = new Map<string, Set<Instance["id"]>>();
+  for (const selection of styleSourceSelections.values()) {
+    for (const styleSourceId of selection.values) {
+      const instanceIds =
+        instanceIdsByStyleSourceId.get(styleSourceId) ?? new Set();
+      instanceIds.add(selection.instanceId);
+      instanceIdsByStyleSourceId.set(styleSourceId, instanceIds);
+    }
+  }
   const allRootKeyframeNames = new Set<string>();
-  const allRootKeyframeIds = new Set<string>();
   for (const styleDecl of styles.values()) {
     if (
-      rootStyleSourceIds.has(styleDecl.styleSourceId) &&
+      rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
       isKeyframesProperty(styleDecl.property) &&
+      styleDecl.value.type === "keyframes" &&
       isStatelessKeyframesState(styleDecl.state)
     ) {
-      allRootKeyframeIds.add(getKeyframesId(styleDecl.property));
-      if (isGlobalKeyframesValue(styleDecl.value)) {
-        allRootKeyframeNames.add(styleDecl.value.name);
-      }
+      allRootKeyframeNames.add(getKeyframesName(styleDecl.property));
     }
   }
 
-  const localKeyframeIds = new Set<string>();
-  if (selectedBreakpoint !== undefined && styleSourceSelector !== undefined) {
+  const localKeyframeNames = new Set<string>();
+  if (
+    isRootLocalSource &&
+    selectedBreakpoint !== undefined &&
+    styleSourceSelector !== undefined
+  ) {
     for (const definition of globalKeyframes) {
       const key = getStyleDeclKey({
         styleSourceId: styleSourceSelector.styleSourceId,
@@ -612,7 +698,7 @@ export const Section = () => {
         property: definition.property,
       });
       if (styles.has(key)) {
-        localKeyframeIds.add(definition.id);
+        localKeyframeNames.add(definition.name);
       }
     }
   }
@@ -627,45 +713,76 @@ export const Section = () => {
   );
 
   const handleAdd = () => {
+    if (effectiveReadonly) {
+      return;
+    }
     setIsOpen(true);
     const nextName = getNextKeyframeName(allRootKeyframeNames);
-    let id: string;
-    do {
-      id = createKeyframesId(createId("nano"));
-    } while (allRootKeyframeIds.has(id));
-    setProperty(toKeyframesProperty(id))(
-      { ...defaultKeyframesValue, name: nextName },
-      { stateless: true }
-    );
+    setProperty(toKeyframesProperty(nextName))(defaultKeyframesValue, {
+      stateless: true,
+    });
   };
 
   const handleReset = () => {
-    if (readonly) {
+    if (effectiveReadonly) {
       return;
     }
     const ownedProperties = globalKeyframes
-      .filter((definition) => localKeyframeIds.has(definition.id))
+      .filter((definition) => localKeyframeNames.has(definition.name))
       .map((definition) => definition.property);
     if (ownedProperties.length === 0) {
       return;
     }
-    setOpenDefinitionId(undefined);
-    setPendingDelete(undefined);
-    publishStyleUpdates(
-      ownedProperties.map((property) => ({
-        operation: "delete",
-        property,
-        stateless: true,
-      }))
-    );
+    const references = globalKeyframes
+      .filter((definition) => ownedProperties.includes(definition.property))
+      .filter((definition) => {
+        const key = getStyleDeclKey({
+          styleSourceId: styleSourceSelector!.styleSourceId,
+          breakpointId: selectedBreakpoint!.id,
+          state: undefined,
+          property: definition.property,
+        });
+        return (
+          hasOtherApplicableRootDefinition(definition.property, key) === false
+        );
+      })
+      .map((definition) =>
+        getKeyframeReferences(
+          styles,
+          definition.name,
+          instanceIdsByStyleSourceId
+        )
+      )
+      .filter((reference) => reference.count > 0);
+
+    if (references.length > 0) {
+      setPendingRemoval({
+        action: "reset",
+        properties: ownedProperties,
+        references,
+      });
+      return;
+    }
+    removeKeyframes(ownedProperties);
   };
 
   const handleRename = (oldName: string, newName: string): boolean => {
-    return renameGlobalKeyframeAcrossProject(oldName, newName);
+    if (effectiveReadonly) {
+      return false;
+    }
+    const renamed = renameGlobalKeyframeAcrossProject(oldName, newName);
+    if (renamed && openDefinitionName === oldName) {
+      setOpenDefinitionName(newName);
+    }
+    return renamed;
   };
 
   const handleDelete = (definition: GlobalKeyframe) => {
-    if (selectedBreakpoint === undefined || styleSourceSelector === undefined) {
+    if (
+      effectiveReadonly ||
+      selectedBreakpoint === undefined ||
+      styleSourceSelector === undefined
+    ) {
       return;
     }
     const deletedKey = getStyleDeclKey({
@@ -674,42 +791,73 @@ export const Section = () => {
       state: undefined,
       property: definition.property,
     });
-    let hasOtherRootDefinition = false;
+    const references = getKeyframeReferences(
+      styles,
+      definition.name,
+      instanceIdsByStyleSourceId
+    );
+    if (
+      hasOtherApplicableRootDefinition(definition.property, deletedKey) ===
+        false &&
+      references.count > 0
+    ) {
+      setPendingRemoval({
+        action: "delete",
+        properties: [definition.property],
+        references: [references],
+      });
+      return;
+    }
+    removeKeyframes([definition.property]);
+  };
+
+  const hasOtherApplicableRootDefinition = (
+    property: KeyframesProperty,
+    excludedKey: string
+  ) => {
     for (const [key, styleDecl] of styles) {
       if (
-        key !== deletedKey &&
-        rootStyleSourceIds.has(styleDecl.styleSourceId) &&
-        isKeyframesProperty(styleDecl.property) &&
-        isGlobalKeyframesValue(styleDecl.value) &&
-        styleDecl.value.name === definition.name &&
+        key !== excludedKey &&
+        rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
+        styleDecl.property === property &&
+        styleDecl.value.type === "keyframes" &&
         styleDecl.value.hidden !== true &&
         isStatelessKeyframesState(styleDecl.state) &&
         doesBreakpointApplyTo(
           styleDecl.breakpointId,
-          selectedBreakpoint.id,
+          selectedBreakpoint!.id,
           breakpoints
         )
       ) {
-        hasOtherRootDefinition = true;
-        break;
+        return true;
       }
     }
-    if (hasOtherRootDefinition === false) {
-      const referenceCount = countKeyframeReferences(styles, definition.name);
-      if (referenceCount > 0) {
-        setPendingDelete({
-          id: definition.id,
-          name: definition.name,
-          property: definition.property,
-          referenceCount,
-        });
-        return;
-      }
+    return false;
+  };
+
+  const removeKeyframes = (properties: KeyframesProperty[]) => {
+    if (
+      properties.some(
+        (property) => getKeyframesName(property) === openDefinitionName
+      )
+    ) {
+      setOpenDefinitionName(undefined);
     }
-    if (openDefinitionId === definition.id) {
-      setOpenDefinitionId(undefined);
+    publishStyleUpdates(
+      properties.map((property) => ({
+        operation: "delete",
+        property,
+        stateless: true,
+      }))
+    );
+  };
+
+  const confirmRemoval = () => {
+    if (pendingRemoval === undefined) {
+      return;
     }
-    deleteProperty(definition.property, { stateless: true });
+    removeKeyframes(pendingRemoval.properties);
+    setPendingRemoval(undefined);
   };
 
   return (
@@ -726,7 +874,8 @@ export const Section = () => {
             dots={dots}
             suffix={
               <SectionTitleButton
-                disabled={readonly}
+                ref={addButtonRef}
+                disabled={effectiveReadonly}
                 prefix={<PlusIcon />}
                 onClick={handleAdd}
               />
@@ -736,7 +885,7 @@ export const Section = () => {
               asChild
               color={styleValueSourceColor}
               onReset={hasResettableDeclarations ? handleReset : undefined}
-              resetDisabled={readonly}
+              resetDisabled={effectiveReadonly}
               content={
                 sectionDecls.length > 0 ? (
                   <PropertyInfo
@@ -758,15 +907,15 @@ export const Section = () => {
             <Flex direction="column">
               {globalKeyframes.map((definition, index) => (
                 <GlobalKeyframeItem
-                  key={definition.id}
+                  key={definition.name}
                   definition={definition}
                   index={index}
                   existingGlobalNames={allRootKeyframeNames}
-                  isLocal={localKeyframeIds.has(definition.id)}
-                  isOpen={openDefinitionId === definition.id}
-                  readonly={readonly}
+                  isLocal={localKeyframeNames.has(definition.name)}
+                  isOpen={openDefinitionName === definition.name}
+                  readonly={effectiveReadonly}
                   onOpenChange={(open) => {
-                    setOpenDefinitionId(open ? definition.id : undefined);
+                    setOpenDefinitionName(open ? definition.name : undefined);
                   }}
                   onRename={handleRename}
                   onDelete={handleDelete}
@@ -778,10 +927,10 @@ export const Section = () => {
       </CollapsibleSectionRoot>
 
       <Dialog
-        open={pendingDelete !== undefined}
+        open={pendingRemoval !== undefined}
         onOpenChange={(open) => {
           if (open === false) {
-            setPendingDelete(undefined);
+            setPendingRemoval(undefined);
           }
         }}
       >
@@ -790,29 +939,72 @@ export const Section = () => {
             event.stopPropagation();
           }}
         >
-          <DialogTitle>Delete confirmation</DialogTitle>
+          <DialogTitle>
+            {pendingRemoval?.action === "reset"
+              ? "Reset keyframes?"
+              : "Delete confirmation"}
+          </DialogTitle>
           <PanelContent as={Flex} gap="3" direction="column">
-            <Text>
-              {pendingDelete === undefined
-                ? ""
-                : `"${pendingDelete.name}" is referenced by ${pendingDelete.referenceCount} animation ${pendingDelete.referenceCount === 1 ? "style" : "styles"}. Deleting it will stop those animations from playing.`}
-            </Text>
+            {pendingRemoval?.action === "reset" ? (
+              <>
+                <Flex direction="column" gap="2">
+                  {pendingRemoval.references.map((reference) => (
+                    <Flex
+                      key={reference.name}
+                      align="center"
+                      justify="between"
+                      gap="2"
+                    >
+                      <Text>
+                        {reference.name} is referenced by {reference.count}{" "}
+                        animation {reference.count === 1 ? "style" : "styles"}.
+                      </Text>
+                      <Button
+                        color="ghost"
+                        disabled={reference.instanceIds.size === 0}
+                        onClick={() =>
+                          showKeyframeUsages(reference.instanceIds)
+                        }
+                      >
+                        Find usages
+                      </Button>
+                    </Flex>
+                  ))}
+                </Flex>
+                <Text>
+                  Resetting these keyframes will stop the listed animations from
+                  playing.
+                </Text>
+              </>
+            ) : pendingRemoval?.action === "delete" ? (
+              <>
+                <Text>
+                  "{pendingRemoval.references[0]?.name}" is referenced by{" "}
+                  {pendingRemoval.references[0]?.count} animation{" "}
+                  {pendingRemoval.references[0]?.count === 1
+                    ? "style"
+                    : "styles"}
+                  . Deleting it will stop those animations from playing.
+                </Text>
+                <Button
+                  color="ghost"
+                  disabled={
+                    pendingRemoval.references[0]?.instanceIds.size === 0
+                  }
+                  onClick={() =>
+                    showKeyframeUsages(
+                      pendingRemoval.references[0]?.instanceIds ?? new Set()
+                    )
+                  }
+                >
+                  Find usages
+                </Button>
+              </>
+            ) : null}
           </PanelContent>
           <DialogActions>
-            <Button
-              autoFocus
-              color="destructive"
-              onClick={() => {
-                if (pendingDelete !== undefined) {
-                  if (openDefinitionId === pendingDelete.id) {
-                    setOpenDefinitionId(undefined);
-                  }
-                  deleteProperty(pendingDelete.property, { stateless: true });
-                }
-                setPendingDelete(undefined);
-              }}
-            >
-              Delete
+            <Button autoFocus color="destructive" onClick={confirmRemoval}>
+              {pendingRemoval?.action === "reset" ? "Reset" : "Delete"}
             </Button>
             <DialogClose>
               <Button color="ghost">Cancel</Button>

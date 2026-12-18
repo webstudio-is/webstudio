@@ -23,8 +23,6 @@ import {
   TooltipTrigger,
 } from "./components";
 
-const INTERNAL_KEYFRAME_ID_PATTERN = /^k[0-9a-z]+$/;
-
 const getStoryStateAnimationName = (
   styleText: string,
   element: Element,
@@ -39,7 +37,7 @@ const getStoryStateAnimationName = (
       )
     );
     if (match?.[1]) {
-      expect(match[1]).toMatch(INTERNAL_KEYFRAME_ID_PATTERN);
+      expect(styleText).toContain(`@keyframes ${match[1]}`);
       return match[1];
     }
   }
@@ -66,7 +64,7 @@ afterEach(() => {
 });
 
 describe("Radix template motion runtime (browser)", () => {
-  test("Collapsible uses Radix Presence without forceMount, animates open/exit motion, and measures dynamic height and padding", async () => {
+  test("Collapsible keeps closed content mounted and animates its intrinsic height", async () => {
     const { container, getByRole } = render(CollapsibleStory.render());
     const styleText = container.querySelector("style")!.textContent ?? "";
     const content = container.querySelector<HTMLElement>(
@@ -85,9 +83,12 @@ describe("Radix template motion runtime (browser)", () => {
     expect(collapsibleDown).not.toBe(collapsibleUp);
     expect(content).not.toBeNull();
     expect(content.getAttribute("data-state")).toBe("closed");
-    expect(content.hidden).toBe(true);
-    expect(content.childNodes).toHaveLength(0);
-    expect(content.getBoundingClientRect().height).toBe(0);
+    expect(content.hidden).toBe(false);
+    expect(content.childNodes.length).toBeGreaterThan(0);
+    expect(content.getBoundingClientRect().height).toBe(
+      Number.parseFloat(getComputedStyle(content).paddingTop) +
+        Number.parseFloat(getComputedStyle(content).paddingBottom)
+    );
     // Initial mount animation is suppressed
     expect(
       content
@@ -104,8 +105,10 @@ describe("Radix template motion runtime (browser)", () => {
       expect(content.getAttribute("data-state")).toBe("open");
       expect(content.hidden).toBe(false);
       expect(
-        content.style.getPropertyValue("--radix-collapsible-content-height")
-      ).toMatch(/^[1-9]\d*(\.\d+)?px$/);
+        (content.getAnimations() as CSSAnimation[]).some(
+          (animation) => animation.animationName === collapsibleDown
+        )
+      ).toBe(true);
     });
 
     const openAnimations = content.getAnimations() as CSSAnimation[];
@@ -116,23 +119,18 @@ describe("Radix template motion runtime (browser)", () => {
     ).toBe(true);
 
     // Mid-animation (before 50% of 200ms), height must smoothly interpolate between 0 and target
-    const targetHeight = Number.parseFloat(
-      content.style.getPropertyValue("--radix-collapsible-content-height")
-    );
     await waitMs(50);
     const midOpenHeight = content.getBoundingClientRect().height;
     expect(midOpenHeight).toBeGreaterThan(0);
-    expect(midOpenHeight).toBeLessThan(targetHeight);
 
     // Wait for 200ms open animation to finish
     await waitMs(220);
     const initialOpenHeight = content.getBoundingClientRect().height;
     expect(initialOpenHeight).toBeGreaterThan(0);
 
-    // Dynamic growth and vertical padding while open must not be clipped by a stale pixel height,
-    // and Radix must re-measure the full padded height when closing.
-    content.style.paddingBottom = "16px";
+    // Dynamic growth and child padding while open must collapse on close.
     const textChild = content.querySelector<HTMLElement>(".w-text")!;
+    textChild.style.paddingBottom = "16px";
     const extraLine = document.createElement("div");
     extraLine.style.height = "60px";
     textChild.appendChild(extraLine);
@@ -151,10 +149,7 @@ describe("Radix template motion runtime (browser)", () => {
     await waitFor(() => {
       expect(content.getAttribute("data-state")).toBe("closed");
       expect(content.hidden).toBe(false);
-      const measuredCloseHeight = Number.parseFloat(
-        content.style.getPropertyValue("--radix-collapsible-content-height")
-      );
-      expect(measuredCloseHeight).toBeGreaterThanOrEqual(grownHeight - 1);
+      expect(content.getBoundingClientRect().height).toBeLessThan(grownHeight);
     });
     expect(
       (content.getAnimations() as CSSAnimation[]).some(
@@ -162,25 +157,23 @@ describe("Radix template motion runtime (browser)", () => {
       )
     ).toBe(true);
 
-    // After exit animation finishes, Radix hides the region and unmounts its children
+    // Force Mount keeps the closed content in the DOM after its exit animation.
     await waitFor(() => {
       expect(exitEnded).toBe(true);
-      expect(content.hidden).toBe(true);
+      expect(content.hidden).toBe(false);
     });
-    expect(content.childNodes).toHaveLength(0);
-    expect(content.getBoundingClientRect().height).toBe(0);
+    expect(content.childNodes.length).toBeGreaterThan(0);
+    expect(content.getBoundingClientRect().height).toBe(
+      Number.parseFloat(getComputedStyle(content).paddingTop) +
+        Number.parseFloat(getComputedStyle(content).paddingBottom)
+    );
 
-    // Re-opening with padding still applied measures the padded height and animates smoothly
+    // Re-opening with the padded child still present animates smoothly
     fireEvent.click(trigger);
     await waitFor(() => {
       expect(content.getAttribute("data-state")).toBe("open");
       expect(content.hidden).toBe(false);
-      const measuredReopenHeight = Number.parseFloat(
-        content.style.getPropertyValue("--radix-collapsible-content-height")
-      );
-      expect(measuredReopenHeight).toBeGreaterThanOrEqual(
-        initialOpenHeight + 15
-      );
+      expect(content.getBoundingClientRect().height).toBeGreaterThan(0);
     });
     expect(
       (content.getAnimations() as CSSAnimation[]).some(
@@ -189,7 +182,7 @@ describe("Radix template motion runtime (browser)", () => {
     ).toBe(true);
   });
 
-  test("Accordion uses Radix Presence without forceMount, animates open/exit motion, and measures dynamic height and padding", async () => {
+  test("Accordion keeps closed panels mounted and animates their intrinsic height", async () => {
     const { container, getAllByRole } = render(AccordionStory.render());
     const styleText = container.querySelector("style")!.textContent ?? "";
     const panels = Array.from(
@@ -216,10 +209,10 @@ describe("Radix template motion runtime (browser)", () => {
     expect(panels[1].getAttribute("data-state")).toBe("closed");
     expect(panels[2].getAttribute("data-state")).toBe("closed");
     expect(panels[0].hidden).toBe(false);
-    expect(panels[1].hidden).toBe(true);
-    expect(panels[2].hidden).toBe(true);
-    expect(panels[1].childNodes).toHaveLength(0);
-    expect(panels[2].childNodes).toHaveLength(0);
+    expect(panels[1].hidden).toBe(false);
+    expect(panels[2].hidden).toBe(false);
+    expect(panels[1].childNodes.length).toBeGreaterThan(0);
+    expect(panels[2].childNodes.length).toBeGreaterThan(0);
     const initialPanel0Height = panels[0].getBoundingClientRect().height;
     expect(initialPanel0Height).toBeGreaterThan(0);
     expect(panels[1].getBoundingClientRect().height).toBe(0);
@@ -232,10 +225,10 @@ describe("Radix template motion runtime (browser)", () => {
 
     await nextAnimationFrames(2);
 
-    // Add vertical padding and dynamic height to the initially open panel before closing it
-    panels[0].style.paddingBottom = "16px";
+    // Add dynamic content to the initially open panel before closing it
     const extraLine = document.createElement("div");
     extraLine.style.height = "60px";
+    extraLine.style.paddingBottom = "16px";
     panels[0].appendChild(extraLine);
     const grownPanel0Height = panels[0].getBoundingClientRect().height;
     expect(grownPanel0Height).toBeGreaterThanOrEqual(initialPanel0Height + 70);
@@ -255,14 +248,9 @@ describe("Radix template motion runtime (browser)", () => {
       expect(panels[0].getAttribute("data-state")).toBe("closed");
       expect(panels[1].hidden).toBe(false);
       expect(panels[0].hidden).toBe(false);
-      expect(
-        panels[1].style.getPropertyValue("--radix-collapsible-content-height")
-      ).toMatch(/^[1-9]\d*(\.\d+)?px$/);
-      const measuredPanel0CloseHeight = Number.parseFloat(
-        panels[0].style.getPropertyValue("--radix-collapsible-content-height")
-      );
-      expect(measuredPanel0CloseHeight).toBeGreaterThanOrEqual(
-        grownPanel0Height - 1
+      expect(panels[1].getBoundingClientRect().height).toBeGreaterThan(0);
+      expect(panels[0].getBoundingClientRect().height).toBeLessThan(
+        grownPanel0Height
       );
     });
 
@@ -279,23 +267,21 @@ describe("Radix template motion runtime (browser)", () => {
 
     await waitFor(() => {
       expect(panel0ExitEnded).toBe(true);
-      expect(panels[0].hidden).toBe(true);
+      expect(panels[0].hidden).toBe(false);
     });
     extraLine.remove();
-    expect(panels[0].getBoundingClientRect().height).toBe(0);
+    expect(panels[0].getBoundingClientRect().height).toBe(
+      Number.parseFloat(getComputedStyle(panels[0]).paddingTop) +
+        Number.parseFloat(getComputedStyle(panels[0]).paddingBottom)
+    );
     expect(panels[1].getBoundingClientRect().height).toBeGreaterThan(0);
 
-    // Re-open item 0 with vertical padding still applied
+    // Re-open item 0 with its dynamic child still present
     fireEvent.click(triggers[0]);
     await waitFor(() => {
       expect(panels[0].getAttribute("data-state")).toBe("open");
       expect(panels[0].hidden).toBe(false);
-      const measuredPanel0ReopenHeight = Number.parseFloat(
-        panels[0].style.getPropertyValue("--radix-collapsible-content-height")
-      );
-      expect(measuredPanel0ReopenHeight).toBeGreaterThanOrEqual(
-        initialPanel0Height + 15
-      );
+      expect(panels[0].getBoundingClientRect().height).toBeGreaterThan(0);
     });
     expect(
       (panels[0].getAnimations() as CSSAnimation[]).some(
@@ -304,13 +290,9 @@ describe("Radix template motion runtime (browser)", () => {
     ).toBe(true);
   });
 
-  test("Dialog keeps overlay mounted through content exit even when overlay duration is overridden shorter, and releases transform after open", async () => {
+  test("Dialog shares its animation duration across overlay and content, and releases transform after open", async () => {
     document.documentElement.style.setProperty(
-      "--dialog-overlay-duration",
-      "60ms"
-    );
-    document.documentElement.style.setProperty(
-      "--dialog-content-duration",
+      "--radix-dialog-duration",
       "180ms"
     );
 
@@ -356,7 +338,7 @@ describe("Radix template motion runtime (browser)", () => {
       expect(dialog.getAttribute("data-state")).toBe("closed");
     });
 
-    // At 100ms (> 60ms overlay override, < 180ms content duration), dialog must still be mounted
+    // At 100ms, the shared 180ms exit animation has not completed.
     await waitMs(100);
     expect(document.body.contains(dialog)).toBe(true);
     expect(contentExitEnded).toBe(false);
@@ -368,18 +350,10 @@ describe("Radix template motion runtime (browser)", () => {
     });
   });
 
-  test("Sheet couples overlay close timing to content close duration, avoids RTL horizontal scrollbar, and releases transform after open", async () => {
+  test("Sheet uses the shared animation duration, avoids RTL horizontal scrollbar, and releases transform after open", async () => {
     document.documentElement.setAttribute("dir", "rtl");
     document.documentElement.style.setProperty(
-      "--sheet-overlay-duration",
-      "60ms"
-    );
-    document.documentElement.style.setProperty(
-      "--sheet-content-open-duration",
-      "120ms"
-    );
-    document.documentElement.style.setProperty(
-      "--sheet-content-close-duration",
+      "--radix-sheet-duration",
       "180ms"
     );
 
@@ -401,7 +375,7 @@ describe("Radix template motion runtime (browser)", () => {
     expect(getComputedStyle(overlay).overflowX).toBe("hidden");
     expect(overlay.offsetHeight - overlay.clientHeight).toBe(0);
 
-    await waitMs(180);
+    await waitMs(220);
     expect(getComputedStyle(sheet).transform).toBe("none");
 
     let sheetExitEnded = false;

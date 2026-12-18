@@ -127,44 +127,21 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes kys1b8x {
+@keyframes fade-in {
   0% {
-    opacity: 0;
-    transform: scale(0.95)
+    opacity: 0
   }
   100% {
-    opacity: 1;
-    transform: scale(1)
+    opacity: 1
   }
 }
-@keyframes k1yhn2vb {
+@keyframes zoom-in {
   0% {
     opacity: 0;
-    transform: scale(0.75)
+    transform: scale3d(0.3, 0.3, 0.3)
   }
-  100% {
-    opacity: 1;
-    transform: scale(1)
-  }
-}
-@keyframes k2n2qni {
-  0% {
-    opacity: 0;
-    transform: scale(0.75)
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1)
-  }
-}
-@keyframes kg2mbyo {
-  0% {
-    opacity: 0;
-    transform: scale(0.75)
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1)
+  50% {
+    opacity: 1
   }
 }
 @media all {
@@ -211,13 +188,11 @@ const Story = {
     background-color: rgb(255 255 255 / 1);
     color: rgb(2 8 23 / 1);
     box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
-    transform-origin: var(--radix-select-content-transform-origin);
-    animation-duration: var(--select-content-duration, 150ms);
-    animation-timing-function: var(--select-content-easing, cubic-bezier(0.16, 1, 0.3, 1));
+    animation-duration: var(--radix-select-duration, 150ms);
     border: 1px solid rgb(226 232 240 / 1)
   }
   .w-select-content-1[data-state="open"] {
-    animation-name: kys1b8x
+    animation-name: fade-in
   }
   .w-select-viewport-1 {
     height: var(--radix-select-trigger-height);
@@ -261,9 +236,8 @@ const Story = {
     width: 0.875rem;
     align-items: center;
     justify-content: center;
-    animation-name: k1yhn2vb;
-    animation-duration: var(--select-item-indicator-duration, 150ms);
-    animation-timing-function: var(--select-item-indicator-easing, ease-out)
+    animation-name: zoom-in;
+    animation-duration: var(--radix-select-duration, 150ms)
   }
   .w-indicator-icon {
     display: block;
@@ -307,9 +281,8 @@ const Story = {
     width: 0.875rem;
     align-items: center;
     justify-content: center;
-    animation-name: k2n2qni;
-    animation-duration: var(--select-item-indicator-duration, 150ms);
-    animation-timing-function: var(--select-item-indicator-easing, ease-out)
+    animation-name: zoom-in;
+    animation-duration: var(--radix-select-duration, 150ms)
   }
   .w-indicator-icon-1 {
     display: block;
@@ -353,9 +326,8 @@ const Story = {
     width: 0.875rem;
     align-items: center;
     justify-content: center;
-    animation-name: kg2mbyo;
-    animation-duration: var(--select-item-indicator-duration, 150ms);
-    animation-timing-function: var(--select-item-indicator-easing, ease-out)
+    animation-name: zoom-in;
+    animation-duration: var(--radix-select-duration, 150ms)
   }
   .w-indicator-icon-2 {
     display: block;

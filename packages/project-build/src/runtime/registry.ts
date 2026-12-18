@@ -2043,8 +2043,8 @@ export const builderRuntimeOperations = [
       "convertLocalStyleSourceToToken"
     ),
     mutationContract({
-      readNamespaces: ["instances", "styleSources", "styleSourceSelections"],
-      writeNamespaces: ["styleSources", "styleSourceSelections"],
+      readNamespaces: ["instances", ...styleNamespaces],
+      writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     }),
     styles.styleSourceConvertLocalToTokenInput,
     ({ state, input, context }) =>

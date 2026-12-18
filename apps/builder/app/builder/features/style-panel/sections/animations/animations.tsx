@@ -25,7 +25,6 @@ import {
   useOpenState,
 } from "~/builder/shared/collapsible-section";
 import { $selectedInstance } from "~/shared/nano-states";
-import { $styles } from "~/shared/sync/data-stores";
 import type { ComputedStyleDecl } from "~/shared/style-object-model";
 import { PropertySectionLabel } from "../../property-label";
 import { useComputedStyles } from "../../shared/model";
@@ -38,8 +37,6 @@ import {
   getAnimationItemName,
   getAnimationNameLayers,
   getAnimationPropertyLayers,
-  getAnimationRowTitle,
-  isLocalAnimationKeyframe,
   resetAnimationsSection,
   swapAnimationEntries,
   toggleAnimationEntry,
@@ -54,10 +51,9 @@ const getAnimationItemSummary = (
   styles: ComputedStyleDecl[],
   nameLayer: ReturnType<typeof getAnimationNameLayers>[number] | undefined,
   primaryCount: number,
-  index: number,
-  isLocal: boolean
+  index: number
 ) => {
-  const displayName = getAnimationRowTitle(nameLayer, index, isLocal);
+  const displayName = getAnimationItemName(nameLayer);
   const durationLayer = getAnimationPropertyLayers(
     styles,
     "animation-duration",
@@ -84,7 +80,6 @@ export const Section = () => {
   const [openIndex, setOpenIndex] = useState<number>();
   const readonly = useReadonly();
   const selectedInstance = useStore($selectedInstance);
-  const stylesMap = useStore($styles);
   const styles = useComputedStyles(animationLongHandProperties);
 
   useEffect(() => {
@@ -173,17 +168,11 @@ export const Section = () => {
             {nameLayers.map((nameItem, index) => {
               const id = String(index);
               const isHidden = nameItem.hidden === true;
-              const isLocal = isLocalAnimationKeyframe(
-                getAnimationItemName(nameItem),
-                stylesMap,
-                styles[0].source.styleSourceId
-              );
               const itemSummary = getAnimationItemSummary(
                 styles,
                 nameItem,
                 nameLayers.length,
-                index,
-                isLocal
+                index
               );
               return (
                 <FloatingPanel

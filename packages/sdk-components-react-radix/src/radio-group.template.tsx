@@ -24,6 +24,10 @@ import {
   width,
 } from "./shared/theme";
 import { iconEmbedStyle } from "./shared/styles";
+import {
+  zoomInKeyframes,
+  zoomOutKeyframes,
+} from "./shared/animation-keyframes";
 
 const createRadioGroupItem = ({
   value,
@@ -65,43 +69,23 @@ const createRadioGroupItem = ({
         `}
       >
         <RadioGroupIndicator
-          ws:style={css`
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            animation-duration: var(--radio-group-indicator-duration, 150ms);
-            animation-timing-function: var(
-              --radio-group-indicator-easing,
-              ease-out
-            );
-            &[data-state="checked"] {
-              animation-name: radio-indicator-in;
-            }
-            &[data-state="unchecked"] {
-              animation-name: radio-indicator-out;
-              animation-fill-mode: forwards;
-            }
-            @keyframes radio-indicator-in {
-              0% {
-                opacity: 0;
-                transform: scale(0.5);
+          ws:style={[
+            ...zoomInKeyframes,
+            ...zoomOutKeyframes,
+            ...css`
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              animation-duration: var(--radix-radio-group-duration, 150ms);
+              &[data-state="checked"] {
+                animation-name: zoom-in;
               }
-              100% {
-                opacity: 1;
-                transform: scale(1);
+              &[data-state="unchecked"] {
+                animation-name: zoom-out;
+                animation-fill-mode: forwards;
               }
-            }
-            @keyframes radio-indicator-out {
-              0% {
-                opacity: 1;
-                transform: scale(1);
-              }
-              100% {
-                opacity: 0;
-                transform: scale(0.5);
-              }
-            }
-          `}
+            `,
+          ]}
         >
           {setInstanceMeta(
             { label: "Indicator Icon" },

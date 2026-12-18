@@ -14,6 +14,7 @@ import {
   pasteStyleSourceTransfer,
 } from "./token-transfer";
 import {
+  parseLocalStyleTransferData,
   parseTagStyleTransferData,
   parseTokenTransferData,
 } from "./data-formats/token-css";
@@ -226,6 +227,98 @@ test("pastes Local styles into the selected instance and overwrites matching dec
   expect(pasted.styleSourceSelections?.get("box")?.values).toEqual([
     "target-local",
   ]);
+});
+
+test("excludes @keyframes when copying Global Root Local styles so transfer stays valid and non-root targets do not receive keyframes", () => {
+  const copied = copyStyleSourceTransfer(
+    {
+      assets: new Map(),
+      breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+      styleSources: new Map([
+        ["root-local", { type: "local", id: "root-local" }],
+      ]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+      ]),
+      styles: styleMap([
+        style("root-local", "base", "color", "red"),
+        {
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+              {
+                offset: 1,
+                styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+              },
+            ],
+          },
+        },
+      ]),
+    },
+    { styleSourceId: "root-local", sourceType: "local" }
+  );
+
+  expect(copied.data).not.toContain("@keyframes");
+  const parsed = parseLocalStyleTransferData(copied.data);
+  expect(parsed.valid).toBe(true);
+  if (parsed.valid) {
+    expect(
+      parsed.data.fragment.styles.some((item) =>
+        item.property.startsWith("@keyframes ")
+      )
+    ).toBe(false);
+  }
+
+  const target = {
+    assets: new Map(),
+    instances: new Map([
+      [
+        "box",
+        {
+          type: "instance" as const,
+          id: "box",
+          component: "Box",
+          children: [],
+        },
+      ],
+    ]),
+    breakpoints: new Map([
+      ["target-base", { id: "target-base", label: "Base" }],
+    ]),
+    styleSources: new Map([
+      ["target-local", { type: "local" as const, id: "target-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      ["box", { instanceId: "box", values: ["target-local"] }],
+    ]),
+    styles: new Map<string, StyleDecl>(),
+  };
+  const mutation = pasteStyleSourceTransfer(target, {
+    data: copied.data,
+    instanceId: "box",
+  });
+  const pasted = applyBuilderPatchTransactions(target, [
+    { id: "paste", payload: mutation.payload },
+  ]).state;
+  expect(pasted.styles?.get("target-local:target-base:color:")?.value).toEqual({
+    type: "keyword",
+    value: "red",
+  });
+  expect(
+    Array.from(pasted.styles?.values() ?? []).some((item) =>
+      item.property.startsWith("@keyframes ")
+    )
+  ).toBe(false);
 });
 
 test("creates one Local source when pasting into an instance without one", () => {

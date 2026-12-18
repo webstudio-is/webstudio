@@ -12,6 +12,7 @@ import {
   token,
   ws,
 } from "@webstudio-is/template";
+import { isKeyframesProperty } from "@webstudio-is/css-engine";
 import { hasUnsupportedCssTemplateRules } from "@webstudio-is/css-data";
 import { getComponentByJsxName, getComponentJsxName } from "@webstudio-is/sdk";
 import { componentsById } from "@webstudio-is/sdk-components-registry/components";
@@ -21,10 +22,16 @@ const css = (strings: TemplateStringsArray, ...values: string[]) => {
   const source = String.raw({ raw: strings }, ...values);
   if (hasUnsupportedCssTemplateRules(source)) {
     throw new TemplateValidationError(
-      "css templates do not support selectors or unsupported at-rules. Use declarations, @media, and @keyframes rules only."
+      "css templates do not support selectors or unsupported at-rules. Use declarations and @media rules only."
     );
   }
-  return parseTemplateCss(source);
+  const declarations = parseTemplateCss(source);
+  if (declarations.some((decl) => isKeyframesProperty(decl.property))) {
+    throw new TemplateValidationError(
+      "Global keyframes can only be defined on Global Root"
+    );
+  }
+  return declarations;
 };
 
 const directComponentBindings = Object.fromEntries(

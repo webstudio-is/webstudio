@@ -12,10 +12,10 @@ import {
 } from "@webstudio-is/design-system";
 import { EllipsesIcon } from "@webstudio-is/icons";
 import {
-  getKeyframesId,
+  getKeyframesName,
   hyphenateProperty,
-  isAllowedKeyframesScope,
   isKeyframesProperty,
+  isValidKeyframesName,
   toValue,
   type CssProperty,
   type CssStyleMap,
@@ -58,8 +58,6 @@ import { useReadonly } from "../../shared/readonly";
 import { StyleBlockEditor } from "./style-block-editor";
 import {
   getOwnedEditableKeyframes,
-  getOwnedGlobalKeyframePropertiesByName,
-  getOwnedLocalKeyframeProperties,
   type ApplyKeyframesChanges,
 } from "./keyframes-css";
 import type { ApplyChanges } from "~/builder/shared/css-editor/style-block-parse";
@@ -130,7 +128,7 @@ export const Section = () => {
   const isReadonly = readonly || isStyleSourceLocked(selectedStyleSource);
   const allowGlobalKeyframes =
     selectedInstance?.id === ROOT_INSTANCE_ID &&
-    selectedStyleSource?.type !== "tag";
+    selectedStyleSource?.type === "local";
   const hasActivePreviewRef = useRef(false);
 
   useEffect(() => {
@@ -165,22 +163,6 @@ export const Section = () => {
           breakpointId: selectedBreakpoint.id,
           allowGlobalNames: allowGlobalKeyframes,
         });
-
-  const ownedLocalKeyframeProperties =
-    styleSourceSelector === undefined
-      ? new Set<KeyframesProperty>()
-      : getOwnedLocalKeyframeProperties(
-          styles,
-          styleSourceSelector.styleSourceId
-        );
-
-  const ownedGlobalKeyframePropertiesByName =
-    styleSourceSelector === undefined
-      ? new Map<string, KeyframesProperty>()
-      : getOwnedGlobalKeyframePropertiesByName(
-          styles,
-          styleSourceSelector.styleSourceId
-        );
 
   const isCurrentSelection = () =>
     selectionKey !== undefined && selectionKey === getStyleBlockSelectionKey();
@@ -235,10 +217,7 @@ export const Section = () => {
       const initialParsed = initialParsedMap.get(property);
       const isSameValue =
         initialParsed !== undefined &&
-        toValue(initialParsed) === toValue(value) &&
-        (initialParsed.type !== "keyframes" ||
-          value.type !== "keyframes" ||
-          initialParsed.name === value.name);
+        toValue(initialParsed) === toValue(value);
       if (previous === undefined || !isSameValue) {
         batch.setProperty(property, propertyOptions)(value);
         applied.set(property, value);
@@ -276,12 +255,9 @@ export const Section = () => {
             mentionedProperties: keyframeChanges.mentionedProperties,
             canDelete: keyframeChanges.canDelete,
             stateless: true,
-            canSet: (property, value) =>
-              isAllowedKeyframesScope(
-                getKeyframesId(property),
-                value,
-                allowGlobalKeyframes
-              ),
+            canSet: (property) =>
+              allowGlobalKeyframes &&
+              isValidKeyframesName(getKeyframesName(property)),
           });
 
     clearEphemeralPreview();
@@ -339,16 +315,14 @@ export const Section = () => {
         blockKeyframes.map(({ property, value }) => [property, value])
       );
       for (const [property, value] of previewKeyframes) {
-        const id = getKeyframesId(property);
-        if (!isAllowedKeyframesScope(id, value, allowGlobalKeyframes)) {
+        if (
+          !allowGlobalKeyframes ||
+          !isValidKeyframesName(getKeyframesName(property))
+        ) {
           continue;
         }
         const saved = savedKeyframes.get(property);
-        if (
-          saved === undefined ||
-          toValue(saved) !== toValue(value) ||
-          saved.name !== value.name
-        ) {
+        if (saved === undefined || toValue(saved) !== toValue(value)) {
           ephemeralStyles.push({
             breakpointId: selectedBreakpoint.id,
             styleSourceId: styleSourceSelector.styleSourceId,
@@ -429,9 +403,6 @@ export const Section = () => {
             inline
             declarations={blockDeclarations}
             keyframes={blockKeyframes}
-            localKeyframeProperties={ownedLocalKeyframeProperties}
-            globalKeyframePropertiesByName={ownedGlobalKeyframePropertiesByName}
-            globalIdNamespace={styleSourceSelector?.styleSourceId}
             globalKeyframes={visibleAdvancedGlobalKeyframes}
             allowGlobalKeyframes={allowGlobalKeyframes}
             sourceDeclarations={visibleAdvancedStyleDeclarations}
@@ -448,9 +419,6 @@ export const Section = () => {
           key={selectionKey}
           declarations={blockDeclarations}
           keyframes={blockKeyframes}
-          localKeyframeProperties={ownedLocalKeyframeProperties}
-          globalKeyframePropertiesByName={ownedGlobalKeyframePropertiesByName}
-          globalIdNamespace={styleSourceSelector?.styleSourceId}
           globalKeyframes={visibleAdvancedGlobalKeyframes}
           allowGlobalKeyframes={allowGlobalKeyframes}
           sourceDeclarations={visibleAdvancedStyleDeclarations}

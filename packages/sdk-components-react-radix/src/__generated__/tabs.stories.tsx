@@ -77,15 +77,7 @@ const Story = {
     padding: 0px
   }
 }
-@keyframes k1d8by0c {
-  0% {
-    opacity: 0
-  }
-  100% {
-    opacity: 1
-  }
-}
-@keyframes k1nqpzr3 {
+@keyframes fade-in {
   0% {
     opacity: 0
   }
@@ -183,27 +175,25 @@ const Story = {
   }
   .w-tab-content-1 {
     margin-top: 0.5rem;
-    animation-duration: var(--tabs-content-duration, 150ms);
-    animation-timing-function: var(--tabs-content-easing, ease-out)
+    animation-duration: var(--radix-tabs-duration, 150ms)
   }
   .w-tab-content-1:focus-visible {
     box-shadow: 0 0 0 2px rgb(255 255 255 / 1), 0 0 0 calc(2px + 2px) rgb(148,163,184);
     outline: medium none currentcolor
   }
   .w-tab-content-1[data-state="active"] {
-    animation-name: k1d8by0c
+    animation-name: fade-in
   }
   .w-tab-content-2 {
     margin-top: 0.5rem;
-    animation-duration: var(--tabs-content-duration, 150ms);
-    animation-timing-function: var(--tabs-content-easing, ease-out)
+    animation-duration: var(--radix-tabs-duration, 150ms)
   }
   .w-tab-content-2:focus-visible {
     box-shadow: 0 0 0 2px rgb(255 255 255 / 1), 0 0 0 calc(2px + 2px) rgb(148,163,184);
     outline: medium none currentcolor
   }
   .w-tab-content-2[data-state="active"] {
-    animation-name: k1nqpzr3
+    animation-name: fade-in
   }
 }
       `}

@@ -2,11 +2,10 @@ import { kebabCase } from "change-case";
 import {
   createRegularStyleSheet,
   generateAtomic,
-  getKeyframesCssName,
-  getKeyframesId,
-  isAllowedKeyframesScope,
+  getKeyframesName,
   isKeyframesProperty,
   isStatelessKeyframesState,
+  isValidKeyframesName,
   type KeyframesProperty,
   type KeyframesValue,
   type NestingRule,
@@ -37,23 +36,13 @@ type RenderableKeyframesStyleDecl = StyleDecl & {
 };
 
 const isRenderableKeyframesDecl = (
-  styleDecl: StyleDecl,
-  allowGlobalNames: boolean
-): styleDecl is RenderableKeyframesStyleDecl => {
-  if (
-    isKeyframesProperty(styleDecl.property) === false ||
-    styleDecl.value.type !== "keyframes" ||
-    styleDecl.value.hidden === true ||
-    isStatelessKeyframesState(styleDecl.state) === false
-  ) {
-    return false;
-  }
-  return isAllowedKeyframesScope(
-    getKeyframesId(styleDecl.property),
-    styleDecl.value,
-    allowGlobalNames
-  );
-};
+  styleDecl: StyleDecl
+): styleDecl is RenderableKeyframesStyleDecl =>
+  isKeyframesProperty(styleDecl.property) &&
+  styleDecl.value.type === "keyframes" &&
+  styleDecl.value.hidden !== true &&
+  isStatelessKeyframesState(styleDecl.state) &&
+  isValidKeyframesName(getKeyframesName(styleDecl.property));
 
 export const addKeyframesRules = ({
   sheet,
@@ -71,32 +60,25 @@ export const addKeyframesRules = ({
   >();
 
   for (const styleDecl of styles) {
-    const isRootSource = rootStyleSourceIds.has(styleDecl.styleSourceId);
-    if (isRenderableKeyframesDecl(styleDecl, isRootSource) === false) {
+    if (
+      rootStyleSourceIds.has(styleDecl.styleSourceId) === false ||
+      isRenderableKeyframesDecl(styleDecl) === false
+    ) {
       continue;
     }
-    if (isRootSource) {
-      let list = rootKeyframesBySourceId.get(styleDecl.styleSourceId);
-      if (list === undefined) {
-        list = [];
-        rootKeyframesBySourceId.set(styleDecl.styleSourceId, list);
-      }
-      list.push(styleDecl);
-    } else {
-      sheet.setKeyframesRule(
-        getStyleDeclKey(styleDecl),
-        getKeyframesCssName(styleDecl.property, styleDecl.value),
-        styleDecl.value,
-        styleDecl.breakpointId
-      );
+    let list = rootKeyframesBySourceId.get(styleDecl.styleSourceId);
+    if (list === undefined) {
+      list = [];
+      rootKeyframesBySourceId.set(styleDecl.styleSourceId, list);
     }
+    list.push(styleDecl);
   }
 
   for (const styleSourceId of rootStyleSourceOrder) {
     for (const styleDecl of rootKeyframesBySourceId.get(styleSourceId) ?? []) {
       sheet.setKeyframesRule(
         getStyleDeclKey(styleDecl),
-        getKeyframesCssName(styleDecl.property, styleDecl.value),
+        getKeyframesName(styleDecl.property),
         styleDecl.value,
         styleDecl.breakpointId
       );
@@ -247,34 +229,21 @@ export const generateCss = ({
   userSheet.setTransformer(imageValueTransformer);
   tagStyleSheet.setTransformer(imageValueTransformer);
 
-  const usedStyleSourceIds = new Set<string>();
-  const rootStyleSourceOrder =
-    styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? [];
-  for (const source of styleSources.values()) {
-    if (source.type === "tag") {
-      usedStyleSourceIds.add(source.id);
-    }
-  }
-  for (const selection of styleSourceSelections.values()) {
-    if (
-      selection.instanceId === ROOT_INSTANCE_ID ||
-      instances.has(selection.instanceId)
-    ) {
-      for (const styleSourceId of selection.values) {
-        usedStyleSourceIds.add(styleSourceId);
-      }
-    }
-  }
+  const rootLocalStyleSourceOrder = (
+    styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
+  ).filter(
+    (styleSourceId) => styleSources.get(styleSourceId)?.type === "local"
+  );
+  const rootLocalStyleSourceIds = new Set(rootLocalStyleSourceOrder);
 
-  const tagKeyframes: StyleDecl[] = [];
-  const userKeyframes: StyleDecl[] = [];
+  const rootKeyframes: StyleDecl[] = [];
   for (const styleDecl of styles.values()) {
     const styleSource = styleSources.get(styleDecl.styleSourceId);
     const isTagStyleSource = styleSource?.type === "tag";
     const sheet = isTagStyleSource ? tagStyleSheet : userSheet;
     if (isKeyframesProperty(styleDecl.property)) {
-      if (usedStyleSourceIds.has(styleDecl.styleSourceId)) {
-        (isTagStyleSource ? tagKeyframes : userKeyframes).push(styleDecl);
+      if (rootLocalStyleSourceIds.has(styleDecl.styleSourceId)) {
+        rootKeyframes.push(styleDecl);
       }
       continue;
     }
@@ -287,14 +256,9 @@ export const generateCss = ({
     });
   }
   addKeyframesRules({
-    sheet: tagStyleSheet,
-    styles: tagKeyframes,
-    rootStyleSourceOrder: [],
-  });
-  addKeyframesRules({
     sheet: userSheet,
-    styles: userKeyframes,
-    rootStyleSourceOrder,
+    styles: rootKeyframes,
+    rootStyleSourceOrder: rootLocalStyleSourceOrder,
   });
 
   for (const source of styleSources.values()) {

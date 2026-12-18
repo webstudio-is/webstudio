@@ -6,6 +6,7 @@ import {
   isBareCssStylesheet,
   parseClassBasedSelector,
   parseCss,
+  parseCssKeyframes,
   parseSingleCssDeclaration,
   parseMediaQuery,
 } from "./parse-css";
@@ -27,6 +28,14 @@ test("single declaration parser rejects recovered syntax errors", () => {
   expect(
     parseSingleCssDeclaration("color:rgb(1, 2, 3", "color").errors.length
   ).toBeGreaterThan(0);
+});
+
+test("rejects non-standard :local() keyframe syntax", () => {
+  const css =
+    "@keyframes :local(fade-in) { from { opacity: 0; } to { opacity: 1; } }";
+
+  expect(hasCssSyntaxError(css)).toBe(true);
+  expect(parseCssKeyframes(css, new Map())).toEqual([]);
 });
 
 test.each([

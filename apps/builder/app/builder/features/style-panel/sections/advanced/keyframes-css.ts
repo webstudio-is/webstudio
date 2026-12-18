@@ -6,20 +6,16 @@ import {
   getCssSyntaxErrorDetails,
   isValidDeclaration,
   parseCss,
+  parseValidatedCssAst,
   parseKeyframesAtrule,
   shorthandProperties,
 } from "@webstudio-is/css-data";
 import {
   calcKeyframeOffsets,
-  createKeyframesId,
   formatKeyframeOffset,
-  getKeyframesCssName,
-  getKeyframesId,
+  getKeyframesName,
   hyphenateProperty,
-  isAllowedKeyframesScope,
-  isGlobalKeyframesValue,
   isKeyframesProperty,
-  isLocalKeyframesValue,
   isStatelessKeyframesState,
   isValidKeyframesName,
   toKeyframesProperty,
@@ -71,6 +67,9 @@ export const getOwnedEditableKeyframes = (
     allowGlobalNames: boolean;
   }
 ): Array<{ property: KeyframesProperty; value: KeyframesValue }> => {
+  if (!allowGlobalNames) {
+    return [];
+  }
   const owned: Array<{ property: KeyframesProperty; value: KeyframesValue }> =
     [];
   for (const declaration of styles.values()) {
@@ -84,51 +83,13 @@ export const getOwnedEditableKeyframes = (
     ) {
       continue;
     }
-    const id = getKeyframesId(declaration.property);
-    if (!isAllowedKeyframesScope(id, declaration.value, allowGlobalNames)) {
+    if (!isValidKeyframesName(getKeyframesName(declaration.property))) {
       continue;
     }
     owned.push({
       property: declaration.property,
       value: declaration.value,
     });
-  }
-  return owned;
-};
-
-export const getOwnedLocalKeyframeProperties = (
-  styles: ReadonlyMap<string, StyleDecl>,
-  styleSourceId: string
-): Set<KeyframesProperty> => {
-  const owned = new Set<KeyframesProperty>();
-  for (const declaration of styles.values()) {
-    if (
-      declaration.styleSourceId === styleSourceId &&
-      isStatelessKeyframesState(declaration.state) &&
-      isKeyframesProperty(declaration.property) &&
-      isLocalKeyframesValue(declaration.value)
-    ) {
-      owned.add(declaration.property);
-    }
-  }
-  return owned;
-};
-
-export const getOwnedGlobalKeyframePropertiesByName = (
-  styles: ReadonlyMap<string, StyleDecl>,
-  styleSourceId: string
-): Map<string, KeyframesProperty> => {
-  const owned = new Map<string, KeyframesProperty>();
-  for (const declaration of styles.values()) {
-    if (
-      declaration.styleSourceId === styleSourceId &&
-      isStatelessKeyframesState(declaration.state) &&
-      isKeyframesProperty(declaration.property) &&
-      isGlobalKeyframesValue(declaration.value) &&
-      !owned.has(declaration.value.name)
-    ) {
-      owned.set(declaration.value.name, declaration.property);
-    }
   }
   return owned;
 };
@@ -140,7 +101,7 @@ export const formatKeyframesRule = (
   if (value.hidden === true) {
     return;
   }
-  const header = toKeyframesProperty(getKeyframesCssName(property, value));
+  const header = toKeyframesProperty(getKeyframesName(property));
   const offsets = calcKeyframeOffsets(value.value);
   const frames = value.value.map((keyframe, index) => {
     const styles = Object.entries(keyframe.styles)
@@ -173,29 +134,6 @@ export const formatKeyframesBlock = (
   return rules.join("\n\n");
 };
 
-const resolveKeyframesRuleProperty = (
-  rawName: string,
-  options: {
-    localKeyframeProperties?: ReadonlySet<KeyframesProperty>;
-    globalKeyframePropertiesByName?: ReadonlyMap<string, KeyframesProperty>;
-    globalIdNamespace?: string;
-  }
-): { property: KeyframesProperty; isLocal: boolean } => {
-  const literalProperty = toKeyframesProperty(rawName);
-  if (options.localKeyframeProperties?.has(literalProperty)) {
-    return { property: literalProperty, isLocal: true };
-  }
-  const existingGlobalProperty =
-    options.globalKeyframePropertiesByName?.get(rawName);
-  if (existingGlobalProperty !== undefined) {
-    return { property: existingGlobalProperty, isLocal: false };
-  }
-  const id = createKeyframesId(
-    `${options.globalIdNamespace ?? "global"}:global:${rawName}`
-  );
-  return { property: toKeyframesProperty(id), isLocal: false };
-};
-
 const createKeyframesRuleRange = (
   node: csstree.Atrule,
   name: string,
@@ -221,15 +159,15 @@ export const extractKeyframesRuleRanges = (
   source: string,
   options: {
     allowGlobalNames?: boolean;
-    localKeyframeProperties?: ReadonlySet<KeyframesProperty>;
-    globalKeyframePropertiesByName?: ReadonlyMap<string, KeyframesProperty>;
-    globalIdNamespace?: string;
   } = {}
 ): KeyframesRuleRange[] => {
   if (source.trim() === "") {
     return [];
   }
   const allowGlobalNames = options.allowGlobalNames ?? true;
+  if (!allowGlobalNames) {
+    return [];
+  }
   let ast: csstree.CssNode;
   try {
     ast = csstree.parse(source, { positions: true });
@@ -252,12 +190,13 @@ export const extractKeyframesRuleRanges = (
     if (name === undefined || isValidKeyframesName(name) === false) {
       continue;
     }
-    const resolved = resolveKeyframesRuleProperty(name, options);
-    if (allowGlobalNames === false && resolved.isLocal === false) {
-      continue;
-    }
     ruleRanges.push(
-      createKeyframesRuleRange(node, name, resolved.property, source.length)
+      createKeyframesRuleRange(
+        node,
+        name,
+        toKeyframesProperty(name),
+        source.length
+      )
     );
   }
   return ruleRanges;
@@ -369,9 +308,6 @@ export const parseKeyframesBlock = (
   options: {
     cssVars?: Map<string, string>;
     allowGlobalNames?: boolean;
-    localKeyframeProperties?: ReadonlySet<KeyframesProperty>;
-    globalKeyframePropertiesByName?: ReadonlyMap<string, KeyframesProperty>;
-    globalIdNamespace?: string;
   } = {}
 ): ParsedKeyframesBlock => {
   const cssVars = options.cssVars ?? new Map<string, string>();
@@ -406,19 +342,24 @@ export const parseKeyframesBlock = (
   let ast: csstree.CssNode;
   let parseErrorCount = 0;
   try {
-    ast = csstree.parse(source, {
-      positions: true,
-      onParseError: (error) => {
-        canDelete = false;
-        parseErrorCount += 1;
-        pushPointDiagnostic(
-          diagnostics,
-          source.length,
-          error.offset,
-          error.message
-        );
-      },
-    });
+    const validated = parseValidatedCssAst(source);
+    if (validated.ast !== undefined) {
+      ast = validated.ast;
+    } else {
+      ast = csstree.parse(source, {
+        positions: true,
+        onParseError: (error) => {
+          canDelete = false;
+          parseErrorCount += 1;
+          pushPointDiagnostic(
+            diagnostics,
+            source.length,
+            error.offset,
+            error.message
+          );
+        },
+      });
+    }
   } catch (error) {
     return {
       keyframes,
@@ -473,12 +414,12 @@ export const parseKeyframesBlock = (
     }
 
     const rawName = extractKeyframesNameToken(node);
-    const resolved =
+    const property =
       rawName !== undefined && isValidKeyframesName(rawName)
-        ? resolveKeyframesRuleProperty(rawName, options)
+        ? toKeyframesProperty(rawName)
         : undefined;
-    if (resolved !== undefined) {
-      mentionedProperties.add(resolved.property);
+    if (property !== undefined) {
+      mentionedProperties.add(property);
     }
 
     const headerTo =
@@ -495,7 +436,7 @@ export const parseKeyframesBlock = (
       continue;
     }
 
-    if (rawName === undefined || resolved === undefined) {
+    if (rawName === undefined || property === undefined) {
       canDelete = false;
       diagnostics.push({
         from,
@@ -506,7 +447,7 @@ export const parseKeyframesBlock = (
       continue;
     }
 
-    if (!allowGlobalNames && !resolved.isLocal) {
+    if (!allowGlobalNames) {
       canDelete = false;
       diagnostics.push({
         from,
@@ -518,7 +459,7 @@ export const parseKeyframesBlock = (
     }
 
     ruleRanges.push(
-      createKeyframesRuleRange(node, rawName, resolved.property, source.length)
+      createKeyframesRuleRange(node, rawName, property, source.length)
     );
 
     if (wholeSyntaxError !== undefined) {
@@ -589,16 +530,12 @@ export const parseKeyframesBlock = (
       continue;
     }
 
-    const parsedProperty = resolved.property;
-    const previousRange = previousValidRanges.get(parsedProperty);
+    const previousRange = previousValidRanges.get(property);
     if (previousRange !== undefined) {
       overriddenRanges.push(previousRange);
     }
-    previousValidRanges.set(parsedProperty, { from, to });
-    keyframes.set(
-      parsedProperty,
-      resolved.isLocal ? parsed.value : { ...parsed.value, name: parsed.name }
-    );
+    previousValidRanges.set(property, { from, to });
+    keyframes.set(property, parsed.value);
   }
 
   return {

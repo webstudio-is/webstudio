@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { keywordValues } from "@webstudio-is/css-data";
+import { isValidDeclaration, keywordValues } from "@webstudio-is/css-data";
 import {
   cssWideKeywords,
   toValue,
@@ -106,17 +106,20 @@ export const EasingInput = ({
   "aria-label": ariaLabel,
   value,
   defaultValue = "ease",
+  disabled,
   onChange,
 }: {
   id?: string;
   "aria-label"?: string;
   value: string | undefined;
   defaultValue?: string;
+  disabled?: boolean;
   onChange: (value: string | undefined, isEphemeral: boolean) => void;
 }) => (
   <ValidatedCssValueInput
     id={id}
     aria-label={ariaLabel}
+    disabled={disabled}
     value={
       value === undefined
         ? { type: "keyword", value: defaultValue }
@@ -132,7 +135,11 @@ export const EasingInput = ({
         })),
       ...$availableUnitVariables.get(),
     ]}
-    onValidate={(_, rawValue) => ({ success: true, data: rawValue })}
+    onValidate={(_, rawValue) =>
+      isValidDeclaration("animation-timing-function", rawValue)
+        ? { success: true, data: rawValue }
+        : { success: false }
+    }
     onChange={onChange}
     onHighlight={onChange}
   />

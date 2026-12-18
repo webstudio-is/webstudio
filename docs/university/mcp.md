@@ -216,7 +216,7 @@ Rules:
 - Inside the Webstudio monorepo, replace `webstudio` in the examples above with `node packages/cli/local.js`, for example `node packages/cli/local.js meta.index`.
 - For a simple authored/styled section, run `meta.index`, then `meta.get-more-tools '{"tools":["insert-fragment"]}'`, then `insert-fragment`. Do not grep source files, dump full MCP resources, or write parser scripts first.
 - In `insert-fragment` JSX, use ``ws:style={css`...`}`` for Webstudio-native CSS, or use React-style object syntax such as `style={{ padding: 24 }}` when that is simpler. Both forms create editable Webstudio style data.
-- `css` templates accept declarations, `@media` rules, and `@keyframes` rules (non-root `@keyframes` are automatically scoped and linked to matching `animation`/`animation-name` declarations). Do not put selectors or unsupported at-rules such as `@import` or `@supports` inside them. For scroll/view-driven animations, use direct animation component identifiers such as `<AnimateChildren>`; `animation` is accepted only as legacy input and is not a callable CSS keyframes helper.
+- `css` templates accept declarations and `@media` rules. Do not put `@keyframes` rules, selectors, or unsupported at-rules such as `@import` or `@supports` inside them; inspect existing Global Root (`":root"`) `@keyframes` with `get-styles`, reuse a suitable existing definition where possible, author new global `@keyframes` only on Global Root (`":root"`) via `update-styles`, and reference them via `animation` / `animation-name`. For scroll/view-driven animations, use direct animation component identifiers such as `<AnimateChildren>`; `animation` is accepted only as legacy input and is not a callable CSS keyframes helper.
 - Do not access host globals or dynamic code APIs in JSX fragments, including `process`, `globalThis`, `eval`, `Function`, or `constructor`.
 - Use Webstudio prop names such as `class` and `for`; do not use React aliases `className` or `htmlFor`.
 - Use Webstudio actions for event/action props, for example `onClick={new ActionValue(["event"], expression\`console.log(event)\`)}`. Do not pass JavaScript functions such as `onClick={() => ...}`.
@@ -1967,7 +1967,7 @@ source of truth. For tools with no required arguments, pass `{}`.
   "instanceIds": [
     ":root"
   ],
-  "property": "@keyframes bounce",
+  "propertyFilter": "@keyframes ",
   "verbose": true
 }
 ```
@@ -1975,9 +1975,9 @@ source of truth. For tools with no required arguments, pass `{}`.
 ```json
 {
   "instanceIds": [
-    "instance-id"
+    ":root"
   ],
-  "propertyFilter": "@keyframes ",
+  "property": "@keyframes bounce",
   "verbose": true
 }
 ```
@@ -2005,17 +2005,6 @@ source of truth. For tools with no required arguments, pass `{}`.
     {
       "instanceId": "instance-id",
       "css": "animation: bounce 1s ease-in-out infinite;"
-    }
-  ]
-}
-```
-
-```json
-{
-  "updates": [
-    {
-      "instanceId": "instance-id",
-      "css": "@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } } animation: fade-in 300ms ease-out;"
     }
   ]
 }

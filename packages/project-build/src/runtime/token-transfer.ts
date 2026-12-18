@@ -1,4 +1,4 @@
-import { toValue } from "@webstudio-is/css-engine";
+import { isKeyframesProperty, toValue } from "@webstudio-is/css-engine";
 import {
   createId,
   getTagFromStyleId,
@@ -120,7 +120,9 @@ const copyStyleSource = (
     );
   }
   const tokenStyles = Array.from(styles.values()).filter(
-    (style) => style.styleSourceId === source.id
+    (style) =>
+      style.styleSourceId === source.id &&
+      (kind !== "local" || isKeyframesProperty(style.property) === false)
   );
   const rootSourceOrder = new Map([[getTagStyleId("html"), -1]]);
   for (const [index, id] of (

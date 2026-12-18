@@ -30,6 +30,10 @@ import {
 } from "./shared/theme";
 import { ChevronDownIcon } from "@webstudio-is/icons/svg";
 import { iconEmbedStyle } from "./shared/styles";
+import {
+  collapseUpKeyframes,
+  expandDownKeyframes,
+} from "./shared/animation-keyframes";
 
 const createAccordionItem = (triggerText: string, contentText: string) => {
   return (
@@ -86,40 +90,38 @@ const createAccordionItem = (triggerText: string, contentText: string) => {
         </AccordionTrigger>
       </AccordionHeader>
       <AccordionContent
+        forceMount={true}
         // overflow-hidden text-sm data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down
         // pb-4 pt-0
-        ws:style={css`
-          overflow: hidden;
-          font-size: ${fontSize.sm};
-          line-height: ${fontSizeLineHeight.sm};
-          animation-duration: var(--accordion-content-duration, 200ms);
-          animation-timing-function: var(--accordion-content-easing, ease-out);
-          &[data-state="closed"] {
-            animation-name: accordion-up;
-            animation-fill-mode: forwards;
-          }
-          &[data-state="open"] {
-            animation-name: accordion-down;
-          }
-          @keyframes accordion-down {
-            0% {
-              height: 0;
+        ws:style={[
+          ...expandDownKeyframes,
+          ...collapseUpKeyframes,
+          ...css`
+            display: grid;
+            overflow: hidden;
+            font-size: ${fontSize.sm};
+            line-height: ${fontSizeLineHeight.sm};
+            animation-duration: var(--radix-accordion-duration, 200ms);
+            &[data-state="closed"] {
+              grid-template-rows: 0fr;
+              animation-name: collapse-up;
+              animation-fill-mode: forwards;
             }
-            100% {
-              height: var(--radix-accordion-content-height);
+            &[data-state="open"] {
+              grid-template-rows: 1fr;
+              animation-name: expand-down;
             }
-          }
-          @keyframes accordion-up {
-            0% {
-              height: var(--radix-accordion-content-height);
-            }
-            100% {
-              height: 0;
-            }
-          }
-        `}
+          `,
+        ]}
       >
-        {new PlaceholderValue(contentText)}
+        <Box
+          ws:style={css`
+            min-height: 0;
+            overflow: hidden;
+          `}
+        >
+          {new PlaceholderValue(contentText)}
+        </Box>
       </AccordionContent>
     </AccordionItem>
   );

@@ -478,11 +478,11 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "get-styles",
     description:
-      "List style declarations, including local keyframes on an instance or global keyframes on the virtual root",
+      'List style declarations, including global @keyframes defined on Global Root (":root")',
     examples: [
       "webstudio get-styles --instance instance-id --json",
+      'MCP tool: get-styles {"instanceIds":[":root"],"propertyFilter":"@keyframes ","verbose":true}',
       'MCP tool: get-styles {"instanceIds":[":root"],"property":"@keyframes bounce","verbose":true}',
-      'MCP tool: get-styles {"instanceIds":["instance-id"],"propertyFilter":"@keyframes ","verbose":true}',
     ],
   },
   {
@@ -496,12 +496,11 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "update-styles",
     description:
-      "Create or update style declarations with standard CSS strings (preferred) or structured JSON StyleValue entries, including global @keyframes on :root and auto-scoped private @keyframes on an instance",
+      'Create or update style declarations with standard CSS strings (preferred) or structured JSON StyleValue entries. CSS @keyframes are global and defined only on Global Root (":root"); inspect existing :root @keyframes with get-styles first and reuse a suitable definition before authoring a new one on ":root".',
     requiredOptions: ["input", "json"],
     examples: [
       "webstudio update-styles --input styles.json --json",
       'MCP tool: update-styles {"updates":[{"instanceId":":root","css":"@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }"},{"instanceId":"instance-id","css":"animation: bounce 1s ease-in-out infinite;"}]}',
-      'MCP tool: update-styles {"updates":[{"instanceId":"instance-id","css":"@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } } animation: fade-in 300ms ease-out;"}]}',
     ],
   },
   {

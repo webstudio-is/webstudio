@@ -704,18 +704,15 @@ Commands:
 
 ## Create and use keyframe animations
 
-Prefer standard CSS strings in `update-styles` (or `ws:style={css\`...\`}`in`insert-fragment`) instead of hand-writing JSON `StyleValue` objects.
+Prefer standard CSS strings in `update-styles` instead of hand-writing JSON `StyleValue` objects.
 
-Use the virtual root (`":root"`) to define a reusable global `@keyframes <name>` rule with its literal name, then reference that name with `animation` or `animation-name` on animated elements.
-
-For a private animation on an element, write a normal human-readable `@keyframes <name>` rule and matching `animation` / `animation-name` CSS directly on that element. Webstudio automatically generates the scoped internal local keyframe identifier and rewrites matching animation references on that element — do not invent hashes manually. Structured `{ property, value }` JSON updates remain supported for compatibility.
+CSS `@keyframes` are standard named global CSS rules and can only be defined on Global Root (`":root"`). Whenever keyframe motion is needed, inspect existing `:root` `@keyframes` with `get-styles` first and reuse a suitable existing definition where possible. Only author a new `@keyframes <name>` rule on `":root"` when no suitable definition exists, then reference its literal name with `animation` or `animation-name` on animated elements. Do not define `@keyframes` on non-root instances, design tokens, or tag styles, and never invent hashes. Structured `{ property, value }` JSON updates on `":root"` remain supported.
 
 Commands:
 
-- MCP tool: update-styles {"updates":[{"instanceId":":root","css":"@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }"},{"instanceId":"<instanceId>","css":"animation: bounce 1s ease-in-out infinite;"}]}
-- MCP tool: update-styles {"updates":[{"instanceId":"<instanceId>","css":"@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } } animation: fade-in 300ms ease-out;"}]}
+- MCP tool: get-styles {"instanceIds":[":root"],"propertyFilter":"@keyframes ","verbose":true}
 - MCP tool: get-styles {"instanceIds":[":root"],"property":"@keyframes bounce","verbose":true}
-- MCP tool: get-styles {"instanceIds":["<instanceId>"],"propertyFilter":"@keyframes ","verbose":true}
+- MCP tool: update-styles {"updates":[{"instanceId":":root","css":"@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }"},{"instanceId":"<instanceId>","css":"animation: bounce 1s ease-in-out infinite;"}]}
 
 ## Delete local styles
 

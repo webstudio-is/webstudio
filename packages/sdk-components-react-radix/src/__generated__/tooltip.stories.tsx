@@ -58,24 +58,20 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes k3a56ap {
+@keyframes fade-in {
   0% {
-    opacity: 0;
-    transform: scale(0.95)
+    opacity: 0
   }
   100% {
-    opacity: 1;
-    transform: scale(1)
+    opacity: 1
   }
 }
-@keyframes ksa3om9 {
+@keyframes fade-out {
   0% {
-    opacity: 1;
-    transform: scale(1)
+    opacity: 1
   }
   100% {
-    opacity: 0;
-    transform: scale(0.95)
+    opacity: 0
   }
 }
 @media all {
@@ -128,19 +124,17 @@ const Story = {
     line-height: 1.25rem;
     color: rgb(2 8 23 / 1);
     box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
-    transform-origin: var(--radix-tooltip-content-transform-origin);
-    animation-duration: var(--tooltip-content-duration, 150ms);
-    animation-timing-function: var(--tooltip-content-easing, cubic-bezier(0.16, 1, 0.3, 1))
+    animation-duration: var(--radix-tooltip-duration, 200ms)
   }
   .w-tooltip-content-1[data-state="closed"] {
-    animation-name: ksa3om9;
+    animation-name: fade-out;
     animation-fill-mode: forwards
   }
   .w-tooltip-content-1[data-state="delayed-open"] {
-    animation-name: k3a56ap
+    animation-name: fade-in
   }
   .w-tooltip-content-1[data-state="instant-open"] {
-    animation-name: k3a56ap
+    animation-name: fade-in
   }
 }
       `}

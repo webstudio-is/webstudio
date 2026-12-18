@@ -109,7 +109,7 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes kemkoi {
+@keyframes fade-in {
   0% {
     opacity: 0
   }
@@ -117,32 +117,12 @@ const Story = {
     opacity: 1
   }
 }
-@keyframes k1ydq6o {
+@keyframes fade-out {
   0% {
     opacity: 1
   }
   100% {
     opacity: 0
-  }
-}
-@keyframes kbzjqzu {
-  0% {
-    opacity: 0;
-    transform: scale(0.95)
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1)
-  }
-}
-@keyframes k1aku8hc {
-  0% {
-    opacity: 1;
-    transform: scale(1)
-  }
-  100% {
-    opacity: 0;
-    transform: scale(0.95)
   }
 }
 @media all {
@@ -191,16 +171,14 @@ const Story = {
     display: flex;
     overflow-x: auto;
     overflow-y: auto;
-    animation-duration: var(--dialog-overlay-duration, 200ms);
-    animation-timing-function: var(--dialog-overlay-easing, cubic-bezier(0.16, 1, 0.3, 1))
+    animation-duration: var(--radix-dialog-duration, 200ms)
   }
   .w-dialog-overlay-1[data-state="closed"] {
-    animation-name: k1ydq6o;
-    animation-duration: max(var(--dialog-overlay-duration, 200ms),var(--dialog-content-duration, 200ms));
+    animation-name: fade-out;
     animation-fill-mode: forwards
   }
   .w-dialog-overlay-1[data-state="open"] {
-    animation-name: kemkoi
+    animation-name: fade-in
   }
   .w-dialog-content-1 {
     width: 100%;
@@ -213,18 +191,17 @@ const Story = {
     background-color: rgb(255 255 255 / 1);
     box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
     position: relative;
-    animation-duration: var(--dialog-content-duration, 200ms);
-    animation-timing-function: var(--dialog-content-easing, cubic-bezier(0.16, 1, 0.3, 1));
+    animation-duration: var(--radix-dialog-duration, 200ms);
     border: 1px solid rgb(226 232 240 / 1);
     margin: auto;
     padding: 1.5rem
   }
   .w-dialog-content-1[data-state="closed"] {
-    animation-name: k1aku8hc;
+    animation-name: fade-out;
     animation-fill-mode: forwards
   }
   .w-dialog-content-1[data-state="open"] {
-    animation-name: kbzjqzu
+    animation-name: fade-in
   }
   .w-dialog-header {
     display: flex;

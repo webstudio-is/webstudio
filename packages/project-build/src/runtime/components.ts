@@ -57,8 +57,10 @@ import {
   detectFragmentTokenConflicts,
   extractWebstudioFragment,
   insertWebstudioFragmentCopy,
+  resolveFragmentRootStyleConflicts,
   webstudioFragmentMutationInput,
 } from "./fragment";
+import { hasFragmentRootStyles, type ConflictResolution } from "./style-copy";
 import {
   blockTemplateNameConfirmationInput,
   createInstanceAppendPayload,
@@ -69,7 +71,6 @@ import {
 } from "./instances";
 import { createRuntimeMutation, type BuilderRuntimeMutation } from "./mutation";
 import { getSlotFragmentDropTargetMutable } from "./slot";
-import type { ConflictResolution } from "./style-copy";
 import { findPageAndSelectorByInstanceId } from "./lookup";
 import { validateFragmentHtmlEmbedCode } from "./html-embed";
 import {
@@ -1279,10 +1280,17 @@ export const insertComponent = (
       }
     }
   }
+  const resolvedFragment = hasFragmentRootStyles(fragment)
+    ? resolveFragmentRootStyleConflicts({
+        fragment,
+        targetData: mutationState,
+        resolution: "ours",
+      })
+    : fragment;
   return createInsertFragmentMutation({
     state,
     parentInstanceId: input.parentInstanceId,
-    fragment,
+    fragment: resolvedFragment,
     templates,
     mode: input.mode,
     insertIndex: input.insertIndex,

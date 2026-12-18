@@ -634,66 +634,15 @@ const sampleKeyframesValue: KeyframesValue = {
   ],
 };
 
-test("blocks edits to generated local keyframe IDs with an Advanced tooltip while allowing edits to hash-looking global keyframe names", async () => {
-  const generatedName = "-a1b2c3d4";
-  const container = render(
-    <StyleBlockEditor
-      inline
-      declarations={[]}
-      keyframes={[
-        {
-          property: `@keyframes ${generatedName}`,
-          value: sampleKeyframesValue,
-        },
-      ]}
-      sourceDeclarations={[]}
-      readonly={false}
-      onApplyDocument={({ styles, keyframes }) => ({
-        appliedStyles: styles.newStyles,
-        appliedKeyframes: keyframes?.newKeyframes,
-      })}
-    />
-  );
-
-  const editor = await vi.waitFor(() => {
-    const element = container.querySelector<HTMLElement>(".cm-content");
-    expect(element).not.toBeNull();
-    return element!;
-  });
-  const view = EditorView.findFromDOM(editor)!;
-  const before = view.state.doc.toString();
-  const nameFrom = before.indexOf(generatedName);
-  act(() => {
-    view.dispatch({
-      changes: {
-        from: nameFrom,
-        to: nameFrom + generatedName.length,
-        insert: "renamed-local",
-      },
-    });
-  });
-
-  expect(view.state.doc.toString()).toBe(before);
-  await vi.waitFor(() => {
-    const message =
-      "This animation uses a unique generated name. Create reusable global keyframes on Global Root.";
-    expect(
-      document.querySelector(".cm-style-block-blocked-tooltip")?.textContent
-    ).toContain(message);
-    expect(document.querySelector("[aria-live]")?.textContent).toContain(
-      message
-    );
-  });
-
-  // A hash-looking Global Root keyframe (with authored name) must remain freely editable.
+test("allows editing global keyframe names freely", async () => {
   const globalContainer = render(
     <StyleBlockEditor
       inline
       declarations={[]}
       keyframes={[
         {
-          property: "@keyframes -d4e5f6a7",
-          value: { ...sampleKeyframesValue, name: "fade-in-a1b2c3d4" },
+          property: "@keyframes fade-in-a1b2c3d4",
+          value: sampleKeyframesValue,
         },
       ]}
       sourceDeclarations={[]}
@@ -730,14 +679,6 @@ test("edits keyframes owned by the selected style source", async () => {
   const previewedKeyframes: Array<Map<string, KeyframesValue> | undefined> = [];
   let appliedKeyframes: ApplyKeyframesChanges | undefined;
   let appliedStyles: ApplyChanges | undefined;
-  const globalFadeInValue: KeyframesValue = {
-    ...sampleKeyframesValue,
-    name: "fadeIn",
-  };
-  const otherSourceValue: KeyframesValue = {
-    ...sampleKeyframesValue,
-    name: "otherSourcePulse",
-  };
 
   const container = render(
     <StyleBlockEditor
@@ -746,15 +687,15 @@ test("edits keyframes owned by the selected style source", async () => {
         { property: "color", value: { type: "keyword", value: "red" } },
       ]}
       keyframes={[
-        { property: "@keyframes -a1b2c3d4", value: globalFadeInValue },
+        { property: "@keyframes fadeIn", value: sampleKeyframesValue },
       ]}
       sourceDeclarations={[
         {
-          property: "@keyframes -b2c3d4e5",
+          property: "@keyframes otherSourcePulse",
           source: { name: "remote", styleSourceId: "token-a" },
-          cascadedValue: otherSourceValue,
-          computedValue: otherSourceValue,
-          usedValue: otherSourceValue,
+          cascadedValue: sampleKeyframesValue,
+          computedValue: sampleKeyframesValue,
+          usedValue: sampleKeyframesValue,
         },
       ]}
       readonly={false}
@@ -796,8 +737,7 @@ test("edits keyframes owned by the selected style source", async () => {
     });
   });
   expect(
-    previewedKeyframes.at(-1)?.get("@keyframes -a1b2c3d4")?.value[0].styles
-      .opacity
+    previewedKeyframes.at(-1)?.get("@keyframes fadeIn")?.value[0].styles.opacity
   ).toEqual({
     type: "unit",
     unit: "number",
@@ -811,16 +751,13 @@ test("edits keyframes owned by the selected style source", async () => {
 
   expect(appliedKeyframes?.canDelete).toBe(true);
   expect(
-    appliedKeyframes?.newKeyframes.get("@keyframes -a1b2c3d4")?.value[0].styles
+    appliedKeyframes?.newKeyframes.get("@keyframes fadeIn")?.value[0].styles
       .opacity
   ).toEqual({
     type: "unit",
     unit: "number",
     value: 0.25,
   });
-  expect(appliedKeyframes?.newKeyframes.get("@keyframes -a1b2c3d4")?.name).toBe(
-    "fadeIn"
-  );
   expect(appliedStyles?.newStyles.get("color")).toEqual({
     type: "keyword",
     value: "red",
@@ -835,10 +772,7 @@ test("malformed keyframes edit sets canDelete false without dropping existing de
       inline
       declarations={[]}
       keyframes={[
-        {
-          property: "@keyframes -a1b2c3d4",
-          value: { ...sampleKeyframesValue, name: "fadeIn" },
-        },
+        { property: "@keyframes fadeIn", value: sampleKeyframesValue },
       ]}
       sourceDeclarations={[]}
       readonly={false}
@@ -870,35 +804,27 @@ test("malformed keyframes edit sets canDelete false without dropping existing de
 });
 
 test("shows only keyframes owned by the selected style source", () => {
-  const globalFadeInValue: KeyframesValue = {
-    ...sampleKeyframesValue,
-    name: "fadeIn",
-  };
-  const otherSourceValue: KeyframesValue = {
-    ...sampleKeyframesValue,
-    name: "otherSourceAnim",
-  };
   const code = formatStyleSources(
     new Map([["color", { type: "keyword", value: "red" }]]),
     [
       {
-        property: "@keyframes -a1b2c3d4",
+        property: "@keyframes fadeIn",
         source: { name: "remote", styleSourceId: "root-local" },
-        cascadedValue: globalFadeInValue,
-        computedValue: globalFadeInValue,
-        usedValue: globalFadeInValue,
+        cascadedValue: sampleKeyframesValue,
+        computedValue: sampleKeyframesValue,
+        usedValue: sampleKeyframesValue,
       },
       {
-        property: "@keyframes -b2c3d4e5",
+        property: "@keyframes otherSourceAnim",
         source: { name: "remote", styleSourceId: "token-a" },
-        cascadedValue: otherSourceValue,
-        computedValue: otherSourceValue,
-        usedValue: otherSourceValue,
+        cascadedValue: sampleKeyframesValue,
+        computedValue: sampleKeyframesValue,
+        usedValue: sampleKeyframesValue,
       },
     ],
     new Map(),
     {
-      localKeyframes: new Map([["@keyframes -a1b2c3d4", globalFadeInValue]]),
+      localKeyframes: new Map([["@keyframes fadeIn", sampleKeyframesValue]]),
     }
   );
 
@@ -910,38 +836,23 @@ test("shows only keyframes owned by the selected style source", () => {
   expect(protectedRanges[1].inclusive).toBe(false);
 
   expect(parseLocalStyleGroup(code).styleMap.has("color")).toBe(true);
-  expect(
-    Array.from(
-      parseKeyframesStyleGroup(code, {
-        globalKeyframePropertiesByName: new Map([
-          ["fadeIn", "@keyframes -a1b2c3d4"],
-        ]),
-      }).keyframes.keys()
-    )
-  ).toEqual(["@keyframes -a1b2c3d4"]);
+  expect(Array.from(parseKeyframesStyleGroup(code).keyframes.keys())).toEqual([
+    "@keyframes fadeIn",
+  ]);
   expect(code).not.toContain("@keyframes otherSourceAnim");
 });
 
 test("formats global keyframes as a distinct read-only group without duplicating owned keyframes", () => {
-  const globalFadeInValue: KeyframesValue = {
-    ...sampleKeyframesValue,
-    name: "fadeIn",
-  };
-  const globalSlideUpValue: KeyframesValue = {
-    ...sampleKeyframesValue,
-    name: "slideUp",
-  };
   const globalHiddenValue: KeyframesValue = {
     ...sampleKeyframesValue,
-    name: "hiddenAnim",
     hidden: true,
   };
   const code = formatStyleSources(new Map(), [], new Map(), {
-    localKeyframes: new Map([["@keyframes -a1b2c3d4", globalFadeInValue]]),
+    localKeyframes: new Map([["@keyframes fadeIn", sampleKeyframesValue]]),
     globalKeyframes: new Map([
-      ["@keyframes -a1b2c3d4", globalFadeInValue],
-      ["@keyframes -b2c3d4e5", globalSlideUpValue],
-      ["@keyframes -c3d4e5f6", globalHiddenValue],
+      ["@keyframes fadeIn", sampleKeyframesValue],
+      ["@keyframes slideUp", sampleKeyframesValue],
+      ["@keyframes hiddenAnim", globalHiddenValue],
     ]),
   });
 
@@ -956,16 +867,10 @@ test("formats global keyframes as a distinct read-only group without duplicating
   expect(protectedRanges[1].inclusive).toBe(false);
   expect(protectedRanges[2].inclusive).toBe(true);
 
-  expect(
-    Array.from(
-      parseKeyframesStyleGroup(code, {
-        globalKeyframePropertiesByName: new Map([
-          ["fadeIn", "@keyframes -a1b2c3d4"],
-        ]),
-      }).keyframes.keys()
-    )
-  ).toEqual(["@keyframes -a1b2c3d4"]);
-  expect(code.match(/@keyframes fadeIn\b/g)).toHaveLength(1);
+  expect(Array.from(parseKeyframesStyleGroup(code).keyframes.keys())).toEqual([
+    "@keyframes fadeIn",
+  ]);
+  expect(code).toContain("/* Keyframes */\n@keyframes fadeIn {");
   expect(code).toContain("/* Global keyframes */\n@keyframes slideUp {");
   expect(code).not.toContain("@keyframes hiddenAnim");
 });
@@ -990,10 +895,7 @@ test("centered modal editor applies keyframes on close and resets preview", asyn
     <StyleBlockEditor
       declarations={[]}
       keyframes={[
-        {
-          property: "@keyframes -a1b2c3d4",
-          value: { ...sampleKeyframesValue, name: "fadeIn" },
-        },
+        { property: "@keyframes fadeIn", value: sampleKeyframesValue },
       ]}
       sourceDeclarations={[]}
       readonly={false}
@@ -1031,7 +933,7 @@ test("centered modal editor applies keyframes on close and resets preview", asyn
   });
 
   expect(
-    previews.at(-1)?.get("@keyframes -a1b2c3d4")?.value[0].styles.opacity
+    previews.at(-1)?.get("@keyframes fadeIn")?.value[0].styles.opacity
   ).toEqual({
     type: "unit",
     unit: "number",
@@ -1050,7 +952,7 @@ test("centered modal editor applies keyframes on close and resets preview", asyn
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
   expect(
-    appliedKeyframes?.newKeyframes.get("@keyframes -a1b2c3d4")?.value[0].styles
+    appliedKeyframes?.newKeyframes.get("@keyframes fadeIn")?.value[0].styles
       .opacity
   ).toEqual({
     type: "unit",
@@ -1061,26 +963,21 @@ test("centered modal editor applies keyframes on close and resets preview", asyn
 });
 
 test("hovering an owned @keyframes header offers Reset and deletes the rule", async () => {
-  const generatedName = "-a1b2c3d4";
-  const localKfValue: KeyframesValue = sampleKeyframesValue;
   let appliedKeyframes: ApplyKeyframesChanges | undefined;
   const container = render(
     <StyleBlockEditor
       inline
       declarations={[]}
       keyframes={[
-        {
-          property: `@keyframes ${generatedName}`,
-          value: localKfValue,
-        },
+        { property: "@keyframes fadeIn", value: sampleKeyframesValue },
       ]}
       sourceDeclarations={[
         {
-          property: `@keyframes ${generatedName}`,
+          property: "@keyframes fadeIn",
           source: { name: "local", styleSourceId: "root-local" },
-          cascadedValue: localKfValue,
-          computedValue: localKfValue,
-          usedValue: localKfValue,
+          cascadedValue: sampleKeyframesValue,
+          computedValue: sampleKeyframesValue,
+          usedValue: sampleKeyframesValue,
         },
       ]}
       readonly={false}
@@ -1124,22 +1021,16 @@ test("hovering an owned @keyframes header offers Reset and deletes the rule", as
   )!;
   expect(appliedKeyframes?.canDelete).toBe(true);
   expect(appliedKeyframes?.newKeyframes.size).toBe(0);
-  expect(view.state.doc.toString()).not.toContain(
-    `@keyframes ${generatedName}`
-  );
+  expect(view.state.doc.toString()).not.toContain("@keyframes fadeIn");
 });
 
-test("allows inserting a newline above a leading generated local keyframe rule", () => {
-  const generatedName = "-a1b2c3d4";
+test("allows inserting a newline above a keyframe rule", () => {
   const container = render(
     <StyleBlockEditor
       inline
       declarations={[]}
       keyframes={[
-        {
-          property: `@keyframes ${generatedName}`,
-          value: sampleKeyframesValue,
-        },
+        { property: "@keyframes fadeIn", value: sampleKeyframesValue },
       ]}
       sourceDeclarations={[]}
       readonly={false}
@@ -1154,7 +1045,7 @@ test("allows inserting a newline above a leading generated local keyframe rule",
     container.querySelector<HTMLElement>(".cm-content")!
   )!;
   const doc = view.state.doc.toString();
-  const ruleStart = doc.indexOf(`@keyframes ${generatedName}`);
+  const ruleStart = doc.indexOf("@keyframes fadeIn");
   expect(ruleStart).toBeGreaterThan(-1);
 
   act(() => {
@@ -1164,10 +1055,10 @@ test("allows inserting a newline above a leading generated local keyframe rule",
   });
 
   expect(view.state.doc.toString()).toContain(
-    `/* Keyframes */\n\n@keyframes ${generatedName}`
+    "/* Keyframes */\n\n@keyframes fadeIn"
   );
 
-  // Typing `@` on the blank line above the leading generated rule must not be blocked.
+  // Typing `@` on the blank line above the rule must not be blocked.
   const blankLinePos = view.state.doc.toString().indexOf("\n\n@keyframes ") + 1;
   act(() => {
     view.dispatch({
@@ -1175,7 +1066,7 @@ test("allows inserting a newline above a leading generated local keyframe rule",
     });
   });
   expect(view.state.doc.toString()).toContain(
-    `/* Keyframes */\n@\n@keyframes ${generatedName}`
+    "/* Keyframes */\n@\n@keyframes fadeIn"
   );
   act(() => {
     view.dispatch({
@@ -1183,21 +1074,16 @@ test("allows inserting a newline above a leading generated local keyframe rule",
     });
   });
 
-  // Corrupting the header between the generated name and `{` or deleting `{` must be blocked.
   const updatedDoc = view.state.doc.toString();
-  const braceIndex = updatedDoc.indexOf("{", updatedDoc.indexOf(generatedName));
-  expect(braceIndex).toBeGreaterThan(-1);
+  const nameFrom = updatedDoc.indexOf("fadeIn");
   act(() => {
     view.dispatch({
-      changes: { from: braceIndex, to: braceIndex, insert: "x" },
+      changes: {
+        from: nameFrom,
+        to: nameFrom + "fadeIn".length,
+        insert: "renamed",
+      },
     });
   });
-  expect(view.state.doc.toString()).toBe(updatedDoc);
-
-  act(() => {
-    view.dispatch({
-      changes: { from: braceIndex, to: braceIndex + 1, insert: "" },
-    });
-  });
-  expect(view.state.doc.toString()).toBe(updatedDoc);
+  expect(view.state.doc.toString()).toContain("@keyframes renamed");
 });

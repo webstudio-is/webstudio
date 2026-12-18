@@ -29,8 +29,13 @@ const Component = () => {
               </Box>
             </AccordionTrigger>
           </AccordionHeader>
-          <AccordionContent className={`w-item-content w-item-content-1`}>
-            {"Yes. It adheres to the WAI-ARIA design pattern."}
+          <AccordionContent
+            forceMount={true}
+            className={`w-item-content w-item-content-1`}
+          >
+            <Box className={`w-box w-box-1`}>
+              {"Yes. It adheres to the WAI-ARIA design pattern."}
+            </Box>
           </AccordionContent>
         </AccordionItem>
         <AccordionItem data-ws-index="1" className={`w-item w-item-2`}>
@@ -47,10 +52,15 @@ const Component = () => {
               </Box>
             </AccordionTrigger>
           </AccordionHeader>
-          <AccordionContent className={`w-item-content w-item-content-2`}>
-            {
-              "Yes. It comes with default styles that matches the other components' aesthetic."
-            }
+          <AccordionContent
+            forceMount={true}
+            className={`w-item-content w-item-content-2`}
+          >
+            <Box className={`w-box w-box-2`}>
+              {
+                "Yes. It comes with default styles that matches the other components' aesthetic."
+              }
+            </Box>
           </AccordionContent>
         </AccordionItem>
         <AccordionItem data-ws-index="2" className={`w-item w-item-3`}>
@@ -67,10 +77,15 @@ const Component = () => {
               </Box>
             </AccordionTrigger>
           </AccordionHeader>
-          <AccordionContent className={`w-item-content w-item-content-3`}>
-            {
-              "Yes. It's animated by default, but you can disable it if you prefer."
-            }
+          <AccordionContent
+            forceMount={true}
+            className={`w-item-content w-item-content-3`}
+          >
+            <Box className={`w-box w-box-3`}>
+              {
+                "Yes. It's animated by default, but you can disable it if you prefer."
+              }
+            </Box>
           </AccordionContent>
         </AccordionItem>
       </Accordion>
@@ -128,52 +143,20 @@ const Story = {
     padding: 0px
   }
 }
-@keyframes k1j1cde {
+@keyframes expand-down {
   0% {
-    height: 0
+    grid-template-rows: 0fr
   }
   100% {
-    height: var(--radix-accordion-content-height)
+    grid-template-rows: 1fr
   }
 }
-@keyframes k1ejgzpc {
+@keyframes collapse-up {
   0% {
-    height: var(--radix-accordion-content-height)
+    grid-template-rows: 1fr
   }
   100% {
-    height: 0
-  }
-}
-@keyframes kxber0b {
-  0% {
-    height: 0
-  }
-  100% {
-    height: var(--radix-accordion-content-height)
-  }
-}
-@keyframes k1huzama {
-  0% {
-    height: var(--radix-accordion-content-height)
-  }
-  100% {
-    height: 0
-  }
-}
-@keyframes k1h60rsj {
-  0% {
-    height: 0
-  }
-  100% {
-    height: var(--radix-accordion-content-height)
-  }
-}
-@keyframes k1q7u8nb {
-  0% {
-    height: var(--radix-accordion-content-height)
-  }
-  100% {
-    height: 0
+    grid-template-rows: 0fr
   }
 }
 @media all {
@@ -221,19 +204,26 @@ const Story = {
     line-height: 0
   }
   .w-item-content-1 {
+    display: grid;
     overflow-x: hidden;
     overflow-y: hidden;
     font-size: 0.875rem;
     line-height: 1.25rem;
-    animation-duration: var(--accordion-content-duration, 200ms);
-    animation-timing-function: var(--accordion-content-easing, ease-out)
+    animation-duration: var(--radix-accordion-duration, 200ms)
   }
   .w-item-content-1[data-state="closed"] {
-    animation-name: k1ejgzpc;
+    grid-template-rows: 0fr;
+    animation-name: collapse-up;
     animation-fill-mode: forwards
   }
   .w-item-content-1[data-state="open"] {
-    animation-name: k1j1cde
+    grid-template-rows: 1fr;
+    animation-name: expand-down
+  }
+  .w-box-1 {
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: hidden
   }
   .w-item-2 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -279,19 +269,26 @@ const Story = {
     line-height: 0
   }
   .w-item-content-2 {
+    display: grid;
     overflow-x: hidden;
     overflow-y: hidden;
     font-size: 0.875rem;
     line-height: 1.25rem;
-    animation-duration: var(--accordion-content-duration, 200ms);
-    animation-timing-function: var(--accordion-content-easing, ease-out)
+    animation-duration: var(--radix-accordion-duration, 200ms)
   }
   .w-item-content-2[data-state="closed"] {
-    animation-name: k1huzama;
+    grid-template-rows: 0fr;
+    animation-name: collapse-up;
     animation-fill-mode: forwards
   }
   .w-item-content-2[data-state="open"] {
-    animation-name: kxber0b
+    grid-template-rows: 1fr;
+    animation-name: expand-down
+  }
+  .w-box-2 {
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: hidden
   }
   .w-item-3 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -337,19 +334,26 @@ const Story = {
     line-height: 0
   }
   .w-item-content-3 {
+    display: grid;
     overflow-x: hidden;
     overflow-y: hidden;
     font-size: 0.875rem;
     line-height: 1.25rem;
-    animation-duration: var(--accordion-content-duration, 200ms);
-    animation-timing-function: var(--accordion-content-easing, ease-out)
+    animation-duration: var(--radix-accordion-duration, 200ms)
   }
   .w-item-content-3[data-state="closed"] {
-    animation-name: k1q7u8nb;
+    grid-template-rows: 0fr;
+    animation-name: collapse-up;
     animation-fill-mode: forwards
   }
   .w-item-content-3[data-state="open"] {
-    animation-name: k1h60rsj
+    grid-template-rows: 1fr;
+    animation-name: expand-down
+  }
+  .w-box-3 {
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: hidden
   }
 }
       `}

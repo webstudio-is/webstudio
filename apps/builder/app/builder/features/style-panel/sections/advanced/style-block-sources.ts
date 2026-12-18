@@ -1,6 +1,5 @@
 import { parse } from "css-tree";
 import {
-  getKeyframesCssName,
   isKeyframesProperty,
   toValue,
   type CssProperty,
@@ -106,12 +105,6 @@ export const formatStyleSources = (
   }
 
   if (options?.globalKeyframes !== undefined) {
-    const ownedCssNames = new Set<string>();
-    for (const [property, value] of options.localKeyframes ?? []) {
-      if (value.hidden !== true) {
-        ownedCssNames.add(getKeyframesCssName(property, value));
-      }
-    }
     const nonLocalGlobalKeyframes = new Map<
       KeyframesProperty,
       KeyframesValue
@@ -119,8 +112,7 @@ export const formatStyleSources = (
     for (const [property, value] of options.globalKeyframes) {
       if (
         value.hidden !== true &&
-        options.localKeyframes?.has(property) !== true &&
-        ownedCssNames.has(getKeyframesCssName(property, value)) === false
+        options.localKeyframes?.has(property) !== true
       ) {
         nonLocalGlobalKeyframes.set(property, value);
       }
@@ -243,9 +235,6 @@ export const getStyleSourceKeyframeRanges = (
   code: string,
   options?: {
     allowGlobalNames?: boolean;
-    localKeyframeProperties?: ReadonlySet<KeyframesProperty>;
-    globalKeyframePropertiesByName?: ReadonlyMap<string, KeyframesProperty>;
-    globalIdNamespace?: string;
     sources?: ReadonlyArray<"keyframes" | "globalKeyframes">;
   }
 ): StyleSourceKeyframesRuleRange[] => {
@@ -260,14 +249,7 @@ export const getStyleSourceKeyframeRanges = (
     }
     const ruleRanges = extractKeyframesRuleRanges(
       code.slice(group.contentFrom, group.to),
-      group.source === "globalKeyframes"
-        ? {
-            allowGlobalNames: true,
-            globalKeyframePropertiesByName:
-              options?.globalKeyframePropertiesByName,
-            globalIdNamespace: options?.globalIdNamespace,
-          }
-        : options
+      group.source === "globalKeyframes" ? { allowGlobalNames: true } : options
     );
     for (const range of ruleRanges) {
       ranges.push({
@@ -319,9 +301,6 @@ export const parseKeyframesStyleGroup = (
   options?: {
     cssVars?: Map<string, string>;
     allowGlobalNames?: boolean;
-    localKeyframeProperties?: ReadonlySet<KeyframesProperty>;
-    globalKeyframePropertiesByName?: ReadonlyMap<string, KeyframesProperty>;
-    globalIdNamespace?: string;
   }
 ) => {
   const group = getStyleSourceGroups(code).find(

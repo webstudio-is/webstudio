@@ -19,9 +19,12 @@ const Component = () => {
           </Button>
         </CollapsibleTrigger>
         <CollapsibleContent
+          forceMount={true}
           className={`w-collapsible-content w-collapsible-content-1`}
         >
-          <Text className={`w-text`}>{"Collapsible Content"}</Text>
+          <Box className={`w-box w-box-1`}>
+            <Text className={`w-text`}>{"Collapsible Content"}</Text>
+          </Box>
         </CollapsibleContent>
       </Collapsible>
     </Box>
@@ -65,20 +68,20 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes kpt5zyt {
+@keyframes expand-down {
   0% {
-    height: 0
+    grid-template-rows: 0fr
   }
   100% {
-    height: var(--radix-collapsible-content-height)
+    grid-template-rows: 1fr
   }
 }
-@keyframes kf4bzn5 {
+@keyframes collapse-up {
   0% {
-    height: var(--radix-collapsible-content-height)
+    grid-template-rows: 1fr
   }
   100% {
-    height: 0
+    grid-template-rows: 0fr
   }
 }
 @media all {
@@ -115,17 +118,24 @@ const Story = {
     color: rgb(15 23 42 / 1)
   }
   .w-collapsible-content-1 {
+    display: grid;
     overflow-x: hidden;
     overflow-y: hidden;
-    animation-duration: var(--collapsible-content-duration, 200ms);
-    animation-timing-function: var(--collapsible-content-easing, ease-out)
+    animation-duration: var(--radix-collapsible-duration, 200ms)
   }
   .w-collapsible-content-1[data-state="closed"] {
-    animation-name: kf4bzn5;
+    grid-template-rows: 0fr;
+    animation-name: collapse-up;
     animation-fill-mode: forwards
   }
   .w-collapsible-content-1[data-state="open"] {
-    animation-name: kpt5zyt
+    grid-template-rows: 1fr;
+    animation-name: expand-down
+  }
+  .w-box-1 {
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: hidden
   }
 }
       `}

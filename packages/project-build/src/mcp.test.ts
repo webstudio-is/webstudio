@@ -3374,11 +3374,15 @@ describe("project session mcp adapter", () => {
     });
   });
 
-  test("passes CSS-string keyframe updates through update-styles without hand-generated hashes", async () => {
+  test("passes CSS-string global keyframe updates on Global Root through update-styles without hashes", async () => {
     const updates = [
       {
+        instanceId: ROOT_INSTANCE_ID,
+        css: "@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }",
+      },
+      {
         instanceId: "instance-id",
-        css: "@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } } animation: fade-in 300ms ease-out;",
+        css: "animation: fade-in 300ms ease-out;",
       },
     ];
     const { adapter, executeOperation } = createTestMcpCore({
@@ -3398,7 +3402,7 @@ describe("project session mcp adapter", () => {
     });
   });
 
-  test("surfaces CSS-string global and private keyframes examples in meta.get-more-tools for update-styles and get-styles", async () => {
+  test("surfaces Global Root CSS-string keyframes examples in meta.get-more-tools for update-styles and get-styles", async () => {
     const adapter = createProjectSessionMcpCore({
       operations: ["update-styles", "get-styles"].map((command) => {
         const contract = runtimeOperationContracts.find(
@@ -3436,18 +3440,27 @@ describe("project session mcp adapter", () => {
               instanceId: ROOT_INSTANCE_ID,
               css: expect.stringContaining("@keyframes bounce"),
             }),
-          ]),
-        }),
-        expect.objectContaining({
-          updates: expect.arrayContaining([
             expect.objectContaining({
               instanceId: "instance-id",
-              css: expect.stringContaining("@keyframes fade-in"),
+              css: expect.stringContaining("animation: bounce"),
             }),
           ]),
         }),
       ])
     );
+    expect(
+      updateStyles?.mcpExamples.some((example) =>
+        (
+          example.updates as
+            | Array<{ instanceId?: string; css?: string }>
+            | undefined
+        )?.some(
+          (update) =>
+            update.instanceId !== ROOT_INSTANCE_ID &&
+            update.css?.includes("@keyframes")
+        )
+      )
+    ).toBe(false);
     expect(JSON.stringify(updateStyles?.mcpExamples)).not.toMatch(
       /fade-in-[a-f0-9]{8}/
     );
@@ -3455,11 +3468,11 @@ describe("project session mcp adapter", () => {
       expect.arrayContaining([
         expect.objectContaining({
           instanceIds: [ROOT_INSTANCE_ID],
-          property: "@keyframes bounce",
+          propertyFilter: "@keyframes ",
         }),
         expect.objectContaining({
-          instanceIds: ["instance-id"],
-          propertyFilter: "@keyframes ",
+          instanceIds: [ROOT_INSTANCE_ID],
+          property: "@keyframes bounce",
         }),
       ])
     );

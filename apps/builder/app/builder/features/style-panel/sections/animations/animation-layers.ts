@@ -1,30 +1,18 @@
 import {
-  collectAnimationNamesInStyleValue,
   propertiesData,
   splitAnimationStyleValueLayers,
   validateKeyframesName,
 } from "@webstudio-is/css-data";
 import {
-  createKeyframesId,
-  isLocalKeyframesValue,
-  isStatelessKeyframesState,
-  toKeyframesProperty,
   toValue,
   type CssProperty,
   type LayerValueItem,
   type StyleValue,
 } from "@webstudio-is/css-engine";
-import { createId, type Styles } from "@webstudio-is/sdk";
 import { toast } from "@webstudio-is/design-system";
 import { repeatUntil } from "~/shared/array-utils";
-import {
-  $selectedBreakpoint,
-  $selectedInstance,
-  $selectedOrLastStyleSourceSelector,
-} from "~/shared/nano-states";
-import { $styles, $styleSourceSelections } from "~/shared/sync/data-stores";
 import type { ComputedStyleDecl } from "~/shared/style-object-model";
-import { defaultKeyframesValue } from "../../shared/model";
+import { $availableKeyframeNames } from "../../shared/model";
 import {
   createBatchUpdate,
   publishStyleUpdates,
@@ -47,181 +35,10 @@ export const animationLongHandProperties = [
 export type AnimationLonghandProperty =
   (typeof animationLongHandProperties)[number];
 
-const isLocalKeyframeInStyleSource = (
-  styles: Styles,
-  styleSourceId: string,
-  name: string
-): boolean => {
-  const property = toKeyframesProperty(name);
-  for (const styleDecl of styles.values()) {
-    if (
-      styleDecl.styleSourceId === styleSourceId &&
-      styleDecl.property === property &&
-      isStatelessKeyframesState(styleDecl.state) &&
-      isLocalKeyframesValue(styleDecl.value)
-    ) {
-      return true;
-    }
-  }
-  return false;
-};
-
-export const isLocalAnimationKeyframe = (
-  name: string,
-  styles: Styles = $styles.get(),
-  fallbackStyleSourceId?: string
-): boolean => {
-  const styleSourceIds = new Set<string>();
-  const selectedStyleSourceId =
-    $selectedOrLastStyleSourceSelector.get()?.styleSourceId;
-  if (selectedStyleSourceId !== undefined) {
-    styleSourceIds.add(selectedStyleSourceId);
-  }
-  if (fallbackStyleSourceId !== undefined) {
-    styleSourceIds.add(fallbackStyleSourceId);
-  }
-  const selectedInstance = $selectedInstance.get();
-  if (selectedInstance !== undefined) {
-    const selection = $styleSourceSelections.get().get(selectedInstance.id);
-    for (const styleSourceId of selection?.values ?? []) {
-      styleSourceIds.add(styleSourceId);
-    }
-  }
-  if (styleSourceIds.size === 0) {
-    return false;
-  }
-  const property = toKeyframesProperty(name);
-  for (const styleDecl of styles.values()) {
-    if (
-      styleSourceIds.has(styleDecl.styleSourceId) &&
-      styleDecl.property === property &&
-      isStatelessKeyframesState(styleDecl.state) &&
-      isLocalKeyframesValue(styleDecl.value)
-    ) {
-      return true;
-    }
-  }
-  return false;
-};
-
-const isLocalKeyframeReferencedElsewhere = (
-  localName: string,
-  excludedStyleSourceId: string,
-  excludedBreakpointId: string,
-  excludedState: string | undefined
-): boolean => {
-  const normalizedExcludedState = excludedState ?? "";
-  for (const styleDecl of $styles.get().values()) {
-    if (
-      styleDecl.styleSourceId === excludedStyleSourceId &&
-      styleDecl.breakpointId === excludedBreakpointId &&
-      (styleDecl.state ?? "") === normalizedExcludedState &&
-      styleDecl.property === "animationName"
-    ) {
-      continue;
-    }
-    if (
-      collectAnimationNamesInStyleValue(
-        styleDecl.property,
-        styleDecl.value
-      ).has(localName)
-    ) {
-      return true;
-    }
-  }
-  return false;
-};
-
-const shouldDeleteLocalKeyframe = (
-  localName: string,
-  remainingNames: ReadonlySet<string>
-): boolean => {
-  const selectedBreakpoint = $selectedBreakpoint.get();
-  const styleSourceSelector = $selectedOrLastStyleSourceSelector.get();
-  if (
-    selectedBreakpoint === undefined ||
-    styleSourceSelector === undefined ||
-    remainingNames.has(localName) ||
-    isLocalKeyframeInStyleSource(
-      $styles.get(),
-      styleSourceSelector.styleSourceId,
-      localName
-    ) === false
-  ) {
-    return false;
-  }
-  return (
-    isLocalKeyframeReferencedElsewhere(
-      localName,
-      styleSourceSelector.styleSourceId,
-      selectedBreakpoint.id,
-      styleSourceSelector.state
-    ) === false
-  );
-};
-
-const createLocalKeyframeDeletionUpdates = (
-  localNames: Iterable<string>,
-  remainingNames: ReadonlySet<string>
-): StyleUpdate[] => {
-  const styleSourceId = $selectedOrLastStyleSourceSelector.get()?.styleSourceId;
-  if (styleSourceId === undefined) {
-    return [];
-  }
-  const seen = new Set<string>();
-  const updates: StyleUpdate[] = [];
-  for (const localName of localNames) {
-    if (
-      seen.has(localName) ||
-      shouldDeleteLocalKeyframe(localName, remainingNames) === false
-    ) {
-      continue;
-    }
-    seen.add(localName);
-    const property = toKeyframesProperty(localName);
-    const matchingBreakpoints = new Set<string>();
-    for (const styleDecl of $styles.get().values()) {
-      if (
-        styleDecl.styleSourceId === styleSourceId &&
-        styleDecl.property === property &&
-        isStatelessKeyframesState(styleDecl.state) &&
-        isLocalKeyframesValue(styleDecl.value)
-      ) {
-        matchingBreakpoints.add(styleDecl.breakpointId);
-      }
-    }
-    for (const breakpoint of matchingBreakpoints) {
-      updates.push({
-        operation: "delete",
-        breakpoint,
-        property,
-        stateless: true,
-      });
-    }
-  }
-  return updates;
-};
-
 export const getAnimationItemName = (
   item: LayerValueItem | undefined
 ): string =>
   item === undefined ? "none" : toValue({ ...item, hidden: false });
-
-export const getAnimationLocalLabel = (
-  nameLayer: LayerValueItem | undefined,
-  index: number
-): string =>
-  (nameLayer?.type === "unparsed" ? nameLayer.label : undefined) ??
-  `Animation ${index + 1}`;
-
-export const getAnimationRowTitle = (
-  nameLayer: LayerValueItem | undefined,
-  index: number,
-  isLocal: boolean
-): string => {
-  const rawName = getAnimationItemName(nameLayer);
-  return isLocal ? getAnimationLocalLabel(nameLayer, index) : rawName;
-};
 
 export const getAnimationNameLayers = (
   animationNameDecl: ComputedStyleDecl
@@ -333,25 +150,23 @@ export const setAnimationLayerItem = (
 
 export const addAnimationEntry = (
   styles: ComputedStyleDecl[]
-): { localName: string; nextIndex: number } | undefined => {
+): { nextIndex: number } | undefined => {
   if (styles[0].cascadedValue.type === "var") {
     toast.error("Cannot add styles to css variable");
     return;
   }
   const existingNameLayers = getAnimationNameLayers(styles[0]);
   const existingCount = existingNameLayers.length;
-  const localName = createKeyframesId(createId("nano"));
+  const firstAvailableName = $availableKeyframeNames.get()[0];
+  const nextNameItem: LayerValueItem =
+    firstAvailableName !== undefined
+      ? { type: "unparsed", value: firstAvailableName }
+      : { type: "keyword", value: "none" };
   const nextNameLayers: LayerValueItem[] = [
     ...existingNameLayers,
-    { type: "unparsed", value: localName },
+    nextNameItem,
   ];
   const updates: StyleUpdate[] = [
-    {
-      operation: "set",
-      property: toKeyframesProperty(localName),
-      value: defaultKeyframesValue,
-      stateless: true,
-    },
     {
       operation: "set",
       property: "animation-name",
@@ -394,7 +209,7 @@ export const addAnimationEntry = (
   }
 
   publishStyleUpdates(updates);
-  return { localName, nextIndex: existingCount };
+  return { nextIndex: existingCount };
 };
 
 export const deleteAnimationEntry = (
@@ -403,12 +218,8 @@ export const deleteAnimationEntry = (
 ) => {
   const nameLayers = getAnimationNameLayers(styles[0]);
   const primaryCount = nameLayers.length || index + 1;
-  const removedName = getAnimationItemName(nameLayers[index]);
   const remainingNameLayers = nameLayers.filter(
     (_, itemIndex) => itemIndex !== index
-  );
-  const remainingNames = new Set(
-    remainingNameLayers.map((item) => getAnimationItemName(item))
   );
 
   const updates: StyleUpdate[] = [];
@@ -449,14 +260,10 @@ export const deleteAnimationEntry = (
     }
   }
 
-  updates.push(
-    ...createLocalKeyframeDeletionUpdates([removedName], remainingNames)
-  );
   publishStyleUpdates(updates);
 };
 
 export const resetAnimationsSection = (styles: ComputedStyleDecl[]) => {
-  const nameLayers = getAnimationNameLayers(styles[0]);
   const updates: StyleUpdate[] = [];
   for (const styleDecl of styles) {
     if (
@@ -468,17 +275,6 @@ export const resetAnimationsSection = (styles: ComputedStyleDecl[]) => {
         property: styleDecl.property,
       });
     }
-  }
-  if (
-    styles[0].source.name === "local" ||
-    styles[0].source.name === "overwritten"
-  ) {
-    updates.push(
-      ...createLocalKeyframeDeletionUpdates(
-        nameLayers.map((item) => getAnimationItemName(item)),
-        new Set()
-      )
-    );
   }
   publishStyleUpdates(updates);
 };
@@ -584,99 +380,51 @@ export const resetAnimationEntryName = (
   if (currentItem === undefined) {
     return;
   }
-  const currentName = getAnimationItemName(currentItem);
-  const updates: StyleUpdate[] = [];
-  let remainingNames: ReadonlySet<string>;
-
   if (nameLayers.length <= 1) {
-    updates.push({
-      operation: "delete",
-      property: "animation-name",
-    });
-    remainingNames = new Set();
-  } else {
-    if (currentItem.type === "keyword" && currentItem.value === "none") {
-      return;
-    }
-    const initialName = propertiesData["animation-name"]
-      .initial as LayerValueItem;
-    const isHidden = currentItem.hidden === true;
-    const nextLayers = [...nameLayers];
-    nextLayers[index] = isHidden
-      ? { ...initialName, hidden: true }
-      : initialName;
-    updates.push({
+    publishStyleUpdates([
+      {
+        operation: "delete",
+        property: "animation-name",
+      },
+    ]);
+    return;
+  }
+  if (currentItem.type === "keyword" && currentItem.value === "none") {
+    return;
+  }
+  const initialName = propertiesData["animation-name"]
+    .initial as LayerValueItem;
+  const isHidden = currentItem.hidden === true;
+  const nextLayers = [...nameLayers];
+  nextLayers[index] = isHidden ? { ...initialName, hidden: true } : initialName;
+  publishStyleUpdates([
+    {
       operation: "set",
       property: "animation-name",
       value: {
         type: "layers",
         value: nextLayers,
       },
-    });
-    remainingNames = new Set(
-      nextLayers
-        .filter((_, itemIndex) => itemIndex !== index)
-        .map((item) => getAnimationItemName(item))
-    );
-  }
-
-  updates.push(
-    ...createLocalKeyframeDeletionUpdates([currentName], remainingNames)
-  );
-  publishStyleUpdates(updates);
+    },
+  ]);
 };
 
 export const selectAnimationEntryName = (
   animationNameDecl: ComputedStyleDecl,
   index: number,
-  selection: { type: "local" } | { type: "name"; name: string }
+  name: string
 ): boolean => {
   const nameLayers = getAnimationNameLayers(animationNameDecl);
   const currentItem = nameLayers[index];
   const currentName = getAnimationItemName(currentItem);
   const isHidden = currentItem?.hidden === true;
 
-  if (selection.type === "local") {
-    if (
-      isLocalAnimationKeyframe(
-        currentName,
-        $styles.get(),
-        animationNameDecl.source.styleSourceId
-      )
-    ) {
-      return false;
-    }
-    const localName = createKeyframesId(createId("nano"));
-    const nextLayers = [...nameLayers];
-    nextLayers[index] = {
-      type: "unparsed",
-      value: localName,
-      ...(isHidden ? { hidden: true } : {}),
-    };
-    publishStyleUpdates([
-      {
-        operation: "set",
-        property: toKeyframesProperty(localName),
-        value: defaultKeyframesValue,
-        stateless: true,
-      },
-      {
-        operation: "set",
-        property: "animation-name",
-        value: {
-          type: "layers",
-          value: nextLayers,
-        },
-      },
-    ]);
-    return true;
-  }
-
-  const trimmed = selection.name.trim();
+  const trimmed = name.trim();
   if (
     trimmed === "" ||
     trimmed === currentName ||
-    validateKeyframesName(trimmed).success === false
+    validateKeyframesName(trimmed).success === false ||
+    $availableKeyframeNames.get().includes(trimmed) === false
   ) {
     return false;
   }
@@ -687,7 +435,7 @@ export const selectAnimationEntryName = (
     value: trimmed,
     ...(isHidden ? { hidden: true } : {}),
   };
-  const updates: StyleUpdate[] = [
+  publishStyleUpdates([
     {
       operation: "set",
       property: "animation-name",
@@ -696,15 +444,6 @@ export const selectAnimationEntryName = (
         value: nextLayers,
       },
     },
-  ];
-  const remainingNames = new Set(
-    nextLayers
-      .filter((_, itemIndex) => itemIndex !== index)
-      .map((item) => getAnimationItemName(item))
-  );
-  updates.push(
-    ...createLocalKeyframeDeletionUpdates([currentName], remainingNames)
-  );
-  publishStyleUpdates(updates);
+  ]);
   return true;
 };

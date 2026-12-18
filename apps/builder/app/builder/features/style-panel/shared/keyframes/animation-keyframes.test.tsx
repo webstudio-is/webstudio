@@ -46,9 +46,11 @@ const populatedKeyframes: AnimationKeyframe[] = [
 
 const renderKeyframes = ({
   disabled,
+  showEasing = false,
   onChange,
 }: {
   disabled?: boolean;
+  showEasing?: boolean;
   onChange: ReturnType<typeof vi.fn>;
 }) => {
   const container = document.createElement("div");
@@ -58,8 +60,13 @@ const renderKeyframes = ({
     root!.render(
       <TooltipProvider>
         <Keyframes
-          value={populatedKeyframes}
+          value={
+            showEasing
+              ? [...populatedKeyframes, { offset: 1, styles: {} }]
+              : populatedKeyframes
+          }
           disabled={disabled}
+          showEasing={showEasing}
           getCssVars={() => new Map()}
           getAvailableVariables={() => []}
           getAvailableUnitVariables={() => []}
@@ -168,5 +175,27 @@ describe("Keyframes shared component", () => {
         { type: "unit", value: 120, unit: "%" },
       ],
     });
+  });
+
+  test("disables easing input when keyframes are read-only", async () => {
+    const container = renderKeyframes({
+      disabled: true,
+      showEasing: true,
+      onChange: vi.fn(),
+    });
+
+    const keyframeTrigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]'
+    );
+    await act(async () => {
+      keyframeTrigger!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const inputs = Array.from(
+      document.body.querySelectorAll<HTMLInputElement>("input")
+    );
+    expect(inputs).toHaveLength(8);
+    expect(inputs[1].disabled).toBe(true);
   });
 });

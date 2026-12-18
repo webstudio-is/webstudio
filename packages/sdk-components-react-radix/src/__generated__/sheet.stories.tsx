@@ -121,7 +121,7 @@ const Story = {
     box-sizing: border-box
   }
 }
-@keyframes kulr4kh {
+@keyframes fade-in {
   0% {
     opacity: 0
   }
@@ -129,7 +129,7 @@ const Story = {
     opacity: 1
   }
 }
-@keyframes k1wf3qj4 {
+@keyframes fade-out {
   0% {
     opacity: 1
   }
@@ -137,20 +137,22 @@ const Story = {
     opacity: 0
   }
 }
-@keyframes kt8tr9z {
+@keyframes slide-in-left {
   0% {
-    transform: translateX(-100%)
+    transform: translate3d(-100%, 0, 0);
+    visibility: visible
   }
   100% {
-    transform: translateX(0)
+    transform: translate3d(0, 0, 0)
   }
 }
-@keyframes k1pyw0s9 {
+@keyframes slide-out-left {
   0% {
-    transform: translateX(0)
+    transform: translate3d(0, 0, 0)
   }
   100% {
-    transform: translateX(-100%)
+    visibility: hidden;
+    transform: translate3d(-100%, 0, 0)
   }
 }
 @media all {
@@ -207,16 +209,14 @@ const Story = {
     flex-direction: column;
     overflow-x: hidden;
     overflow-y: auto;
-    animation-duration: var(--sheet-overlay-duration, 200ms);
-    animation-timing-function: var(--sheet-overlay-easing, cubic-bezier(0.16, 1, 0.3, 1))
+    animation-duration: var(--radix-sheet-duration, 200ms)
   }
   .w-sheet-overlay[data-state="closed"] {
-    animation-name: k1wf3qj4;
-    animation-duration: max(var(--sheet-overlay-duration, 200ms),var(--sheet-content-close-duration, 200ms));
+    animation-name: fade-out;
     animation-fill-mode: forwards
   }
   .w-sheet-overlay[data-state="open"] {
-    animation-name: kulr4kh
+    animation-name: fade-in
   }
   .w-sheet-content {
     width: 100%;
@@ -231,18 +231,16 @@ const Story = {
     margin-right: auto;
     max-width: 24rem;
     flex-grow: 1;
-    animation-timing-function: var(--sheet-content-easing, cubic-bezier(0.16, 1, 0.3, 1));
+    animation-duration: var(--radix-sheet-duration, 200ms);
     border: 1px solid rgb(226 232 240 / 1);
     padding: 1.5rem
   }
   .w-sheet-content[data-state="closed"] {
-    animation-name: k1pyw0s9;
-    animation-duration: var(--sheet-content-close-duration, 200ms);
+    animation-name: slide-out-left;
     animation-fill-mode: forwards
   }
   .w-sheet-content[data-state="open"] {
-    animation-name: kt8tr9z;
-    animation-duration: var(--sheet-content-open-duration, 300ms)
+    animation-name: slide-in-left
   }
   .w-sheet-header {
     display: flex;

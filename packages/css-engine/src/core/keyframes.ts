@@ -1,6 +1,5 @@
-import hash from "@emotion/hash";
 import { cssWideKeywords } from "../css";
-import type { KeyframesProperty, KeyframesValue, StyleValue } from "../schema";
+import type { KeyframesProperty } from "../schema";
 
 export const KEYFRAMES_PROPERTY_PREFIX = "@keyframes ";
 
@@ -9,30 +8,11 @@ export const isKeyframesProperty = (
 ): property is KeyframesProperty =>
   property.startsWith(KEYFRAMES_PROPERTY_PREFIX);
 
-export const toKeyframesProperty = (id: string): KeyframesProperty =>
-  `${KEYFRAMES_PROPERTY_PREFIX}${id}`;
+export const toKeyframesProperty = (name: string): KeyframesProperty =>
+  `${KEYFRAMES_PROPERTY_PREFIX}${name}`;
 
-export const getKeyframesId = (property: KeyframesProperty): string =>
+export const getKeyframesName = (property: KeyframesProperty): string =>
   property.slice(KEYFRAMES_PROPERTY_PREFIX.length);
-
-export const isGlobalKeyframesValue = (
-  value: StyleValue
-): value is KeyframesValue & { name: string } =>
-  value.type === "keyframes" && value.name !== undefined;
-
-export const isLocalKeyframesValue = (
-  value: StyleValue
-): value is KeyframesValue & { name?: undefined } =>
-  value.type === "keyframes" && value.name === undefined;
-
-export const getKeyframesCssName = (
-  property: KeyframesProperty,
-  value: KeyframesValue
-): string =>
-  isGlobalKeyframesValue(value) ? value.name : getKeyframesId(property);
-
-// "k" makes sure hash always starts with a letter.
-export const createKeyframesId = (seed: string): string => `k${hash(seed)}`;
 
 const validKeyframesNamePattern = /^(?:--|-?[\p{L}_])[\p{L}\p{N}_-]*$/u;
 
@@ -49,20 +29,6 @@ export const isValidKeyframesName = (name: string): boolean => {
 
 export const isStatelessKeyframesState = (state: string | undefined): boolean =>
   state === undefined || state === "";
-
-export const isAllowedKeyframesScope = (
-  id: string,
-  value: StyleValue,
-  allowGlobalNames: boolean
-): boolean => {
-  if (value.type !== "keyframes" || isValidKeyframesName(id) === false) {
-    return false;
-  }
-  if (value.name !== undefined) {
-    return allowGlobalNames && isValidKeyframesName(value.name);
-  }
-  return true;
-};
 
 const OFFSET_MULTIPLIER = 10000;
 
@@ -116,4 +82,4 @@ export const calcKeyframeOffsets = (
 };
 
 export const formatKeyframeOffset = (offset: number): string =>
-  `${Math.round(offset * 1000) / 10}%`;
+  `${Number((offset * 100).toPrecision(12))}%`;

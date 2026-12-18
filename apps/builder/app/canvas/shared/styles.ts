@@ -586,7 +586,6 @@ export const subscribeStyles = () => {
           tagStyleSheet.addNestingRule(source.tag);
         }
       }
-      const tagKeyframes = new Map<string, StyleDecl>();
       for (const styleDecl of [...styles.values(), ...ephemeralStyles]) {
         const tag =
           tagStyles.get(styleDecl.styleSourceId) ??
@@ -597,7 +596,6 @@ export const subscribeStyles = () => {
           continue;
         }
         if (isKeyframesProperty(styleDecl.property)) {
-          tagKeyframes.set(getStyleDeclKey(styleDecl), styleDecl);
           continue;
         }
         tagStyleSheet.addNestingRule(tag).setDeclaration({
@@ -605,11 +603,6 @@ export const subscribeStyles = () => {
           value: styleDecl.value,
         });
       }
-      addKeyframesRules({
-        sheet: tagStyleSheet,
-        styles: tagKeyframes.values(),
-        rootStyleSourceOrder: [],
-      });
       tagStyleSheet.render();
     }
   );
@@ -676,7 +669,9 @@ export const subscribeStyles = () => {
       styles,
       ephemeralStyles,
       styleSources,
-      rootStyleSourceOrder: selections.get(ROOT_INSTANCE_ID)?.values ?? [],
+      rootStyleSourceOrder: (
+        selections.get(ROOT_INSTANCE_ID)?.values ?? []
+      ).filter((id) => styleSources.get(id)?.type === "local"),
       selectedInstanceId: selectedInstance?.id,
     })
   ).subscribe(
@@ -692,7 +687,7 @@ export const subscribeStyles = () => {
       const mergedKeyframes = new Map<string, StyleDecl>();
       for (const styleDecl of styles.values()) {
         if (
-          styleSources.get(styleDecl.styleSourceId)?.type === "tag" ||
+          rootStyleSourceIds.has(styleDecl.styleSourceId) === false ||
           isKeyframesProperty(styleDecl.property) === false
         ) {
           continue;
@@ -704,16 +699,23 @@ export const subscribeStyles = () => {
       for (const styleDecl of ephemeralStyles) {
         if (
           getTagFromStyleId(styleDecl.styleSourceId) !== undefined ||
-          styleSources.get(styleDecl.styleSourceId)?.type === "tag" ||
           isKeyframesProperty(styleDecl.property) === false
         ) {
           continue;
         }
+        const existingSource = styleSources.get(styleDecl.styleSourceId);
+        if (existingSource !== undefined && existingSource.type !== "local") {
+          continue;
+        }
+        const isRootLocalSource =
+          rootStyleSourceIds.has(styleDecl.styleSourceId) ||
+          (selectedInstanceId === ROOT_INSTANCE_ID &&
+            existingSource === undefined);
+        if (isRootLocalSource === false) {
+          continue;
+        }
         hasEphemeralKeyframes = true;
-        if (
-          selectedInstanceId === ROOT_INSTANCE_ID &&
-          rootStyleSourceIds.has(styleDecl.styleSourceId) === false
-        ) {
+        if (rootStyleSourceIds.has(styleDecl.styleSourceId) === false) {
           rootStyleSourceIds.add(styleDecl.styleSourceId);
           effectiveRootOrder.push(styleDecl.styleSourceId);
         }

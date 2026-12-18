@@ -118,64 +118,25 @@ const Story = {
     padding: 0px
   }
 }
-@keyframes k5n2wkq {
+@keyframes zoom-in {
   0% {
     opacity: 0;
-    transform: scale(0.5)
+    transform: scale3d(0.3, 0.3, 0.3)
   }
-  100% {
-    opacity: 1;
-    transform: scale(1)
+  50% {
+    opacity: 1
   }
 }
-@keyframes k1lvvlbb {
+@keyframes zoom-out {
   0% {
-    opacity: 1;
-    transform: scale(1)
+    opacity: 1
+  }
+  50% {
+    opacity: 0;
+    transform: scale3d(0.3, 0.3, 0.3)
   }
   100% {
-    opacity: 0;
-    transform: scale(0.5)
-  }
-}
-@keyframes k1ve1xhz {
-  0% {
-    opacity: 0;
-    transform: scale(0.5)
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1)
-  }
-}
-@keyframes kbmexh7 {
-  0% {
-    opacity: 1;
-    transform: scale(1)
-  }
-  100% {
-    opacity: 0;
-    transform: scale(0.5)
-  }
-}
-@keyframes k10ifynr {
-  0% {
-    opacity: 0;
-    transform: scale(0.5)
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1)
-  }
-}
-@keyframes k16sscb5 {
-  0% {
-    opacity: 1;
-    transform: scale(1)
-  }
-  100% {
-    opacity: 0;
-    transform: scale(0.5)
+    opacity: 0
   }
 }
 @media all {
@@ -214,14 +175,13 @@ const Story = {
     display: flex;
     align-items: center;
     justify-content: center;
-    animation-duration: var(--radio-group-indicator-duration, 150ms);
-    animation-timing-function: var(--radio-group-indicator-easing, ease-out)
+    animation-duration: var(--radix-radio-group-duration, 150ms)
   }
   .w-radio-group-indicator-1[data-state="checked"] {
-    animation-name: k5n2wkq
+    animation-name: zoom-in
   }
   .w-radio-group-indicator-1[data-state="unchecked"] {
-    animation-name: k1lvvlbb;
+    animation-name: zoom-out;
     animation-fill-mode: forwards
   }
   .w-indicator-icon {
@@ -259,14 +219,13 @@ const Story = {
     display: flex;
     align-items: center;
     justify-content: center;
-    animation-duration: var(--radio-group-indicator-duration, 150ms);
-    animation-timing-function: var(--radio-group-indicator-easing, ease-out)
+    animation-duration: var(--radix-radio-group-duration, 150ms)
   }
   .w-radio-group-indicator-2[data-state="checked"] {
-    animation-name: k1ve1xhz
+    animation-name: zoom-in
   }
   .w-radio-group-indicator-2[data-state="unchecked"] {
-    animation-name: kbmexh7;
+    animation-name: zoom-out;
     animation-fill-mode: forwards
   }
   .w-indicator-icon-1 {
@@ -304,14 +263,13 @@ const Story = {
     display: flex;
     align-items: center;
     justify-content: center;
-    animation-duration: var(--radio-group-indicator-duration, 150ms);
-    animation-timing-function: var(--radio-group-indicator-easing, ease-out)
+    animation-duration: var(--radix-radio-group-duration, 150ms)
   }
   .w-radio-group-indicator-3[data-state="checked"] {
-    animation-name: k10ifynr
+    animation-name: zoom-in
   }
   .w-radio-group-indicator-3[data-state="unchecked"] {
-    animation-name: k16sscb5;
+    animation-name: zoom-out;
     animation-fill-mode: forwards
   }
   .w-indicator-icon-2 {

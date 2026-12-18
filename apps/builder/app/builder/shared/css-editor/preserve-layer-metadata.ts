@@ -5,22 +5,6 @@ import type {
   StyleValue,
 } from "@webstudio-is/css-engine";
 
-const getLayerLabel = (
-  item: LayerValueItem | undefined
-): string | undefined => {
-  if (
-    item !== undefined &&
-    (item.type === "unparsed" ||
-      item.type === "keyword" ||
-      item.type === "var") &&
-    item.label !== undefined &&
-    item.label.trim() !== ""
-  ) {
-    return item.label;
-  }
-  return undefined;
-};
-
 const reinsertHiddenLayers = (
   original: StyleValue,
   layers: LayerValueItem[]
@@ -38,7 +22,7 @@ const reinsertHiddenLayers = (
   return inserted;
 };
 
-const preserveAnimationNameLayerMetadata = (
+const preserveAnimationNameHiddenLayers = (
   original: StyleValue | undefined,
   edited: StyleValue
 ): StyleValue => {
@@ -49,11 +33,7 @@ const preserveAnimationNameLayerMetadata = (
     "animation-name",
     original
   );
-  if (
-    originalLayers.every(
-      (layer) => getLayerLabel(layer) === undefined && layer.hidden !== true
-    )
-  ) {
+  if (originalLayers.every((layer) => layer.hidden !== true)) {
     return edited;
   }
   const editedLayers = splitAnimationStyleValueLayers("animation-name", edited);
@@ -63,27 +43,8 @@ const preserveAnimationNameLayerMetadata = (
   ) {
     return edited;
   }
-  const visibleOriginalLayers = originalLayers.filter(
-    (layer) => layer.hidden !== true
-  );
-  let preservedMetadata = false;
-  const nextLayers: LayerValueItem[] = editedLayers.map((layer, index) => {
-    const label = getLayerLabel(visibleOriginalLayers[index]);
-    if (
-      label !== undefined &&
-      (layer.type === "unparsed" ||
-        layer.type === "keyword" ||
-        layer.type === "var")
-    ) {
-      preservedMetadata = true;
-      return { ...layer, label };
-    }
-    return layer;
-  });
-  if (reinsertHiddenLayers(original, nextLayers)) {
-    preservedMetadata = true;
-  }
-  if (preservedMetadata === false) {
+  const nextLayers = [...editedLayers];
+  if (reinsertHiddenLayers(original, nextLayers) === false) {
     return edited;
   }
   if (
@@ -108,7 +69,7 @@ export const preserveLayerMetadata = (
   for (const [property, value] of edited) {
     const original = stored.get(property);
     if (property === "animation-name") {
-      const preserved = preserveAnimationNameLayerMetadata(original, value);
+      const preserved = preserveAnimationNameHiddenLayers(original, value);
       if (preserved !== value) {
         result.set(property, preserved);
       }

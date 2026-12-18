@@ -26,6 +26,14 @@ import {
 } from "./components";
 import { getButtonStyle, iconEmbedStyle } from "./shared/styles";
 import {
+  fadeInKeyframes,
+  fadeOutKeyframes,
+  slideInLeftKeyframes,
+  slideInRightKeyframes,
+  slideOutLeftKeyframes,
+  slideOutRightKeyframes,
+} from "./shared/animation-keyframes";
+import {
   borderRadius,
   borderWidth,
   boxShadow,
@@ -240,72 +248,34 @@ const createMenuItem = (title: string, content: ReactNode) => {
       </NavigationMenuTrigger>
       <NavigationMenuContent
         // left-0 top-0 absolute w-max
-        ws:style={css`
-          left: 0;
-          top: 0;
-          position: absolute;
-          width: max-content;
-          padding: ${spacing[4]};
-          animation-duration: var(--navigation-menu-content-duration, 200ms);
-          animation-timing-function: var(
-            --navigation-menu-content-easing,
-            ease-out
-          );
-          &[data-motion="from-start"] {
-            animation-name: navigation-menu-enter-from-start;
-          }
-          &[data-motion="from-end"] {
-            animation-name: navigation-menu-enter-from-end;
-          }
-          &[data-motion="to-start"] {
-            animation-name: navigation-menu-exit-to-start;
-            animation-fill-mode: forwards;
-          }
-          &[data-motion="to-end"] {
-            animation-name: navigation-menu-exit-to-end;
-            animation-fill-mode: forwards;
-          }
-          @keyframes navigation-menu-enter-from-start {
-            0% {
-              opacity: 0;
-              transform: translateX(-200px);
+        ws:style={[
+          ...slideInLeftKeyframes,
+          ...slideInRightKeyframes,
+          ...slideOutLeftKeyframes,
+          ...slideOutRightKeyframes,
+          ...css`
+            left: 0;
+            top: 0;
+            position: absolute;
+            width: max-content;
+            padding: ${spacing[4]};
+            animation-duration: var(--radix-navigation-menu-duration, 200ms);
+            &[data-motion="from-start"] {
+              animation-name: slide-in-left;
             }
-            100% {
-              opacity: 1;
-              transform: translateX(0);
+            &[data-motion="from-end"] {
+              animation-name: slide-in-right;
             }
-          }
-          @keyframes navigation-menu-enter-from-end {
-            0% {
-              opacity: 0;
-              transform: translateX(200px);
+            &[data-motion="to-start"] {
+              animation-name: slide-out-left;
+              animation-fill-mode: forwards;
             }
-            100% {
-              opacity: 1;
-              transform: translateX(0);
+            &[data-motion="to-end"] {
+              animation-name: slide-out-right;
+              animation-fill-mode: forwards;
             }
-          }
-          @keyframes navigation-menu-exit-to-start {
-            0% {
-              opacity: 1;
-              transform: translateX(0);
-            }
-            100% {
-              opacity: 0;
-              transform: translateX(-200px);
-            }
-          }
-          @keyframes navigation-menu-exit-to-end {
-            0% {
-              opacity: 1;
-              transform: translateX(0);
-            }
-            100% {
-              opacity: 0;
-              transform: translateX(200px);
-            }
-          }
-        `}
+          `,
+        ]}
       >
         {content}
       </NavigationMenuContent>
@@ -387,63 +357,39 @@ export const meta: TemplateMeta = {
             data-[state=open]:animate-in data-[state=closed]:animate-out
             data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-90
           */
-            ws:style={css`
-              position: relative;
-              margin-top: ${spacing[1.5]};
-              overflow: hidden;
-              border-radius: ${borderRadius.md};
-              border: ${borderWidth.DEFAULT} solid ${colors.border};
-              background-color: ${colors.popover};
-              color: ${colors.popoverForeground};
-              box-shadow: ${boxShadow.lg};
-              height: var(--radix-navigation-menu-viewport-height);
-              width: var(--radix-navigation-menu-viewport-width);
-              transform-origin: top center;
-              transition-property: width, height;
-              transition-duration: var(
-                --navigation-menu-viewport-duration,
-                200ms
-              );
-              transition-timing-function: var(
-                --navigation-menu-viewport-easing,
-                ease-out
-              );
-              animation-duration: var(
-                --navigation-menu-viewport-duration,
-                200ms
-              );
-              animation-timing-function: var(
-                --navigation-menu-viewport-easing,
-                ease-out
-              );
-              &[data-state="open"] {
-                animation-name: navigation-menu-viewport-in;
-              }
-              &[data-state="closed"] {
-                animation-name: navigation-menu-viewport-out;
-                animation-fill-mode: forwards;
-              }
-              @keyframes navigation-menu-viewport-in {
-                0% {
-                  opacity: 0;
-                  transform: scale(0.95);
+            ws:style={[
+              ...fadeInKeyframes,
+              ...fadeOutKeyframes,
+              ...css`
+                position: relative;
+                margin-top: ${spacing[1.5]};
+                overflow: hidden;
+                border-radius: ${borderRadius.md};
+                border: ${borderWidth.DEFAULT} solid ${colors.border};
+                background-color: ${colors.popover};
+                color: ${colors.popoverForeground};
+                box-shadow: ${boxShadow.lg};
+                height: var(--radix-navigation-menu-viewport-height);
+                width: var(--radix-navigation-menu-viewport-width);
+                transition-property: width, height;
+                transition-duration: var(
+                  --navigation-menu-viewport-duration,
+                  200ms
+                );
+                transition-timing-function: var(
+                  --navigation-menu-viewport-easing,
+                  ease-out
+                );
+                animation-duration: var(--radix-navigation-menu-duration, 200ms);
+                &[data-state="open"] {
+                  animation-name: fade-in;
                 }
-                100% {
-                  opacity: 1;
-                  transform: scale(1);
+                &[data-state="closed"] {
+                  animation-name: fade-out;
+                  animation-fill-mode: forwards;
                 }
-              }
-              @keyframes navigation-menu-viewport-out {
-                0% {
-                  opacity: 1;
-                  transform: scale(1);
-                }
-                100% {
-                  opacity: 0;
-                  transform: scale(0.95);
-                }
-              }
-            `}
+              `,
+            ]}
           />
         </Box>
       )}

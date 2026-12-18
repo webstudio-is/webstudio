@@ -1,14 +1,15 @@
 import {
-  getKeyframesId,
+  getKeyframesName,
   isKeyframesProperty,
-  isLocalKeyframesValue,
   isStatelessKeyframesState,
+  isValidKeyframesName,
   styleValue,
   toValue,
 } from "@webstudio-is/css-engine";
 import {
   generateCss,
   getStyleDeclKey,
+  ROOT_INSTANCE_ID,
   type WsComponentMeta,
 } from "@webstudio-is/sdk";
 import * as baseComponents from "@webstudio-is/sdk-components-react/components";
@@ -107,9 +108,7 @@ const getStylesForComponent = (
   );
 };
 
-const INTERNAL_KEYFRAME_ID_PATTERN = /^k[0-9a-z]+$/;
-
-const getComponentStateKeyframeId = (
+const getComponentStateKeyframeName = (
   fragment: ReturnType<typeof renderTemplate>,
   componentName: RadixComponentName,
   state?: string,
@@ -120,18 +119,44 @@ const getComponentStateKeyframeId = (
       (style) => style.property === "animationName" && style.state === state
     )
     .map((style) => toValue(style.value));
-  const id = animationNames[index];
+  const name = animationNames[index];
   expect(
-    id,
-    `expected local keyframe animation-name for ${componentName}${state ?? ""}[${index}]`
+    name,
+    `expected keyframe animation-name for ${componentName}${state ?? ""}[${index}]`
   ).toBeDefined();
-  expect(id).toMatch(INTERNAL_KEYFRAME_ID_PATTERN);
-  return id!;
+  expect(isValidKeyframesName(name!)).toBe(true);
+  return name!;
 };
 
 describe("Radix template motion", () => {
-  test("all template keyframes use globally unique internal local IDs, stateless declarations, non-radix timing variables, and exit-only fill-mode", () => {
-    const seenKeyframeIds = new Set<string>();
+  test("shares common dash-separated keyframes across component templates", () => {
+    const dialog = renderRadixTemplate("Dialog");
+    const sheet = renderRadixTemplate("Sheet");
+    const popover = renderRadixTemplate("Popover");
+    const dialogKeyframeNames = dialog.fragment.styles
+      .filter((style) => isKeyframesProperty(style.property))
+      .map((style) => style.property);
+    const sheetKeyframeNames = sheet.fragment.styles
+      .filter((style) => isKeyframesProperty(style.property))
+      .map((style) => style.property);
+    const popoverKeyframeNames = popover.fragment.styles
+      .filter((style) => isKeyframesProperty(style.property))
+      .map((style) => style.property);
+
+    expect(dialogKeyframeNames).toContain("@keyframes fade-in");
+    expect(dialogKeyframeNames).toContain("@keyframes fade-out");
+    expect(sheetKeyframeNames).toContain("@keyframes fade-in");
+    expect(sheetKeyframeNames).toContain("@keyframes fade-out");
+    expect(popoverKeyframeNames).toContain("@keyframes fade-in");
+    expect(popoverKeyframeNames).toContain("@keyframes fade-out");
+    expect(dialog.cssText).toContain("animation-name: fade-in");
+    expect(dialog.cssText).toContain("animation-name: fade-out");
+    expect(sheet.cssText).toContain("@keyframes slide-in-left");
+    expect(sheet.cssText).toContain("@keyframes slide-out-left");
+  });
+
+  test("template keyframes use reusable Global Root definitions, shared timing variables, and exit-only fill-mode", () => {
+    const keyframesByName = new Map<string, unknown>();
     const allowedFillModeStates = new Set([
       '[data-state="closed"]',
       '[data-state="unchecked"]',
@@ -146,7 +171,18 @@ describe("Radix template motion", () => {
       const { cssText: atomicCssText } = renderRadixTemplate(templateName, {
         atomic: true,
       });
-      const keyframesBySource = new Map<string, Set<string>>();
+      const rootLocalStyleSourceIds = new Set(
+        (
+          fragment.styleSourceSelections.find(
+            (selection) => selection.instanceId === ROOT_INSTANCE_ID
+          )?.values ?? []
+        ).filter(
+          (id) =>
+            fragment.styleSources.find((source) => source.id === id)?.type ===
+            "local"
+        )
+      );
+      const rootKeyframeNames = new Set<string>();
 
       for (const style of fragment.styles) {
         expect(
@@ -201,22 +237,18 @@ describe("Radix template motion", () => {
         }
 
         if (isKeyframesProperty(style.property)) {
-          const id = getKeyframesId(style.property);
+          const name = getKeyframesName(style.property);
           expect(
-            isLocalKeyframesValue(style.value),
-            `${templateName}: ${id} must omit authored name`
+            rootLocalStyleSourceIds.has(style.styleSourceId),
+            `${templateName}: ${name} must live on Global Root local style source`
           ).toBe(true);
           expect(
-            id.startsWith("ws-kf-"),
-            `${templateName}: ${id} must not use legacy ws-kf- prefix`
-          ).toBe(false);
-          expect(
-            id,
-            `${templateName}: ${id} should use an internal keyframe ID`
-          ).toMatch(INTERNAL_KEYFRAME_ID_PATTERN);
+            isValidKeyframesName(name),
+            `${templateName}: ${name} must be a valid CSS keyframes name`
+          ).toBe(true);
           expect(
             isStatelessKeyframesState(style.state),
-            `${templateName}: ${id} must be stateless`
+            `${templateName}: ${name} must be stateless`
           ).toBe(true);
           expect(style.value.type).toBe("keyframes");
           if (style.value.type === "keyframes") {
@@ -224,26 +256,24 @@ describe("Radix template motion", () => {
             for (const stop of style.value.value) {
               expect(
                 Object.keys(stop.styles).length,
-                `${templateName}: ${id} stop ${stop.offset} must have declarations`
+                `${templateName}: ${name} stop ${stop.offset} must have declarations`
               ).toBeGreaterThan(0);
             }
           }
-          expect(
-            seenKeyframeIds.has(id),
-            `${templateName}: duplicate local keyframe ID ${id}`
-          ).toBe(false);
-          seenKeyframeIds.add(id);
+          const previousValue = keyframesByName.get(name);
+          if (previousValue !== undefined) {
+            expect(
+              style.value,
+              `${templateName}: shared @keyframes ${name} must have identical definitions`
+            ).toEqual(previousValue);
+          } else {
+            keyframesByName.set(name, style.value);
+          }
           expect(
             atomicCssText,
-            `${templateName}: atomic CSS must include @keyframes ${id}`
-          ).toContain(`@keyframes ${id}`);
-
-          let sourceKeyframes = keyframesBySource.get(style.styleSourceId);
-          if (sourceKeyframes === undefined) {
-            sourceKeyframes = new Set();
-            keyframesBySource.set(style.styleSourceId, sourceKeyframes);
-          }
-          sourceKeyframes.add(id);
+            `${templateName}: atomic CSS must include @keyframes ${name}`
+          ).toContain(`@keyframes ${name}`);
+          rootKeyframeNames.add(name);
         }
       }
 
@@ -251,8 +281,8 @@ describe("Radix template motion", () => {
         if (style.property === "animationName") {
           const referencedName = toValue(style.value);
           expect(
-            keyframesBySource.get(style.styleSourceId)?.has(referencedName),
-            `${templateName}: animation-name ${referencedName} must match local keyframe on same styleSourceId`
+            rootKeyframeNames.has(referencedName),
+            `${templateName}: animation-name ${referencedName} must match a Global Root keyframe`
           ).toBe(true);
           expect(
             atomicCssText,
@@ -263,19 +293,19 @@ describe("Radix template motion", () => {
     }
   });
 
-  test("Accordion replaces content transition with local keyframes, omits template forceMount, and preserves explicit forceMount and chevron transition", () => {
+  test("Accordion replaces content transition with global root keyframes, keeps template content mounted, and preserves the chevron transition", () => {
     const { fragment, cssText } = renderRadixTemplate("Accordion");
     const contentStyles = getStylesForComponent(fragment, "AccordionContent");
 
     expect(
       contentStyles.some((style) => style.property.startsWith("transition"))
     ).toBe(false);
-    const accordionDown = getComponentStateKeyframeId(
+    const accordionDown = getComponentStateKeyframeName(
       fragment,
       "AccordionContent",
       '[data-state="open"]'
     );
-    const accordionUp = getComponentStateKeyframeId(
+    const accordionUp = getComponentStateKeyframeName(
       fragment,
       "AccordionContent",
       '[data-state="closed"]'
@@ -294,13 +324,10 @@ describe("Radix template motion", () => {
       )
     );
     expect(cssText).toContain(
-      "animation-duration: var(--accordion-content-duration, 200ms)"
+      "animation-duration: var(--radix-accordion-duration, 200ms)"
     );
-    expect(cssText).toContain("height: var(--radix-accordion-content-height)");
-    expect(cssText).not.toMatch(/\[data-state="closed"\] \{[^}]*height: 0/);
-    expect(cssText).not.toMatch(
-      /\[data-state="open"\] \{[^}]*height: var\(--radix-accordion-content-height\)/
-    );
+    expect(cssText).toContain("grid-template-rows: 0fr");
+    expect(cssText).toContain("grid-template-rows: 1fr");
 
     // Default AccordionContent unmounts closed children; explicit forceMount keeps closed content mounted without JS animation-duration injection
     const defaultSsrHtml = renderToStaticMarkup(
@@ -345,7 +372,7 @@ describe("Radix template motion", () => {
     );
     expect(cssText).toContain("transition-property: all");
 
-    // forceMount is omitted on default template AccordionContent instances
+    // Template AccordionContent keeps closed content mounted
     const contentInstances = fragment.instances.filter(
       (instance) =>
         instance.component === getRadixComponentId("AccordionContent")
@@ -357,18 +384,18 @@ describe("Radix template motion", () => {
           (prop) =>
             prop.instanceId === instance.id && prop.name === "forceMount"
         )
-      ).toBeUndefined();
+      ).toMatchObject({ value: true });
     }
   });
 
-  test("Collapsible animates open/closed with local keyframes, omits template forceMount, and preserves explicit forceMount", () => {
+  test("Collapsible animates open/closed with global root keyframes and keeps template content mounted", () => {
     const { fragment, cssText } = renderRadixTemplate("Collapsible");
-    const collapsibleDown = getComponentStateKeyframeId(
+    const collapsibleDown = getComponentStateKeyframeName(
       fragment,
       "CollapsibleContent",
       '[data-state="open"]'
     );
-    const collapsibleUp = getComponentStateKeyframeId(
+    const collapsibleUp = getComponentStateKeyframeName(
       fragment,
       "CollapsibleContent",
       '[data-state="closed"]'
@@ -376,13 +403,8 @@ describe("Radix template motion", () => {
     expect(collapsibleDown).not.toBe(collapsibleUp);
     expect(cssText).toContain(`@keyframes ${collapsibleDown}`);
     expect(cssText).toContain(`@keyframes ${collapsibleUp}`);
-    expect(cssText).toContain(
-      "height: var(--radix-collapsible-content-height)"
-    );
-    expect(cssText).not.toMatch(/\[data-state="closed"\] \{[^}]*height: 0/);
-    expect(cssText).not.toMatch(
-      /\[data-state="open"\] \{[^}]*height: var\(--radix-collapsible-content-height\)/
-    );
+    expect(cssText).toContain("grid-template-rows: 0fr");
+    expect(cssText).toContain("grid-template-rows: 1fr");
 
     const defaultSsrHtml = renderToStaticMarkup(
       <radixComponents.Collapsible>
@@ -423,70 +445,64 @@ describe("Radix template motion", () => {
         (prop) =>
           prop.instanceId === contentInstance?.id && prop.name === "forceMount"
       )
-    ).toBeUndefined();
+    ).toMatchObject({ value: true });
   });
 
   test("Dialog and Sheet animate overlay and content entrance/exit", () => {
     const dialog = renderRadixTemplate("Dialog");
     expect(dialog.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(dialog.fragment, "DialogOverlay", '[data-state="open"]')}`
+      `@keyframes ${getComponentStateKeyframeName(dialog.fragment, "DialogOverlay", '[data-state="open"]')}`
     );
     expect(dialog.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(dialog.fragment, "DialogOverlay", '[data-state="closed"]')}`
+      `@keyframes ${getComponentStateKeyframeName(dialog.fragment, "DialogOverlay", '[data-state="closed"]')}`
     );
     expect(dialog.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(dialog.fragment, "DialogContent", '[data-state="open"]')}`
+      `@keyframes ${getComponentStateKeyframeName(dialog.fragment, "DialogContent", '[data-state="open"]')}`
     );
     expect(dialog.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(dialog.fragment, "DialogContent", '[data-state="closed"]')}`
+      `@keyframes ${getComponentStateKeyframeName(dialog.fragment, "DialogContent", '[data-state="closed"]')}`
     );
 
     expect(dialog.cssText).toContain(
-      "animation-duration: max(var(--dialog-overlay-duration, 200ms),var(--dialog-content-duration, 200ms))"
+      "animation-duration: var(--radix-dialog-duration, 200ms)"
     );
 
     const sheet = renderRadixTemplate("Sheet");
     expect(sheet.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(sheet.fragment, "DialogOverlay", '[data-state="open"]')}`
+      `@keyframes ${getComponentStateKeyframeName(sheet.fragment, "DialogOverlay", '[data-state="open"]')}`
     );
     expect(sheet.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(sheet.fragment, "DialogOverlay", '[data-state="closed"]')}`
+      `@keyframes ${getComponentStateKeyframeName(sheet.fragment, "DialogOverlay", '[data-state="closed"]')}`
     );
     expect(sheet.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(sheet.fragment, "DialogContent", '[data-state="open"]')}`
+      `@keyframes ${getComponentStateKeyframeName(sheet.fragment, "DialogContent", '[data-state="open"]')}`
     );
     expect(sheet.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(sheet.fragment, "DialogContent", '[data-state="closed"]')}`
+      `@keyframes ${getComponentStateKeyframeName(sheet.fragment, "DialogContent", '[data-state="closed"]')}`
     );
-    expect(sheet.cssText).toContain("translateX(-100%)");
+    expect(sheet.cssText).toContain("translate3d(-100%, 0, 0)");
     expect(sheet.cssText).toContain("overflow-x: hidden");
     expect(sheet.cssText).toContain(
-      "animation-duration: max(var(--sheet-overlay-duration, 200ms),var(--sheet-content-close-duration, 200ms))"
-    );
-    expect(sheet.cssText).toContain(
-      "animation-duration: var(--sheet-content-open-duration, 300ms)"
-    );
-    expect(sheet.cssText).toContain(
-      "animation-duration: var(--sheet-content-close-duration, 200ms)"
+      "animation-duration: var(--radix-sheet-duration, 200ms)"
     );
   });
 
-  test("Popover, Tooltip, and Select emit state-specific local keyframe animations without dead Select exit keyframes", () => {
+  test("Popover, Tooltip, and Select emit state-specific global root keyframe animations without dead Select exit keyframes", () => {
     const popover = renderRadixTemplate("Popover");
     expect(popover.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(popover.fragment, "PopoverContent", '[data-state="open"]')}`
+      `@keyframes ${getComponentStateKeyframeName(popover.fragment, "PopoverContent", '[data-state="open"]')}`
     );
     expect(popover.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(popover.fragment, "PopoverContent", '[data-state="closed"]')}`
+      `@keyframes ${getComponentStateKeyframeName(popover.fragment, "PopoverContent", '[data-state="closed"]')}`
     );
 
     const tooltip = renderRadixTemplate("Tooltip");
-    const tooltipIn = getComponentStateKeyframeId(
+    const tooltipIn = getComponentStateKeyframeName(
       tooltip.fragment,
       "TooltipContent",
       '[data-state="delayed-open"]'
     );
-    const tooltipOut = getComponentStateKeyframeId(
+    const tooltipOut = getComponentStateKeyframeName(
       tooltip.fragment,
       "TooltipContent",
       '[data-state="closed"]'
@@ -511,27 +527,29 @@ describe("Radix template motion", () => {
     );
 
     const select = renderRadixTemplate("Select");
-    const selectContentKeyframes = getStylesForComponent(
-      select.fragment,
-      "SelectContent"
-    ).filter((style) => isKeyframesProperty(style.property));
-    expect(selectContentKeyframes).toHaveLength(1);
+    const selectRootKeyframes = select.fragment.styles.filter((style) =>
+      isKeyframesProperty(style.property)
+    );
+    expect(selectRootKeyframes.map((style) => style.property).sort()).toEqual([
+      "@keyframes fade-in",
+      "@keyframes zoom-in",
+    ]);
     expect(select.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(select.fragment, "SelectContent", '[data-state="open"]')}`
+      `@keyframes ${getComponentStateKeyframeName(select.fragment, "SelectContent", '[data-state="open"]')}`
     );
     expect(select.cssText).not.toMatch(/\[data-state="closed"\]/);
     expect(select.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(select.fragment, "SelectItemIndicator")}`
+      `@keyframes ${getComponentStateKeyframeName(select.fragment, "SelectItemIndicator")}`
     );
   });
 
   test("NavigationMenu animates directional data-motion states and keeps dimension and chevron transitions", () => {
     const { fragment, cssText } = renderRadixTemplate("NavigationMenu");
     expect(cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(fragment, "NavigationMenuViewport", '[data-state="open"]')}`
+      `@keyframes ${getComponentStateKeyframeName(fragment, "NavigationMenuViewport", '[data-state="open"]')}`
     );
     expect(cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(fragment, "NavigationMenuViewport", '[data-state="closed"]')}`
+      `@keyframes ${getComponentStateKeyframeName(fragment, "NavigationMenuViewport", '[data-state="closed"]')}`
     );
     expect(cssText).toContain("transition-property: width, height");
     expect(cssText).toContain(
@@ -539,29 +557,29 @@ describe("Radix template motion", () => {
     );
     expect(cssText).toMatch(
       new RegExp(
-        `\\[data-motion="from-start"\\] \\{[^}]*animation-name: ${getComponentStateKeyframeId(fragment, "NavigationMenuContent", '[data-motion="from-start"]')}`
+        `\\[data-motion="from-start"\\] \\{[^}]*animation-name: ${getComponentStateKeyframeName(fragment, "NavigationMenuContent", '[data-motion="from-start"]')}`
       )
     );
     expect(cssText).toMatch(
       new RegExp(
-        `\\[data-motion="from-end"\\] \\{[^}]*animation-name: ${getComponentStateKeyframeId(fragment, "NavigationMenuContent", '[data-motion="from-end"]')}`
+        `\\[data-motion="from-end"\\] \\{[^}]*animation-name: ${getComponentStateKeyframeName(fragment, "NavigationMenuContent", '[data-motion="from-end"]')}`
       )
     );
     expect(cssText).toMatch(
       new RegExp(
-        `\\[data-motion="to-start"\\] \\{[^}]*animation-name: ${getComponentStateKeyframeId(fragment, "NavigationMenuContent", '[data-motion="to-start"]')}`
+        `\\[data-motion="to-start"\\] \\{[^}]*animation-name: ${getComponentStateKeyframeName(fragment, "NavigationMenuContent", '[data-motion="to-start"]')}`
       )
     );
     expect(cssText).toMatch(
       new RegExp(
-        `\\[data-motion="to-end"\\] \\{[^}]*animation-name: ${getComponentStateKeyframeId(fragment, "NavigationMenuContent", '[data-motion="to-end"]')}`
+        `\\[data-motion="to-end"\\] \\{[^}]*animation-name: ${getComponentStateKeyframeName(fragment, "NavigationMenuContent", '[data-motion="to-end"]')}`
       )
     );
   });
 
   test("Tabs, Checkbox, RadioGroup animate indicators/panels while Switch and Label preserve existing behavior", () => {
     const tabs = renderRadixTemplate("Tabs");
-    const tabsContentIn = getComponentStateKeyframeId(
+    const tabsContentIn = getComponentStateKeyframeName(
       tabs.fragment,
       "TabsContent",
       '[data-state="active"]'
@@ -576,12 +594,12 @@ describe("Radix template motion", () => {
     expect(tabs.cssText).toContain("transition-property: all");
 
     const checkbox = renderRadixTemplate("Checkbox");
-    const checkboxIndicatorIn = getComponentStateKeyframeId(
+    const checkboxIndicatorIn = getComponentStateKeyframeName(
       checkbox.fragment,
       "CheckboxIndicator",
       '[data-state="checked"]'
     );
-    const checkboxIndicatorOut = getComponentStateKeyframeId(
+    const checkboxIndicatorOut = getComponentStateKeyframeName(
       checkbox.fragment,
       "CheckboxIndicator",
       '[data-state="unchecked"]'
@@ -600,10 +618,10 @@ describe("Radix template motion", () => {
 
     const radioGroup = renderRadixTemplate("RadioGroup");
     expect(radioGroup.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(radioGroup.fragment, "RadioGroupIndicator", '[data-state="checked"]')}`
+      `@keyframes ${getComponentStateKeyframeName(radioGroup.fragment, "RadioGroupIndicator", '[data-state="checked"]')}`
     );
     expect(radioGroup.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeId(radioGroup.fragment, "RadioGroupIndicator", '[data-state="unchecked"]')}`
+      `@keyframes ${getComponentStateKeyframeName(radioGroup.fragment, "RadioGroupIndicator", '[data-state="unchecked"]')}`
     );
 
     const switchTemplate = renderRadixTemplate("Switch");

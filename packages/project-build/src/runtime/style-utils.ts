@@ -1,12 +1,10 @@
 import {
   generateStyleMap,
-  getKeyframesId,
+  getKeyframesName,
   hyphenateProperty,
-  isGlobalKeyframesValue,
   isKeyframesProperty,
   isStatelessKeyframesState,
   isValidKeyframesName,
-  toKeyframesProperty,
   toValue,
   type KeyframesValue,
   type StyleProperty,
@@ -86,18 +84,12 @@ export const parseGeneratedStyleDeclaration = ({
         errors: ["Keyframes declarations cannot have a state selector"],
       };
     }
-    const id = getKeyframesId(property);
-    if (isValidKeyframesName(id) === false) {
-      return { errors: [`Invalid keyframes name "${id}"`] };
+    const name = getKeyframesName(property);
+    if (isValidKeyframesName(name) === false) {
+      return { errors: [`Invalid keyframes name "${name}"`] };
     }
     if (value.type !== "keyframes") {
       return { errors: ["Expected keyframes style value"] };
-    }
-    if (
-      value.name !== undefined &&
-      isValidKeyframesName(value.name) === false
-    ) {
-      return { errors: [`Invalid keyframes name "${value.name}"`] };
     }
     for (const keyframe of value.value) {
       if (
@@ -517,25 +509,14 @@ export const serializeStyleDeclarations = ({
     if (state !== undefined && styleDecl.state !== state) {
       continue;
     }
-    if (property !== undefined) {
-      const matchesProperty =
-        styleDecl.property === property ||
-        (isKeyframesProperty(property) &&
-          isGlobalKeyframesValue(styleDecl.value) &&
-          styleDecl.value.name === getKeyframesId(property));
-      if (matchesProperty === false) {
-        continue;
-      }
+    if (property !== undefined && styleDecl.property !== property) {
+      continue;
     }
-    if (propertyFilter !== undefined) {
-      const matchesPropertyFilter =
-        styleDecl.property.includes(propertyFilter) ||
-        (isKeyframesProperty(styleDecl.property) &&
-          isGlobalKeyframesValue(styleDecl.value) &&
-          toKeyframesProperty(styleDecl.value.name).includes(propertyFilter));
-      if (matchesPropertyFilter === false) {
-        continue;
-      }
+    if (
+      propertyFilter !== undefined &&
+      styleDecl.property.includes(propertyFilter) === false
+    ) {
+      continue;
     }
     const source = sourceById.get(styleDecl.styleSourceId);
     if (source?.type === "token" && includeTokens !== true) {

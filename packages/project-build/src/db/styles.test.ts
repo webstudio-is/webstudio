@@ -154,7 +154,10 @@ test("validates @keyframes declarations and rejects malformed keyframes", () => 
   expect(
     parseGeneratedStyleDeclaration({
       property: "color",
-      value: { type: "keyframes", value: [] },
+      value: {
+        type: "keyframes",
+        value: [],
+      },
     }).errors
   ).toEqual(["Keyframes style value requires a @keyframes property"]);
   expect(

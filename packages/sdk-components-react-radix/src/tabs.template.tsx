@@ -17,6 +17,7 @@ import {
   boxShadow,
   spacing,
 } from "./shared/theme";
+import { fadeInKeyframes } from "./shared/animation-keyframes";
 
 /**
  * Styles source without animations:
@@ -60,26 +61,20 @@ const tabsTriggerStyle = css`
 `;
 
 // mt-2 ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2
-const tabsContentStyle = css`
-  margin-top: ${spacing[2]};
-  animation-duration: var(--tabs-content-duration, 150ms);
-  animation-timing-function: var(--tabs-content-easing, ease-out);
-  &:focus-visible {
-    outline: none;
-    box-shadow: ${boxShadow.ring};
-  }
-  &[data-state="active"] {
-    animation-name: tabs-content-in;
-  }
-  @keyframes tabs-content-in {
-    0% {
-      opacity: 0;
+const tabsContentStyle = [
+  ...fadeInKeyframes,
+  ...css`
+    margin-top: ${spacing[2]};
+    animation-duration: var(--radix-tabs-duration, 150ms);
+    &:focus-visible {
+      outline: none;
+      box-shadow: ${boxShadow.ring};
     }
-    100% {
-      opacity: 1;
+    &[data-state="active"] {
+      animation-name: fade-in;
     }
-  }
-`;
+  `,
+];
 
 export const meta: TemplateMeta = {
   category: "radix",

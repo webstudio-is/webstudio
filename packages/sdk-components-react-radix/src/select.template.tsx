@@ -31,6 +31,7 @@ import {
 } from "./shared/theme";
 import { CheckMarkIcon } from "@webstudio-is/icons/svg";
 import { iconEmbedStyle } from "./shared/styles";
+import { fadeInKeyframes, zoomInKeyframes } from "./shared/animation-keyframes";
 
 const createSelectItem = (value: string, label: string) => {
   return (
@@ -63,31 +64,20 @@ const createSelectItem = (value: string, label: string) => {
     >
       <SelectItemIndicator
         // absolute left-2 flex h-3.5 w-3.5 items-center justify-center
-        ws:style={css`
-          position: absolute;
-          left: ${spacing[2]};
-          display: flex;
-          height: ${height[3.5]};
-          width: ${width[3.5]};
-          align-items: center;
-          justify-content: center;
-          animation-name: select-indicator-in;
-          animation-duration: var(--select-item-indicator-duration, 150ms);
-          animation-timing-function: var(
-            --select-item-indicator-easing,
-            ease-out
-          );
-          @keyframes select-indicator-in {
-            0% {
-              opacity: 0;
-              transform: scale(0.75);
-            }
-            100% {
-              opacity: 1;
-              transform: scale(1);
-            }
-          }
-        `}
+        ws:style={[
+          ...zoomInKeyframes,
+          ...css`
+            position: absolute;
+            left: ${spacing[2]};
+            display: flex;
+            height: ${height[3.5]};
+            width: ${width[3.5]};
+            align-items: center;
+            justify-content: center;
+            animation-name: zoom-in;
+            animation-duration: var(--radix-select-duration, 150ms);
+          `,
+        ]}
       >
         {setInstanceMeta(
           { label: "Indicator Icon" },
@@ -154,36 +144,24 @@ export const meta: TemplateMeta = {
         // data-[side=left]:-translate-x-1
         // data-[side=right]:translate-x-1
         // data-[side=top]:-translate-y-1
-        ws:style={css`
-          position: relative;
-          z-index: ${zIndex[50]};
-          min-width: 8rem;
-          overflow: hidden;
-          border-radius: ${borderRadius.md};
-          border: ${borderWidth.DEFAULT} solid ${colors.border};
-          background-color: ${colors.popover};
-          color: ${colors.popoverForeground};
-          box-shadow: ${boxShadow.md};
-          transform-origin: var(--radix-select-content-transform-origin);
-          animation-duration: var(--select-content-duration, 150ms);
-          animation-timing-function: var(
-            --select-content-easing,
-            cubic-bezier(0.16, 1, 0.3, 1)
-          );
-          &[data-state="open"] {
-            animation-name: select-in;
-          }
-          @keyframes select-in {
-            0% {
-              opacity: 0;
-              transform: scale(0.95);
+        ws:style={[
+          ...fadeInKeyframes,
+          ...css`
+            position: relative;
+            z-index: ${zIndex[50]};
+            min-width: 8rem;
+            overflow: hidden;
+            border-radius: ${borderRadius.md};
+            border: ${borderWidth.DEFAULT} solid ${colors.border};
+            background-color: ${colors.popover};
+            color: ${colors.popoverForeground};
+            box-shadow: ${boxShadow.md};
+            animation-duration: var(--radix-select-duration, 150ms);
+            &[data-state="open"] {
+              animation-name: fade-in;
             }
-            100% {
-              opacity: 1;
-              transform: scale(1);
-            }
-          }
-        `}
+          `,
+        ]}
       >
         <SelectViewport
           // p-1

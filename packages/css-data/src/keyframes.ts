@@ -1,15 +1,9 @@
 import * as csstree from "css-tree";
 import {
-  createKeyframesId,
   cssWideKeywords,
-  getKeyframesId,
   hyphenateProperty,
-  isGlobalKeyframesValue,
-  isKeyframesProperty,
-  toKeyframesProperty,
   toValue,
   type CssProperty,
-  type KeyframesValue,
   type LayerValueItem,
   type StyleValue,
 } from "@webstudio-is/css-engine";
@@ -557,15 +551,7 @@ export const splitAnimationStyleValueLayers = (
           : (parsed as LayerValueItem);
       const withHidden =
         value.hidden === true ? { ...item, hidden: true } : item;
-      const withLabel =
-        segments.length === 1 &&
-        value.label !== undefined &&
-        (withHidden.type === "unparsed" ||
-          withHidden.type === "keyword" ||
-          withHidden.type === "var")
-          ? { ...withHidden, label: value.label }
-          : withHidden;
-      items.push(withLabel);
+      items.push(withHidden);
     }
     if (items.length === 1 && isEmptyAnimationNameKeyword(property, items[0])) {
       return [];
@@ -573,116 +559,4 @@ export const splitAnimationStyleValueLayers = (
     return items;
   }
   return [];
-};
-
-const toLocalKeyframesValue = (value: KeyframesValue): KeyframesValue => {
-  if (value.name === undefined) {
-    return value;
-  }
-  const { name: _name, ...rest } = value;
-  return rest;
-};
-
-export const scopeLocalKeyframes = <
-  Decl extends { property: CssProperty; value: StyleValue; state?: string },
->(
-  styleSourceId: string,
-  decls: Decl[],
-  allowGlobalNames: boolean,
-  existingIdsByKey?: ReadonlyMap<string, string>
-): Decl[] => {
-  if (allowGlobalNames) {
-    const globalIdByName = new Map<string, string>(existingIdsByKey);
-    let hasKeyframesDecl = false;
-    for (const decl of decls) {
-      if (
-        isKeyframesProperty(decl.property) === false ||
-        decl.value.type !== "keyframes"
-      ) {
-        continue;
-      }
-      hasKeyframesDecl = true;
-      if (isGlobalKeyframesValue(decl.value)) {
-        continue;
-      }
-      const authoredName = getKeyframesId(decl.property);
-      if (globalIdByName.has(authoredName) === false) {
-        globalIdByName.set(
-          authoredName,
-          createKeyframesId(`${styleSourceId}:global:${authoredName}`)
-        );
-      }
-    }
-    if (hasKeyframesDecl === false) {
-      return decls;
-    }
-    return decls.map((decl) => {
-      if (
-        isKeyframesProperty(decl.property) === false ||
-        decl.value.type !== "keyframes"
-      ) {
-        return decl;
-      }
-      if (isGlobalKeyframesValue(decl.value)) {
-        return decl.state === undefined ? decl : { ...decl, state: undefined };
-      }
-      const authoredName = getKeyframesId(decl.property);
-      const id =
-        globalIdByName.get(authoredName) ??
-        createKeyframesId(`${styleSourceId}:global:${authoredName}`);
-      return {
-        ...decl,
-        state: undefined,
-        property: toKeyframesProperty(id),
-        value: { ...decl.value, name: authoredName },
-      };
-    });
-  }
-
-  const renameMap = new Map<string, string>(existingIdsByKey);
-  let hasKeyframesDecl = false;
-  for (const decl of decls) {
-    if (
-      isKeyframesProperty(decl.property) === false ||
-      decl.value.type !== "keyframes"
-    ) {
-      continue;
-    }
-    hasKeyframesDecl = true;
-    const rawName = getKeyframesId(decl.property);
-    if (renameMap.has(rawName)) {
-      continue;
-    }
-    renameMap.set(rawName, createKeyframesId(`${styleSourceId}:${rawName}`));
-  }
-  if (renameMap.size === 0 && hasKeyframesDecl === false) {
-    return decls;
-  }
-  return decls.map((decl) => {
-    if (isKeyframesProperty(decl.property) && decl.value.type === "keyframes") {
-      const rawName = getKeyframesId(decl.property);
-      const renamed = renameMap.get(rawName);
-      const nextValue = toLocalKeyframesValue(decl.value);
-      if (renamed !== undefined) {
-        return {
-          ...decl,
-          state: undefined,
-          property: toKeyframesProperty(renamed),
-          value: nextValue,
-        };
-      }
-      return nextValue === decl.value && decl.state === undefined
-        ? decl
-        : { ...decl, state: undefined, value: nextValue };
-    }
-    if (renameMap.size === 0) {
-      return decl;
-    }
-    const nextValue = renameAnimationNamesInStyleValue(
-      decl.property,
-      decl.value,
-      renameMap
-    );
-    return nextValue === decl.value ? decl : { ...decl, value: nextValue };
-  });
 };

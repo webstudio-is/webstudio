@@ -4,12 +4,10 @@ import { matchSorter } from "match-sorter";
 import {
   ComboboxAnchor,
   ComboboxContent,
-  ComboboxLabel,
   ComboboxListbox,
   ComboboxListboxItem,
   ComboboxRoot,
   ComboboxScrollArea,
-  ComboboxSeparator,
   InputErrorsTooltip,
   InputField,
   NestedInputButton,
@@ -19,60 +17,29 @@ import { validateKeyframesName } from "@webstudio-is/css-data";
 import { $availableKeyframeNames } from "../../shared/model";
 import { useCommitOnUnmount } from "../../shared/use-commit-on-unmount";
 
-type KeyframeSourceOption =
-  | { type: "local"; label: string }
-  | { type: "global"; name: string; label: string };
-
 export const AnimationNameControl = ({
   keyframeName,
-  isLocal,
-  localLabel,
   disabled,
-  onSelectLocal,
   onSelectName,
 }: {
   keyframeName: string;
-  isLocal: boolean;
-  localLabel: string;
   disabled?: boolean;
-  onSelectLocal: () => void;
   onSelectName: (name: string) => void;
 }) => {
   const globalKeyframeNames = useStore($availableKeyframeNames);
-  const displayValue = isLocal ? localLabel : keyframeName;
-  const [inputValue, setInputValue] = useState(displayValue);
+  const [inputValue, setInputValue] = useState(keyframeName);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    setInputValue(displayValue);
+    setInputValue(keyframeName);
     setError(undefined);
-  }, [displayValue]);
-
-  const options: KeyframeSourceOption[] = [
-    { type: "local", label: localLabel },
-    ...globalKeyframeNames.map((globalName) => ({
-      type: "global" as const,
-      name: globalName,
-      label: globalName,
-    })),
-  ];
+  }, [keyframeName]);
 
   const commitSelection = (rawValue: string) => {
     const trimmed = rawValue.trim();
-    if (trimmed === displayValue) {
+    if (trimmed === keyframeName || trimmed === "") {
       setError(undefined);
-      setInputValue(displayValue);
-      return;
-    }
-    if (trimmed === "") {
-      setError(undefined);
-      setInputValue(displayValue);
-      return;
-    }
-    if (trimmed === localLabel) {
-      setError(undefined);
-      setInputValue(localLabel);
-      onSelectLocal();
+      setInputValue(keyframeName);
       return;
     }
     const matchedGlobal = globalKeyframeNames.find(
@@ -85,14 +52,12 @@ export const AnimationNameControl = ({
       return;
     }
     const validation = validateKeyframesName(trimmed);
-    // Restore current selection instead of renaming local keyframes
-    // or referencing an undefined CSS @keyframes name.
     setError(validation.success ? undefined : validation.error);
-    setInputValue(displayValue);
+    setInputValue(keyframeName);
   };
 
   const { commitNow: commitDraft, cancel: cancelDraft } = useCommitOnUnmount(
-    disabled || inputValue === displayValue
+    disabled || inputValue === keyframeName
       ? undefined
       : () => commitSelection(inputValue)
   );
@@ -107,23 +72,16 @@ export const AnimationNameControl = ({
     getMenuProps,
     getItemProps,
     closeMenu,
-  } = useCombobox<KeyframeSourceOption>({
-    getItems: () => options,
-    value: isLocal
-      ? { type: "local", label: inputValue }
-      : { type: "global", name: inputValue, label: inputValue },
+  } = useCombobox<string>({
+    getItems: () => globalKeyframeNames,
+    value: inputValue,
     selectedItem: undefined,
-    itemToString: (item) => item?.label ?? "",
+    itemToString: (item) => item ?? "",
     onItemSelect: (selected) => {
       cancelDraft();
       setError(undefined);
-      if (selected.type === "local") {
-        setInputValue(localLabel);
-        onSelectLocal();
-      } else {
-        setInputValue(selected.name);
-        onSelectName(selected.name);
-      }
+      setInputValue(selected);
+      onSelectName(selected);
     },
     onChange: (nextValue) => {
       if (nextValue !== undefined) {
@@ -132,21 +90,14 @@ export const AnimationNameControl = ({
       }
     },
     match: (search, itemsToFilter, itemToString) => {
-      if (search === "" || search === displayValue) {
+      if (search === "" || search === keyframeName) {
         return itemsToFilter;
       }
-      const matched = matchSorter(itemsToFilter, search, {
+      return matchSorter(itemsToFilter, search, {
         keys: [itemToString],
       });
-      return [
-        ...matched.filter((item) => item.type === "local"),
-        ...matched.filter((item) => item.type === "global"),
-      ];
     },
   });
-
-  const localItems = items.filter((item) => item.type === "local");
-  const globalItems = items.filter((item) => item.type === "global");
 
   const inputProps = getInputProps({
     onBlur: () => {
@@ -161,7 +112,7 @@ export const AnimationNameControl = ({
         event.key === "Enter" &&
         (isOpen === false || items.length === 0 || highlightedIndex === -1)
       ) {
-        if (inputValue === displayValue) {
+        if (inputValue === keyframeName) {
           setError(undefined);
         } else {
           commitDraft();
@@ -172,7 +123,7 @@ export const AnimationNameControl = ({
       }
       if (event.key === "Escape") {
         cancelDraft();
-        setInputValue(displayValue);
+        setInputValue(keyframeName);
         setError(undefined);
         closeMenu();
       }
@@ -206,35 +157,15 @@ export const AnimationNameControl = ({
               })}
             >
               <ComboboxScrollArea>
-                {localItems.map((item, index) => (
+                {items.map((item, index) => (
                   <ComboboxListboxItem
                     {...getItemProps({ item, index })}
-                    key="local"
-                    selected={isLocal}
+                    key={item}
+                    selected={item === keyframeName}
                   >
-                    {item.label}
+                    {item}
                   </ComboboxListboxItem>
                 ))}
-                {localItems.length > 0 && globalItems.length > 0 && (
-                  <ComboboxSeparator />
-                )}
-                {globalItems.length > 0 && (
-                  <>
-                    <ComboboxLabel>Global</ComboboxLabel>
-                    {globalItems.map((item, index) => (
-                      <ComboboxListboxItem
-                        {...getItemProps({
-                          item,
-                          index: localItems.length + index,
-                        })}
-                        key={item.name}
-                        selected={!isLocal && item.name === keyframeName}
-                      >
-                        {item.label}
-                      </ComboboxListboxItem>
-                    ))}
-                  </>
-                )}
               </ComboboxScrollArea>
             </ComboboxListbox>
           </ComboboxContent>

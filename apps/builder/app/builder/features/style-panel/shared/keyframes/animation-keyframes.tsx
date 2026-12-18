@@ -194,6 +194,7 @@ const Keyframe = ({
                   aria-label="Easing"
                   value={value.easing}
                   defaultValue="linear"
+                  disabled={disabled}
                   onChange={(easing, isEphemeral) => {
                     if (easing === undefined && isEphemeral) {
                       onResetPreview();

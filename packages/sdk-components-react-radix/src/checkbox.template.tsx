@@ -19,6 +19,10 @@ import {
   width,
 } from "./shared/theme";
 import { iconEmbedStyle } from "./shared/styles";
+import {
+  zoomInKeyframes,
+  zoomOutKeyframes,
+} from "./shared/animation-keyframes";
 
 export const meta: TemplateMeta = {
   category: "radix",
@@ -62,48 +66,28 @@ export const meta: TemplateMeta = {
       >
         <CheckboxIndicator
           // flex items-center justify-center text-current
-          ws:style={css`
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: currentColor;
-            animation-duration: var(--checkbox-indicator-duration, 150ms);
-            animation-timing-function: var(
-              --checkbox-indicator-easing,
-              ease-out
-            );
-            &[data-state="checked"] {
-              animation-name: checkbox-indicator-in;
-            }
-            &[data-state="indeterminate"] {
-              animation-name: checkbox-indicator-in;
-            }
-            &[data-state="unchecked"] {
-              color: ${colors.primaryForeground};
-              animation-name: checkbox-indicator-out;
-              animation-fill-mode: forwards;
-            }
-            @keyframes checkbox-indicator-in {
-              0% {
-                opacity: 0;
-                transform: scale(0.75);
+          ws:style={[
+            ...zoomInKeyframes,
+            ...zoomOutKeyframes,
+            ...css`
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              color: currentColor;
+              animation-duration: var(--radix-checkbox-duration, 150ms);
+              &[data-state="checked"] {
+                animation-name: zoom-in;
               }
-              100% {
-                opacity: 1;
-                transform: scale(1);
+              &[data-state="indeterminate"] {
+                animation-name: zoom-in;
               }
-            }
-            @keyframes checkbox-indicator-out {
-              0% {
-                opacity: 1;
-                transform: scale(1);
+              &[data-state="unchecked"] {
+                color: ${colors.primaryForeground};
+                animation-name: zoom-out;
+                animation-fill-mode: forwards;
               }
-              100% {
-                opacity: 0;
-                transform: scale(0.75);
-              }
-            }
-          `}
+            `,
+          ]}
         >
           {setInstanceMeta(
             { label: "Indicator Icon" },

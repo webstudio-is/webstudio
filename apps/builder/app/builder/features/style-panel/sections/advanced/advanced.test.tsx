@@ -69,7 +69,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-const kfValue: StyleDecl["value"] = {
+const kfValue: Extract<StyleDecl["value"], { type: "keyframes" }> = {
   type: "keyframes",
   value: [
     {
@@ -138,45 +138,33 @@ const setupProject = () => {
     {
       styleSourceId: "root-token",
       breakpointId: "base",
-      property: "@keyframes -a1b2c3d4",
-      value: { ...kfValue, name: "tokenAnim" },
+      property: "@keyframes tokenAnim",
+      value: kfValue,
     },
     {
       styleSourceId: "root-local",
       breakpointId: "base",
-      property: "@keyframes -b2c3d4e5",
-      value: { ...kfValue, name: "fadeIn" },
+      property: "@keyframes fadeIn",
+      value: kfValue,
     },
     {
       styleSourceId: "root-local",
       breakpointId: "base",
-      property: "@keyframes -c3d4e5f6",
-      value: { ...kfValue, name: "hiddenGlobal", hidden: true },
+      property: "@keyframes hiddenGlobal",
+      value: { ...kfValue, hidden: true },
     },
     {
       styleSourceId: "root-local",
       breakpointId: "base",
       state: ":hover",
-      property: "@keyframes -d4e5f6a7",
-      value: { ...kfValue, name: "hoverGlobal" },
-    },
-    {
-      styleSourceId: "locked-token",
-      breakpointId: "base",
-      property: "@keyframes -e5f6a7b8",
-      value: { ...kfValue, name: "lockedAnim" },
-    },
-    {
-      styleSourceId: "child-local",
-      breakpointId: "base",
-      property: "@keyframes -f6a7b8c9",
+      property: "@keyframes hoverGlobal",
       value: kfValue,
     },
     {
       styleSourceId: "child-local",
       breakpointId: "base",
-      property: "@keyframes -a7b8c9d0",
-      value: { ...kfValue, name: "leakedGlobal" },
+      property: "@keyframes leakedGlobal",
+      value: kfValue,
     },
   ];
   $styles.set(
@@ -244,7 +232,7 @@ describe("Advanced editable authored @keyframes", () => {
     expect(initialDoc).toContain("/* Keyframes */\n@keyframes fadeIn {");
     expect(initialDoc).not.toContain("@keyframes hiddenGlobal");
     expect(initialDoc).not.toContain("@keyframes hoverGlobal");
-    // Keyframes from other style sources are not inherited into this block.
+    // Keyframes from non-local sources are never shown.
     expect(initialDoc).not.toContain("@keyframes tokenAnim");
 
     // Update fadeIn and create slideUp
@@ -279,17 +267,15 @@ describe("Advanced editable authored @keyframes", () => {
           styleSourceId: "root-local",
           breakpointId: "base",
           state: undefined,
-          property: "@keyframes -b2c3d4e5",
-          value: expect.objectContaining({ type: "keyframes", name: "fadeIn" }),
+          property: "@keyframes fadeIn",
+          value: expect.objectContaining({ type: "keyframes" }),
         }),
         expect.objectContaining({
           styleSourceId: "root-local",
           breakpointId: "base",
           state: undefined,
-          value: expect.objectContaining({
-            type: "keyframes",
-            name: "slideUp",
-          }),
+          property: "@keyframes slideUp",
+          value: expect.objectContaining({ type: "keyframes" }),
         }),
       ])
     );
@@ -302,30 +288,24 @@ describe("Advanced editable authored @keyframes", () => {
       getStyleDeclKey({
         styleSourceId: "root-local",
         breakpointId: "base",
-        property: "@keyframes -b2c3d4e5",
+        property: "@keyframes fadeIn",
       })
     );
     expect(savedFadeIn?.state).toBeUndefined();
-    expect(
-      savedFadeIn?.value.type === "keyframes"
-        ? savedFadeIn.value.name
-        : undefined
-    ).toBe("fadeIn");
     expect(
       savedFadeIn?.value.type === "keyframes"
         ? savedFadeIn.value.value[0].styles.opacity
         : undefined
     ).toEqual({ type: "unit", unit: "number", value: 0.3 });
 
-    const savedSlideUp = Array.from($styles.get().values()).find(
-      (decl) =>
-        decl.styleSourceId === "root-local" &&
-        decl.breakpointId === "base" &&
-        decl.value.type === "keyframes" &&
-        decl.value.name === "slideUp"
+    const savedSlideUp = $styles.get().get(
+      getStyleDeclKey({
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes slideUp",
+      })
     );
     expect(savedSlideUp?.state).toBeUndefined();
-    expect(savedSlideUp?.property).toMatch(/^@keyframes k[0-9a-z]+$/);
     expect(savedSlideUp?.value.type).toBe("keyframes");
 
     // Malformed edit must NOT delete existing definitions
@@ -336,23 +316,23 @@ describe("Advanced editable authored @keyframes", () => {
         getStyleDeclKey({
           styleSourceId: "root-local",
           breakpointId: "base",
-          property: "@keyframes -b2c3d4e5",
+          property: "@keyframes fadeIn",
         })
       )
     ).toBe(true);
     expect($styles.get().has(getStyleDeclKey(savedSlideUp!))).toBe(true);
 
-    // Clear all visible keyframes -> deletes owned fadeIn & slideUp, preserves hidden, stateful, and tokenAnim
+    // Clear all visible keyframes -> deletes owned fadeIn & slideUp, preserves hidden, stateful, and unrelated sources
     replaceKeyframesBlockContent(view, "");
     expect($ephemeralStyles.get()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          property: "@keyframes -b2c3d4e5",
+          property: "@keyframes fadeIn",
           state: undefined,
           value: expect.objectContaining({ hidden: true }),
         }),
         expect.objectContaining({
-          property: savedSlideUp!.property,
+          property: "@keyframes slideUp",
           state: undefined,
           value: expect.objectContaining({ hidden: true }),
         }),
@@ -364,7 +344,7 @@ describe("Advanced editable authored @keyframes", () => {
         getStyleDeclKey({
           styleSourceId: "root-local",
           breakpointId: "base",
-          property: "@keyframes -b2c3d4e5",
+          property: "@keyframes fadeIn",
         })
       )
     ).toBe(false);
@@ -374,7 +354,7 @@ describe("Advanced editable authored @keyframes", () => {
         getStyleDeclKey({
           styleSourceId: "root-local",
           breakpointId: "base",
-          property: "@keyframes -c3d4e5f6",
+          property: "@keyframes hiddenGlobal",
         })
       )
     ).toBe(true);
@@ -384,106 +364,85 @@ describe("Advanced editable authored @keyframes", () => {
           styleSourceId: "root-local",
           breakpointId: "base",
           state: ":hover",
-          property: "@keyframes -d4e5f6a7",
-        })
-      )
-    ).toBe(true);
-    expect(
-      $styles.get().has(
-        getStyleDeclKey({
-          styleSourceId: "root-token",
-          breakpointId: "base",
-          property: "@keyframes -a1b2c3d4",
+          property: "@keyframes hoverGlobal",
         })
       )
     ).toBe(true);
   });
 
-  test("enforces non-root local keyframe scope and preserves ineligible entries", () => {
+  test("omits editable Keyframes group on non-root instances, tokens on Global Root, and tag style sources", () => {
     setupProject();
+
+    // Non-root instance
     selectInstance(["childId", "bodyId"]);
-    $selectedStyleState.set(":hover");
-
-    const { view } = renderAdvanced();
-    const initialDoc = view.state.doc.toString();
-
-    expect(initialDoc).toContain("@keyframes -f6a7b8c9 {");
-    expect(initialDoc).not.toContain("@keyframes leakedGlobal");
-
-    // Trying to author a global name on non-root must be rejected and not delete -f6a7b8c9
-    replaceKeyframesBlockContent(
-      view,
-      "@keyframes globalNotAllowed { 0% { opacity: 0; } }"
+    const childRender = renderAdvanced();
+    expect(childRender.view.state.doc.toString()).not.toContain(
+      "/* Keyframes */"
     );
-    blurEditor(view);
-    expect(
-      Array.from($styles.get().values()).some(
-        (decl) =>
-          decl.styleSourceId === "child-local" &&
-          decl.value.type === "keyframes" &&
-          decl.value.name === "globalNotAllowed"
-      )
-    ).toBe(false);
-    expect(
-      $styles.get().has(
-        getStyleDeclKey({
-          styleSourceId: "child-local",
-          breakpointId: "base",
-          property: "@keyframes -f6a7b8c9",
-        })
-      )
-    ).toBe(true);
-
-    // Changing the generated local ID is blocked and preserves the existing definition.
-    replaceKeyframesBlockContent(
-      view,
-      "@keyframes -b2c3d4e5 { 0% { opacity: 0.4; } 100% { opacity: 1; } }"
+    expect(childRender.view.state.doc.toString()).not.toContain(
+      "@keyframes leakedGlobal"
     );
-    blurEditor(view);
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
 
-    expect(
-      $styles.get().has(
-        getStyleDeclKey({
-          styleSourceId: "child-local",
-          breakpointId: "base",
-          property: "@keyframes -f6a7b8c9",
-        })
-      )
-    ).toBe(true);
-    expect(
-      $styles.get().has(
-        getStyleDeclKey({
-          styleSourceId: "child-local",
-          breakpointId: "base",
-          property: "@keyframes -b2c3d4e5",
-        })
-      )
-    ).toBe(false);
-    expect(
-      $styles.get().has(
-        getStyleDeclKey({
-          styleSourceId: "child-local",
-          breakpointId: "base",
-          property: "@keyframes -a7b8c9d0",
-        })
-      )
-    ).toBe(true);
+    // Token attached to Global Root
+    selectInstance([ROOT_INSTANCE_ID]);
+    $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-token"]]));
+    const tokenRender = renderAdvanced();
+    expect(tokenRender.view.state.doc.toString()).not.toContain(
+      "/* Keyframes */"
+    );
+    expect(tokenRender.view.state.doc.toString()).not.toContain(
+      "@keyframes tokenAnim"
+    );
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+
+    // Locked token attached to Global Root
+    $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "locked-token"]]));
+    const lockedRender = renderAdvanced();
+    expect(lockedRender.view.state.readOnly).toBe(true);
+    expect(lockedRender.view.state.doc.toString()).not.toContain(
+      "/* Keyframes */"
+    );
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+
+    // Tag style source
+    const tagStyleId = getTagStyleId("div");
+    $styleSources.set(
+      new Map($styleSources.get()).set(tagStyleId, {
+        type: "tag",
+        id: tagStyleId,
+        tag: "div",
+      })
+    );
+    selectInstance(["childId", "bodyId"]);
+    $temporaryTagStyleId.set(tagStyleId);
+    $selectedStyleSources.set(new Map([["childId", tagStyleId]]));
+    const tagRender = renderAdvanced();
+    expect(tagRender.view.state.doc.toString()).not.toContain(
+      "/* Keyframes */"
+    );
   });
 
-  test("does not show base breakpoint keyframes on mobile and writes a mobile definition reusing stable global ID", () => {
+  test("does not show base breakpoint keyframes as owned on mobile and writes a mobile definition with the same name", () => {
     setupProject();
     $styles.set(
       new Map($styles.get()).set(
         getStyleDeclKey({
           styleSourceId: "root-local",
           breakpointId: "mobile",
-          property: "@keyframes -b8c9d0e1",
+          property: "@keyframes mobileAnim",
         }),
         {
           styleSourceId: "root-local",
           breakpointId: "mobile",
-          property: "@keyframes -b8c9d0e1",
-          value: { ...kfValue, name: "mobileAnim" },
+          property: "@keyframes mobileAnim",
+          value: kfValue,
         }
       )
     );
@@ -495,7 +454,6 @@ describe("Advanced editable authored @keyframes", () => {
 
     expect(initialDoc).not.toContain("@keyframes fadeIn {");
 
-    // Authoring @keyframes fadeIn on mobile creates a breakpoint-specific definition on the same stable ID.
     replaceKeyframesBlockContent(
       view,
       "@keyframes fadeIn { 0% { opacity: 0.5; } 100% { opacity: 1; } }"
@@ -506,14 +464,14 @@ describe("Advanced editable authored @keyframes", () => {
       getStyleDeclKey({
         styleSourceId: "root-local",
         breakpointId: "mobile",
-        property: "@keyframes -b2c3d4e5",
+        property: "@keyframes fadeIn",
       })
     );
     const baseFadeIn = $styles.get().get(
       getStyleDeclKey({
         styleSourceId: "root-local",
         breakpointId: "base",
-        property: "@keyframes -b2c3d4e5",
+        property: "@keyframes fadeIn",
       })
     );
     expect(
@@ -524,59 +482,6 @@ describe("Advanced editable authored @keyframes", () => {
     expect(
       baseFadeIn?.value.type === "keyframes"
         ? baseFadeIn.value.value[0].styles.opacity
-        : undefined
-    ).toEqual({ type: "unit", unit: "number", value: 0 });
-  });
-
-  test("edits unlocked token keyframes via selected style source mutations and blocks locked style sources", () => {
-    setupProject();
-    selectInstance([ROOT_INSTANCE_ID]);
-    $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-token"]]));
-
-    const first = renderAdvanced();
-    expect(first.view.state.doc.toString()).toContain("@keyframes tokenAnim {");
-    replaceKeyframesBlockContent(
-      first.view,
-      "@keyframes tokenAnim { 0% { opacity: 0.6; } 100% { opacity: 1; } }"
-    );
-    blurEditor(first.view);
-    const updatedTokenAnim = $styles.get().get(
-      getStyleDeclKey({
-        styleSourceId: "root-token",
-        breakpointId: "base",
-        property: "@keyframes -a1b2c3d4",
-      })
-    );
-    expect(
-      updatedTokenAnim?.value.type === "keyframes"
-        ? updatedTokenAnim.value.value[0].styles.opacity
-        : undefined
-    ).toEqual({ type: "unit", unit: "number", value: 0.6 });
-
-    // Switch to locked style source -> editor is read-only and mutations are blocked
-    act(() => root?.unmount());
-    root = undefined;
-    document.body.innerHTML = "";
-    $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "locked-token"]]));
-
-    const locked = renderAdvanced();
-    expect(locked.view.state.readOnly).toBe(true);
-    replaceKeyframesBlockContent(
-      locked.view,
-      "@keyframes lockedAnim { 0% { opacity: 0.9; } }"
-    );
-    blurEditor(locked.view);
-
-    const lockedAnim = $styles.get().get(
-      getStyleDeclKey({
-        styleSourceId: "locked-token",
-        breakpointId: "base",
-        property: "@keyframes -e5f6a7b8",
-      })
-    );
-    expect(
-      lockedAnim?.value.type === "keyframes"
-        ? lockedAnim.value.value[0].styles.opacity
         : undefined
     ).toEqual({ type: "unit", unit: "number", value: 0 });
   });
@@ -606,7 +511,7 @@ describe("Advanced editable authored @keyframes", () => {
           styleSourceId: "root-local",
         }),
         expect.objectContaining({
-          property: "@keyframes -b2c3d4e5",
+          property: "@keyframes fadeIn",
           styleSourceId: "root-local",
           state: undefined,
         }),
@@ -619,66 +524,6 @@ describe("Advanced editable authored @keyframes", () => {
     expect($ephemeralStyles.get()).toEqual([]);
   });
 
-  test("tag style source only allows local keyframes and rejects global names", () => {
-    setupProject();
-    const tagStyleId = getTagStyleId("div");
-    $styleSources.set(
-      new Map($styleSources.get()).set(tagStyleId, {
-        type: "tag",
-        id: tagStyleId,
-        tag: "div",
-      })
-    );
-    $styles.set(
-      new Map($styles.get()).set(
-        getStyleDeclKey({
-          styleSourceId: tagStyleId,
-          breakpointId: "base",
-          property: "@keyframes -c3d4e5f6",
-        }),
-        {
-          styleSourceId: tagStyleId,
-          breakpointId: "base",
-          property: "@keyframes -c3d4e5f6",
-          value: kfValue,
-        }
-      )
-    );
-    selectInstance(["childId", "bodyId"]);
-    $temporaryTagStyleId.set(tagStyleId);
-    $selectedStyleSources.set(new Map([["childId", tagStyleId]]));
-
-    const { view } = renderAdvanced();
-    replaceKeyframesBlockContent(
-      view,
-      "@keyframes globalOnTag { 0% { opacity: 0; } }"
-    );
-    blurEditor(view);
-    expect(
-      Array.from($styles.get().values()).some(
-        (decl) =>
-          decl.styleSourceId === tagStyleId &&
-          decl.value.type === "keyframes" &&
-          decl.value.name === "globalOnTag"
-      )
-    ).toBe(false);
-
-    replaceKeyframesBlockContent(
-      view,
-      "@keyframes -c3d4e5f6 { 0% { opacity: 0.2; } 100% { opacity: 1; } }"
-    );
-    blurEditor(view);
-    const savedTagKf = $styles.get().get(
-      getStyleDeclKey({
-        styleSourceId: tagStyleId,
-        breakpointId: "base",
-        property: "@keyframes -c3d4e5f6",
-      })
-    );
-    expect(savedTagKf?.state).toBeUndefined();
-    expect(savedTagKf?.value.type).toBe("keyframes");
-  });
-
   test("defaults Show global keyframes to off, toggles on with persistence, and shows read-only global definitions in inline and maximized editors", async () => {
     expect(getSetting("showGlobalKeyframes")).toBe(false);
 
@@ -688,8 +533,8 @@ describe("Advanced editable authored @keyframes", () => {
     const { container, view } = renderAdvanced();
     const initialDoc = view.state.doc.toString();
 
-    // Off by default: non-root shows its local keyframes but not Global Root keyframes.
-    expect(initialDoc).toContain("/* Keyframes */\n@keyframes -f6a7b8c9 {");
+    // Off by default: non-root shows neither editable Keyframes nor Global keyframes.
+    expect(initialDoc).not.toContain("/* Keyframes */");
     expect(initialDoc).not.toContain("/* Global keyframes */");
     expect(initialDoc).not.toContain("@keyframes fadeIn");
     expect(initialDoc).not.toContain("@keyframes tokenAnim");
@@ -722,14 +567,14 @@ describe("Advanced editable authored @keyframes", () => {
         .showGlobalKeyframes
     ).toBe(true);
 
-    // Inline editor shows Global Root keyframes in a distinct read-only group,
-    // not under Cascaded or inherited, excluding hidden and stateful entries.
+    // Inline editor shows Global Root local keyframes in a distinct read-only group,
+    // excluding token, hidden, and stateful entries.
     await vi.waitFor(() => {
       const doc = view.state.doc.toString();
-      expect(doc).toContain("/* Keyframes */\n@keyframes -f6a7b8c9 {");
+      expect(doc).not.toContain("/* Keyframes */");
       expect(doc).toContain("/* Global keyframes */");
       expect(doc).toContain("@keyframes fadeIn {");
-      expect(doc).toContain("@keyframes tokenAnim {");
+      expect(doc).not.toContain("@keyframes tokenAnim");
       expect(doc).not.toContain("@keyframes hiddenGlobal");
       expect(doc).not.toContain("@keyframes hoverGlobal");
       expect(doc).not.toContain("/* Cascaded or inherited */");
@@ -768,7 +613,7 @@ describe("Advanced editable authored @keyframes", () => {
       getStyleDeclKey({
         styleSourceId: "root-local",
         breakpointId: "base",
-        property: "@keyframes -b2c3d4e5",
+        property: "@keyframes fadeIn",
       })
     );
     expect(
@@ -777,7 +622,7 @@ describe("Advanced editable authored @keyframes", () => {
         : undefined
     ).toEqual({ type: "unit", unit: "number", value: 0 });
 
-    // Hovering a global @keyframes header does not label it Cascaded/Inherited and offers no Reset.
+    // Hovering a global @keyframes header labels it Global and offers no Reset.
     const remoteHeaderMark = container.querySelector<HTMLElement>(
       ".cm-style-block-remote"
     );
@@ -796,33 +641,6 @@ describe("Advanced editable authored @keyframes", () => {
       expect(tooltip!.textContent).not.toContain("Reset value");
       expect(tooltip!.textContent).not.toContain("Delete property");
     });
-
-    // Editable local Keyframes group remains editable and scope-safe.
-    const localKfStart = inlineDoc.indexOf("@keyframes -f6a7b8c9");
-    const localOpacityPos = inlineDoc.indexOf("opacity: 0;", localKfStart);
-    expect(localOpacityPos).toBeGreaterThan(-1);
-    act(() => {
-      view.dispatch({
-        changes: {
-          from: localOpacityPos,
-          to: localOpacityPos + "opacity: 0;".length,
-          insert: "opacity: 0.25;",
-        },
-      });
-    });
-    blurEditor(view);
-    const updatedLocalKf = $styles.get().get(
-      getStyleDeclKey({
-        styleSourceId: "child-local",
-        breakpointId: "base",
-        property: "@keyframes -f6a7b8c9",
-      })
-    );
-    expect(
-      updatedLocalKf?.value.type === "keyframes"
-        ? updatedLocalKf.value.value[0].styles.opacity
-        : undefined
-    ).toEqual({ type: "unit", unit: "number", value: 0.25 });
 
     // Maximized editor shows the exact same content as the inline editor.
     const maximizeButton = container.querySelector<HTMLButtonElement>(
@@ -859,23 +677,40 @@ describe("Advanced editable authored @keyframes", () => {
 
   test("does not duplicate editable Global Root keyframes in Global keyframes group", () => {
     setupProject();
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "mobile",
+          property: "@keyframes mobileAnim",
+        }),
+        {
+          styleSourceId: "root-local",
+          breakpointId: "mobile",
+          property: "@keyframes mobileAnim",
+          value: kfValue,
+        }
+      )
+    );
     $settings.set({
       ...$settings.get(),
       showGlobalKeyframes: true,
     });
     selectInstance([ROOT_INSTANCE_ID]);
+    $selectedBreakpointId.set("mobile");
 
     const { view } = renderAdvanced();
     const doc = view.state.doc.toString();
 
-    // fadeIn is owned by root-local -> shown only in editable Keyframes, not duplicated in Global keyframes.
-    expect(doc.match(/@keyframes fadeIn\b/g)).toHaveLength(1);
-    expect(doc).toContain("/* Keyframes */\n@keyframes fadeIn {");
-    // tokenAnim is on another root source -> shown in read-only Global keyframes without duplication.
+    // mobileAnim is owned at mobile breakpoint -> shown only in editable Keyframes, not duplicated in Global keyframes.
+    expect(doc.match(/@keyframes mobileAnim\b/g)).toHaveLength(1);
+    expect(doc).toContain("/* Keyframes */\n@keyframes mobileAnim {");
+    // fadeIn cascades from base breakpoint -> shown in read-only Global keyframes without duplication.
     expect(doc).toContain("/* Global keyframes */");
-    expect(doc.match(/@keyframes tokenAnim\b/g)).toHaveLength(1);
+    expect(doc.match(/@keyframes fadeIn\b/g)).toHaveLength(1);
     const globalSection = doc.slice(doc.indexOf("/* Global keyframes */"));
-    expect(globalSection).toContain("@keyframes tokenAnim {");
-    expect(globalSection).not.toContain("@keyframes fadeIn {");
+    expect(globalSection).toContain("@keyframes fadeIn {");
+    expect(globalSection).not.toContain("@keyframes mobileAnim {");
+    expect(globalSection).not.toContain("@keyframes tokenAnim {");
   });
 });
