@@ -13,6 +13,7 @@ import {
   coreMetas,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
+  rootComponent,
   type StyleDecl,
 } from "@webstudio-is/sdk";
 import * as defaultMetas from "@webstudio-is/sdk-components-react/metas";
@@ -69,6 +70,7 @@ $registeredComponentMetas.set(
 let root: Root | undefined;
 
 afterEach(() => {
+  act(() => closeCommandPanel());
   act(() => root?.unmount());
   root = undefined;
   $selectedStyleSources.set(new Map());
@@ -698,15 +700,6 @@ describe("Animations and Global Keyframes style panel sections", () => {
         tag: "div",
       })
     );
-    const selections = new Map($styleSourceSelections.get());
-    for (const instanceId of ["parentId", "childId"]) {
-      const selection = selections.get(instanceId)!;
-      selections.set(instanceId, {
-        ...selection,
-        values: [...selection.values, tagStyleSourceId],
-      });
-    }
-    $styleSourceSelections.set(selections);
     const childAnimation: StyleDecl = {
       styleSourceId: "child-local",
       breakpointId: "base",
@@ -799,6 +792,88 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(
       $styles.get().get(getStyleDeclKey(secondChildAnimation))?.value
     ).toEqual(secondChildAnimation.value);
+  });
+
+  test("closes removal confirmation when selecting a Global Root usage from Find usages while Global Root is already selected", async () => {
+    setupProject();
+    $instances.set(
+      new Map($instances.get()).set(ROOT_INSTANCE_ID, {
+        type: "instance",
+        id: ROOT_INSTANCE_ID,
+        component: rootComponent,
+        children: [{ type: "id", value: "bodyId" }],
+      })
+    );
+    const rootAnimation: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    $styles.set(
+      new Map($styles.get()).set(getStyleDeclKey(rootAnimation), rootAnimation)
+    );
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = renderSection(
+      <>
+        <KeyframesSection />
+        <CommandPanel />
+      </>
+    );
+    const keyframesLabel = Array.from(
+      container.querySelectorAll<HTMLElement>('[role="button"]')
+    ).find((element) => element.textContent === "Keyframes");
+    expect(keyframesLabel).toBeDefined();
+    act(() => {
+      keyframesLabel!.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          altKey: true,
+        })
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Reset keyframes?");
+    });
+
+    const findUsagesButton = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent === "Find usages");
+    expect(findUsagesButton).toBeDefined();
+    await act(async () => {
+      findUsagesButton!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const rootItem = Array.from(
+      document.querySelectorAll<HTMLElement>("[cmdk-item]")
+    ).find((item) => item.getAttribute("data-value") === ROOT_INSTANCE_ID);
+    expect(rootItem).toBeDefined();
+
+    await act(async () => {
+      rootItem!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector('input[placeholder="Search instances..."]')
+      ).toBeNull();
+      expect(document.body.textContent).not.toContain("Reset keyframes?");
+    });
+    expect($selectedInstance.get()?.id).toBe(ROOT_INSTANCE_ID);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(true);
   });
 
   test("autocompletes global animation names in Advanced styles", async () => {
@@ -1066,6 +1141,58 @@ describe("Animations and Global Keyframes style panel sections", () => {
         { type: "unit", unit: "ms", value: 600 },
       ],
     });
+
+    // Alt+click Duration label resets only entry 1's duration while preserving entry 0
+    const durationLabelButton = Array.from(
+      panel.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent === "Duration");
+    expect(durationLabelButton).toBeDefined();
+    act(() => {
+      durationLabelButton!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, altKey: true })
+      );
+    });
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationDuration",
+        })
+      )?.value
+    ).toEqual({
+      type: "layers",
+      value: [
+        { type: "unit", unit: "ms", value: 300 },
+        { type: "unit", unit: "s", value: 0 },
+      ],
+    });
+  });
+
+  test("jumpToGlobalRootKeyframes prefers the current breakpoint definition over map insertion order", () => {
+    setupProject();
+    // fadeIn is defined on both base (inserted first) and mobile (inserted second).
+    // Jumping from mobile should stay on mobile rather than jumping to base.
+    $selectedBreakpointId.set("mobile");
+    selectInstance(["childId", "parentId", "bodyId"]);
+    jumpToGlobalRootKeyframes("fadeIn");
+    expect($selectedInstance.get()?.id).toBe(ROOT_INSTANCE_ID);
+    expect($selectedBreakpointId.get()).toBe("mobile");
+
+    // Jumping from base should stay on base even if mobile was inserted first.
+    const reversed = new Map<string, StyleDecl>();
+    const mobileDecl = $styles
+      .get()
+      .get("root-local:mobile:@keyframes fadeIn:")!;
+    const baseDecl = $styles.get().get("root-local:base:@keyframes fadeIn:")!;
+    reversed.set(getStyleDeclKey(mobileDecl), mobileDecl);
+    reversed.set(getStyleDeclKey(baseDecl), baseDecl);
+    $styles.set(reversed);
+    $selectedBreakpointId.set("base");
+    selectInstance(["childId", "parentId", "bodyId"]);
+    jumpToGlobalRootKeyframes("fadeIn");
+    expect($selectedInstance.get()?.id).toBe(ROOT_INSTANCE_ID);
+    expect($selectedBreakpointId.get()).toBe("base");
   });
 
   test("Global Root Keyframes section rejects invalid syntax and duplicate names while allowing ordinary custom names", async () => {

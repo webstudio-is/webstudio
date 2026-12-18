@@ -417,5 +417,25 @@ describe("parseCssKeyframes", () => {
     expect(hasUnsupportedCssTemplateRules(breakoutSource, breakoutAst)).toBe(
       true
     );
+
+    const redundantSemicolon = `color: red;; @media (min-width: 768px) { opacity: 0.5;; }`;
+    const redundantAst = parseCssAst(`.styles{ ${redundantSemicolon} }`);
+    expect(hasUnsupportedCssTemplateRules(redundantSemicolon)).toBe(false);
+    expect(
+      hasUnsupportedCssTemplateRules(redundantSemicolon, redundantAst)
+    ).toBe(false);
+  });
+
+  test("rejects compound or contradictory @media queries during strict keyframes extraction", () => {
+    for (const css of [
+      `@media (min-width: 768px) and (prefers-reduced-motion: reduce) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } }`,
+      `@media (prefers-color-scheme: dark) and (prefers-reduced-motion: reduce) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } }`,
+      `@media (min-width: 900px) and (max-width: 500px) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } }`,
+      `@media (min-width: 1024px) and (min-width: 768px) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } }`,
+    ]) {
+      const analysis = analyzeCssKeyframes(css);
+      expect(analysis.keyframes, css).toEqual([]);
+      expect(analysis.unextractableNames.has("a"), css).toBe(true);
+    }
   });
 });

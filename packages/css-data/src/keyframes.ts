@@ -169,10 +169,18 @@ const findShorthandNameNodeInSegment = (
     }
   }
 
+  let seenTimeCount = 0;
   let noneCount = 0;
   const candidates: Array<KeyframeNameNode & { isDashedIdent: boolean }> = [];
 
   for (const node of nodes) {
+    if (node.type === "Dimension") {
+      const unit = node.unit.toLowerCase();
+      if (unit === "s" || unit === "ms") {
+        seenTimeCount += 1;
+      }
+      continue;
+    }
     if (node.type === "String") {
       candidates.push({
         node,
@@ -203,9 +211,10 @@ const findShorthandNameNodeInSegment = (
       hasPlayState = true;
     } else if (
       lower === "auto" &&
-      ((timeCount < 2 && !hasAutoDuration) || !hasTimeline)
+      ((seenTimeCount === 0 && timeCount < 2 && !hasAutoDuration) ||
+        !hasTimeline)
     ) {
-      if (timeCount < 2 && !hasAutoDuration) {
+      if (seenTimeCount === 0 && timeCount < 2 && !hasAutoDuration) {
         hasAutoDuration = true;
       } else {
         hasTimeline = true;
@@ -368,17 +377,20 @@ export const renameAnimationNamesInCssText = (
 
 const walkSkip = (csstree.walk as unknown as { skip: symbol }).skip;
 
-export const renameAnimationNamesInCssStylesheet = (
+const walkAnimationDeclarationsInCssStylesheet = (
   cssText: string,
-  renameMap: ReadonlyMap<string, string>
-): string => {
-  if (renameMap.size === 0 || cssText.trim() === "") {
-    return cssText;
+  visit: (
+    targetProperty: AnimationRewritableProperty,
+    rawValue: string,
+    start: number,
+    end: number
+  ) => void
+) => {
+  if (cssText.trim() === "") {
+    return;
   }
   try {
     const ast = csstree.parse(cssText, { positions: true });
-    const replacements: Array<{ start: number; end: number; value: string }> =
-      [];
     csstree.walk(ast, {
       enter(node) {
         if (node.type === "Atrule" && node.name.toLowerCase() === "keyframes") {
@@ -399,21 +411,54 @@ export const renameAnimationNamesInCssStylesheet = (
         }
         const start = node.value.loc.start.offset;
         const end = node.value.loc.end.offset;
-        const rawValue = cssText.slice(start, end);
-        const renamed = renameAnimationNamesInCssText(
-          targetProperty,
-          rawValue,
-          renameMap
-        );
-        if (renamed !== rawValue) {
-          replacements.push({ start, end, value: renamed });
-        }
+        visit(targetProperty, cssText.slice(start, end), start, end);
       },
     });
-    return applyTextReplacements(cssText, replacements);
   } catch {
+    // Ignore malformed CSS stylesheets
+  }
+};
+
+export const collectAnimationNamesInCssStylesheet = (
+  cssText: string
+): Set<string> => {
+  const names = new Set<string>();
+  walkAnimationDeclarationsInCssStylesheet(
+    cssText,
+    (targetProperty, rawValue) => {
+      for (const name of collectAnimationNamesInCssText(
+        targetProperty,
+        rawValue
+      )) {
+        names.add(name);
+      }
+    }
+  );
+  return names;
+};
+
+export const renameAnimationNamesInCssStylesheet = (
+  cssText: string,
+  renameMap: ReadonlyMap<string, string>
+): string => {
+  if (renameMap.size === 0 || cssText.trim() === "") {
     return cssText;
   }
+  const replacements: Array<{ start: number; end: number; value: string }> = [];
+  walkAnimationDeclarationsInCssStylesheet(
+    cssText,
+    (targetProperty, rawValue, start, end) => {
+      const renamed = renameAnimationNamesInCssText(
+        targetProperty,
+        rawValue,
+        renameMap
+      );
+      if (renamed !== rawValue) {
+        replacements.push({ start, end, value: renamed });
+      }
+    }
+  );
+  return applyTextReplacements(cssText, replacements);
 };
 
 export const renameAnimationNamesInStyleValue = (

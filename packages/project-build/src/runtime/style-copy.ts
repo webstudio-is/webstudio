@@ -43,6 +43,17 @@ export const isKeyframesDecl = (
   style.value.type === "keyframes" &&
   isStatelessKeyframesState(style.state);
 
+export const getRootLocalStyleSourceIds = ({
+  styleSources,
+  styleSourceSelections,
+}: {
+  styleSources: StyleSources;
+  styleSourceSelections: StyleSourceSelections;
+}): StyleSource["id"][] =>
+  (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []).filter(
+    (id) => styleSources.get(id)?.type === "local"
+  );
+
 export const getFragmentRootLocalStyleSourceIds = ({
   styleSources,
   styleSourceSelections,
@@ -50,16 +61,23 @@ export const getFragmentRootLocalStyleSourceIds = ({
   styleSources: StyleSource[];
   styleSourceSelections: StyleSourceSelection[];
 }) => {
-  const rootValues =
-    styleSourceSelections.find(
-      (selection) => selection.instanceId === ROOT_INSTANCE_ID
-    )?.values ?? [];
   const localIds = new Set(
     styleSources
       .filter((styleSource) => styleSource.type === "local")
       .map((styleSource) => styleSource.id)
   );
-  return new Set(rootValues.filter((id) => localIds.has(id)));
+  const rootLocalIds = new Set<StyleSource["id"]>();
+  for (const selection of styleSourceSelections) {
+    if (selection.instanceId !== ROOT_INSTANCE_ID) {
+      continue;
+    }
+    for (const id of selection.values) {
+      if (localIds.has(id)) {
+        rootLocalIds.add(id);
+      }
+    }
+  }
+  return rootLocalIds;
 };
 
 export const hasFragmentRootStyles = (fragment: {
@@ -119,15 +137,11 @@ export const detectRootStyleConflicts = ({
     styleSources: fragmentStyleSources,
     styleSourceSelections: fragmentStyleSourceSelections,
   });
-  const existingRootStyleSourceIds =
-    existingStyleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? [];
-  let existingStyleSourceId: StyleSource["id"] | undefined;
-  for (const id of existingRootStyleSourceIds) {
-    if (existingStyleSources.get(id)?.type === "local") {
-      existingStyleSourceId = id;
-    }
-  }
-  if (incomingRootLocalIds.size === 0 || existingStyleSourceId === undefined) {
+  const existingRootLocalIds = getRootLocalStyleSourceIds({
+    styleSources: existingStyleSources,
+    styleSourceSelections: existingStyleSourceSelections,
+  });
+  if (incomingRootLocalIds.size === 0 || existingRootLocalIds.length === 0) {
     return [];
   }
 
@@ -139,13 +153,20 @@ export const detectRootStyleConflicts = ({
     const targetBreakpointId =
       mergedBreakpointIds.get(incomingStyle.breakpointId) ??
       incomingStyle.breakpointId;
-    const existingStyle = existingStyles.get(
-      getStyleDeclKey({
-        ...incomingStyle,
-        styleSourceId: existingStyleSourceId,
-        breakpointId: targetBreakpointId,
-      })
-    );
+    // Resolve across all existing :root local sources in cascade order (last wins).
+    let existingStyle: StyleDecl | undefined;
+    for (const existingStyleSourceId of existingRootLocalIds) {
+      const candidate = existingStyles.get(
+        getStyleDeclKey({
+          ...incomingStyle,
+          styleSourceId: existingStyleSourceId,
+          breakpointId: targetBreakpointId,
+        })
+      );
+      if (candidate !== undefined) {
+        existingStyle = candidate;
+      }
+    }
     if (
       existingStyle !== undefined &&
       toValue(existingStyle.value) !== toValue(incomingStyle.value)
@@ -694,6 +715,9 @@ export const insertLocalStyleSourcesWithNewIds = ({
     if (fragmentInstanceIds.has(instanceId) === false) {
       continue;
     }
+    if (contentMode && instanceId === ROOT_INSTANCE_ID) {
+      continue;
+    }
     const newInstanceId = newInstanceIds.get(instanceId);
     if (contentMode && newInstanceId === undefined) {
       continue;
@@ -739,8 +763,12 @@ export const insertLocalStyleSourcesWithNewIds = ({
         } else {
           // create new local styles
           const newId = createId();
-          styleSources.set(newId, { ...newLocalStyleSource, id: newId });
+          const createdStyleSource = { ...newLocalStyleSource, id: newId };
+          styleSources.set(newId, createdStyleSource);
           styleSourceId = newId;
+          if (contentMode === false && instanceId === ROOT_INSTANCE_ID) {
+            existingLocalStyleSource = createdStyleSource;
+          }
         }
         newLocalStyleSourceIds.set(newLocalStyleSource.id, styleSourceId);
       } else {

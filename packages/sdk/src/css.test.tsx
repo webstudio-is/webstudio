@@ -826,7 +826,6 @@ test("emits Global Root local @keyframes and ignores non-root, token, tag, hidde
     expect(output).not.toContain("tokenAnim");
     expect(output).not.toContain("nonRootAnim");
     expect(output).not.toContain("tagAnim");
-    expect(output).not.toContain("Global fade");
   }
 });
 

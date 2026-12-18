@@ -43,11 +43,13 @@ export const meta: TemplateMeta = {
             animation-duration: var(--radix-collapsible-duration, 200ms);
             &[data-state="closed"] {
               grid-template-rows: 0fr;
+              visibility: hidden;
               animation-name: collapse-up;
               animation-fill-mode: forwards;
             }
             &[data-state="open"] {
               grid-template-rows: 1fr;
+              visibility: visible;
               animation-name: expand-down;
             }
           `,

@@ -106,9 +106,11 @@ export const expandDownKeyframes = css`
   @keyframes expand-down {
     from {
       grid-template-rows: 0fr;
+      visibility: visible;
     }
     to {
       grid-template-rows: 1fr;
+      visibility: visible;
     }
   }
 `;
@@ -117,9 +119,11 @@ export const collapseUpKeyframes = css`
   @keyframes collapse-up {
     from {
       grid-template-rows: 1fr;
+      visibility: visible;
     }
     to {
       grid-template-rows: 0fr;
+      visibility: hidden;
     }
   }
 `;

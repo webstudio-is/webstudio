@@ -2055,4 +2055,167 @@ describe("insert page copy", () => {
       `"Description: " + ${copiedSystemIdentifier}`
     );
   });
+
+  test("preserves target :root @keyframes when copying a page with rootStyleConflictResolution 'ours' even when page body references that keyframe", () => {
+    const sourceData = getWebstudioDataStub({
+      breakpoints: toMap([{ id: "base", label: "Base" }]),
+      instances: toMap([
+        {
+          type: "instance",
+          id: "sourceBody",
+          component: "Body",
+          children: [{ type: "id", value: "sourceBox" }],
+        },
+        {
+          type: "instance",
+          id: "sourceBox",
+          component: "Box",
+          children: [],
+        },
+      ]),
+      styleSources: toMap([
+        { type: "local", id: "source-root-local" },
+        { type: "local", id: "source-box-local" },
+      ]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["source-root-local"] },
+        ],
+        [
+          "sourceBox",
+          { instanceId: "sourceBox", values: ["source-box-local"] },
+        ],
+      ]),
+      styles: new Map([
+        [
+          "source-root-local:base:@keyframes fadeIn:",
+          {
+            styleSourceId: "source-root-local",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: {
+              type: "keyframes",
+              value: [
+                {
+                  offset: 0,
+                  styles: {
+                    opacity: { type: "unit", unit: "number", value: 0.5 },
+                  },
+                },
+                {
+                  offset: 1,
+                  styles: {
+                    opacity: { type: "unit", unit: "number", value: 1 },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+        [
+          "source-box-local:base:animationName:",
+          {
+            styleSourceId: "source-box-local",
+            breakpointId: "base",
+            property: "animationName",
+            value: { type: "unparsed", value: "fadeIn" },
+          },
+        ],
+      ]),
+      pages: migratePages({
+        homePageId: "sourceHome",
+        rootFolderId: ROOT_FOLDER_ID,
+        pages: [
+          {
+            id: "sourceHome",
+            name: "Source",
+            path: "/source",
+            title: `"Source"`,
+            meta: {},
+            rootInstanceId: "sourceBody",
+          },
+        ],
+        folders: [createRootFolder(["sourceHome"])],
+      }),
+    });
+
+    const targetExistingFade = {
+      styleSourceId: "target-root-local",
+      breakpointId: "base",
+      property: "@keyframes fadeIn" as const,
+      value: {
+        type: "keyframes" as const,
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 0,
+              },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 1,
+              },
+            },
+          },
+        ],
+      },
+    };
+    const targetData = getWebstudioDataStub({
+      breakpoints: toMap([{ id: "base", label: "Base" }]),
+      instances: toMap([
+        {
+          type: "instance",
+          id: "targetBody",
+          component: "Body",
+          children: [],
+        },
+      ]),
+      styleSources: toMap([{ type: "local", id: "target-root-local" }]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["target-root-local"] },
+        ],
+      ]),
+      styles: new Map([
+        ["target-root-local:base:@keyframes fadeIn:", targetExistingFade],
+      ]),
+      pages: migratePages({
+        homePageId: "targetHome",
+        rootFolderId: ROOT_FOLDER_ID,
+        pages: [
+          {
+            id: "targetHome",
+            name: "Home",
+            path: "",
+            title: `"Home"`,
+            meta: {},
+            rootInstanceId: "targetBody",
+          },
+        ],
+        folders: [createRootFolder(["targetHome"])],
+      }),
+    });
+
+    insertPageCopyMutable({
+      source: { data: sourceData, pageId: "sourceHome" },
+      target: { data: targetData, folderId: ROOT_FOLDER_ID },
+      projectId: "targetProject",
+      rootStyleConflictResolution: "ours",
+    });
+
+    expect(
+      targetData.styles.get("target-root-local:base:@keyframes fadeIn:")
+    ).toEqual(targetExistingFade);
+  });
 });

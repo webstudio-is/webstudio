@@ -50,6 +50,7 @@ export const meta: TemplateMeta = {
           flex-shrink: 0;
           border-radius: ${borderRadius.sm};
           border: ${borderWidth.DEFAULT} solid ${colors.primary};
+          color: ${colors.primary};
           &:focus-visible {
             outline: none;
             box-shadow: ${boxShadow.ring};
@@ -82,7 +83,6 @@ export const meta: TemplateMeta = {
                 animation-name: zoom-in;
               }
               &[data-state="unchecked"] {
-                color: ${colors.primaryForeground};
                 animation-name: zoom-out;
                 animation-fill-mode: forwards;
               }

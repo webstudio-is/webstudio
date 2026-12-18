@@ -2647,12 +2647,22 @@ export const convertLocalStyleSourceToToken = (
   input: z.infer<typeof styleSourceConvertLocalToTokenInput>,
   context: { createId: () => string }
 ) => {
+  const existingStyleSource = state.styleSources?.get(input.styleSourceId);
+  if (
+    input.instanceId === ROOT_INSTANCE_ID &&
+    existingStyleSource !== undefined &&
+    state.styles === undefined
+  ) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "Style namespaces are missing"
+    );
+  }
   const styleState = getRequiredStyleMutationState({
     ...state,
     styles: state.styles ?? new Map(),
   });
   assertStyleInstances(styleState.instances, [input.instanceId]);
-  const existingStyleSource = styleState.styleSources.get(input.styleSourceId);
   const styleSourceId =
     existingStyleSource === undefined
       ? context.createId()
@@ -2675,10 +2685,22 @@ export const convertLocalStyleSourceToToken = (
             isKeyframesProperty(styleDecl.property)
         )
       : [];
-  const preservedLocalStyleSourceId =
-    rootKeyframeDecls.length > 0 ? context.createId() : undefined;
   const selection = styleState.styleSourceSelections.get(input.instanceId);
   const selectionValues = selection?.values ?? [];
+  const existingRemainingRootLocalId =
+    rootKeyframeDecls.length > 0
+      ? selectionValues.find(
+          (id) =>
+            id !== styleSourceId &&
+            styleState.styleSources.get(id)?.type === "local"
+        )
+      : undefined;
+  const createdPreservedLocalId =
+    rootKeyframeDecls.length > 0 && existingRemainingRootLocalId === undefined
+      ? context.createId()
+      : undefined;
+  const preservedLocalStyleSourceId =
+    existingRemainingRootLocalId ?? createdPreservedLocalId;
   const payload: BuilderPatchChange[] = [
     {
       namespace: "styleSources",
@@ -2688,15 +2710,15 @@ export const convertLocalStyleSourceToToken = (
           path: [styleSourceId],
           value: nextStyleSource,
         },
-        ...(preservedLocalStyleSourceId === undefined
+        ...(createdPreservedLocalId === undefined
           ? []
           : [
               {
                 op: "add" as const,
-                path: [preservedLocalStyleSourceId],
+                path: [createdPreservedLocalId],
                 value: {
                   type: "local" as const,
-                  id: preservedLocalStyleSourceId,
+                  id: createdPreservedLocalId,
                 },
               },
             ]),
@@ -2707,8 +2729,8 @@ export const convertLocalStyleSourceToToken = (
   if (selectionValues.includes(styleSourceId) === false) {
     addedSelectionIds.push(styleSourceId);
   }
-  if (preservedLocalStyleSourceId !== undefined) {
-    addedSelectionIds.push(preservedLocalStyleSourceId);
+  if (createdPreservedLocalId !== undefined) {
+    addedSelectionIds.push(createdPreservedLocalId);
   }
   if (addedSelectionIds.length > 0) {
     payload.push({

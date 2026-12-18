@@ -47,13 +47,6 @@ const preserveAnimationNameHiddenLayers = (
   if (reinsertHiddenLayers(original, nextLayers) === false) {
     return edited;
   }
-  if (
-    nextLayers.length === 1 &&
-    edited.type === "var" &&
-    nextLayers[0].type === "var"
-  ) {
-    return nextLayers[0];
-  }
   return {
     type: "layers",
     value: nextLayers,

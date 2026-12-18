@@ -255,7 +255,9 @@ export const hasUnsupportedCssTemplateRules = (
         }
         if (
           node.type === "Rule" ||
-          (node.type === "Raw" && declarationDepth === 0) ||
+          (node.type === "Raw" &&
+            declarationDepth === 0 &&
+            !/^[\s;]*$/.test(node.value)) ||
           (node.type === "Atrule" && node.name.toLowerCase() !== "media")
         ) {
           unsupported = true;
@@ -1708,6 +1710,53 @@ export const parseKeyframesAtrule = (
 ): { name: string; value: KeyframesValue } | undefined =>
   parseKeyframesAtruleWithErrors(node, cssVars);
 
+const isValidStrictMediaBreakpoint = (mediaQuery: string): boolean => {
+  const parsed = parseMediaQuery(mediaQuery);
+  if (parsed === undefined) {
+    return false;
+  }
+  const hasWidth =
+    parsed.minWidth !== undefined || parsed.maxWidth !== undefined;
+  if (hasWidth && parsed.condition !== undefined) {
+    return false;
+  }
+  if (
+    parsed.minWidth !== undefined &&
+    parsed.maxWidth !== undefined &&
+    parsed.minWidth >= parsed.maxWidth
+  ) {
+    return false;
+  }
+  let minWidthCount = 0;
+  let maxWidthCount = 0;
+  let nonWidthCount = 0;
+  try {
+    const ast = csstree.parse(mediaQuery, {
+      context: "atrulePrelude",
+      atrule: "media",
+    });
+    csstree.walk(ast, (node) => {
+      if (node.type !== "Feature") {
+        return;
+      }
+      const name = node.name.toLowerCase();
+      if (name === "min-width") {
+        minWidthCount += 1;
+      } else if (name === "max-width") {
+        maxWidthCount += 1;
+      } else {
+        nonWidthCount += 1;
+      }
+    });
+  } catch {
+    return false;
+  }
+  if (minWidthCount > 1 || maxWidthCount > 1 || nonWidthCount > 1) {
+    return false;
+  }
+  return true;
+};
+
 const normalizeMediaPrelude = (
   prelude: csstree.Atrule["prelude"],
   {
@@ -1819,7 +1868,7 @@ const normalizeMediaPrelude = (
   if (generated === "") {
     return { valid: true };
   }
-  if (strict && parseMediaQuery(generated) === undefined) {
+  if (strict && !isValidStrictMediaBreakpoint(generated)) {
     return { valid: false };
   }
   return { valid: true, breakpoint: generated };
@@ -1872,7 +1921,7 @@ const getMediaBreakpointFromStack = (
     };
   }
   const combined = parts.join(" and ");
-  if (strict && parseMediaQuery(combined) === undefined) {
+  if (strict && !isValidStrictMediaBreakpoint(combined)) {
     return { valid: false };
   }
   return {

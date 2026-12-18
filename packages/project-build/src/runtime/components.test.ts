@@ -1877,6 +1877,12 @@ test("rejects authored @keyframes in insert-fragment css templates while allowin
     )
   ).rejects.toThrow("Global keyframes can only be defined on Global Root");
 
+  await expect(
+    parseWebstudioJsxFragment(
+      '<ws.element ws:tag="div" ws:style={[{ property: "@keyframes pulse", value: { type: "keyframes", value: [] } }]} />'
+    )
+  ).rejects.toThrow("Global keyframes can only be defined on Global Root");
+
   const parent = createParent();
   const fragment = await parseWebstudioJsxFragment(
     '<ws.element ws:tag="div" ws:style={css`animation: pulse 300ms ease-out;`} />'
@@ -1910,10 +1916,10 @@ test("inserting a Radix component template hoists its @keyframes onto Global Roo
     instanceId: ":root",
     values: ["root-local"],
   });
-  const customDialogFade: StyleDecl = {
+  const customFadeIn: StyleDecl = {
     styleSourceId: "root-local",
     breakpointId: "base",
-    property: "@keyframes dialog-overlay-in",
+    property: "@keyframes fade-in",
     value: {
       type: "keyframes",
       value: [
@@ -1928,10 +1934,8 @@ test("inserting a Radix component template hoists its @keyframes onto Global Roo
       ],
     },
   };
-  state.styles.set(
-    `${customDialogFade.styleSourceId}:${customDialogFade.breakpointId}:${customDialogFade.property}:`,
-    customDialogFade
-  );
+  const customFadeInKey = getStyleDeclKey(customFadeIn);
+  state.styles.set(customFadeInKey, customFadeIn);
 
   const mutation = await insertComponent(
     state,
@@ -1945,25 +1949,46 @@ test("inserting a Radix component template hoists its @keyframes onto Global Roo
     }
   );
   const addedStyles = getAddedValues<StyleDecl>(mutation, "styles");
+  const replacedStyles = getReplacedValues<StyleDecl>(mutation, "styles");
   const addedKeyframes = addedStyles.filter((decl) =>
     decl.property.startsWith("@keyframes ")
   );
-  // Existing customized :root @keyframes dialog-overlay-in is preserved ("ours"), while missing keyframes are added onto root-local.
+  // Existing customized :root @keyframes fade-in is preserved ("ours"), while missing keyframes are added onto root-local.
   expect(
-    addedKeyframes.some(
-      (decl) => decl.property === "@keyframes dialog-overlay-in"
-    )
+    addedKeyframes.some((decl) => decl.property === "@keyframes fade-in")
+  ).toBe(false);
+  expect(
+    replacedStyles.some((decl) => decl.property === "@keyframes fade-in")
   ).toBe(false);
   expect(
     addedKeyframes.some(
       (decl) =>
         decl.styleSourceId === "root-local" &&
-        decl.property === "@keyframes dialog-content-in"
+        decl.property === "@keyframes fade-out"
     )
   ).toBe(true);
   expect(
     addedKeyframes.every((decl) => decl.styleSourceId === "root-local")
   ).toBe(true);
+
+  const next = applyBuilderPatchTransactions(state, [
+    { id: "insert", payload: mutation.payload },
+  ]).state;
+  expect(next.styles?.get(customFadeInKey)).toEqual(customFadeIn);
+  expect(
+    next.styles?.get(
+      getStyleDeclKey({
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fade-out",
+      })
+    )
+  ).toMatchObject({
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fade-out",
+    value: { type: "keyframes" },
+  });
 });
 
 test("explains unmatched jsx without implying session state", async () => {

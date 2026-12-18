@@ -373,14 +373,14 @@ export const meta: TemplateMeta = {
                 width: var(--radix-navigation-menu-viewport-width);
                 transition-property: width, height;
                 transition-duration: var(
-                  --navigation-menu-viewport-duration,
+                  --radix-navigation-menu-duration,
                   200ms
                 );
-                transition-timing-function: var(
-                  --navigation-menu-viewport-easing,
-                  ease-out
+                transition-timing-function: ease-out;
+                animation-duration: var(
+                  --radix-navigation-menu-duration,
+                  200ms
                 );
-                animation-duration: var(--radix-navigation-menu-duration, 200ms);
                 &[data-state="open"] {
                   animation-name: fade-in;
                 }

@@ -7,7 +7,9 @@ import {
   getInstancePath,
   getPasteRootInstanceIds,
   getFragmentContentModelWarnings,
+  hasFragmentRootStyles,
   mergeWebstudioFragments,
+  resolveFragmentRootStyleConflicts,
   type InstanceSelector,
   sortInstancePathsForChildMutation,
 } from "@webstudio-is/project-build/runtime";
@@ -57,6 +59,7 @@ import {
 import { builderApi } from "../builder-api";
 import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
 import { resolveFragmentTokenConflicts } from "../resolve-token-conflicts";
+import { resolveRootStyleConflicts } from "../resolve-root-style-conflicts";
 import { reportFragmentContentModelWarnings } from "./fragment-utils";
 import { transferFragmentAssets } from "./asset-transfer-utils";
 import { hasNonReusableAssets } from "~/shared/asset-reuse";
@@ -362,12 +365,30 @@ const insertPastedFragment = async ({
       fragment,
       metas: $registeredComponentMetas.get(),
     });
-    const conflictResolution = await resolveFragmentTokenConflicts(fragment);
+    let resolvedFragment = fragment;
+    if (hasFragmentRootStyles(fragment)) {
+      const targetData = getWebstudioData();
+      const rootStyleConflictResolution = await resolveRootStyleConflicts({
+        fragment,
+        targetData,
+        allowKeepBoth: true,
+      });
+      if (rootStyleConflictResolution === "cancel") {
+        return pasteHandled;
+      }
+      resolvedFragment = resolveFragmentRootStyleConflicts({
+        fragment,
+        targetData,
+        resolution: rootStyleConflictResolution,
+      });
+    }
+    const conflictResolution =
+      await resolveFragmentTokenConflicts(resolvedFragment);
     if (conflictResolution === "cancel") {
       return pasteHandled;
     }
     const progress = hasNonReusableAssets({
-      assets: fragment.assets,
+      assets: resolvedFragment.assets,
       existingAssets: $assets.get(),
       projectId,
       sourceOrigin,
@@ -378,7 +399,7 @@ const insertPastedFragment = async ({
       const transferred = await transferFragmentAssets({
         sourceOrigin,
         projectId,
-        fragments: [fragment],
+        fragments: [resolvedFragment],
         importAssets: builderApi.importAssets,
         onProgress:
           progress === undefined
@@ -401,7 +422,7 @@ const insertPastedFragment = async ({
             await builderApi.rewriteTransferredDocumentAssetReferences({
               sourceOrigin,
               projectId,
-              sourceAssets: fragment.assets,
+              sourceAssets: resolvedFragment.assets,
               sourceAssetPaths: assetPaths,
               importedAssets: transferred.assets,
             });
@@ -425,7 +446,7 @@ const insertPastedFragment = async ({
         } as const;
       }
       progress?.set(90);
-      const transferredFragment = transferred.fragments.get(fragment);
+      const transferredFragment = transferred.fragments.get(resolvedFragment);
       if (transferredFragment === undefined) {
         return pasteHandled;
       }

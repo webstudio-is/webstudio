@@ -37,9 +37,10 @@ import {
   ROOT_INSTANCE_ID,
 } from "@webstudio-is/sdk";
 
-import type {
-  ConflictResolution,
-  RootStyleConflictResolution,
+import {
+  getFragmentRootLocalStyleSourceIds,
+  type ConflictResolution,
+  type RootStyleConflictResolution,
 } from "./style-copy";
 import type { BuilderState } from "../state/builder-state";
 import { paginateOutput, type PaginatedOutputInput } from "./output";
@@ -396,9 +397,36 @@ const copyPageFragmentsMutable = ({
   for (const dataSource of availableVariables) {
     maskedIdByName.set(dataSource.name, dataSource.id);
   }
+  let resolvedBodyFragment = bodyFragment;
+  if (contentMode === false && rootFragment !== undefined) {
+    // rootFragment already carries all :root styles and resolves conflicts;
+    // strip duplicated :root local styles from bodyFragment so they cannot
+    // overwrite a target's preserved ("ours") :root @keyframes.
+    const bodyRootLocalIds = getFragmentRootLocalStyleSourceIds(bodyFragment);
+    if (bodyRootLocalIds.size > 0) {
+      resolvedBodyFragment = {
+        ...bodyFragment,
+        styleSourceSelections: bodyFragment.styleSourceSelections.filter(
+          (selection) => selection.instanceId !== ROOT_INSTANCE_ID
+        ),
+        styleSources: bodyFragment.styleSources.filter(
+          (styleSource) => bodyRootLocalIds.has(styleSource.id) === false
+        ),
+        styles: bodyFragment.styles.filter(
+          (style) => bodyRootLocalIds.has(style.styleSourceId) === false
+        ),
+      };
+    }
+  } else if (contentMode === false && rootFragment === undefined) {
+    resolvedBodyFragment = resolveFragmentRootStyleConflicts({
+      fragment: bodyFragment,
+      targetData: target,
+      resolution: rootStyleConflictResolution,
+    });
+  }
   const { newInstanceIds, newDataSourceIds } = insertWebstudioFragmentCopy({
     data: target,
-    fragment: bodyFragment,
+    fragment: resolvedBodyFragment,
     availableVariables,
     projectId,
     metas,

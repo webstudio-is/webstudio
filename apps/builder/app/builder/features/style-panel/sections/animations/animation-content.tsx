@@ -159,6 +159,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
                     propertyDescriptions[camelCaseProperty(property)]
                   }
                   properties={[property]}
+                  onReset={() => resetLayerItem(styleDecl)}
                 />
                 <CssValueInputContainer
                   disabled={readonly}

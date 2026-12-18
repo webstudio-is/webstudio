@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 import {
+  collectAnimationNamesInCssStylesheet,
   collectAnimationNamesInCssText,
   collectAnimationNamesInStyleValue,
+  renameAnimationNamesInCssStylesheet,
   renameAnimationNamesInCssText,
   renameAnimationNamesInStyleValue,
   splitAnimationStyleValueLayers,
@@ -300,5 +302,56 @@ describe("animation keyframes helpers", () => {
       value: "1s fadeIn-2",
       hidden: true,
     });
+  });
+
+  test("does not misclassify auto as duration after a <time> token in animation shorthand", () => {
+    expect(
+      Array.from(
+        collectAnimationNamesInCssText("animation", "1s auto scroll()")
+      )
+    ).toEqual(["auto"]);
+    expect(
+      Array.from(collectAnimationNamesInCssText("animation", "1s auto auto"))
+    ).toEqual(["auto"]);
+    expect(
+      Array.from(
+        collectAnimationNamesInCssText(
+          "animation",
+          "auto 200ms fadeIn scroll()"
+        )
+      )
+    ).toEqual(["fadeIn"]);
+    expect(
+      renameAnimationNamesInCssText(
+        "animation",
+        "1s auto scroll()",
+        new Map([["auto", "auto-2"]])
+      )
+    ).toBe("1s auto-2 scroll()");
+  });
+
+  test("collects and renames animation names across @supports, @layer, and range @media in CSS stylesheets without touching @keyframes bodies", () => {
+    const css = `
+      @keyframes heroReveal { from { opacity: 0; } to { opacity: 1; } }
+      @supports (animation-timeline: scroll()) {
+        .hero { animation: heroReveal 1s ease !important; }
+      }
+      @layer motion {
+        @media (width > 600px) {
+          .card { ANIMATION-NAME: heroReveal, slideIn; }
+        }
+      }
+    `;
+    expect(
+      Array.from(collectAnimationNamesInCssStylesheet(css)).sort()
+    ).toEqual(["heroReveal", "slideIn"]);
+
+    const renamed = renameAnimationNamesInCssStylesheet(
+      css,
+      new Map([["heroReveal", "heroReveal-1"]])
+    );
+    expect(renamed).toContain("@keyframes heroReveal {");
+    expect(renamed).toContain("animation: heroReveal-1 1s ease !important;");
+    expect(renamed).toContain("ANIMATION-NAME: heroReveal-1, slideIn;");
   });
 });

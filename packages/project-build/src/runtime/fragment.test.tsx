@@ -9,6 +9,7 @@ import {
   mapFragmentChildrenToCopiedChildren,
   mergeWebstudioFragments,
   resolveFragmentRootStyleConflicts,
+  webstudioFragmentMutationInput,
 } from "./fragment";
 import { describe, expect, test } from "vitest";
 import {
@@ -1867,5 +1868,361 @@ describe("keyframes", () => {
         targetData,
       })
     ).toEqual([]);
+  });
+
+  test("content-mode insertion preserves existing :root styleSourceSelections when fragment contains :root @keyframes", () => {
+    const { targetData, baseBreakpointId } =
+      createTargetDataWithBaseBreakpoint();
+    targetData.styleSources.set("root-token", {
+      type: "token",
+      id: "root-token",
+      name: "RootToken",
+    });
+    targetData.styleSources.set("root-local", {
+      type: "local",
+      id: "root-local",
+    });
+    targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-token", "root-local"],
+    });
+    const existingKf: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: baseBreakpointId,
+      property: "@keyframes existingFade",
+      value: createOpacityKeyframes(0, 1),
+    };
+    targetData.styles.set(getStyleDeclKey(existingKf), existingKf);
+
+    const incomingFragment: WebstudioFragment = {
+      children: [{ type: "id", value: "pastedBox" }],
+      instances: [
+        {
+          type: "instance",
+          id: "pastedBox",
+          component: "Box",
+          children: [],
+        },
+      ],
+      props: [],
+      dataSources: [],
+      resources: [],
+      breakpoints: [{ id: baseBreakpointId, label: "Base" }],
+      assets: [],
+      styleSources: [
+        { type: "local", id: "in-root" },
+        { type: "local", id: "in-box" },
+      ],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["in-root"] },
+        { instanceId: "pastedBox", values: ["in-box"] },
+      ],
+      styles: [
+        {
+          styleSourceId: "in-root",
+          breakpointId: baseBreakpointId,
+          property: "@keyframes incomingFade",
+          value: createOpacityKeyframes(0.2, 1),
+        },
+        {
+          styleSourceId: "in-box",
+          breakpointId: baseBreakpointId,
+          property: "animationName",
+          value: { type: "unparsed", value: "incomingFade" },
+        },
+      ],
+    };
+
+    insertWebstudioFragmentCopy({
+      data: targetData,
+      fragment: incomingFragment,
+      availableVariables: [],
+      projectId: "project-id",
+      contentMode: true,
+    });
+
+    expect(targetData.styleSourceSelections.get(ROOT_INSTANCE_ID)).toEqual({
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-token", "root-local"],
+    });
+    expect(targetData.styles.get(getStyleDeclKey(existingKf))).toEqual(
+      existingKf
+    );
+  });
+
+  test("extractWebstudioFragment(data, ROOT_INSTANCE_ID) does not duplicate :root selections or @keyframes", () => {
+    const { targetData, baseBreakpointId } =
+      createTargetDataWithBaseBreakpoint();
+    targetData.styleSources.set("root-local", {
+      type: "local",
+      id: "root-local",
+    });
+    targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    const rootKf: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: baseBreakpointId,
+      property: "@keyframes fadeIn",
+      value: createOpacityKeyframes(0, 1),
+    };
+    const rootAnim: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: baseBreakpointId,
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    targetData.styles.set(getStyleDeclKey(rootKf), rootKf);
+    targetData.styles.set(getStyleDeclKey(rootAnim), rootAnim);
+
+    const extracted = extractWebstudioFragment(targetData, ROOT_INSTANCE_ID);
+    expect(
+      extracted.styleSourceSelections.filter(
+        (selection) => selection.instanceId === ROOT_INSTANCE_ID
+      )
+    ).toHaveLength(1);
+    expect(
+      extracted.styles.filter((style) => style.property === "@keyframes fadeIn")
+    ).toHaveLength(1);
+  });
+
+  test("extractWebstudioFragment copies :root @keyframes referenced inside HtmlEmbed @supports and range @media rules", () => {
+    const { targetData, baseBreakpointId } =
+      createTargetDataWithBaseBreakpoint();
+    targetData.instances.set("embed", {
+      type: "instance",
+      id: "embed",
+      component: "HtmlEmbed",
+      children: [],
+    });
+    targetData.props.set("embed-code", {
+      id: "embed-code",
+      instanceId: "embed",
+      name: "code",
+      type: "string",
+      value: `<style>
+        @supports (animation-timeline: scroll()) { .a { animation: reveal 1s; } }
+        @media (width > 600px) { .b { animation-name: slideIn; } }
+      </style>`,
+    });
+    targetData.styleSources.set("root-local", {
+      type: "local",
+      id: "root-local",
+    });
+    targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    for (const name of ["reveal", "slideIn", "unused"]) {
+      const decl: StyleDecl = {
+        styleSourceId: "root-local",
+        breakpointId: baseBreakpointId,
+        property: `@keyframes ${name}`,
+        value: createOpacityKeyframes(0, 1),
+      };
+      targetData.styles.set(getStyleDeclKey(decl), decl);
+    }
+
+    const extracted = extractWebstudioFragment(targetData, "embed");
+    expect(
+      extracted.styles
+        .filter((style) => style.property.startsWith("@keyframes "))
+        .map((style) => style.property)
+        .sort()
+    ).toEqual(["@keyframes reveal", "@keyframes slideIn"]);
+  });
+
+  test("resolves multi-breakpoint @keyframes conflicts cleanly for ours, detects conflicts across multiple :root local sources, and merges :root selections", () => {
+    const { targetData, baseBreakpointId } =
+      createTargetDataWithBaseBreakpoint();
+    const mobileBpId = "mobile";
+    targetData.breakpoints.set(mobileBpId, {
+      id: mobileBpId,
+      label: "Mobile",
+      maxWidth: 767,
+    });
+    targetData.styleSources.set("root-local-1", {
+      type: "local",
+      id: "root-local-1",
+    });
+    targetData.styleSources.set("root-local-2", {
+      type: "local",
+      id: "root-local-2",
+    });
+    targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local-1", "root-local-2"],
+    });
+    const existingBase: StyleDecl = {
+      styleSourceId: "root-local-1",
+      breakpointId: baseBreakpointId,
+      property: "@keyframes fadeIn",
+      value: createOpacityKeyframes(0, 1),
+    };
+    targetData.styles.set(getStyleDeclKey(existingBase), existingBase);
+
+    const incomingFragment: WebstudioFragment = {
+      children: [{ type: "id", value: "box" }],
+      instances: [
+        { type: "instance", id: "box", component: "Box", children: [] },
+      ],
+      props: [],
+      dataSources: [],
+      resources: [],
+      breakpoints: [
+        { id: baseBreakpointId, label: "Base" },
+        { id: mobileBpId, label: "Mobile", maxWidth: 767 },
+      ],
+      assets: [],
+      styleSources: [{ type: "local", id: "in-root" }],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["in-root"] },
+      ],
+      styles: [
+        {
+          styleSourceId: "in-root",
+          breakpointId: baseBreakpointId,
+          property: "@keyframes fadeIn",
+          value: createOpacityKeyframes(0.4, 1),
+        },
+        {
+          styleSourceId: "in-root",
+          breakpointId: mobileBpId,
+          property: "@keyframes fadeIn",
+          value: createOpacityKeyframes(0.6, 1),
+        },
+        {
+          styleSourceId: "in-root",
+          breakpointId: baseBreakpointId,
+          property: "@keyframes otherAnim",
+          value: createOpacityKeyframes(0, 1),
+        },
+      ],
+    };
+
+    // Detects conflict against root-local-1 even when root-local-2 comes later
+    const conflicts = detectFragmentRootStyleConflicts({
+      fragment: incomingFragment,
+      targetData,
+    });
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]?.existingStyle.styleSourceId).toBe("root-local-1");
+
+    // "ours" drops ALL breakpoints of conflicting @keyframes fadeIn, keeping non-conflicting @keyframes otherAnim
+    const resolved = resolveFragmentRootStyleConflicts({
+      fragment: incomingFragment,
+      targetData,
+      resolution: "ours",
+    });
+    expect(resolved.styles.map((style) => style.property)).toEqual([
+      "@keyframes otherAnim",
+    ]);
+
+    // mergeWebstudioFragments consolidates multiple :root selections into one entry
+    const secondFragment: WebstudioFragment = {
+      ...incomingFragment,
+      styleSources: [{ type: "local", id: "in-root-2" }],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["in-root-2"] },
+      ],
+      styles: [],
+    };
+    const merged = mergeWebstudioFragments(
+      ["box"],
+      [incomingFragment, secondFragment]
+    );
+    expect(
+      merged.styleSourceSelections.filter(
+        (selection) => selection.instanceId === ROOT_INSTANCE_ID
+      )
+    ).toEqual([
+      { instanceId: ROOT_INSTANCE_ID, values: ["in-root", "in-root-2"] },
+    ]);
+  });
+
+  test("webstudioFragmentMutationInput rejects non-root, token, stateful, and malformed @keyframes", () => {
+    const baseFragment: WebstudioFragment = {
+      children: [{ type: "id", value: "box" }],
+      instances: [
+        { type: "instance", id: "box", component: "Box", children: [] },
+      ],
+      props: [],
+      dataSources: [],
+      resources: [],
+      breakpoints: [{ id: "base", label: "Base" }],
+      assets: [],
+      styleSources: [
+        { type: "local", id: "box-local" },
+        { type: "local", id: "root-local" },
+        { type: "token", id: "root-token", name: "Token" },
+      ],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-token", "root-local"] },
+        { instanceId: "box", values: ["box-local"] },
+      ],
+      styles: [],
+    };
+
+    // Valid :root local keyframes passes
+    expect(
+      webstudioFragmentMutationInput.safeParse({
+        ...baseFragment,
+        styles: [
+          {
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: createOpacityKeyframes(0, 1),
+          },
+        ],
+      }).success
+    ).toBe(true);
+
+    // Non-root local keyframes rejected
+    expect(
+      webstudioFragmentMutationInput.safeParse({
+        ...baseFragment,
+        styles: [
+          {
+            styleSourceId: "box-local",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: createOpacityKeyframes(0, 1),
+          },
+        ],
+      }).success
+    ).toBe(false);
+
+    // Token keyframes on :root rejected
+    expect(
+      webstudioFragmentMutationInput.safeParse({
+        ...baseFragment,
+        styles: [
+          {
+            styleSourceId: "root-token",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: createOpacityKeyframes(0, 1),
+          },
+        ],
+      }).success
+    ).toBe(false);
+
+    // Stateful keyframes on :root rejected
+    expect(
+      webstudioFragmentMutationInput.safeParse({
+        ...baseFragment,
+        styles: [
+          {
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            state: ":hover",
+            property: "@keyframes fadeIn",
+            value: createOpacityKeyframes(0, 1),
+          },
+        ],
+      }).success
+    ).toBe(false);
   });
 });

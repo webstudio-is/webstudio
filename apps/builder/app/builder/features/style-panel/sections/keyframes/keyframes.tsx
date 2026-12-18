@@ -49,10 +49,12 @@ import {
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
+  getHtmlTagFromInstance,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
   type Instance,
   type StyleDecl,
+  type StyleSource,
 } from "@webstudio-is/sdk";
 import {
   getUniqueNameWithSuffix,
@@ -68,6 +70,8 @@ import {
   type RuntimeMutationOperation,
 } from "~/shared/instance-utils/data";
 import {
+  $propsIndex,
+  $registeredComponentMetas,
   $selectedBreakpoint,
   $selectedInstance,
   $selectedOrLastStyleSourceSelector,
@@ -76,6 +80,7 @@ import {
 import {
   $breakpoints,
   $instances,
+  $props,
   $styleSourceSelections,
   $styleSources,
   $styles,
@@ -133,6 +138,7 @@ type KeyframeReferences = {
 
 const getKeyframeReferences = (
   styles: ReadonlyMap<string, StyleDecl>,
+  styleSources: ReadonlyMap<string, StyleSource>,
   name: string,
   instanceIdsByStyleSourceId: ReadonlyMap<string, ReadonlySet<Instance["id"]>>
 ): KeyframeReferences => {
@@ -140,6 +146,7 @@ const getKeyframeReferences = (
   const instanceIds = new Set<Instance["id"]>();
   for (const styleDecl of styles.values()) {
     if (
+      styleSources.has(styleDecl.styleSourceId) === false ||
       getAnimationRewritableProperty(styleDecl.property) === undefined ||
       collectAnimationNamesInStyleValue(
         styleDecl.property,
@@ -164,13 +171,17 @@ type PendingKeyframeRemoval = {
   references: KeyframeReferences[];
 };
 
-const showKeyframeUsages = (instanceIds: Set<Instance["id"]>) => {
+const showKeyframeUsages = (
+  instanceIds: Set<Instance["id"]>,
+  onSelect: () => void
+) => {
   $commandContent.set(
     <InstanceList
       instanceIds={instanceIds}
       onSelect={(instanceId) => {
         showInstance(instanceId, "style");
         closeCommandPanel();
+        onSelect();
       }}
     />
   );
@@ -619,6 +630,10 @@ export const Section = () => {
   const selectedStyleSource = useStore($selectedStyleSource);
   const styleSourceSelector = useStore($selectedOrLastStyleSourceSelector);
   const breakpoints = useStore($breakpoints);
+  const instances = useStore($instances);
+  const props = useStore($props);
+  const propsIndex = useStore($propsIndex);
+  const metas = useStore($registeredComponentMetas);
   const styleSourceSelections = useStore($styleSourceSelections);
   const styleSources = useStore($styleSources);
   const styles = useStore($styles);
@@ -664,12 +679,42 @@ export const Section = () => {
     )
   );
   const instanceIdsByStyleSourceId = new Map<string, Set<Instance["id"]>>();
+  const addStyleSourceInstance = (
+    styleSourceId: string,
+    instanceId: Instance["id"]
+  ) => {
+    const instanceIds =
+      instanceIdsByStyleSourceId.get(styleSourceId) ?? new Set();
+    instanceIds.add(instanceId);
+    instanceIdsByStyleSourceId.set(styleSourceId, instanceIds);
+  };
   for (const selection of styleSourceSelections.values()) {
+    if (instances.has(selection.instanceId) === false) {
+      continue;
+    }
     for (const styleSourceId of selection.values) {
-      const instanceIds =
-        instanceIdsByStyleSourceId.get(styleSourceId) ?? new Set();
-      instanceIds.add(selection.instanceId);
-      instanceIdsByStyleSourceId.set(styleSourceId, instanceIds);
+      addStyleSourceInstance(styleSourceId, selection.instanceId);
+    }
+  }
+  const tagStyleIdByTag = new Map<string, string>();
+  for (const styleSource of styleSources.values()) {
+    if (styleSource.type === "tag") {
+      tagStyleIdByTag.set(styleSource.tag, styleSource.id);
+    }
+  }
+  if (tagStyleIdByTag.size > 0) {
+    for (const instance of instances.values()) {
+      const tag = getHtmlTagFromInstance({
+        instance,
+        metas,
+        props,
+        htmlTagsByInstanceId: propsIndex.htmlTagsByInstanceId,
+      });
+      const tagStyleId =
+        tag === undefined ? undefined : tagStyleIdByTag.get(tag);
+      if (tagStyleId !== undefined) {
+        addStyleSourceInstance(tagStyleId, instance.id);
+      }
     }
   }
   const allRootKeyframeNames = new Set<string>();
@@ -749,6 +794,7 @@ export const Section = () => {
       .map((definition) =>
         getKeyframeReferences(
           styles,
+          styleSources,
           definition.name,
           instanceIdsByStyleSourceId
         )
@@ -793,6 +839,7 @@ export const Section = () => {
     });
     const references = getKeyframeReferences(
       styles,
+      styleSources,
       definition.name,
       instanceIdsByStyleSourceId
     );
@@ -963,7 +1010,9 @@ export const Section = () => {
                         color="ghost"
                         disabled={reference.instanceIds.size === 0}
                         onClick={() =>
-                          showKeyframeUsages(reference.instanceIds)
+                          showKeyframeUsages(reference.instanceIds, () =>
+                            setPendingRemoval(undefined)
+                          )
                         }
                       >
                         Find usages
@@ -993,7 +1042,8 @@ export const Section = () => {
                   }
                   onClick={() =>
                     showKeyframeUsages(
-                      pendingRemoval.references[0]?.instanceIds ?? new Set()
+                      pendingRemoval.references[0]?.instanceIds ?? new Set(),
+                      () => setPendingRemoval(undefined)
                     )
                   }
                 >

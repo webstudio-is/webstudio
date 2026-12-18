@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { Accordion as AccordionStory } from "./__generated__/accordion.stories";
 import { Checkbox as CheckboxStory } from "./__generated__/checkbox.stories";
 import { Collapsible as CollapsibleStory } from "./__generated__/collapsible.stories";
@@ -12,6 +12,14 @@ import { Sheet as SheetStory } from "./__generated__/sheet.stories";
 import { Tabs as TabsStory } from "./__generated__/tabs.stories";
 import { Tooltip as TooltipStory } from "./__generated__/tooltip.stories";
 import {
+  Accordion,
+  AccordionContent,
+  AccordionHeader,
+  AccordionItem,
+  AccordionTrigger,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   NavigationMenu,
   NavigationMenuContent,
   NavigationMenuItem,
@@ -56,6 +64,59 @@ const nextAnimationFrames = async (count = 2) => {
 
 const waitMs = (ms: number) =>
   new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+const parseRgbaColor = (
+  color: string
+): { r: number; g: number; b: number; a: number } => {
+  const match = color.match(
+    /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/
+  );
+  if (match === null) {
+    throw new Error(`Expected rgb/rgba color, received "${color}"`);
+  }
+  return {
+    r: Number.parseFloat(match[1]),
+    g: Number.parseFloat(match[2]),
+    b: Number.parseFloat(match[3]),
+    a: match[4] === undefined ? 1 : Number.parseFloat(match[4]),
+  };
+};
+
+const getRelativeLuminance = ({
+  r,
+  g,
+  b,
+}: {
+  r: number;
+  g: number;
+  b: number;
+}) => {
+  const linearize = (channel: number) => {
+    const normalized = channel / 255;
+    return normalized <= 0.03928
+      ? normalized / 12.92
+      : ((normalized + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+};
+
+const getContrastRatioOverWhite = (foreground: string, background: string) => {
+  const fg = parseRgbaColor(foreground);
+  const bg = parseRgbaColor(background);
+  const effectiveBg = {
+    r: bg.r * bg.a + 255 * (1 - bg.a),
+    g: bg.g * bg.a + 255 * (1 - bg.a),
+    b: bg.b * bg.a + 255 * (1 - bg.a),
+  };
+  const effectiveFg = {
+    r: fg.r * fg.a + effectiveBg.r * (1 - fg.a),
+    g: fg.g * fg.a + effectiveBg.g * (1 - fg.a),
+    b: fg.b * fg.a + effectiveBg.b * (1 - fg.a),
+  };
+  const l1 = getRelativeLuminance(effectiveFg);
+  const l2 = getRelativeLuminance(effectiveBg);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+};
 
 afterEach(() => {
   cleanup();
@@ -211,6 +272,9 @@ describe("Radix template motion runtime (browser)", () => {
     expect(panels[0].hidden).toBe(false);
     expect(panels[1].hidden).toBe(false);
     expect(panels[2].hidden).toBe(false);
+    expect(panels[0].inert).toBe(false);
+    expect(panels[1].inert).toBe(true);
+    expect(panels[2].inert).toBe(true);
     expect(panels[1].childNodes.length).toBeGreaterThan(0);
     expect(panels[2].childNodes.length).toBeGreaterThan(0);
     const initialPanel0Height = panels[0].getBoundingClientRect().height;
@@ -225,11 +289,13 @@ describe("Radix template motion runtime (browser)", () => {
 
     await nextAnimationFrames(2);
 
-    // Add dynamic content to the initially open panel before closing it
+    // Add dynamic content inside the inner grid wrapper of the initially open panel before closing it
+    const panel0Inner = panels[0].querySelector<HTMLElement>(".w-box");
+    expect(panel0Inner).not.toBeNull();
     const extraLine = document.createElement("div");
     extraLine.style.height = "60px";
     extraLine.style.paddingBottom = "16px";
-    panels[0].appendChild(extraLine);
+    panel0Inner!.appendChild(extraLine);
     const grownPanel0Height = panels[0].getBoundingClientRect().height;
     expect(grownPanel0Height).toBeGreaterThanOrEqual(initialPanel0Height + 70);
 
@@ -269,7 +335,6 @@ describe("Radix template motion runtime (browser)", () => {
       expect(panel0ExitEnded).toBe(true);
       expect(panels[0].hidden).toBe(false);
     });
-    extraLine.remove();
     expect(panels[0].getBoundingClientRect().height).toBe(
       Number.parseFloat(getComputedStyle(panels[0]).paddingTop) +
         Number.parseFloat(getComputedStyle(panels[0]).paddingBottom)
@@ -282,12 +347,239 @@ describe("Radix template motion runtime (browser)", () => {
       expect(panels[0].getAttribute("data-state")).toBe("open");
       expect(panels[0].hidden).toBe(false);
       expect(panels[0].getBoundingClientRect().height).toBeGreaterThan(0);
+      expect(
+        (panels[0].getAnimations() as CSSAnimation[]).some(
+          (animation) => animation.animationName === panel0Down
+        )
+      ).toBe(true);
     });
-    expect(
-      (panels[0].getAnimations() as CSSAnimation[]).some(
-        (animation) => animation.animationName === panel0Down
-      )
-    ).toBe(true);
+    await waitFor(() => {
+      expect(panels[0].getBoundingClientRect().height).toBeGreaterThanOrEqual(
+        grownPanel0Height
+      );
+    });
+  });
+
+  test("Force-mounted Collapsible and Accordion keep closed interactive descendants inert and hidden without breaking animations", async () => {
+    const consoleErrorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    try {
+      const collapsibleStyleStory = render(CollapsibleStory.render());
+      const collapsibleStyleText =
+        collapsibleStyleStory.container.querySelector("style")!.textContent ??
+        "";
+      cleanup();
+
+      const collapsible = render(
+        <>
+          <style>{collapsibleStyleText}</style>
+          <Collapsible>
+            <CollapsibleTrigger>
+              <button type="button">Toggle Collapsible</button>
+            </CollapsibleTrigger>
+            <CollapsibleContent
+              forceMount={true}
+              className="w-collapsible-content-1"
+            >
+              <div className="w-box-1">
+                <button type="button">Inside Collapsible</button>
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        </>
+      );
+
+      const collapsiblePanel = collapsible.container.querySelector<HTMLElement>(
+        ".w-collapsible-content-1"
+      )!;
+      const collapsibleTrigger = collapsible.getByRole("button", {
+        name: "Toggle Collapsible",
+      });
+      const collapsibleInnerButton =
+        collapsible.container.querySelector<HTMLButtonElement>(
+          ".w-collapsible-content-1 button"
+        )!;
+
+      expect(collapsiblePanel.getAttribute("data-state")).toBe("closed");
+      expect(collapsiblePanel.hidden).toBe(false);
+      expect(collapsiblePanel.inert).toBe(true);
+      expect(getComputedStyle(collapsiblePanel).visibility).toBe("hidden");
+      collapsibleInnerButton.focus();
+      expect(document.activeElement).not.toBe(collapsibleInnerButton);
+
+      await nextAnimationFrames(2);
+      fireEvent.click(collapsibleTrigger);
+
+      await waitFor(() => {
+        expect(collapsiblePanel.getAttribute("data-state")).toBe("open");
+        expect(collapsiblePanel.inert).toBe(false);
+        expect(getComputedStyle(collapsiblePanel).visibility).toBe("visible");
+        expect(
+          (collapsiblePanel.getAnimations() as CSSAnimation[]).some(
+            (animation) => animation.animationName === "expand-down"
+          )
+        ).toBe(true);
+      });
+      collapsibleInnerButton.focus();
+      expect(document.activeElement).toBe(collapsibleInnerButton);
+
+      await waitMs(220);
+      let collapsibleCloseEnded = false;
+      collapsiblePanel.addEventListener("animationend", (event) => {
+        if (event.animationName === "collapse-up") {
+          collapsibleCloseEnded = true;
+        }
+      });
+
+      fireEvent.click(collapsibleTrigger);
+      await waitFor(() => {
+        expect(collapsiblePanel.getAttribute("data-state")).toBe("closed");
+        expect(collapsiblePanel.inert).toBe(true);
+        expect(getComputedStyle(collapsiblePanel).visibility).toBe("visible");
+        expect(
+          (collapsiblePanel.getAnimations() as CSSAnimation[]).some(
+            (animation) => animation.animationName === "collapse-up"
+          )
+        ).toBe(true);
+      });
+      expect(document.activeElement).not.toBe(collapsibleInnerButton);
+      collapsibleInnerButton.focus();
+      expect(document.activeElement).not.toBe(collapsibleInnerButton);
+
+      await waitFor(() => {
+        expect(collapsibleCloseEnded).toBe(true);
+        expect(getComputedStyle(collapsiblePanel).visibility).toBe("hidden");
+      });
+      expect(collapsiblePanel.hidden).toBe(false);
+      expect(collapsiblePanel.childNodes.length).toBeGreaterThan(0);
+      cleanup();
+
+      const accordionStyleStory = render(AccordionStory.render());
+      const accordionStyleText =
+        accordionStyleStory.container.querySelector("style")!.textContent ?? "";
+      cleanup();
+
+      const accordion = render(
+        <>
+          <style>{accordionStyleText}</style>
+          <Accordion collapsible={true} value="0">
+            <AccordionItem value="0">
+              <AccordionHeader>
+                <AccordionTrigger>Trigger 0</AccordionTrigger>
+              </AccordionHeader>
+              <AccordionContent forceMount={true} className="w-item-content-1">
+                <div className="w-box-1">
+                  <button type="button">Action 0</button>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+            <AccordionItem value="1">
+              <AccordionHeader>
+                <AccordionTrigger>Trigger 1</AccordionTrigger>
+              </AccordionHeader>
+              <AccordionContent forceMount={true} className="w-item-content-2">
+                <div className="w-box-2">
+                  <button type="button">Action 1</button>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
+        </>
+      );
+
+      const panel0 =
+        accordion.container.querySelector<HTMLElement>(".w-item-content-1")!;
+      const panel1 =
+        accordion.container.querySelector<HTMLElement>(".w-item-content-2")!;
+      const action0 = panel0.querySelector<HTMLButtonElement>("button")!;
+      const action1 = panel1.querySelector<HTMLButtonElement>("button")!;
+
+      expect(panel0.getAttribute("data-state")).toBe("open");
+      expect(panel0.inert).toBe(false);
+      expect(getComputedStyle(panel0).visibility).toBe("visible");
+      action0.focus();
+      expect(document.activeElement).toBe(action0);
+
+      expect(panel1.getAttribute("data-state")).toBe("closed");
+      expect(panel1.hidden).toBe(false);
+      expect(panel1.inert).toBe(true);
+      expect(getComputedStyle(panel1).visibility).toBe("hidden");
+      action1.focus();
+      expect(document.activeElement).not.toBe(action1);
+
+      await nextAnimationFrames(2);
+      let panel0Closed = false;
+      panel0.addEventListener("animationend", (event) => {
+        if (event.animationName === "collapse-up") {
+          panel0Closed = true;
+        }
+      });
+
+      const trigger1 = accordion.getByRole("button", { name: "Trigger 1" });
+      fireEvent.click(trigger1);
+
+      await waitFor(() => {
+        expect(panel0.getAttribute("data-state")).toBe("closed");
+        expect(panel0.inert).toBe(true);
+        expect(getComputedStyle(panel0).visibility).toBe("visible");
+        expect(panel1.getAttribute("data-state")).toBe("open");
+        expect(panel1.inert).toBe(false);
+        expect(getComputedStyle(panel1).visibility).toBe("visible");
+        expect(
+          (panel0.getAnimations() as CSSAnimation[]).some(
+            (animation) => animation.animationName === "collapse-up"
+          )
+        ).toBe(true);
+        expect(
+          (panel1.getAnimations() as CSSAnimation[]).some(
+            (animation) => animation.animationName === "expand-down"
+          )
+        ).toBe(true);
+      });
+      action0.focus();
+      expect(document.activeElement).not.toBe(action0);
+      action1.focus();
+      expect(document.activeElement).toBe(action1);
+
+      await waitFor(() => {
+        expect(panel0Closed).toBe(true);
+        expect(getComputedStyle(panel0).visibility).toBe("hidden");
+      });
+      expect(panel0.hidden).toBe(false);
+      expect(panel0.childNodes.length).toBeGreaterThan(0);
+
+      // Collapsing the active item marks it inert and hides it after collapse-up completes.
+      let panel1Closed = false;
+      panel1.addEventListener("animationend", (event) => {
+        if (event.animationName === "collapse-up") {
+          panel1Closed = true;
+        }
+      });
+      fireEvent.click(trigger1);
+      await waitFor(() => {
+        expect(panel1.getAttribute("data-state")).toBe("closed");
+        expect(panel1.inert).toBe(true);
+        expect(getComputedStyle(panel1).visibility).toBe("visible");
+        expect(
+          (panel1.getAnimations() as CSSAnimation[]).some(
+            (animation) => animation.animationName === "collapse-up"
+          )
+        ).toBe(true);
+      });
+      action1.focus();
+      expect(document.activeElement).not.toBe(action1);
+      await waitFor(() => {
+        expect(panel1Closed).toBe(true);
+        expect(getComputedStyle(panel1).visibility).toBe("hidden");
+      });
+      expect(panel1.hidden).toBe(false);
+      expect(panel1.childNodes.length).toBeGreaterThan(0);
+
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 
   test("Dialog shares its animation duration across overlay and content, and releases transform after open", async () => {
@@ -505,7 +797,7 @@ describe("Radix template motion runtime (browser)", () => {
     });
     cleanup();
 
-    // RTL: About is right of Components. Switching About -> Components enters from left (from-start, -200px -> 0) and exits right (to-end, 0 -> +200px).
+    // RTL: About is right of Components. Switching About -> Components enters from left (from-start, -100% -> 0) and exits right (to-end, 0 -> +100%).
     const rtl = render(
       <div dir="rtl">
         <style>{styleText}</style>
@@ -731,6 +1023,11 @@ describe("Radix template motion runtime (browser)", () => {
     await waitMs(200);
     expect(getComputedStyle(checkboxIndicator).transform).toBe("none");
     const checkedIndicatorColor = getComputedStyle(checkboxIndicator).color;
+    const checkedBackgroundColor =
+      getComputedStyle(checkboxButton).backgroundColor;
+    expect(
+      getContrastRatioOverWhite(checkedIndicatorColor, checkedBackgroundColor)
+    ).toBeGreaterThanOrEqual(4.5);
 
     let checkboxExitEnded = false;
     checkboxIndicator.addEventListener("animationend", (event) => {
@@ -742,9 +1039,16 @@ describe("Radix template motion runtime (browser)", () => {
     await waitFor(() => {
       expect(checkboxIndicator.getAttribute("data-state")).toBe("unchecked");
     });
-    expect(getComputedStyle(checkboxIndicator).color).toBe(
-      checkedIndicatorColor
-    );
+    const uncheckedIndicatorColor = getComputedStyle(checkboxIndicator).color;
+    const uncheckedBackgroundColor =
+      getComputedStyle(checkboxButton).backgroundColor;
+    expect(uncheckedIndicatorColor).not.toBe(checkedIndicatorColor);
+    expect(
+      getContrastRatioOverWhite(
+        uncheckedIndicatorColor,
+        uncheckedBackgroundColor
+      )
+    ).toBeGreaterThanOrEqual(4.5);
     await waitFor(() => {
       expect(checkboxExitEnded).toBe(true);
       expect(checkbox.container.contains(checkboxIndicator)).toBe(false);

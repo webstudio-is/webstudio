@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import type { AnimationKeyframe } from "@webstudio-is/sdk";
 import { Keyframes } from "./animation-keyframes";
+import { EasingInput, isValidSingleEasingValue } from "./easing-input";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -197,5 +198,47 @@ describe("Keyframes shared component", () => {
     );
     expect(inputs).toHaveLength(8);
     expect(inputs[1].disabled).toBe(true);
+  });
+
+  test("EasingInput rejects invalid single-easing values and preserves keyword dropdown chevron", () => {
+    expect(isValidSingleEasingValue("ease-out")).toBe(true);
+    expect(isValidSingleEasingValue("cubic-bezier(0.2, 0.8, 0.2, 1)")).toBe(
+      true
+    );
+    expect(isValidSingleEasingValue("steps(4, end)")).toBe(true);
+    expect(isValidSingleEasingValue("var(--ease)")).toBe(true);
+
+    expect(isValidSingleEasingValue("ease, linear")).toBe(false);
+    expect(isValidSingleEasingValue("inherit")).toBe(false);
+    expect(isValidSingleEasingValue("initial")).toBe(false);
+    expect(isValidSingleEasingValue("unset")).toBe(false);
+    expect(isValidSingleEasingValue("steps(0)")).toBe(false);
+    expect(isValidSingleEasingValue("not-an-easing")).toBe(false);
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <TooltipProvider>
+          <EasingInput
+            aria-label="Easing"
+            value="ease-out"
+            defaultValue="linear"
+            onChange={vi.fn()}
+          />
+        </TooltipProvider>
+      );
+    });
+    const input = container.querySelector<HTMLInputElement>("input");
+    expect(input).not.toBeNull();
+    act(() => {
+      input!.focus();
+      input!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+      );
+    });
+    // Keyword values render CssValueInput's dropdown chevron button once combobox items populate
+    expect(container.querySelector("button")).not.toBeNull();
   });
 });

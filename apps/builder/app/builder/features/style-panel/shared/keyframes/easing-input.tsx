@@ -1,15 +1,63 @@
 import { useState } from "react";
+import * as csstree from "css-tree";
 import { isValidDeclaration, keywordValues } from "@webstudio-is/css-data";
 import {
   cssWideKeywords,
   toValue,
   type StyleValue,
+  type VarValue,
 } from "@webstudio-is/css-engine";
 import {
   CssValueInput,
   type IntermediateStyleValue,
 } from "~/builder/features/style-panel/shared/css-value-input/css-value-input";
 import { $availableUnitVariables } from "~/builder/features/style-panel/shared/model";
+
+const easingKeywords = new Set(
+  keywordValues["animation-timing-function"].filter(
+    (keyword) => !cssWideKeywords.has(keyword)
+  )
+);
+
+export const isValidSingleEasingValue = (rawValue: string): boolean => {
+  const trimmed = rawValue.trim();
+  if (trimmed === "" || cssWideKeywords.has(trimmed.toLowerCase())) {
+    return false;
+  }
+  if (isValidDeclaration("animation-timing-function", trimmed) === false) {
+    return false;
+  }
+  let hasParseError = false;
+  try {
+    const ast = csstree.parse(trimmed, {
+      context: "value",
+      onParseError: () => {
+        hasParseError = true;
+      },
+    });
+    if (hasParseError || ast.type !== "Value") {
+      return false;
+    }
+    const meaningfulChildren = Array.from(ast.children).filter(
+      (child) => child.type !== "WhiteSpace" && child.type !== "Comment"
+    );
+    if (meaningfulChildren.length !== 1) {
+      return false;
+    }
+    const [node] = meaningfulChildren;
+    if (node.type === "Function" && node.name.toLowerCase() === "steps") {
+      const firstArg = Array.from(node.children).find(
+        (child) => child.type !== "WhiteSpace" && child.type !== "Comment"
+      );
+      if (firstArg?.type === "Number" && Number(firstArg.value) <= 0) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 type ValidatedCssValueInputProps<T> = Omit<
   React.ComponentProps<typeof CssValueInput>,
@@ -107,6 +155,7 @@ export const EasingInput = ({
   value,
   defaultValue = "ease",
   disabled,
+  getAvailableUnitVariables = () => $availableUnitVariables.get(),
   onChange,
 }: {
   id?: string;
@@ -114,6 +163,7 @@ export const EasingInput = ({
   value: string | undefined;
   defaultValue?: string;
   disabled?: boolean;
+  getAvailableUnitVariables?: () => VarValue[];
   onChange: (value: string | undefined, isEphemeral: boolean) => void;
 }) => (
   <ValidatedCssValueInput
@@ -123,21 +173,21 @@ export const EasingInput = ({
     value={
       value === undefined
         ? { type: "keyword", value: defaultValue }
-        : { type: "unparsed", value }
+        : easingKeywords.has(value)
+          ? { type: "keyword", value }
+          : { type: "unparsed", value }
     }
     property="animation-timing-function"
     getOptions={() => [
-      ...keywordValues["animation-timing-function"]
-        .filter((value) => !cssWideKeywords.has(value))
-        .map((value) => ({
-          type: "keyword" as const,
-          value,
-        })),
-      ...$availableUnitVariables.get(),
+      ...Array.from(easingKeywords, (keyword) => ({
+        type: "keyword" as const,
+        value: keyword,
+      })),
+      ...getAvailableUnitVariables(),
     ]}
     onValidate={(_, rawValue) =>
-      isValidDeclaration("animation-timing-function", rawValue)
-        ? { success: true, data: rawValue }
+      isValidSingleEasingValue(rawValue)
+        ? { success: true, data: rawValue.trim() }
         : { success: false }
     }
     onChange={onChange}

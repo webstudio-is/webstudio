@@ -319,6 +319,37 @@ test("excludes @keyframes when copying Global Root Local styles so transfer stay
       item.property.startsWith("@keyframes ")
     )
   ).toBe(false);
+
+  // Legacy token styles containing @keyframes also exclude @keyframes so transfer remains valid.
+  const copiedToken = copyStyleSourceTransfer(
+    {
+      assets: new Map(),
+      breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+      styleSources: new Map([
+        ["legacy-token", { type: "token", id: "legacy-token", name: "Card" }],
+      ]),
+      styleSourceSelections: new Map(),
+      styles: styleMap([
+        style("legacy-token", "base", "color", "blue"),
+        {
+          styleSourceId: "legacy-token",
+          breakpointId: "base",
+          property: "@keyframes legacyFade",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+            ],
+          },
+        },
+      ]),
+    },
+    { styleSourceId: "legacy-token", sourceType: "token" }
+  );
+  expect(copiedToken.data).not.toContain("@keyframes");
 });
 
 test("creates one Local source when pasting into an instance without one", () => {

@@ -9,7 +9,6 @@ export type SelectorValidationResult =
       type: "pseudo-class" | "pseudo-element" | "attribute";
       scopedState: string;
       descendant: string;
-      pseudoElement?: string;
     }
   | {
       success: true;
@@ -18,7 +17,6 @@ export type SelectorValidationResult =
       condition: string;
       scopedState: string;
       descendant: string;
-      pseudoElement?: string;
     };
 
 /**
@@ -166,17 +164,6 @@ export const validateSelector = (
       return { success: false, error: "Invalid pseudo-class" };
     }
 
-    const legacyPseudoElementName = pseudoClassNames.find((name) =>
-      isKnownSelector(name, pseudoElements)
-    );
-    const resolvedPseudoElement = (
-      pseudoElementNames.at(-1) ?? legacyPseudoElementName
-    )?.toLowerCase();
-    const pseudoElementField =
-      resolvedPseudoElement !== undefined
-        ? { pseudoElement: resolvedPseudoElement }
-        : {};
-
     if (
       isTagSelector &&
       stateNodes[0]?.type === "TypeSelector" &&
@@ -189,7 +176,6 @@ export const validateSelector = (
         success: true,
         type: "pseudo-element",
         ...parts,
-        ...pseudoElementField,
       };
     }
     if (isTagSelector && stateNodes[0]?.type === "TypeSelector") {
@@ -199,7 +185,6 @@ export const validateSelector = (
         tag: stateNodes[0].name,
         condition: selector.slice(stateNodes[0].loc?.end.offset),
         ...parts,
-        ...pseudoElementField,
       };
     }
 
@@ -211,7 +196,6 @@ export const validateSelector = (
         success: true,
         type: "pseudo-element",
         ...parts,
-        ...pseudoElementField,
       };
     }
 
@@ -225,14 +209,12 @@ export const validateSelector = (
           success: true,
           type: "pseudo-element",
           ...parts,
-          ...pseudoElementField,
         };
       }
       return {
         success: true,
         type: "pseudo-class",
         ...parts,
-        ...pseudoElementField,
       };
     }
 
@@ -241,7 +223,6 @@ export const validateSelector = (
         success: true,
         type: "attribute",
         ...parts,
-        ...pseudoElementField,
       };
     }
 

@@ -1,4 +1,8 @@
-import { Button, Text } from "@webstudio-is/sdk-components-react/components";
+import {
+  Box,
+  Button,
+  Text,
+} from "@webstudio-is/sdk-components-react/components";
 import { renderTemplate, type TemplateComponent } from "@webstudio-is/template";
 import { expect, test } from "vitest";
 import { propsCollapsibleContent } from "./__generated__/collapsible.props";
@@ -11,6 +15,7 @@ import { meta } from "./collapsible.template";
 import { getRadixComponentId } from "./shared/component-id";
 
 const componentIds = new Map<TemplateComponent, string>([
+  [Box, "Box"],
   [Button, "Button"],
   [Text, "Text"],
   [Collapsible, getRadixComponentId("Collapsible")],
@@ -18,7 +23,7 @@ const componentIds = new Map<TemplateComponent, string>([
   [CollapsibleContent, getRadixComponentId("CollapsibleContent")],
 ]);
 
-test("omits Force Mount on the default Collapsible template while keeping the explicit prop", () => {
+test("enables Force Mount on the default Collapsible template while keeping the explicit prop", () => {
   const fragment = renderTemplate(meta.template, undefined, [], {
     componentIds,
   });
@@ -34,7 +39,7 @@ test("omits Force Mount on the default Collapsible template while keeping the ex
       ({ instanceId, name }) =>
         instanceId === content?.id && name === "forceMount"
     )
-  ).toBeUndefined();
+  ).toMatchObject({ type: "boolean", value: true });
   expect(propsCollapsibleContent.forceMount).toMatchObject({
     control: "boolean",
     type: "boolean",

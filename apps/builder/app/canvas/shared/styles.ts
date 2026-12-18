@@ -654,6 +654,7 @@ export const subscribeStyles = () => {
   });
 
   // keep userSheet @keyframes in sync with persisted and ephemeral styles
+  let initializedUserKeyframes = false;
   let prevUserKeyframes = new Map<string, StyleDecl>();
   let prevRootOrder: string[] = [];
   let prevHadEphemeralKeyframes = false;
@@ -735,10 +736,11 @@ export const subscribeStyles = () => {
           }
         }
       }
-      if (keyframesUnchanged) {
+      if (initializedUserKeyframes && keyframesUnchanged) {
         return;
       }
 
+      initializedUserKeyframes = true;
       const renderImmediately =
         hasEphemeralKeyframes || prevHadEphemeralKeyframes;
       prevUserKeyframes = mergedKeyframes;
@@ -799,6 +801,7 @@ export const subscribeStyles = () => {
     unsubscribeBreakpoints();
     unsubscribeStyles();
     unsubscribeUserKeyframes();
+    userSheet.clearKeyframesRules();
     unsubscribeStyleSourceSelections();
     unsubscribeTagStyles();
     unsubscribeDescendantSelectors();

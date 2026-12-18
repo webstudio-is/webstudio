@@ -604,6 +604,17 @@ export const renderTemplate = (
     if (parsedMediaQuery === undefined) {
       return;
     }
+    const hasWidth =
+      parsedMediaQuery.minWidth !== undefined ||
+      parsedMediaQuery.maxWidth !== undefined;
+    if (
+      (hasWidth && parsedMediaQuery.condition !== undefined) ||
+      (parsedMediaQuery.minWidth !== undefined &&
+        parsedMediaQuery.maxWidth !== undefined &&
+        parsedMediaQuery.minWidth >= parsedMediaQuery.maxWidth)
+    ) {
+      return;
+    }
     let breakpoint = breakpoints.find(
       (item) =>
         item.minWidth === parsedMediaQuery.minWidth &&
@@ -896,7 +907,10 @@ export const renderTemplate = (
       "JSX fragment must contain at least one element or component, for example <section><p>Text</p></section>."
     );
   }
-  const rootKeyframes: TemplateStyleDecl[] = [];
+  const rootKeyframes: Array<{
+    style: TemplateStyleDecl;
+    priority: number;
+  }> = [];
   const rootLocalStyleSourceId = `${ROOT_INSTANCE_ID}:ws:style`;
   let hasRootLocalStyleSource = false;
 
@@ -904,7 +918,10 @@ export const renderTemplate = (
     const regularStyles: TemplateStyleDecl[] = [];
     for (const style of localStyles) {
       if (isKeyframesProperty(style.property)) {
-        rootKeyframes.push({ ...style, state: undefined });
+        rootKeyframes.push({
+          style: { ...style, state: undefined },
+          priority: instanceId === ROOT_INSTANCE_ID ? 2 : 1,
+        });
       } else {
         regularStyles.push(style);
       }
@@ -960,7 +977,10 @@ export const renderTemplate = (
       }
       for (const { breakpoint, state, property, value } of token.styles ?? []) {
         if (isKeyframesProperty(property)) {
-          rootKeyframes.push({ breakpoint, property, value });
+          rootKeyframes.push({
+            style: { breakpoint, property, value },
+            priority: 0,
+          });
           continue;
         }
         const breakpointId = getBreakpointId(breakpoint);
@@ -991,25 +1011,13 @@ export const renderTemplate = (
     }
   }
   if (rootKeyframes.length > 0) {
-    if (hasRootLocalStyleSource === false) {
-      styleSources.push({
-        type: "local",
-        id: rootLocalStyleSourceId,
-      });
-      const existingRootSelection = styleSourceSelections.find(
-        (sel) => sel.instanceId === ROOT_INSTANCE_ID
-      );
-      if (existingRootSelection) {
-        existingRootSelection.values.push(rootLocalStyleSourceId);
-      } else {
-        styleSourceSelections.push({
-          instanceId: ROOT_INSTANCE_ID,
-          values: [rootLocalStyleSourceId],
-        });
-      }
-    }
-    const dedupedRootKeyframes = new Map<string, StyleDecl>();
-    for (const { breakpoint, property, value } of rootKeyframes) {
+    // Precedence on name collision: token defaults (0) < instance local (1) < :root local (2).
+    const dedupedRootKeyframes = new Map<
+      string,
+      { decl: StyleDecl; priority: number }
+    >();
+    for (const { style, priority } of rootKeyframes) {
+      const { breakpoint, property, value } = style;
       const breakpointId = getBreakpointId(breakpoint);
       if (breakpointId === undefined) {
         continue;
@@ -1020,9 +1028,34 @@ export const renderTemplate = (
         property: camelCaseProperty(property),
         value,
       };
-      dedupedRootKeyframes.set(getStyleDeclKey(styleDecl), styleDecl);
+      const key = getStyleDeclKey(styleDecl);
+      const existing = dedupedRootKeyframes.get(key);
+      if (existing === undefined || priority >= existing.priority) {
+        dedupedRootKeyframes.set(key, { decl: styleDecl, priority });
+      }
     }
-    styles.push(...dedupedRootKeyframes.values());
+    if (dedupedRootKeyframes.size > 0) {
+      if (hasRootLocalStyleSource === false) {
+        styleSources.push({
+          type: "local",
+          id: rootLocalStyleSourceId,
+        });
+        const existingRootSelection = styleSourceSelections.find(
+          (sel) => sel.instanceId === ROOT_INSTANCE_ID
+        );
+        if (existingRootSelection) {
+          existingRootSelection.values.push(rootLocalStyleSourceId);
+        } else {
+          styleSourceSelections.push({
+            instanceId: ROOT_INSTANCE_ID,
+            values: [rootLocalStyleSourceId],
+          });
+        }
+      }
+      for (const { decl } of dedupedRootKeyframes.values()) {
+        styles.push(decl);
+      }
+    }
   }
   return {
     children,

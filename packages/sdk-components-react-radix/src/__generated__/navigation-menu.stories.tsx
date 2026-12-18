@@ -951,8 +951,8 @@ const Story = {
     height: var(--radix-navigation-menu-viewport-height);
     width: var(--radix-navigation-menu-viewport-width);
     transition-property: width, height;
-    transition-duration: var(--navigation-menu-viewport-duration, 200ms);
-    transition-timing-function: var(--navigation-menu-viewport-easing, ease-out);
+    transition-duration: var(--radix-navigation-menu-duration, 200ms);
+    transition-timing-function: ease-out;
     animation-duration: var(--radix-navigation-menu-duration, 200ms);
     border: 1px solid rgb(226 232 240 / 1)
   }

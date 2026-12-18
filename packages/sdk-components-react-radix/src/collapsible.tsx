@@ -1,13 +1,17 @@
 import {
   type ReactNode,
+  createContext,
   forwardRef,
   Children,
   type ComponentProps,
   type ComponentPropsWithoutRef,
+  useContext,
   useState,
   useEffect,
 } from "react";
 import { Root, Trigger, Content } from "@radix-ui/react-collapsible";
+
+const CollapsibleOpenContext = createContext<boolean | undefined>(undefined);
 
 export const Collapsible = forwardRef<
   HTMLDivElement,
@@ -17,7 +21,11 @@ export const Collapsible = forwardRef<
   const [open, setOpen] = useState(currentOpen);
   // synchronize external value with local one when changed
   useEffect(() => setOpen(currentOpen), [currentOpen]);
-  return <Root {...props} ref={ref} open={open} onOpenChange={setOpen} />;
+  return (
+    <CollapsibleOpenContext.Provider value={open}>
+      <Root {...props} ref={ref} open={open} onOpenChange={setOpen} />
+    </CollapsibleOpenContext.Provider>
+  );
 });
 
 /**
@@ -45,6 +53,12 @@ export const CollapsibleContent = forwardRef<
     forceMount?: boolean;
   }
 >(({ forceMount, ...props }, ref) => {
+  const isOpen = useContext(CollapsibleOpenContext);
   const contentProps = forceMount ? { forceMount: true as const } : {};
-  return <Content ref={ref} {...contentProps} {...props} />;
+  // React 18 serializes inert="" to the HTML boolean attribute without warnings.
+  const inertProps =
+    forceMount && isOpen === false
+      ? ({ inert: "" } as Record<string, unknown>)
+      : {};
+  return <Content ref={ref} {...contentProps} {...inertProps} {...props} />;
 });

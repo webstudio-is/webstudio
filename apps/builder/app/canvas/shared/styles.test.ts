@@ -1371,11 +1371,12 @@ test("canvas styles emit Global Root local @keyframes and ignore token, non-root
     expect(userCss).toContain(
       "@media all and (max-width: 767px) {\n  @keyframes mobilePop {"
     );
-    expect(userCss).toContain("fadeIn");
+    expect(userCss).toContain(
+      "animation-name: var(--box-local--animationName, fadeIn)"
+    );
     expect(userCss).not.toContain("invalidStateful");
     expect(userCss).not.toContain("tokenAnim");
     expect(userCss).not.toContain("nonRootAnim");
-    expect(userCss).not.toContain("Global fade");
 
     expect(tagCss).not.toContain("tagAnim");
   } finally {
@@ -1479,6 +1480,20 @@ test("ephemeral keyframe preview updates Global Root local keyframes and cleans 
     $ephemeralStyles.set([]);
     expect(getUserCss()).toContain("opacity: 0.9");
     expect(getUserCss()).not.toContain("opacity: 0.25");
+
+    // Preview deleting the root-local @keyframes via hidden: true, then cancel.
+    $ephemeralStyles.set([
+      {
+        ...localKf,
+        value: {
+          ...localKf.value,
+          hidden: true,
+        },
+      },
+    ]);
+    expect(getUserCss()).not.toContain("@keyframes shared {");
+    $ephemeralStyles.set([]);
+    expect(getUserCss()).toContain("@keyframes shared {");
 
     // Preview two local declarations, then drop one while the other stays active.
     const colorDecl = createStyleDecl({

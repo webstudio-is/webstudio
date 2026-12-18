@@ -1,4 +1,4 @@
-import { Fragment, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useId, useRef, useState } from "react";
 import {
   calcKeyframeOffsets,
   type StyleValue,
@@ -123,6 +123,7 @@ const OffsetInput = ({
 };
 
 const Keyframe = ({
+  itemId,
   value,
   index,
   offsetPlaceholder,
@@ -135,6 +136,7 @@ const Keyframe = ({
   onResetPreview,
   onDelete,
 }: {
+  itemId: string;
   value: AnimationKeyframe;
   index: number;
   offsetPlaceholder: number;
@@ -195,6 +197,7 @@ const Keyframe = ({
                   value={value.easing}
                   defaultValue="linear"
                   disabled={disabled}
+                  getAvailableUnitVariables={getAvailableUnitVariables}
                   onChange={(easing, isEphemeral) => {
                     if (easing === undefined && isEphemeral) {
                       onResetPreview();
@@ -252,7 +255,7 @@ const Keyframe = ({
       }
     >
       <InteractiveListItem
-        id={offsetPlaceholder.toString()}
+        id={itemId}
         index={index}
         label={
           <Label truncate>
@@ -280,7 +283,6 @@ const Keyframe = ({
 export const Keyframes = ({
   value: keyframes,
   disabled,
-  header,
   getCssVars,
   getAvailableVariables,
   getAvailableUnitVariables,
@@ -289,7 +291,6 @@ export const Keyframes = ({
 }: {
   value: AnimationKeyframe[];
   disabled?: boolean;
-  header?: ReactNode;
   getCssVars: () => Map<string, string>;
   getAvailableVariables: () => ReadonlyArray<{ value: string }>;
   getAvailableUnitVariables: () => VarValue[];
@@ -297,16 +298,20 @@ export const Keyframes = ({
   onChange: ((value: undefined, isEphemeral: true) => void) &
     ((value: AnimationKeyframe[], isEphemeral: boolean) => void);
 }) => {
-  // To preserve focus on children swap
+  // To preserve focus and FloatingPanel state on reorder, add, and delete
+  const nextKeyRef = useRef(keyframes.length);
   const keyRefs = useRef(
     Array.from({ length: keyframes.length }, (_, index) => index)
   );
 
   if (keyframes.length !== keyRefs.current.length) {
-    keyRefs.current = Array.from(
-      { length: keyframes.length },
-      (_, index) => index
-    );
+    if (keyframes.length > keyRefs.current.length) {
+      while (keyRefs.current.length < keyframes.length) {
+        keyRefs.current.push(nextKeyRef.current++);
+      }
+    } else {
+      keyRefs.current = keyRefs.current.slice(0, keyframes.length);
+    }
   }
 
   const offsets = calcKeyframeOffsets(keyframes);
@@ -321,59 +326,67 @@ export const Keyframes = ({
             tabIndex={0}
             prefix={<PlusIcon />}
             onClick={() => {
+              keyRefs.current = [...keyRefs.current, nextKeyRef.current++];
               onChange(
                 [...keyframes, { offset: undefined, styles: {} }],
                 false
               );
-              keyRefs.current = [...keyRefs.current, keyframes.length];
             }}
           />
         }
       >
         <SectionTitleLabel>Keyframes</SectionTitleLabel>
       </SectionTitle>
-      {header}
       <InteractiveListArrowFocus>
-        {keyframes.map((value, index) => (
-          <Fragment key={keyRefs.current[index]}>
-            <Keyframe
-              value={value}
-              index={index}
-              offsetPlaceholder={offsets[index]}
-              disabled={disabled}
-              getCssVars={getCssVars}
-              getAvailableVariables={getAvailableVariables}
-              getAvailableUnitVariables={getAvailableUnitVariables}
-              showEasing={showEasing && index < keyframes.length - 1}
-              onChange={(newValue, isEphemeral) => {
-                let newValues = [...keyframes];
-                newValues[index] = newValue;
+        {keyframes.map((value, index) => {
+          const stableKey = keyRefs.current[index];
+          return (
+            <Fragment key={stableKey}>
+              <Keyframe
+                itemId={String(stableKey)}
+                value={value}
+                index={index}
+                offsetPlaceholder={offsets[index]}
+                disabled={disabled}
+                getCssVars={getCssVars}
+                getAvailableVariables={getAvailableVariables}
+                getAvailableUnitVariables={getAvailableUnitVariables}
+                showEasing={showEasing && index < keyframes.length - 1}
+                onChange={(newValue, isEphemeral) => {
+                  let newValues = [...keyframes];
+                  newValues[index] = newValue;
 
-                const { offset } = newValue;
-                if (offset === undefined) {
+                  const { offset } = newValue;
+                  if (offset === undefined || isEphemeral) {
+                    onChange(newValues, isEphemeral);
+                    return;
+                  }
+
+                  const insertionIndex = findInsertionIndex(newValues, index);
+                  if (insertionIndex !== index) {
+                    newValues = moveItem(newValues, index, insertionIndex);
+                    keyRefs.current = moveItem(
+                      keyRefs.current,
+                      index,
+                      insertionIndex
+                    );
+                  }
+
                   onChange(newValues, isEphemeral);
-                  return;
-                }
-
-                const insertionIndex = findInsertionIndex(newValues, index);
-                newValues = moveItem(newValues, index, insertionIndex);
-                keyRefs.current = moveItem(
-                  keyRefs.current,
-                  index,
-                  insertionIndex
-                );
-
-                onChange(newValues, isEphemeral);
-              }}
-              onResetPreview={() => onChange(undefined, true)}
-              onDelete={() => {
-                const newValues = [...keyframes];
-                newValues.splice(index, 1);
-                onChange(newValues, false);
-              }}
-            />
-          </Fragment>
-        ))}
+                }}
+                onResetPreview={() => onChange(undefined, true)}
+                onDelete={() => {
+                  const newValues = [...keyframes];
+                  newValues.splice(index, 1);
+                  const nextKeys = [...keyRefs.current];
+                  nextKeys.splice(index, 1);
+                  keyRefs.current = nextKeys;
+                  onChange(newValues, false);
+                }}
+              />
+            </Fragment>
+          );
+        })}
       </InteractiveListArrowFocus>
     </div>
   );

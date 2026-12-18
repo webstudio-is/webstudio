@@ -1510,3 +1510,95 @@ test("hoists authored @keyframes onto Global Root local style source with litera
     value: "panel-in,externalGlobal",
   });
 });
+
+test("hoists @keyframes with precedence token < instance local < :root local and omits orphan :root style source on unresolvable breakpoints", () => {
+  const tokenFade = token(
+    "FadeToken",
+    css`
+      @keyframes sharedFade {
+        from {
+          opacity: 0.1;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+      @keyframes tokenOnly {
+        from {
+          opacity: 0.2;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+    `
+  );
+  const { styles } = renderTemplate(
+    <>
+      <ws.root
+        ws:id=":root"
+        ws:style={css`
+          @keyframes sharedFade {
+            from {
+              opacity: 0.9;
+            }
+            to {
+              opacity: 1;
+            }
+          }
+        `}
+      />
+      <Box
+        ws:tokens={[tokenFade]}
+        ws:style={css`
+          @keyframes sharedFade {
+            from {
+              opacity: 0.5;
+            }
+            to {
+              opacity: 1;
+            }
+          }
+        `}
+      />
+    </>
+  );
+  const sharedFade = styles.find(
+    (decl) => decl.property === "@keyframes sharedFade"
+  );
+  const tokenOnly = styles.find(
+    (decl) => decl.property === "@keyframes tokenOnly"
+  );
+  expect(
+    sharedFade?.value.type === "keyframes"
+      ? sharedFade.value.value[0].styles.opacity
+      : undefined
+  ).toEqual({ type: "unit", unit: "number", value: 0.9 });
+  expect(tokenOnly?.styleSourceId).toBe(":root:ws:style");
+
+  const unresolvable = renderTemplate(
+    <Box
+      ws:style={[
+        {
+          breakpoint: "(min-width: 900px) and (max-width: 500px)",
+          property: "@keyframes badMedia",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+            ],
+          },
+        },
+      ]}
+    />
+  );
+  expect(
+    unresolvable.styleSources.some((source) => source.id === ":root:ws:style")
+  ).toBe(false);
+  expect(
+    unresolvable.styleSourceSelections.some((sel) => sel.instanceId === ":root")
+  ).toBe(false);
+});

@@ -315,12 +315,12 @@ describe("Radix template motion", () => {
     expect(cssText).toContain(`@keyframes ${accordionUp}`);
     expect(cssText).toMatch(
       new RegExp(
-        `\\[data-state="open"\\] \\{[^}]*animation-name: ${accordionDown}`
+        `\\[data-state="open"\\] \\{[^}]*visibility: visible[^}]*animation-name: ${accordionDown}`
       )
     );
     expect(cssText).toMatch(
       new RegExp(
-        `\\[data-state="closed"\\] \\{[^}]*animation-name: ${accordionUp}`
+        `\\[data-state="closed"\\] \\{[^}]*visibility: hidden[^}]*animation-name: ${accordionUp}`
       )
     );
     expect(cssText).toContain(
@@ -365,6 +365,16 @@ describe("Radix template motion", () => {
     expect(forceMountSsrHtml).toContain("Open");
     expect(forceMountSsrHtml).toContain("Closed");
     expect(forceMountSsrHtml).not.toContain("animation-duration:0s");
+    // Open panel is interactive in SSR HTML; closed force-mounted panel is inert before hydration.
+    expect(forceMountSsrHtml).toMatch(
+      /<div[^>]*data-state="open"[^>]*>Open<\/div>/
+    );
+    expect(forceMountSsrHtml).not.toMatch(
+      /<div[^>]*data-state="open"[^>]*inert=""[^>]*>Open<\/div>/
+    );
+    expect(forceMountSsrHtml).toMatch(
+      /<div(?=[^>]*data-state="closed")(?=[^>]*inert="")[^>]*>Closed<\/div>/
+    );
 
     // Chevron transition is preserved
     expect(cssText).toContain(
@@ -425,15 +435,31 @@ describe("Radix template motion", () => {
     );
     expect(forceMountSsrHtml).toContain("Closed");
     expect(forceMountSsrHtml).not.toContain("animation-duration:0s");
+    expect(forceMountSsrHtml).toMatch(
+      /<div(?=[^>]*data-state="closed")(?=[^>]*inert="")[^>]*>Closed<\/div>/
+    );
+
+    const openForceMountSsrHtml = renderToStaticMarkup(
+      <radixComponents.Collapsible open={true}>
+        <radixComponents.CollapsibleContent forceMount={true}>
+          Open
+        </radixComponents.CollapsibleContent>
+      </radixComponents.Collapsible>
+    );
+    expect(openForceMountSsrHtml).toContain("Open");
+    expect(openForceMountSsrHtml).toMatch(
+      /<div[^>]*data-state="open"[^>]*>Open<\/div>/
+    );
+    expect(openForceMountSsrHtml).not.toContain("inert=");
 
     expect(cssText).toMatch(
       new RegExp(
-        `\\[data-state="open"\\] \\{[^}]*animation-name: ${collapsibleDown}`
+        `\\[data-state="open"\\] \\{[^}]*visibility: visible[^}]*animation-name: ${collapsibleDown}`
       )
     );
     expect(cssText).toMatch(
       new RegExp(
-        `\\[data-state="closed"\\] \\{[^}]*animation-name: ${collapsibleUp}`
+        `\\[data-state="closed"\\] \\{[^}]*visibility: hidden[^}]*animation-name: ${collapsibleUp}`
       )
     );
     const contentInstance = fragment.instances.find(
@@ -553,6 +579,11 @@ describe("Radix template motion", () => {
     );
     expect(cssText).toContain("transition-property: width, height");
     expect(cssText).toContain(
+      "transition-duration: var(--radix-navigation-menu-duration, 200ms)"
+    );
+    expect(cssText).not.toContain("--navigation-menu-viewport-duration");
+    expect(cssText).not.toContain("--navigation-menu-viewport-easing");
+    expect(cssText).toContain(
       "rotate: var(--navigation-menu-trigger-icon-transform)"
     );
     expect(cssText).toMatch(
@@ -612,7 +643,13 @@ describe("Radix template motion", () => {
         `\\[data-state="indeterminate"\\] \\{[^}]*animation-name: ${checkboxIndicatorIn}`
       )
     );
+    expect(checkbox.cssText).toContain("color: rgb(15 23 42 / 1)");
     expect(checkbox.cssText).toMatch(
+      /\[data-state="checked"\] \{[^}]*background-color: rgb\(15 23 42 \/ 1\)[^}]*color: hsl\(210 40% 98% \/ 1\)/
+    );
+    // Unchecked exit inherits dark foreground instead of forcing near-white primaryForeground
+    // after the checked dark background is removed.
+    expect(checkbox.cssText).not.toMatch(
       /\[data-state="unchecked"\] \{[^}]*color: hsl\(210 40% 98% \/ 1\)/
     );
 

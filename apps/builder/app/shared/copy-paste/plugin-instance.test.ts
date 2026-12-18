@@ -11,12 +11,15 @@ import type {
   DataSources,
   Resource,
   Resources,
+  StyleDecl,
 } from "@webstudio-is/sdk";
 import {
   encodeDataSourceVariable,
   collectionComponent,
   coreMetas,
   elementComponent,
+  getStyleDeclKey,
+  ROOT_INSTANCE_ID,
   blockTemplateComponent,
   blockComponent,
   portalComponent,
@@ -27,6 +30,7 @@ import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import { registerContainers } from "../sync/sync-stores";
 import { $registeredComponentMetas } from "../nano-states";
 import {
+  $breakpoints,
   $dataSources,
   $assets,
   $instances,
@@ -34,6 +38,9 @@ import {
   $project,
   $props,
   $resources,
+  $styleSourceSelections,
+  $styleSources,
+  $styles,
 } from "~/shared/sync/data-stores";
 import { instanceText } from "./plugin-instance";
 import { createDefaultPages } from "@webstudio-is/project-build";
@@ -2276,4 +2283,132 @@ test("insert into portal fragment when portal is a target", async () => {
       createInstance(expectString, "Box", []),
     ])
   );
+});
+
+test("pasting an instance with conflicting :root @keyframes prompts for root style conflict resolution and honors keepBoth", async () => {
+  setPageRoot("body");
+  $breakpoints.set(toMap([{ id: "base", label: "Base" }]));
+  $instances.set(
+    toMap([
+      createInstance("body", "Body", [{ type: "id", value: "box" }]),
+      createInstance("box", "Box", []),
+    ])
+  );
+  $styleSources.set(
+    toMap([
+      { type: "local", id: "root-local" },
+      { type: "local", id: "box-local" },
+    ])
+  );
+  $styleSourceSelections.set(
+    new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      ["box", { instanceId: "box", values: ["box-local"] }],
+    ])
+  );
+  const sourceFade = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fadeIn" as const,
+    value: {
+      type: "keyframes" as const,
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: 0.4,
+            },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: 1,
+            },
+          },
+        },
+      ],
+    },
+  };
+  const boxAnim = {
+    styleSourceId: "box-local",
+    breakpointId: "base",
+    property: "animationName" as const,
+    value: { type: "unparsed" as const, value: "fadeIn" },
+  };
+  $styles.set(
+    new Map<string, StyleDecl>([
+      [getStyleDeclKey(sourceFade), sourceFade],
+      [getStyleDeclKey(boxAnim), boxAnim],
+    ])
+  );
+
+  selectInstance(["box", "body"]);
+  const clipboardData = (await instanceText.onCopy?.()) ?? "";
+
+  // Target project has a different @keyframes fadeIn on :root
+  const targetFade = {
+    ...sourceFade,
+    value: {
+      type: "keyframes" as const,
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: 0,
+            },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: 1,
+            },
+          },
+        },
+      ],
+    },
+  };
+  $styles.set(
+    new Map<string, StyleDecl>([
+      [getStyleDeclKey(targetFade), targetFade],
+      [getStyleDeclKey(boxAnim), boxAnim],
+    ])
+  );
+
+  const conflictSpy = vi
+    .spyOn(builderApiTesting.api, "showRootStyleConflictDialog")
+    .mockResolvedValue("keepBoth");
+
+  selectInstance(["body"]);
+  await instanceText.onPaste?.(clipboardData);
+
+  expect(conflictSpy).toHaveBeenCalledWith(
+    expect.arrayContaining([
+      expect.objectContaining({
+        incomingStyle: expect.objectContaining({
+          property: "@keyframes fadeIn",
+        }),
+      }),
+    ]),
+    { allowKeepBoth: true }
+  );
+  // Original :root @keyframes fadeIn is preserved and incoming is renamed to fadeIn-1
+  expect($styles.get().get(getStyleDeclKey(targetFade))).toEqual(targetFade);
+  expect($styles.get().has("root-local:base:@keyframes fadeIn-1:")).toBe(true);
 });

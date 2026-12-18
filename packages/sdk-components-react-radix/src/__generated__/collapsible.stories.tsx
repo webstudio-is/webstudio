@@ -70,18 +70,22 @@ const Story = {
 }
 @keyframes expand-down {
   0% {
-    grid-template-rows: 0fr
+    grid-template-rows: 0fr;
+    visibility: visible
   }
   100% {
-    grid-template-rows: 1fr
+    grid-template-rows: 1fr;
+    visibility: visible
   }
 }
 @keyframes collapse-up {
   0% {
-    grid-template-rows: 1fr
+    grid-template-rows: 1fr;
+    visibility: visible
   }
   100% {
-    grid-template-rows: 0fr
+    grid-template-rows: 0fr;
+    visibility: hidden
   }
 }
 @media all {
@@ -125,11 +129,13 @@ const Story = {
   }
   .w-collapsible-content-1[data-state="closed"] {
     grid-template-rows: 0fr;
+    visibility: hidden;
     animation-name: collapse-up;
     animation-fill-mode: forwards
   }
   .w-collapsible-content-1[data-state="open"] {
     grid-template-rows: 1fr;
+    visibility: visible;
     animation-name: expand-down
   }
   .w-box-1 {

@@ -107,6 +107,7 @@ const Story = {
     border-top-right-radius: 0.125rem;
     border-bottom-right-radius: 0.125rem;
     border-bottom-left-radius: 0.125rem;
+    color: rgb(15 23 42 / 1);
     border: 1px solid rgb(15 23 42 / 1)
   }
   .w-checkbox-1:disabled {
@@ -135,7 +136,6 @@ const Story = {
     animation-name: zoom-in
   }
   .w-checkbox-indicator-1[data-state="unchecked"] {
-    color: hsl(210 40% 98% / 1);
     animation-name: zoom-out;
     animation-fill-mode: forwards
   }
