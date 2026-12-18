@@ -1037,6 +1037,7 @@ export const updateProjectAssetContent = async (
     if (typeof status === "number" && status < 500) {
       throw error;
     }
+    let updateNotCommittedError: Error | undefined;
     try {
       const { asset: before } = await getProjectAsset({ ...params, request });
       const content = await readProjectAssetContent({
@@ -1045,15 +1046,33 @@ export const updateProjectAssetContent = async (
         assetId: params.assetId,
       });
       const { asset } = await getProjectAsset({ ...params, request });
+      const contentMatches = await hasEqualAssetContent(content, data);
       if (
         asset.name === before.name &&
         asset.name !== params.expectedName &&
-        (await hasEqualAssetContent(content, data))
+        contentMatches
       ) {
         return { asset };
       }
+      if (
+        typeof status === "number" &&
+        status === 500 &&
+        asset.name === before.name &&
+        asset.name === params.expectedName &&
+        contentMatches === false
+      ) {
+        const message =
+          error instanceof Error ? error.message : "Asset update failed";
+        updateNotCommittedError = Object.assign(
+          new Error(message, { cause: error }),
+          { code: "ASSET_UPDATE_NOT_COMMITTED", status }
+        );
+      }
     } catch {
       // Fall through to an explicit ambiguous-result error.
+    }
+    if (updateNotCommittedError !== undefined) {
+      throw updateNotCommittedError;
     }
     throw createUncertainAssetUpdateError(error);
   }
