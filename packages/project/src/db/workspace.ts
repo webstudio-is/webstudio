@@ -847,6 +847,68 @@ export const transferProject = async (
 };
 
 /**
+ * Look up the current owner's still-pending project transfer request, if any.
+ * Returns null if the caller does not own the project or no active pending
+ * transfer exists.
+ */
+export const getPendingProjectTransfer = async (
+  { projectId }: { projectId: string },
+  context: AppContext
+) => {
+  const userId = assertUser(context);
+
+  const project = await context.postgrest.client
+    .from("Project")
+    .select("id, userId")
+    .eq("id", projectId)
+    .eq("isDeleted", false)
+    .maybeSingle();
+
+  if (project.error) {
+    throw project.error;
+  }
+
+  if (project.data === null || project.data.userId !== userId) {
+    return null;
+  }
+
+  const pending = await context.postgrest.client
+    .from("Notification")
+    .select("id, recipientId")
+    .eq("type", "projectTransfer")
+    .eq("senderId", userId)
+    .eq("status", "pending")
+    .gte("createdAt", new Date(Date.now() - NOTIFICATION_TTL_MS).toISOString())
+    .contains("payload", { projectId })
+    .order("createdAt", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (pending.error) {
+    throw pending.error;
+  }
+
+  if (pending.data === null) {
+    return null;
+  }
+
+  const recipient = await context.postgrest.client
+    .from("User")
+    .select("email")
+    .eq("id", pending.data.recipientId)
+    .maybeSingle();
+
+  if (recipient.error) {
+    throw recipient.error;
+  }
+
+  return {
+    notificationId: pending.data.id,
+    recipientEmail: recipient.data?.email ?? "",
+  };
+};
+
+/**
  * List workspaces owned by a specific user that the current user is a member of.
  * Used in the transfer dialog to show available target workspaces.
  */

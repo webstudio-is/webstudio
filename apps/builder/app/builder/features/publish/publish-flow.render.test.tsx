@@ -357,6 +357,28 @@ test("static audit rejection notifies after Export closes", async () => {
   expect(errors?.textContent).toContain("server rejection");
 });
 
+test("long static audit rejection truncates displayed toast while copying full message", async () => {
+  const longMessage = `${"E".repeat(210)} trailing error details`;
+  await mount("static");
+  await clickPublish("static");
+  await completeChecks(false);
+  await act(async () => publishDialog.set("none"));
+  await act(async () => {
+    dispatch.resolve({
+      success: false,
+      auditFindings: [createPublishAuditFinding(longMessage)],
+    });
+    await dispatch.promise;
+  });
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      longMessage.slice(0, 200),
+      { copyText: longMessage }
+    );
+  });
+});
+
 test("closing Publish clears a completed validation", async () => {
   stores.$pages.set({
     pages: new Map(),

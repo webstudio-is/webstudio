@@ -771,6 +771,13 @@ describe("project-queue", () => {
       await flush();
 
       expect($syncStatus.get().status).toBe("fatal");
+      expect(mockToastError).toHaveBeenCalledWith(
+        "Synchronization has been paused. Please reload to continue.",
+        {
+          duration: Number.POSITIVE_INFINITY,
+          copyText: "Not authorized",
+        }
+      );
 
       vi.unstubAllGlobals();
     });
@@ -998,6 +1005,14 @@ describe("project-queue", () => {
       await flush();
 
       expect($syncStatus.get().status).toBe("fatal");
+      expect(mockToastError).toHaveBeenCalledWith(
+        "Synchronization has been paused. Please reload to continue.",
+        {
+          id: "outdated-error",
+          duration: Number.POSITIVE_INFINITY,
+          copyText: expect.stringContaining("The project is outdated."),
+        }
+      );
 
       vi.unstubAllGlobals();
     });

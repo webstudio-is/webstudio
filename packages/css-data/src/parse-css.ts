@@ -83,24 +83,80 @@ export const parseSingleCssDeclaration = (
   };
 };
 
-export const hasCssSyntaxError = (css: string): boolean => {
+export type CssSyntaxError = {
+  message: string;
+  offset?: number;
+};
+
+const getCssErrorOffset = (error: unknown, maxOffset: number) =>
+  typeof (error as { offset?: unknown })?.offset === "number"
+    ? Math.min((error as { offset: number }).offset, maxOffset)
+    : undefined;
+
+const parseValidatedCssStylesheet = (
+  css: string
+): { children?: csstree.CssNode[]; error?: CssSyntaxError } => {
+  if (css.trim().length === 0) {
+    return { children: [] };
+  }
   const endRule = ".__webstudio_css_end__{--webstudio-css-end:1}";
-  let parseError = false;
+  let syntaxError: CssSyntaxError | undefined;
   try {
     const stylesheet = csstree.parse(`${css}\n${endRule}`, {
-      onParseError: () => {
-        parseError = true;
+      onParseError: (
+        error: { message: string; offset?: number },
+        fallbackNode?: csstree.CssNode | null
+      ) => {
+        // css-tree's Condition parser speculatively tries SupportsDeclaration
+        // with fallbackNode === null before parsing selector()/nested Condition.
+        if (fallbackNode === null) {
+          return;
+        }
+        syntaxError ??= {
+          message: error.message,
+          offset: getCssErrorOffset(error, css.length),
+        };
       },
     });
-    const lastRule = stylesheet.children.toArray().at(-1);
-    return (
-      parseError ||
-      lastRule?.type !== "Rule" ||
-      csstree.generate(lastRule) !== endRule
-    );
-  } catch {
-    return true;
+    if (syntaxError !== undefined) {
+      return { error: syntaxError };
+    }
+    const children =
+      stylesheet.type === "StyleSheet" ? stylesheet.children.toArray() : [];
+    const lastRule = children.at(-1);
+    if (lastRule?.type !== "Rule" || csstree.generate(lastRule) !== endRule) {
+      return {
+        error: { message: "Unexpected end of input", offset: css.length },
+      };
+    }
+    return { children: children.slice(0, -1) };
+  } catch (error) {
+    return {
+      error: {
+        message:
+          error instanceof Error && error.message.length > 0
+            ? error.message
+            : "Unexpected input",
+        offset: getCssErrorOffset(error, css.length),
+      },
+    };
   }
+};
+
+export const getCssSyntaxErrorDetails = (
+  css: string
+): CssSyntaxError | undefined => parseValidatedCssStylesheet(css).error;
+
+export const hasCssSyntaxError = (css: string): boolean =>
+  getCssSyntaxErrorDetails(css) !== undefined;
+
+export const isBareCssStylesheet = (source: string): boolean => {
+  const { children, error } = parseValidatedCssStylesheet(source);
+  return (
+    error === undefined &&
+    (children?.some((node) => node.type === "Rule" || node.type === "Atrule") ??
+      false)
+  );
 };
 
 export const hasUnsupportedCssTemplateRules = (source: string): boolean => {

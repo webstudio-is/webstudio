@@ -567,3 +567,85 @@ test("includes Content Block source integrity checks in the audit pipeline", () 
     },
   });
 });
+
+test("integrates projectSettings custom code into pre-publish audit (valid, warnings, blocking errors, ignored inline JS)", () => {
+  const { instances, props } = renderData(<Body ws:id="body"></Body>);
+  const auditWithCode = (code: string) =>
+    runPrePublishAudit({
+      pages: createPages(marketEdgePage),
+      projectSettings: { meta: { code }, compiler: {} },
+      instances,
+      props,
+      dataSources: new Map(),
+      resources: new Map(),
+      assets: new Map(),
+      metas: componentMetas,
+    });
+
+  // Valid head markup and balanced <script> with invalid inline JS produce no findings.
+  expect(
+    auditWithCode(
+      '<meta name="theme-color" content="#fff"><style>body { color: red; }</style><script>const x = ;</script>'
+    )
+  ).toEqual([]);
+
+  // Non-blocking warnings (CSS syntax, bare CSS, non-head element) surface as warnings.
+  expect(auditWithCode("<style>body { color }</style>")).toEqual([
+    {
+      ruleId: "project-custom-code",
+      severity: "warning",
+      message: "Colon is expected",
+      location: {},
+    },
+  ]);
+  expect(auditWithCode("body { color: red; }")).toEqual([
+    {
+      ruleId: "bare-css-in-custom-code",
+      severity: "warning",
+      message:
+        "Custom code contains CSS outside a <style> tag. Wrap CSS in <style>...</style> so browsers apply it instead of rendering it as text.",
+      location: {},
+    },
+  ]);
+  expect(auditWithCode("<div><span>Not allowed in head</span></div>")).toEqual([
+    {
+      ruleId: "project-custom-code",
+      severity: "warning",
+      message: "Placing <div> element inside a <head> violates HTML spec.",
+      location: {},
+    },
+  ]);
+
+  // Structural HTML errors and >50,000 characters surface as blocking errors.
+  expect(auditWithCode("<style>body { color: red; }")).toEqual([
+    {
+      ruleId: "project-custom-code",
+      severity: "error",
+      message: "Entered HTML has a validation error.",
+      location: {},
+    },
+  ]);
+  expect(auditWithCode("a".repeat(50_001))).toEqual([
+    {
+      ruleId: "project-custom-code",
+      severity: "error",
+      message: "Custom code exceeds 50,000 characters.",
+      location: {},
+    },
+  ]);
+});
+
+test("validates legacy pages.meta.code when projectSettings is absent", () => {
+  const { instances, props } = renderData(<Body ws:id="body"></Body>);
+  const pages = createPages(marketEdgePage);
+  pages.meta = { code: "<style>body { color: red; }" };
+
+  const findings = runAudit({ pages, instances, props });
+
+  expect(findings).toHaveLength(1);
+  expect(findings[0]).toMatchObject({
+    ruleId: "project-custom-code",
+    severity: "error",
+    location: {},
+  });
+});

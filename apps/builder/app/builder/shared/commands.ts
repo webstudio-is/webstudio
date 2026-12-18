@@ -965,7 +965,7 @@ export const { emitCommand, subscribeCommands } = createCommandsEmitter({
         try {
           await copyTextToClipboard(link);
         } catch {
-          toast.error("Could not copy link");
+          toast.error("Could not copy link", { copyText: link });
         }
       },
     },

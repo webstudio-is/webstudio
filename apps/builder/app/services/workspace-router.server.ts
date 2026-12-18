@@ -366,6 +366,20 @@ export const workspaceRouter = router({
       }
     }),
 
+  getPendingProjectTransfer: procedure
+    .input(z.object({ projectId: z.string() }))
+    .query(async ({ input, ctx }) => {
+      try {
+        const pendingTransfer = await workspaceApi.getPendingProjectTransfer(
+          input,
+          ctx
+        );
+        return { success: true as const, data: pendingTransfer };
+      } catch (error) {
+        return createErrorResponse(error);
+      }
+    }),
+
   findSharedWorkspacesByOwnerEmail: procedure
     .input(z.object({ email: z.string().email() }))
     .query(async ({ input, ctx }) => {

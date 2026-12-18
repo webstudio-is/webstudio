@@ -205,7 +205,11 @@ const pollQueue = async (signal: AbortSignal) => {
         if (shouldReload === false) {
           toast.error(
             "Synchronization has been paused. Please reload to continue.",
-            { id: "outdated-error", duration: Number.POSITIVE_INFINITY }
+            {
+              id: "outdated-error",
+              duration: Number.POSITIVE_INFINITY,
+              copyText: error,
+            }
           );
         }
 
@@ -342,7 +346,7 @@ const pollQueue = async (signal: AbortSignal) => {
             if (shouldReload === false) {
               toast.error(
                 "Synchronization has been paused. Please reload to continue.",
-                { duration: Number.POSITIVE_INFINITY }
+                { duration: Number.POSITIVE_INFINITY, copyText: error }
               );
             }
 

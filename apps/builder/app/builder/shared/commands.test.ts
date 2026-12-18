@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { treeMoveShortcuts } from "@webstudio-is/design-system";
+import { toast, treeMoveShortcuts } from "@webstudio-is/design-system";
 import { createDefaultPages } from "@webstudio-is/project-build";
 import {
   blockComponent,
@@ -2678,6 +2678,66 @@ describe("instanceMoveCommandMetas", () => {
       }
     } finally {
       unsubscribe();
+    }
+  });
+});
+
+describe("copyInstanceLink command", () => {
+  test("passes the target link as copyText when copying to clipboard fails", async () => {
+    resetDataStores();
+    const errorToast = vi.spyOn(toast, "error").mockImplementation(() => "");
+    const writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValue(new Error("Clipboard denied"));
+    const unsubscribe = subscribeCommands();
+    try {
+      const pages = createDefaultPages({
+        homePageId: "page-id",
+        rootInstanceId: "body",
+      });
+      $pages.set(pages);
+      $selectedPageId.set(pages.homePageId);
+      $project.set({ id: "project-id" } as Project);
+      $instances.set(
+        new Map<Instance["id"], Instance>([
+          [
+            "body",
+            {
+              type: "instance",
+              id: "body",
+              component: "Body",
+              children: [{ type: "id", value: "box" }],
+            },
+          ],
+          [
+            "box",
+            {
+              type: "instance",
+              id: "box",
+              component: "Box",
+              children: [],
+            },
+          ],
+        ])
+      );
+      selectInstance(["box", "body"]);
+
+      emitCommand("copyInstanceLink");
+      await vi.waitFor(() => {
+        expect(errorToast).toHaveBeenCalledExactlyOnceWith(
+          "Could not copy link",
+          {
+            copyText: expect.stringContaining(
+              "pageId=page-id&instance=box%2Cbody"
+            ),
+          }
+        );
+      });
+      expect(writeText).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+      errorToast.mockRestore();
+      writeText.mockRestore();
     }
   });
 });

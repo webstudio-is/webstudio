@@ -8,7 +8,7 @@ import { Button, LinkButton } from "./button";
 import { IconButton } from "./icon-button";
 import { PanelTabs, PanelTabsList, PanelTabsTrigger } from "./panel-tabs";
 import { SmallToggleButton } from "./small-toggle-button";
-import { ToggleButton } from "./toggle-button";
+import { IconToggleButton, ToggleButton } from "./toggle-button";
 import { ToggleGroup, ToggleGroupButton } from "./toggle-group";
 import { Tooltip, TooltipProvider } from "./tooltip";
 import { Text } from "./text";
@@ -631,5 +631,253 @@ test("chrome actions and toggles share open and selected surfaces", () => {
       readColor(getComputedStyle(idleAction).backgroundColor)[3],
       `${mode} idle background`
     ).toBe(0);
+  }
+});
+
+test("disabled toggle group preserves selected background and readonly value", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+
+  const colors = [
+    "default",
+    "preset",
+    "local",
+    "overwritten",
+    "remote",
+  ] as const;
+
+  for (const mode of ["light", "dark"] as const) {
+    document.documentElement.dataset.colorScheme = mode;
+
+    for (const color of colors) {
+      let valueChanges = 0;
+      act(() => {
+        root?.render(
+          createElement(
+            "div",
+            null,
+            createElement(
+              ToggleGroup,
+              {
+                "aria-label": "Enabled group",
+                color,
+                type: "single",
+                value: "selected",
+              },
+              createElement(
+                ToggleGroupButton,
+                { value: "selected" },
+                "Selected"
+              ),
+              createElement(
+                ToggleGroupButton,
+                { value: "inactive" },
+                "Inactive"
+              )
+            ),
+            createElement(
+              ToggleGroup,
+              {
+                "aria-label": "Disabled group",
+                color,
+                disabled: true,
+                type: "single",
+                value: "selected",
+                onValueChange: () => {
+                  valueChanges += 1;
+                },
+              },
+              createElement(
+                ToggleGroupButton,
+                { value: "selected" },
+                "Selected"
+              ),
+              createElement(
+                ToggleGroupButton,
+                { value: "inactive" },
+                "Inactive"
+              )
+            )
+          )
+        );
+      });
+
+      const enabledSelected = container.querySelector(
+        '[aria-label="Enabled group"] [data-state="on"]'
+      );
+      const disabledGroup = container.querySelector(
+        '[aria-label="Disabled group"]'
+      );
+      const disabledSelected = container.querySelector<HTMLButtonElement>(
+        '[aria-label="Disabled group"] [data-state="on"]'
+      );
+      const disabledInactive = container.querySelector<HTMLButtonElement>(
+        '[aria-label="Disabled group"] [data-state="off"]'
+      );
+      if (
+        enabledSelected === null ||
+        disabledGroup === null ||
+        disabledSelected === null ||
+        disabledInactive === null
+      ) {
+        throw new Error("Expected enabled and disabled toggle group buttons");
+      }
+
+      const enabledSelectedBg =
+        getComputedStyle(enabledSelected).backgroundColor;
+      const disabledSelectedBg =
+        getComputedStyle(disabledSelected).backgroundColor;
+      const disabledInactiveBg =
+        getComputedStyle(disabledInactive).backgroundColor;
+      const disabledGroupBg = getComputedStyle(disabledGroup).backgroundColor;
+
+      expect(disabledSelected.disabled).toBe(true);
+      expect(disabledInactive.disabled).toBe(true);
+      expect(disabledSelected.getAttribute("aria-checked")).toBe("true");
+      expect(disabledInactive.getAttribute("aria-checked")).toBe("false");
+
+      expect(
+        readColor(disabledSelectedBg),
+        `${mode} ${color} disabled selected matches enabled selected surface`
+      ).toEqual(readColor(enabledSelectedBg));
+      expect(
+        readColor(disabledSelectedBg)[3],
+        `${mode} ${color} disabled selected background alpha`
+      ).toBeGreaterThan(0);
+      expect(
+        readColor(disabledInactiveBg)[3],
+        `${mode} ${color} disabled inactive background alpha`
+      ).toBe(0);
+      expect(
+        readColor(disabledSelectedBg),
+        `${mode} ${color} disabled selected differs from group surface`
+      ).not.toEqual(readColor(disabledGroupBg));
+
+      await page.elementLocator(disabledSelected).hover({ force: true });
+      expect(
+        getComputedStyle(disabledSelected).backgroundColor,
+        `${mode} ${color} disabled selected hover`
+      ).toBe(disabledSelectedBg);
+
+      await page.elementLocator(disabledInactive).hover({ force: true });
+      expect(
+        getComputedStyle(disabledInactive).backgroundColor,
+        `${mode} ${color} disabled inactive hover`
+      ).toBe(disabledInactiveBg);
+
+      await page.elementLocator(disabledInactive).click({ force: true });
+      expect(valueChanges).toBe(0);
+      expect(disabledSelected.getAttribute("aria-checked")).toBe("true");
+      expect(disabledInactive.getAttribute("aria-checked")).toBe("false");
+    }
+  }
+});
+
+test("disabled icon toggle button preserves pressed background and readonly state", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+
+  const variants = [
+    "default",
+    "preset",
+    "local",
+    "overwritten",
+    "remote",
+  ] as const;
+
+  for (const mode of ["light", "dark"] as const) {
+    document.documentElement.dataset.colorScheme = mode;
+
+    for (const variant of variants) {
+      let pressedChanges = 0;
+      act(() => {
+        root?.render(
+          createElement(
+            "div",
+            null,
+            createElement(
+              IconToggleButton,
+              {
+                "aria-label": "Enabled pressed",
+                variant,
+                pressed: true,
+              },
+              "P"
+            ),
+            createElement(
+              IconToggleButton,
+              {
+                "aria-label": "Disabled pressed",
+                variant,
+                pressed: true,
+                disabled: true,
+                onPressedChange: () => {
+                  pressedChanges += 1;
+                },
+              },
+              "P"
+            ),
+            createElement(
+              IconToggleButton,
+              {
+                "aria-label": "Disabled unpressed",
+                variant,
+                pressed: false,
+                disabled: true,
+              },
+              "U"
+            )
+          )
+        );
+      });
+
+      const enabledPressed = container.querySelector<HTMLButtonElement>(
+        '[aria-label="Enabled pressed"]'
+      );
+      const disabledPressed = container.querySelector<HTMLButtonElement>(
+        '[aria-label="Disabled pressed"]'
+      );
+      const disabledUnpressed = container.querySelector<HTMLButtonElement>(
+        '[aria-label="Disabled unpressed"]'
+      );
+      if (
+        enabledPressed === null ||
+        disabledPressed === null ||
+        disabledUnpressed === null
+      ) {
+        throw new Error("Expected rendered icon toggle buttons");
+      }
+
+      const enabledPressedBg = getComputedStyle(enabledPressed).backgroundColor;
+      const disabledPressedBg =
+        getComputedStyle(disabledPressed).backgroundColor;
+      const disabledUnpressedBg =
+        getComputedStyle(disabledUnpressed).backgroundColor;
+
+      expect(
+        readColor(disabledPressedBg),
+        `${mode} ${variant} disabled pressed matches enabled pressed`
+      ).toEqual(readColor(enabledPressedBg));
+      expect(
+        readColor(disabledPressedBg)[3],
+        `${mode} ${variant} disabled pressed background alpha`
+      ).toBeGreaterThan(0);
+      expect(
+        readColor(disabledUnpressedBg)[3],
+        `${mode} ${variant} disabled unpressed background alpha`
+      ).toBe(0);
+
+      await page.elementLocator(disabledPressed).hover({ force: true });
+      expect(
+        getComputedStyle(disabledPressed).backgroundColor,
+        `${mode} ${variant} disabled pressed hover`
+      ).toBe(disabledPressedBg);
+
+      await page.elementLocator(disabledPressed).click({ force: true });
+      expect(pressedChanges).toBe(0);
+      expect(disabledPressed.getAttribute("aria-pressed")).toBe("true");
+    }
   }
 });

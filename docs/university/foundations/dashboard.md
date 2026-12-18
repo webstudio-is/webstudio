@@ -98,6 +98,8 @@ From a project menu, choose "Transfer" to move or transfer a project:
 
 If the recipient has no shared workspace available, Webstudio sends a transfer request. When the recipient accepts it, the project is placed in their default workspace.
 
+While a transfer request is pending, the project owner can view and cancel it from the Transfer dialog before starting a new transfer.
+
 <figure><img src="../../.gitbook/assets/project-transfer-dialog.png" alt="Project transfer dialog with workspace selector and recipient email field"><figcaption><p>Moving or transferring a project</p></figcaption></figure>
 
 {% hint style="info" %}

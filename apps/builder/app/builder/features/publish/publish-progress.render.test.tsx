@@ -161,6 +161,8 @@ afterEach(async () => {
   dialog.set("none");
   stores.$project.set(undefined);
   stores.$pages.set(undefined);
+  stores.$publisherHost.set("");
+  nanoStates.$selectedPageId.set(undefined);
   assetBridge.__testing__.clearBridge();
   contentSession.dispose();
   nanoStates.$planFeatures.set(initialPlan);
@@ -825,5 +827,512 @@ test.each(["site", "static"] as const)(
       const report = await openReport("Errors");
       expect(report.textContent).toContain("static diagnostic");
     }
+  }
+);
+
+test.each([
+  { selectedPageId: "about", expectedUrl: "https://example.wstd.io/about" },
+  { selectedPageId: "draft", expectedUrl: "https://example.wstd.io/" },
+  {
+    selectedPageId: "dynamic-complete",
+    expectedUrl: "https://example.wstd.io/blog/hello",
+  },
+  {
+    selectedPageId: "dynamic-splat",
+    expectedUrl: "https://example.wstd.io/docs/guides/getting%20started",
+  },
+] as const)(
+  "direct publish completion copies $expectedUrl when selected page is $selectedPageId",
+  async ({ selectedPageId, expectedUrl }) => {
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "Date",
+      ],
+    });
+    const pending = deferred<unknown>();
+    publish = async () => accept();
+    job = () => pending.promise;
+    stores.$publisherHost.set("wstd.io");
+    stores.$pages.set({
+      homePageId: "home",
+      rootFolderId: "root",
+      pages: new Map([
+        [
+          "home",
+          {
+            id: "home",
+            name: "Home",
+            path: "",
+            title: "Home",
+            meta: {},
+            rootInstanceId: "root-home",
+          },
+        ],
+        [
+          "about",
+          {
+            id: "about",
+            name: "About",
+            path: "/about",
+            title: "About",
+            meta: {},
+            rootInstanceId: "root-about",
+          },
+        ],
+        [
+          "draft",
+          {
+            id: "draft",
+            name: "Draft",
+            path: "/secret-draft",
+            title: "Draft",
+            meta: {},
+            rootInstanceId: "root-draft",
+            isDraft: true,
+          },
+        ],
+        [
+          "dynamic-complete",
+          {
+            id: "dynamic-complete",
+            name: "Blog Post Complete",
+            path: "/blog/:slug",
+            title: "Blog Post Complete",
+            meta: {},
+            rootInstanceId: "root-dynamic-complete",
+            history: ["/blog/hello"],
+          },
+        ],
+        [
+          "dynamic-splat",
+          {
+            id: "dynamic-splat",
+            name: "Docs",
+            path: "/docs/:rest*",
+            title: "Docs",
+            meta: {},
+            rootInstanceId: "root-dynamic-splat",
+            history: ["/docs/guides/getting%20started"],
+          },
+        ],
+      ]),
+      folders: new Map([
+        [
+          "root",
+          {
+            id: "root",
+            name: "Root",
+            slug: "",
+            children: [
+              "home",
+              "about",
+              "draft",
+              "dynamic-complete",
+              "dynamic-splat",
+            ],
+          },
+        ],
+      ]),
+    });
+    nanoStates.$selectedPageId.set(selectedPageId);
+    await mount();
+    await click("Publish");
+    await waitFor(() =>
+      expect(requests.some(({ route }) => route === "api.publish.getJob")).toBe(
+        true
+      )
+    );
+    await toggle("none");
+    project = makeProject("project", {
+      buildId: "accepted",
+      publishStatus: "PUBLISHED",
+    });
+    await act(async () => pending.resolve({ status: "success" }));
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      duration: 10000,
+      copyText: expectedUrl,
+    });
+  }
+);
+
+test("navigating to another page while the publish request is pending still copies the route selected on Publish click", async () => {
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "Date",
+    ],
+  });
+  const publishRequest = deferred<unknown>();
+  const pending = deferred<unknown>();
+  publish = () => publishRequest.promise;
+  job = () => pending.promise;
+  stores.$publisherHost.set("wstd.io");
+  stores.$pages.set({
+    homePageId: "home",
+    rootFolderId: "root",
+    pages: new Map([
+      [
+        "home",
+        {
+          id: "home",
+          name: "Home",
+          path: "",
+          title: "Home",
+          meta: {},
+          rootInstanceId: "root-home",
+        },
+      ],
+      [
+        "about",
+        {
+          id: "about",
+          name: "About",
+          path: "/about",
+          title: "About",
+          meta: {},
+          rootInstanceId: "root-about",
+        },
+      ],
+      [
+        "draft",
+        {
+          id: "draft",
+          name: "Draft",
+          path: "/secret-draft",
+          title: "Draft",
+          meta: {},
+          rootInstanceId: "root-draft",
+          isDraft: true,
+        },
+      ],
+    ]),
+    folders: new Map([
+      [
+        "root",
+        {
+          id: "root",
+          name: "Root",
+          slug: "",
+          children: ["home", "about", "draft"],
+        },
+      ],
+    ]),
+  });
+  nanoStates.$selectedPageId.set("about");
+  await mount();
+  await click("Publish");
+  await waitFor(() =>
+    expect(requests.some(({ route }) => route === "domain.publish")).toBe(true)
+  );
+  await toggle("none");
+  await act(async () => nanoStates.$selectedPageId.set("draft"));
+  await act(async () => publishRequest.resolve(accept()));
+  await waitFor(() =>
+    expect(requests.some(({ route }) => route === "api.publish.getJob")).toBe(
+      true
+    )
+  );
+  project = makeProject("project", {
+    buildId: "accepted",
+    publishStatus: "PUBLISHED",
+  });
+  await act(async () => pending.resolve({ status: "success" }));
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(toast.success).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+    duration: 10000,
+    copyText: "https://example.wstd.io/about",
+  });
+});
+
+test.each(["about", "draft"] as const)(
+  "recovered publish completion without a recorded pathname defaults safely to site root when %s is selected",
+  async (selectedPageId) => {
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "Date",
+      ],
+    });
+    stores.$publisherHost.set("wstd.io");
+    stores.$pages.set({
+      homePageId: "home",
+      rootFolderId: "root",
+      pages: new Map([
+        [
+          "home",
+          {
+            id: "home",
+            name: "Home",
+            path: "",
+            title: "Home",
+            meta: {},
+            rootInstanceId: "root-home",
+          },
+        ],
+        [
+          "about",
+          {
+            id: "about",
+            name: "About",
+            path: "/about",
+            title: "About",
+            meta: {},
+            rootInstanceId: "root-about",
+          },
+        ],
+        [
+          "draft",
+          {
+            id: "draft",
+            name: "Draft",
+            path: "/secret-draft",
+            title: "Draft",
+            meta: {},
+            rootInstanceId: "root-draft",
+            isDraft: true,
+          },
+        ],
+      ]),
+      folders: new Map([
+        [
+          "root",
+          {
+            id: "root",
+            name: "Root",
+            slug: "",
+            children: ["home", "about", "draft"],
+          },
+        ],
+      ]),
+    });
+    nanoStates.$selectedPageId.set(selectedPageId);
+    project = makeProject("project", {
+      buildId: "recovered",
+      publishStatus: "PENDING",
+    });
+    await mount();
+    await waitFor(() =>
+      expect(
+        requests.filter(({ route }) => route === "domain.project")
+      ).toHaveLength(2)
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    await toggle("none");
+    project = makeProject("project", {
+      buildId: "recovered",
+      publishStatus: "PUBLISHED",
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(15_100));
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      duration: 10000,
+      copyText: "https://example.wstd.io/",
+    });
+  }
+);
+
+test("direct publish completion omits copyText when final refresh fails despite a matching cached build", async () => {
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "Date",
+    ],
+  });
+  let jobChecks = 0;
+  let projectRefreshes = 0;
+  publish = async () => accept();
+  job = async () => ({
+    status: ++jobChecks === 1 ? "pending" : "success",
+  });
+  const cachedPublishedProject = makeProject("project", {
+    buildId: "accepted",
+    publishStatus: "PUBLISHED",
+  });
+  refresh = async () => {
+    projectRefreshes += 1;
+    if (projectRefreshes === 1) {
+      return { success: true, project };
+    }
+    if (projectRefreshes === 2) {
+      return { success: true, project: cachedPublishedProject };
+    }
+    return { success: false, error: "refresh failed" };
+  };
+  stores.$publisherHost.set("wstd.io");
+  await mount();
+  await click("Publish");
+  await waitFor(() =>
+    expect(stores.$project.get()?.latestBuildVirtual?.buildId).toBe("accepted")
+  );
+  expect(projectRefreshes).toBe(2);
+  await toggle("none");
+  await act(async () => vi.advanceTimersByTimeAsync(15_100));
+  expect(projectRefreshes).toBe(3);
+  expect(stores.$project.get()?.latestBuildVirtual?.buildId).toBe("accepted");
+  expect(toast.success).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+    duration: 10000,
+  });
+});
+
+test.each([
+  {
+    scenario: "confirmed",
+    expectedUrl: "https://custom.example/about",
+  },
+  {
+    scenario: "removed",
+    expectedUrl: "https://example.wstd.io/about",
+  },
+  {
+    scenario: "inactive",
+    expectedUrl: "https://example.wstd.io/about",
+  },
+  {
+    scenario: "excluded-from-build",
+    expectedUrl: "https://example.wstd.io/about",
+  },
+] as const)(
+  "direct publish completion copies $expectedUrl when requested custom domain is $scenario in refreshed build metadata",
+  async ({ scenario, expectedUrl }) => {
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "Date",
+      ],
+    });
+    const pending = deferred<unknown>();
+    publish = async () => accept();
+    job = () => pending.promise;
+    nanoStates.$planFeatures.set({
+      ...nanoStates.$planFeatures.get(),
+      allowStagingPublish: true,
+    });
+    nanoStates.$authPermit.set("own");
+    stores.$publisherHost.set("wstd.io");
+    stores.$pages.set({
+      homePageId: "home",
+      rootFolderId: "root",
+      pages: new Map([
+        [
+          "home",
+          {
+            id: "home",
+            name: "Home",
+            path: "",
+            title: "Home",
+            meta: {},
+            rootInstanceId: "root-home",
+          },
+        ],
+        [
+          "about",
+          {
+            id: "about",
+            name: "About",
+            path: "/about",
+            title: "About",
+            meta: {},
+            rootInstanceId: "root-about",
+          },
+        ],
+      ]),
+      folders: new Map([
+        [
+          "root",
+          {
+            id: "root",
+            name: "Root",
+            slug: "",
+            children: ["home", "about"],
+          },
+        ],
+      ]),
+    });
+    nanoStates.$selectedPageId.set("about");
+    const customDomain = {
+      projectId: "project",
+      domainId: "custom",
+      domain: "custom.example",
+      status: "ACTIVE",
+      verified: true,
+      latestBuildVirtual: {
+        buildId: "old",
+        domain: "custom.example",
+        createdAt: new Date().toISOString(),
+        publishStatus: "PUBLISHED",
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    project = {
+      ...makeProject("project", { buildId: "old", publishStatus: "PUBLISHED" }),
+      domainsVirtual: [customDomain],
+    } as Project;
+    stores.$project.set(project);
+    await mount();
+    const checkboxes = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')
+    );
+    expect(checkboxes).toHaveLength(2);
+    for (const checkbox of checkboxes) {
+      if (checkbox.getAttribute("aria-checked") === "false") {
+        await act(async () => checkbox.click());
+      }
+    }
+    await click("Publish");
+    await waitFor(() =>
+      expect(requests.some(({ route }) => route === "api.publish.getJob")).toBe(
+        true
+      )
+    );
+    expect(
+      requests.find(({ route }) => route === "domain.publish")?.input
+    ).toMatchObject({ domains: ["example", "custom.example"] });
+    await toggle("none");
+    project = {
+      ...makeProject("project", {
+        buildId: "accepted",
+        publishStatus: "PUBLISHED",
+      }),
+      domainsVirtual:
+        scenario === "removed"
+          ? []
+          : [
+              {
+                ...customDomain,
+                status: scenario === "inactive" ? "ERROR" : "ACTIVE",
+                latestBuildVirtual:
+                  scenario === "excluded-from-build"
+                    ? customDomain.latestBuildVirtual
+                    : {
+                        buildId: "accepted",
+                        domain: "custom.example",
+                        createdAt: new Date().toISOString(),
+                        publishStatus: "PUBLISHED",
+                      },
+              },
+            ],
+    } as Project;
+    await act(async () => pending.resolve({ status: "success" }));
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      duration: 10000,
+      copyText: expectedUrl,
+    });
   }
 );

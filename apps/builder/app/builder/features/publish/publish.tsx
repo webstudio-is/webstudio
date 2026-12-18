@@ -21,6 +21,8 @@ import {
 } from "@webstudio-is/design-system";
 import type { Project } from "@webstudio-is/project";
 import {
+  isPage,
+  isPageDraft,
   publishedDeploymentDestination,
   type Templates,
 } from "@webstudio-is/sdk";
@@ -28,9 +30,11 @@ import {
   $authTokenPermissions,
   $permissions,
   $planFeatures,
+  $selectedPage,
 } from "~/shared/nano-states";
 import { $publishDialog } from "~/builder/shared/nano-states";
 import { $project } from "~/shared/sync/data-stores";
+import { $currentSystem } from "~/shared/system";
 import { nativeClient } from "~/shared/trpc/trpc-client";
 import {
   PublishDiagnosticsDialog,
@@ -66,6 +70,33 @@ type PublishProps = {
 const COUNTDOWN_DURATION = 60_000;
 const PUBLISH_LOG_RETRY_DELAY = 5_000;
 const PUBLISH_LOG_MAX_ATTEMPTS = 12;
+const MAX_ERROR_TOAST_LENGTH = 200;
+
+const getPublishableSelectedPathname = () => {
+  const selectedPage = $selectedPage.get();
+  if (
+    selectedPage === undefined ||
+    !isPage(selectedPage) ||
+    isPageDraft(selectedPage)
+  ) {
+    return "/";
+  }
+  return $currentSystem.get().pathname;
+};
+
+const showErrorToast = (message: JSX.Element | string, truncate = false) => {
+  if (
+    truncate &&
+    typeof message === "string" &&
+    message.length > MAX_ERROR_TOAST_LENGTH
+  ) {
+    toast.error(message.slice(0, MAX_ERROR_TOAST_LENGTH), {
+      copyText: message,
+    });
+    return;
+  }
+  toast.error(message);
+};
 
 const getPublishErrorFinding = (
   error: JSX.Element | string,
@@ -338,6 +369,8 @@ export const PublishButton = ({ projectId }: PublishProps) => {
             reportPublishResult({
               result,
               buildId: execution?.buildId,
+              domains: execution?.domains,
+              pathname: execution?.pathname ?? "/",
               setPublishError: setPublishStatusError,
               isCurrentProject,
             });
@@ -418,7 +451,7 @@ export const PublishButton = ({ projectId }: PublishProps) => {
             $publishDialog.get() !==
             (target === "static" ? "export" : "publish")
           ) {
-            toast.error(target === "static" ? message.slice(0, 200) : message);
+            showErrorToast(message, target === "static");
           }
         }
       })
@@ -796,6 +829,8 @@ export const PublishButton = ({ projectId }: PublishProps) => {
                   buildId: pending.buildId,
                   logHandle: pending.logHandle,
                   target,
+                  domains: pending.domains,
+                  pathname: pending.pathname,
                 },
             (result) => finishPublish(pending, result)
           );
@@ -928,6 +963,7 @@ export const PublishButton = ({ projectId }: PublishProps) => {
       return;
     }
     const diagnostics = beginPublishDiagnostics(domains);
+    const pathname = getPublishableSelectedPathname();
     start(
       async () => {
         const previousBuildId = $project.get()?.latestBuildVirtual?.buildId;
@@ -990,9 +1026,7 @@ export const PublishButton = ({ projectId }: PublishProps) => {
           if (publishResult.error === "NOT_IMPLEMENTED") {
             toast.info(error);
           } else if ($publishDialog.get() !== "publish") {
-            toast.error(
-              typeof error === "string" ? error.slice(0, 200) : error
-            );
+            showErrorToast(error, true);
           }
 
           if (process.env.NODE_ENV === "development") {
@@ -1011,12 +1045,15 @@ export const PublishButton = ({ projectId }: PublishProps) => {
           logHandle: publishResult.logHandle,
           target: "site",
           domains,
+          pathname,
           findings: getPublishAuditFindings(publishResult.findings),
         });
         const outcome = await waitForCompletion(accepted, previousBuildId);
         reportPublishResult({
           result: outcome,
           buildId: accepted?.buildId,
+          domains,
+          pathname: accepted?.pathname ?? pathname,
           timesLeft,
           maxDailyPublishesPerUser,
           setPublishError: setPublishStatusError,
@@ -1067,11 +1104,11 @@ export const PublishButton = ({ projectId }: PublishProps) => {
               ...getPublishAuditFindings(publishResult.auditFindings),
             ]);
             if ($publishDialog.get() !== "export") {
-              toast.error(
-                publishResult.auditFindings
-                  .find((finding) => finding.severity === "error")
-                  ?.message.slice(0, 200) ?? "Publish failed"
-              );
+              const errorMessage =
+                publishResult.auditFindings.find(
+                  (finding) => finding.severity === "error"
+                )?.message ?? "Publish failed";
+              showErrorToast(errorMessage, true);
             }
             return;
           }
@@ -1080,7 +1117,7 @@ export const PublishButton = ({ projectId }: PublishProps) => {
             getPublishErrorFinding(publishResult.error),
           ]);
           if ($publishDialog.get() !== "export") {
-            toast.error(publishResult.error.slice(0, 200));
+            showErrorToast(publishResult.error, true);
           }
           return;
         }

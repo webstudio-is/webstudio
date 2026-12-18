@@ -3,6 +3,7 @@ import {
   camelCaseProperty,
   hasUnsupportedCssTemplateRules,
   hasCssSyntaxError,
+  isBareCssStylesheet,
   parseClassBasedSelector,
   parseCss,
   parseSingleCssDeclaration,
@@ -33,11 +34,40 @@ test.each([
   ["a{color:red}", false],
   ["/* comment */ @media (min-width: 600px) { a { color: red } }", false],
   ["a{--p\\ \\>\\ \\.figma-block-translate:none}", false],
+  [".card { color: red; &:hover { color: blue; } }", false],
+  ["@supports selector(:has(a)) { a { color: red; } }", false],
+  ["@supports (selector(:has(a))) { a { color: red; } }", false],
+  ['@import url("https://example.com/a.css"); /* credits */', false],
+  ["@layer base; /* credits */", false],
+  ["@media { a { color: red; } }", false],
+  ["@layer { a { color: red; } }", false],
+  ['@font-face { font-family: "Inter"; }', false],
   ["a{color:red}}", true],
   ["a{color:rgb(1, 2, 3}", true],
   ["a{color:red/*}", true],
+  ["@layer base; /* unclosed", true],
+  ["@import 123;", true],
+  ["@import", true],
+  [
+    "@font-face { font-family: x; src: url(x.woff2); .child { color: red } }",
+    true,
+  ],
+  ["@layer base { color: red; }", true],
 ] as const)("detects stylesheet syntax errors in %s", (css, expected) => {
   expect(hasCssSyntaxError(css)).toBe(expected);
+});
+
+test.each([
+  ["body { color: red; }", true],
+  ["@function --foo() { result: 1; }", true],
+  ["@future-rule { body { color: red; } }", true],
+  ["@-webkit-keyframes spin { from { opacity: 0 } to { opacity: 1 } }", true],
+  ["@support; please contact", false],
+  ["Hello {world}", false],
+  ["body { color: red", false],
+  ["", false],
+] as const)("detects bare CSS stylesheets in %s", (source, expected) => {
+  expect(isBareCssStylesheet(source)).toBe(expected);
 });
 
 describe("Parse CSS", () => {
