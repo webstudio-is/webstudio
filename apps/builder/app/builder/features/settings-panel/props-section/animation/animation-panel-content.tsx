@@ -11,7 +11,6 @@ import {
   ToggleGroupButton,
   Tooltip,
 } from "@webstudio-is/design-system";
-import { keywordValues } from "@webstudio-is/css-data";
 
 import {
   type DurationUnitValue,
@@ -24,16 +23,12 @@ import {
   type ViewAnimation,
   viewAnimation,
 } from "@webstudio-is/sdk";
-import {
-  CssValueInput,
-  type IntermediateStyleValue,
-} from "~/builder/features/style-panel/shared/css-value-input/css-value-input";
-import {
-  cssWideKeywords,
-  toValue,
-  type StyleValue,
-} from "@webstudio-is/css-engine";
+import { toValue, type StyleValue } from "@webstudio-is/css-engine";
 import { Keyframes } from "~/builder/features/style-panel/shared/keyframes/animation-keyframes";
+import {
+  EasingInput,
+  ValidatedCssValueInput,
+} from "~/builder/features/style-panel/shared/keyframes/easing-input";
 import { humanizeString } from "~/shared/string-utils";
 
 import {
@@ -112,96 +107,6 @@ const scrollTimelineRangeName = {
   end: "Distance from the bottom of the scroll container where animation ends",
 };
 
-type ValidatedCssValueInputProps<T> = Omit<
-  React.ComponentProps<typeof CssValueInput>,
-  | "onChange"
-  | "onChangeComplete"
-  | "onHighlight"
-  | "onAbort"
-  | "onReset"
-  | "intermediateValue"
-  | "styleSource"
-  | "getOptions"
-  | "placeholder"
-> & {
-  onValidate: (
-    styleValue: StyleValue,
-    rawValue: string
-  ) => { success: true; data: T | undefined } | { success: false };
-  onChange: (value: T | undefined, isEphemeral: boolean) => void;
-  onHighlight?: (value: T | undefined, isEphemeral: boolean) => void;
-  styleSource?: React.ComponentProps<typeof CssValueInput>["styleSource"];
-  getOptions?: React.ComponentProps<typeof CssValueInput>["getOptions"];
-  placeholder?: React.ComponentProps<typeof CssValueInput>["placeholder"];
-};
-
-/**
- * Generic wrapper component for CssValueInput with validation
- */
-const ValidatedCssValueInput = <T,>({
-  onValidate,
-  onChange,
-  onHighlight,
-  styleSource = "default",
-  getOptions = () => $availableUnitVariables.get(),
-  placeholder = "auto",
-  ...cssValueInputProps
-}: ValidatedCssValueInputProps<T>) => {
-  const [intermediateValue, setIntermediateValue] = useState<
-    StyleValue | IntermediateStyleValue
-  >();
-  return (
-    <CssValueInput
-      {...cssValueInputProps}
-      styleSource={styleSource}
-      getOptions={getOptions}
-      placeholder={placeholder}
-      intermediateValue={intermediateValue}
-      onChange={(styleValue) => {
-        setIntermediateValue(styleValue);
-      }}
-      onHighlight={
-        onHighlight
-          ? (styleValue) => {
-              if (styleValue === undefined) {
-                onHighlight(undefined, true);
-                return;
-              }
-              const rawValue = toValue(styleValue);
-              const result = onValidate(styleValue, rawValue);
-              if (result.success) {
-                onHighlight(result.data, true);
-              }
-            }
-          : () => {}
-      }
-      onChangeComplete={(event) => {
-        onChange(undefined, true);
-        const rawValue = toValue(event.value);
-        const result = onValidate(event.value, rawValue);
-
-        if (result.success) {
-          onChange(result.data, false);
-          setIntermediateValue(undefined);
-          return;
-        }
-
-        setIntermediateValue({
-          type: "invalid",
-          value: rawValue,
-        });
-      }}
-      onAbort={() => {
-        onChange(undefined, true);
-      }}
-      onReset={() => {
-        setIntermediateValue(undefined);
-        onChange(undefined, false);
-      }}
-    />
-  );
-};
-
 const RangeValueInput = ({
   value,
   onChange,
@@ -225,34 +130,6 @@ const RangeValueInput = ({
   />
 );
 
-const EasingInput = ({
-  value,
-  onChange,
-}: {
-  value: string | undefined;
-  onChange: (value: string | undefined, isEphemeral: boolean) => void;
-}) => (
-  <ValidatedCssValueInput
-    value={
-      value === undefined
-        ? { type: "keyword", value: "ease" }
-        : { type: "unparsed", value }
-    }
-    property="animation-timing-function"
-    getOptions={() => [
-      ...keywordValues["animation-timing-function"]
-        .filter((value) => !cssWideKeywords.has(value))
-        .map((value) => ({
-          type: "keyword" as const,
-          value,
-        })),
-      ...$availableUnitVariables.get(),
-    ]}
-    onValidate={(_, rawValue) => ({ success: true, data: rawValue })}
-    onChange={onChange}
-    onHighlight={onChange}
-  />
-);
 const DurationInput = ({
   value,
   onChange,
@@ -594,6 +471,7 @@ export const AnimationPanelContent = ({
         />
         <EasingInput
           value={value.timing.easing}
+          defaultValue="linear"
           onChange={(easing, isEphemeral) => {
             if (easing === undefined && isEphemeral) {
               handleChange(undefined, true);
@@ -1027,6 +905,7 @@ export const AnimationPanelContent = ({
 
       <Keyframes
         value={value.keyframes}
+        showEasing
         getCssVars={() => $cssVarsMap.get()}
         getAvailableVariables={() => $availableVariables.get()}
         getAvailableUnitVariables={() => $availableUnitVariables.get()}

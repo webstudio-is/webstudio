@@ -113,6 +113,7 @@ export const keyframeStyles = z.record(z.string(), styleValue);
 // Animation Keyframe
 export const animationKeyframe = z.object({
   offset: z.number().optional(),
+  easing: z.string().optional(),
   styles: keyframeStyles,
 });
 

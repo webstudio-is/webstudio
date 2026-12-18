@@ -29,6 +29,7 @@ import {
   transformProperties,
   type KeyframeIntermediateStyleValue,
 } from "./animation-transforms";
+import { EasingInput } from "./easing-input";
 
 const unitOptions = [
   {
@@ -129,6 +130,7 @@ const Keyframe = ({
   getCssVars,
   getAvailableVariables,
   getAvailableUnitVariables,
+  showEasing,
   onChange,
   onResetPreview,
   onDelete,
@@ -140,11 +142,13 @@ const Keyframe = ({
   getCssVars: () => Map<string, string>;
   getAvailableVariables: () => ReadonlyArray<{ value: string }>;
   getAvailableUnitVariables: () => VarValue[];
+  showEasing?: boolean;
   onChange: (value: AnimationKeyframe, isEphemeral: boolean) => void;
   onResetPreview: () => void;
   onDelete: () => void;
 }) => {
   const offsetId = useId();
+  const easingId = useId();
   const localStyles = new Map(
     (Object.entries(value.styles) as [CssProperty, StyleValue][]).filter(
       ([property]) => !transformProperties.includes(property)
@@ -182,6 +186,29 @@ const Keyframe = ({
                 onChange({ ...value, offset }, false);
               }}
             />
+            {showEasing && (
+              <>
+                <Label htmlFor={easingId}>Easing</Label>
+                <EasingInput
+                  id={easingId}
+                  aria-label="Easing"
+                  value={value.easing}
+                  defaultValue="linear"
+                  onChange={(easing, isEphemeral) => {
+                    if (easing === undefined && isEphemeral) {
+                      onResetPreview();
+                      return;
+                    }
+                    if (easing === undefined) {
+                      const { easing: _removed, ...rest } = value;
+                      onChange(rest, false);
+                      return;
+                    }
+                    onChange({ ...value, easing }, isEphemeral);
+                  }}
+                />
+              </>
+            )}
           </Grid>
 
           <AnimationTransforms
@@ -256,6 +283,7 @@ export const Keyframes = ({
   getCssVars,
   getAvailableVariables,
   getAvailableUnitVariables,
+  showEasing = false,
   onChange,
 }: {
   value: AnimationKeyframe[];
@@ -264,6 +292,7 @@ export const Keyframes = ({
   getCssVars: () => Map<string, string>;
   getAvailableVariables: () => ReadonlyArray<{ value: string }>;
   getAvailableUnitVariables: () => VarValue[];
+  showEasing?: boolean;
   onChange: ((value: undefined, isEphemeral: true) => void) &
     ((value: AnimationKeyframe[], isEphemeral: boolean) => void);
 }) => {
@@ -314,6 +343,7 @@ export const Keyframes = ({
               getCssVars={getCssVars}
               getAvailableVariables={getAvailableVariables}
               getAvailableUnitVariables={getAvailableUnitVariables}
+              showEasing={showEasing && index < keyframes.length - 1}
               onChange={(newValue, isEphemeral) => {
                 let newValues = [...keyframes];
                 newValues[index] = newValue;
