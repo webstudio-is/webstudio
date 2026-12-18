@@ -33,6 +33,7 @@ import {
   AnimationTransforms,
   transformProperties,
 } from "./animation-transforms";
+import { EasingInput } from "./easing-input";
 
 const unitOptions = [
   {
@@ -126,6 +127,7 @@ const Keyframe = ({
   value,
   index,
   offsetPlaceholder,
+  isFinalStop,
   onChange,
   onResetPreview,
   onDelete,
@@ -133,11 +135,13 @@ const Keyframe = ({
   value: AnimationKeyframe;
   index: number;
   offsetPlaceholder: number;
+  isFinalStop: boolean;
   onChange: (value: AnimationKeyframe, isEphemeral: boolean) => void;
   onResetPreview: () => void;
   onDelete: () => void;
 }) => {
   const offsetId = useId();
+  const easingId = useId();
   const localStyles = new Map(
     (Object.entries(value.styles) as [CssProperty, StyleValue][]).filter(
       ([property]) => !transformProperties.includes(property)
@@ -174,6 +178,31 @@ const Keyframe = ({
                 onChange({ ...value, offset }, false);
               }}
             />
+            {isFinalStop === false && (
+              <>
+                <Label htmlFor={easingId}>Easing</Label>
+                <EasingInput
+                  id={easingId}
+                  aria-label="Easing"
+                  value={value.easing}
+                  defaultValue="linear"
+                  onChange={(easing, isEphemeral) => {
+                    if (easing === undefined && isEphemeral) {
+                      onResetPreview();
+                      return;
+                    }
+
+                    if (easing === undefined) {
+                      const { easing: _removed, ...rest } = value;
+                      onChange(rest, false);
+                      return;
+                    }
+
+                    onChange({ ...value, easing }, isEphemeral);
+                  }}
+                />
+              </>
+            )}
           </Grid>
 
           <AnimationTransforms
@@ -285,6 +314,7 @@ export const Keyframes = ({
               value={value}
               index={index}
               offsetPlaceholder={offsets[index]}
+              isFinalStop={index === keyframes.length - 1}
               onChange={(newValue, isEphemeral) => {
                 let newValues = [...keyframes];
                 newValues[index] = newValue;

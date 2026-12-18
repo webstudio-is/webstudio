@@ -9400,6 +9400,9 @@ export const runtimeOperationContractData = [
                                                   offset: {
                                                     type: "number",
                                                   },
+                                                  easing: {
+                                                    type: "string",
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -10129,6 +10132,9 @@ export const runtimeOperationContractData = [
                                                 properties: {
                                                   offset: {
                                                     type: "number",
+                                                  },
+                                                  easing: {
+                                                    type: "string",
                                                   },
                                                   styles: {
                                                     type: "object",
@@ -12682,6 +12688,9 @@ export const runtimeOperationContractData = [
                                                   offset: {
                                                     type: "number",
                                                   },
+                                                  easing: {
+                                                    type: "string",
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -13411,6 +13420,9 @@ export const runtimeOperationContractData = [
                                                 properties: {
                                                   offset: {
                                                     type: "number",
+                                                  },
+                                                  easing: {
+                                                    type: "string",
                                                   },
                                                   styles: {
                                                     type: "object",
@@ -16083,6 +16095,9 @@ export const runtimeOperationContractData = [
                                                   offset: {
                                                     type: "number",
                                                   },
+                                                  easing: {
+                                                    type: "string",
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -16812,6 +16827,9 @@ export const runtimeOperationContractData = [
                                                 properties: {
                                                   offset: {
                                                     type: "number",
+                                                  },
+                                                  easing: {
+                                                    type: "string",
                                                   },
                                                   styles: {
                                                     type: "object",
@@ -19365,6 +19383,9 @@ export const runtimeOperationContractData = [
                                                   offset: {
                                                     type: "number",
                                                   },
+                                                  easing: {
+                                                    type: "string",
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -20094,6 +20115,9 @@ export const runtimeOperationContractData = [
                                                 properties: {
                                                   offset: {
                                                     type: "number",
+                                                  },
+                                                  easing: {
+                                                    type: "string",
                                                   },
                                                   styles: {
                                                     type: "object",
@@ -25553,6 +25577,9 @@ export const runtimeOperationContractData = [
                                                         offset: {
                                                           type: "number",
                                                         },
+                                                        easing: {
+                                                          type: "string",
+                                                        },
                                                         styles: {
                                                           type: "object",
                                                           propertyNames: {
@@ -26365,6 +26392,9 @@ export const runtimeOperationContractData = [
                                                       properties: {
                                                         offset: {
                                                           type: "number",
+                                                        },
+                                                        easing: {
+                                                          type: "string",
                                                         },
                                                         styles: {
                                                           type: "object",
@@ -29043,6 +29073,9 @@ export const runtimeOperationContractData = [
                                                         offset: {
                                                           type: "number",
                                                         },
+                                                        easing: {
+                                                          type: "string",
+                                                        },
                                                         styles: {
                                                           type: "object",
                                                           propertyNames: {
@@ -29855,6 +29888,9 @@ export const runtimeOperationContractData = [
                                                       properties: {
                                                         offset: {
                                                           type: "number",
+                                                        },
+                                                        easing: {
+                                                          type: "string",
                                                         },
                                                         styles: {
                                                           type: "object",
@@ -32175,6 +32211,9 @@ export const runtimeOperationContractData = [
                                       offset: {
                                         type: "number",
                                       },
+                                      easing: {
+                                        type: "string",
+                                      },
                                       styles: {
                                         type: "object",
                                         propertyNames: {
@@ -32866,6 +32905,9 @@ export const runtimeOperationContractData = [
                                     properties: {
                                       offset: {
                                         type: "number",
+                                      },
+                                      easing: {
+                                        type: "string",
                                       },
                                       styles: {
                                         type: "object",
@@ -34528,6 +34570,9 @@ export const runtimeOperationContractData = [
                                       offset: {
                                         type: "number",
                                       },
+                                      easing: {
+                                        type: "string",
+                                      },
                                       styles: {
                                         type: "object",
                                         propertyNames: {
@@ -35219,6 +35264,9 @@ export const runtimeOperationContractData = [
                                     properties: {
                                       offset: {
                                         type: "number",
+                                      },
+                                      easing: {
+                                        type: "string",
                                       },
                                       styles: {
                                         type: "object",
@@ -43836,6 +43884,9 @@ export const runtimeOperationContractData = [
                                                   offset: {
                                                     type: "number",
                                                   },
+                                                  easing: {
+                                                    type: "string",
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -44565,6 +44616,9 @@ export const runtimeOperationContractData = [
                                                 properties: {
                                                   offset: {
                                                     type: "number",
+                                                  },
+                                                  easing: {
+                                                    type: "string",
                                                   },
                                                   styles: {
                                                     type: "object",
@@ -47197,6 +47251,9 @@ export const runtimeOperationContractData = [
                                                   offset: {
                                                     type: "number",
                                                   },
+                                                  easing: {
+                                                    type: "string",
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -47926,6 +47983,9 @@ export const runtimeOperationContractData = [
                                                 properties: {
                                                   offset: {
                                                     type: "number",
+                                                  },
+                                                  easing: {
+                                                    type: "string",
                                                   },
                                                   styles: {
                                                     type: "object",
@@ -54266,6 +54326,9 @@ export const runtimeOperationContractData = [
                                           offset: {
                                             type: "number",
                                           },
+                                          easing: {
+                                            type: "string",
+                                          },
                                           styles: {
                                             type: "object",
                                             propertyNames: {
@@ -54965,6 +55028,9 @@ export const runtimeOperationContractData = [
                                         properties: {
                                           offset: {
                                             type: "number",
+                                          },
+                                          easing: {
+                                            type: "string",
                                           },
                                           styles: {
                                             type: "object",
@@ -60244,6 +60310,9 @@ export const runtimeOperationContractData = [
                                           offset: {
                                             type: "number",
                                           },
+                                          easing: {
+                                            type: "string",
+                                          },
                                           styles: {
                                             type: "object",
                                             propertyNames: {
@@ -60943,6 +61012,9 @@ export const runtimeOperationContractData = [
                                         properties: {
                                           offset: {
                                             type: "number",
+                                          },
+                                          easing: {
+                                            type: "string",
                                           },
                                           styles: {
                                             type: "object",
@@ -66313,6 +66385,9 @@ export const runtimeOperationContractData = [
                                       offset: {
                                         type: "number",
                                       },
+                                      easing: {
+                                        type: "string",
+                                      },
                                       styles: {
                                         type: "object",
                                         propertyNames: {
@@ -67021,6 +67096,9 @@ export const runtimeOperationContractData = [
                                     properties: {
                                       offset: {
                                         type: "number",
+                                      },
+                                      easing: {
+                                        type: "string",
                                       },
                                       styles: {
                                         type: "object",
