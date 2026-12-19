@@ -2,8 +2,15 @@ import {
   AuthorizationError,
   type AppContext,
 } from "@webstudio-is/trpc-interface/index.server";
-import { patchLoadedBuild } from "@webstudio-is/project/index.server";
-import type { Database } from "@webstudio-is/postgrest/index.server";
+import {
+  baseBuildPatchColumns,
+  getBuildPatchColumns,
+  patchLoadedBuild,
+  requireBuildColumn,
+  selectBuildColumns,
+  type BuildPatchColumn,
+  type BuildPatchRow,
+} from "@webstudio-is/project/index.server";
 import type { AssetObjectReader } from "@webstudio-is/asset-uploader/server";
 import { loadAssetFoldersByProject } from "@webstudio-is/asset-uploader/server";
 import { createAssetClient } from "~/shared/asset-client";
@@ -20,15 +27,6 @@ import type {
   PatchEntry,
 } from "./patch-normalize.server";
 
-type BuildRow = Database["public"]["Tables"]["Build"]["Row"];
-type BuildColumn = keyof BuildRow;
-
-const baseBuildPatchColumns = [
-  "projectId",
-  "version",
-  "lastTransactionId",
-] as const satisfies BuildColumn[];
-
 const contentModeBuildColumns = [
   "pages",
   "instances",
@@ -37,73 +35,7 @@ const contentModeBuildColumns = [
   "styleSourceSelections",
   "styles",
   "breakpoints",
-] as const satisfies BuildColumn[];
-
-const namespaceBuildColumns = {
-  pages: ["pages", "instances", "props"],
-  projectSettings: ["projectSettings"],
-  breakpoints: ["breakpoints"],
-  instances: ["pages", "instances", "props"],
-  props: ["props", "instances"],
-  assets: ["props", "instances"],
-  styleSourceSelections: ["styleSourceSelections"],
-  styleSources: ["styleSources"],
-  styles: ["styles"],
-  dataSources: ["dataSources"],
-  resources: ["resources"],
-  marketplaceProduct: ["marketplaceProduct"],
-} as const satisfies Record<string, readonly BuildColumn[]>;
-
-type BuildPatchNamespace = keyof typeof namespaceBuildColumns;
-
-const isBuildPatchNamespace = (
-  namespace: string
-): namespace is BuildPatchNamespace => {
-  return Object.hasOwn(namespaceBuildColumns, namespace);
-};
-
-const getNamespaceBuildColumns = (namespace: string) => {
-  if (isBuildPatchNamespace(namespace)) {
-    return namespaceBuildColumns[namespace];
-  }
-  return [];
-};
-
-const getBuildPatchColumns = (authorized: AuthorizedPatchEntry[]) => {
-  const columns = new Set<BuildColumn>(baseBuildPatchColumns);
-  for (const { entry } of authorized) {
-    for (const change of entry.transaction.payload) {
-      for (const column of getNamespaceBuildColumns(change.namespace)) {
-        columns.add(column);
-      }
-    }
-  }
-  return Array.from(columns);
-};
-
-const selectBuildColumns = async (
-  context: AppContext,
-  buildId: string,
-  columns: readonly BuildColumn[]
-) => {
-  const build = await context.postgrest.client
-    .from("Build")
-    .select(columns.join(", "))
-    .eq("id", buildId);
-
-  if (build.error) {
-    throw build.error;
-  }
-
-  if (build.data.length !== 1) {
-    throw new Error(
-      `Results contain ${build.data.length} row(s) requires 1 row`
-    );
-  }
-
-  return build.data[0] as unknown as Partial<BuildRow> &
-    Pick<BuildRow, (typeof columns)[number]>;
-};
+] as const satisfies readonly BuildPatchColumn[];
 
 type PatchEntryResult =
   | { seq?: number; transactionId: string; status: "accepted" }
@@ -177,24 +109,28 @@ const loadBuildForContentMode = async (
 const loadBuildForPatch = async ({
   authorized,
   context,
+  state,
+  clientVersion,
   buildId,
 }: {
   authorized: AuthorizedPatchEntry[];
   context: AppContext;
   state: Awaited<ReturnType<typeof loadBuildState>>;
+  clientVersion: number;
   buildId: string;
-}) => {
-  const build = await selectBuildColumns(
-    context,
-    buildId,
-    getBuildPatchColumns(authorized)
-  );
+}): Promise<BuildPatchRow> => {
+  const columns =
+    authorized.length === 1 && state.version > clientVersion
+      ? baseBuildPatchColumns
+      : getBuildPatchColumns(authorized.map(({ entry }) => entry.transaction));
+  const build = await selectBuildColumns(context, buildId, columns);
 
   return {
     ...build,
-    projectId: String(build.projectId),
-    version: Number(build.version),
-  } as BuildRow;
+    projectId: String(requireBuildColumn(build, "projectId")),
+    version: Number(requireBuildColumn(build, "version")),
+    lastTransactionId: build.lastTransactionId ?? null,
+  };
 };
 
 const assertBuildProject = (
@@ -240,7 +176,7 @@ const applyAuthorizedEntries = async ({
   assetStore,
 }: {
   authorized: AuthorizedPatchEntry[];
-  build?: BuildRow;
+  build?: BuildPatchRow;
   patch: NormalizedPatchRequest;
   version: number;
   assetStore: AssetObjectReader;
@@ -400,6 +336,7 @@ export const applyPatchRequest = async (
           authorized,
           context,
           state,
+          clientVersion: patch.clientVersion,
           buildId: patch.buildId,
         });
   const applied = await applyAuthorizedEntries({
