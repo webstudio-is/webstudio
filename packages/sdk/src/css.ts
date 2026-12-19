@@ -241,8 +241,14 @@ export const generateCss = ({
     const styleSource = styleSources.get(styleDecl.styleSourceId);
     const isTagStyleSource = styleSource?.type === "tag";
     const sheet = isTagStyleSource ? tagStyleSheet : userSheet;
-    if (isKeyframesProperty(styleDecl.property)) {
-      if (rootLocalStyleSourceIds.has(styleDecl.styleSourceId)) {
+    if (
+      isKeyframesProperty(styleDecl.property) ||
+      styleDecl.value.type === "keyframes"
+    ) {
+      if (
+        isKeyframesProperty(styleDecl.property) &&
+        rootLocalStyleSourceIds.has(styleDecl.styleSourceId)
+      ) {
         rootKeyframes.push(styleDecl);
       }
       continue;

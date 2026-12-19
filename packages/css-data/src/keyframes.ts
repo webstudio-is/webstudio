@@ -6,6 +6,7 @@ import {
   type CssProperty,
   type LayerValueItem,
   type StyleValue,
+  type VarValue,
 } from "@webstudio-is/css-engine";
 import { parseCssValue } from "./parse-css-value";
 
@@ -103,9 +104,81 @@ const splitCommaSeparatedSegments = (
   return segments;
 };
 
+const MAX_VAR_FALLBACK_DEPTH = 16;
+
 type KeyframeNameNode = {
   node: csstree.Identifier | csstree.StringNode;
   name: string;
+};
+
+type KeyframeNameMatch = KeyframeNameNode & {
+  start: number;
+  end: number;
+};
+
+type ShorthandSegmentResult =
+  | { kind: "match"; match: KeyframeNameNode }
+  | { kind: "none" }
+  | { kind: "unresolved" };
+
+const toKeyframeNameMatch = (
+  match: KeyframeNameNode,
+  baseOffset: number
+): KeyframeNameMatch | undefined => {
+  if (match.node.loc === undefined || match.node.loc === null) {
+    return undefined;
+  }
+  return {
+    node: match.node,
+    name: match.name,
+    start: baseOffset + match.node.loc.start.offset,
+    end: baseOffset + match.node.loc.end.offset,
+  };
+};
+
+const extractVarFallback = (
+  node: csstree.CssNode,
+  input: string
+): { text: string; start: number } | undefined => {
+  if (node.type !== "Function" || node.name.toLowerCase() !== "var") {
+    return undefined;
+  }
+  const children = node.children
+    .toArray()
+    .filter((child) => child.type !== "WhiteSpace" && child.type !== "Comment");
+  const [nameNode, commaNode, ...fallbackNodes] = children;
+  if (
+    nameNode?.type !== "Identifier" ||
+    nameNode.name.startsWith("--") === false ||
+    nameNode.name.length <= 2
+  ) {
+    return undefined;
+  }
+  if (
+    commaNode === undefined ||
+    commaNode.type !== "Operator" ||
+    commaNode.value !== "," ||
+    fallbackNodes.length === 0
+  ) {
+    return undefined;
+  }
+  const firstFallback = fallbackNodes[0];
+  const lastFallback = fallbackNodes.at(-1);
+  if (
+    firstFallback?.loc === null ||
+    firstFallback?.loc === undefined ||
+    lastFallback?.loc === null ||
+    lastFallback?.loc === undefined
+  ) {
+    return undefined;
+  }
+  const start = firstFallback.loc.start.offset;
+  const end = lastFallback.loc.end.offset;
+  const text = input.slice(start, end);
+  if (text.trim() === "") {
+    return undefined;
+  }
+  return { text, start };
 };
 
 const findAnimationNameNodeInSegment = (
@@ -131,9 +204,9 @@ const findAnimationNameNodeInSegment = (
 
 const findShorthandNameNodeInSegment = (
   nodes: csstree.CssNode[]
-): KeyframeNameNode | undefined => {
+): ShorthandSegmentResult => {
   if (nodes.length === 0) {
-    return undefined;
+    return { kind: "none" };
   }
 
   let timeCount = 0;
@@ -150,7 +223,7 @@ const findShorthandNameNodeInSegment = (
   // are still recognized as `<keyframes-name>`.
   for (const node of nodes) {
     if (node.type === "Operator") {
-      return undefined;
+      return { kind: "none" };
     }
     if (node.type === "Dimension") {
       const unit = node.unit.toLowerCase();
@@ -195,7 +268,7 @@ const findShorthandNameNodeInSegment = (
     const name = csstree.ident.decode(node.name);
     const lower = name.toLowerCase();
     if (lower === "default" || cssWideKeywords.has(lower)) {
-      return undefined;
+      return { kind: "none" };
     }
     if (lower === "none") {
       noneCount += 1;
@@ -237,28 +310,39 @@ const findShorthandNameNodeInSegment = (
     noneCount -= 1;
   }
   if (noneCount > 0) {
-    return undefined;
+    return { kind: "none" };
   }
 
   if (candidates.length === 1) {
-    return { node: candidates[0].node, name: candidates[0].name };
+    return {
+      kind: "match",
+      match: { node: candidates[0].node, name: candidates[0].name },
+    };
   }
   if (candidates.length === 2 && !hasTimeline) {
     const [first, second] = candidates;
     if (first.isDashedIdent && !second.isDashedIdent) {
-      return { node: second.node, name: second.name };
+      return {
+        kind: "match",
+        match: { node: second.node, name: second.name },
+      };
     }
     if (second.isDashedIdent) {
-      return { node: first.node, name: first.name };
+      return {
+        kind: "match",
+        match: { node: first.node, name: first.name },
+      };
     }
   }
-  return undefined;
+  return candidates.length === 0 ? { kind: "unresolved" } : { kind: "none" };
 };
 
 const findAnimationNameNodes = (
   property: AnimationRewritableProperty,
-  input: string
-): KeyframeNameNode[] => {
+  input: string,
+  baseOffset = 0,
+  depth = 0
+): KeyframeNameMatch[] => {
   if (input.trim() === "") {
     return [];
   }
@@ -266,14 +350,58 @@ const findAnimationNameNodes = (
   if (ast === undefined) {
     return [];
   }
-  const matches: KeyframeNameNode[] = [];
+  const matches: KeyframeNameMatch[] = [];
   for (const segment of splitCommaSeparatedSegments(ast)) {
-    const match =
-      property === "animation-name"
-        ? findAnimationNameNodeInSegment(segment)
-        : findShorthandNameNodeInSegment(segment);
-    if (match !== undefined) {
-      matches.push(match);
+    if (property === "animation-name") {
+      const direct = findAnimationNameNodeInSegment(segment);
+      if (direct !== undefined) {
+        const match = toKeyframeNameMatch(direct, baseOffset);
+        if (match !== undefined) {
+          matches.push(match);
+        }
+        continue;
+      }
+      if (segment.length === 1 && depth < MAX_VAR_FALLBACK_DEPTH) {
+        const fallback = extractVarFallback(segment[0], input);
+        if (fallback !== undefined) {
+          matches.push(
+            ...findAnimationNameNodes(
+              "animation-name",
+              fallback.text,
+              baseOffset + fallback.start,
+              depth + 1
+            )
+          );
+        }
+      }
+      continue;
+    }
+
+    const shorthandResult = findShorthandNameNodeInSegment(segment);
+    if (shorthandResult.kind === "match") {
+      const match = toKeyframeNameMatch(shorthandResult.match, baseOffset);
+      if (match !== undefined) {
+        matches.push(match);
+      }
+      continue;
+    }
+    if (
+      shorthandResult.kind === "unresolved" &&
+      depth < MAX_VAR_FALLBACK_DEPTH
+    ) {
+      for (const node of segment) {
+        const fallback = extractVarFallback(node, input);
+        if (fallback !== undefined) {
+          matches.push(
+            ...findAnimationNameNodes(
+              "animation",
+              fallback.text,
+              baseOffset + fallback.start,
+              depth + 1
+            )
+          );
+        }
+      }
     }
   }
   return matches;
@@ -319,6 +447,17 @@ export const collectAnimationNamesInStyleValue = (
     }
     return names;
   }
+  if (value.type === "var") {
+    if (value.fallback !== undefined) {
+      for (const name of collectAnimationNamesInStyleValue(
+        targetProperty,
+        value.fallback
+      )) {
+        names.add(name);
+      }
+    }
+    return names;
+  }
   if (value.type === "tuple") {
     for (const name of collectAnimationNamesInCssText(
       targetProperty,
@@ -342,26 +481,26 @@ export const renameAnimationNamesInCssText = (
     [];
 
   for (const match of findAnimationNameNodes(property, input)) {
-    if (match.node.loc === undefined || match.node.loc === null) {
-      continue;
-    }
     const nextName = renameMap.get(match.name);
     if (nextName === undefined || nextName === match.name) {
       continue;
     }
-    const start = match.node.loc.start.offset;
-    const end = match.node.loc.end.offset;
+    const start = match.start;
+    const end = match.end;
     const rawSlice = input.slice(start, end);
     const trimmedRaw = rawSlice.trimEnd();
     const needsTrailingSpace =
       trimmedRaw.length < rawSlice.length &&
       end < input.length &&
       !/^\s/.test(input.slice(end));
+    const lowerNextName = nextName.toLowerCase();
     const mustQuote =
       match.node.type === "String" ||
+      lowerNextName === "none" ||
+      lowerNextName === "default" ||
+      cssWideKeywords.has(lowerNextName) ||
       (property === "animation" &&
-        (SHORTHAND_KEYWORDS.has(nextName.toLowerCase()) ||
-          nextName.startsWith("--")));
+        (SHORTHAND_KEYWORDS.has(lowerNextName) || nextName.startsWith("--")));
     const encoded = mustQuote
       ? csstree.string.encode(nextName)
       : csstree.ident.encode(nextName);
@@ -507,6 +646,23 @@ export const renameAnimationNamesInStyleValue = (
     return {
       ...value,
       value: renamedLayers,
+    };
+  }
+  if (value.type === "var") {
+    if (value.fallback === undefined) {
+      return value;
+    }
+    const nextFallback = renameAnimationNamesInStyleValue(
+      targetProperty,
+      value.fallback,
+      renameMap
+    );
+    if (nextFallback === value.fallback) {
+      return value;
+    }
+    return {
+      ...value,
+      fallback: nextFallback as VarValue["fallback"],
     };
   }
   if (value.type === "tuple") {

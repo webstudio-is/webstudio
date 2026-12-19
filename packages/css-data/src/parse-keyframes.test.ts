@@ -2,11 +2,13 @@ import { describe, expect, test } from "vitest";
 import {
   analyzeCssKeyframes,
   camelCaseProperty,
+  extractCssCustomProperties,
   getSupportedKeyframesName,
   hasUnsupportedCssTemplateRules,
   parseCss,
   parseCssAst,
   parseCssKeyframes,
+  parseKeyframesAtrule,
   validateKeyframesName,
 } from "./parse-css";
 
@@ -308,11 +310,15 @@ describe("parseCssKeyframes", () => {
     }
   });
 
-  test("reuses parsed stylesheet AST across parseCss and parseCssKeyframes and surfaces stop validation errors", () => {
+  test("reuses parsed stylesheet AST across parseCss and parseCssKeyframes and excludes rules with stop validation errors", () => {
     const css = `
       .styles {
         @media only screen and (MAX-WIDTH: 767PX) {
           color: blue;
+          @keyframes validFade {
+            from { --op: 0.25; opacity: var(--op); }
+            to { opacity: 1; }
+          }
           @keyframes fadeIn {
             from { --op: 0.25; opacity: var(--op); }
             to { opacity: not-a-number; }
@@ -340,7 +346,7 @@ describe("parseCssKeyframes", () => {
     expect(analyzedKeyframes.keyframes).toEqual([
       {
         breakpoint: "(max-width:767px)",
-        name: "fadeIn",
+        name: "validFade",
         value: {
           type: "keyframes",
           value: [
@@ -353,12 +359,15 @@ describe("parseCssKeyframes", () => {
             },
             {
               offset: 1,
-              styles: {},
+              styles: {
+                opacity: { type: "unit", unit: "number", value: 1 },
+              },
             },
           ],
         },
       },
     ]);
+    expect(analyzedKeyframes.unextractableNames.has("fadeIn")).toBe(true);
     expect(analyzedKeyframes.errors).toEqual([
       'Invalid CSS value for property "opacity" in @keyframes',
     ]);
@@ -436,6 +445,400 @@ describe("parseCssKeyframes", () => {
       const analysis = analyzeCssKeyframes(css);
       expect(analysis.keyframes, css).toEqual([]);
       expect(analysis.unextractableNames.has("a"), css).toBe(true);
+    }
+  });
+
+  test("extractCssCustomProperties skips custom properties inside @keyframes stops", () => {
+    const css = `
+      :root { --accent: blue; }
+      @keyframes flash {
+        from { --accent: red; --only-in-kf: 10px; }
+        to { --accent: green; }
+      }
+      @media (max-width: 767px) {
+        :root { --mobile-accent: purple; }
+      }
+      @supports (color: red) {
+        :root { --supports-accent: orange; }
+      }
+    `;
+    const vars = extractCssCustomProperties(css);
+    expect(vars.get("--accent")).toBe("blue");
+    expect(vars.get("--mobile-accent")).toBe("purple");
+    expect(vars.has("--only-in-kf")).toBe(false);
+    expect(vars.has("--supports-accent")).toBe(false);
+  });
+
+  test("analyzeCssKeyframes preserves shorthand var() when enabled and marks errored stops unextractable", () => {
+    const varShorthandCss = `
+      @keyframes borderPulse {
+        from { opacity: 0; border: 1px solid var(--border-color); }
+        to { opacity: 1; }
+      }
+    `;
+    const preserved = analyzeCssKeyframes(varShorthandCss, new Map(), {
+      preserveShorthandVariables: true,
+    });
+    expect(preserved.errors).toEqual([]);
+    expect(preserved.unextractableNames.size).toBe(0);
+    expect(preserved.keyframes[0]?.value.value[0]?.styles).toEqual({
+      opacity: { type: "unit", value: 0, unit: "number" },
+      "border-top-width": { type: "unit", value: 1, unit: "px" },
+      "border-right-width": { type: "unit", value: 1, unit: "px" },
+      "border-bottom-width": { type: "unit", value: 1, unit: "px" },
+      "border-left-width": { type: "unit", value: 1, unit: "px" },
+      "border-top-style": { type: "keyword", value: "solid" },
+      "border-right-style": { type: "keyword", value: "solid" },
+      "border-bottom-style": { type: "keyword", value: "solid" },
+      "border-left-style": { type: "keyword", value: "solid" },
+      "border-top-color": { type: "var", value: "border-color" },
+      "border-right-color": { type: "var", value: "border-color" },
+      "border-bottom-color": { type: "var", value: "border-color" },
+      "border-left-color": { type: "var", value: "border-color" },
+    });
+
+    const unpreserved = analyzeCssKeyframes(varShorthandCss, new Map(), {
+      preserveShorthandVariables: false,
+    });
+    expect(unpreserved.errors.length).toBeGreaterThan(0);
+    expect(unpreserved.unextractableNames.has("borderPulse")).toBe(true);
+    expect(unpreserved.keyframes).toEqual([]);
+
+    // Nested var() fallback in shorthand preserves width, style, and full var() fallback
+    const nestedVarCss = `
+      @keyframes nestedVarBorder {
+        from { border: 1px solid var(--primary, var(--fallback)); }
+        to { opacity: 1; }
+      }
+    `;
+    const nestedVarAnalysis = analyzeCssKeyframes(nestedVarCss);
+    expect(nestedVarAnalysis.errors).toEqual([]);
+    expect(nestedVarAnalysis.unextractableNames.size).toBe(0);
+    expect(
+      nestedVarAnalysis.keyframes[0]?.value.value[0]?.styles
+    ).toMatchObject({
+      "border-top-width": { type: "unit", value: 1, unit: "px" },
+      "border-top-style": { type: "keyword", value: "solid" },
+      "border-top-color": {
+        type: "var",
+        value: "primary",
+        fallback: { type: "unparsed", value: "var(--fallback)" },
+      },
+    });
+    expect(parseCssKeyframes(nestedVarCss)).toEqual(
+      nestedVarAnalysis.keyframes
+    );
+    const nestedVarAst = parseCssAst(nestedVarCss);
+    const nestedVarNode =
+      nestedVarAst?.type === "StyleSheet"
+        ? nestedVarAst.children.first
+        : undefined;
+    expect(nestedVarNode?.type).toBe("Atrule");
+    if (nestedVarNode?.type === "Atrule") {
+      expect(parseKeyframesAtrule(nestedVarNode)?.value).toEqual(
+        nestedVarAnalysis.keyframes[0]?.value
+      );
+    }
+
+    const invalidStopCss = `
+      @keyframes broken {
+        from { color: not-a-real-color-123; }
+        to { color: red; }
+      }
+    `;
+    const invalidAnalysis = analyzeCssKeyframes(invalidStopCss);
+    expect(invalidAnalysis.errors.length).toBeGreaterThan(0);
+    expect(invalidAnalysis.unextractableNames.has("broken")).toBe(true);
+    expect(invalidAnalysis.keyframes).toEqual([]);
+    expect(parseCssKeyframes(invalidStopCss)).toEqual([]);
+
+    // Direct parseKeyframesAtrule aligns with analyzeCssKeyframes:
+    // preserves border shorthand var() and rejects rules with invalid stop declarations.
+    const borderAst = parseCssAst(varShorthandCss);
+    expect(borderAst?.type).toBe("StyleSheet");
+    const borderNode =
+      borderAst?.type === "StyleSheet" ? borderAst.children.first : undefined;
+    expect(borderNode?.type).toBe("Atrule");
+    if (borderNode?.type === "Atrule") {
+      expect(parseKeyframesAtrule(borderNode)?.value.value[0]?.styles).toEqual(
+        preserved.keyframes[0]?.value.value[0]?.styles
+      );
+    }
+
+    const brokenAst = parseCssAst(invalidStopCss);
+    const brokenNode =
+      brokenAst?.type === "StyleSheet" ? brokenAst.children.first : undefined;
+    expect(brokenNode?.type).toBe("Atrule");
+    if (brokenNode?.type === "Atrule") {
+      expect(parseKeyframesAtrule(brokenNode)).toBeUndefined();
+    }
+  });
+
+  test("preserves shorthand var() stops for stop-local, external, gradient, multi-var, and keyword cases", () => {
+    const css = `
+      @keyframes borderVars {
+        from {
+          --w: 2px;
+          --c: red;
+          border: var(--w) solid var(--c);
+          background: linear-gradient(var(--a), var(--b)) no-repeat;
+        }
+        50% {
+          --y: auto;
+          margin: var(--y) auto;
+          border-radius: var(--rx) / var(--ry);
+        }
+        to {
+          --c: red;
+          border: 1px solid var(--c, var(--fallback));
+        }
+      }
+    `;
+    const analysis = analyzeCssKeyframes(css);
+    expect(analysis.errors).toEqual([]);
+    expect(analysis.unextractableNames.size).toBe(0);
+    expect(analysis.keyframes).toHaveLength(1);
+    expect(parseCssKeyframes(css)).toEqual(analysis.keyframes);
+
+    const [fromStop, midStop, toStop] = analysis.keyframes[0].value.value;
+    expect(fromStop.styles["--w"]).toEqual({
+      type: "unit",
+      value: 2,
+      unit: "px",
+    });
+    expect(fromStop.styles["--c"]).toEqual({ type: "unparsed", value: "red" });
+    expect(fromStop.styles.border).toEqual({
+      type: "unparsed",
+      value: "var(--w) solid var(--c)",
+    });
+    expect(fromStop.styles.background).toEqual({
+      type: "unparsed",
+      value: "linear-gradient(var(--a),var(--b)) no-repeat",
+    });
+    expect(fromStop.styles["background-image"]).toBeUndefined();
+
+    expect(midStop.styles["margin-top"]).toEqual({ type: "var", value: "y" });
+    expect(midStop.styles["margin-right"]).toEqual({
+      type: "keyword",
+      value: "auto",
+    });
+    expect(midStop.styles["border-top-left-radius"]).toEqual({
+      type: "tuple",
+      value: [
+        { type: "var", value: "rx" },
+        { type: "var", value: "ry" },
+      ],
+    });
+
+    for (const side of ["top", "right", "bottom", "left"]) {
+      expect(toStop.styles[`border-${side}-width`]).toEqual({
+        type: "unit",
+        value: 1,
+        unit: "px",
+      });
+      expect(toStop.styles[`border-${side}-style`]).toEqual({
+        type: "keyword",
+        value: "solid",
+      });
+      expect(toStop.styles[`border-${side}-color`]).toEqual({
+        type: "var",
+        value: "c",
+        fallback: { type: "unparsed", value: "var(--fallback)" },
+      });
+    }
+
+    const ast = parseCssAst(css);
+    const node = ast?.type === "StyleSheet" ? ast.children.first : undefined;
+    expect(node?.type).toBe("Atrule");
+    if (node?.type === "Atrule") {
+      expect(parseKeyframesAtrule(node)?.value).toEqual(
+        analysis.keyframes[0].value
+      );
+    }
+
+    // External unresolved multi-var shorthand keeps the original shorthand safely
+    const externalMultiVarCss = `
+      @keyframes externalBorder {
+        from { border: var(--w) solid var(--c); }
+        to { opacity: 1; }
+      }
+    `;
+    const externalAnalysis = analyzeCssKeyframes(externalMultiVarCss);
+    expect(externalAnalysis.errors).toEqual([]);
+    expect(externalAnalysis.unextractableNames.size).toBe(0);
+    expect(externalAnalysis.keyframes[0]?.value.value[0]?.styles).toEqual({
+      border: { type: "unparsed", value: "var(--w) solid var(--c)" },
+    });
+  });
+
+  test("preserves keyframe stop shorthands when top-level var() resolves to zero, multiple, or slash tokens", () => {
+    const css = `
+      @keyframes varShorthands {
+        from {
+          --pair: 10px 20px;
+          --empty: ;
+          padding: var(--pair) 30px;
+          margin: var(--empty) 10px;
+        }
+        50% {
+          --slash: /;
+          border-radius: 4px var(--slash) 8px;
+          padding: VAR(--missing, 10px 20px) 30px;
+        }
+        to {
+          border-radius: 4px var(--missing, / 8px);
+          margin: VAR(--ext-pair) 5px;
+        }
+      }
+    `;
+    const cssVars = new Map([["--ext-pair", "6px 12px"]]);
+    const analysis = analyzeCssKeyframes(css, cssVars);
+    expect(analysis.errors).toEqual([]);
+    expect(analysis.unextractableNames.size).toBe(0);
+    expect(analysis.keyframes).toHaveLength(1);
+
+    const [fromStop, midStop, toStop] = analysis.keyframes[0].value.value;
+    expect(fromStop.styles.padding).toEqual({
+      type: "unparsed",
+      value: "var(--pair) 30px",
+    });
+    expect(fromStop.styles["padding-top"]).toBeUndefined();
+    expect(fromStop.styles.margin).toEqual({
+      type: "unparsed",
+      value: "var(--empty) 10px",
+    });
+    expect(fromStop.styles["margin-top"]).toBeUndefined();
+
+    expect(midStop.styles["border-radius"]).toEqual({
+      type: "unparsed",
+      value: "4px var(--slash) 8px",
+    });
+    expect(midStop.styles["border-top-left-radius"]).toBeUndefined();
+    expect(midStop.styles.padding).toEqual({
+      type: "unparsed",
+      value: "VAR(--missing, 10px 20px) 30px",
+    });
+
+    expect(toStop.styles["border-radius"]).toEqual({
+      type: "unparsed",
+      value: "4px var(--missing, / 8px)",
+    });
+    expect(toStop.styles.margin).toEqual({
+      type: "unparsed",
+      value: "VAR(--ext-pair) 5px",
+    });
+
+    const ast = parseCssAst(css);
+    const node = ast?.type === "StyleSheet" ? ast.children.first : undefined;
+    expect(node?.type).toBe("Atrule");
+    if (node?.type === "Atrule") {
+      expect(parseKeyframesAtrule(node, cssVars)?.value).toEqual(
+        analysis.keyframes[0].value
+      );
+    }
+  });
+
+  test("preserves keyframe stop shorthands when top-level var() aliases partially resolve with unresolved vars while still expanding simple unknown external vars", () => {
+    const css = `
+      @keyframes partialVarAliases {
+        0% {
+          --a: 10px var(--missing);
+          padding: var(--a);
+        }
+        25% {
+          --a: var(--missing) 20px;
+          padding: var(--a) 30px;
+        }
+        50% {
+          --a: var(--missing) / 20px;
+          border-radius: 4px var(--a);
+        }
+        75% {
+          --a: 10px var(--missing);
+          padding: var(--outer, var(--a)) 30px;
+        }
+        100% {
+          padding: var(--missing);
+        }
+      }
+    `;
+    const analysis = analyzeCssKeyframes(css);
+    expect(analysis.errors).toEqual([]);
+    expect(analysis.unextractableNames.size).toBe(0);
+    expect(analysis.keyframes).toHaveLength(1);
+
+    const [stop0, stop25, stop50, stop75, stop100] =
+      analysis.keyframes[0].value.value;
+
+    expect(stop0.styles.padding).toEqual({
+      type: "unparsed",
+      value: "var(--a)",
+    });
+    expect(stop0.styles["padding-top"]).toBeUndefined();
+
+    expect(stop25.styles.padding).toEqual({
+      type: "unparsed",
+      value: "var(--a) 30px",
+    });
+    expect(stop25.styles["padding-top"]).toBeUndefined();
+
+    expect(stop50.styles["border-radius"]).toEqual({
+      type: "unparsed",
+      value: "4px var(--a)",
+    });
+    expect(stop50.styles["border-top-left-radius"]).toBeUndefined();
+
+    expect(stop75.styles.padding).toEqual({
+      type: "unparsed",
+      value: "var(--outer, var(--a)) 30px",
+    });
+    expect(stop75.styles["padding-top"]).toBeUndefined();
+
+    expect(stop100.styles.padding).toBeUndefined();
+    for (const side of ["top", "right", "bottom", "left"]) {
+      expect(stop100.styles[`padding-${side}`]).toEqual({
+        type: "var",
+        value: "missing",
+      });
+    }
+
+    const ast = parseCssAst(css);
+    const node = ast?.type === "StyleSheet" ? ast.children.first : undefined;
+    expect(node?.type).toBe("Atrule");
+    if (node?.type === "Atrule") {
+      expect(parseKeyframesAtrule(node)?.value).toEqual(
+        analysis.keyframes[0].value
+      );
+    }
+  });
+
+  test("rejects duplicate-token border side and outline shorthands in analyzeCssKeyframes and parseKeyframesAtrule", () => {
+    for (const [property, value] of [
+      ["border-top", "1px 2px solid red"],
+      ["border-top", "1px solid dashed red"],
+      ["border-top", "1px solid red blue"],
+      ["outline", "1px 2px solid red"],
+    ] as const) {
+      const css = `@keyframes badLine { from { ${property}: ${value}; } to { opacity: 1; } }`;
+      const analysis = analyzeCssKeyframes(css);
+      expect(analysis.keyframes, `${property}: ${value}`).toEqual([]);
+      expect(
+        analysis.unextractableNames.has("badLine"),
+        `${property}: ${value}`
+      ).toBe(true);
+      expect(analysis.errors, `${property}: ${value}`).toEqual([
+        `Invalid CSS value for property "${property}" in @keyframes`,
+      ]);
+
+      const ast = parseCssAst(css);
+      const node = ast?.type === "StyleSheet" ? ast.children.first : undefined;
+      expect(node?.type).toBe("Atrule");
+      if (node?.type === "Atrule") {
+        expect(
+          parseKeyframesAtrule(node),
+          `${property}: ${value}`
+        ).toBeUndefined();
+      }
     }
   });
 });

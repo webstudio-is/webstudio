@@ -917,3 +917,87 @@ test("skips invalid @keyframes declarations on Global Root", () => {
   expect(cssText).not.toContain("brokenVal");
   expect(cssText).not.toContain("bad name");
 });
+
+test("skips keyframes style values on non-@keyframes properties and orders multiple root local sources by selection order", () => {
+  const data = renderData(
+    <Body ws:id="body">
+      <Box ws:id="box" />
+    </Body>
+  );
+  const malformedPropDecl: StyleDecl = {
+    styleSourceId: "box-local",
+    breakpointId: "base",
+    property: "color",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+      ],
+    },
+  };
+  const earlierRootDecl: StyleDecl = {
+    styleSourceId: "root-local-1",
+    breakpointId: "base",
+    property: "@keyframes shared",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.2 } },
+        },
+      ],
+    },
+  };
+  const laterRootDecl: StyleDecl = {
+    styleSourceId: "root-local-2",
+    breakpointId: "base",
+    property: "@keyframes shared",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.8 } },
+        },
+      ],
+    },
+  };
+
+  const { cssText } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([{ id: "base", label: "Base" }]),
+    styleSources: new Map([
+      ["root-local-1", { type: "local", id: "root-local-1" }],
+      ["root-local-2", { type: "local", id: "root-local-2" }],
+      ["box-local", { type: "local", id: "box-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          values: ["root-local-1", "root-local-2"],
+        },
+      ],
+      ["box", { instanceId: "box", values: ["box-local"] }],
+    ]),
+    styles: new Map([
+      [getStyleDeclKey(malformedPropDecl), malformedPropDecl],
+      [getStyleDeclKey(laterRootDecl), laterRootDecl],
+      [getStyleDeclKey(earlierRootDecl), earlierRootDecl],
+    ]),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  expect(cssText).not.toContain("color:");
+  expect(cssText).toContain("@keyframes shared {");
+  expect(cssText.indexOf("opacity: 0.2")).toBeGreaterThan(-1);
+  expect(cssText.indexOf("opacity: 0.2")).toBeLessThan(
+    cssText.indexOf("opacity: 0.8")
+  );
+});

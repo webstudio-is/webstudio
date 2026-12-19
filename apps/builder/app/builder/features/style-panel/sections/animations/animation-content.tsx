@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import { useStore } from "@nanostores/react";
 import {
   Flex,
   Grid,
@@ -18,6 +19,7 @@ import {
 import { PropertyLabel } from "../../property-label";
 import { CssValueInputContainer } from "../../shared/css-value-input";
 import {
+  $availableKeyframeNames,
   $availableUnitVariables,
   $availableVariables,
   jumpToGlobalRootKeyframes,
@@ -63,6 +65,7 @@ const playbackPropertyRows: ReadonlyArray<{
 
 export const AnimationContent = ({ index }: { index: number }) => {
   const readonly = useReadonly();
+  const availableKeyframeNames = useStore($availableKeyframeNames);
   const styles = useComputedStyles(animationLongHandProperties);
   const styleByProperty = new Map(
     styles.map((styleDecl) => [styleDecl.property, styleDecl])
@@ -71,6 +74,8 @@ export const AnimationContent = ({ index }: { index: number }) => {
   const nameLayers = getAnimationNameLayers(animationName);
   const nameLayer = nameLayers[index];
   const keyframeName = getAnimationItemName(nameLayer);
+  const isAvailableGlobalKeyframe =
+    keyframeName !== "none" && availableKeyframeNames.includes(keyframeName);
 
   const resetLayerItem = (
     styleDecl: (typeof styles)[number],
@@ -117,22 +122,22 @@ export const AnimationContent = ({ index }: { index: number }) => {
               selectAnimationEntryName(animationName, index, nextName)
             }
           />
-          <Text color="subtle" css={{ gridColumn: "1 / -1" }}>
-            Defined on{" "}
-            <Link
-              href="#global-root-keyframes"
-              variant="inherit"
-              onClick={(event) => {
-                event.preventDefault();
-                jumpToGlobalRootKeyframes(
-                  keyframeName === "none" ? undefined : keyframeName
-                );
-              }}
-            >
-              Global Root
-            </Link>{" "}
-            and available across the project.
-          </Text>
+          {isAvailableGlobalKeyframe && (
+            <Text color="subtle" css={{ gridColumn: "1 / -1" }}>
+              Defined on{" "}
+              <Link
+                href="#global-root-keyframes"
+                variant="inherit"
+                onClick={(event) => {
+                  event.preventDefault();
+                  jumpToGlobalRootKeyframes(keyframeName);
+                }}
+              >
+                Global Root
+              </Link>{" "}
+              and available across the project.
+            </Text>
+          )}
         </PanelContent>
 
         <Separator />

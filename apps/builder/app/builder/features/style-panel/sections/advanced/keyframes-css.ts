@@ -260,9 +260,13 @@ const validateStopBlock = (
       continue;
     }
 
-    const parsed = parseCss(`.ws-kf{${rawText}}`, draftCssVars);
+    const parsed = parseCss(`.ws-kf{${rawText}}`, draftCssVars, undefined, {
+      preserveShorthandVariables: true,
+    });
     const hasInvalidValue = parsed.styles.some(
-      (style) => style.value.type === "invalid"
+      (style) =>
+        style.value.type === "invalid" ||
+        style.value.type === "guaranteedInvalid"
     );
     if (
       parsed.errors.length > 0 ||

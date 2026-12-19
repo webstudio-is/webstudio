@@ -354,4 +354,227 @@ describe("animation keyframes helpers", () => {
     expect(renamed).toContain("animation: heroReveal-1 1s ease !important;");
     expect(renamed).toContain("ANIMATION-NAME: heroReveal-1, slideIn;");
   });
+
+  test("collects and renames keyframe names inside var() fallbacks", () => {
+    const varWithFallback = {
+      type: "var" as const,
+      value: "my-anim",
+      fallback: { type: "unparsed" as const, value: "fadeIn" },
+    };
+    expect(
+      Array.from(
+        collectAnimationNamesInStyleValue("animation-name", varWithFallback)
+      )
+    ).toEqual(["fadeIn"]);
+    expect(
+      renameAnimationNamesInStyleValue(
+        "animation-name",
+        varWithFallback,
+        new Map([["fadeIn", "heroFadeIn"]])
+      )
+    ).toEqual({
+      type: "var",
+      value: "my-anim",
+      fallback: { type: "unparsed", value: "heroFadeIn" },
+    });
+
+    const varShorthandFallback = {
+      type: "var" as const,
+      value: "my-shorthand",
+      fallback: { type: "unparsed" as const, value: "1s ease fadeIn" },
+    };
+    expect(
+      Array.from(
+        collectAnimationNamesInStyleValue("animation", varShorthandFallback)
+      )
+    ).toEqual(["fadeIn"]);
+    expect(
+      renameAnimationNamesInStyleValue(
+        "animation",
+        varShorthandFallback,
+        new Map([["fadeIn", "heroFadeIn"]])
+      )
+    ).toEqual({
+      type: "var",
+      value: "my-shorthand",
+      fallback: { type: "unparsed", value: "1s ease heroFadeIn" },
+    });
+  });
+
+  test("collects and renames keyframe names inside raw CSS var() fallbacks", () => {
+    const renameMap = new Map([
+      ["fadeIn", "fadeIn-2"],
+      ["slideUp", "slideUp-2"],
+      ["--scroll-tl", "--scroll-tl-2"],
+    ]);
+
+    expect(
+      Array.from(
+        collectAnimationNamesInCssText("animation-name", "var(--anim, fadeIn)")
+      )
+    ).toEqual(["fadeIn"]);
+    expect(
+      renameAnimationNamesInCssText(
+        "animation-name",
+        "var(--anim, fadeIn)",
+        renameMap
+      )
+    ).toBe("var(--anim, fadeIn-2)");
+
+    expect(
+      Array.from(
+        collectAnimationNamesInCssText(
+          "animation-name",
+          "var(--a, var(--b, fadeIn)), slideUp"
+        )
+      )
+    ).toEqual(["fadeIn", "slideUp"]);
+    expect(
+      renameAnimationNamesInCssText(
+        "animation-name",
+        "var(--a, var(--b, fadeIn)), slideUp",
+        renameMap
+      )
+    ).toBe("var(--a, var(--b, fadeIn-2)), slideUp-2");
+
+    expect(
+      Array.from(
+        collectAnimationNamesInCssText(
+          "animation-name",
+          'var(--anim, fadeIn, "slideUp")'
+        )
+      )
+    ).toEqual(["fadeIn", "slideUp"]);
+    expect(
+      renameAnimationNamesInCssText(
+        "animation-name",
+        'var(--anim, fadeIn, "slideUp")',
+        renameMap
+      )
+    ).toBe('var(--anim, fadeIn-2, "slideUp-2")');
+
+    // Malformed custom property names in var() are ignored
+    expect(
+      Array.from(
+        collectAnimationNamesInCssText(
+          "animation-name",
+          "var(not-a-var, fadeIn), var(--, slideUp)"
+        )
+      )
+    ).toEqual([]);
+    expect(
+      renameAnimationNamesInCssText(
+        "animation-name",
+        "var(not-a-var, fadeIn), var(--, slideUp)",
+        renameMap
+      )
+    ).toBe("var(not-a-var, fadeIn), var(--, slideUp)");
+
+    // Shorthand raw CSS var() fallbacks (name-only, full shorthand, nested, multi-item)
+    expect(
+      Array.from(
+        collectAnimationNamesInCssText(
+          "animation",
+          "var(--dur, 1s) var(--ease, ease-in) var(--anim, fadeIn)"
+        )
+      )
+    ).toEqual(["fadeIn"]);
+    expect(
+      renameAnimationNamesInCssText(
+        "animation",
+        "var(--dur, 1s) var(--ease, ease-in) var(--anim, fadeIn)",
+        renameMap
+      )
+    ).toBe("var(--dur, 1s) var(--ease, ease-in) var(--anim, fadeIn-2)");
+
+    expect(
+      Array.from(
+        collectAnimationNamesInCssText(
+          "animation",
+          "var(--anim, 1s ease fadeIn, 2s linear slideUp)"
+        )
+      )
+    ).toEqual(["fadeIn", "slideUp"]);
+    expect(
+      renameAnimationNamesInCssText(
+        "animation",
+        "var(--anim, 1s ease fadeIn, 2s linear slideUp)",
+        renameMap
+      )
+    ).toBe("var(--anim, 1s ease fadeIn-2, 2s linear slideUp-2)");
+
+    expect(
+      renameAnimationNamesInCssText(
+        "animation",
+        "1s ease var(--anim, fadeIn)",
+        new Map([["fadeIn", "reverse"]])
+      )
+    ).toBe('1s ease var(--anim, "reverse")');
+
+    // When an explicit keyframe name is already present outside var(), do not touch other var() fallbacks
+    expect(
+      Array.from(
+        collectAnimationNamesInCssText(
+          "animation",
+          "var(--tl, --scroll-tl) 1s fadeIn"
+        )
+      )
+    ).toEqual(["fadeIn"]);
+    expect(
+      renameAnimationNamesInCssText(
+        "animation",
+        "var(--tl, --scroll-tl) 1s fadeIn",
+        renameMap
+      )
+    ).toBe("var(--tl, --scroll-tl) 1s fadeIn-2");
+
+    // Unparsed StyleValue and CSS stylesheets delegate to raw CSS AST traversal
+    expect(
+      renameAnimationNamesInStyleValue(
+        "animation-name",
+        { type: "unparsed", value: "var(--anim, fadeIn)" },
+        renameMap
+      )
+    ).toEqual({
+      type: "unparsed",
+      value: "var(--anim, fadeIn-2)",
+    });
+
+    const css = `
+      .card { animation-name: var(--anim, fadeIn); }
+      .hero { animation: 1s ease var(--hero-anim, var(--fallback, slideUp)); }
+    `;
+    expect(
+      Array.from(collectAnimationNamesInCssStylesheet(css)).sort()
+    ).toEqual(["fadeIn", "slideUp"]);
+    const renamedCss = renameAnimationNamesInCssStylesheet(css, renameMap);
+    expect(renamedCss).toContain("animation-name: var(--anim, fadeIn-2);");
+    expect(renamedCss).toContain(
+      "animation: 1s ease var(--hero-anim, var(--fallback, slideUp-2));"
+    );
+  });
+
+  test("quotes reserved keywords when renaming animation names directly", () => {
+    expect(
+      renameAnimationNamesInCssText(
+        "animation-name",
+        "fadeIn",
+        new Map([["fadeIn", "none"]])
+      )
+    ).toBe('"none"');
+    expect(
+      renameAnimationNamesInCssText(
+        "animation-name",
+        "fadeIn",
+        new Map([["fadeIn", "default"]])
+      )
+    ).toBe('"default"');
+    expect(
+      renameAnimationNamesInCssText(
+        "animation",
+        "1s fadeIn",
+        new Map([["fadeIn", "inherit"]])
+      )
+    ).toBe('1s "inherit"');
+  });
 });

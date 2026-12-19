@@ -2411,4 +2411,18 @@ test("pasting an instance with conflicting :root @keyframes prompts for root sty
   // Original :root @keyframes fadeIn is preserved and incoming is renamed to fadeIn-1
   expect($styles.get().get(getStyleDeclKey(targetFade))).toEqual(targetFade);
   expect($styles.get().has("root-local:base:@keyframes fadeIn-1:")).toBe(true);
+  // Existing box keeps fadeIn while pasted box rewrites animationName to fadeIn-1
+  expect($styles.get().get(getStyleDeclKey(boxAnim))?.value).toEqual({
+    type: "unparsed",
+    value: "fadeIn",
+  });
+  const pastedAnimDecl = Array.from($styles.get().values()).find(
+    (styleDecl) =>
+      styleDecl.property === "animationName" &&
+      styleDecl.styleSourceId !== boxAnim.styleSourceId
+  );
+  expect(pastedAnimDecl?.value).toEqual({
+    type: "unparsed",
+    value: "fadeIn-1",
+  });
 });

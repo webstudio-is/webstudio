@@ -1,19 +1,30 @@
 import { splitAnimationStyleValueLayers } from "@webstudio-is/css-data";
-import type {
-  CssStyleMap,
-  LayerValueItem,
-  StyleValue,
+import {
+  cssWideKeywords,
+  type CssProperty,
+  type CssStyleMap,
+  type LayerValueItem,
+  type StyleValue,
 } from "@webstudio-is/css-engine";
 
+const animationLayerProperties = new Set<CssProperty>([
+  "animation-name",
+  "animation-duration",
+  "animation-timing-function",
+  "animation-delay",
+  "animation-iteration-count",
+  "animation-direction",
+  "animation-fill-mode",
+  "animation-play-state",
+  "animation-composition",
+]);
+
 const reinsertHiddenLayers = (
-  original: StyleValue,
+  originalLayers: readonly LayerValueItem[],
   layers: LayerValueItem[]
 ): boolean => {
-  if (original.type !== "layers") {
-    return false;
-  }
   let inserted = false;
-  original.value.forEach((layer, index) => {
+  originalLayers.forEach((layer, index) => {
     if (layer.hidden === true) {
       inserted = true;
       layers.splice(Math.min(index, layers.length), 0, layer);
@@ -22,29 +33,37 @@ const reinsertHiddenLayers = (
   return inserted;
 };
 
-const preserveAnimationNameHiddenLayers = (
+const preserveAnimationHiddenLayers = (
+  property: CssProperty,
   original: StyleValue | undefined,
   edited: StyleValue
 ): StyleValue => {
   if (original === undefined) {
     return edited;
   }
-  const originalLayers = splitAnimationStyleValueLayers(
-    "animation-name",
-    original
-  );
+  if (
+    edited.type === "keyword" &&
+    cssWideKeywords.has(edited.value.toLowerCase())
+  ) {
+    return edited;
+  }
+  const originalLayers = splitAnimationStyleValueLayers(property, original);
   if (originalLayers.every((layer) => layer.hidden !== true)) {
     return edited;
   }
-  const editedLayers = splitAnimationStyleValueLayers("animation-name", edited);
+  const editedLayers = splitAnimationStyleValueLayers(property, edited);
   if (
     editedLayers.length === 0 &&
-    !(edited.type === "keyword" && edited.value.toLowerCase() === "none")
+    !(
+      property === "animation-name" &&
+      edited.type === "keyword" &&
+      edited.value.toLowerCase() === "none"
+    )
   ) {
     return edited;
   }
   const nextLayers = [...editedLayers];
-  if (reinsertHiddenLayers(original, nextLayers) === false) {
+  if (reinsertHiddenLayers(originalLayers, nextLayers) === false) {
     return edited;
   }
   return {
@@ -61,8 +80,12 @@ export const preserveLayerMetadata = (
   const result = new Map(edited);
   for (const [property, value] of edited) {
     const original = stored.get(property);
-    if (property === "animation-name") {
-      const preserved = preserveAnimationNameHiddenLayers(original, value);
+    if (animationLayerProperties.has(property)) {
+      const preserved = preserveAnimationHiddenLayers(
+        property,
+        original,
+        value
+      );
       if (preserved !== value) {
         result.set(property, preserved);
       }
@@ -112,7 +135,7 @@ export const preserveLayerMetadata = (
         nextAssetIndex = assetIndex + 1;
       }
     });
-    reinsertHiddenLayers(original, layers);
+    reinsertHiddenLayers(original.value, layers);
     result.set(property, {
       ...value,
       value: layers,

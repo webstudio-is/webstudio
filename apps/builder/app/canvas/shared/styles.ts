@@ -375,6 +375,10 @@ const toDeclarationParams = (styleDecl: StyleDecl) => ({
   property: styleDecl.property,
 });
 
+const isKeyframesStyleDecl = (styleDecl: StyleDecl) =>
+  isKeyframesProperty(styleDecl.property) ||
+  styleDecl.value.type === "keyframes";
+
 /**
  * Compute added and deleted styles by comparing current styles with previous.
  * Returns new prevStylesSet to track for next diff.
@@ -595,7 +599,7 @@ export const subscribeStyles = () => {
         if (tag === undefined) {
           continue;
         }
-        if (isKeyframesProperty(styleDecl.property)) {
+        if (isKeyframesStyleDecl(styleDecl)) {
           continue;
         }
         tagStyleSheet.addNestingRule(tag).setDeclaration({
@@ -631,7 +635,7 @@ export const subscribeStyles = () => {
       if ($styleSources.get().get(styleDecl.styleSourceId)?.type === "tag") {
         continue;
       }
-      if (isKeyframesProperty(styleDecl.property)) {
+      if (isKeyframesStyleDecl(styleDecl)) {
         continue;
       }
       const rule = userSheet.addMixinRule(styleDecl.styleSourceId);
@@ -641,7 +645,7 @@ export const subscribeStyles = () => {
       if ($styleSources.get().get(styleDecl.styleSourceId)?.type === "tag") {
         continue;
       }
-      if (isKeyframesProperty(styleDecl.property)) {
+      if (isKeyframesStyleDecl(styleDecl)) {
         continue;
       }
       const rule = userSheet.addMixinRule(styleDecl.styleSourceId);
@@ -1031,7 +1035,7 @@ const renderStateStyles = ({
   }
   const selector = `[${idAttribute}="${instanceId}"]`;
   for (const styleDecl of styles) {
-    if (isKeyframesProperty(styleDecl.property)) {
+    if (isKeyframesStyleDecl(styleDecl)) {
       continue;
     }
     const tag = getTagFromStyleId(styleDecl.styleSourceId);
@@ -1133,7 +1137,7 @@ const subscribeEphemeralStyle = () => {
       const isTagStyle =
         tag !== undefined ||
         styleSources.get(styleDecl.styleSourceId)?.type === "tag";
-      if (isKeyframesProperty(styleDecl.property)) {
+      if (isKeyframesStyleDecl(styleDecl)) {
         continue;
       }
       // update custom property

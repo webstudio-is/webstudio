@@ -195,6 +195,175 @@ describe("parseKeyframesBlock", () => {
       )
     ).toBe(true);
   });
+
+  test("aligns stop validation with parseKeyframesAtrule for external unresolved shorthand vars and stop-local custom properties", () => {
+    const externalVar = parseKeyframesBlock(`
+      @keyframes accentBorder {
+        from { border: 1px solid var(--accent-color); }
+        to { opacity: 1; }
+      }
+    `);
+    expect(externalVar.diagnostics).toEqual([]);
+    expect(externalVar.canDelete).toBe(true);
+    const accentRule = externalVar.keyframes.get("@keyframes accentBorder");
+    expect(accentRule).toBeDefined();
+    expect(accentRule?.value[0]?.styles["border-top-width"]).toEqual({
+      type: "unit",
+      value: 1,
+      unit: "px",
+    });
+    expect(accentRule?.value[0]?.styles["border-top-style"]).toEqual({
+      type: "keyword",
+      value: "solid",
+    });
+    expect(accentRule?.value[0]?.styles["border-top-color"]).toEqual({
+      type: "var",
+      value: "accent-color",
+    });
+
+    const stopLocalAndFallback = parseKeyframesBlock(`
+      @keyframes localBorder {
+        from {
+          --w: 2px;
+          --c: red;
+          border: var(--w) solid var(--c);
+          background: linear-gradient(var(--a), var(--b)) no-repeat;
+        }
+        50% {
+          --y: auto;
+          margin: var(--y) auto;
+          border-radius: var(--rx) / var(--ry);
+        }
+        to {
+          --c: red;
+          border: 1px solid var(--c, var(--fallback));
+        }
+      }
+    `);
+    expect(stopLocalAndFallback.diagnostics).toEqual([]);
+    expect(stopLocalAndFallback.canDelete).toBe(true);
+    const localRule = stopLocalAndFallback.keyframes.get(
+      "@keyframes localBorder"
+    );
+    expect(localRule).toBeDefined();
+    expect(localRule?.value[0]?.styles.border).toEqual({
+      type: "unparsed",
+      value: "var(--w) solid var(--c)",
+    });
+    expect(localRule?.value[0]?.styles.background).toEqual({
+      type: "unparsed",
+      value: "linear-gradient(var(--a),var(--b)) no-repeat",
+    });
+    expect(localRule?.value[1]?.styles["margin-top"]).toEqual({
+      type: "var",
+      value: "y",
+    });
+    expect(localRule?.value[1]?.styles["margin-right"]).toEqual({
+      type: "keyword",
+      value: "auto",
+    });
+    expect(localRule?.value[1]?.styles["border-top-left-radius"]).toEqual({
+      type: "tuple",
+      value: [
+        { type: "var", value: "rx" },
+        { type: "var", value: "ry" },
+      ],
+    });
+    expect(localRule?.value[2]?.styles["border-top-width"]).toEqual({
+      type: "unit",
+      value: 1,
+      unit: "px",
+    });
+    expect(localRule?.value[2]?.styles["border-top-style"]).toEqual({
+      type: "keyword",
+      value: "solid",
+    });
+    expect(localRule?.value[2]?.styles["border-top-color"]).toEqual({
+      type: "var",
+      value: "c",
+      fallback: { type: "unparsed", value: "var(--fallback)" },
+    });
+    const formatted = formatKeyframesRule("@keyframes localBorder", localRule!);
+    expect(formatted).toContain("border: var(--w) solid var(--c);");
+    expect(formatted).toContain(
+      "background: linear-gradient(var(--a),var(--b)) no-repeat;"
+    );
+
+    // External multi-var and nested-fallback shorthands stay valid and preserve raw vars
+    const externalMultiVar = parseKeyframesBlock(`
+      @keyframes externalVars {
+        from { border: var(--w) solid var(--c); }
+        to { border: 1px solid var(--c, var(--fallback)); }
+      }
+    `);
+    expect(externalMultiVar.canDelete).toBe(true);
+    expect(externalMultiVar.diagnostics).toEqual([]);
+    expect(
+      externalMultiVar.keyframes.get("@keyframes externalVars")?.value[0]
+        ?.styles
+    ).toEqual({
+      border: { type: "unparsed", value: "var(--w) solid var(--c)" },
+    });
+    expect(
+      externalMultiVar.keyframes.get("@keyframes externalVars")?.value[1]
+        ?.styles["border-top-color"]
+    ).toEqual({
+      type: "var",
+      value: "c",
+      fallback: { type: "unparsed", value: "var(--fallback)" },
+    });
+  });
+
+  test("preserves keyframe stop shorthands with zero/multi/slash/uppercase top-level var() and rejects duplicate-token border/outline shorthands", () => {
+    const validVars = parseKeyframesBlock(`
+      @keyframes stopVars {
+        from {
+          --pair: 10px 20px;
+          --empty: ;
+          padding: var(--pair) 30px;
+          margin: var(--empty) 10px;
+        }
+        to {
+          --slash: /;
+          border-radius: 4px var(--slash) 8px;
+          padding: VAR(--missing, 10px 20px) 30px;
+        }
+      }
+    `);
+    expect(validVars.diagnostics).toEqual([]);
+    expect(validVars.canDelete).toBe(true);
+    const stopRule = validVars.keyframes.get("@keyframes stopVars");
+    expect(stopRule?.value[0]?.styles.padding).toEqual({
+      type: "unparsed",
+      value: "var(--pair) 30px",
+    });
+    expect(stopRule?.value[0]?.styles.margin).toEqual({
+      type: "unparsed",
+      value: "var(--empty) 10px",
+    });
+    expect(stopRule?.value[1]?.styles["border-radius"]).toEqual({
+      type: "unparsed",
+      value: "4px var(--slash) 8px",
+    });
+    expect(stopRule?.value[1]?.styles.padding).toEqual({
+      type: "unparsed",
+      value: "VAR(--missing, 10px 20px) 30px",
+    });
+
+    for (const declaration of [
+      "border-top: 1px 2px solid red;",
+      "border-top: 1px solid dashed red;",
+      "border-top: 1px solid red blue;",
+      "outline: 1px 2px solid red;",
+    ]) {
+      const parsed = parseKeyframesBlock(
+        `@keyframes invalidLine { from { ${declaration} } to { opacity: 1; } }`
+      );
+      expect(parsed.canDelete, declaration).toBe(false);
+      expect(parsed.diagnostics.length, declaration).toBeGreaterThan(0);
+      expect(parsed.keyframes.size, declaration).toBe(0);
+    }
+  });
 });
 
 describe("getOwnedEditableKeyframes", () => {

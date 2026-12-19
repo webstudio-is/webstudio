@@ -34,26 +34,36 @@ export const reportFragmentContentModelWarnings = (
   );
 };
 
+export const resolveFragmentRootStyleConflictsInteractive = async (
+  fragment: WebstudioFragment
+): Promise<WebstudioFragment | undefined> => {
+  if (hasFragmentRootStyles(fragment) === false) {
+    return fragment;
+  }
+  const targetData = getWebstudioData();
+  const rootStyleConflictResolution = await resolveRootStyleConflicts({
+    fragment,
+    targetData,
+    allowKeepBoth: true,
+  });
+  if (rootStyleConflictResolution === "cancel") {
+    return undefined;
+  }
+  return resolveFragmentRootStyleConflicts({
+    fragment,
+    targetData,
+    resolution: rootStyleConflictResolution,
+  });
+};
+
 export const insertFragmentWithBreakpointWarning = async (
   fragment: WebstudioFragment,
   insertable?: Insertable
 ) => {
-  let resolvedFragment = fragment;
-  if (hasFragmentRootStyles(fragment)) {
-    const targetData = getWebstudioData();
-    const rootStyleConflictResolution = await resolveRootStyleConflicts({
-      fragment,
-      targetData,
-      allowKeepBoth: true,
-    });
-    if (rootStyleConflictResolution === "cancel") {
-      return false;
-    }
-    resolvedFragment = resolveFragmentRootStyleConflicts({
-      fragment,
-      targetData,
-      resolution: rootStyleConflictResolution,
-    });
+  const resolvedFragment =
+    await resolveFragmentRootStyleConflictsInteractive(fragment);
+  if (resolvedFragment === undefined) {
+    return false;
   }
   const conflictResolution =
     await resolveFragmentTokenConflicts(resolvedFragment);

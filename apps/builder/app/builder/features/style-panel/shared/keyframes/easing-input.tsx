@@ -1,8 +1,5 @@
 import { useState } from "react";
-import * as csstree from "css-tree";
-import { isValidDeclaration, keywordValues } from "@webstudio-is/css-data";
 import {
-  cssWideKeywords,
   toValue,
   type StyleValue,
   type VarValue,
@@ -12,52 +9,11 @@ import {
   type IntermediateStyleValue,
 } from "~/builder/features/style-panel/shared/css-value-input/css-value-input";
 import { $availableUnitVariables } from "~/builder/features/style-panel/shared/model";
-
-const easingKeywords = new Set(
-  keywordValues["animation-timing-function"].filter(
-    (keyword) => !cssWideKeywords.has(keyword)
-  )
-);
-
-export const isValidSingleEasingValue = (rawValue: string): boolean => {
-  const trimmed = rawValue.trim();
-  if (trimmed === "" || cssWideKeywords.has(trimmed.toLowerCase())) {
-    return false;
-  }
-  if (isValidDeclaration("animation-timing-function", trimmed) === false) {
-    return false;
-  }
-  let hasParseError = false;
-  try {
-    const ast = csstree.parse(trimmed, {
-      context: "value",
-      onParseError: () => {
-        hasParseError = true;
-      },
-    });
-    if (hasParseError || ast.type !== "Value") {
-      return false;
-    }
-    const meaningfulChildren = Array.from(ast.children).filter(
-      (child) => child.type !== "WhiteSpace" && child.type !== "Comment"
-    );
-    if (meaningfulChildren.length !== 1) {
-      return false;
-    }
-    const [node] = meaningfulChildren;
-    if (node.type === "Function" && node.name.toLowerCase() === "steps") {
-      const firstArg = Array.from(node.children).find(
-        (child) => child.type !== "WhiteSpace" && child.type !== "Comment"
-      );
-      if (firstArg?.type === "Number" && Number(firstArg.value) <= 0) {
-        return false;
-      }
-    }
-    return true;
-  } catch {
-    return false;
-  }
-};
+import {
+  easingKeywords,
+  isValidSingleEasingValue,
+  parseBareVarName,
+} from "./easing-validator";
 
 type ValidatedCssValueInputProps<T> = Omit<
   React.ComponentProps<typeof CssValueInput>,
@@ -105,17 +61,27 @@ export const ValidatedCssValueInput = <T,>({
       placeholder={placeholder}
       intermediateValue={intermediateValue}
       onChange={(styleValue) => {
+        if (cssValueInputProps.disabled) {
+          return;
+        }
         setIntermediateValue(styleValue);
       }}
       onHighlight={
         onHighlight
           ? (styleValue) => {
+              if (cssValueInputProps.disabled) {
+                return;
+              }
               if (styleValue === undefined) {
                 onHighlight(undefined, true);
                 return;
               }
-              const rawValue = toValue(styleValue);
-              const result = onValidate(styleValue, rawValue);
+              const valueForSerialization =
+                styleValue.type === "var"
+                  ? { type: "var" as const, value: styleValue.value }
+                  : styleValue;
+              const rawValue = toValue(valueForSerialization);
+              const result = onValidate(valueForSerialization, rawValue);
               if (result.success) {
                 onHighlight(result.data, true);
               }
@@ -123,6 +89,9 @@ export const ValidatedCssValueInput = <T,>({
           : () => {}
       }
       onChangeComplete={(event) => {
+        if (cssValueInputProps.disabled) {
+          return;
+        }
         onChange(undefined, true);
         const rawValue = toValue(event.value);
         const result = onValidate(event.value, rawValue);
@@ -139,14 +108,37 @@ export const ValidatedCssValueInput = <T,>({
         });
       }}
       onAbort={() => {
+        if (cssValueInputProps.disabled) {
+          return;
+        }
         onChange(undefined, true);
       }}
       onReset={() => {
+        if (cssValueInputProps.disabled) {
+          return;
+        }
         setIntermediateValue(undefined);
         onChange(undefined, false);
       }}
     />
   );
+};
+
+const toEasingStyleValue = (
+  value: string | undefined,
+  defaultValue: string
+): StyleValue => {
+  if (value === undefined) {
+    return { type: "keyword", value: defaultValue };
+  }
+  if (easingKeywords.has(value)) {
+    return { type: "keyword", value };
+  }
+  const bareVarName = parseBareVarName(value);
+  if (bareVarName !== undefined) {
+    return { type: "var", value: bareVarName };
+  }
+  return { type: "unparsed", value };
 };
 
 export const EasingInput = ({
@@ -170,13 +162,7 @@ export const EasingInput = ({
     id={id}
     aria-label={ariaLabel}
     disabled={disabled}
-    value={
-      value === undefined
-        ? { type: "keyword", value: defaultValue }
-        : easingKeywords.has(value)
-          ? { type: "keyword", value }
-          : { type: "unparsed", value }
-    }
+    value={toEasingStyleValue(value, defaultValue)}
     property="animation-timing-function"
     getOptions={() => [
       ...Array.from(easingKeywords, (keyword) => ({

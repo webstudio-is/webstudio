@@ -36,6 +36,16 @@ export const isKeyframesStyleValue = (value: unknown): boolean =>
   value !== null &&
   (value as { type?: unknown }).type === "keyframes";
 
+const normalizeKeyframeStopProperty = (property: string): string => {
+  if (property.startsWith("--") || isKeyframesProperty(property)) {
+    return property;
+  }
+  if (property.includes("-")) {
+    return property.toLowerCase();
+  }
+  return hyphenateProperty(property);
+};
+
 export const normalizeKeyframesValue = <T>(value: T): T => {
   if (
     isKeyframesStyleValue(value) === false ||
@@ -61,7 +71,7 @@ export const normalizeKeyframesValue = <T>(value: T): T => {
         ...keyframe,
         styles: Object.fromEntries(
           Object.entries(keyframe.styles).map(([stopProperty, stopValue]) => [
-            camelCaseProperty(stopProperty as StyleDecl["property"]),
+            normalizeKeyframeStopProperty(stopProperty),
             stopValue,
           ])
         ),

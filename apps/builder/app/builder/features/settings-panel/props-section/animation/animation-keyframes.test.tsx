@@ -288,4 +288,48 @@ describe("Animation Group keyframe easing UI", () => {
       finalDialog!.querySelector<HTMLInputElement>('input[aria-label="Easing"]')
     ).toBeNull();
   });
+
+  test("clearing effect-level easing omits the easing property instead of storing undefined", async () => {
+    const { AnimationPanelContent } = await import("./animation-panel-content");
+    const committed: unknown[] = [];
+    const baseAnimation = {
+      name: "Fade in",
+      description: "Test",
+      timing: {
+        rangeStart: ["entry", { type: "unit", value: 0, unit: "%" }],
+        rangeEnd: ["entry", { type: "unit", value: 100, unit: "%" }],
+        fill: "backwards",
+        easing: "ease-in",
+      },
+      keyframes: [{ offset: 0, styles: {} }],
+    };
+
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <AnimationPanelContent
+            value={baseAnimation as never}
+            type="view"
+            onChange={(next, isEphemeral) => {
+              if (next !== undefined && !isEphemeral) {
+                committed.push(next);
+              }
+            }}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    const easingInput = Array.from(
+      container.querySelectorAll<HTMLInputElement>("input")
+    ).find((input) => input.value === "ease-in");
+    expect(easingInput).toBeDefined();
+
+    commitInput(easingInput!, "");
+    expect(committed.length).toBeGreaterThan(0);
+    const updated = committed.at(-1) as { timing: Record<string, unknown> };
+    expect(Object.prototype.hasOwnProperty.call(updated.timing, "easing")).toBe(
+      false
+    );
+  });
 });

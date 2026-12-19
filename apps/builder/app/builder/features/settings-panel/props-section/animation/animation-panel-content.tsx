@@ -478,6 +478,18 @@ export const AnimationPanelContent = ({
               return;
             }
 
+            if (easing === undefined) {
+              const { easing: _removed, ...restTiming } = value.timing;
+              handleChange(
+                {
+                  ...value,
+                  timing: restTiming,
+                },
+                isEphemeral
+              );
+              return;
+            }
+
             handleChange(
               {
                 ...value,

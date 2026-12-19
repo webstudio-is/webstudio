@@ -52,6 +52,7 @@ import {
   getHtmlTagFromInstance,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
+  type Breakpoint,
   type Instance,
   type StyleDecl,
   type StyleSource,
@@ -98,6 +99,7 @@ import {
   $keyframesFocusRequest,
   defaultKeyframesValue,
   doesBreakpointApplyTo,
+  getRootLocalStyleSourceIds,
   type GlobalKeyframe,
 } from "../../shared/model";
 import { useReadonly } from "../../shared/readonly";
@@ -139,6 +141,7 @@ type KeyframeReferences = {
 const getKeyframeReferences = (
   styles: ReadonlyMap<string, StyleDecl>,
   styleSources: ReadonlyMap<string, StyleSource>,
+  breakpoints: ReadonlyMap<string, Breakpoint>,
   name: string,
   instanceIdsByStyleSourceId: ReadonlyMap<string, ReadonlySet<Instance["id"]>>
 ): KeyframeReferences => {
@@ -146,6 +149,7 @@ const getKeyframeReferences = (
   const instanceIds = new Set<Instance["id"]>();
   for (const styleDecl of styles.values()) {
     if (
+      breakpoints.has(styleDecl.breakpointId) === false ||
       styleSources.has(styleDecl.styleSourceId) === false ||
       getAnimationRewritableProperty(styleDecl.property) === undefined ||
       collectAnimationNamesInStyleValue(
@@ -192,14 +196,13 @@ const renameGlobalKeyframeAcrossProject = (
   oldName: string,
   newName: string
 ): boolean => {
+  const breakpoints = $breakpoints.get();
   const styles = $styles.get();
   const styleSources = $styleSources.get();
   const styleSourceSelections = $styleSourceSelections.get();
   const instances = $instances.get();
   const rootLocalStyleSourceIds = new Set(
-    (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []).filter(
-      (id) => styleSources.get(id)?.type === "local"
-    )
+    getRootLocalStyleSourceIds(styleSourceSelections, styleSources)
   );
   const oldProperty = toKeyframesProperty(oldName);
   const newProperty = toKeyframesProperty(newName);
@@ -209,6 +212,7 @@ const renameGlobalKeyframeAcrossProject = (
   for (const styleDecl of styles.values()) {
     if (
       rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
+      breakpoints.has(styleDecl.breakpointId) &&
       styleDecl.property === oldProperty &&
       styleDecl.value.type === "keyframes" &&
       isStatelessKeyframesState(styleDecl.state)
@@ -235,7 +239,10 @@ const renameGlobalKeyframeAcrossProject = (
   }> = [];
 
   for (const styleDecl of styles.values()) {
-    if (getAnimationRewritableProperty(styleDecl.property) === undefined) {
+    if (
+      breakpoints.has(styleDecl.breakpointId) === false ||
+      getAnimationRewritableProperty(styleDecl.property) === undefined
+    ) {
       continue;
     }
     const nextValue = renameAnimationNamesInStyleValue(
@@ -618,6 +625,55 @@ const GlobalKeyframeItem = ({
   );
 };
 
+const getInstanceIdsByStyleSourceId = (): Map<string, Set<Instance["id"]>> => {
+  const instances = $instances.get();
+  const props = $props.get();
+  const propsIndex = $propsIndex.get();
+  const metas = $registeredComponentMetas.get();
+  const styleSourceSelections = $styleSourceSelections.get();
+  const styleSources = $styleSources.get();
+  const instanceIdsByStyleSourceId = new Map<string, Set<Instance["id"]>>();
+  const addStyleSourceInstance = (
+    styleSourceId: string,
+    instanceId: Instance["id"]
+  ) => {
+    const instanceIds =
+      instanceIdsByStyleSourceId.get(styleSourceId) ?? new Set();
+    instanceIds.add(instanceId);
+    instanceIdsByStyleSourceId.set(styleSourceId, instanceIds);
+  };
+  for (const selection of styleSourceSelections.values()) {
+    if (instances.has(selection.instanceId) === false) {
+      continue;
+    }
+    for (const styleSourceId of selection.values) {
+      addStyleSourceInstance(styleSourceId, selection.instanceId);
+    }
+  }
+  const tagStyleIdByTag = new Map<string, string>();
+  for (const styleSource of styleSources.values()) {
+    if (styleSource.type === "tag") {
+      tagStyleIdByTag.set(styleSource.tag, styleSource.id);
+    }
+  }
+  if (tagStyleIdByTag.size > 0) {
+    for (const instance of instances.values()) {
+      const tag = getHtmlTagFromInstance({
+        instance,
+        metas,
+        props,
+        htmlTagsByInstanceId: propsIndex.htmlTagsByInstanceId,
+      });
+      const tagStyleId =
+        tag === undefined ? undefined : tagStyleIdByTag.get(tag);
+      if (tagStyleId !== undefined) {
+        addStyleSourceInstance(tagStyleId, instance.id);
+      }
+    }
+  }
+  return instanceIdsByStyleSourceId;
+};
+
 export const Section = () => {
   const [isOpen, setIsOpen] = useOpenState(label);
   const [openDefinitionName, setOpenDefinitionName] = useState<string>();
@@ -630,10 +686,6 @@ export const Section = () => {
   const selectedStyleSource = useStore($selectedStyleSource);
   const styleSourceSelector = useStore($selectedOrLastStyleSourceSelector);
   const breakpoints = useStore($breakpoints);
-  const instances = useStore($instances);
-  const props = useStore($props);
-  const propsIndex = useStore($propsIndex);
-  const metas = useStore($registeredComponentMetas);
   const styleSourceSelections = useStore($styleSourceSelections);
   const styleSources = useStore($styleSources);
   const styles = useStore($styles);
@@ -674,53 +726,13 @@ export const Section = () => {
   }, [focusRequest, globalKeyframes, selectedInstance?.id, setIsOpen]);
 
   const rootLocalStyleSourceIds = new Set(
-    (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []).filter(
-      (id) => styleSources.get(id)?.type === "local"
-    )
+    getRootLocalStyleSourceIds(styleSourceSelections, styleSources)
   );
-  const instanceIdsByStyleSourceId = new Map<string, Set<Instance["id"]>>();
-  const addStyleSourceInstance = (
-    styleSourceId: string,
-    instanceId: Instance["id"]
-  ) => {
-    const instanceIds =
-      instanceIdsByStyleSourceId.get(styleSourceId) ?? new Set();
-    instanceIds.add(instanceId);
-    instanceIdsByStyleSourceId.set(styleSourceId, instanceIds);
-  };
-  for (const selection of styleSourceSelections.values()) {
-    if (instances.has(selection.instanceId) === false) {
-      continue;
-    }
-    for (const styleSourceId of selection.values) {
-      addStyleSourceInstance(styleSourceId, selection.instanceId);
-    }
-  }
-  const tagStyleIdByTag = new Map<string, string>();
-  for (const styleSource of styleSources.values()) {
-    if (styleSource.type === "tag") {
-      tagStyleIdByTag.set(styleSource.tag, styleSource.id);
-    }
-  }
-  if (tagStyleIdByTag.size > 0) {
-    for (const instance of instances.values()) {
-      const tag = getHtmlTagFromInstance({
-        instance,
-        metas,
-        props,
-        htmlTagsByInstanceId: propsIndex.htmlTagsByInstanceId,
-      });
-      const tagStyleId =
-        tag === undefined ? undefined : tagStyleIdByTag.get(tag);
-      if (tagStyleId !== undefined) {
-        addStyleSourceInstance(tagStyleId, instance.id);
-      }
-    }
-  }
   const allRootKeyframeNames = new Set<string>();
   for (const styleDecl of styles.values()) {
     if (
       rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
+      breakpoints.has(styleDecl.breakpointId) &&
       isKeyframesProperty(styleDecl.property) &&
       styleDecl.value.type === "keyframes" &&
       isStatelessKeyframesState(styleDecl.state)
@@ -778,6 +790,7 @@ export const Section = () => {
     if (ownedProperties.length === 0) {
       return;
     }
+    const instanceIdsByStyleSourceId = getInstanceIdsByStyleSourceId();
     const references = globalKeyframes
       .filter((definition) => ownedProperties.includes(definition.property))
       .filter((definition) => {
@@ -795,6 +808,7 @@ export const Section = () => {
         getKeyframeReferences(
           styles,
           styleSources,
+          breakpoints,
           definition.name,
           instanceIdsByStyleSourceId
         )
@@ -817,8 +831,10 @@ export const Section = () => {
       return false;
     }
     const renamed = renameGlobalKeyframeAcrossProject(oldName, newName);
-    if (renamed && openDefinitionName === oldName) {
-      setOpenDefinitionName(newName);
+    if (renamed) {
+      setOpenDefinitionName((current) =>
+        current === oldName ? newName : current
+      );
     }
     return renamed;
   };
@@ -840,8 +856,9 @@ export const Section = () => {
     const references = getKeyframeReferences(
       styles,
       styleSources,
+      breakpoints,
       definition.name,
-      instanceIdsByStyleSourceId
+      getInstanceIdsByStyleSourceId()
     );
     if (
       hasOtherApplicableRootDefinition(definition.property, deletedKey) ===

@@ -39,3 +39,8 @@ export const $visibleAdvancedGlobalKeyframes = computed(
       ? globalKeyframes.filter((item) => item.value.hidden !== true)
       : []
 );
+
+export const $rootKeyframeDeclarations = computed(
+  [$globalKeyframes],
+  (globalKeyframes) => globalKeyframes.map((item) => item.declaration)
+);

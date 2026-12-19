@@ -852,6 +852,47 @@ describe("Radix template motion runtime (browser)", () => {
       expect(customPanel.style.animationName).toBe("custom-open");
       expect(customPanel.style.animationDelay).toBe("0s");
       expect(consoleErrorSpy).not.toHaveBeenCalled();
+
+      // 5. Explicit { animationDelay: undefined } in caller style does not wipe out -99999s suppression
+      const undefinedDelayCollapsible = render(
+        <Collapsible>
+          <CollapsibleContent
+            forceMount={true}
+            className="undefined-delay-collapsible"
+            style={{ color: "red", animationDelay: undefined }}
+          >
+            Body
+          </CollapsibleContent>
+        </Collapsible>
+      );
+      const undefinedCollapsiblePanel =
+        undefinedDelayCollapsible.container.querySelector<HTMLElement>(
+          ".undefined-delay-collapsible"
+        );
+      expect(undefinedCollapsiblePanel?.style.animationDelay).toBe("-99999s");
+      expect(undefinedCollapsiblePanel?.style.color).toBe("red");
+      undefinedDelayCollapsible.unmount();
+
+      const undefinedDelayAccordion = render(
+        <Accordion defaultValue="0">
+          <AccordionItem value="0">
+            <AccordionContent
+              forceMount={true}
+              className="undefined-delay-accordion"
+              style={{ color: "blue", animationDelay: undefined }}
+            >
+              Body
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      );
+      const undefinedAccordionPanel =
+        undefinedDelayAccordion.container.querySelector<HTMLElement>(
+          ".undefined-delay-accordion"
+        );
+      expect(undefinedAccordionPanel?.style.animationDelay).toBe("-99999s");
+      expect(undefinedAccordionPanel?.style.color).toBe("blue");
+      undefinedDelayAccordion.unmount();
     } finally {
       hydratedRoot?.unmount();
       container.remove();

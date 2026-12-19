@@ -64,7 +64,10 @@ const ScrollAnimationDemo = () => {
     <AnimationPanelContent
       type="scroll"
       value={value}
-      onChange={(newValue) => {
+      onChange={(newValue, isEphemeral) => {
+        if (newValue === undefined || isEphemeral) {
+          return;
+        }
         setValue(newValue as ScrollAnimation);
       }}
     />
@@ -77,7 +80,10 @@ const ViewAnimationDemo = () => {
     <AnimationPanelContent
       type="view"
       value={value}
-      onChange={(newValue) => {
+      onChange={(newValue, isEphemeral) => {
+        if (newValue === undefined || isEphemeral) {
+          return;
+        }
         setValue(newValue as ViewAnimation);
       }}
     />

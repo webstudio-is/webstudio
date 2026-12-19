@@ -1556,6 +1556,108 @@ describe("keyframes", () => {
     ).toBe(true);
   });
 
+  test("normalizes keyframe stop property names when inserting a fragment with :root @keyframes", () => {
+    const source = renderData(
+      <Body ws:id="sourceBody">
+        <Box ws:id="animatedBox" />
+      </Body>
+    );
+    const sourceBreakpointId = source.breakpoints.keys().next().value!;
+    source.styleSources.set("source-root-local", {
+      type: "local",
+      id: "source-root-local",
+    });
+    source.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["source-root-local"],
+    });
+    source.styleSources.set("box-local", {
+      type: "local",
+      id: "box-local",
+    });
+    source.styleSourceSelections.set("animatedBox", {
+      instanceId: "animatedBox",
+      values: ["box-local"],
+    });
+    const rawKeyframes: StyleDecl = {
+      styleSourceId: "source-root-local",
+      breakpointId: sourceBreakpointId,
+      property: "@keyframes mixedCaseStops",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: {
+              backgroundColor: { type: "keyword", value: "red" },
+              "BORDER-TOP-COLOR": { type: "keyword", value: "blue" },
+              "--BrandAccent": { type: "keyword", value: "green" },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: { type: "unit", unit: "number", value: 1 },
+            },
+          },
+        ],
+      },
+    };
+    const boxAnim: StyleDecl = {
+      styleSourceId: "box-local",
+      breakpointId: sourceBreakpointId,
+      property: "animationName",
+      value: { type: "unparsed", value: "mixedCaseStops" },
+    };
+    source.styles.set(getStyleDeclKey(rawKeyframes), rawKeyframes);
+    source.styles.set(getStyleDeclKey(boxAnim), boxAnim);
+
+    const fragment = extractWebstudioFragment(source, "animatedBox");
+
+    const target = renderData(<Body ws:id="targetBody" />);
+    const targetBreakpointId = target.breakpoints.keys().next().value!;
+    target.styleSources.set("target-root-local", {
+      type: "local",
+      id: "target-root-local",
+    });
+    target.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["target-root-local"],
+    });
+    insertWebstudioFragmentCopy({
+      data: target,
+      fragment,
+      availableVariables: [],
+      projectId: "target-project",
+    });
+
+    const inserted = Array.from(target.styles.values()).find(
+      (style) =>
+        style.styleSourceId === "target-root-local" &&
+        style.breakpointId === targetBreakpointId &&
+        style.property === "@keyframes mixedCaseStops"
+    );
+    expect(inserted?.value).toEqual({
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            "background-color": { type: "keyword", value: "red" },
+            "border-top-color": { type: "keyword", value: "blue" },
+            "--BrandAccent": { type: "keyword", value: "green" },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit", unit: "number", value: 1 },
+          },
+        },
+      ],
+    });
+  });
+
   test("resolves conflicting pasted global @keyframes with keepBoth while preserving HtmlEmbed comments", () => {
     const { targetData, baseBreakpointId } =
       createTargetDataWithBaseBreakpoint();
@@ -1985,6 +2087,72 @@ describe("keyframes", () => {
     expect(
       extracted.styles.filter((style) => style.property === "@keyframes fadeIn")
     ).toHaveLength(1);
+  });
+
+  test("extractWebstudioFragment copies and keepBoth renames :root @keyframes referenced via var() fallbacks in HtmlEmbed style tags", () => {
+    const { targetData, baseBreakpointId } =
+      createTargetDataWithBaseBreakpoint();
+    targetData.instances.set("embed", {
+      type: "instance",
+      id: "embed",
+      component: "HtmlEmbed",
+      children: [],
+    });
+    targetData.props.set("embed-code", {
+      id: "embed-code",
+      instanceId: "embed",
+      name: "code",
+      type: "string",
+      value: `<style>
+        .card { animation-name: var(--name, fadeIn); }
+        .hero { animation: 1s ease var(--anim, var(--fallback, fadeIn)); }
+      </style>`,
+    });
+    targetData.styleSources.set("root-local", {
+      type: "local",
+      id: "root-local",
+    });
+    targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    const existingFadeIn: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: baseBreakpointId,
+      property: "@keyframes fadeIn",
+      value: createOpacityKeyframes(0, 1),
+    };
+    targetData.styles.set(getStyleDeclKey(existingFadeIn), existingFadeIn);
+
+    const extracted = extractWebstudioFragment(targetData, "embed");
+    expect(
+      extracted.styles.some((style) => style.property === "@keyframes fadeIn")
+    ).toBe(true);
+
+    const conflictingFragment: WebstudioFragment = {
+      ...extracted,
+      styles: extracted.styles.map((style) =>
+        style.property === "@keyframes fadeIn"
+          ? { ...style, value: createOpacityKeyframes(0.4, 1) }
+          : style
+      ),
+    };
+    const resolved = resolveFragmentRootStyleConflicts({
+      fragment: conflictingFragment,
+      targetData,
+      resolution: "keepBoth",
+    });
+    expect(
+      resolved.styles.some((style) => style.property === "@keyframes fadeIn-1")
+    ).toBe(true);
+    expect(resolved.props[0]).toEqual(
+      expect.objectContaining({
+        value: `<style>
+        .card { animation-name: var(--name, fadeIn-1); }
+        .hero { animation: 1s ease var(--anim, var(--fallback, fadeIn-1)); }
+      </style>`,
+      })
+    );
   });
 
   test("extractWebstudioFragment copies :root @keyframes referenced inside HtmlEmbed @supports and range @media rules", () => {

@@ -126,5 +126,40 @@ describe("keyframes helpers", () => {
     expect(sheet.cssText).not.toContain("@keyframes bad name");
     expect(sheet.cssText).toContain("-webkit-backdrop-filter: blur(4px)");
     expect(sheet.cssText).toContain("backdrop-filter: blur(4px)");
+
+    // Out-of-range/non-finite offsets and nested keyframes stop values are skipped.
+    sheet.setKeyframesRule(
+      "malformedStops",
+      "safeRule",
+      {
+        type: "keyframes",
+        value: [
+          {
+            offset: -0.5,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 0,
+            styles: {
+              opacity: { type: "unit", unit: "number", value: 0.5 },
+              color: {
+                type: "keyframes",
+                value: [],
+              },
+            },
+          },
+          {
+            offset: 2,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+      "base"
+    );
+    expect(sheet.cssText).toContain("@keyframes safeRule");
+    expect(sheet.cssText).not.toContain("-50%");
+    expect(sheet.cssText).not.toContain("200%");
+    expect(sheet.cssText).not.toContain("color:");
+    expect(sheet.cssText).toContain("opacity: 0.5");
   });
 });

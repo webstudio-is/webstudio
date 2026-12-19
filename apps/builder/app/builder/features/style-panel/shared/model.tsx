@@ -417,6 +417,14 @@ export type GlobalKeyframe = {
   declaration: ComputedStyleDecl;
 };
 
+export const getRootLocalStyleSourceIds = (
+  styleSourceSelections: ReadonlyMap<string, { values: string[] }>,
+  styleSources: ReadonlyMap<string, { type: string }>
+): string[] =>
+  (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []).filter(
+    (id) => styleSources.get(id)?.type === "local"
+  );
+
 export const $globalKeyframes = computed(
   [
     $styleObjectModel,
@@ -442,8 +450,9 @@ export const $globalKeyframes = computed(
   ): GlobalKeyframe[] => {
     const allRootStyleSourceOrder =
       styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? [];
-    const rootLocalStyleSourceOrder = allRootStyleSourceOrder.filter(
-      (id) => styleSources.get(id)?.type === "local"
+    const rootLocalStyleSourceOrder = getRootLocalStyleSourceIds(
+      styleSourceSelections,
+      styleSources
     );
     if (rootLocalStyleSourceOrder.length === 0) {
       return [];
@@ -536,11 +545,11 @@ export const $keyframesFocusRequest = atom<KeyframesFocusRequest | undefined>(
 
 export const jumpToGlobalRootKeyframes = (keyframeName?: string) => {
   const breakpoints = $breakpoints.get();
-  const rootSelectionValues =
-    $styleSourceSelections.get().get(ROOT_INSTANCE_ID)?.values ?? [];
-  const styleSources = $styleSources.get();
   const rootLocalStyleSourceIds = new Set(
-    rootSelectionValues.filter((id) => styleSources.get(id)?.type === "local")
+    getRootLocalStyleSourceIds(
+      $styleSourceSelections.get(),
+      $styleSources.get()
+    )
   );
   const matchingDefinitions =
     keyframeName === undefined
@@ -619,17 +628,16 @@ export const jumpToGlobalRootKeyframes = (keyframeName?: string) => {
 };
 
 export const $availableKeyframeNames = computed(
-  [$styleSourceSelections, $styleSources, $styles],
-  (styleSourceSelections, styleSources, styles): string[] => {
+  [$breakpoints, $styleSourceSelections, $styleSources, $styles],
+  (breakpoints, styleSourceSelections, styleSources, styles): string[] => {
     const rootLocalStyleSourceIds = new Set(
-      (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []).filter(
-        (id) => styleSources.get(id)?.type === "local"
-      )
+      getRootLocalStyleSourceIds(styleSourceSelections, styleSources)
     );
     const names = new Set<string>();
     for (const styleDecl of styles.values()) {
       if (
         !rootLocalStyleSourceIds.has(styleDecl.styleSourceId) ||
+        !breakpoints.has(styleDecl.breakpointId) ||
         !isKeyframesProperty(styleDecl.property) ||
         styleDecl.value.type !== "keyframes" ||
         styleDecl.value.hidden === true ||
@@ -701,10 +709,7 @@ export const $availableColorVariables = computed(
     )
 );
 
-export const createComputedStyleDeclStore = (
-  property: CssProperty,
-  options?: { stateless?: boolean }
-) => {
+export const createComputedStyleDeclStore = (property: CssProperty) => {
   return computed(
     [
       $styleObjectModel,
@@ -716,7 +721,7 @@ export const createComputedStyleDeclStore = (
         model,
         instanceSelector: instancePath?.[0].instanceSelector,
         styleSourceId: styleSourceSelector?.styleSourceId,
-        state: options?.stateless ? undefined : styleSourceSelector?.state,
+        state: styleSourceSelector?.state,
         property,
       });
     }
@@ -727,14 +732,10 @@ export const useStyleObjectModel = () => {
   return useStore($styleObjectModel);
 };
 
-export const useComputedStyleDecl = (
-  property: CssProperty,
-  options?: { stateless?: boolean }
-) => {
-  const stateless = options?.stateless === true;
+export const useComputedStyleDecl = (property: CssProperty) => {
   const $store = useMemo(
-    () => createComputedStyleDeclStore(property, { stateless }),
-    [property, stateless]
+    () => createComputedStyleDeclStore(property),
+    [property]
   );
   return useStore($store);
 };

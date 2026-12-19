@@ -40,6 +40,7 @@ import { $settings, getSetting } from "~/builder/shared/client-settings";
 import { clientSettingsStorageKey } from "~/shared/color-scheme";
 import { $styleBlockEditorOpenFor } from "./style-block-editor-state";
 import { Section as AdvancedSection } from "./advanced";
+import { Section as AnimationsSection } from "../animations/animations";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -712,5 +713,485 @@ describe("Advanced editable authored @keyframes", () => {
     expect(globalSection).toContain("@keyframes fadeIn {");
     expect(globalSection).not.toContain("@keyframes mobileAnim {");
     expect(globalSection).not.toContain("@keyframes tokenAnim {");
+  });
+
+  test("uses unfiltered root keyframe declarations for editable Keyframes header and hover even when showGlobalKeyframes is false", async () => {
+    expect(getSetting("showGlobalKeyframes")).toBe(false);
+    setupProject();
+    // Attach root-token AFTER root-local with a colliding legacy @keyframes fadeIn,
+    // and add another root-local-only keyframe on base while viewing mobile/base.
+    $styleSourceSelections.set(
+      new Map($styleSourceSelections.get()).set(ROOT_INSTANCE_ID, {
+        instanceId: ROOT_INSTANCE_ID,
+        values: ["root-local", "root-token", "locked-token"],
+      })
+    );
+    const tokenFadeIn: StyleDecl = {
+      styleSourceId: "root-token",
+      breakpointId: "base",
+      property: "@keyframes fadeIn",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+          },
+        ],
+      },
+    };
+    $styles.set(
+      new Map($styles.get()).set(getStyleDeclKey(tokenFadeIn), tokenFadeIn)
+    );
+
+    selectInstance([ROOT_INSTANCE_ID]);
+    $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-local"]]));
+
+    const { container, view } = renderAdvanced();
+    const doc = view.state.doc.toString();
+
+    // Read-only Global keyframes block remains hidden when showGlobalKeyframes is false.
+    expect(doc).toContain("/* Keyframes */\n@keyframes fadeIn {");
+    expect(doc).not.toContain("/* Global keyframes */");
+
+    // Editable /* Keyframes */ header must use unfiltered root keyframe status (local, not overwritten by root-token).
+    expect(container.querySelector(".cm-style-block-overwritten")).toBeNull();
+    const localHeaderMark = container.querySelector<HTMLElement>(
+      ".cm-style-block-local"
+    );
+    expect(localHeaderMark).not.toBeNull();
+
+    // Hovering the editable @keyframes header attributes it to Local (not RootToken) and offers Reset.
+    await act(async () => {
+      await userEvent.hover(localHeaderMark!);
+    });
+    await vi.waitFor(() => {
+      const tooltip = document.querySelector(
+        ".cm-style-block-property-tooltip"
+      );
+      expect(tooltip).not.toBeNull();
+      expect(tooltip!.textContent).not.toContain("RootToken");
+      expect(tooltip!.textContent).toContain("Reset");
+    });
+
+    // When a later root local source overrides fadeIn while showGlobalKeyframes and showCascadedStyles are false,
+    // editable /* Keyframes */ reflects overwritten status and still hides /* Global keyframes */.
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+
+    $styleSources.set(
+      new Map($styleSources.get()).set("root-local-2", {
+        type: "local",
+        id: "root-local-2",
+      })
+    );
+    $styleSourceSelections.set(
+      new Map($styleSourceSelections.get()).set(ROOT_INSTANCE_ID, {
+        instanceId: ROOT_INSTANCE_ID,
+        values: ["root-local", "root-local-2"],
+      })
+    );
+    const laterRootFadeIn: StyleDecl = {
+      styleSourceId: "root-local-2",
+      breakpointId: "base",
+      property: "@keyframes fadeIn",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.8 } },
+          },
+        ],
+      },
+    };
+    const otherRootKeyframe: StyleDecl = {
+      styleSourceId: "root-local-2",
+      breakpointId: "base",
+      property: "@keyframes otherRoot",
+      value: kfValue,
+    };
+    const nextStyles = new Map($styles.get());
+    nextStyles.set(getStyleDeclKey(laterRootFadeIn), laterRootFadeIn);
+    nextStyles.set(getStyleDeclKey(otherRootKeyframe), otherRootKeyframe);
+    $styles.set(nextStyles);
+    $settings.set({
+      ...$settings.get(),
+      showCascadedStyles: false,
+      showGlobalKeyframes: false,
+    });
+    $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-local"]]));
+
+    const secondRender = renderAdvanced();
+    expect(secondRender.view.state.doc.toString()).not.toContain(
+      "/* Global keyframes */"
+    );
+    expect(secondRender.view.state.doc.toString()).not.toContain(
+      "@keyframes otherRoot"
+    );
+    expect(
+      secondRender.container.querySelector(".cm-style-block-overwritten")
+    ).not.toBeNull();
+  });
+
+  test("preserves animation declarations hidden by the Animations eye toggle when making an unrelated Advanced CSS edit", () => {
+    setupProject();
+    const animNameDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [{ type: "unparsed", value: "fadeIn" }],
+      },
+    };
+    const animDurationDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationDuration",
+      value: {
+        type: "layers",
+        value: [{ type: "unit", value: 1, unit: "s" }],
+      },
+    };
+    const styles = new Map($styles.get());
+    styles.set(getStyleDeclKey(animNameDecl), animNameDecl);
+    styles.set(getStyleDeclKey(animDurationDecl), animDurationDecl);
+    $styles.set(styles);
+
+    selectInstance(["childId", "bodyId"]);
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <TooltipProvider>
+          <CollapsibleProvider initialOpen="*">
+            <AnimationsSection />
+            <AdvancedSection />
+          </CollapsibleProvider>
+        </TooltipProvider>
+      );
+    });
+
+    // Click the Animations eye toggle to hide the only animation entry
+    const eyeButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-pressed="false"]'
+    );
+    expect(eyeButton).not.toBeNull();
+    act(() => {
+      eyeButton!.click();
+    });
+
+    const editor = container.querySelector<HTMLElement>(".cm-content")!;
+    const view = EditorView.findFromDOM(editor)!;
+    const beforeDoc = view.state.doc.toString();
+
+    // Perform an unrelated CSS edit in Advanced
+    act(() => {
+      view.dispatch({
+        changes: {
+          from: beforeDoc.length,
+          to: beforeDoc.length,
+          insert: "\ncolor: red;",
+        },
+      });
+    });
+    blurEditor(view);
+
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "color",
+        })
+      )?.value
+    ).toEqual({ type: "keyword", value: "red" });
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )?.value
+    ).toEqual({
+      type: "layers",
+      value: [{ type: "unparsed", value: "fadeIn", hidden: true }],
+    });
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationDuration",
+        })
+      )?.value
+    ).toEqual({
+      type: "layers",
+      value: [{ type: "unit", value: 1, unit: "s" }],
+    });
+
+    // All-hidden playback animation declarations that cannot parse into initialParsedStyles
+    // must not be deleted blindly by applyMapChanges on an unrelated valid CSS edit.
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+
+    const hiddenDuration: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationDuration",
+      value: {
+        type: "layers",
+        value: [{ type: "unit", value: 1, unit: "s", hidden: true }],
+      },
+    };
+    const hiddenTiming: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationTimingFunction",
+      value: {
+        type: "layers",
+        value: [{ type: "keyword", value: "ease", hidden: true }],
+      },
+    };
+    const colorDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "red" },
+    };
+    const allHiddenStyles = new Map($styles.get());
+    allHiddenStyles.set(getStyleDeclKey(hiddenDuration), hiddenDuration);
+    allHiddenStyles.set(getStyleDeclKey(hiddenTiming), hiddenTiming);
+    allHiddenStyles.set(getStyleDeclKey(colorDecl), colorDecl);
+    $styles.set(allHiddenStyles);
+
+    const secondRender = renderAdvanced();
+    const secondDoc = secondRender.view.state.doc.toString();
+    const localHeading = "/* Local */\n";
+    const localStart = secondDoc.indexOf(localHeading) + localHeading.length;
+    act(() => {
+      secondRender.view.dispatch({
+        changes: {
+          from: localStart,
+          to: secondDoc.length,
+          insert: "animation-name: none;\ncolor: blue;",
+        },
+      });
+    });
+    blurEditor(secondRender.view);
+
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "color",
+        })
+      )?.value
+    ).toEqual({ type: "keyword", value: "blue" });
+    expect($styles.get().get(getStyleDeclKey(hiddenDuration))?.value).toEqual(
+      hiddenDuration.value
+    );
+    expect($styles.get().get(getStyleDeclKey(hiddenTiming))?.value).toEqual(
+      hiddenTiming.value
+    );
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )?.value
+    ).toEqual({
+      type: "layers",
+      value: [{ type: "unparsed", value: "fadeIn", hidden: true }],
+    });
+
+    // Deleting a parsed declaration (color) still works while keeping unparsed hidden animation declarations.
+    const thirdDoc = secondRender.view.state.doc.toString();
+    const thirdLocalStart =
+      thirdDoc.indexOf(localHeading) + localHeading.length;
+    act(() => {
+      secondRender.view.dispatch({
+        changes: {
+          from: thirdLocalStart,
+          to: thirdDoc.length,
+          insert: "animation-name: none;",
+        },
+      });
+    });
+    blurEditor(secondRender.view);
+
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "color",
+        })
+      )
+    ).toBe(false);
+    expect($styles.get().get(getStyleDeclKey(hiddenDuration))?.value).toEqual(
+      hiddenDuration.value
+    );
+    expect($styles.get().get(getStyleDeclKey(hiddenTiming))?.value).toEqual(
+      hiddenTiming.value
+    );
+  });
+
+  test("preserves hidden animation-name layers on an unrelated color edit and deletes visible and hidden layers when animation-name is removed", () => {
+    setupProject();
+    const animNameDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [
+          { type: "unparsed", value: "fadeIn" },
+          { type: "unparsed", value: "slideUp", hidden: true },
+          { type: "unparsed", value: "pulse", hidden: true },
+        ],
+      },
+    };
+    const colorDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "red" },
+    };
+    const styles = new Map($styles.get());
+    styles.set(getStyleDeclKey(animNameDecl), animNameDecl);
+    styles.set(getStyleDeclKey(colorDecl), colorDecl);
+    $styles.set(styles);
+
+    selectInstance(["childId", "bodyId"]);
+    const { view } = renderAdvanced();
+    const initialDoc = view.state.doc.toString();
+    expect(initialDoc).toContain("animation-name: fadeIn;");
+    expect(initialDoc).toContain("color: red;");
+
+    // (a) An unrelated color edit preserves all hidden animation-name layers
+    const redStart = initialDoc.indexOf("red");
+    act(() => {
+      view.dispatch({
+        changes: { from: redStart, to: redStart + 3, insert: "blue" },
+      });
+    });
+    blurEditor(view);
+
+    expect($styles.get().get(getStyleDeclKey(colorDecl))?.value).toEqual({
+      type: "keyword",
+      value: "blue",
+    });
+    expect($styles.get().get(getStyleDeclKey(animNameDecl))?.value).toEqual({
+      type: "layers",
+      value: [
+        { type: "unparsed", value: "fadeIn" },
+        { type: "unparsed", value: "slideUp", hidden: true },
+        { type: "unparsed", value: "pulse", hidden: true },
+      ],
+    });
+
+    // (b) Explicitly deleting the visible animation-name line removes visible and hidden layers
+    const afterColorDoc = view.state.doc.toString();
+    const animLine = "animation-name: fadeIn;\n";
+    const animStart = afterColorDoc.indexOf(animLine);
+    expect(animStart).toBeGreaterThan(-1);
+    act(() => {
+      view.dispatch({
+        changes: {
+          from: animStart,
+          to: animStart + animLine.length,
+          insert: "",
+        },
+      });
+    });
+    blurEditor(view);
+
+    expect($styles.get().has(getStyleDeclKey(animNameDecl))).toBe(false);
+    expect($styles.get().get(getStyleDeclKey(colorDecl))?.value).toEqual({
+      type: "keyword",
+      value: "blue",
+    });
+  });
+
+  test("preserves all-hidden animation-name layers on an unrelated color edit and deletes them when animation-name: none is removed", () => {
+    setupProject();
+    const allHiddenAnimNameDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [
+          { type: "unparsed", value: "fadeIn", hidden: true },
+          { type: "unparsed", value: "slideUp", hidden: true },
+        ],
+      },
+    };
+    const colorDecl: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "red" },
+    };
+    const styles = new Map($styles.get());
+    styles.set(getStyleDeclKey(allHiddenAnimNameDecl), allHiddenAnimNameDecl);
+    styles.set(getStyleDeclKey(colorDecl), colorDecl);
+    $styles.set(styles);
+
+    selectInstance(["childId", "bodyId"]);
+    const { view } = renderAdvanced();
+    const initialDoc = view.state.doc.toString();
+    expect(initialDoc).toContain("animation-name: none;");
+    expect(initialDoc).toContain("color: red;");
+
+    // (a) An unrelated color edit preserves all hidden animation-name layers
+    const redStart = initialDoc.indexOf("red");
+    act(() => {
+      view.dispatch({
+        changes: { from: redStart, to: redStart + 3, insert: "blue" },
+      });
+    });
+    blurEditor(view);
+
+    expect($styles.get().get(getStyleDeclKey(colorDecl))?.value).toEqual({
+      type: "keyword",
+      value: "blue",
+    });
+    expect(
+      $styles.get().get(getStyleDeclKey(allHiddenAnimNameDecl))?.value
+    ).toEqual(allHiddenAnimNameDecl.value);
+
+    // (b) Explicitly deleting the visible animation-name: none line removes all hidden layers
+    const afterColorDoc = view.state.doc.toString();
+    const noneLine = "animation-name: none;\n";
+    const noneStart = afterColorDoc.indexOf(noneLine);
+    expect(noneStart).toBeGreaterThan(-1);
+    act(() => {
+      view.dispatch({
+        changes: {
+          from: noneStart,
+          to: noneStart + noneLine.length,
+          insert: "",
+        },
+      });
+    });
+    blurEditor(view);
+
+    expect($styles.get().has(getStyleDeclKey(allHiddenAnimNameDecl))).toBe(
+      false
+    );
+    expect($styles.get().get(getStyleDeclKey(colorDecl))?.value).toEqual({
+      type: "keyword",
+      value: "blue",
+    });
   });
 });

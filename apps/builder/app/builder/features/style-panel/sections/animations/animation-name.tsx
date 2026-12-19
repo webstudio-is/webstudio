@@ -52,7 +52,11 @@ export const AnimationNameControl = ({
       return;
     }
     const validation = validateKeyframesName(trimmed);
-    setError(validation.success ? undefined : validation.error);
+    setError(
+      validation.success
+        ? "Choose a keyframe defined on Global Root."
+        : validation.error
+    );
     setInputValue(keyframeName);
   };
 

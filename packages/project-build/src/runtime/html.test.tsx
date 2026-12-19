@@ -3559,5 +3559,83 @@ describe("style tag to tokens", () => {
         expect.objectContaining({ type: "var", value: "border-color" })
       );
     });
+
+    test("preserves @keyframes with unparseable stop declarations in HtmlEmbed instead of stripping them", () => {
+      const fragment = generateFragmentFromHtml(
+        `<style>
+          @keyframes broken {
+            from { color: not-a-real-color-123; }
+            to { color: red; }
+          }
+          .box { animation: broken 1s ease; }
+        </style>
+        <div class="box">Hi</div>`
+      );
+
+      expect(
+        fragment.styles.some((style) => style.property === "@keyframes broken")
+      ).toBe(false);
+      const htmlEmbed = fragment.instances.find(
+        (instance) => instance.component === "HtmlEmbed"
+      );
+      expect(htmlEmbed).toBeDefined();
+      const codeProp = fragment.props.find(
+        (prop) => prop.instanceId === htmlEmbed?.id && prop.name === "code"
+      );
+      expect(codeProp?.type === "string" ? codeProp.value : "").toContain(
+        "color:not-a-real-color-123"
+      );
+    });
+
+    test("extracts @keyframes with border shorthand var() referencing a destination-only custom property", () => {
+      const fragment = generateFragmentFromHtml(
+        `<style>
+          @keyframes borderPulse {
+            from { opacity: 0; border: 1px solid var(--border-color); }
+            to { opacity: 1; }
+          }
+          .box { animation: borderPulse 1s ease; }
+        </style>
+        <div class="box">Hi</div>`
+      );
+
+      const extracted = fragment.styles.find(
+        (style) => style.property === "@keyframes borderPulse"
+      );
+      expect(extracted?.value).toEqual({
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: { type: "unit", value: 0, unit: "number" },
+              "border-top-width": { type: "unit", value: 1, unit: "px" },
+              "border-right-width": { type: "unit", value: 1, unit: "px" },
+              "border-bottom-width": { type: "unit", value: 1, unit: "px" },
+              "border-left-width": { type: "unit", value: 1, unit: "px" },
+              "border-top-style": { type: "keyword", value: "solid" },
+              "border-right-style": { type: "keyword", value: "solid" },
+              "border-bottom-style": { type: "keyword", value: "solid" },
+              "border-left-style": { type: "keyword", value: "solid" },
+              "border-top-color": { type: "var", value: "border-color" },
+              "border-right-color": { type: "var", value: "border-color" },
+              "border-bottom-color": { type: "var", value: "border-color" },
+              "border-left-color": { type: "var", value: "border-color" },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: { type: "unit", value: 1, unit: "number" },
+            },
+          },
+        ],
+      });
+      expect(
+        fragment.instances.some(
+          (instance) => instance.component === "HtmlEmbed"
+        )
+      ).toBe(false);
+    });
   });
 });

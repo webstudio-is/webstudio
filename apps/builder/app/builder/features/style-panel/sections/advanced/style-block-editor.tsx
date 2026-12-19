@@ -269,6 +269,7 @@ type Props = {
   declarations: Declaration[];
   keyframes?: KeyframesDeclaration[];
   globalKeyframes?: GlobalKeyframesDeclaration[];
+  keyframeSourceDeclarations?: ComputedStyleDecl[];
   allowGlobalKeyframes?: boolean;
   sourceDeclarations: ComputedStyleDecl[];
   readonly: boolean;
@@ -496,6 +497,7 @@ const useStyleBlockExtensions = ({
   colorSwatches,
   sourceDeclarationsRef,
   globalKeyframesRef,
+  keyframeSourceDeclarationsRef,
   editorViewRef,
   applyChangesRef,
   setSearchNavigation,
@@ -508,11 +510,29 @@ const useStyleBlockExtensions = ({
   globalKeyframesRef: MutableRefObject<
     GlobalKeyframesDeclaration[] | undefined
   >;
+  keyframeSourceDeclarationsRef: MutableRefObject<
+    ComputedStyleDecl[] | undefined
+  >;
   editorViewRef: MutableRefObject<EditorView | undefined>;
   applyChangesRef: MutableRefObject<() => void>;
   setSearchNavigation: Dispatch<SetStateAction<SearchNavigation>>;
 }) => {
   return useMemo(() => {
+    const findEditableKeyframeDeclaration = (property: KeyframesProperty) => {
+      if (keyframeSourceDeclarationsRef.current !== undefined) {
+        return keyframeSourceDeclarationsRef.current.find(
+          (declaration) => declaration.property === property
+        );
+      }
+      if (globalKeyframesRef.current !== undefined) {
+        return globalKeyframesRef.current.find(
+          (item) => item.property === property
+        )?.declaration;
+      }
+      return sourceDeclarationsRef.current.find(
+        (declaration) => declaration.property === property
+      );
+    };
     const notifySearchUpdate = (view: EditorView) => {
       const query = getSearchQuery(view.state);
       const { from, to } = view.state.selection.main;
@@ -576,13 +596,13 @@ const useStyleBlockExtensions = ({
             );
           }),
           ...parsedKeyframes.ruleRanges.map((range) => {
-            const source = sourceDeclarationsRef.current.some(
-              (declaration) =>
-                declaration.property === range.property &&
-                declaration.source.name === "overwritten"
-            )
-              ? "overwritten"
-              : "local";
+            const keyframeDeclaration = findEditableKeyframeDeclaration(
+              range.property
+            );
+            const source =
+              keyframeDeclaration?.source.name === "overwritten"
+                ? "overwritten"
+                : "local";
             return Decoration.mark({ class: `cm-style-block-${source}` }).range(
               range.headerFrom,
               range.headerTo
@@ -739,13 +759,12 @@ const useStyleBlockExtensions = ({
             ? allowGlobalKeyframesRef.current
             : true,
         }).keyframes.get(keyframeRange.property);
+        const globalDeclaration = globalKeyframesRef.current?.find(
+          (item) => item.property === keyframeRange.property
+        )?.declaration;
         const rawSource = isEditableKeyframe
-          ? sourceDeclarationsRef.current.find(
-              (declaration) => declaration.property === keyframeRange.property
-            )
-          : globalKeyframesRef.current?.find(
-              (item) => item.property === keyframeRange.property
-            )?.declaration;
+          ? findEditableKeyframeDeclaration(keyframeRange.property)
+          : globalDeclaration;
         const source =
           isEditableKeyframe || rawSource === undefined
             ? rawSource
@@ -817,6 +836,7 @@ const useStyleBlockExtensions = ({
     allowGlobalKeyframesRef,
     sourceDeclarationsRef,
     globalKeyframesRef,
+    keyframeSourceDeclarationsRef,
     editorViewRef,
     applyChangesRef,
     setSearchNavigation,
@@ -827,6 +847,7 @@ export const StyleBlockEditor = ({
   declarations,
   keyframes,
   globalKeyframes,
+  keyframeSourceDeclarations,
   allowGlobalKeyframes = true,
   sourceDeclarations,
   readonly,
@@ -861,6 +882,7 @@ export const StyleBlockEditor = ({
   allowGlobalKeyframesRef.current = allowGlobalKeyframes;
   const sourceDeclarationsRef = useRef(sourceDeclarations);
   const globalKeyframesRef = useRef(globalKeyframes);
+  const keyframeSourceDeclarationsRef = useRef(keyframeSourceDeclarations);
   const editorViewRef = useRef<EditorView>();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const wasOpenRef = useRef(false);
@@ -951,6 +973,7 @@ export const StyleBlockEditor = ({
       oldKeyframesRef.current = localKeyframes;
       sourceDeclarationsRef.current = sourceDeclarations;
       globalKeyframesRef.current = globalKeyframes;
+      keyframeSourceDeclarationsRef.current = keyframeSourceDeclarations;
       const { local, keyframes: parsedKeyframes } = parseStyleBlockDocument(
         nextCode,
         allowGlobalKeyframesRef.current
@@ -962,7 +985,7 @@ export const StyleBlockEditor = ({
       appliedCodeRef.current = nextCode;
       setCode(nextCode);
     },
-    [sourceDeclarations, globalKeyframes]
+    [sourceDeclarations, globalKeyframes, keyframeSourceDeclarations]
   );
 
   useEffect(() => {
@@ -990,6 +1013,7 @@ export const StyleBlockEditor = ({
       oldKeyframesRef.current = localKeyframes;
       sourceDeclarationsRef.current = sourceDeclarations;
       globalKeyframesRef.current = globalKeyframes;
+      keyframeSourceDeclarationsRef.current = keyframeSourceDeclarations;
       editorViewRef.current?.dispatch({
         effects: sourceDeclarationsChanged.of(),
       });
@@ -1000,6 +1024,7 @@ export const StyleBlockEditor = ({
     declarations,
     keyframes,
     globalKeyframes,
+    keyframeSourceDeclarations,
     allowGlobalKeyframes,
     sourceDeclarations,
     syncFromDeclarations,
@@ -1044,12 +1069,19 @@ export const StyleBlockEditor = ({
     });
     if (applied?.appliedStyles !== undefined) {
       oldStylesRef.current = applied.appliedStyles;
-      initialParsedRef.current = parsed.styleMap;
+      initialParsedRef.current = parsed.canDelete
+        ? parsed.styleMap
+        : new Map([...initialParsedRef.current, ...parsed.styleMap]);
       appliedAny = true;
     }
     if (applied?.appliedKeyframes !== undefined) {
       oldKeyframesRef.current = applied.appliedKeyframes;
-      initialParsedKeyframesRef.current = parsedKeyframes.keyframes;
+      initialParsedKeyframesRef.current = parsedKeyframes.canDelete
+        ? parsedKeyframes.keyframes
+        : new Map([
+            ...initialParsedKeyframesRef.current,
+            ...parsedKeyframes.keyframes,
+          ]);
       appliedAny = true;
     }
 
@@ -1089,6 +1121,7 @@ export const StyleBlockEditor = ({
     colorSwatches,
     sourceDeclarationsRef,
     globalKeyframesRef,
+    keyframeSourceDeclarationsRef,
     editorViewRef,
     applyChangesRef,
     setSearchNavigation,

@@ -2665,7 +2665,7 @@ describe("style declaration helpers", () => {
     );
   });
 
-  test("normalizes kebab-case stop property names inside keyframes declarations", () => {
+  test("normalizes stop property names inside keyframes declarations to canonical hyphenated CSS properties", () => {
     const declarations = createStyleDeclsFromInput({
       styleSourceId: "root-local",
       property: "@keyframes pendulum",
@@ -2675,7 +2675,7 @@ describe("style declaration helpers", () => {
           {
             offset: 0,
             styles: {
-              "background-color": { type: "keyword", value: "red" },
+              backgroundColor: { type: "keyword", value: "red" },
               "animation-timing-function": {
                 type: "keyword",
                 value: "ease-in-out",
@@ -2697,8 +2697,8 @@ describe("style declaration helpers", () => {
             {
               offset: 0,
               styles: {
-                backgroundColor: { type: "keyword", value: "red" },
-                animationTimingFunction: {
+                "background-color": { type: "keyword", value: "red" },
+                "animation-timing-function": {
                   type: "keyword",
                   value: "ease-in-out",
                 },
@@ -5710,5 +5710,656 @@ describe("updateStyleDeclarations CSS-string support", () => {
         (change) => change.namespace === "styles"
       )
     ).toBe(false);
+  });
+
+  test("updateStyleDeclarations CSS-string mode preserves shorthand var() in regular declarations and @keyframes stops", () => {
+    const state = createStyleState({});
+    const mutation = updateStyleDeclarations(
+      state,
+      {
+        updates: [
+          {
+            instanceId: "box",
+            css: "border: 1px solid var(--accent); padding: var(--space-md);",
+          },
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            css: "@keyframes pulse { from { border: 1px solid var(--accent); } to { opacity: 1; } }",
+          },
+        ],
+      },
+      { createId: () => "generated" }
+    );
+
+    const next = applyBuilderPatchTransactions(state, [
+      { id: "css-vars", payload: mutation.payload },
+    ]).state;
+    expect(next.styles?.get("box-local:base:borderTopColor:")?.value).toEqual({
+      type: "var",
+      value: "accent",
+    });
+    expect(next.styles?.get("box-local:base:paddingTop:")?.value).toEqual({
+      type: "var",
+      value: "space-md",
+    });
+    const pulseDecl = next.styles?.get("root-local:base:@keyframes pulse:");
+    expect(pulseDecl?.value.type).toBe("keyframes");
+    if (pulseDecl?.value.type === "keyframes") {
+      expect(pulseDecl.value.value[0]?.styles["border-top-color"]).toEqual({
+        type: "var",
+        value: "accent",
+      });
+    }
+  });
+
+  test("convertLocalStyleSourceToToken preserves cascade precedence across multiple root local sources and protects keyframes even when called with a non-root instanceId", () => {
+    const kfLow: StyleValue = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.1 } },
+        },
+      ],
+    };
+    const kfHigh: StyleValue = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.9 } },
+        },
+      ],
+    };
+    const declLow: StyleDecl = {
+      styleSourceId: "root-local-1",
+      breakpointId: "base",
+      property: "@keyframes fadeIn",
+      value: kfLow,
+    };
+    const declHigh: StyleDecl = {
+      styleSourceId: "root-local-2",
+      breakpointId: "base",
+      property: "@keyframes fadeIn",
+      value: kfHigh,
+    };
+    const multiRootState = createStyleState({
+      styleSources: new Map([
+        ["root-local-1", { type: "local", id: "root-local-1" }],
+        ["root-local-2", { type: "local", id: "root-local-2" }],
+        ["box-local", { type: "local", id: "box-local" }],
+      ]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-local-1", "root-local-2"],
+          },
+        ],
+        ["box", { instanceId: "box", values: ["box-local"] }],
+      ]),
+      styles: new Map([
+        [getStyleDeclKey(declLow), declLow],
+        [getStyleDeclKey(declHigh), declHigh],
+      ]),
+    });
+
+    // Converting the earlier/losing root local source must not overwrite the later winning keyframe.
+    const convertFirst = convertLocalStyleSourceToToken(
+      multiRootState,
+      {
+        instanceId: ROOT_INSTANCE_ID,
+        styleSourceId: "root-local-1",
+        name: "Root 1",
+      },
+      { createId: () => "unused" }
+    );
+    const afterFirst = applyBuilderPatchTransactions(multiRootState, [
+      { id: "convert-first", payload: convertFirst.payload },
+    ]).state;
+    expect(afterFirst.styles?.has("root-local-1:base:@keyframes fadeIn:")).toBe(
+      false
+    );
+    expect(
+      afterFirst.styles?.get("root-local-2:base:@keyframes fadeIn:")?.value
+    ).toEqual(kfHigh);
+
+    // Converting the later/winning root local source replaces the earlier keyframe with op: "replace".
+    const convertSecond = convertLocalStyleSourceToToken(
+      multiRootState,
+      {
+        instanceId: ROOT_INSTANCE_ID,
+        styleSourceId: "root-local-2",
+        name: "Root 2",
+      },
+      { createId: () => "unused" }
+    );
+    const styleChange = convertSecond.payload.find(
+      (change) => change.namespace === "styles"
+    );
+    expect(
+      styleChange?.patches.some(
+        (patch) =>
+          patch.op === "replace" &&
+          patch.path[0] === "root-local-1:base:@keyframes fadeIn:"
+      )
+    ).toBe(true);
+    const afterSecond = applyBuilderPatchTransactions(multiRootState, [
+      { id: "convert-second", payload: convertSecond.payload },
+    ]).state;
+    expect(
+      afterSecond.styles?.get("root-local-1:base:@keyframes fadeIn:")?.value
+    ).toEqual(kfHigh);
+
+    // Calling with a non-root instanceId while targeting a root local source must not leave @keyframes on a token.
+    const crossInstance = convertLocalStyleSourceToToken(
+      multiRootState,
+      {
+        instanceId: "box",
+        styleSourceId: "root-local-1",
+        name: "Sneaky",
+      },
+      { createId: () => "preserved" }
+    );
+    const afterCross = applyBuilderPatchTransactions(multiRootState, [
+      { id: "convert-cross", payload: crossInstance.payload },
+    ]).state;
+    expect(afterCross.styles?.has("root-local-1:base:@keyframes fadeIn:")).toBe(
+      false
+    );
+  });
+
+  test("convertLocalStyleSourceToToken preserves winning @keyframes across 3+ root local sources ([empty, v2, v3]) and prevents unattached sources from overwriting active root declarations", () => {
+    const kfV2: StyleValue = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.2 } },
+        },
+      ],
+    };
+    const kfV3: StyleValue = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.9 } },
+        },
+      ],
+    };
+    const kfUnattached: StyleValue = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.4 } },
+        },
+      ],
+    };
+    const declV2: StyleDecl = {
+      styleSourceId: "root-local-2",
+      breakpointId: "base",
+      property: "@keyframes fadeIn",
+      value: kfV2,
+    };
+    const declV3: StyleDecl = {
+      styleSourceId: "root-local-3",
+      breakpointId: "base",
+      property: "@keyframes fadeIn",
+      value: kfV3,
+    };
+    const threeRootState = createStyleState({
+      styleSources: new Map([
+        ["root-local-1", { type: "local", id: "root-local-1" }],
+        ["root-local-2", { type: "local", id: "root-local-2" }],
+        ["root-local-3", { type: "local", id: "root-local-3" }],
+        ["unattached-local", { type: "local", id: "unattached-local" }],
+      ]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-local-1", "root-local-2", "root-local-3"],
+          },
+        ],
+      ]),
+      styles: new Map([
+        [getStyleDeclKey(declV2), declV2],
+        [getStyleDeclKey(declV3), declV3],
+        [
+          "unattached-local:base:@keyframes fadeIn:",
+          {
+            styleSourceId: "unattached-local",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: kfUnattached,
+          },
+        ],
+        [
+          "unattached-local:base:color:",
+          {
+            styleSourceId: "unattached-local",
+            breakpointId: "base",
+            property: "color",
+            value: { type: "keyword", value: "red" },
+          },
+        ],
+      ]),
+    });
+
+    // [empty, v2, v3] -> convert v3: v3 must remain the winning root local declaration
+    const convertV3 = convertLocalStyleSourceToToken(
+      threeRootState,
+      {
+        instanceId: ROOT_INSTANCE_ID,
+        styleSourceId: "root-local-3",
+        name: "Root 3",
+      },
+      { createId: () => "unused" }
+    );
+    const afterV3 = applyBuilderPatchTransactions(threeRootState, [
+      { id: "convert-v3", payload: convertV3.payload },
+    ]).state;
+    expect(afterV3.styles?.has("root-local-3:base:@keyframes fadeIn:")).toBe(
+      false
+    );
+    const remainingRootLocals = (
+      afterV3.styleSourceSelections?.get(ROOT_INSTANCE_ID)?.values ?? []
+    ).filter((id) => afterV3.styleSources?.get(id)?.type === "local");
+    const winningFadeIn = [...remainingRootLocals]
+      .reverse()
+      .map((id) => afterV3.styles?.get(`${id}:base:@keyframes fadeIn:`))
+      .find((decl) => decl !== undefined);
+    expect(winningFadeIn?.value).toEqual(kfV3);
+    expect(afterV3.styles?.has("root-local-1:base:@keyframes fadeIn:")).toBe(
+      false
+    );
+
+    // Unattached local source converted on Global Root must strip its keyframes without overwriting active root declarations
+    const convertUnattached = convertLocalStyleSourceToToken(
+      threeRootState,
+      {
+        instanceId: ROOT_INSTANCE_ID,
+        styleSourceId: "unattached-local",
+        name: "Unattached",
+      },
+      { createId: () => "unused" }
+    );
+    const afterUnattached = applyBuilderPatchTransactions(threeRootState, [
+      { id: "convert-unattached", payload: convertUnattached.payload },
+    ]).state;
+    expect(
+      afterUnattached.styles?.has("unattached-local:base:@keyframes fadeIn:")
+    ).toBe(false);
+    expect(
+      afterUnattached.styles?.get("unattached-local:base:color:")?.value
+    ).toEqual({
+      type: "keyword",
+      value: "red",
+    });
+    expect(
+      afterUnattached.styles?.get("root-local-2:base:@keyframes fadeIn:")?.value
+    ).toEqual(kfV2);
+    expect(
+      afterUnattached.styles?.get("root-local-3:base:@keyframes fadeIn:")?.value
+    ).toEqual(kfV3);
+    expect(
+      afterUnattached.styles?.has("root-local-1:base:@keyframes fadeIn:")
+    ).toBe(false);
+
+    // Converting an unattached local source when the active root local source already defines @keyframes fadeIn
+    // must never overwrite the active root declaration.
+    const singleActiveRootState = createStyleState({
+      styleSources: new Map([
+        ["root-local", { type: "local", id: "root-local" }],
+        ["unattached-local", { type: "local", id: "unattached-local" }],
+      ]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-local"],
+          },
+        ],
+      ]),
+      styles: new Map([
+        [
+          "root-local:base:@keyframes fadeIn:",
+          {
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: kfV3,
+          },
+        ],
+        [
+          "unattached-local:base:@keyframes fadeIn:",
+          {
+            styleSourceId: "unattached-local",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: kfUnattached,
+          },
+        ],
+      ]),
+    });
+    const convertUnattachedOverSingle = convertLocalStyleSourceToToken(
+      singleActiveRootState,
+      {
+        instanceId: ROOT_INSTANCE_ID,
+        styleSourceId: "unattached-local",
+        name: "Unattached",
+      },
+      { createId: () => "unused" }
+    );
+    const afterUnattachedOverSingle = applyBuilderPatchTransactions(
+      singleActiveRootState,
+      [
+        {
+          id: "convert-unattached-single",
+          payload: convertUnattachedOverSingle.payload,
+        },
+      ]
+    ).state;
+    expect(
+      afterUnattachedOverSingle.styles?.get(
+        "root-local:base:@keyframes fadeIn:"
+      )?.value
+    ).toEqual(kfV3);
+    expect(
+      afterUnattachedOverSingle.styles?.has(
+        "unattached-local:base:@keyframes fadeIn:"
+      )
+    ).toBe(false);
+
+    // [v1, v2, empty] -> converting losing v1 must not promote v1 onto trailing empty root-local-3
+    const trailingEmptyState = createStyleState({
+      styleSources: new Map([
+        ["root-local-1", { type: "local", id: "root-local-1" }],
+        ["root-local-2", { type: "local", id: "root-local-2" }],
+        ["root-local-3", { type: "local", id: "root-local-3" }],
+      ]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-local-1", "root-local-2", "root-local-3"],
+          },
+        ],
+      ]),
+      styles: new Map([
+        [
+          "root-local-1:base:@keyframes fadeIn:",
+          {
+            styleSourceId: "root-local-1",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: kfV2,
+          },
+        ],
+        [
+          "root-local-2:base:@keyframes fadeIn:",
+          {
+            styleSourceId: "root-local-2",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: kfV3,
+          },
+        ],
+      ]),
+    });
+    const convertLosingFirst = convertLocalStyleSourceToToken(
+      trailingEmptyState,
+      {
+        instanceId: ROOT_INSTANCE_ID,
+        styleSourceId: "root-local-1",
+        name: "Root 1",
+      },
+      { createId: () => "unused" }
+    );
+    const afterLosingFirst = applyBuilderPatchTransactions(trailingEmptyState, [
+      { id: "convert-losing-first", payload: convertLosingFirst.payload },
+    ]).state;
+    expect(
+      afterLosingFirst.styles?.has("root-local-1:base:@keyframes fadeIn:")
+    ).toBe(false);
+    expect(
+      afterLosingFirst.styles?.get("root-local-2:base:@keyframes fadeIn:")
+        ?.value
+    ).toEqual(kfV3);
+    expect(
+      afterLosingFirst.styles?.has("root-local-3:base:@keyframes fadeIn:")
+    ).toBe(false);
+  });
+
+  test("duplicateStyleSource strips legacy @keyframes from duplicated design tokens", () => {
+    const legacyTokenKf: StyleDecl = {
+      styleSourceId: "token-1",
+      breakpointId: "base",
+      property: "@keyframes legacyFade",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+        ],
+      },
+    };
+    const tokenColor: StyleDecl = {
+      styleSourceId: "token-1",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "red" },
+    };
+    const state = createStyleState({
+      styleSources: new Map([
+        ["root-local", { type: "local", id: "root-local" }],
+        ["box-local", { type: "local", id: "box-local" }],
+        ["token-1", { type: "token", id: "token-1", name: "Card" }],
+      ]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+        ["box", { instanceId: "box", values: ["token-1", "box-local"] }],
+      ]),
+      styles: new Map([
+        [getStyleDeclKey(legacyTokenKf), legacyTokenKf],
+        [getStyleDeclKey(tokenColor), tokenColor],
+      ]),
+    });
+    const mutation = duplicateStyleSource(
+      state,
+      { instanceId: "box", styleSourceId: "token-1" },
+      { createId: () => "token-2" }
+    );
+    const next = applyBuilderPatchTransactions(state, [
+      { id: "dup", payload: mutation.payload },
+    ]).state;
+    expect(next.styles?.has("token-2:base:color:")).toBe(true);
+    expect(next.styles?.has("token-2:base:@keyframes legacyFade:")).toBe(false);
+  });
+
+  test("convertLocalStyleSourceToToken strips legacy @keyframes from non-root local style sources without migrating to Global Root", () => {
+    const legacyLocalKf: StyleDecl = {
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "@keyframes legacyLocalFade",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const boxColor: StyleDecl = {
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "blue" },
+    };
+    const state = createStyleState({
+      styles: new Map([
+        [getStyleDeclKey(legacyLocalKf), legacyLocalKf],
+        [getStyleDeclKey(boxColor), boxColor],
+      ]),
+    });
+
+    const mutation = convertLocalStyleSourceToToken(
+      state,
+      {
+        instanceId: "box",
+        styleSourceId: "box-local",
+        name: "Box Token",
+      },
+      { createId: () => "unused-id" }
+    );
+    expect(mutation.invalidatesNamespaces).toEqual([
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+    ]);
+
+    const next = applyBuilderPatchTransactions(state, [
+      { id: "convert-non-root", payload: mutation.payload },
+    ]).state;
+    expect(next.styleSources?.get("box-local")).toEqual({
+      type: "token",
+      id: "box-local",
+      name: "Box Token",
+    });
+    expect(next.styleSources?.has("unused-id")).toBe(false);
+    expect(next.styleSourceSelections?.get(ROOT_INSTANCE_ID)?.values).toEqual([
+      "root-local",
+    ]);
+    expect(next.styles?.get("box-local:base:color:")?.value).toEqual({
+      type: "keyword",
+      value: "blue",
+    });
+    expect(next.styles?.has("box-local:base:@keyframes legacyLocalFade:")).toBe(
+      false
+    );
+    expect(
+      next.styles?.has("root-local:base:@keyframes legacyLocalFade:")
+    ).toBe(false);
+  });
+
+  test("updateStyleDeclarations CSS-string mode preserves same-rule, same-stop, gradient, and multi-var shorthands without corruption", () => {
+    const state = createStyleState({});
+    const mutation = updateStyleDeclarations(
+      state,
+      {
+        updates: [
+          {
+            instanceId: "box",
+            css: "--w: 2px; --c: red; border: var(--w) solid var(--c); background: linear-gradient(var(--a), var(--b)) no-repeat;",
+          },
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            css: "@keyframes borderVars { from { --w: 2px; --c: red; border: var(--w) solid var(--c); } to { --c: red; border: 1px solid var(--c, var(--fallback)); } }",
+          },
+        ],
+      },
+      { createId: () => "generated" }
+    );
+
+    const next = applyBuilderPatchTransactions(state, [
+      { id: "css-shorthand-vars", payload: mutation.payload },
+    ]).state;
+    expect(next.styles?.get("box-local:base:border:")?.value).toEqual({
+      type: "unparsed",
+      value: "var(--w) solid var(--c)",
+    });
+    expect(next.styles?.get("box-local:base:background:")?.value).toEqual({
+      type: "unparsed",
+      value: "linear-gradient(var(--a),var(--b)) no-repeat",
+    });
+    expect(next.styles?.has("box-local:base:backgroundImage:")).toBe(false);
+
+    const kfDecl = next.styles?.get("root-local:base:@keyframes borderVars:");
+    expect(kfDecl?.value.type).toBe("keyframes");
+    if (kfDecl?.value.type === "keyframes") {
+      const [fromStop, toStop] = kfDecl.value.value;
+      expect(fromStop?.styles.border).toEqual({
+        type: "unparsed",
+        value: "var(--w) solid var(--c)",
+      });
+      expect(toStop?.styles["border-top-width"]).toEqual({
+        type: "unit",
+        value: 1,
+        unit: "px",
+      });
+      expect(toStop?.styles["border-top-style"]).toEqual({
+        type: "keyword",
+        value: "solid",
+      });
+      expect(toStop?.styles["border-top-color"]).toEqual({
+        type: "var",
+        value: "c",
+        fallback: { type: "unparsed", value: "var(--fallback)" },
+      });
+
+      const sheet = createRegularStyleSheet();
+      sheet.addMediaRule("base");
+      const rule = sheet.addNestingRule(".box");
+      for (const decl of next.styles?.values() ?? []) {
+        if (decl.styleSourceId === "box-local") {
+          rule.setDeclaration({
+            breakpoint: decl.breakpointId,
+            selector: decl.state ?? "",
+            property: decl.property,
+            value: decl.value,
+          });
+        }
+      }
+      sheet.setKeyframesRule(
+        "kf-border-vars",
+        "borderVars",
+        kfDecl.value,
+        "base"
+      );
+      const cssText = sheet.cssText;
+      expect(cssText).toContain("border: var(--w) solid var(--c)");
+      expect(cssText).toContain(
+        "background: linear-gradient(var(--a),var(--b)) no-repeat"
+      );
+      expect(cssText).toContain("@keyframes borderVars");
+    }
+
+    // External multi-var shorthand stays preserved as raw shorthand instead of erroring
+    const externalMutation = updateStyleDeclarations(
+      state,
+      {
+        updates: [
+          {
+            instanceId: "box",
+            css: "border: var(--w) solid var(--c);",
+          },
+        ],
+      },
+      { createId: () => "generated" }
+    );
+    const externalNext = applyBuilderPatchTransactions(state, [
+      { id: "css-external-vars", payload: externalMutation.payload },
+    ]).state;
+    expect(externalNext.styles?.get("box-local:base:border:")?.value).toEqual({
+      type: "unparsed",
+      value: "var(--w) solid var(--c)",
+    });
   });
 });

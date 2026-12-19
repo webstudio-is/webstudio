@@ -21,7 +21,10 @@ import {
   type StyleSources,
   type Styles,
 } from "@webstudio-is/sdk";
-import { getUniqueNameWithSuffix } from "./style-utils";
+import {
+  getUniqueNameWithSuffix,
+  normalizeKeyframesValue,
+} from "./style-utils";
 
 const createNanoId = () => createId("nano");
 
@@ -812,6 +815,9 @@ export const insertLocalStyleSourcesWithNewIds = ({
         breakpointId: contentMode
           ? breakpointId
           : (mergedBreakpointIds.get(breakpointId) ?? breakpointId),
+        value: isKeyframesProperty(styleDecl.property)
+          ? normalizeKeyframesValue(styleDecl.value)
+          : styleDecl.value,
       };
       if (
         contentMode &&

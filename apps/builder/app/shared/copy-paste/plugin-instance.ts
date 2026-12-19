@@ -7,9 +7,7 @@ import {
   getInstancePath,
   getPasteRootInstanceIds,
   getFragmentContentModelWarnings,
-  hasFragmentRootStyles,
   mergeWebstudioFragments,
-  resolveFragmentRootStyleConflicts,
   type InstanceSelector,
   sortInstancePathsForChildMutation,
 } from "@webstudio-is/project-build/runtime";
@@ -59,8 +57,10 @@ import {
 import { builderApi } from "../builder-api";
 import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
 import { resolveFragmentTokenConflicts } from "../resolve-token-conflicts";
-import { resolveRootStyleConflicts } from "../resolve-root-style-conflicts";
-import { reportFragmentContentModelWarnings } from "./fragment-utils";
+import {
+  reportFragmentContentModelWarnings,
+  resolveFragmentRootStyleConflictsInteractive,
+} from "./fragment-utils";
 import { transferFragmentAssets } from "./asset-transfer-utils";
 import { hasNonReusableAssets } from "~/shared/asset-reuse";
 import { mapUploadProgress } from "~/shared/upload-progress";
@@ -365,22 +365,10 @@ const insertPastedFragment = async ({
       fragment,
       metas: $registeredComponentMetas.get(),
     });
-    let resolvedFragment = fragment;
-    if (hasFragmentRootStyles(fragment)) {
-      const targetData = getWebstudioData();
-      const rootStyleConflictResolution = await resolveRootStyleConflicts({
-        fragment,
-        targetData,
-        allowKeepBoth: true,
-      });
-      if (rootStyleConflictResolution === "cancel") {
-        return pasteHandled;
-      }
-      resolvedFragment = resolveFragmentRootStyleConflicts({
-        fragment,
-        targetData,
-        resolution: rootStyleConflictResolution,
-      });
+    const resolvedFragment =
+      await resolveFragmentRootStyleConflictsInteractive(fragment);
+    if (resolvedFragment === undefined) {
+      return pasteHandled;
     }
     const conflictResolution =
       await resolveFragmentTokenConflicts(resolvedFragment);

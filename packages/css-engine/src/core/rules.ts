@@ -479,12 +479,15 @@ export class KeyframesRule {
     const stops: string[] = [];
     for (let index = 0; index < this.#value.value.length; index += 1) {
       const keyframe = this.#value.value[index];
-      const offsetLabel = formatKeyframeOffset(offsets[index]);
+      const offset = offsets[index];
+      if (Number.isFinite(offset) === false || offset < 0 || offset > 1) {
+        continue;
+      }
+      const offsetLabel = formatKeyframeOffset(offset);
       const styleMap: StyleMap = new Map(
-        Object.entries(keyframe.styles).map(([property, value]) => [
-          hyphenateProperty(property),
-          value,
-        ])
+        Object.entries(keyframe.styles)
+          .filter(([, value]) => value.type !== "keyframes")
+          .map(([property, value]) => [hyphenateProperty(property), value])
       );
       const content = generateStyleMap(prefixStyles(mergeStyles(styleMap)), {
         indent: indent + 4,

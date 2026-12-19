@@ -3402,6 +3402,75 @@ describe("project session mcp adapter", () => {
     });
   });
 
+  test("executes CSS-string global keyframe and shorthand var() updates through the real runtime update-styles contract", async () => {
+    const contract = runtimeOperationContracts.find(
+      ({ command }) => command === "update-styles"
+    )!;
+    const state = {
+      breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+      instances: new Map([
+        [
+          "box-1",
+          {
+            type: "instance" as const,
+            id: "box-1",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ]),
+      styleSources: new Map(),
+      styleSourceSelections: new Map(),
+      styles: new Map(),
+    };
+    const adapter = createProjectSessionMcpCore({
+      operations: [
+        publicOperation({
+          ...contract,
+          description: contract.command,
+          method: "mutation",
+        }),
+      ],
+      createProjectSession: createSessionFactory(),
+      executeOperation: async ({ input }) =>
+        createEnvelope({
+          operationId: contract.id,
+          result: await executeBuilderRuntimeOperation({
+            id: contract.id,
+            state,
+            input,
+          }),
+        }),
+    });
+
+    const response = await adapter.callTool({
+      name: "update-styles",
+      input: {
+        updates: [
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            css: "@keyframes pulse { from { border: 1px solid var(--accent); } to { opacity: 1; } }",
+          },
+          {
+            instanceId: "box-1",
+            css: "animation: pulse 300ms ease-out; padding: var(--space-md);",
+          },
+        ],
+      },
+    });
+
+    expect(response.isError).not.toBe(true);
+    const data = response.structuredContent.data as {
+      result?: { styleKeys?: string[] };
+    };
+    const styleKeys = data.result?.styleKeys ?? [];
+    expect(styleKeys.some((key) => key.includes("@keyframes pulse"))).toBe(
+      true
+    );
+    expect(styleKeys.some((key) => key.includes(":animationName:"))).toBe(true);
+    expect(styleKeys.some((key) => key.includes(":paddingTop:"))).toBe(true);
+  });
+
   test("surfaces Global Root CSS-string keyframes examples in meta.get-more-tools for update-styles and get-styles", async () => {
     const adapter = createProjectSessionMcpCore({
       operations: ["update-styles", "get-styles"].map((command) => {

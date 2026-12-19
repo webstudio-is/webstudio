@@ -12,6 +12,7 @@ import { parseStyleInput } from "~/builder/shared/css-editor/parse-style-input";
 import type { ApplyChanges } from "~/builder/shared/css-editor/style-block-parse";
 import type { ApplyKeyframesChanges } from "./keyframes-css";
 import type { KeyframesValue } from "@webstudio-is/css-engine";
+import type { ComputedStyleDecl } from "~/shared/style-object-model";
 import {
   formatStyleSources,
   getProtectedStyleSourceRanges,
@@ -1086,4 +1087,52 @@ test("allows inserting a newline above a keyframe rule", () => {
     });
   });
   expect(view.state.doc.toString()).toContain("@keyframes renamed");
+});
+
+test("uses globalKeyframes source status for editable /* Keyframes */ headers instead of stale sourceDeclarations", () => {
+  const localKeyframeDecl: ComputedStyleDecl = {
+    property: "@keyframes fadeIn",
+    cascadedValue: sampleKeyframesValue,
+    computedValue: sampleKeyframesValue,
+    usedValue: sampleKeyframesValue,
+    source: {
+      name: "local",
+      breakpointId: "base",
+      styleSourceId: "root-local",
+    },
+    listed: false,
+  };
+  const staleOverwrittenDecl: ComputedStyleDecl = {
+    ...localKeyframeDecl,
+    source: {
+      name: "overwritten",
+      breakpointId: "base",
+      styleSourceId: "stale-token",
+    },
+  };
+  const container = render(
+    <StyleBlockEditor
+      inline
+      declarations={[]}
+      keyframes={[
+        { property: "@keyframes fadeIn", value: sampleKeyframesValue },
+      ]}
+      globalKeyframes={[
+        {
+          property: "@keyframes fadeIn",
+          value: sampleKeyframesValue,
+          declaration: localKeyframeDecl,
+        },
+      ]}
+      sourceDeclarations={[staleOverwrittenDecl]}
+      readonly={false}
+      onApplyDocument={({ styles, keyframes }) => ({
+        appliedStyles: styles.newStyles,
+        appliedKeyframes: keyframes?.newKeyframes,
+      })}
+    />
+  );
+
+  expect(container.querySelector(".cm-style-block-overwritten")).toBeNull();
+  expect(container.querySelector(".cm-style-block-local")).not.toBeNull();
 });

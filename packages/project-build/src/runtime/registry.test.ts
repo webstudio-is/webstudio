@@ -2352,7 +2352,7 @@ describe("builder runtime read families", () => {
         {
           offset: 0,
           styles: {
-            "background-color": { type: "keyword", value: "red" },
+            backgroundColor: { type: "keyword", value: "red" },
           },
         },
         {
@@ -2401,11 +2401,15 @@ describe("builder runtime read families", () => {
             value: [
               {
                 offset: 0,
-                styles: { backgroundColor: { type: "keyword", value: "red" } },
+                styles: {
+                  "background-color": { type: "keyword", value: "red" },
+                },
               },
               {
                 offset: 1,
-                styles: { backgroundColor: { type: "keyword", value: "blue" } },
+                styles: {
+                  "background-color": { type: "keyword", value: "blue" },
+                },
               },
             ],
           },

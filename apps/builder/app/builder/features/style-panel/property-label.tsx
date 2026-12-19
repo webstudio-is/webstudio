@@ -59,9 +59,20 @@ const sourceHints: Record<StyleValueSourceColor, string> = {
 const renderCss = (styles: ComputedStyleDecl[], isComputed: boolean) => {
   let css = "";
   for (const styleDecl of styles) {
-    const value = toValue(
-      isComputed ? styleDecl.usedValue : styleDecl.cascadedValue
-    );
+    const styleValue = isComputed
+      ? styleDecl.usedValue
+      : styleDecl.cascadedValue;
+    const value = toValue(styleValue);
+    if (isKeyframesProperty(styleDecl.property)) {
+      if (styleValue.type !== "keyframes" || styleValue.hidden === true) {
+        continue;
+      }
+      css +=
+        value === ""
+          ? `${styleDecl.property} {}\n`
+          : `${styleDecl.property} { ${value} }\n`;
+      continue;
+    }
     css += `${styleDecl.property}: ${value};\n`;
   }
   return css;

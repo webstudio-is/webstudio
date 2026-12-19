@@ -16,6 +16,42 @@ import { evaluateMath } from "./evaluate-math";
 
 const unitsList = Object.values(units).flat();
 
+const isAsciiLetter = (code: number) =>
+  (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+
+const isAsciiAlphanumeric = (code: number) =>
+  isAsciiLetter(code) || (code >= 48 && code <= 57);
+
+const canNormalizeKeywordInput = (value: string): boolean => {
+  if (
+    value.length === 0 ||
+    isAsciiLetter(value.charCodeAt(0)) === false ||
+    isAsciiAlphanumeric(value.charCodeAt(value.length - 1)) === false
+  ) {
+    return false;
+  }
+  let previousWasSeparator = false;
+  for (let index = 1; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (isAsciiAlphanumeric(code)) {
+      previousWasSeparator = false;
+      continue;
+    }
+    if (code === 32 || code === 45) {
+      if (
+        (code === 45 && previousWasSeparator) ||
+        (code === 32 && value.charCodeAt(index - 1) === 45)
+      ) {
+        return false;
+      }
+      previousWasSeparator = true;
+      continue;
+    }
+    return false;
+  }
+  return true;
+};
+
 const getDefaultUnit = (property: CssProperty): Unit => {
   const unitGroups = propertiesData[property]?.unitGroups ?? [];
 
@@ -129,11 +165,14 @@ export const parseIntermediateOrInvalidValue = (
     }
   }
 
-  // Probably in kebab-case value will be valid
-  styleInput = parseCssValue(property, kebabCase(value));
+  // Probably in kebab-case value will be valid (only for plain letter-led words,
+  // spaces, and hyphens so malformed CSS punctuation is not stripped into keywords).
+  if (canNormalizeKeywordInput(value)) {
+    styleInput = parseCssValue(property, kebabCase(value));
 
-  if (styleInput.type !== "invalid") {
-    return styleInput;
+    if (styleInput.type !== "invalid") {
+      return styleInput;
+    }
   }
 
   // Try evaluate something like 10px + 4 or 13 + 4em

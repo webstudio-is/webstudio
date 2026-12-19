@@ -306,4 +306,34 @@ test("resolves conflicting pasted @keyframes with the existing root style confli
   expect($styles.get().get(getStyleDeclKey(existingDecl))?.property).toBe(
     "@keyframes fadeIn"
   );
+
+  // "keepBoth" preserves existing @keyframes fadeIn, renames incoming to fadeIn-1, and rewrites animation references
+  const thirdIncomingHtml = `
+    <style>
+      @keyframes fadeIn { from { opacity: 0.2; } to { opacity: 1; } }
+      .hero { animation: fadeIn 1s ease; }
+    </style>
+    <div class="hero">Keep both</div>
+  `;
+  conflictSpy.mockResolvedValueOnce("keepBoth");
+  expect(await html.onPaste?.(thirdIncomingHtml)).toEqual(pasteHandled);
+  expect(conflictSpy).toHaveBeenCalledTimes(3);
+  expect($styles.get().has("root-local:base:@keyframes fadeIn:")).toBe(true);
+  expect($styles.get().has("root-local:base:@keyframes fadeIn-1:")).toBe(true);
+  expect(
+    Array.from($styles.get().values()).some(
+      (styleDecl) =>
+        styleDecl.property === "animationName" &&
+        styleDecl.value.type === "unparsed" &&
+        styleDecl.value.value === "fadeIn-1"
+    )
+  ).toBe(true);
+
+  // "cancel" aborts the paste without adding new instances or keyframes
+  const instanceCountBeforeCancel = $instances.get().size;
+  const stylesCountBeforeCancel = $styles.get().size;
+  conflictSpy.mockResolvedValueOnce("cancel");
+  expect(await html.onPaste?.(thirdIncomingHtml)).toEqual(pasteHandled);
+  expect($instances.get().size).toBe(instanceCountBeforeCancel);
+  expect($styles.get().size).toBe(stylesCountBeforeCancel);
 });

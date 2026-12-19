@@ -926,7 +926,7 @@ export const renderTemplate = (
         regularStyles.push(style);
       }
     }
-    if (instanceId !== ROOT_INSTANCE_ID && regularStyles.length === 0) {
+    if (regularStyles.length === 0) {
       continue;
     }
     const styleSourceId = `${instanceId}:ws:style`;

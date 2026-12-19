@@ -36,12 +36,95 @@ export type KeyframeIntermediateStyleValue = {
 const isTupleItem = (value: StyleValue): value is TupleValue["value"][number] =>
   value.type === "unit" || value.type === "var" || value.type === "unparsed";
 
-export const transformProperties: CssProperty[] = [
-  "translate",
-  "scale",
-  "rotate",
-  "opacity",
-];
+export const isSupportedTranslateValue = (
+  value: StyleValue | undefined
+): value is TupleValue =>
+  value?.type === "tuple" &&
+  value.value.length >= 1 &&
+  value.value.length <= 2 &&
+  value.value.every(isTupleItem);
+
+export const isSupportedScaleValue = (
+  value: StyleValue | undefined
+): value is TupleValue =>
+  value?.type === "tuple" &&
+  value.value.length >= 1 &&
+  value.value.length <= 2 &&
+  value.value.every(isTupleItem);
+
+export const isSupportedRotateValue = (
+  value: StyleValue | undefined
+): value is TupleValue =>
+  value?.type === "tuple" &&
+  value.value.length === 1 &&
+  isTupleItem(value.value[0]);
+
+export const isHandledByAnimationTransforms = (
+  property: CssProperty,
+  value: StyleValue | undefined
+): boolean => {
+  if (value === undefined) {
+    return false;
+  }
+  switch (property) {
+    case "translate":
+      return isSupportedTranslateValue(value);
+    case "scale":
+      return isSupportedScaleValue(value);
+    case "rotate":
+      return isSupportedRotateValue(value);
+    case "opacity":
+      return true;
+    default:
+      return false;
+  }
+};
+
+const getSingleTupleItem = (
+  value: StyleValue
+): TupleValue["value"][number] | undefined => {
+  if (value.type === "tuple") {
+    return value.value.length === 1 && isTupleItem(value.value[0])
+      ? value.value[0]
+      : undefined;
+  }
+  return isTupleItem(value) ? value : undefined;
+};
+
+const isNoneKeywordValue = (value: StyleValue): boolean =>
+  (value.type === "keyword" && value.value.toLowerCase() === "none") ||
+  (value.type === "tuple" &&
+    value.value.length === 1 &&
+    value.value[0].type === "keyword" &&
+    value.value[0].value.toLowerCase() === "none");
+
+const isZeroTranslateAxis = (value: StyleValue) =>
+  value.type === "unit" && value.value === 0;
+
+const getScaleNumericValue = (value: StyleValue): number | undefined => {
+  if (value.type !== "unit") {
+    return undefined;
+  }
+  if (value.unit === "number") {
+    return value.value;
+  }
+  if (value.unit === "%") {
+    return value.value / 100;
+  }
+  return undefined;
+};
+
+const isIdentityScaleAxis = (value: StyleValue) =>
+  getScaleNumericValue(value) === 1;
+
+const areScaleAxesEqual = (left: StyleValue, right: StyleValue) => {
+  if (toValue(left) === toValue(right)) {
+    return true;
+  }
+  const leftNumber = getScaleNumericValue(left);
+  const rightNumber = getScaleNumericValue(right);
+  return leftNumber !== undefined && leftNumber === rightNumber;
+};
 
 // gap linked gap
 const CONTROLS_GAP = 4 + 16 + 4;
@@ -145,58 +228,88 @@ export const AnimationTransforms = ({
     options?: KeyframeStyleUpdateOptions
   ) => void;
 }) => {
+  const supportedTranslate = isSupportedTranslateValue(styles.translate)
+    ? styles.translate
+    : undefined;
+  const supportedScale = isSupportedScaleValue(styles.scale)
+    ? styles.scale
+    : undefined;
+  const supportedRotate = isSupportedRotateValue(styles.rotate)
+    ? styles.rotate
+    : undefined;
   const [isScaleLinked, setIsScaleLinked] = useState(
-    styles.scale?.type !== "tuple" ||
-      toValue(styles.scale.value[0]) === toValue(styles.scale.value[1])
+    supportedScale === undefined ||
+      supportedScale.value.length === 1 ||
+      areScaleAxesEqual(supportedScale.value[0], supportedScale.value[1])
   );
-  let translateX: StyleValue = { type: "unit", value: 0, unit: "px" };
-  let translateY: StyleValue = { type: "unit", value: 0, unit: "px" };
-  if (styles.translate?.type === "tuple") {
-    [translateX, translateY = translateY] = styles.translate.value;
+  const defaultTranslateAxis: StyleValue = {
+    type: "unit",
+    value: 0,
+    unit: "px",
+  };
+  let translateX: StyleValue = defaultTranslateAxis;
+  let translateY: StyleValue = defaultTranslateAxis;
+  if (supportedTranslate !== undefined) {
+    [translateX, translateY = translateY] = supportedTranslate.value;
   }
-  let scaleX: StyleValue = { type: "unit", value: 100, unit: "%" };
-  let scaleY: StyleValue = { type: "unit", value: 100, unit: "%" };
-  if (styles.scale?.type === "tuple") {
-    [scaleX, scaleY = scaleY] = styles.scale.value;
+  const defaultScaleAxis: StyleValue = { type: "unit", value: 100, unit: "%" };
+  let scaleX: StyleValue = defaultScaleAxis;
+  let scaleY: StyleValue = defaultScaleAxis;
+  if (supportedScale !== undefined) {
+    [scaleX, scaleY = scaleX] = supportedScale.value;
   }
   let rotateZ: StyleValue = { type: "unit", value: 0, unit: "deg" };
-  if (styles.rotate?.type === "tuple") {
-    if (isTupleItem(styles.rotate.value[0])) {
-      rotateZ = styles.rotate.value[0];
-    }
+  if (supportedRotate !== undefined) {
+    rotateZ = supportedRotate.value[0];
   }
-  const handleTranslateDelete = (options?: { isEphemeral?: boolean }) => {
-    if (options?.isEphemeral === true) {
-      onDelete("translate", options);
-      return;
-    }
-    const value = styles.translate ?? {
-      type: "tuple",
-      value: [translateX, translateY],
+  const handleTranslateDelete =
+    (axis: "x" | "y") => (options?: { isEphemeral?: boolean }) => {
+      if (options?.isEphemeral === true) {
+        onDelete("translate", options);
+        return;
+      }
+      if (supportedTranslate === undefined) {
+        return;
+      }
+      const nextX = axis === "x" ? defaultTranslateAxis : translateX;
+      const nextY = axis === "y" ? defaultTranslateAxis : translateY;
+      if (isZeroTranslateAxis(nextX) && isZeroTranslateAxis(nextY)) {
+        onDelete("translate", options);
+        return;
+      }
+      onUpdate("translate", { type: "tuple", value: [nextX, nextY] }, options);
     };
-    onUpdate("translate", value, options);
-  };
 
-  const handleScaleDelete = (options?: { isEphemeral?: boolean }) => {
-    if (isScaleLinked || options?.isEphemeral === true) {
-      onDelete("scale", options);
-    } else {
-      const value = styles.scale ?? {
-        type: "tuple",
-        value: [scaleX, scaleY],
-      };
-      onUpdate("scale", value, options);
-    }
-  };
+  const handleScaleDelete =
+    (axis: "x" | "y") => (options?: { isEphemeral?: boolean }) => {
+      if (options?.isEphemeral === true) {
+        onDelete("scale", options);
+        return;
+      }
+      if (supportedScale === undefined) {
+        return;
+      }
+      if (isScaleLinked) {
+        onDelete("scale", options);
+        return;
+      }
+      const nextX = axis === "x" ? defaultScaleAxis : scaleX;
+      const nextY = axis === "y" ? defaultScaleAxis : scaleY;
+      if (isIdentityScaleAxis(nextX) && isIdentityScaleAxis(nextY)) {
+        onDelete("scale", options);
+        return;
+      }
+      onUpdate("scale", { type: "tuple", value: [nextX, nextY] }, options);
+    };
 
   return (
     <PanelContent as={Grid} gap={2}>
       <Grid gap={1}>
         <ResettableLabel
-          color={styles.translate !== undefined ? "local" : "default"}
+          color={supportedTranslate !== undefined ? "local" : "default"}
           resetDisabled={disabled}
           onReset={
-            disabled || styles.translate === undefined
+            disabled || supportedTranslate === undefined
               ? undefined
               : () => onDelete("translate")
           }
@@ -206,61 +319,51 @@ export const AnimationTransforms = ({
         <Grid columns={2} css={{ gap: CONTROLS_GAP }}>
           <TransformValueInput
             property="translate"
-            styleSource={styles.translate ? "local" : "default"}
+            styleSource={supportedTranslate !== undefined ? "local" : "default"}
             icon={<XAxisIcon />}
             disabled={disabled}
             getOptions={getAvailableUnitVariables}
             value={translateX}
             onUpdate={(value, options) => {
-              if (value.type === "tuple") {
+              const item = getSingleTupleItem(value);
+              if (item !== undefined) {
                 onUpdate(
                   "translate",
-                  { type: "tuple", value: [value.value[0], translateY] },
-                  options
-                );
-              } else if (isTupleItem(value)) {
-                onUpdate(
-                  "translate",
-                  { type: "tuple", value: [value, translateY] },
+                  { type: "tuple", value: [item, translateY] },
                   options
                 );
               }
             }}
-            onDelete={handleTranslateDelete}
+            onDelete={handleTranslateDelete("x")}
           />
           <TransformValueInput
             property="translate"
-            styleSource={styles.translate ? "local" : "default"}
+            styleSource={supportedTranslate !== undefined ? "local" : "default"}
             icon={<YAxisIcon />}
             disabled={disabled}
             getOptions={getAvailableUnitVariables}
             value={translateY}
             onUpdate={(value, options) => {
-              if (value.type === "tuple") {
+              const item = getSingleTupleItem(value);
+              if (item !== undefined) {
                 onUpdate(
                   "translate",
-                  { type: "tuple", value: [translateX, value.value[0]] },
-                  options
-                );
-              } else if (isTupleItem(value)) {
-                onUpdate(
-                  "translate",
-                  { type: "tuple", value: [translateX, value] },
+                  { type: "tuple", value: [translateX, item] },
                   options
                 );
               }
             }}
-            onDelete={handleTranslateDelete}
+            onDelete={handleTranslateDelete("y")}
           />
         </Grid>
       </Grid>
 
       <Grid gap={1}>
         <ResettableLabel
-          color={styles.scale !== undefined ? "local" : "default"}
+          color={supportedScale !== undefined ? "local" : "default"}
           resetDisabled={disabled}
           onReset={
-            disabled || styles.scale === undefined
+            disabled || supportedScale === undefined
               ? undefined
               : () => onDelete("scale")
           }
@@ -274,29 +377,22 @@ export const AnimationTransforms = ({
         >
           <TransformValueInput
             property="scale"
-            styleSource={styles.scale ? "local" : "default"}
+            styleSource={supportedScale !== undefined ? "local" : "default"}
             icon={<XAxisIcon />}
             disabled={disabled}
             getOptions={getAvailableUnitVariables}
             value={scaleX}
             onUpdate={(value, options) => {
-              if (value.type === "tuple") {
+              const item = getSingleTupleItem(value);
+              if (item !== undefined) {
                 const newValue: StyleValue = {
                   type: "tuple",
-                  value: isScaleLinked
-                    ? [value.value[0], value.value[0]]
-                    : [value.value[0], scaleY],
-                };
-                onUpdate("scale", newValue, options);
-              } else if (isTupleItem(value)) {
-                const newValue: StyleValue = {
-                  type: "tuple",
-                  value: isScaleLinked ? [value, value] : [value, scaleY],
+                  value: isScaleLinked ? [item, item] : [item, scaleY],
                 };
                 onUpdate("scale", newValue, options);
               }
             }}
-            onDelete={handleScaleDelete}
+            onDelete={handleScaleDelete("x")}
           />
           <EnhancedTooltip
             content={isScaleLinked ? "Unlink scale axes" : "Link scale axes"}
@@ -311,7 +407,7 @@ export const AnimationTransforms = ({
                   return;
                 }
                 setIsScaleLinked(isPressed);
-                if (isPressed) {
+                if (isPressed && supportedScale !== undefined) {
                   onUpdate("scale", {
                     type: "tuple",
                     value: [scaleX, scaleX],
@@ -322,29 +418,22 @@ export const AnimationTransforms = ({
           </EnhancedTooltip>
           <TransformValueInput
             property="scale"
-            styleSource={styles.scale ? "local" : "default"}
+            styleSource={supportedScale !== undefined ? "local" : "default"}
             icon={<YAxisIcon />}
             disabled={disabled}
             getOptions={getAvailableUnitVariables}
             value={scaleY}
             onUpdate={(value, options) => {
-              if (value.type === "tuple") {
+              const item = getSingleTupleItem(value);
+              if (item !== undefined) {
                 const newValue: StyleValue = {
                   type: "tuple",
-                  value: isScaleLinked
-                    ? [value.value[0], value.value[0]]
-                    : [scaleX, value.value[0]],
-                };
-                onUpdate("scale", newValue, options);
-              } else if (isTupleItem(value)) {
-                const newValue: StyleValue = {
-                  type: "tuple",
-                  value: isScaleLinked ? [value, value] : [scaleX, value],
+                  value: isScaleLinked ? [item, item] : [scaleX, item],
                 };
                 onUpdate("scale", newValue, options);
               }
             }}
-            onDelete={handleScaleDelete}
+            onDelete={handleScaleDelete("y")}
           />
         </Grid>
       </Grid>
@@ -352,10 +441,10 @@ export const AnimationTransforms = ({
       <Grid columns={2} css={{ gap: CONTROLS_GAP }}>
         <Grid gap={1}>
           <ResettableLabel
-            color={styles.rotate !== undefined ? "local" : "default"}
+            color={supportedRotate !== undefined ? "local" : "default"}
             resetDisabled={disabled}
             onReset={
-              disabled || styles.rotate === undefined
+              disabled || supportedRotate === undefined
                 ? undefined
                 : () => onDelete("rotate")
             }
@@ -364,27 +453,30 @@ export const AnimationTransforms = ({
           </ResettableLabel>
           <TransformValueInput
             property="rotate"
-            styleSource={styles.rotate ? "local" : "default"}
+            styleSource={supportedRotate !== undefined ? "local" : "default"}
             icon={<ZAxisRotateIcon />}
             disabled={disabled}
             getOptions={getAvailableUnitVariables}
             value={rotateZ}
             onUpdate={(value, options) => {
-              if (value.type === "tuple" && isTupleItem(value.value[0])) {
-                const [rotateZ] = value.value;
-                onUpdate(
-                  "rotate",
-                  { type: "tuple", value: [rotateZ] },
-                  options
-                );
-              } else if (isTupleItem(value)) {
-                // for scrabbing
-                onUpdate("rotate", { type: "tuple", value: [value] }, options);
-              } else {
+              const item = getSingleTupleItem(value);
+              if (item !== undefined) {
+                onUpdate("rotate", { type: "tuple", value: [item] }, options);
+              } else if (
+                options?.isEphemeral === true ||
+                (isNoneKeywordValue(value) && supportedRotate !== undefined)
+              ) {
                 onDelete("rotate", options);
               }
             }}
-            onDelete={(options) => onDelete("rotate", options)}
+            onDelete={(options) => {
+              if (
+                options?.isEphemeral === true ||
+                supportedRotate !== undefined
+              ) {
+                onDelete("rotate", options);
+              }
+            }}
           />
         </Grid>
         <Grid gap={1}>
@@ -408,7 +500,14 @@ export const AnimationTransforms = ({
             onUpdate={(value, options) => {
               onUpdate("opacity", value, options);
             }}
-            onDelete={(options) => onDelete("opacity", options)}
+            onDelete={(options) => {
+              if (
+                options?.isEphemeral === true ||
+                styles.opacity !== undefined
+              ) {
+                onDelete("opacity", options);
+              }
+            }}
           />
         </Grid>
       </Grid>

@@ -1601,4 +1601,35 @@ test("hoists @keyframes with precedence token < instance local < :root local and
   expect(
     unresolvable.styleSourceSelections.some((sel) => sel.instanceId === ":root")
   ).toBe(false);
+
+  const unresolvableRoot = renderTemplate(
+    <ws.root
+      ws:id=":root"
+      ws:style={[
+        {
+          breakpoint: "(min-width: 900px) and (max-width: 500px)",
+          property: "@keyframes badMedia",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+            ],
+          },
+        },
+      ]}
+    />
+  );
+  expect(
+    unresolvableRoot.styleSources.some(
+      (source) => source.id === ":root:ws:style"
+    )
+  ).toBe(false);
+  expect(
+    unresolvableRoot.styleSourceSelections.some(
+      (sel) => sel.instanceId === ":root"
+    )
+  ).toBe(false);
 });

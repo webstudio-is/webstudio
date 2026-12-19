@@ -96,7 +96,7 @@ export const AccordionContent: ForwardRefExoticComponent<
     hasStateChanged === false &&
     style?.animation === undefined &&
     style?.animationDelay === undefined
-      ? { animationDelay: "-99999s", ...style }
+      ? { ...style, animationDelay: "-99999s" }
       : style;
   return (
     <Content

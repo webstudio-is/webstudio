@@ -1,6 +1,7 @@
 import { Fragment, useId, useRef, useState } from "react";
 import {
   calcKeyframeOffsets,
+  hyphenateProperty,
   type StyleValue,
   type CssProperty,
   type VarValue,
@@ -26,7 +27,7 @@ import { CssValueInput } from "../css-value-input";
 import { findInsertionIndex, moveItem } from "./keyframe-helpers";
 import {
   AnimationTransforms,
-  transformProperties,
+  isHandledByAnimationTransforms,
   type KeyframeIntermediateStyleValue,
 } from "./animation-transforms";
 import { EasingInput } from "./easing-input";
@@ -122,6 +123,25 @@ const OffsetInput = ({
   );
 };
 
+const normalizeKeyframeStyles = (
+  styles: Record<string, StyleValue>
+): Array<[CssProperty, StyleValue]> =>
+  Object.entries(styles).map(([property, styleValue]) => [
+    hyphenateProperty(property),
+    styleValue,
+  ]);
+
+const stripFinalKeyframeEasing = (
+  items: AnimationKeyframe[]
+): AnimationKeyframe[] => {
+  const last = items.at(-1);
+  if (last === undefined || last.easing === undefined) {
+    return items;
+  }
+  const { easing: _removed, ...rest } = last;
+  return [...items.slice(0, -1), rest];
+};
+
 const Keyframe = ({
   itemId,
   value,
@@ -151,15 +171,17 @@ const Keyframe = ({
 }) => {
   const offsetId = useId();
   const easingId = useId();
+  const normalizedEntries = normalizeKeyframeStyles(value.styles);
   const localStyles = new Map(
-    (Object.entries(value.styles) as [CssProperty, StyleValue][]).filter(
-      ([property]) => !transformProperties.includes(property)
+    normalizedEntries.filter(
+      ([property, styleValue]) =>
+        !isHandledByAnimationTransforms(property, styleValue)
     )
   );
   const mergeStyles = (styles: Map<CssProperty, StyleValue>) => {
     const transforms = Object.fromEntries(
-      (Object.entries(value.styles) as [CssProperty, StyleValue][]).filter(
-        ([property]) => transformProperties.includes(property)
+      normalizedEntries.filter(([property, styleValue]) =>
+        isHandledByAnimationTransforms(property, styleValue)
       )
     );
     return { ...transforms, ...Object.fromEntries(styles) };
@@ -372,7 +394,7 @@ export const Keyframes = ({
                     );
                   }
 
-                  onChange(newValues, isEphemeral);
+                  onChange(stripFinalKeyframeEasing(newValues), isEphemeral);
                 }}
                 onResetPreview={() => onChange(undefined, true)}
                 onDelete={() => {
@@ -381,7 +403,7 @@ export const Keyframes = ({
                   const nextKeys = [...keyRefs.current];
                   nextKeys.splice(index, 1);
                   keyRefs.current = nextKeys;
-                  onChange(newValues, false);
+                  onChange(stripFinalKeyframeEasing(newValues), false);
                 }}
               />
             </Fragment>

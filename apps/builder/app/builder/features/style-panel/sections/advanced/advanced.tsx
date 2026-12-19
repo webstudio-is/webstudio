@@ -38,6 +38,7 @@ import {
 import { useComputedStyles } from "../../shared/model";
 import { getDots } from "../../shared/style-section";
 import {
+  $rootKeyframeDeclarations,
   $visibleAdvancedGlobalKeyframes,
   $visibleAdvancedStyleDeclarations,
 } from "./stores";
@@ -115,6 +116,7 @@ export const Section = () => {
   const visibleAdvancedGlobalKeyframes = useStore(
     $visibleAdvancedGlobalKeyframes
   );
+  const rootKeyframeDeclarations = useStore($rootKeyframeDeclarations);
   const readonly = useReadonly();
   const settings = useStore($settings);
   const selectedInstance = useStore($selectedInstance);
@@ -202,6 +204,7 @@ export const Section = () => {
     for (const [property] of oldMap) {
       if (
         canDelete &&
+        initialParsedMap.has(property) &&
         !newMap.has(property) &&
         !mentionedProperties.has(property)
       ) {
@@ -404,6 +407,7 @@ export const Section = () => {
             declarations={blockDeclarations}
             keyframes={blockKeyframes}
             globalKeyframes={visibleAdvancedGlobalKeyframes}
+            keyframeSourceDeclarations={rootKeyframeDeclarations}
             allowGlobalKeyframes={allowGlobalKeyframes}
             sourceDeclarations={visibleAdvancedStyleDeclarations}
             readonly={isReadonly}
@@ -420,6 +424,7 @@ export const Section = () => {
           declarations={blockDeclarations}
           keyframes={blockKeyframes}
           globalKeyframes={visibleAdvancedGlobalKeyframes}
+          keyframeSourceDeclarations={rootKeyframeDeclarations}
           allowGlobalKeyframes={allowGlobalKeyframes}
           sourceDeclarations={visibleAdvancedStyleDeclarations}
           readonly={isReadonly}

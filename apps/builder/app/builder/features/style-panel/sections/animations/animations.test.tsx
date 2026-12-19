@@ -56,7 +56,10 @@ import { getOwnedEditableKeyframes } from "../advanced/keyframes-css";
 import { formatStyleSources } from "../advanced/style-block-sources";
 import { Section as KeyframesSection } from "../keyframes/keyframes";
 import { sections } from "../sections";
-import { Section as AnimationsSection } from "./animations";
+import {
+  getReorderedOpenIndex,
+  Section as AnimationsSection,
+} from "./animations";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -522,46 +525,232 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect($keyframesFocusRequest.get()?.name).toBe("desktopOnly");
   });
 
-  test("clicking Global Root link when animation-name is none jumps to Global Root and focuses Keyframes section", async () => {
+  test("AnimationNameControl shows exact Global Root error for syntactically valid but unavailable names and keeps root-only behavior", async () => {
     setupProject();
-    // Clear all root keyframes so adding an animation produces "none"
-    $styles.set(new Map());
-    $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-token"]]));
     selectInstance(["childId", "parentId", "bodyId"]);
 
-    const BothSections = () => (
-      <>
-        <AnimationsSection />
-        <KeyframesSection />
-      </>
-    );
-
-    const container = renderSection(<BothSections />);
+    const container = renderSection(<AnimationsSection />);
     const addButton = getSectionAddButton(container);
     act(() => {
       addButton.click();
     });
+
     const row = getListItemButton(container, "0");
     expect(row).not.toBeNull();
-    expect(row!.textContent).toBe("none: 0s ease 0s");
     act(() => {
       row!.click();
     });
 
-    const link = await vi.waitFor(() => {
-      const anchor = Array.from(document.querySelectorAll("a")).find(
-        (el) => el.textContent === "Global Root"
+    const nameInput = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        '[data-floating-panel] input[name="animation-name"]'
       );
-      expect(anchor).toBeDefined();
-      return anchor!;
+      expect(input).not.toBeNull();
+      return input!;
+    });
+    expect(nameInput.value).toBe("fadeIn");
+
+    // Blur with a syntactically valid name absent from Global Root keyframes
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "doesNotExist");
+      nameInput.blur();
+    });
+
+    expect(nameInput.value).toBe("fadeIn");
+    expect(row!.textContent).toBe("fadeIn: 0s ease 0s");
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )?.value
+    ).toEqual({
+      type: "layers",
+      value: [{ type: "unparsed", value: "fadeIn" }],
+    });
+
+    await vi.waitFor(() => {
+      const tooltips = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="tooltip"]')
+      );
+      expect(
+        tooltips.some(
+          (tooltip) =>
+            tooltip.textContent === "Choose a keyframe defined on Global Root."
+        )
+      ).toBe(true);
+    });
+
+    // Editing clears the error, and pressing Enter on another valid unavailable name shows it again
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "bounceIn");
+    });
+    await vi.waitFor(() => {
+      expect(document.body.textContent).not.toContain(
+        "Choose a keyframe defined on Global Root."
+      );
     });
 
     act(() => {
-      link.click();
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    expect(nameInput.value).toBe("fadeIn");
+    await vi.waitFor(() => {
+      const tooltips = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="tooltip"]')
+      );
+      expect(
+        tooltips.some(
+          (tooltip) =>
+            tooltip.textContent === "Choose a keyframe defined on Global Root."
+        )
+      ).toBe(true);
     });
 
-    expect($selectedInstance.get()?.id).toBe(ROOT_INSTANCE_ID);
-    expect($selectedStyleSource.get()?.type).toBe("local");
+    // Syntactically invalid keyword shows syntax validation error instead of unavailable-name error
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "none");
+      nameInput.blur();
+    });
+    expect(nameInput.value).toBe("fadeIn");
+    await vi.waitFor(() => {
+      const tooltips = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="tooltip"]')
+      );
+      expect(tooltips.length).toBeGreaterThan(0);
+      expect(
+        tooltips.some(
+          (tooltip) =>
+            tooltip.textContent === "Choose a keyframe defined on Global Root."
+        )
+      ).toBe(false);
+    });
+  });
+
+  test("AnimationContent shows Global Root helper only for currently available Global Root keyframes and hides it for none and missing names", async () => {
+    setupProject();
+    selectInstance(["childId", "parentId", "bodyId"]);
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        }),
+        {
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: {
+            type: "layers",
+            value: [
+              { type: "unparsed", value: "fadeIn" },
+              { type: "keyword", value: "none" },
+              { type: "unparsed", value: "missingKeyframe" },
+              { type: "unparsed", value: "hiddenGlobal" },
+            ],
+          },
+        }
+      )
+    );
+
+    const container = renderSection(<AnimationsSection />);
+
+    // Selected available Global Root keyframe shows helper text and link
+    act(() => {
+      getListItemButton(container, "0")!.click();
+    });
+    const availablePanel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(floating).not.toBeNull();
+      return floating!;
+    });
+    expect(availablePanel.textContent).toContain(
+      "Defined on Global Root and available across the project."
+    );
+    expect(
+      Array.from(availablePanel.querySelectorAll("a")).some(
+        (link) => link.textContent === "Global Root"
+      )
+    ).toBe(true);
+
+    // "none" hides helper text and link
+    act(() => {
+      getListItemButton(container, "1")!.click();
+    });
+    const nonePanel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      const input = floating?.querySelector<HTMLInputElement>(
+        'input[name="animation-name"]'
+      );
+      expect(input?.value).toBe("none");
+      return floating!;
+    });
+    expect(nonePanel.textContent).not.toContain(
+      "Defined on Global Root and available across the project."
+    );
+    expect(
+      Array.from(nonePanel.querySelectorAll("a")).some(
+        (link) => link.textContent === "Global Root"
+      )
+    ).toBe(false);
+
+    // Missing keyframe hides helper text and link
+    act(() => {
+      getListItemButton(container, "2")!.click();
+    });
+    const missingPanel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      const input = floating?.querySelector<HTMLInputElement>(
+        'input[name="animation-name"]'
+      );
+      expect(input?.value).toBe("missingKeyframe");
+      return floating!;
+    });
+    expect(missingPanel.textContent).not.toContain(
+      "Defined on Global Root and available across the project."
+    );
+    expect(
+      Array.from(missingPanel.querySelectorAll("a")).some(
+        (link) => link.textContent === "Global Root"
+      )
+    ).toBe(false);
+
+    // Hidden Global Root keyframe is not available, so helper text and link are hidden
+    act(() => {
+      getListItemButton(container, "3")!.click();
+    });
+    const hiddenPanel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      const input = floating?.querySelector<HTMLInputElement>(
+        'input[name="animation-name"]'
+      );
+      expect(input?.value).toBe("hiddenGlobal");
+      return floating!;
+    });
+    expect(hiddenPanel.textContent).not.toContain(
+      "Defined on Global Root and available across the project."
+    );
+    expect(
+      Array.from(hiddenPanel.querySelectorAll("a")).some(
+        (link) => link.textContent === "Global Root"
+      )
+    ).toBe(false);
   });
 
   test("Global Root Keyframes section creates literal @keyframes, renames across breakpoints and references, protects referenced delete, and disables edits on tokens", async () => {
@@ -1261,5 +1450,441 @@ describe("Animations and Global Keyframes style panel sections", () => {
         })
       )
     ).toBe(true);
+  });
+
+  test("renaming a global keyframe ignores deleted-breakpoint declarations and $availableKeyframeNames excludes deleted-breakpoint-only keyframes", async () => {
+    setupProject();
+    const existingFadeIn = $styles.get().get(
+      getStyleDeclKey({
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn",
+      })
+    )!;
+    const styles = new Map($styles.get());
+    const staleRootKf: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "deleted-bp",
+      property: "@keyframes fadeIn",
+      value: existingFadeIn.value,
+    };
+    const staleOnlyKf: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "deleted-bp",
+      property: "@keyframes orphanOnly",
+      value: existingFadeIn.value,
+    };
+    const staleRef: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "deleted-bp",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    styles.set(getStyleDeclKey(staleRootKf), staleRootKf);
+    styles.set(getStyleDeclKey(staleOnlyKf), staleOnlyKf);
+    styles.set(getStyleDeclKey(staleRef), staleRef);
+    $styles.set(styles);
+
+    expect($availableKeyframeNames.get()).not.toContain("orphanOnly");
+
+    selectInstance([ROOT_INSTANCE_ID]);
+    const container = renderSection(<KeyframesSection />);
+
+    const fadeInRow = getListItemButton(container, "fadeIn");
+    expect(fadeInRow).not.toBeNull();
+    act(() => {
+      fadeInRow!.click();
+    });
+    const nameInput = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        "[data-floating-panel] input"
+      );
+      expect(input).not.toBeNull();
+      return input!;
+    });
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "heroFadeIn");
+      nameInput.blur();
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes heroFadeIn",
+        })
+      )
+    ).toBe(true);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(false);
+  });
+
+  test("closing a Keyframe panel with an uncommitted rename commits without re-opening the panel", async () => {
+    setupProject();
+    selectInstance([ROOT_INSTANCE_ID]);
+    const container = renderSection(<KeyframesSection />);
+
+    const fadeInRow = getListItemButton(container, "fadeIn");
+    expect(fadeInRow).not.toBeNull();
+    act(() => {
+      fadeInRow!.click();
+    });
+
+    const nameInput = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        "[data-floating-panel] input"
+      );
+      expect(input).not.toBeNull();
+      return input!;
+    });
+
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "closedRename");
+    });
+
+    // Click the FloatingPanel close button so the panel closes and unmounts KeyframeNameInput before blur
+    const closeButton = document.querySelector<HTMLButtonElement>(
+      '[data-floating-panel] button[aria-label="Close"]'
+    );
+    expect(closeButton).not.toBeNull();
+    act(() => {
+      closeButton!.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(
+        $styles.get().has(
+          getStyleDeclKey({
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes closedRename",
+          })
+        )
+      ).toBe(true);
+    });
+
+    // Panel must stay closed instead of popping back open via stale closure
+    expect(document.querySelector("[data-floating-panel]")).toBeNull();
+  });
+
+  test("Keyframes section PropertyInfo tooltip formats @keyframes rules cleanly, shows visible empty rules, and omits hidden entries", async () => {
+    setupProject();
+    const existingFadeIn = $styles.get().get(
+      getStyleDeclKey({
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn",
+      })
+    )!;
+    const styles = new Map($styles.get());
+    const emptyVisibleKf: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes emptyAnim",
+      value: {
+        type: "keyframes",
+        value: [],
+      },
+    };
+    const hiddenKf: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes hiddenFade",
+      value: {
+        ...(existingFadeIn.value as KeyframesValue),
+        hidden: true,
+      },
+    };
+    styles.set(getStyleDeclKey(emptyVisibleKf), emptyVisibleKf);
+    styles.set(getStyleDeclKey(hiddenKf), hiddenKf);
+    $styles.set(styles);
+
+    selectInstance([ROOT_INSTANCE_ID]);
+    const container = renderSection(<KeyframesSection />);
+
+    const labelButton = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent?.trim() === "Keyframes");
+    expect(labelButton).toBeDefined();
+    act(() => {
+      labelButton!.click();
+    });
+
+    await vi.waitFor(() => {
+      const tooltipText = document.body.textContent ?? "";
+      expect(tooltipText).toContain("@keyframes fadeIn {");
+      expect(tooltipText).toContain("@keyframes emptyAnim {}");
+      expect(tooltipText).not.toContain("@keyframes fadeIn:");
+      expect(tooltipText).not.toContain("@keyframes hiddenFade");
+    });
+  });
+
+  test("Keyframes section ignores deleted-breakpoint references on delete and reset", async () => {
+    setupProject();
+    const styles = new Map($styles.get());
+    const staleSlideUpRef: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "deleted-bp",
+      property: "animationName",
+      value: { type: "unparsed", value: "slideUp" },
+    };
+    const staleFadeInRef: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "deleted-bp",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    const liveFadeInRef: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    styles.set(getStyleDeclKey(staleSlideUpRef), staleSlideUpRef);
+    styles.set(getStyleDeclKey(staleFadeInRef), staleFadeInRef);
+    styles.set(getStyleDeclKey(liveFadeInRef), liveFadeInRef);
+    $styles.set(styles);
+
+    selectInstance([ROOT_INSTANCE_ID]);
+    const container = renderSection(<KeyframesSection />);
+
+    // Deleting slideUp (only referenced on a deleted breakpoint) deletes directly without confirmation
+    const slideUpRow = getListItemButton(container, "slideUp");
+    expect(slideUpRow).not.toBeNull();
+    const [, slideUpDeleteButton] = getListItemActionButtons(slideUpRow!);
+    act(() => {
+      slideUpDeleteButton.click();
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes slideUp",
+        })
+      )
+    ).toBe(false);
+
+    // Resetting counts only the live reference on fadeIn (1, not 2)
+    const labelButton = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent?.trim() === "Keyframes");
+    expect(labelButton).toBeDefined();
+    act(() => {
+      labelButton!.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          altKey: true,
+        })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Reset keyframes?");
+      expect(document.body.textContent).toContain(
+        "fadeIn is referenced by 1 animation style."
+      );
+    });
+  });
+
+  test("Keyframes section exposes click-to-reset affordance in PropertyInfo tooltip when declarations are resettable", async () => {
+    setupProject();
+    selectInstance([ROOT_INSTANCE_ID]);
+    const container = renderSection(<KeyframesSection />);
+
+    const getKeyframesLabelButton = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+        (button) => button.textContent?.trim() === "Keyframes"
+      );
+
+    const getVisibleTooltipResetButtons = () =>
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>(
+          "[data-radix-popper-content-wrapper] button"
+        )
+      ).filter(
+        (button) =>
+          button.closest('[role="tooltip"]') === null &&
+          button.textContent?.includes("Reset value")
+      );
+
+    // On base breakpoint with local root declarations, clicking Keyframes exposes one enabled Reset value button
+    const labelButton = getKeyframesLabelButton();
+    expect(labelButton).toBeDefined();
+    act(() => {
+      labelButton!.click();
+    });
+
+    const resetButton = await vi.waitFor(() => {
+      const buttons = getVisibleTooltipResetButtons();
+      expect(buttons).toHaveLength(1);
+      expect(buttons[0].disabled).toBe(false);
+      return buttons[0];
+    });
+
+    // Clicking the tooltip Reset value button resets local base keyframes
+    act(() => {
+      resetButton.click();
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(false);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes slideUp",
+        })
+      )
+    ).toBe(false);
+
+    // When declarations are not resettable on the selected source (e.g. token on Global Root), no Reset value button is shown
+    setupProject();
+    selectInstance([ROOT_INSTANCE_ID]);
+    act(() => {
+      $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-token"]]));
+    });
+    const tokenContainer = renderSection(<KeyframesSection />);
+    const tokenLabelButton = Array.from(
+      tokenContainer.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent?.trim() === "Keyframes");
+    expect(tokenLabelButton).toBeDefined();
+    act(() => {
+      tokenLabelButton!.click();
+    });
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("@keyframes fadeIn {");
+    });
+    expect(getVisibleTooltipResetButtons()).toHaveLength(0);
+
+    // When readonly, the tooltip Reset value button is disabled and does not reset
+    setupProject();
+    selectInstance([ROOT_INSTANCE_ID]);
+    const readonlyContainer = renderSection(
+      <ReadonlyProvider value={true}>
+        <KeyframesSection />
+      </ReadonlyProvider>
+    );
+    const readonlyLabelButton = Array.from(
+      readonlyContainer.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent?.trim() === "Keyframes");
+    expect(readonlyLabelButton).toBeDefined();
+    act(() => {
+      readonlyLabelButton!.click();
+    });
+    await vi.waitFor(() => {
+      const buttons = getVisibleTooltipResetButtons();
+      expect(buttons).toHaveLength(1);
+      expect(buttons[0].disabled).toBe(true);
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(true);
+  });
+
+  test("Global Root Keyframes section confirms deletion of referenced keyframes and toggles visibility", async () => {
+    setupProject();
+    const styles = new Map($styles.get());
+    const childAnimName: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    styles.set(getStyleDeclKey(childAnimName), childAnimName);
+    $styles.set(styles);
+
+    selectInstance([ROOT_INSTANCE_ID]);
+    const container = renderSection(<KeyframesSection />);
+
+    const fadeInRow = getListItemButton(container, "fadeIn");
+    expect(fadeInRow).not.toBeNull();
+    const [eyeButton, deleteButton] = getListItemActionButtons(fadeInRow!);
+
+    // Toggle visibility on and back off
+    act(() => {
+      eyeButton.click();
+    });
+    const hiddenDecl = $styles.get().get(
+      getStyleDeclKey({
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn",
+      })
+    );
+    expect(
+      hiddenDecl?.value.type === "keyframes" ? hiddenDecl.value.hidden : false
+    ).toBe(true);
+
+    act(() => {
+      eyeButton.click();
+    });
+    const unhiddenDecl = $styles.get().get(
+      getStyleDeclKey({
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn",
+      })
+    );
+    expect(
+      unhiddenDecl?.value.type === "keyframes"
+        ? unhiddenDecl.value.hidden
+        : true
+    ).toBe(false);
+
+    // Clicking delete opens confirmation dialog; confirming deletes the keyframe
+    act(() => {
+      deleteButton.click();
+    });
+    const confirmDeleteButton = await vi.waitFor(() => {
+      const button = Array.from(
+        document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')
+      ).find((candidate) => candidate.textContent?.trim() === "Delete");
+      expect(button).toBeDefined();
+      return button!;
+    });
+    act(() => {
+      confirmDeleteButton.click();
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(false);
+  });
+
+  test("getReorderedOpenIndex tracks the open animation entry across drags", () => {
+    expect(getReorderedOpenIndex(undefined, 0, 2)).toBeUndefined();
+    expect(getReorderedOpenIndex(1, 1, 2)).toBe(2);
+    expect(getReorderedOpenIndex(1, 0, 2)).toBe(0);
+    expect(getReorderedOpenIndex(1, 2, 0)).toBe(2);
+    expect(getReorderedOpenIndex(0, 1, 2)).toBe(0);
   });
 });

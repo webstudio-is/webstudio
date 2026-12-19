@@ -75,6 +75,26 @@ const getAnimationItemSummary = (
   return `${displayName}: ${duration} ${timingFunction} ${delay}`;
 };
 
+export const getReorderedOpenIndex = (
+  openIndex: number | undefined,
+  oldIndex: number,
+  newIndex: number
+): number | undefined => {
+  if (openIndex === undefined || oldIndex === newIndex) {
+    return openIndex;
+  }
+  if (openIndex === oldIndex) {
+    return newIndex;
+  }
+  if (oldIndex < openIndex && newIndex >= openIndex) {
+    return openIndex - 1;
+  }
+  if (oldIndex > openIndex && newIndex <= openIndex) {
+    return openIndex + 1;
+  }
+  return openIndex;
+};
+
 export const Section = () => {
   const [isOpen, setIsOpen] = useOpenState(label);
   const [openIndex, setOpenIndex] = useState<number>();
@@ -110,9 +130,9 @@ export const Section = () => {
       if (readonly) {
         return;
       }
-      if (openIndex === oldIndex) {
-        setOpenIndex(newIndex);
-      }
+      setOpenIndex((current) =>
+        getReorderedOpenIndex(current, oldIndex, newIndex)
+      );
       swapAnimationEntries(styles, oldIndex, newIndex);
     },
   });
