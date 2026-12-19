@@ -872,6 +872,206 @@ test("distinguishes package-manager process errors from exit codes", async () =>
   await expect(promise).rejects.not.toThrow("exit code ENOENT");
 });
 
+test("reports signal and timeout details when preview dependency install is terminated", async () => {
+  const timedOutWithoutSignalError = Object.assign(
+    new Error("Command timed out after 120000ms: npm"),
+    {
+      code: null,
+      killed: true,
+      timedOut: true,
+      stdout: "",
+      stderr: "",
+    }
+  );
+
+  const timedOutWithoutSignalPromise = ensurePreviewDependencies(
+    "/tmp/project/.webstudio/preview",
+    {
+      access: vi.fn(async () => {
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      }),
+      execFile: vi.fn(async () => {
+        throw timedOutWithoutSignalError;
+      }),
+      lstat: vi.fn(async () => {
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      }),
+      readFile: vi.fn(async () => '{"dependencies":{"vite":"1.0.0"}}'),
+      npmExecPath: undefined,
+      platform: "linux",
+    }
+  );
+
+  await expect(timedOutWithoutSignalPromise).rejects.toThrow(
+    "package-manager install timed out after 120s."
+  );
+  await expect(timedOutWithoutSignalPromise).rejects.not.toThrow("SIGTERM");
+
+  const signalError = Object.assign(new Error("Command failed: npm install"), {
+    code: null,
+    killed: true,
+    signal: "SIGKILL",
+    stdout: "",
+    stderr: "",
+  });
+
+  const signalPromise = ensurePreviewDependencies(
+    "/tmp/project/.webstudio/preview",
+    {
+      access: vi.fn(async () => {
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      }),
+      execFile: vi.fn(async () => {
+        throw signalError;
+      }),
+      lstat: vi.fn(async () => {
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      }),
+      readFile: vi.fn(async () => '{"dependencies":{"vite":"1.0.0"}}'),
+      npmExecPath: undefined,
+      platform: "linux",
+    }
+  );
+
+  await expect(signalPromise).rejects.toThrow(
+    "package-manager process terminated by signal SIGKILL"
+  );
+});
+
+test("terminates supervised preview install descendants on timeout without inventing a signal", async () => {
+  const directory = await mkdtemp(
+    join(tmpdir(), "webstudio-preview-install-timeout-")
+  );
+  const pidFile = join(directory, "pids.json");
+  const fakeNpmDir = join(directory, "fake-npm");
+  const fakeNpmBin = join(fakeNpmDir, "bin");
+  const fakeNpmCli = join(fakeNpmBin, "npm-cli.js");
+  const isRunning = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return !(
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ESRCH"
+      );
+    }
+  };
+  let pids: { launcher: number; descendant: number } | undefined;
+  try {
+    await mkdir(fakeNpmBin, { recursive: true });
+    await writeFile(
+      join(fakeNpmDir, "package.json"),
+      JSON.stringify({
+        name: "npm",
+        version: "10.0.0",
+        bin: { npm: "bin/npm-cli.js" },
+      })
+    );
+    await writeFile(
+      fakeNpmCli,
+      [
+        'const { spawn } = require("node:child_process");',
+        'const { writeFileSync } = require("node:fs");',
+        'const descendant = spawn(process.execPath, ["-e", "process.send?.(\\"ready\\"); setInterval(() => {}, 1000);"], { stdio: ["ignore", "ignore", "ignore", "ipc"] });',
+        `descendant.once("message", () => writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify({ launcher: process.pid, descendant: descendant.pid })));`,
+        'process.stderr.write("npm stall diagnostic\\n");',
+        "setInterval(() => {}, 1000);",
+      ].join("\n")
+    );
+    await writeFile(
+      join(directory, "package.json"),
+      JSON.stringify({ dependencies: { vite: "1.0.0" } })
+    );
+
+    const installPromise = ensurePreviewDependencies(directory, {
+      npmExecPath: fakeNpmCli,
+      installTimeoutMs: 1_500,
+    });
+
+    await expect(installPromise).rejects.toThrow(
+      "package-manager install timed out after 2s."
+    );
+    await expect(installPromise).rejects.toThrow("npm stall diagnostic");
+    await expect(installPromise).rejects.not.toThrow("SIGTERM");
+    await installPromise.catch((error: unknown) => {
+      const cause =
+        error instanceof Error ? (error.cause as Record<string, unknown>) : {};
+      expect(cause.timedOut).toBe(true);
+      expect(cause.signal).toBeUndefined();
+    });
+
+    pids = JSON.parse(await readFile(pidFile, "utf8")) as {
+      launcher: number;
+      descendant: number;
+    };
+    const deadline = Date.now() + 3_000;
+    while (
+      (isRunning(pids.launcher) || isRunning(pids.descendant)) &&
+      Date.now() < deadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(isRunning(pids.launcher)).toBe(false);
+    expect(isRunning(pids.descendant)).toBe(false);
+  } finally {
+    for (const pid of [pids?.descendant, pids?.launcher]) {
+      if (pid !== undefined) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Process already exited.
+        }
+      }
+    }
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("waits for supervised preview install streams to close before rejecting with diagnostics", async () => {
+  const directory = await mkdtemp(
+    join(tmpdir(), "webstudio-preview-install-streams-")
+  );
+  const fakeNpmDir = join(directory, "fake-npm");
+  const fakeNpmBin = join(fakeNpmDir, "bin");
+  const fakeNpmCli = join(fakeNpmBin, "npm-cli.js");
+  try {
+    await mkdir(fakeNpmBin, { recursive: true });
+    await writeFile(
+      join(fakeNpmDir, "package.json"),
+      JSON.stringify({
+        name: "npm",
+        version: "10.0.0",
+        bin: { npm: "bin/npm-cli.js" },
+      })
+    );
+    await writeFile(
+      fakeNpmCli,
+      [
+        'const payload = "x".repeat(4000) + "\\nnpm final diagnostic tail\\n";',
+        "process.stderr.write(payload, () => process.exit(1));",
+      ].join("\n")
+    );
+    await writeFile(
+      join(directory, "package.json"),
+      JSON.stringify({ dependencies: { vite: "1.0.0" } })
+    );
+
+    const installPromise = ensurePreviewDependencies(directory, {
+      npmExecPath: fakeNpmCli,
+      installTimeoutMs: 5_000,
+    });
+
+    await expect(installPromise).rejects.toThrow(
+      "package-manager exit code 1."
+    );
+    await expect(installPromise).rejects.toThrow("npm final diagnostic tail");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("rejects an incomplete generated dependency tree", async () => {
   await expect(
     ensurePreviewDependencies("/tmp/project/.webstudio/preview", {
