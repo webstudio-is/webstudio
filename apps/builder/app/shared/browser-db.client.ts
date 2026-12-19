@@ -234,31 +234,48 @@ export const createBrowserDatabase = <StoreName extends string>({
 };
 
 export const webstudioBrowserDbStores = {
-  builderData: "builder-data",
+  dataCache: "data-cache",
 } as const;
 
 export type WebstudioBrowserDbStoreName =
   (typeof webstudioBrowserDbStores)[keyof typeof webstudioBrowserDbStores];
 
+const legacyBuilderDataStore = "builder-data";
 const webstudioBrowserDbName = "webstudio";
-const webstudioBrowserDbVersion = 1;
+export const webstudioBrowserDbVersion = 2;
 
-const webstudioBrowserDbMigrations: readonly BrowserDatabaseMigration[] = [
-  {
-    version: 1,
-    upgrade(database) {
-      if (
-        database.objectStoreNames.contains(
-          webstudioBrowserDbStores.builderData
-        ) === false
-      ) {
-        database.createObjectStore(webstudioBrowserDbStores.builderData, {
-          keyPath: "key",
-        });
-      }
+export const webstudioBrowserDbMigrations: readonly BrowserDatabaseMigration[] =
+  [
+    {
+      version: 1,
+      upgrade(database) {
+        if (
+          database.objectStoreNames.contains(legacyBuilderDataStore) === false
+        ) {
+          database.createObjectStore(legacyBuilderDataStore, {
+            keyPath: "key",
+          });
+        }
+      },
     },
-  },
-];
+    {
+      version: 2,
+      upgrade(database) {
+        if (database.objectStoreNames.contains(legacyBuilderDataStore)) {
+          database.deleteObjectStore(legacyBuilderDataStore);
+        }
+        if (
+          database.objectStoreNames.contains(
+            webstudioBrowserDbStores.dataCache
+          ) === false
+        ) {
+          database.createObjectStore(webstudioBrowserDbStores.dataCache, {
+            keyPath: "key",
+          });
+        }
+      },
+    },
+  ];
 
 export const webstudioBrowserDb =
   createBrowserDatabase<WebstudioBrowserDbStoreName>({

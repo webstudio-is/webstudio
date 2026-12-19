@@ -52,6 +52,17 @@ import {
   type Transaction,
 } from "@webstudio-is/sync-client";
 import { toast } from "@webstudio-is/design-system";
+import {
+  webstudioBrowserDb,
+  webstudioBrowserDbStores,
+} from "~/shared/browser-db.client";
+import {
+  builderDataCacheNamespace,
+  fetchCachedBuilderData,
+  invalidateCachedBuilderData,
+  type CachedBuilderData,
+} from "~/shared/builder-data-cache.client";
+import type { LoadedBuilderData } from "~/shared/builder-data";
 import type { ServerSyncState } from "./sync-stores";
 import {
   $lastTransactionId,
@@ -834,6 +845,113 @@ describe("project-queue", () => {
       expect(failedCompletion).toHaveBeenCalledWith(false);
 
       vi.unstubAllGlobals();
+    });
+
+    test("partial response with accepted entries invalidates cached builder data", async () => {
+      vi.stubGlobal(
+        "confirm",
+        vi.fn(() => false)
+      );
+
+      const partialProjectId = `p-partial-${Math.random().toString(36).slice(2)}`;
+      const cachedBuild = {
+        id: "b1",
+        version: 1,
+        projectId: partialProjectId,
+        pages: { meta: {}, homePage: { id: "page-1" }, pages: [] },
+        instances: new Map(),
+        dataSources: new Map(),
+        resources: new Map(),
+        props: new Map(),
+        breakpoints: new Map(),
+        styleSources: new Map(),
+        styleSourceSelections: new Map(),
+        styles: new Map(),
+        marketplaceProduct: undefined,
+        projectSettings: { meta: {}, compiler: {} },
+      } as unknown as CachedBuilderData;
+
+      try {
+        await fetchCachedBuilderData({
+          projectId: partialProjectId,
+          fetch: async () => ({
+            status: "changed",
+            data: cachedBuild as unknown as LoadedBuilderData,
+            cacheValue: cachedBuild,
+            validator: { id: "b1", version: 1 },
+          }),
+        });
+
+        mockBuildPatch.mockResolvedValue({
+          status: "partial",
+          version: 2,
+          entries: [
+            {
+              seq: 0,
+              transactionId: "tx-accepted",
+              status: "accepted",
+            },
+            {
+              seq: 1,
+              transactionId: "tx-failed",
+              status: "failed",
+              errors: "Patch failed",
+            },
+          ],
+        });
+
+        enqueueProjectDetails({
+          projectId: partialProjectId,
+          buildId: "b1",
+          version: 1,
+          authPermit: "edit",
+          authToken: "tok",
+        });
+        commandQueue.enqueue({
+          type: "transactions",
+          projectId: partialProjectId,
+          transactions: [makeTx("tx-accepted"), makeTx("tx-failed")],
+        });
+
+        await vi.advanceTimersByTimeAsync(NEW_ENTRIES_INTERVAL * 3);
+        await flush();
+
+        // Real IndexedDB delete runs outside fake timers; wait for deletion.
+        vi.useRealTimers();
+        const storageKey = JSON.stringify([
+          "test-version",
+          builderDataCacheNamespace,
+          [["projectId", partialProjectId]],
+          "default",
+        ]);
+        const cacheStore = webstudioBrowserDb.getStore(
+          webstudioBrowserDbStores.dataCache
+        );
+        await vi.waitFor(async () => {
+          expect(await cacheStore.get(storageKey)).toBeUndefined();
+        });
+
+        let observedValidator: { id: string; version: number } | undefined = {
+          id: "b1",
+          version: 1,
+        };
+        await fetchCachedBuilderData({
+          projectId: partialProjectId,
+          fetch: async ({ cachedBuildIdentity }) => {
+            observedValidator = cachedBuildIdentity;
+            return {
+              status: "changed",
+              data: cachedBuild as unknown as LoadedBuilderData,
+              cacheValue: cachedBuild,
+              validator: { id: "b1", version: 2 },
+            };
+          },
+        });
+        expect(observedValidator).toBeUndefined();
+      } finally {
+        await invalidateCachedBuilderData(partialProjectId);
+        vi.unstubAllGlobals();
+      }
     });
 
     test("fatal after MAX_ALLOWED_API_ERRORS unknown API errors", async () => {

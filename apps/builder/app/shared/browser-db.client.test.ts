@@ -2,6 +2,9 @@ import { afterEach, describe, expect, test } from "vitest";
 import {
   createBrowserDatabase,
   requestToPromise,
+  webstudioBrowserDbMigrations,
+  webstudioBrowserDbStores,
+  webstudioBrowserDbVersion,
   type BrowserDatabaseMigration,
 } from "./browser-db.client";
 
@@ -158,5 +161,64 @@ describe("createBrowserDatabase", () => {
     await expect(store.put({ key: "k1" })).resolves.toBeUndefined();
     await expect(store.delete("k1")).resolves.toBeUndefined();
     await expect(store.clear()).resolves.toBeUndefined();
+  });
+
+  test("upgrades existing v1 webstudio schema from builder-data to data-cache without touching other stores", async () => {
+    const name = createUniqueDbName("ws-db-v1-to-v2");
+    const legacyDb = createBrowserDatabase<"builder-data" | "user-data">({
+      name,
+      version: 1,
+      migrations: [
+        {
+          version: 1,
+          upgrade(database) {
+            database.createObjectStore("builder-data", { keyPath: "key" });
+            database.createObjectStore("user-data", { keyPath: "key" });
+          },
+        },
+      ],
+    });
+    createdDatabases.push({ name, close: legacyDb.close });
+
+    await legacyDb
+      .getStore<{ key: string; stale: boolean }>("builder-data")
+      .put({ key: "sha-1:project-1", stale: true });
+    await legacyDb
+      .getStore<{ key: string; note: string }>("user-data")
+      .put({ key: "note-1", note: "keep me" });
+
+    const upgradedDb = createBrowserDatabase<
+      (typeof webstudioBrowserDbStores)["dataCache"] | "user-data"
+    >({
+      name,
+      version: webstudioBrowserDbVersion,
+      migrations: webstudioBrowserDbMigrations,
+    });
+    createdDatabases.push({ name, close: upgradedDb.close });
+
+    const idb = await upgradedDb.open();
+    expect(idb?.version).toBe(2);
+    expect(idb?.objectStoreNames.contains("builder-data")).toBe(false);
+    expect(
+      idb?.objectStoreNames.contains(webstudioBrowserDbStores.dataCache)
+    ).toBe(true);
+    expect(idb?.objectStoreNames.contains("user-data")).toBe(true);
+
+    const dataCacheStore = upgradedDb.getStore<{ key: string; value: string }>(
+      webstudioBrowserDbStores.dataCache
+    );
+    await dataCacheStore.put({ key: "k1", value: "cached" });
+    expect(await dataCacheStore.get("k1")).toEqual({
+      key: "k1",
+      value: "cached",
+    });
+
+    const userDataStore = upgradedDb.getStore<{ key: string; note: string }>(
+      "user-data"
+    );
+    expect(await userDataStore.get("note-1")).toEqual({
+      key: "note-1",
+      note: "keep me",
+    });
   });
 });

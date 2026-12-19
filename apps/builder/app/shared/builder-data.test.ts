@@ -1,6 +1,6 @@
 import { FetchInterceptor } from "@mswjs/interceptors/fetch";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
-import { deleteCachedBuilderData } from "./builder-data-cache.client";
+import { invalidateCachedBuilderData } from "./builder-data-cache.client";
 
 const interceptor = new FetchInterceptor();
 let loadBuilderData: typeof import("./builder-data").loadBuilderData;
@@ -89,8 +89,34 @@ type LoadDataIfModifiedInput = {
   cachedBuildIdentity?: { id: string; version: number };
 };
 
+type HttpErrorResponse = {
+  type: "httpError";
+  status: number;
+  body: Record<string, unknown>;
+};
+
+type NetworkErrorResponse = {
+  type: "networkError";
+  error: Error;
+};
+
+type InterceptedResponse =
+  | Record<string, unknown>
+  | HttpErrorResponse
+  | NetworkErrorResponse;
+
+const isHttpErrorResponse = (
+  value: InterceptedResponse
+): value is HttpErrorResponse =>
+  value.type === "httpError" && typeof value.status === "number";
+
+const isNetworkErrorResponse = (
+  value: InterceptedResponse
+): value is NetworkErrorResponse =>
+  value.type === "networkError" && value.error instanceof Error;
+
 const interceptLoadDataIfModified = (
-  responses: ReadonlyArray<Record<string, unknown>>
+  responses: ReadonlyArray<InterceptedResponse>
 ) => {
   const receivedInputs: LoadDataIfModifiedInput[] = [];
   let index = 0;
@@ -120,9 +146,9 @@ const interceptLoadDataIfModified = (
     ) as LoadDataIfModifiedInput;
     receivedInputs.push(input);
 
-    const payload = responses[index];
+    const responseSpec = responses[index];
     index += 1;
-    if (payload === undefined) {
+    if (responseSpec === undefined) {
       controller.respondWith(
         new Response("Unexpected extra build.loadDataIfModified request", {
           status: 500,
@@ -131,10 +157,26 @@ const interceptLoadDataIfModified = (
       return;
     }
 
+    if (isNetworkErrorResponse(responseSpec)) {
+      controller.errorWith(responseSpec.error);
+      return;
+    }
+
+    if (isHttpErrorResponse(responseSpec)) {
+      const errorBody =
+        url.searchParams.get("batch") === "1"
+          ? [responseSpec.body]
+          : responseSpec.body;
+      controller.respondWith(
+        Response.json(errorBody, { status: responseSpec.status })
+      );
+      return;
+    }
+
     const body =
       url.searchParams.get("batch") === "1"
-        ? [{ result: { data: payload } }]
-        : { result: { data: payload } };
+        ? [{ result: { data: responseSpec } }]
+        : { result: { data: responseSpec } };
     controller.respondWith(Response.json(body));
   });
 
@@ -143,7 +185,7 @@ const interceptLoadDataIfModified = (
 
 afterEach(async () => {
   interceptor.removeAllListeners("request");
-  await deleteCachedBuilderData(projectId);
+  await invalidateCachedBuilderData(projectId);
 });
 
 describe("loadBuilderData (HTTP boundary)", () => {
@@ -225,8 +267,33 @@ describe("loadBuilderData (HTTP boundary)", () => {
     expect(reloaded.version).toBe(5);
   });
 
-  test("rejects an unchanged response whose build identity does not match cache", async () => {
-    interceptLoadDataIfModified([
+  test("sends no cached build identity after mutation invalidation", async () => {
+    const receivedInputs = interceptLoadDataIfModified([
+      createChangedPayload(4),
+      createChangedPayload(5),
+    ]);
+
+    const controller = new AbortController();
+    await loadBuilderData({
+      projectId,
+      signal: controller.signal,
+      silent: true,
+    });
+
+    await invalidateCachedBuilderData(projectId);
+
+    const reloaded = await loadBuilderData({
+      projectId,
+      signal: controller.signal,
+      silent: true,
+    });
+
+    expect(receivedInputs).toEqual([{ projectId }, { projectId }]);
+    expect(reloaded.version).toBe(5);
+  });
+
+  test("rejects an unchanged response whose build identity does not match cache and clears it", async () => {
+    const receivedInputs = interceptLoadDataIfModified([
       createChangedPayload(4),
       {
         status: "unchanged",
@@ -238,6 +305,7 @@ describe("loadBuilderData (HTTP boundary)", () => {
         project: createProject("Project"),
         publisherHost: "wstd.io",
       },
+      createChangedPayload(5),
     ]);
 
     const controller = new AbortController();
@@ -254,5 +322,62 @@ describe("loadBuilderData (HTTP boundary)", () => {
         silent: true,
       })
     ).rejects.toThrow();
+
+    // After mismatch cleanup, the next load requests a full build without stale validator.
+    const recovered = await loadBuilderData({
+      projectId,
+      signal: controller.signal,
+      silent: true,
+    });
+    expect(recovered.version).toBe(5);
+    expect(receivedInputs).toEqual([
+      { projectId },
+      { projectId, cachedBuildIdentity: { id: "build-1", version: 4 } },
+      { projectId },
+    ]);
+  });
+
+  test("does not serve cached build data on authorization failure or offline network error", async () => {
+    interceptLoadDataIfModified([
+      createChangedPayload(4),
+      {
+        type: "httpError",
+        status: 403,
+        body: {
+          error: {
+            message: "You don't have access to this project",
+            code: -32003,
+            data: { code: "FORBIDDEN", httpStatus: 403 },
+          },
+        },
+      },
+      {
+        type: "networkError",
+        error: new TypeError("Failed to fetch"),
+      },
+    ]);
+
+    const controller = new AbortController();
+    await loadBuilderData({
+      projectId,
+      signal: controller.signal,
+      silent: true,
+    });
+
+    await expect(
+      loadBuilderData({
+        projectId,
+        signal: controller.signal,
+        silent: true,
+      })
+    ).rejects.toThrow("You don't have access to this project");
+
+    await expect(
+      loadBuilderData({
+        projectId,
+        signal: controller.signal,
+        silent: true,
+      })
+    ).rejects.toThrow("Unable to load builder data.");
   });
 });

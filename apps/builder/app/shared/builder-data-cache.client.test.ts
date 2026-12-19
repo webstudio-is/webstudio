@@ -1,13 +1,15 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
+import { createBrowserDatabase } from "./browser-db.client";
 import {
-  createBrowserDatabase,
-  type BrowserDatabaseStore,
-} from "./browser-db.client";
+  createClientDataCache,
+  type ClientDataCacheRecord,
+} from "./client-data-cache.client";
 import {
+  builderDataCacheNamespace,
   createBuilderDataCache,
-  type BuilderDataCacheRecord,
   type CachedBuilderData,
 } from "./builder-data-cache.client";
+import type { LoadedBuilderData } from "./builder-data";
 
 const createdDatabases: Array<{ name: string; close: () => void }> = [];
 
@@ -66,206 +68,236 @@ const createCachedBuilderData = (
     projectSettings: { meta: {}, compiler: {} },
   }) as unknown as CachedBuilderData;
 
+const toLoadedBuilderData = (
+  cached: CachedBuilderData,
+  title: string
+): LoadedBuilderData =>
+  ({
+    ...cached,
+    assets: new Map(),
+    assetFolders: new Map(),
+    project: { id: cached.projectId, title },
+    publisherHost: "wstd.io",
+  }) as unknown as LoadedBuilderData;
+
 const createTestStore = () => {
   const name = `ws-builder-cache-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const db = createBrowserDatabase<"builder-data">({
+  const db = createBrowserDatabase<"data-cache">({
     name,
     version: 1,
     migrations: [
       {
         version: 1,
         upgrade(database) {
-          database.createObjectStore("builder-data", { keyPath: "key" });
+          database.createObjectStore("data-cache", { keyPath: "key" });
         },
       },
     ],
   });
   createdDatabases.push({ name, close: db.close });
-  return db.getStore<BuilderDataCacheRecord>("builder-data");
+  return db.getStore<ClientDataCacheRecord>("data-cache");
 };
 
 describe("createBuilderDataCache", () => {
-  test("stores and restores build data preserving Maps in IndexedDB", async () => {
+  test("stores and restores build data preserving Maps in IndexedDB via clientDataCache", async () => {
     const store = createTestStore();
-    let currentTime = 1_000;
-    const cache = createBuilderDataCache({
-      store,
-      appVersion: "sha-1",
-      ttlMs: 10_000,
-      now: () => currentTime,
+    const cache = createBuilderDataCache(
+      createClientDataCache({
+        store,
+        appVersion: "sha-1",
+      })
+    );
+
+    const cachedValue = createCachedBuilderData("project-1", 5);
+    await cache.fetch({
+      projectId: "project-1",
+      fetch: async ({ cachedBuildIdentity }) => {
+        expect(cachedBuildIdentity).toBeUndefined();
+        return {
+          status: "changed",
+          data: toLoadedBuilderData(cachedValue, "Initial"),
+          cacheValue: cachedValue,
+          validator: { id: cachedValue.id, version: cachedValue.version },
+        };
+      },
     });
 
-    const data = createCachedBuilderData("project-1", 5);
-    await cache.write("project-1", data);
+    const restored = await cache.fetch({
+      projectId: "project-1",
+      fetch: async ({ cachedBuildIdentity }) => {
+        expect(cachedBuildIdentity).toEqual({ id: "build-1", version: 5 });
+        return {
+          status: "unchanged",
+          validator: { id: "build-1", version: 5 },
+          resolve: (cached) => toLoadedBuilderData(cached, "Fresh Metadata"),
+        };
+      },
+    });
 
-    const cached = await cache.read("project-1");
-    expect(cached).toBeDefined();
-    expect(cached?.id).toBe("build-1");
-    expect(cached?.version).toBe(5);
-    expect(cached?.instances).toBeInstanceOf(Map);
-    expect(cached?.instances.get("body-1")).toMatchObject({
+    expect(restored.id).toBe("build-1");
+    expect(restored.version).toBe(5);
+    expect(restored.project.title).toBe("Fresh Metadata");
+    expect(restored.instances).toBeInstanceOf(Map);
+    expect(restored.instances.get("body-1")).toMatchObject({
       id: "body-1",
       component: "Body",
     });
   });
 
-  test("returns undefined on miss without issuing an unnecessary delete", async () => {
-    const deleteSpy = vi.fn(async () => {});
-    const store: BrowserDatabaseStore<BuilderDataCacheRecord> = {
-      get: vi.fn(async () => undefined),
-      put: vi.fn(async () => {}),
-      delete: deleteSpy,
-      clear: vi.fn(async () => {}),
-    };
-    const cache = createBuilderDataCache({ store, appVersion: "sha-1" });
-
-    expect(await cache.read("project-missing")).toBeUndefined();
-    expect(deleteSpy).not.toHaveBeenCalled();
-  });
-
-  test("invalidates and deletes expired records", async () => {
+  test("discards corrupt, wrong-project, or invalid-validator Build records", async () => {
     const store = createTestStore();
-    let currentTime = 1_000;
-    const cache = createBuilderDataCache({
-      store,
-      appVersion: "sha-1",
-      ttlMs: 5_000,
-      now: () => currentTime,
-    });
+    const cache = createBuilderDataCache(
+      createClientDataCache({
+        store,
+        appVersion: "sha-1",
+        now: () => 1_000,
+      })
+    );
+    const storageKey = JSON.stringify([
+      "sha-1",
+      builderDataCacheNamespace,
+      [["projectId", "project-1"]],
+      "default",
+    ]);
 
-    await cache.write("project-1", createCachedBuilderData("project-1", 2));
-    currentTime = 6_000;
-
-    expect(await cache.read("project-1")).toBeUndefined();
-    expect(await store.get("sha-1:project-1")).toBeUndefined();
-  });
-
-  test("keeps concurrent app versions isolated without overwriting or deleting each other", async () => {
-    const store = createTestStore();
-    const cacheV1 = createBuilderDataCache({
-      store,
-      appVersion: "sha-1",
-    });
-    const cacheV2 = createBuilderDataCache({
-      store,
-      appVersion: "sha-2",
-    });
-
-    await cacheV1.write("project-1", createCachedBuilderData("project-1", 1));
-    expect(await cacheV2.read("project-1")).toBeUndefined();
-    expect((await cacheV1.read("project-1"))?.version).toBe(1);
-
-    await cacheV2.write("project-1", createCachedBuilderData("project-1", 2));
-    expect((await cacheV1.read("project-1"))?.version).toBe(1);
-    expect((await cacheV2.read("project-1"))?.version).toBe(2);
-
-    const storedV1 = await store.get("sha-1:project-1");
-    const storedV2 = await store.get("sha-2:project-1");
-    expect(storedV1?.appVersion).toBe("sha-1");
-    expect(storedV1?.data.version).toBe(1);
-    expect(storedV2?.appVersion).toBe("sha-2");
-    expect(storedV2?.data.version).toBe(2);
-  });
-
-  test("invalidates and deletes corrupt, mismatched-version, or mismatched-project records", async () => {
-    const store = createTestStore();
-    const cache = createBuilderDataCache({
-      store,
-      appVersion: "sha-1",
-      now: () => 1_000,
-    });
-
-    await store.put({
-      key: "sha-1:project-1",
-      appVersion: "sha-stale",
-      expiresAt: 10_000,
-      data: createCachedBuilderData("project-1", 1),
-    });
-
-    expect(await cache.read("project-1")).toBeUndefined();
-    expect(await store.get("sha-1:project-1")).toBeUndefined();
-
-    await store.put({
-      key: "sha-1:project-1",
-      appVersion: "sha-1",
-      expiresAt: 10_000,
-      data: createCachedBuilderData("project-other", 1),
-    });
-
-    expect(await cache.read("project-1")).toBeUndefined();
-    expect(await store.get("sha-1:project-1")).toBeUndefined();
-
-    await store.put({
-      key: "sha-1:project-1",
-      appVersion: "sha-1",
-      expiresAt: 10_000,
-      data: { id: "build-1", version: 1, projectId: "project-1" } as never,
-    });
-
-    expect(await cache.read("project-1")).toBeUndefined();
-    expect(await store.get("sha-1:project-1")).toBeUndefined();
-  });
-
-  test("refreshes TTL only after the refresh interval has elapsed", async () => {
-    const records = new Map<string, BuilderDataCacheRecord>();
-    const putSpy = vi.fn(async (record: BuilderDataCacheRecord) => {
-      records.set(record.key, record);
-    });
-    const store: BrowserDatabaseStore<BuilderDataCacheRecord> = {
-      get: async (key) => records.get(String(key)),
-      put: putSpy,
-      delete: async (key) => {
-        records.delete(String(key));
+    const cases: Array<ClientDataCacheRecord> = [
+      {
+        key: storageKey,
+        appVersion: "sha-1",
+        namespace: builderDataCacheNamespace,
+        scope: { projectId: "project-1" },
+        entryKey: "default",
+        expiresAt: 10_000,
+        value: createCachedBuilderData("project-other", 1),
+        validator: { id: "build-1", version: 1 },
       },
-      clear: async () => {
-        records.clear();
+      {
+        key: storageKey,
+        appVersion: "sha-1",
+        namespace: builderDataCacheNamespace,
+        scope: { projectId: "project-1" },
+        entryKey: "default",
+        expiresAt: 10_000,
+        value: { id: "build-1", version: 1, projectId: "project-1" },
+        validator: { id: "build-1", version: 1 },
       },
-    };
+      {
+        key: storageKey,
+        appVersion: "sha-1",
+        namespace: builderDataCacheNamespace,
+        scope: { projectId: "project-1" },
+        entryKey: "default",
+        expiresAt: 10_000,
+        value: createCachedBuilderData("project-1", 1),
+        validator: { id: "build-1", version: 1.5 },
+      },
+      {
+        key: storageKey,
+        appVersion: "sha-1",
+        namespace: builderDataCacheNamespace,
+        scope: { projectId: "project-1" },
+        entryKey: "default",
+        expiresAt: 10_000,
+        value: createCachedBuilderData("project-1", 4),
+        validator: { id: "build-1", version: 5 },
+      },
+      {
+        key: storageKey,
+        appVersion: "sha-1",
+        namespace: builderDataCacheNamespace,
+        scope: { projectId: "project-1" },
+        entryKey: "default",
+        expiresAt: 10_000,
+        value: createCachedBuilderData("project-1", 5),
+        validator: { id: "build-other", version: 5 },
+      },
+    ];
 
-    let currentTime = 10_000;
-    const cache = createBuilderDataCache({
-      store,
-      appVersion: "sha-1",
-      ttlMs: 7_000,
-      refreshIntervalMs: 1_000,
-      now: () => currentTime,
-    });
+    for (const badRecord of cases) {
+      await store.put(badRecord);
+      const fresh = createCachedBuilderData("project-1", 6);
+      const result = await cache.fetch({
+        projectId: "project-1",
+        fetch: async ({ cachedBuildIdentity }) => {
+          expect(cachedBuildIdentity).toBeUndefined();
+          return {
+            status: "changed",
+            data: toLoadedBuilderData(fresh, "Recovered"),
+            cacheValue: fresh,
+            validator: { id: fresh.id, version: fresh.version },
+          };
+        },
+      });
+      expect(result.version).toBe(6);
 
-    const data = createCachedBuilderData("project-1", 3);
-    await cache.write("project-1", data);
-    expect(putSpy).toHaveBeenCalledTimes(1);
-
-    // Within refreshIntervalMs (500ms elapsed): refresh skips redundant write.
-    currentTime = 10_500;
-    await cache.refresh("project-1", data);
-    expect(putSpy).toHaveBeenCalledTimes(1);
-
-    // Past refreshIntervalMs (1_500ms elapsed): refresh extends expiresAt.
-    currentTime = 11_500;
-    await cache.refresh("project-1", data);
-    expect(putSpy).toHaveBeenCalledTimes(2);
-    expect(records.get("sha-1:project-1")?.expiresAt).toBe(18_500);
+      // Repaired record is reusable on the next load.
+      const reused = await cache.fetch({
+        projectId: "project-1",
+        fetch: async ({ cachedBuildIdentity }) => {
+          expect(cachedBuildIdentity).toEqual({ id: "build-1", version: 6 });
+          return {
+            status: "unchanged",
+            validator: { id: "build-1", version: 6 },
+            resolve: (cached) => toLoadedBuilderData(cached, "Reused"),
+          };
+        },
+      });
+      expect(reused.version).toBe(6);
+      expect(reused.project.title).toBe("Reused");
+    }
   });
 
-  test("swallows storage failures so Builder loading remains usable", async () => {
-    const failingStore: BrowserDatabaseStore<BuilderDataCacheRecord> = {
-      get: vi.fn(async () => {
-        throw new Error("read failed");
-      }),
-      put: vi.fn(async () => {
-        throw new Error("quota exceeded");
-      }),
-      delete: vi.fn(async () => {
-        throw new Error("delete failed");
-      }),
-      clear: vi.fn(async () => {}),
-    };
-    const cache = createBuilderDataCache({ store: failingStore });
+  test("invalidates cached build data for a single project without affecting other projects", async () => {
+    const store = createTestStore();
+    const cache = createBuilderDataCache(
+      createClientDataCache({
+        store,
+        appVersion: "sha-1",
+      })
+    );
 
-    expect(await cache.read("project-1")).toBeUndefined();
-    await expect(
-      cache.write("project-1", createCachedBuilderData("project-1"))
-    ).resolves.toBeUndefined();
-    await expect(cache.delete("project-1")).resolves.toBeUndefined();
+    const seed = async (projectId: string, version: number) => {
+      const value = createCachedBuilderData(projectId, version);
+      await cache.fetch({
+        projectId,
+        fetch: async () => ({
+          status: "changed",
+          data: toLoadedBuilderData(value, projectId),
+          cacheValue: value,
+          validator: { id: value.id, version },
+        }),
+      });
+    };
+
+    await seed("project-1", 1);
+    await seed("project-2", 2);
+
+    await cache.invalidate("project-1");
+
+    await cache.fetch({
+      projectId: "project-1",
+      fetch: async ({ cachedBuildIdentity }) => {
+        expect(cachedBuildIdentity).toBeUndefined();
+        const fresh = createCachedBuilderData("project-1", 3);
+        return {
+          status: "changed",
+          data: toLoadedBuilderData(fresh, "project-1"),
+          cacheValue: fresh,
+          validator: { id: fresh.id, version: 3 },
+        };
+      },
+    });
+
+    await cache.fetch({
+      projectId: "project-2",
+      fetch: async ({ cachedBuildIdentity }) => {
+        expect(cachedBuildIdentity).toEqual({ id: "build-1", version: 2 });
+        return {
+          status: "unchanged",
+          validator: { id: "build-1", version: 2 },
+          resolve: (cached) => toLoadedBuilderData(cached, "project-2"),
+        };
+      },
+    });
   });
 });

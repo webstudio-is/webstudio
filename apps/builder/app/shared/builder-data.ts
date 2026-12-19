@@ -14,9 +14,7 @@ import type { AppRouter } from "~/services/trcp-router.server";
 import { $project, readBuilderStateStores } from "~/shared/sync/data-stores";
 import { nativeClient } from "~/shared/trpc/trpc-client";
 import {
-  readCachedBuilderData,
-  refreshCachedBuilderData,
-  writeCachedBuilderData,
+  fetchCachedBuilderData,
   type CachedBuilderData,
 } from "./builder-data-cache.client";
 
@@ -99,16 +97,21 @@ const toCachedBuilderData = (data: LoadedBuilderData): CachedBuilderData => {
 const restoreCachedBuilderData = (
   cached: CachedBuilderData,
   metadata: Extract<LoadDataIfModifiedOutput, { status: "unchanged" }>
-): LoadedBuilderData => ({
-  ...cached,
-  id: metadata.id,
-  version: metadata.version,
-  projectId: metadata.projectId,
-  project: metadata.project,
-  publisherHost: metadata.publisherHost,
-  assets: hydrateIdMap(metadata.assets),
-  assetFolders: hydrateIdMap(metadata.assetFolders),
-});
+): LoadedBuilderData => {
+  if (cached.id !== metadata.id || cached.version !== metadata.version) {
+    throw new Error("Cached build identity did not match server response");
+  }
+  return {
+    ...cached,
+    id: metadata.id,
+    version: metadata.version,
+    projectId: metadata.projectId,
+    project: metadata.project,
+    publisherHost: metadata.publisherHost,
+    assets: hydrateIdMap(metadata.assets),
+    assetFolders: hydrateIdMap(metadata.assetFolders),
+  };
+};
 
 export const loadBuilderData = async ({
   projectId,
@@ -122,35 +125,35 @@ export const loadBuilderData = async ({
   skipCache?: boolean;
 }): Promise<LoadedBuilderData> => {
   try {
-    const cached = skipCache
-      ? undefined
-      : await readCachedBuilderData(projectId);
-    const result = await nativeClient.build.loadDataIfModified.query(
-      {
-        projectId,
-        cachedBuildIdentity:
-          cached === undefined
-            ? undefined
-            : { id: cached.id, version: cached.version },
-      },
-      { signal }
-    );
-    if (result.status === "unchanged") {
-      if (
-        cached === undefined ||
-        cached.id !== result.id ||
-        cached.version !== result.version
-      ) {
-        throw new Error("Cached build identity did not match server response");
-      }
-      const data = restoreCachedBuilderData(cached, result);
-      await refreshCachedBuilderData(projectId, cached);
-      return data;
-    }
+    return await fetchCachedBuilderData({
+      projectId,
+      signal,
+      skipCache,
+      fetch: async ({ cachedBuildIdentity, signal: fetchSignal }) => {
+        const result = await nativeClient.build.loadDataIfModified.query(
+          {
+            projectId,
+            cachedBuildIdentity,
+          },
+          { signal: fetchSignal }
+        );
+        if (result.status === "unchanged") {
+          return {
+            status: "unchanged",
+            validator: { id: result.id, version: result.version },
+            resolve: (cached) => restoreCachedBuilderData(cached, result),
+          };
+        }
 
-    const data = hydrateBuilderData(result.data);
-    await writeCachedBuilderData(projectId, toCachedBuilderData(data));
-    return data;
+        const data = hydrateBuilderData(result.data);
+        return {
+          status: "changed",
+          data,
+          cacheValue: toCachedBuilderData(data),
+          validator: { id: data.id, version: data.version },
+        };
+      },
+    });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : JSON.stringify(error);
