@@ -137,6 +137,136 @@ export type BuildPatchTransaction = Omit<BuilderPatchTransaction, "payload"> & {
   payload: BuildPatchChange[];
 };
 
+export type BuildPatchColumn =
+  keyof Database["public"]["Tables"]["Build"]["Row"];
+
+export const baseBuildPatchColumns = [
+  "projectId",
+  "version",
+  "lastTransactionId",
+] as const satisfies readonly BuildPatchColumn[];
+
+const namespaceBuildColumns = {
+  pages: ["pages", "instances"],
+  projectSettings: ["projectSettings"],
+  breakpoints: ["breakpoints"],
+  instances: ["pages", "instances", "props"],
+  props: ["props", "instances"],
+  assets: ["props", "instances"],
+  styleSourceSelections: ["styleSourceSelections"],
+  styleSources: ["styleSources"],
+  styles: ["styles"],
+  dataSources: ["dataSources"],
+  resources: ["resources"],
+  marketplaceProduct: ["marketplaceProduct"],
+} as const satisfies Record<string, readonly BuildPatchColumn[]>;
+
+type BuildPatchNamespace = keyof typeof namespaceBuildColumns;
+
+const assetMetadataOnlyFields = new Set([
+  "filename",
+  "description",
+  "folderId",
+  "meta",
+]);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && Array.isArray(value) === false;
+
+const isBuildPatchNamespace = (
+  namespace: string
+): namespace is BuildPatchNamespace =>
+  Object.hasOwn(namespaceBuildColumns, namespace);
+
+const isNonAssetPropPatch = (patch: Patch | BuilderPatch): boolean => {
+  if (
+    isRecord(patch) === false ||
+    Array.isArray(patch.path) === false ||
+    patch.path.length !== 1 ||
+    typeof patch.path[0] !== "string"
+  ) {
+    return false;
+  }
+  if (patch.op === "remove") {
+    return true;
+  }
+  if (patch.op !== "add" && patch.op !== "replace") {
+    return false;
+  }
+  return (
+    isRecord(patch.value) &&
+    typeof patch.value.type === "string" &&
+    patch.value.type !== "asset"
+  );
+};
+
+const isNonFileChangingAssetPatch = (patch: Patch | BuilderPatch): boolean => {
+  if (
+    isRecord(patch) === false ||
+    Array.isArray(patch.path) === false ||
+    typeof patch.path[0] !== "string"
+  ) {
+    return false;
+  }
+  if (patch.op === "remove" && patch.path.length === 1) {
+    return true;
+  }
+  if (
+    patch.path.length >= 2 &&
+    typeof patch.path[1] === "string" &&
+    assetMetadataOnlyFields.has(patch.path[1])
+  ) {
+    return (
+      patch.op === "add" || patch.op === "replace" || patch.op === "remove"
+    );
+  }
+  return false;
+};
+
+const getChangeBuildColumns = (
+  change: BuildPatchChange
+): readonly BuildPatchColumn[] => {
+  if (Array.isArray(change.patches) && change.patches.length === 0) {
+    return [];
+  }
+  if (change.namespace === "props") {
+    if (
+      Array.isArray(change.patches) &&
+      change.patches.every(isNonAssetPropPatch)
+    ) {
+      return ["props"];
+    }
+    return namespaceBuildColumns.props;
+  }
+  if (change.namespace === "assets") {
+    if (
+      Array.isArray(change.patches) &&
+      change.patches.every(isNonFileChangingAssetPatch)
+    ) {
+      return [];
+    }
+    return namespaceBuildColumns.assets;
+  }
+  if (isBuildPatchNamespace(change.namespace)) {
+    return namespaceBuildColumns[change.namespace];
+  }
+  return [];
+};
+
+export const getBuildPatchColumns = (
+  transactions: readonly BuildPatchTransaction[]
+): BuildPatchColumn[] => {
+  const columns = new Set<BuildPatchColumn>(baseBuildPatchColumns);
+  for (const transaction of transactions) {
+    for (const change of transaction.payload) {
+      for (const column of getChangeBuildColumns(change)) {
+        columns.add(column);
+      }
+    }
+  }
+  return Array.from(columns);
+};
+
 export type BuildPatchUpdateResult =
   | {
       status: "ok";
@@ -222,6 +352,7 @@ export const createBuildPatchUpdate = async ({
   const touchedStyleSourceSelections = createTouchedKeys();
   const assetPatches: Patch[][] = [];
   const assetFolderPatches: Patch[][] = [];
+  let hasInstancePatches = false;
 
   // Persist the identity transition in the same Build update as either namespace.
   // A pages-only edit must not erase the historical discriminator while Form
@@ -308,6 +439,7 @@ export const createBuildPatchUpdate = async ({
       }
 
       if (namespace === "instances") {
+        hasInstancePatches = true;
         addTouchedPatchKeys(touchedInstances, patches);
         const instances =
           buildData.instances ?? parseInstanceData(build.instances);
@@ -488,9 +620,18 @@ export const createBuildPatchUpdate = async ({
     update.props = serializeData<Prop>(propsData);
   }
 
-  if (buildData.props || buildData.instances || assetPatches.length > 0) {
-    const previousInstances = parseInstanceData(build.instances);
-    const nextInstances = buildData.instances ?? previousInstances;
+  const hasFileChangingAssetPatches = assetPatches.some(
+    (patches) => patches.every(isNonFileChangingAssetPatch) === false
+  );
+  if (
+    buildData.props !== undefined ||
+    hasInstancePatches ||
+    hasFileChangingAssetPatches
+  ) {
+    const previousInstances = hasInstancePatches
+      ? parseInstanceData(build.instances)
+      : undefined;
+    const nextInstances = hasInstancePatches ? buildData.instances : undefined;
     const nextProps = buildData.props ?? parseData<Prop>(build.props);
     const assetProps = new Map<string, Extract<Prop, { type: "asset" }>>();
     const changedPropIds = new Set<string>();
@@ -498,19 +639,22 @@ export const createBuildPatchUpdate = async ({
       if (
         touchedProps.wholeMap ||
         touchedProps.keys.has(id) ||
-        nextInstances.get(prop.instanceId)?.component !==
-          previousInstances.get(prop.instanceId)?.component
+        (hasInstancePatches &&
+          nextInstances?.get(prop.instanceId)?.component !==
+            previousInstances?.get(prop.instanceId)?.component)
       ) {
         changedPropIds.add(id);
       }
       if (
         prop.type === "asset" &&
-        (changedPropIds.has(id) || assetPatches.length > 0)
+        (changedPropIds.has(id) || hasFileChangingAssetPatches)
       ) {
         assetProps.set(id, prop);
       }
     }
     if (assetProps.size > 0) {
+      const validationInstances =
+        buildData.instances ?? parseInstanceData(build.instances);
       const loaded = await loadAssets(
         [...new Set([...assetProps.values()].map((prop) => prop.value))],
         assetPatches.flat()
@@ -523,7 +667,7 @@ export const createBuildPatchUpdate = async ({
         ) {
           continue;
         }
-        const instance = nextInstances.get(prop.instanceId);
+        const instance = validationInstances.get(prop.instanceId);
         if (instance === undefined) {
           continue;
         }

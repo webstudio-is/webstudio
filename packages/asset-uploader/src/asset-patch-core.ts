@@ -18,6 +18,78 @@ import { AssetRepositoryNotFoundError } from "./asset-repository-errors";
 
 const serializeAssetMeta = (meta: Asset["meta"]) => JSON.stringify(meta);
 
+const assetMetadataFields = ["filename", "description", "folderId"] as const;
+type AssetMetadataField = (typeof assetMetadataFields)[number];
+
+const isAssetMetadataField = (
+  field: string | number | undefined
+): field is AssetMetadataField =>
+  field === "filename" || field === "description" || field === "folderId";
+
+const getPatchMetadataScope = (patches: readonly Patch[]) => {
+  const fieldPatchesByAssetId = new Map<Asset["id"], Set<AssetMetadataField>>();
+  const wholeRecordAssetIds = new Set<Asset["id"]>();
+  let replacesWholeMap = false;
+
+  for (const patch of patches) {
+    if (patch.path.length === 0) {
+      if (patch.op === "add" || patch.op === "replace") {
+        replacesWholeMap = true;
+      }
+      continue;
+    }
+    const assetId = patch.path[0];
+    if (typeof assetId !== "string") {
+      continue;
+    }
+    if (patch.path.length === 1) {
+      if (patch.op === "add" || patch.op === "replace") {
+        wholeRecordAssetIds.add(assetId);
+      }
+      continue;
+    }
+    if (patch.path.length === 2 && isAssetMetadataField(patch.path[1])) {
+      const fields = fieldPatchesByAssetId.get(assetId) ?? new Set();
+      fields.add(patch.path[1]);
+      fieldPatchesByAssetId.set(assetId, fields);
+    }
+  }
+
+  return { fieldPatchesByAssetId, wholeRecordAssetIds, replacesWholeMap };
+};
+
+const getChangedAssetMetadata = ({
+  previous,
+  asset,
+  fieldPatches,
+  isWholeRecordReplacement,
+}: {
+  previous: Asset;
+  asset: Asset;
+  fieldPatches: ReadonlySet<AssetMetadataField> | undefined;
+  isWholeRecordReplacement: boolean;
+}) => {
+  const values: AssetMetadataUpdate = {};
+  let hasChangedField = false;
+  for (const field of assetMetadataFields) {
+    if (
+      (previous[field] ?? null) !== (asset[field] ?? null) ||
+      (fieldPatches?.has(field) === true && (asset[field] ?? null) === null)
+    ) {
+      hasChangedField = true;
+      values[field] = asset[field] ?? null;
+    }
+  }
+  if (hasChangedField && isWholeRecordReplacement) {
+    return {
+      filename: asset.filename ?? null,
+      description: asset.description ?? null,
+      folderId: asset.folderId ?? null,
+    } satisfies AssetMetadataUpdate;
+  }
+  return values;
+};
+
 type FileRow = Database["public"]["Tables"]["File"]["Row"];
 
 const getCanonicalAssetsForValidation = async ({
@@ -615,8 +687,19 @@ export const prepareAssetPatchWithClient = async ({
     replacementFilesByName = canonical.filesByName;
     canonicalAssets = canonical.assets;
   }
-  return { assetsMap, patchedAssets, canonicalAssets, replacementFilesByName };
+  return {
+    projectId,
+    canonicalized: canonicalize,
+    assetsMap,
+    patchedAssets,
+    canonicalAssets,
+    replacementFilesByName,
+  };
 };
+
+export type PreparedAssetPatch = Awaited<
+  ReturnType<typeof prepareAssetPatchWithClient>
+>;
 
 /**
  * Persists asset additions, deletions, metadata updates, and file revisions.
@@ -633,6 +716,7 @@ export const patchAssetsWithClient = async (
   {
     validate,
     allowSharedFileRestore = false,
+    prepared,
   }: {
     validate?: (input: {
       current: ReadonlyMap<Asset["id"], Asset>;
@@ -643,16 +727,24 @@ export const patchAssetsWithClient = async (
      * cloned project. Direct revision writes remain restricted to owned rows.
      */
     allowSharedFileRestore?: boolean;
+    prepared?: PreparedAssetPatch;
   } = {}
 ): Promise<void> => {
+  const canonicalize = validate !== undefined || allowSharedFileRestore;
   const { assetsMap, patchedAssets, canonicalAssets, replacementFilesByName } =
-    await prepareAssetPatchWithClient({
-      projectId,
-      client,
-      patches,
-      canonicalize: validate !== undefined || allowSharedFileRestore,
-    });
+    prepared !== undefined &&
+    prepared.projectId === projectId &&
+    (prepared.canonicalized || canonicalize === false)
+      ? prepared
+      : await prepareAssetPatchWithClient({
+          projectId,
+          client,
+          patches,
+          canonicalize,
+        });
   await validate?.({ current: assetsMap, next: canonicalAssets });
+  const { fieldPatchesByAssetId, wholeRecordAssetIds, replacesWholeMap } =
+    getPatchMetadataScope(patches);
   const {
     added,
     updated,
@@ -662,9 +754,15 @@ export const patchAssetsWithClient = async (
     patchedAssets,
     (previous, asset) =>
       previous.name === asset.name &&
-      previous.filename === asset.filename &&
-      previous.description === asset.description &&
-      previous.folderId === asset.folderId &&
+      Object.keys(
+        getChangedAssetMetadata({
+          previous,
+          asset,
+          fieldPatches: fieldPatchesByAssetId.get(asset.id),
+          isWholeRecordReplacement:
+            replacesWholeMap || wholeRecordAssetIds.has(asset.id),
+        })
+      ).length === 0 &&
       serializeAssetMeta(previous.meta) === serializeAssetMeta(asset.meta)
   );
   const sharedMetadataAssetIds = new Set<Asset["id"]>();
@@ -759,17 +857,19 @@ export const patchAssetsWithClient = async (
         );
       }
     }
-    if (
-      previous.filename !== asset.filename ||
-      previous.description !== asset.description ||
-      previous.folderId !== asset.folderId
-    ) {
-      const { filename, description, folderId } = asset;
+    const metadataUpdate = getChangedAssetMetadata({
+      previous,
+      asset,
+      fieldPatches: fieldPatchesByAssetId.get(asset.id),
+      isWholeRecordReplacement:
+        replacesWholeMap || wholeRecordAssetIds.has(asset.id),
+    });
+    if (Object.keys(metadataUpdate).length > 0) {
       await persistAssetMetadataWithClient(
         {
           projectId,
           assetId: asset.id,
-          values: { filename, description, folderId },
+          values: metadataUpdate,
         },
         client
       );

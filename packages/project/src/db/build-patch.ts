@@ -5,10 +5,10 @@ import {
   loadAssetsByProjectWithClient,
   prepareAssetPatchWithClient,
   type AssetObjectReader,
+  type PreparedAssetPatch,
 } from "@webstudio-is/asset-uploader/server";
 import type { Build, ProjectSettings } from "@webstudio-is/project-build";
 import { parseConfig } from "@webstudio-is/project-build/persistence";
-import { loadRawBuildById } from "@webstudio-is/project-build/server";
 import type { Database } from "@webstudio-is/postgrest/index.server";
 import type { AppContext } from "@webstudio-is/trpc-interface/index.server";
 import type { Project } from "./project";
@@ -16,12 +16,43 @@ import { updatePreviewImage } from "./project";
 import { validateProjectSettingsContactEmail } from "./project-settings-email";
 import {
   createBuildPatchUpdate,
+  getBuildPatchColumns,
   singlePlayerVersionMismatchResult,
   type BuildPatchChange,
+  type BuildPatchColumn,
   type BuildPatchTransaction,
 } from "./build-patch-core";
 
 export type { BuildPatchChange, BuildPatchTransaction };
+
+type BuildRow = Database["public"]["Tables"]["Build"]["Row"];
+
+export const selectBuildColumns = async <
+  Columns extends readonly BuildPatchColumn[],
+>(
+  context: AppContext,
+  buildId: Build["id"],
+  columns: Columns
+) => {
+  const build = await context.postgrest.client
+    .from("Build")
+    .select(columns.join(", "))
+    .eq("id", buildId);
+  // .single(); Note: Single response is not compressed. Uncomment the following line once the issue is resolved: https://github.com/orgs/supabase/discussions/28757
+
+  if (build.error) {
+    throw build.error;
+  }
+
+  if (build.data.length !== 1) {
+    throw new Error(
+      `Results contain ${build.data.length} row(s) requires 1 row`
+    );
+  }
+
+  return build.data[0] as unknown as Partial<BuildRow> &
+    Pick<BuildRow, Columns[number]>;
+};
 
 export type PatchBuildResult =
   | { status: "ok"; version: number }
@@ -55,6 +86,7 @@ export const patchLoadedBuild = async (
   },
   context: AppContext
 ): Promise<PatchLoadedBuildResult> => {
+  let preparedAssetPatch: PreparedAssetPatch | undefined;
   const result = await createBuildPatchUpdate({
     build,
     clientVersion,
@@ -67,11 +99,13 @@ export const patchLoadedBuild = async (
           changedAssetIds: new Set(),
         };
       }
-      const { assetsMap, canonicalAssets } = await prepareAssetPatchWithClient({
+      const prepared = await prepareAssetPatchWithClient({
         projectId,
         client,
         patches,
       });
+      preparedAssetPatch = prepared;
+      const { assetsMap, canonicalAssets } = prepared;
       const changedAssetIds = new Set<string>();
       for (const [id, asset] of canonicalAssets) {
         const previous = assetsMap.get(id);
@@ -113,6 +147,17 @@ export const patchLoadedBuild = async (
   if (result.assetPatches.length > 0 && assetStore === undefined) {
     throw new Error("Asset object storage is required to patch assets");
   }
+  if (
+    result.assetFolderPatches.length > 0 &&
+    result.assetPatches.length > 0 &&
+    preparedAssetPatch === undefined
+  ) {
+    preparedAssetPatch = await prepareAssetPatchWithClient({
+      projectId,
+      client: context.postgrest.client,
+      patches: result.assetPatches.flat(),
+    });
+  }
   // build.patch does not have the worker's atomic Build+asset commit path.
   // Apply app-side asset mutations before marking the Build with
   // lastTransactionId so a failed asset mutation is not later treated as an
@@ -127,7 +172,7 @@ export const patchLoadedBuild = async (
         );
   if (result.assetPatches.length > 0) {
     await patchAssets(
-      { projectId, assetStore: assetStore! },
+      { projectId, assetStore: assetStore!, prepared: preparedAssetPatch },
       result.assetPatches.flat(),
       context
     );
@@ -189,7 +234,11 @@ export const patchBuild = async (
   },
   context: AppContext
 ): Promise<PatchBuildResult> => {
-  const build = await loadRawBuildById(context, buildId);
+  const build = (await selectBuildColumns(
+    context,
+    buildId,
+    getBuildPatchColumns(transactions)
+  )) as BuildRow;
   const result = await patchLoadedBuild(
     { build, buildId, projectId, transactions, clientVersion, assetStore },
     context

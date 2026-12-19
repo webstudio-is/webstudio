@@ -23,7 +23,9 @@ import {
 } from "./build-patch";
 import {
   createBuildPatchUpdate,
+  getBuildPatchColumns,
   singlePlayerVersionMismatchResult,
+  type BuildPatchColumn,
 } from "./build-patch-core";
 
 const server = createTestServer();
@@ -415,9 +417,9 @@ test("a Form patch from the previous Builder persists as ResourceForm after mark
 });
 
 describe("patchBuild", () => {
-  test.each([true, false])(
+  test.each(["file", "record", "metadata"] as const)(
     "asset-only saves validate changed file types, not unchanged legacy references: %s",
-    async (changesFile) => {
+    async (kind) => {
       const source: Prop = {
         id: "src",
         instanceId: "body-1",
@@ -432,13 +434,34 @@ describe("patchBuild", () => {
         ]),
         props: JSON.stringify([source]),
       };
-      const patches: BuildPatchTransaction["payload"][number]["patches"] = [
-        {
-          op: "replace",
-          path: ["asset", changesFile ? "name" : "description"],
-          value: changesFile ? "new.png" : "Description",
-        },
-      ];
+      const patches: BuildPatchTransaction["payload"][number]["patches"] =
+        kind === "file"
+          ? [{ op: "replace", path: ["asset", "name"], value: "new.png" }]
+          : kind === "record"
+            ? [
+                {
+                  op: "replace",
+                  path: ["asset"],
+                  value: {
+                    id: "asset",
+                    projectId: "project-1",
+                    type: "file",
+                    name: "old.txt",
+                    format: "txt",
+                    size: 10,
+                    createdAt: "",
+                    description: "Description",
+                    meta: {},
+                  },
+                },
+              ]
+            : [
+                {
+                  op: "replace",
+                  path: ["asset", "description"],
+                  value: "Description",
+                },
+              ];
       const loadedPatches: unknown[] = [];
       const result = await createBuildPatchUpdate({
         build,
@@ -456,9 +479,9 @@ describe("patchBuild", () => {
             createdAt: "",
           };
           return {
-            changedAssetIds: new Set(changesFile ? ["asset"] : []),
+            changedAssetIds: new Set(kind === "file" ? ["asset"] : []),
             assets: [
-              changesFile
+              kind === "file"
                 ? {
                     ...base,
                     type: "image",
@@ -478,7 +501,7 @@ describe("patchBuild", () => {
         },
       });
       expect(result.status).toBe("ok");
-      expect(loadedPatches).toEqual([patches]);
+      expect(loadedPatches).toEqual(kind === "metadata" ? [] : [patches]);
       if (result.status === "ok") {
         expect(result.update?.props).toBeUndefined();
         expect(result.assetPatches).toEqual([patches]);
@@ -2046,5 +2069,912 @@ describe("patchBuild", () => {
     ).rejects.toThrow();
 
     expect(didPatchBuild).toBe(false);
+  });
+});
+
+describe("build patch column projection", () => {
+  const projectBuildRow = (
+    row: Database["public"]["Tables"]["Build"]["Row"],
+    columns: readonly BuildPatchColumn[]
+  ) =>
+    Object.fromEntries(
+      columns.map((column) => [column, row[column]])
+    ) as unknown as Database["public"]["Tables"]["Build"]["Row"];
+
+  test("omits props for pages-only saves while preserving Form identity migration", async () => {
+    const transactions = [
+      transaction({
+        payload: [
+          {
+            namespace: "pages",
+            patches: [
+              { op: "add", path: ["meta", "siteName"], value: "Updated" },
+            ],
+          },
+        ],
+      }),
+    ];
+    const columns = getBuildPatchColumns(transactions);
+    expect(columns).toEqual([
+      "projectId",
+      "version",
+      "lastTransactionId",
+      "pages",
+      "instances",
+    ]);
+
+    const projectedBuild = projectBuildRow(
+      {
+        ...buildRow,
+        pages: JSON.stringify({
+          ...JSON.parse(buildRow.pages),
+          formComponentIdentityVersion: 1,
+        }),
+        instances: JSON.stringify([
+          {
+            id: "body-1",
+            type: "instance",
+            component: "Body",
+            children: [{ type: "id", value: "form-1" }],
+          },
+          {
+            id: "form-1",
+            type: "instance",
+            component: "Form",
+            children: [],
+          },
+        ]),
+      },
+      columns
+    );
+    expect(projectedBuild.props).toBeUndefined();
+
+    const result = await createBuildPatchUpdate({
+      build: projectedBuild,
+      clientVersion: 3,
+      transactions,
+      loadAssets: async () => {
+        throw new Error("Unexpected asset load");
+      },
+    });
+    expect(result.status).toBe("ok");
+    if (result.status === "ok") {
+      expect(
+        parseInstanceData(result.update?.instances ?? "[]").get("form-1")
+          ?.component
+      ).toBe("ResourceForm");
+      expect(JSON.parse(result.update?.pages ?? "{}")).not.toHaveProperty(
+        "formComponentIdentityVersion"
+      );
+    }
+  });
+
+  test("omits instances for non-asset top-level prop patches and removals", async () => {
+    const transactions = [
+      transaction({
+        payload: [
+          {
+            namespace: "props",
+            patches: [
+              {
+                op: "add",
+                path: ["prop-2"],
+                value: {
+                  id: "prop-2",
+                  instanceId: "body-1",
+                  name: "aria-label",
+                  type: "string",
+                  value: "Main",
+                },
+              },
+              {
+                op: "replace",
+                path: ["prop-1"],
+                value: {
+                  id: "prop-1",
+                  instanceId: "body-1",
+                  name: "title",
+                  type: "string",
+                  value: "Updated",
+                },
+              },
+              {
+                op: "remove",
+                path: ["prop-old-asset"],
+              },
+            ],
+          },
+        ],
+      }),
+    ];
+    const columns = getBuildPatchColumns(transactions);
+    expect(columns).toEqual([
+      "projectId",
+      "version",
+      "lastTransactionId",
+      "props",
+    ]);
+
+    const projectedBuild = projectBuildRow(
+      {
+        ...buildRow,
+        props: JSON.stringify([
+          ...JSON.parse(buildRow.props),
+          {
+            id: "prop-old-asset",
+            instanceId: "body-1",
+            name: "src",
+            type: "asset",
+            value: "asset-1",
+          },
+        ]),
+      },
+      columns
+    );
+    expect(projectedBuild.instances).toBeUndefined();
+
+    const result = await createBuildPatchUpdate({
+      build: projectedBuild,
+      clientVersion: 3,
+      transactions,
+      loadAssets: async () => {
+        throw new Error("Unexpected asset load");
+      },
+    });
+    expect(result.status).toBe("ok");
+    if (result.status === "ok") {
+      expect(JSON.parse(result.update?.props ?? "[]")).toEqual([
+        {
+          id: "prop-1",
+          instanceId: "body-1",
+          name: "title",
+          type: "string",
+          value: "Updated",
+        },
+        {
+          id: "prop-2",
+          instanceId: "body-1",
+          name: "aria-label",
+          type: "string",
+          value: "Main",
+        },
+      ]);
+    }
+  });
+
+  test.each([
+    [
+      "asset record",
+      [
+        {
+          op: "add" as const,
+          path: ["src"],
+          value: {
+            id: "src",
+            instanceId: "body-1",
+            name: "src",
+            type: "asset",
+            value: "text-asset",
+          },
+        },
+      ],
+    ],
+    [
+      "nested field",
+      [{ op: "replace" as const, path: ["src", "value"], value: "text-asset" }],
+    ],
+    ["whole map", [{ op: "replace" as const, path: [], value: new Map() }]],
+    [
+      "ambiguous undefined record",
+      [{ op: "replace" as const, path: ["prop-1"], value: undefined }],
+    ],
+  ])(
+    "conservatively includes instances for %s prop patches",
+    (_label, patches) => {
+      expect(
+        getBuildPatchColumns([
+          transaction({ payload: [{ namespace: "props", patches }] }),
+        ])
+      ).toEqual([
+        "projectId",
+        "version",
+        "lastTransactionId",
+        "props",
+        "instances",
+      ]);
+    }
+  );
+
+  test("omits props and instances for metadata-only asset patches and removals", async () => {
+    const transactions = [
+      transaction({
+        payload: [
+          {
+            namespace: "assets",
+            patches: [
+              {
+                op: "replace",
+                path: ["asset-1", "description"],
+                value: "Hero image",
+              },
+              {
+                op: "replace",
+                path: ["asset-1", "filename"],
+                value: "hero.png",
+              },
+              {
+                op: "replace",
+                path: ["asset-1", "folderId"],
+                value: "folder-1",
+              },
+              {
+                op: "replace",
+                path: ["asset-1", "meta", "width"],
+                value: 320,
+              },
+              { op: "remove", path: ["asset-2"] },
+            ],
+          },
+        ],
+      }),
+    ];
+    const columns = getBuildPatchColumns(transactions);
+    expect(columns).toEqual(["projectId", "version", "lastTransactionId"]);
+
+    const projectedBuild = projectBuildRow(buildRow, columns);
+    expect(projectedBuild.props).toBeUndefined();
+    expect(projectedBuild.instances).toBeUndefined();
+
+    const result = await createBuildPatchUpdate({
+      build: projectedBuild,
+      clientVersion: 3,
+      transactions,
+      loadAssets: async () => {
+        throw new Error("Unexpected asset load");
+      },
+    });
+    expect(result.status).toBe("ok");
+  });
+
+  test.each([
+    [
+      "asset add",
+      [
+        {
+          op: "add" as const,
+          path: ["asset-1"],
+          value: { id: "asset-1", name: "file.txt" },
+        },
+      ],
+    ],
+    [
+      "asset record replace",
+      [
+        {
+          op: "replace" as const,
+          path: ["asset-1"],
+          value: { id: "asset-1", name: "file.txt" },
+        },
+      ],
+    ],
+    [
+      "asset file swap",
+      [
+        {
+          op: "replace" as const,
+          path: ["asset-1", "name"],
+          value: "file.txt",
+        },
+      ],
+    ],
+    [
+      "asset whole map",
+      [{ op: "replace" as const, path: [], value: new Map() }],
+    ],
+  ])(
+    "conservatively includes props and instances for %s patches",
+    (_label, patches) => {
+      expect(
+        getBuildPatchColumns([
+          transaction({ payload: [{ namespace: "assets", patches }] }),
+        ])
+      ).toEqual([
+        "projectId",
+        "version",
+        "lastTransactionId",
+        "props",
+        "instances",
+      ]);
+    }
+  );
+
+  test("keeps pages, instances, and props for instance patches to preserve Form identity and CodeText", () => {
+    expect(
+      getBuildPatchColumns([
+        transaction({
+          payload: [
+            {
+              namespace: "instances",
+              patches: [
+                {
+                  op: "replace",
+                  path: ["code", "children", 0, "value"],
+                  value: "after",
+                },
+              ],
+            },
+          ],
+        }),
+      ])
+    ).toEqual([
+      "projectId",
+      "version",
+      "lastTransactionId",
+      "pages",
+      "instances",
+      "props",
+    ]);
+  });
+
+  test("ignores empty patch arrays when computing selected columns", () => {
+    expect(
+      getBuildPatchColumns([
+        transaction({
+          payload: [
+            { namespace: "pages", patches: [] },
+            { namespace: "instances", patches: [] },
+            { namespace: "props", patches: [] },
+            { namespace: "assets", patches: [] },
+            { namespace: "styles", patches: [] },
+          ],
+        }),
+      ])
+    ).toEqual(["projectId", "version", "lastTransactionId"]);
+  });
+
+  test("patchBuild selects only projected Build columns instead of *", async () => {
+    const selectedQueries: Array<string | null> = [];
+    server.use(
+      db.get("Build", ({ request }) => {
+        const select = new URL(request.url).searchParams.get("select");
+        selectedQueries.push(select);
+        const columns = (select ?? "")
+          .split(",")
+          .map((column) => column.trim());
+        return json([
+          Object.fromEntries(
+            columns.map((column) => [
+              column,
+              buildRow[column as keyof typeof buildRow],
+            ])
+          ),
+        ]);
+      }),
+      db.patch("Build", () => empty({ headers: { "Content-Range": "*/1" } }))
+    );
+
+    const nonAssetPropResult = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 3,
+        transactions: [
+          transaction({
+            payload: [
+              {
+                namespace: "props",
+                patches: [
+                  {
+                    op: "replace",
+                    path: ["prop-1"],
+                    value: {
+                      id: "prop-1",
+                      instanceId: "body-1",
+                      name: "title",
+                      type: "string",
+                      value: "Updated title",
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
+      },
+      createContext()
+    );
+    expect(nonAssetPropResult).toEqual({ status: "ok", version: 4 });
+
+    const nestedPropResult = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 3,
+        transactions: [transaction()],
+      },
+      createContext()
+    );
+    expect(nestedPropResult).toEqual({ status: "ok", version: 4 });
+
+    expect(selectedQueries).toEqual([
+      "projectId,version,lastTransactionId,props",
+      "projectId,version,lastTransactionId,props,instances",
+    ]);
+  });
+
+  test("rejects combined folder creation and missing-asset move with zero folder, asset, or build writes", async () => {
+    const writes: string[] = [];
+    const buildSelects: Array<string | null> = [];
+    const buildWithUnrelatedAssetProp = {
+      ...buildRow,
+      instances: JSON.stringify([
+        { id: "body-1", type: "instance", component: "Image", children: [] },
+      ]),
+      props: JSON.stringify([
+        {
+          id: "unrelated-asset-prop",
+          instanceId: "body-1",
+          name: "src",
+          type: "asset",
+          value: "existing-asset",
+        },
+      ]),
+    };
+    server.use(
+      db.get("Build", ({ request }) => {
+        const select = new URL(request.url).searchParams.get("select");
+        buildSelects.push(select);
+        const columns = (select ?? "")
+          .split(",")
+          .map((column) => column.trim());
+        return json([
+          Object.fromEntries(
+            columns.map((column) => [
+              column,
+              buildWithUnrelatedAssetProp[
+                column as keyof typeof buildWithUnrelatedAssetProp
+              ],
+            ])
+          ),
+        ]);
+      }),
+      db.get("Asset", () => json([])),
+      db.get("AssetFolder", () => json([])),
+      db.post("AssetFolder", () => {
+        writes.push("AssetFolder.insert");
+        return json([]);
+      }),
+      db.patch("AssetFolder", () => {
+        writes.push("AssetFolder.update");
+        return empty();
+      }),
+      db.delete("AssetFolder", () => {
+        writes.push("AssetFolder.delete");
+        return json([]);
+      }),
+      db.post("Asset", () => {
+        writes.push("Asset.insert");
+        return empty();
+      }),
+      db.patch("Asset", () => {
+        writes.push("Asset.update");
+        return empty();
+      }),
+      db.delete("Asset", () => {
+        writes.push("Asset.delete");
+        return empty();
+      }),
+      db.patch("Build", () => {
+        writes.push("Build.update");
+        return empty({ headers: { "Content-Range": "*/1" } });
+      })
+    );
+
+    const transactions = [
+      transaction({
+        payload: [
+          {
+            namespace: "assetFolders",
+            patches: [
+              {
+                op: "add",
+                path: ["folder-1"],
+                value: {
+                  id: "folder-1",
+                  projectId: "project-1",
+                  name: "Folder",
+                  createdAt: buildRow.createdAt,
+                },
+              },
+            ],
+          },
+          {
+            namespace: "assets",
+            patches: [
+              {
+                op: "replace",
+                path: ["missing-asset", "folderId"],
+                value: "folder-1",
+              },
+            ],
+          },
+        ],
+      }),
+    ];
+
+    await expect(
+      patchBuild(
+        {
+          buildId: "build-1",
+          projectId: "project-1",
+          clientVersion: 3,
+          transactions,
+          assetStore: {
+            readFile: async () => {
+              throw new Error("Unexpected asset content read");
+            },
+          },
+        },
+        createContext()
+      )
+    ).rejects.toThrow();
+
+    expect(buildSelects).toEqual(["projectId,version,lastTransactionId"]);
+    expect(writes).toEqual([]);
+  });
+
+  test("reuses prepared asset data for a successful combined folder creation and asset move with one full Asset catalog read", async () => {
+    let assetCatalogReads = 0;
+    const calls: string[] = [];
+    const buildSelects: Array<string | null> = [];
+    const assetRow = {
+      assetId: "asset-1",
+      projectId: "project-1",
+      filename: "hero.png",
+      description: null,
+      folderId: null,
+      file: {
+        name: "hero.png",
+        format: "png",
+        description: null,
+        size: 100,
+        createdAt: buildRow.createdAt,
+        meta: JSON.stringify({ width: 120, height: 80 }),
+        status: "UPLOADED",
+      },
+    };
+    server.use(
+      ownershipHandler,
+      db.get("Build", ({ request }) => {
+        const select = new URL(request.url).searchParams.get("select");
+        buildSelects.push(select);
+        const columns = (select ?? "")
+          .split(",")
+          .map((column) => column.trim());
+        return json([
+          Object.fromEntries(
+            columns.map((column) => [
+              column,
+              buildRow[column as keyof typeof buildRow],
+            ])
+          ),
+        ]);
+      }),
+      db.get("Asset", ({ request }) => {
+        const url = new URL(request.url);
+        if (!url.searchParams.has("id") && !url.searchParams.has("name")) {
+          assetCatalogReads += 1;
+        }
+        return json([assetRow]);
+      }),
+      db.get("AssetFolder", () => json([])),
+      db.post("AssetFolder", async ({ request }) => {
+        calls.push("folder-insert");
+        return json((await request.json()) as never);
+      }),
+      db.patch("Asset", async ({ request }) => {
+        calls.push("asset-update");
+        const body = (await request.json()) as { folderId?: string | null };
+        expect(body.folderId).toBe("folder-1");
+        return json({ id: "asset-1" });
+      }),
+      db.patch("Build", () => {
+        calls.push("build-update");
+        return empty({ headers: { "Content-Range": "*/1" } });
+      })
+    );
+
+    const result = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 3,
+        assetStore: {
+          readFile: async () => {
+            throw new Error("Unexpected asset content read");
+          },
+        },
+        transactions: [
+          transaction({
+            payload: [
+              {
+                namespace: "assetFolders",
+                patches: [
+                  {
+                    op: "add",
+                    path: ["folder-1"],
+                    value: {
+                      id: "folder-1",
+                      projectId: "project-1",
+                      name: "Images",
+                      createdAt: buildRow.createdAt,
+                    },
+                  },
+                ],
+              },
+              {
+                namespace: "assets",
+                patches: [
+                  {
+                    op: "replace",
+                    path: ["asset-1", "folderId"],
+                    value: "folder-1",
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
+      },
+      createContext()
+    );
+
+    expect(result).toEqual({ status: "ok", version: 4 });
+    expect(buildSelects).toEqual(["projectId,version,lastTransactionId"]);
+    expect(assetCatalogReads).toBe(1);
+    expect(calls).toEqual(["folder-insert", "asset-update", "build-update"]);
+  });
+
+  test.each(["field", "record"] as const)(
+    "handles a concurrent description edit during folder creation for %s asset move patches",
+    async (shape) => {
+      let assetCatalogReads = 0;
+      let assetPatchBody: Record<string, unknown> | undefined;
+      let storedAsset = {
+        assetId: "asset-1",
+        projectId: "project-1",
+        filename: "hero.png",
+        description: "Initial description" as string | null,
+        folderId: null as string | null,
+        file: {
+          name: "hero.png",
+          format: "png",
+          description: null,
+          size: 100,
+          createdAt: buildRow.createdAt,
+          meta: JSON.stringify({ width: 120, height: 80 }),
+          status: "UPLOADED",
+        },
+      };
+      server.use(
+        ownershipHandler,
+        db.get("Build", ({ request }) => {
+          const select = new URL(request.url).searchParams.get("select");
+          const columns = (select ?? "")
+            .split(",")
+            .map((column) => column.trim());
+          return json([
+            Object.fromEntries(
+              columns.map((column) => [
+                column,
+                buildRow[column as keyof typeof buildRow],
+              ])
+            ),
+          ]);
+        }),
+        db.get("Asset", ({ request }) => {
+          const url = new URL(request.url);
+          if (!url.searchParams.has("id") && !url.searchParams.has("name")) {
+            assetCatalogReads += 1;
+          }
+          return json([storedAsset]);
+        }),
+        db.get("AssetFolder", () => json([])),
+        db.post("AssetFolder", async ({ request }) => {
+          // Simulate a concurrent REST description update landing after the
+          // prepared asset snapshot was read and before the Asset PATCH runs.
+          storedAsset = {
+            ...storedAsset,
+            description: "Concurrent REST description",
+          };
+          return json((await request.json()) as never);
+        }),
+        db.patch("Asset", async ({ request }) => {
+          assetPatchBody = (await request.json()) as Record<string, unknown>;
+          storedAsset = {
+            ...storedAsset,
+            ...(Object.hasOwn(assetPatchBody, "filename")
+              ? { filename: assetPatchBody.filename as string }
+              : {}),
+            ...(Object.hasOwn(assetPatchBody, "description")
+              ? { description: assetPatchBody.description as string | null }
+              : {}),
+            ...(Object.hasOwn(assetPatchBody, "folderId")
+              ? { folderId: assetPatchBody.folderId as string | null }
+              : {}),
+          };
+          return json({ id: "asset-1" });
+        }),
+        db.patch("Build", () => empty({ headers: { "Content-Range": "*/1" } }))
+      );
+
+      const assetPatches: BuildPatchTransaction["payload"][number]["patches"] =
+        shape === "field"
+          ? [
+              {
+                op: "replace",
+                path: ["asset-1", "folderId"],
+                value: "folder-1",
+              },
+            ]
+          : [
+              {
+                op: "replace",
+                path: ["asset-1"],
+                value: {
+                  id: "asset-1",
+                  projectId: "project-1",
+                  type: "image",
+                  name: "hero.png",
+                  filename: "hero.png",
+                  description: "Initial description",
+                  folderId: "folder-1",
+                  format: "png",
+                  size: 100,
+                  createdAt: buildRow.createdAt,
+                  meta: { width: 120, height: 80 },
+                },
+              },
+            ];
+
+      const result = await patchBuild(
+        {
+          buildId: "build-1",
+          projectId: "project-1",
+          clientVersion: 3,
+          assetStore: {
+            readFile: async () => {
+              throw new Error("Unexpected asset content read");
+            },
+          },
+          transactions: [
+            transaction({
+              payload: [
+                {
+                  namespace: "assetFolders",
+                  patches: [
+                    {
+                      op: "add",
+                      path: ["folder-1"],
+                      value: {
+                        id: "folder-1",
+                        projectId: "project-1",
+                        name: "Images",
+                        createdAt: buildRow.createdAt,
+                      },
+                    },
+                  ],
+                },
+                {
+                  namespace: "assets",
+                  patches: assetPatches,
+                },
+              ],
+            }),
+          ],
+        },
+        createContext()
+      );
+
+      expect(result).toEqual({ status: "ok", version: 4 });
+      expect(assetCatalogReads).toBe(1);
+      expect(storedAsset.folderId).toBe("folder-1");
+      if (shape === "field") {
+        expect(assetPatchBody).toEqual({ folderId: "folder-1" });
+        expect(storedAsset.description).toBe("Concurrent REST description");
+      } else {
+        expect(assetPatchBody).toEqual({
+          filename: "hero.png",
+          description: "Initial description",
+          folderId: "folder-1",
+        });
+        expect(storedAsset.description).toBe("Initial description");
+      }
+    }
+  );
+
+  test("handles stale projected rows for both matching retry id and conflicting transaction id with zero writes", async () => {
+    const writes: string[] = [];
+    server.use(
+      db.patch("Build", () => {
+        writes.push("Build.update");
+        return empty({ headers: { "Content-Range": "*/1" } });
+      }),
+      db.post("AssetFolder", () => {
+        writes.push("AssetFolder.insert");
+        return json([]);
+      }),
+      db.patch("Asset", () => {
+        writes.push("Asset.update");
+        return empty();
+      })
+    );
+    const baseOnlyBuild = projectBuildRow(
+      {
+        ...buildRow,
+        version: 4,
+        lastTransactionId: "tx-saved",
+      },
+      ["projectId", "version", "lastTransactionId"]
+    );
+    expect(baseOnlyBuild.instances).toBeUndefined();
+    expect(baseOnlyBuild.props).toBeUndefined();
+
+    const retryResult = await patchLoadedBuild(
+      {
+        build: baseOnlyBuild,
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 3,
+        transactions: [
+          transaction({
+            id: "tx-saved",
+            payload: [
+              {
+                namespace: "instances",
+                patches: [
+                  {
+                    op: "replace",
+                    path: ["body-1", "children", 0, "value"],
+                    value: "Updated",
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
+      },
+      createContext()
+    );
+    expect(retryResult).toMatchObject({ status: "ok", version: 4 });
+
+    const conflictResult = await patchLoadedBuild(
+      {
+        build: baseOnlyBuild,
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 3,
+        transactions: [
+          transaction({
+            id: "tx-conflict",
+            payload: [
+              {
+                namespace: "instances",
+                patches: [
+                  {
+                    op: "replace",
+                    path: ["body-1", "children", 0, "value"],
+                    value: "Updated",
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
+      },
+      createContext()
+    );
+    expect(conflictResult).toEqual(singlePlayerVersionMismatchResult);
+    expect(writes).toEqual([]);
   });
 });
