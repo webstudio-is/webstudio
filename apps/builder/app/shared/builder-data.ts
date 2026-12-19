@@ -15,6 +15,7 @@ import { $project, readBuilderStateStores } from "~/shared/sync/data-stores";
 import { nativeClient } from "~/shared/trpc/trpc-client";
 import {
   readCachedBuilderData,
+  refreshCachedBuilderData,
   writeCachedBuilderData,
   type CachedBuilderData,
 } from "./builder-data-cache.client";
@@ -143,7 +144,7 @@ export const loadBuilderData = async ({
         throw new Error("Cached build identity did not match server response");
       }
       const data = restoreCachedBuilderData(cached, result);
-      await writeCachedBuilderData(projectId, toCachedBuilderData(data));
+      await refreshCachedBuilderData(projectId, cached);
       return data;
     }
 

@@ -314,25 +314,32 @@ export const loadBuilderDataByProjectIdIfModified = async (
   ctx: AppContext,
   cachedBuildIdentity?: { id: string; version: number }
 ) => {
+  if (cachedBuildIdentity === undefined) {
+    return {
+      status: "changed" as const,
+      data: await loadBuilderDataByProjectId(projectId, ctx),
+    };
+  }
+
   const project = await loadBuilderProject(projectId, ctx);
   const [buildIdentity, assetData] = await Promise.all([
     loadDevBuildIdentityByProjectId(ctx, project.id),
     loadAssetDataByProject(project.id, ctx),
   ]);
-  const metadata = {
-    id: buildIdentity.id,
-    version: buildIdentity.version,
-    projectId: project.id,
-    ...assetData,
-    project,
-    publisherHost: env.PUBLISHER_HOST,
-  };
 
   if (
-    cachedBuildIdentity?.id === buildIdentity.id &&
+    cachedBuildIdentity.id === buildIdentity.id &&
     cachedBuildIdentity.version === buildIdentity.version
   ) {
-    return { status: "unchanged" as const, ...metadata };
+    return {
+      status: "unchanged" as const,
+      id: buildIdentity.id,
+      version: buildIdentity.version,
+      projectId: project.id,
+      ...assetData,
+      project,
+      publisherHost: env.PUBLISHER_HOST,
+    };
   }
 
   const build = await loadBuildById(ctx, buildIdentity.id);

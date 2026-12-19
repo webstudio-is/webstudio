@@ -36,22 +36,62 @@ afterEach(() => {
 });
 
 describe("conditional Builder data loading", () => {
+  const createBuildRow = (version: number) => ({
+    id: "build-1",
+    projectId: "project-1",
+    version,
+    createdAt: "2026-12-19T00:00:00.000Z",
+    updatedAt: "2026-12-19T00:00:00.000Z",
+    pages: JSON.stringify({
+      meta: {},
+      homePage: {
+        id: "page-1",
+        name: "Home",
+        path: "/",
+        title: '"Home"',
+        meta: {},
+        rootInstanceId: "body-1",
+      },
+      pages: [],
+    }),
+    breakpoints: JSON.stringify([]),
+    styles: JSON.stringify([]),
+    styleSources: JSON.stringify([]),
+    styleSourceSelections: JSON.stringify([]),
+    props: JSON.stringify([]),
+    dataSources: JSON.stringify([]),
+    resources: JSON.stringify([]),
+    instances: JSON.stringify([
+      { id: "body-1", type: "instance", component: "Body", children: [] },
+    ]),
+    deployment: null,
+    marketplaceProduct: JSON.stringify({}),
+    projectSettings: JSON.stringify({ meta: {}, compiler: {} }),
+  });
+
+  const createProjectRow = () => ({
+    id: "project-1",
+    userId: "user-1",
+    title: "Project",
+    isDeleted: false,
+    previewImageAsset: null,
+    latestBuildVirtual: [],
+    latestStaticBuild: [],
+    domainsVirtual: [],
+  });
+
+  const createAuthContext = () =>
+    ({
+      ...testContext,
+      authorization: { type: "user", userId: "user-1" },
+      getOwnerPlanFeatures: () => Promise.resolve({}),
+    }) as unknown as AppContext;
+
   test("returns fresh metadata without loading an unchanged Build", async () => {
     vi.spyOn(authorizeProject, "hasProjectPermit").mockResolvedValue(true);
     let fullBuildReads = 0;
     server.use(
-      db.get("Project", () =>
-        json({
-          id: "project-1",
-          userId: "user-1",
-          title: "Project",
-          isDeleted: false,
-          previewImageAsset: null,
-          latestBuildVirtual: [],
-          latestStaticBuild: [],
-          domainsVirtual: [],
-        })
-      ),
+      db.get("Project", () => json(createProjectRow())),
       db.get("Asset", () => json([])),
       db.get("AssetFolder", () => json([])),
       db.get("Build", ({ request }) => {
@@ -64,14 +104,9 @@ describe("conditional Builder data loading", () => {
       })
     );
 
-    const context = {
-      ...testContext,
-      authorization: { type: "user", userId: "user-1" },
-      getOwnerPlanFeatures: () => Promise.resolve({}),
-    } as unknown as AppContext;
     const result = await loadBuilderDataByProjectIdIfModified(
       "project-1",
-      context,
+      createAuthContext(),
       { id: "build-1", version: 5 }
     );
 
@@ -84,6 +119,74 @@ describe("conditional Builder data loading", () => {
       assetFolders: [],
     });
     expect(fullBuildReads).toBe(0);
+  });
+
+  test("loads the full Build when cached build version is stale", async () => {
+    vi.spyOn(authorizeProject, "hasProjectPermit").mockResolvedValue(true);
+    let identityReads = 0;
+    let fullBuildReads = 0;
+    server.use(
+      db.get("Project", () => json(createProjectRow())),
+      db.get("Asset", () => json([])),
+      db.get("AssetFolder", () => json([])),
+      db.get("Build", ({ request }) => {
+        const select = new URL(request.url).searchParams.get("select");
+        if (select === "id,version") {
+          identityReads += 1;
+          return json({ id: "build-1", version: 6 });
+        }
+        fullBuildReads += 1;
+        return json([createBuildRow(6)]);
+      })
+    );
+
+    const result = await loadBuilderDataByProjectIdIfModified(
+      "project-1",
+      createAuthContext(),
+      { id: "build-1", version: 5 }
+    );
+
+    expect(result.status).toBe("changed");
+    if (result.status === "changed") {
+      expect(result.data.id).toBe("build-1");
+      expect(result.data.version).toBe(6);
+      expect(result.data.projectId).toBe("project-1");
+    }
+    expect(identityReads).toBe(1);
+    expect(fullBuildReads).toBe(1);
+  });
+
+  test("skips the identity pre-query when no cached build identity is provided", async () => {
+    vi.spyOn(authorizeProject, "hasProjectPermit").mockResolvedValue(true);
+    let identityReads = 0;
+    let fullBuildReads = 0;
+    server.use(
+      db.get("Project", () => json(createProjectRow())),
+      db.get("Asset", () => json([])),
+      db.get("AssetFolder", () => json([])),
+      db.get("Build", ({ request }) => {
+        const select = new URL(request.url).searchParams.get("select");
+        if (select === "id,version") {
+          identityReads += 1;
+          return json({ id: "build-1", version: 6 });
+        }
+        fullBuildReads += 1;
+        return json([createBuildRow(6)]);
+      })
+    );
+
+    const result = await loadBuilderDataByProjectIdIfModified(
+      "project-1",
+      createAuthContext(),
+      undefined
+    );
+
+    expect(result.status).toBe("changed");
+    if (result.status === "changed") {
+      expect(result.data.version).toBe(6);
+    }
+    expect(identityReads).toBe(0);
+    expect(fullBuildReads).toBe(1);
   });
 });
 
