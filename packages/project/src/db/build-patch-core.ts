@@ -179,20 +179,13 @@ const namespaceBuildColumns = {
   marketplaceProduct: ["marketplaceProduct"],
 } as const satisfies Record<string, readonly BuildPatchColumn[]>;
 
-type BuildPatchNamespace = keyof typeof namespaceBuildColumns;
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && Array.isArray(value) === false;
-
-const isBuildPatchNamespace = (
-  namespace: string
-): namespace is BuildPatchNamespace =>
-  Object.hasOwn(namespaceBuildColumns, namespace);
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isNonAssetPropPatch = (patch: Patch | BuilderPatch): boolean => {
   if (
-    isRecord(patch) === false ||
-    Array.isArray(patch.path) === false ||
+    !isRecord(patch) ||
+    !Array.isArray(patch.path) ||
     patch.path.length !== 1 ||
     typeof patch.path[0] !== "string"
   ) {
@@ -201,35 +194,12 @@ const isNonAssetPropPatch = (patch: Patch | BuilderPatch): boolean => {
   if (patch.op === "remove") {
     return true;
   }
-  if (patch.op !== "add" && patch.op !== "replace") {
-    return false;
-  }
   return (
+    (patch.op === "add" || patch.op === "replace") &&
     isRecord(patch.value) &&
     typeof patch.value.type === "string" &&
     patch.value.type !== "asset"
   );
-};
-
-const getChangeBuildColumns = (
-  change: BuildPatchChange
-): readonly BuildPatchColumn[] => {
-  if (Array.isArray(change.patches) && change.patches.length === 0) {
-    return [];
-  }
-  if (change.namespace === "props") {
-    if (
-      Array.isArray(change.patches) &&
-      change.patches.every(isNonAssetPropPatch)
-    ) {
-      return ["props"];
-    }
-    return namespaceBuildColumns.props;
-  }
-  if (isBuildPatchNamespace(change.namespace)) {
-    return namespaceBuildColumns[change.namespace];
-  }
-  return [];
 };
 
 export const getBuildPatchColumns = (
@@ -237,9 +207,24 @@ export const getBuildPatchColumns = (
 ): BuildPatchColumn[] => {
   const columns = new Set<BuildPatchColumn>(baseBuildPatchColumns);
   for (const transaction of transactions) {
-    for (const change of transaction.payload) {
-      for (const column of getChangeBuildColumns(change)) {
-        columns.add(column);
+    for (const { namespace, patches } of transaction.payload) {
+      if (Array.isArray(patches) && patches.length === 0) {
+        continue;
+      }
+      if (
+        namespace === "props" &&
+        Array.isArray(patches) &&
+        patches.every(isNonAssetPropPatch)
+      ) {
+        columns.add("props");
+        continue;
+      }
+      if (Object.hasOwn(namespaceBuildColumns, namespace)) {
+        for (const column of namespaceBuildColumns[
+          namespace as keyof typeof namespaceBuildColumns
+        ]) {
+          columns.add(column);
+        }
       }
     }
   }
@@ -624,7 +609,6 @@ export const createBuildPatchUpdate = async ({
     const previousInstances = hasInstancePatches
       ? parseInstanceData(requireBuildColumn(build, "instances"))
       : undefined;
-    const nextInstances = hasInstancePatches ? buildData.instances : undefined;
     const nextProps =
       buildData.props ?? parseData<Prop>(requireBuildColumn(build, "props"));
     const assetProps = new Map<string, Extract<Prop, { type: "asset" }>>();
@@ -634,7 +618,7 @@ export const createBuildPatchUpdate = async ({
         touchedProps.wholeMap ||
         touchedProps.keys.has(id) ||
         (hasInstancePatches &&
-          nextInstances?.get(prop.instanceId)?.component !==
+          buildData.instances?.get(prop.instanceId)?.component !==
             previousInstances?.get(prop.instanceId)?.component)
       ) {
         changedPropIds.add(id);

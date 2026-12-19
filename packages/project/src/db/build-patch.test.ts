@@ -2053,6 +2053,16 @@ describe("patchBuild", () => {
 });
 
 describe("build patch column projection", () => {
+  const baseColumns: BuildPatchColumn[] = [
+    "projectId",
+    "version",
+    "lastTransactionId",
+  ];
+  const makeProp = (
+    id: string,
+    type: "string" | "asset",
+    value: string
+  ): Prop => ({ id, instanceId: "body-1", name: id, type, value });
   const projectBuildRow = (
     row: Database["public"]["Tables"]["Build"]["Row"],
     columns: readonly BuildPatchColumn[]
@@ -2061,6 +2071,172 @@ describe("build patch column projection", () => {
     version: row.version,
     lastTransactionId: row.lastTransactionId,
     ...Object.fromEntries(columns.map((column) => [column, row[column]])),
+  });
+  const mockProjectedBuildGet = (
+    row: Database["public"]["Tables"]["Build"]["Row"],
+    selects: Array<string | null>
+  ) =>
+    db.get("Build", ({ request }) => {
+      const select = new URL(request.url).searchParams.get("select");
+      selects.push(select);
+      const columns = (select ?? "").split(",").map((column) => column.trim());
+      return json([
+        Object.fromEntries(
+          columns.map((column) => [column, row[column as keyof typeof row]])
+        ),
+      ]);
+    });
+
+  test.each<[string, BuildPatchTransaction["payload"], BuildPatchColumn[]]>([
+    [
+      "asset prop record",
+      [
+        {
+          namespace: "props",
+          patches: [
+            { op: "add", path: ["src"], value: makeProp("src", "asset", "a1") },
+          ],
+        },
+      ],
+      ["props", "instances"],
+    ],
+    [
+      "nested prop field",
+      [
+        {
+          namespace: "props",
+          patches: [{ op: "replace", path: ["src", "value"], value: "asset" }],
+        },
+      ],
+      ["props", "instances"],
+    ],
+    [
+      "whole props map",
+      [
+        {
+          namespace: "props",
+          patches: [{ op: "replace", path: [], value: new Map() }],
+        },
+      ],
+      ["props", "instances"],
+    ],
+    [
+      "ambiguous undefined prop record",
+      [
+        {
+          namespace: "props",
+          patches: [{ op: "replace", path: ["prop-1"], value: undefined }],
+        },
+      ],
+      ["props", "instances"],
+    ],
+    [
+      "asset metadata and removal",
+      [
+        {
+          namespace: "assets",
+          patches: [
+            { op: "replace", path: ["asset-1", "description"], value: "Hero" },
+            { op: "replace", path: ["asset-1", "filename"], value: "hero.png" },
+            { op: "replace", path: ["asset-1", "folderId"], value: "folder-1" },
+            { op: "replace", path: ["asset-1", "meta", "width"], value: 320 },
+            { op: "remove", path: ["asset-2"] },
+          ],
+        },
+      ],
+      ["props", "instances"],
+    ],
+    [
+      "asset add, replace, and file swap",
+      [
+        {
+          namespace: "assets",
+          patches: [
+            {
+              op: "add",
+              path: ["asset-1"],
+              value: { id: "asset-1", name: "file.txt" },
+            },
+            {
+              op: "replace",
+              path: ["asset-1"],
+              value: { id: "asset-1", name: "file.txt" },
+            },
+            { op: "replace", path: ["asset-1", "name"], value: "file.txt" },
+          ],
+        },
+      ],
+      ["props", "instances"],
+    ],
+    [
+      "asset whole map",
+      [
+        {
+          namespace: "assets",
+          patches: [{ op: "replace", path: [], value: new Map() }],
+        },
+      ],
+      ["props", "instances"],
+    ],
+    [
+      "combined assetFolders and metadata assets",
+      [
+        {
+          namespace: "assetFolders",
+          patches: [
+            {
+              op: "add",
+              path: ["folder-1"],
+              value: {
+                id: "folder-1",
+                projectId: "project-1",
+                name: "Images",
+                createdAt: buildRow.createdAt,
+              },
+            },
+          ],
+        },
+        {
+          namespace: "assets",
+          patches: [
+            { op: "replace", path: ["asset-1", "folderId"], value: "folder-1" },
+          ],
+        },
+      ],
+      ["props", "instances"],
+    ],
+    [
+      "instances (Form identity and CodeText)",
+      [
+        {
+          namespace: "instances",
+          patches: [
+            {
+              op: "replace",
+              path: ["code", "children", 0, "value"],
+              value: "a",
+            },
+          ],
+        },
+      ],
+      ["pages", "instances", "props"],
+    ],
+    [
+      "empty patch arrays",
+      [
+        { namespace: "pages", patches: [] },
+        { namespace: "instances", patches: [] },
+        { namespace: "props", patches: [] },
+        { namespace: "assets", patches: [] },
+        { namespace: "styles", patches: [] },
+      ],
+      [],
+    ],
+  ])("projects required Build columns for %s", (_label, payload, expected) => {
+    expect(getBuildPatchColumns([transaction({ payload })])).toEqual([
+      ...baseColumns,
+      ...expected,
+    ]);
   });
 
   test("omits props for pages-only saves while preserving Form identity migration", async () => {
@@ -2077,13 +2253,7 @@ describe("build patch column projection", () => {
       }),
     ];
     const columns = getBuildPatchColumns(transactions);
-    expect(columns).toEqual([
-      "projectId",
-      "version",
-      "lastTransactionId",
-      "pages",
-      "instances",
-    ]);
+    expect(columns).toEqual([...baseColumns, "pages", "instances"]);
 
     const projectedBuild = projectBuildRow(
       {
@@ -2099,12 +2269,7 @@ describe("build patch column projection", () => {
             component: "Body",
             children: [{ type: "id", value: "form-1" }],
           },
-          {
-            id: "form-1",
-            type: "instance",
-            component: "Form",
-            children: [],
-          },
+          { id: "form-1", type: "instance", component: "Form", children: [] },
         ]),
       },
       columns
@@ -2132,63 +2297,31 @@ describe("build patch column projection", () => {
   });
 
   test("omits instances for non-asset top-level prop patches and removals", async () => {
+    const updatedProp = makeProp("prop-1", "string", "Updated");
+    const addedProp = makeProp("prop-2", "string", "Main");
     const transactions = [
       transaction({
         payload: [
           {
             namespace: "props",
             patches: [
-              {
-                op: "add",
-                path: ["prop-2"],
-                value: {
-                  id: "prop-2",
-                  instanceId: "body-1",
-                  name: "aria-label",
-                  type: "string",
-                  value: "Main",
-                },
-              },
-              {
-                op: "replace",
-                path: ["prop-1"],
-                value: {
-                  id: "prop-1",
-                  instanceId: "body-1",
-                  name: "title",
-                  type: "string",
-                  value: "Updated",
-                },
-              },
-              {
-                op: "remove",
-                path: ["prop-old-asset"],
-              },
+              { op: "add", path: ["prop-2"], value: addedProp },
+              { op: "replace", path: ["prop-1"], value: updatedProp },
+              { op: "remove", path: ["prop-old-asset"] },
             ],
           },
         ],
       }),
     ];
     const columns = getBuildPatchColumns(transactions);
-    expect(columns).toEqual([
-      "projectId",
-      "version",
-      "lastTransactionId",
-      "props",
-    ]);
+    expect(columns).toEqual([...baseColumns, "props"]);
 
     const projectedBuild = projectBuildRow(
       {
         ...buildRow,
         props: JSON.stringify([
           ...JSON.parse(buildRow.props),
-          {
-            id: "prop-old-asset",
-            instanceId: "body-1",
-            name: "src",
-            type: "asset",
-            value: "asset-1",
-          },
+          makeProp("prop-old-asset", "asset", "asset-1"),
         ]),
       },
       columns
@@ -2206,304 +2339,82 @@ describe("build patch column projection", () => {
     expect(result.status).toBe("ok");
     if (result.status === "ok") {
       expect(JSON.parse(result.update?.props ?? "[]")).toEqual([
-        {
-          id: "prop-1",
-          instanceId: "body-1",
-          name: "title",
-          type: "string",
-          value: "Updated",
-        },
-        {
-          id: "prop-2",
-          instanceId: "body-1",
-          name: "aria-label",
-          type: "string",
-          value: "Main",
-        },
+        updatedProp,
+        addedProp,
       ]);
     }
   });
 
-  test.each([
+  test.each<[BuildPatchColumn, BuildPatchColumn[], BuildPatchTransaction]>([
     [
-      "asset record",
-      [
-        {
-          op: "add" as const,
-          path: ["src"],
-          value: {
-            id: "src",
-            instanceId: "body-1",
-            name: "src",
-            type: "asset",
-            value: "text-asset",
-          },
-        },
-      ],
-    ],
-    [
-      "nested field",
-      [{ op: "replace" as const, path: ["src", "value"], value: "text-asset" }],
-    ],
-    ["whole map", [{ op: "replace" as const, path: [], value: new Map() }]],
-    [
-      "ambiguous undefined record",
-      [{ op: "replace" as const, path: ["prop-1"], value: undefined }],
-    ],
-  ])(
-    "conservatively includes instances for %s prop patches",
-    (_label, patches) => {
-      expect(
-        getBuildPatchColumns([
-          transaction({ payload: [{ namespace: "props", patches }] }),
-        ])
-      ).toEqual([
-        "projectId",
-        "version",
-        "lastTransactionId",
-        "props",
-        "instances",
-      ]);
-    }
-  );
-
-  test.each([
-    [
-      "asset metadata",
-      [
-        {
-          op: "replace" as const,
-          path: ["asset-1", "description"],
-          value: "Hero image",
-        },
-        {
-          op: "replace" as const,
-          path: ["asset-1", "filename"],
-          value: "hero.png",
-        },
-        {
-          op: "replace" as const,
-          path: ["asset-1", "folderId"],
-          value: "folder-1",
-        },
-        {
-          op: "replace" as const,
-          path: ["asset-1", "meta", "width"],
-          value: 320,
-        },
-      ],
-    ],
-    ["asset removal", [{ op: "remove" as const, path: ["asset-2"] }]],
-    [
-      "asset add",
-      [
-        {
-          op: "add" as const,
-          path: ["asset-1"],
-          value: { id: "asset-1", name: "file.txt" },
-        },
-      ],
-    ],
-    [
-      "asset record replace",
-      [
-        {
-          op: "replace" as const,
-          path: ["asset-1"],
-          value: { id: "asset-1", name: "file.txt" },
-        },
-      ],
-    ],
-    [
-      "asset file swap",
-      [
-        {
-          op: "replace" as const,
-          path: ["asset-1", "name"],
-          value: "file.txt",
-        },
-      ],
-    ],
-    [
-      "asset whole map",
-      [{ op: "replace" as const, path: [], value: new Map() }],
-    ],
-  ])(
-    "conservatively includes props and instances for %s patches",
-    (_label, patches) => {
-      expect(
-        getBuildPatchColumns([
-          transaction({ payload: [{ namespace: "assets", patches }] }),
-        ])
-      ).toEqual([
-        "projectId",
-        "version",
-        "lastTransactionId",
-        "props",
-        "instances",
-      ]);
-    }
-  );
-
-  test("fails explicitly when a required Build column was not loaded for patch", async () => {
-    const missingInstancesBuild = projectBuildRow(buildRow, [
-      "projectId",
-      "version",
-      "lastTransactionId",
-      "props",
-    ]);
-    await expect(
-      createBuildPatchUpdate({
-        build: missingInstancesBuild,
-        clientVersion: 3,
-        transactions: [
-          transaction({
-            payload: [
+      "instances",
+      [...baseColumns, "props"],
+      transaction({
+        payload: [
+          {
+            namespace: "props",
+            patches: [
               {
-                namespace: "props",
-                patches: [
-                  {
-                    op: "add",
-                    path: ["src"],
-                    value: {
-                      id: "src",
-                      instanceId: "body-1",
-                      name: "src",
-                      type: "asset",
-                      value: "asset-1",
-                    },
-                  },
-                ],
+                op: "add",
+                path: ["src"],
+                value: makeProp("src", "asset", "asset-1"),
               },
             ],
-          }),
+          },
         ],
-        loadAssets: async () => ({ assets: [], changedAssetIds: new Set() }),
-      })
-    ).rejects.toThrow('Build column "instances" was not loaded for patch');
-
-    const missingPropsBuild = projectBuildRow(buildRow, [
-      "projectId",
-      "version",
-      "lastTransactionId",
-    ]);
-    await expect(
-      createBuildPatchUpdate({
-        build: missingPropsBuild,
-        clientVersion: 3,
-        transactions: [transaction()],
-        loadAssets: async () => ({ assets: [], changedAssetIds: new Set() }),
-      })
-    ).rejects.toThrow('Build column "props" was not loaded for patch');
-  });
-
-  test("keeps pages, instances, and props for instance patches to preserve Form identity and CodeText", () => {
-    expect(
-      getBuildPatchColumns([
-        transaction({
-          payload: [
-            {
-              namespace: "instances",
-              patches: [
-                {
-                  op: "replace",
-                  path: ["code", "children", 0, "value"],
-                  value: "after",
-                },
-              ],
-            },
-          ],
-        }),
-      ])
-    ).toEqual([
-      "projectId",
-      "version",
-      "lastTransactionId",
-      "pages",
-      "instances",
-      "props",
-    ]);
-  });
-
-  test("ignores empty patch arrays when computing selected columns", () => {
-    expect(
-      getBuildPatchColumns([
-        transaction({
-          payload: [
-            { namespace: "pages", patches: [] },
-            { namespace: "instances", patches: [] },
-            { namespace: "props", patches: [] },
-            { namespace: "assets", patches: [] },
-            { namespace: "styles", patches: [] },
-          ],
-        }),
-      ])
-    ).toEqual(["projectId", "version", "lastTransactionId"]);
-  });
+      }),
+    ],
+    ["props", baseColumns, transaction()],
+  ])(
+    "fails explicitly when required Build column %s was not loaded for patch",
+    async (missingColumn, loadedColumns, tx) => {
+      await expect(
+        createBuildPatchUpdate({
+          build: projectBuildRow(buildRow, loadedColumns),
+          clientVersion: 3,
+          transactions: [tx],
+          loadAssets: async () => ({ assets: [], changedAssetIds: new Set() }),
+        })
+      ).rejects.toThrow(
+        `Build column "${missingColumn}" was not loaded for patch`
+      );
+    }
+  );
 
   test("patchBuild selects only projected Build columns instead of *", async () => {
     const selectedQueries: Array<string | null> = [];
     server.use(
-      db.get("Build", ({ request }) => {
-        const select = new URL(request.url).searchParams.get("select");
-        selectedQueries.push(select);
-        const columns = (select ?? "")
-          .split(",")
-          .map((column) => column.trim());
-        return json([
-          Object.fromEntries(
-            columns.map((column) => [
-              column,
-              buildRow[column as keyof typeof buildRow],
-            ])
-          ),
-        ]);
-      }),
+      mockProjectedBuildGet(buildRow, selectedQueries),
       db.patch("Build", () => empty({ headers: { "Content-Range": "*/1" } }))
     );
 
-    const nonAssetPropResult = await patchBuild(
-      {
-        buildId: "build-1",
-        projectId: "project-1",
-        clientVersion: 3,
-        transactions: [
-          transaction({
-            payload: [
-              {
-                namespace: "props",
-                patches: [
-                  {
-                    op: "replace",
-                    path: ["prop-1"],
-                    value: {
-                      id: "prop-1",
-                      instanceId: "body-1",
-                      name: "title",
-                      type: "string",
-                      value: "Updated title",
-                    },
-                  },
-                ],
-              },
-            ],
-          }),
-        ],
-      },
-      createContext()
-    );
-    expect(nonAssetPropResult).toEqual({ status: "ok", version: 4 });
-
-    const nestedPropResult = await patchBuild(
-      {
-        buildId: "build-1",
-        projectId: "project-1",
-        clientVersion: 3,
-        transactions: [transaction()],
-      },
-      createContext()
-    );
-    expect(nestedPropResult).toEqual({ status: "ok", version: 4 });
+    const nonAssetTx = transaction({
+      payload: [
+        {
+          namespace: "props",
+          patches: [
+            {
+              op: "replace",
+              path: ["prop-1"],
+              value: makeProp("prop-1", "string", "Updated title"),
+            },
+          ],
+        },
+      ],
+    });
+    for (const tx of [nonAssetTx, transaction()]) {
+      await expect(
+        patchBuild(
+          {
+            buildId: "build-1",
+            projectId: "project-1",
+            clientVersion: 3,
+            transactions: [tx],
+          },
+          createContext()
+        )
+      ).resolves.toEqual({ status: "ok", version: 4 });
+    }
 
     expect(selectedQueries).toEqual([
       "projectId,version,lastTransactionId,props",
@@ -2514,102 +2425,37 @@ describe("build patch column projection", () => {
   test("rejects combined folder creation and missing-asset move with zero folder, asset, or build writes", async () => {
     const writes: string[] = [];
     const buildSelects: Array<string | null> = [];
-    const buildWithUnrelatedAssetProp = {
-      ...buildRow,
-      instances: JSON.stringify([
-        { id: "body-1", type: "instance", component: "Image", children: [] },
-      ]),
-      props: JSON.stringify([
-        {
-          id: "unrelated-asset-prop",
-          instanceId: "body-1",
-          name: "src",
-          type: "asset",
-          value: "existing-asset",
-        },
-      ]),
-    };
     server.use(
-      db.get("Build", ({ request }) => {
-        const select = new URL(request.url).searchParams.get("select");
-        buildSelects.push(select);
-        const columns = (select ?? "")
-          .split(",")
-          .map((column) => column.trim());
-        return json([
-          Object.fromEntries(
-            columns.map((column) => [
-              column,
-              buildWithUnrelatedAssetProp[
-                column as keyof typeof buildWithUnrelatedAssetProp
-              ],
-            ])
-          ),
-        ]);
-      }),
+      mockProjectedBuildGet(
+        {
+          ...buildRow,
+          instances: JSON.stringify([
+            {
+              id: "body-1",
+              type: "instance",
+              component: "Image",
+              children: [],
+            },
+          ]),
+          props: JSON.stringify([makeProp("src", "asset", "existing-asset")]),
+        },
+        buildSelects
+      ),
       db.get("Asset", () => json([])),
       db.get("AssetFolder", () => json([])),
-      db.post("AssetFolder", () => {
-        writes.push("AssetFolder.insert");
-        return json([]);
-      }),
-      db.patch("AssetFolder", () => {
-        writes.push("AssetFolder.update");
-        return empty();
-      }),
-      db.delete("AssetFolder", () => {
-        writes.push("AssetFolder.delete");
-        return json([]);
-      }),
-      db.post("Asset", () => {
-        writes.push("Asset.insert");
-        return empty();
-      }),
-      db.patch("Asset", () => {
-        writes.push("Asset.update");
-        return empty();
-      }),
-      db.delete("Asset", () => {
-        writes.push("Asset.delete");
-        return empty();
-      }),
-      db.patch("Build", () => {
-        writes.push("Build.update");
-        return empty({ headers: { "Content-Range": "*/1" } });
-      })
+      ...(["AssetFolder", "Asset"] as const).flatMap((table) => [
+        db.post(table, () => (writes.push(`${table}.insert`), json([]))),
+        db.patch(table, () => (writes.push(`${table}.update`), empty())),
+        db.delete(table, () => (writes.push(`${table}.delete`), json([]))),
+      ]),
+      db.patch(
+        "Build",
+        () => (
+          writes.push("Build.update"),
+          empty({ headers: { "Content-Range": "*/1" } })
+        )
+      )
     );
-
-    const transactions = [
-      transaction({
-        payload: [
-          {
-            namespace: "assetFolders",
-            patches: [
-              {
-                op: "add",
-                path: ["folder-1"],
-                value: {
-                  id: "folder-1",
-                  projectId: "project-1",
-                  name: "Folder",
-                  createdAt: buildRow.createdAt,
-                },
-              },
-            ],
-          },
-          {
-            namespace: "assets",
-            patches: [
-              {
-                op: "replace",
-                path: ["missing-asset", "folderId"],
-                value: "folder-1",
-              },
-            ],
-          },
-        ],
-      }),
-    ];
 
     await expect(
       patchBuild(
@@ -2617,7 +2463,37 @@ describe("build patch column projection", () => {
           buildId: "build-1",
           projectId: "project-1",
           clientVersion: 3,
-          transactions,
+          transactions: [
+            transaction({
+              payload: [
+                {
+                  namespace: "assetFolders",
+                  patches: [
+                    {
+                      op: "add",
+                      path: ["folder-1"],
+                      value: {
+                        id: "folder-1",
+                        projectId: "project-1",
+                        name: "Folder",
+                        createdAt: buildRow.createdAt,
+                      },
+                    },
+                  ],
+                },
+                {
+                  namespace: "assets",
+                  patches: [
+                    {
+                      op: "replace",
+                      path: ["missing-asset", "folderId"],
+                      value: "folder-1",
+                    },
+                  ],
+                },
+              ],
+            }),
+          ],
           assetStore: {
             readFile: async () => {
               throw new Error("Unexpected asset content read");
@@ -2632,48 +2508,6 @@ describe("build patch column projection", () => {
       "projectId,version,lastTransactionId,props,instances",
     ]);
     expect(writes).toEqual([]);
-  });
-
-  test("conservatively includes props and instances when assetFolders and metadata-only assets are combined", () => {
-    expect(
-      getBuildPatchColumns([
-        transaction({
-          payload: [
-            {
-              namespace: "assetFolders",
-              patches: [
-                {
-                  op: "add",
-                  path: ["folder-1"],
-                  value: {
-                    id: "folder-1",
-                    projectId: "project-1",
-                    name: "Images",
-                    createdAt: buildRow.createdAt,
-                  },
-                },
-              ],
-            },
-            {
-              namespace: "assets",
-              patches: [
-                {
-                  op: "replace",
-                  path: ["asset-1", "folderId"],
-                  value: "folder-1",
-                },
-              ],
-            },
-          ],
-        }),
-      ])
-    ).toEqual([
-      "projectId",
-      "version",
-      "lastTransactionId",
-      "props",
-      "instances",
-    ]);
   });
 
   test("handles stale projected rows for both matching retry id and conflicting transaction id with zero writes", async () => {
@@ -2693,71 +2527,41 @@ describe("build patch column projection", () => {
       })
     );
     const baseOnlyBuild = projectBuildRow(
-      {
-        ...buildRow,
-        version: 4,
-        lastTransactionId: "tx-saved",
-      },
-      ["projectId", "version", "lastTransactionId"]
+      { ...buildRow, version: 4, lastTransactionId: "tx-saved" },
+      baseColumns
     );
     expect(baseOnlyBuild.instances).toBeUndefined();
     expect(baseOnlyBuild.props).toBeUndefined();
 
-    const retryResult = await patchLoadedBuild(
+    const instancePayload: BuildPatchTransaction["payload"] = [
       {
-        build: baseOnlyBuild,
-        buildId: "build-1",
-        projectId: "project-1",
-        clientVersion: 3,
-        transactions: [
-          transaction({
-            id: "tx-saved",
-            payload: [
-              {
-                namespace: "instances",
-                patches: [
-                  {
-                    op: "replace",
-                    path: ["body-1", "children", 0, "value"],
-                    value: "Updated",
-                  },
-                ],
-              },
-            ],
-          }),
+        namespace: "instances",
+        patches: [
+          {
+            op: "replace",
+            path: ["body-1", "children", 0, "value"],
+            value: "U",
+          },
         ],
       },
-      createContext()
-    );
-    expect(retryResult).toMatchObject({ status: "ok", version: 4 });
-
-    const conflictResult = await patchLoadedBuild(
-      {
-        build: baseOnlyBuild,
-        buildId: "build-1",
-        projectId: "project-1",
-        clientVersion: 3,
-        transactions: [
-          transaction({
-            id: "tx-conflict",
-            payload: [
-              {
-                namespace: "instances",
-                patches: [
-                  {
-                    op: "replace",
-                    path: ["body-1", "children", 0, "value"],
-                    value: "Updated",
-                  },
-                ],
-              },
-            ],
-          }),
-        ],
-      },
-      createContext()
-    );
-    expect(conflictResult).toEqual(singlePlayerVersionMismatchResult);
+    ];
+    for (const [id, expected] of [
+      ["tx-saved", { status: "ok", version: 4 }],
+      ["tx-conflict", singlePlayerVersionMismatchResult],
+    ] as const) {
+      await expect(
+        patchLoadedBuild(
+          {
+            build: baseOnlyBuild,
+            buildId: "build-1",
+            projectId: "project-1",
+            clientVersion: 3,
+            transactions: [transaction({ id, payload: instancePayload })],
+          },
+          createContext()
+        )
+      ).resolves.toMatchObject(expected);
+    }
     expect(writes).toEqual([]);
   });
 });

@@ -132,31 +132,12 @@ const createContext = (
   };
 };
 
-const defaultPatchesByNamespace: Record<string, unknown[]> = {
-  pages: [{ op: "add", path: ["meta", "siteName"], value: "Site" }],
-  instances: [
-    { op: "replace", path: ["body-1", "children", 0, "value"], value: "Text" },
-  ],
-  props: [{ op: "replace", path: ["prop-1", "value"], value: "New title" }],
-  assets: [
-    {
-      op: "add",
-      path: ["asset-1"],
-      value: { id: "asset-1", name: "post.md" },
-    },
-  ],
-  resources: [{ op: "replace", path: ["posts", "name"], value: "Articles" }],
-  assetFolders: [{ op: "replace", path: ["folder-1", "name"], value: "News" }],
-};
-
 const transaction = (id: string, namespace = "props") => ({
   id,
   payload: [
     {
       namespace,
-      patches: defaultPatchesByNamespace[namespace] ?? [
-        { op: "replace", path: ["item-1"], value: {} },
-      ],
+      patches: [{ op: "replace", path: ["item-1", "value"], value: "updated" }],
     },
   ],
 });
@@ -213,115 +194,111 @@ describe("applyPatchRequest", () => {
     }
   );
 
-  test("omits props for pages-only saves while keeping pages and instances", async () => {
-    const entry = {
-      ...patch.entries[0],
-      transaction: transaction("pages-save", "pages") as never,
-    };
-    authorizePatchEntries.mockResolvedValue({
-      authorized: [{ entry, context: { writer: 1 } }],
-      rejected: [],
-    });
-    patchLoadedBuild.mockImplementation(async ({ build }) => ({
-      status: "ok",
-      version: 4,
-      build: { ...build, version: 4 },
-    }));
-    const context = createContext();
-    await expect(
-      applyPatchRequest(context, { ...patch, entries: [entry] })
-    ).resolves.toMatchObject({ status: "ok" });
-    expect(context.selectedColumns).toEqual([
-      "projectId, version",
+  test.each([
+    [
+      "pages-only saves",
+      [
+        {
+          namespace: "pages",
+          patches: [{ op: "add", path: ["meta", "siteName"], value: "Site" }],
+        },
+      ],
       "projectId, version, lastTransactionId, pages, instances",
-    ]);
-  });
-
-  test("omits instances for non-asset top-level prop saves and keeps instances for ambiguous or asset prop saves", async () => {
-    const nonAssetEntry = {
-      ...patch.entries[0],
-      transaction: {
-        id: "tx-non-asset-prop",
-        payload: [
-          {
-            namespace: "props",
-            patches: [
-              {
-                op: "add",
-                path: ["prop-1"],
-                value: {
-                  id: "prop-1",
-                  instanceId: "body-1",
-                  name: "title",
-                  type: "string",
-                  value: "Hello",
-                },
-              },
-              { op: "remove", path: ["prop-2"] },
-            ],
-          },
-        ],
-      } as never,
-    };
-    const assetPropEntry = {
-      ...patch.entries[0],
-      transaction: {
-        id: "tx-asset-prop",
-        payload: [
-          {
-            namespace: "props",
-            patches: [
-              {
-                op: "add",
-                path: ["src"],
-                value: {
-                  id: "src",
-                  instanceId: "img-1",
-                  name: "src",
-                  type: "asset",
-                  value: "asset-1",
-                },
-              },
-            ],
-          },
-        ],
-      } as never,
-    };
-    const nestedPropEntry = {
-      ...patch.entries[0],
-      transaction: {
-        id: "tx-nested-prop",
-        payload: [
-          {
-            namespace: "props",
-            patches: [
-              { op: "replace", path: ["prop-1", "value"], value: "Updated" },
-            ],
-          },
-        ],
-      } as never,
-    };
-    patchLoadedBuild.mockImplementation(async ({ build }) => ({
-      status: "ok",
-      version: 4,
-      build: { ...build, version: 4 },
-    }));
-
-    for (const [entry, expectedColumns] of [
-      [nonAssetEntry, "projectId, version, lastTransactionId, props"],
+    ],
+    [
+      "non-asset top-level prop saves",
       [
-        assetPropEntry,
-        "projectId, version, lastTransactionId, props, instances",
+        {
+          namespace: "props",
+          patches: [
+            {
+              op: "add",
+              path: ["prop-1"],
+              value: {
+                id: "prop-1",
+                instanceId: "body-1",
+                name: "title",
+                type: "string",
+                value: "Hello",
+              },
+            },
+            { op: "remove", path: ["prop-2"] },
+          ],
+        },
       ],
+      "projectId, version, lastTransactionId, props",
+    ],
+    [
+      "asset prop saves",
       [
-        nestedPropEntry,
-        "projectId, version, lastTransactionId, props, instances",
+        {
+          namespace: "props",
+          patches: [
+            {
+              op: "add",
+              path: ["src"],
+              value: {
+                id: "src",
+                instanceId: "img-1",
+                name: "src",
+                type: "asset",
+                value: "asset-1",
+              },
+            },
+          ],
+        },
       ],
-    ] as const) {
+      "projectId, version, lastTransactionId, props, instances",
+    ],
+    [
+      "nested prop saves",
+      [
+        {
+          namespace: "props",
+          patches: [{ op: "replace", path: ["prop-1", "value"], value: "Hi" }],
+        },
+      ],
+      "projectId, version, lastTransactionId, props, instances",
+    ],
+    [
+      "metadata asset saves",
+      [
+        {
+          namespace: "assets",
+          patches: [
+            { op: "replace", path: ["asset-1", "description"], value: "Alt" },
+            { op: "replace", path: ["asset-1", "filename"], value: "hero.png" },
+            { op: "remove", path: ["asset-2"] },
+          ],
+        },
+      ],
+      "projectId, version, lastTransactionId, props, instances",
+    ],
+    [
+      "empty patch payloads",
+      [
+        { namespace: "pages", patches: [] },
+        { namespace: "instances", patches: [] },
+        { namespace: "props", patches: [] },
+      ],
+      "projectId, version, lastTransactionId",
+    ],
+  ])(
+    "selects projected Build columns for %s",
+    async (_label, payload, expectedColumns) => {
+      const entry = {
+        ...patch.entries[0],
+        transaction: { id: "tx-projected", payload } as never,
+      };
       authorizePatchEntries.mockResolvedValueOnce({
         authorized: [{ entry, context: { writer: 1 } }],
         rejected: [],
       });
+      patchLoadedBuild.mockImplementation(async ({ build }) => ({
+        status: "ok",
+        version: 4,
+        build: { ...build, version: 4 },
+      }));
       const context = createContext();
       await expect(
         applyPatchRequest(context, { ...patch, entries: [entry] })
@@ -331,71 +308,7 @@ describe("applyPatchRequest", () => {
         expectedColumns,
       ]);
     }
-  });
-
-  test("selects props and instances for metadata asset saves while omitting data columns for empty payloads", async () => {
-    const metadataEntry = {
-      ...patch.entries[0],
-      transaction: {
-        id: "tx-asset-meta",
-        payload: [
-          {
-            namespace: "assets",
-            patches: [
-              {
-                op: "replace",
-                path: ["asset-1", "description"],
-                value: "Alt text",
-              },
-              {
-                op: "replace",
-                path: ["asset-1", "filename"],
-                value: "hero.png",
-              },
-              { op: "remove", path: ["asset-2"] },
-            ],
-          },
-        ],
-      } as never,
-    };
-    const emptyEntry = {
-      ...patch.entries[0],
-      transaction: {
-        id: "tx-empty",
-        payload: [
-          { namespace: "pages", patches: [] },
-          { namespace: "instances", patches: [] },
-          { namespace: "props", patches: [] },
-        ],
-      } as never,
-    };
-    patchLoadedBuild.mockImplementation(async ({ build }) => ({
-      status: "ok",
-      version: 4,
-      build: { ...build, version: 4 },
-    }));
-
-    for (const [entry, expectedColumns] of [
-      [
-        metadataEntry,
-        "projectId, version, lastTransactionId, props, instances",
-      ],
-      [emptyEntry, "projectId, version, lastTransactionId"],
-    ] as const) {
-      authorizePatchEntries.mockResolvedValueOnce({
-        authorized: [{ entry, context: { writer: 1 } }],
-        rejected: [],
-      });
-      const context = createContext();
-      await expect(
-        applyPatchRequest(context, { ...patch, entries: [entry] })
-      ).resolves.toMatchObject({ status: "ok" });
-      expect(context.selectedColumns).toEqual([
-        "projectId, version",
-        expectedColumns,
-      ]);
-    }
-  });
+  );
 
   test("keeps full projected namespace columns for multi-entry stale batches", async () => {
     const firstEntry = {
@@ -459,69 +372,51 @@ describe("applyPatchRequest", () => {
     ]);
   });
 
-  test("loads only base columns and uses real patchLoadedBuild for stale matching retry and conflicting ids with zero writes", async () => {
-    patchLoadedBuild.mockImplementation((...args: unknown[]) =>
-      realPatchLoadedBuild.current(...args)
-    );
+  test.each([
+    [
+      "matching retry id",
+      "tx-retry",
+      {
+        status: "ok",
+        version: 4,
+        entries: [{ seq: 1, transactionId: "tx-retry", status: "accepted" }],
+      },
+    ],
+    ["conflicting id", "tx-different", singlePlayerVersionMismatchResult],
+  ])(
+    "loads only base columns and uses real patchLoadedBuild for stale %s with zero writes",
+    async (_label, transactionId, expectedResult) => {
+      patchLoadedBuild.mockImplementation((...args: unknown[]) =>
+        realPatchLoadedBuild.current(...args)
+      );
+      const entry = {
+        ...patch.entries[0],
+        transaction: transaction(transactionId, "instances") as never,
+      };
+      const context = createContext({
+        ...buildRow,
+        version: 4,
+        lastTransactionId: "tx-retry",
+      });
+      authorizePatchEntries.mockResolvedValueOnce({
+        authorized: [{ entry, context }],
+        rejected: [],
+      });
 
-    const retryEntry = {
-      ...patch.entries[0],
-      transaction: transaction("tx-retry", "instances") as never,
-    };
-    const retryContext = createContext({
-      ...buildRow,
-      version: 4,
-      lastTransactionId: "tx-retry",
-    });
-    authorizePatchEntries.mockResolvedValueOnce({
-      authorized: [{ entry: retryEntry, context: retryContext }],
-      rejected: [],
-    });
-
-    await expect(
-      applyPatchRequest(retryContext, {
-        ...patch,
-        clientVersion: 3,
-        entries: [retryEntry],
-      })
-    ).resolves.toEqual({
-      status: "ok",
-      version: 4,
-      entries: [{ seq: 1, transactionId: "tx-retry", status: "accepted" }],
-    });
-    expect(retryContext.selectedColumns).toEqual([
-      "projectId, version",
-      "projectId, version, lastTransactionId",
-    ]);
-    expect(retryContext.writes).toEqual([]);
-
-    const conflictEntry = {
-      ...patch.entries[0],
-      transaction: transaction("tx-different", "instances") as never,
-    };
-    const conflictContext = createContext({
-      ...buildRow,
-      version: 4,
-      lastTransactionId: "tx-retry",
-    });
-    authorizePatchEntries.mockResolvedValueOnce({
-      authorized: [{ entry: conflictEntry, context: conflictContext }],
-      rejected: [],
-    });
-
-    await expect(
-      applyPatchRequest(conflictContext, {
-        ...patch,
-        clientVersion: 3,
-        entries: [conflictEntry],
-      })
-    ).resolves.toEqual(singlePlayerVersionMismatchResult);
-    expect(conflictContext.selectedColumns).toEqual([
-      "projectId, version",
-      "projectId, version, lastTransactionId",
-    ]);
-    expect(conflictContext.writes).toEqual([]);
-  });
+      await expect(
+        applyPatchRequest(context, {
+          ...patch,
+          clientVersion: 3,
+          entries: [entry],
+        })
+      ).resolves.toEqual(expectedResult);
+      expect(context.selectedColumns).toEqual([
+        "projectId, version",
+        "projectId, version, lastTransactionId",
+      ]);
+      expect(context.writes).toEqual([]);
+    }
+  );
 
   test("forwards a combined resource and asset patch", async () => {
     const combinedEntry = {
