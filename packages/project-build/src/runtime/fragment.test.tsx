@@ -2392,5 +2392,407 @@ describe("keyframes", () => {
         ],
       }).success
     ).toBe(false);
+
+    // Local styleSourceId shared between :root and a non-root instance rejected
+    expect(
+      webstudioFragmentMutationInput.safeParse({
+        ...baseFragment,
+        styleSources: [{ type: "local", id: "shared-local" }],
+        styleSourceSelections: [
+          { instanceId: ROOT_INSTANCE_ID, values: ["shared-local"] },
+          { instanceId: "box", values: ["shared-local"] },
+        ],
+        styles: [
+          {
+            styleSourceId: "shared-local",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: createOpacityKeyframes(0, 1),
+          },
+        ],
+      }).success
+    ).toBe(false);
+  });
+
+  test("treats same-name @keyframes as a cross-breakpoint family for detection, ours, theirs (removing stale variants), and keepBoth", () => {
+    const mobileBp = { id: "mobile", label: "Mobile", maxWidth: 767 };
+    const makeTarget = (
+      variants: Array<{ breakpointId: string; from: number; to: number }>
+    ) => {
+      const { targetData, baseBreakpointId } =
+        createTargetDataWithBaseBreakpoint();
+      targetData.breakpoints.set(mobileBp.id, mobileBp);
+      targetData.styleSources.set("root-local", {
+        type: "local",
+        id: "root-local",
+      });
+      targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+        instanceId: ROOT_INSTANCE_ID,
+        values: ["root-local"],
+      });
+      const keepUntouched: StyleDecl = {
+        styleSourceId: "root-local",
+        breakpointId: baseBreakpointId,
+        property: "@keyframes keepMe",
+        value: createOpacityKeyframes(0, 1),
+      };
+      targetData.styles.set(getStyleDeclKey(keepUntouched), keepUntouched);
+      for (const variant of variants) {
+        const decl: StyleDecl = {
+          styleSourceId: "root-local",
+          breakpointId: variant.breakpointId,
+          property: "@keyframes fadeIn",
+          value: createOpacityKeyframes(variant.from, variant.to),
+        };
+        targetData.styles.set(getStyleDeclKey(decl), decl);
+      }
+      return { targetData, baseBreakpointId };
+    };
+
+    const makeIncoming = (
+      variants: Array<{ breakpointId: string; from: number; to: number }>
+    ): WebstudioFragment => ({
+      children: [{ type: "id", value: "box" }],
+      instances: [
+        { type: "instance", id: "box", component: "Box", children: [] },
+      ],
+      props: [],
+      dataSources: [],
+      resources: [],
+      breakpoints: [
+        { id: "in-base", label: "Base" },
+        { ...mobileBp, id: "in-mobile" },
+      ],
+      assets: [],
+      styleSources: [
+        { type: "local", id: "in-root" },
+        { type: "local", id: "in-box" },
+      ],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["in-root"] },
+        { instanceId: "box", values: ["in-box"] },
+      ],
+      styles: [
+        ...variants.map((variant) => ({
+          styleSourceId: "in-root",
+          breakpointId:
+            variant.breakpointId === "base" ? "in-base" : "in-mobile",
+          property: "@keyframes fadeIn" as const,
+          value: createOpacityKeyframes(variant.from, variant.to),
+        })),
+        {
+          styleSourceId: "in-box",
+          breakpointId: "in-base",
+          property: "animationName",
+          value: { type: "unparsed", value: "fadeIn" },
+        },
+      ],
+    });
+
+    const getFadeInBreakpoints = (data: WebstudioData) =>
+      Array.from(data.styles.values())
+        .filter((style) => style.property === "@keyframes fadeIn")
+        .map((style) => ({
+          breakpointId: style.breakpointId,
+          value: style.value,
+        }))
+        .sort((a, b) => a.breakpointId.localeCompare(b.breakpointId));
+
+    // 1. Target base-only vs incoming mobile-only
+    {
+      const { baseBreakpointId } = createTargetDataWithBaseBreakpoint();
+      const { targetData: target } = makeTarget([
+        { breakpointId: baseBreakpointId, from: 0, to: 1 },
+      ]);
+      const incoming = makeIncoming([
+        { breakpointId: "mobile", from: 0.2, to: 1 },
+      ]);
+
+      expect(
+        detectFragmentRootStyleConflicts({
+          fragment: incoming,
+          targetData: target,
+        })
+      ).toHaveLength(1);
+
+      // "ours" keeps target base-only
+      const oursTarget = structuredClone(target);
+      insertWebstudioFragmentCopy({
+        data: oursTarget,
+        fragment: resolveFragmentRootStyleConflicts({
+          fragment: incoming,
+          targetData: oursTarget,
+          resolution: "ours",
+        }),
+        availableVariables: [],
+        projectId: "p1",
+      });
+      expect(getFadeInBreakpoints(oursTarget)).toEqual([
+        { breakpointId: baseBreakpointId, value: createOpacityKeyframes(0, 1) },
+      ]);
+
+      // "theirs" removes stale target base variant and writes incoming mobile-only
+      const theirsTarget = structuredClone(target);
+      insertWebstudioFragmentCopy({
+        data: theirsTarget,
+        fragment: resolveFragmentRootStyleConflicts({
+          fragment: incoming,
+          targetData: theirsTarget,
+          resolution: "theirs",
+        }),
+        availableVariables: [],
+        projectId: "p1",
+      });
+      expect(getFadeInBreakpoints(theirsTarget)).toEqual([
+        { breakpointId: "mobile", value: createOpacityKeyframes(0.2, 1) },
+      ]);
+      expect(
+        Array.from(theirsTarget.styles.values()).some(
+          (style) => style.property === "@keyframes keepMe"
+        )
+      ).toBe(true);
+
+      // "keepBoth" keeps target base fadeIn and renames incoming mobile variant to fadeIn-1
+      const bothTarget = structuredClone(target);
+      insertWebstudioFragmentCopy({
+        data: bothTarget,
+        fragment: resolveFragmentRootStyleConflicts({
+          fragment: incoming,
+          targetData: bothTarget,
+          resolution: "keepBoth",
+        }),
+        availableVariables: [],
+        projectId: "p1",
+      });
+      expect(getFadeInBreakpoints(bothTarget)).toEqual([
+        { breakpointId: baseBreakpointId, value: createOpacityKeyframes(0, 1) },
+      ]);
+      expect(
+        Array.from(bothTarget.styles.values()).filter(
+          (style) => style.property === "@keyframes fadeIn-1"
+        )
+      ).toHaveLength(1);
+    }
+
+    // 2. Target mobile-only vs incoming base-only
+    {
+      const { targetData, baseBreakpointId } = makeTarget([
+        { breakpointId: "mobile", from: 0.3, to: 1 },
+      ]);
+      const incoming = makeIncoming([
+        { breakpointId: "base", from: 0.1, to: 1 },
+      ]);
+
+      expect(
+        detectFragmentRootStyleConflicts({ fragment: incoming, targetData })
+      ).toHaveLength(1);
+
+      const theirsTarget = structuredClone(targetData);
+      insertWebstudioFragmentCopy({
+        data: theirsTarget,
+        fragment: resolveFragmentRootStyleConflicts({
+          fragment: incoming,
+          targetData: theirsTarget,
+          resolution: "theirs",
+        }),
+        availableVariables: [],
+        projectId: "p1",
+      });
+      expect(getFadeInBreakpoints(theirsTarget)).toEqual([
+        {
+          breakpointId: baseBreakpointId,
+          value: createOpacityKeyframes(0.1, 1),
+        },
+      ]);
+    }
+
+    // 3. Target base+mobile vs incoming base-only (even when base values match!)
+    {
+      const { baseBreakpointId } = createTargetDataWithBaseBreakpoint();
+      const { targetData } = makeTarget([
+        { breakpointId: baseBreakpointId, from: 0, to: 1 },
+        { breakpointId: "mobile", from: 0.5, to: 1 },
+      ]);
+      const incoming = makeIncoming([{ breakpointId: "base", from: 0, to: 1 }]);
+
+      expect(
+        detectFragmentRootStyleConflicts({ fragment: incoming, targetData })
+      ).toHaveLength(1);
+
+      const theirsTarget = structuredClone(targetData);
+      insertWebstudioFragmentCopy({
+        data: theirsTarget,
+        fragment: resolveFragmentRootStyleConflicts({
+          fragment: incoming,
+          targetData: theirsTarget,
+          resolution: "theirs",
+        }),
+        availableVariables: [],
+        projectId: "p1",
+      });
+      // Stale mobile variant absent in incoming fragment is removed
+      expect(getFadeInBreakpoints(theirsTarget)).toEqual([
+        { breakpointId: baseBreakpointId, value: createOpacityKeyframes(0, 1) },
+      ]);
+    }
+
+    // 4. Target base-only vs incoming base+mobile (even when base values match!)
+    {
+      const { baseBreakpointId } = createTargetDataWithBaseBreakpoint();
+      const { targetData } = makeTarget([
+        { breakpointId: baseBreakpointId, from: 0, to: 1 },
+      ]);
+      const incoming = makeIncoming([
+        { breakpointId: "base", from: 0, to: 1 },
+        { breakpointId: "mobile", from: 0.5, to: 1 },
+      ]);
+
+      expect(
+        detectFragmentRootStyleConflicts({ fragment: incoming, targetData })
+      ).toHaveLength(1);
+
+      const oursTarget = structuredClone(targetData);
+      insertWebstudioFragmentCopy({
+        data: oursTarget,
+        fragment: resolveFragmentRootStyleConflicts({
+          fragment: incoming,
+          targetData: oursTarget,
+          resolution: "ours",
+        }),
+        availableVariables: [],
+        projectId: "p1",
+      });
+      expect(getFadeInBreakpoints(oursTarget)).toEqual([
+        { breakpointId: baseBreakpointId, value: createOpacityKeyframes(0, 1) },
+      ]);
+    }
+
+    // 5. Identical base+mobile family produces zero conflicts
+    {
+      const { baseBreakpointId } = createTargetDataWithBaseBreakpoint();
+      const { targetData } = makeTarget([
+        { breakpointId: baseBreakpointId, from: 0, to: 1 },
+        { breakpointId: "mobile", from: 0.5, to: 1 },
+      ]);
+      const incoming = makeIncoming([
+        { breakpointId: "base", from: 0, to: 1 },
+        { breakpointId: "mobile", from: 0.5, to: 1 },
+      ]);
+
+      expect(
+        detectFragmentRootStyleConflicts({ fragment: incoming, targetData })
+      ).toEqual([]);
+    }
+  });
+
+  test("detects root style and @keyframes conflicts for differing asset-valued images while allowing identical asset ids", () => {
+    const { targetData, baseBreakpointId } =
+      createTargetDataWithBaseBreakpoint();
+    targetData.styleSources.set("root-local", {
+      type: "local",
+      id: "root-local",
+    });
+    targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    const makeAssetImage = (assetId: string): StyleDecl["value"] => ({
+      type: "image",
+      value: { type: "asset", value: assetId },
+    });
+    const makeAssetKeyframes = (assetId: string): StyleDecl["value"] => ({
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { backgroundImage: makeAssetImage(assetId) },
+        },
+        {
+          offset: 1,
+          styles: { backgroundImage: makeAssetImage(assetId) },
+        },
+      ],
+    });
+    const existingBg: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: baseBreakpointId,
+      property: "backgroundImage",
+      value: makeAssetImage("asset-existing"),
+    };
+    const existingKf: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: baseBreakpointId,
+      property: "@keyframes bgSwap",
+      value: makeAssetKeyframes("asset-existing"),
+    };
+    targetData.styles.set(getStyleDeclKey(existingBg), existingBg);
+    targetData.styles.set(getStyleDeclKey(existingKf), existingKf);
+
+    const makeIncomingFragment = (
+      bgValue: StyleDecl["value"],
+      kfValue: StyleDecl["value"]
+    ): WebstudioFragment => ({
+      children: [],
+      instances: [],
+      props: [],
+      dataSources: [],
+      resources: [],
+      breakpoints: [{ id: "in-base", label: "Base" }],
+      assets: [],
+      styleSources: [{ type: "local", id: "in-root" }],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["in-root"] },
+      ],
+      styles: [
+        {
+          styleSourceId: "in-root",
+          breakpointId: "in-base",
+          property: "backgroundImage",
+          value: bgValue,
+        },
+        {
+          styleSourceId: "in-root",
+          breakpointId: "in-base",
+          property: "@keyframes bgSwap",
+          value: kfValue,
+        },
+      ],
+    });
+
+    // Different asset IDs must report conflicts for both :root style and @keyframes stop
+    const differingConflicts = detectFragmentRootStyleConflicts({
+      fragment: makeIncomingFragment(
+        makeAssetImage("asset-incoming"),
+        makeAssetKeyframes("asset-incoming")
+      ),
+      targetData,
+    });
+    expect(differingConflicts.map((c) => c.incomingStyle.property)).toEqual([
+      "backgroundImage",
+      "@keyframes bgSwap",
+    ]);
+
+    // Asset vs keyword "none" must also report a conflict
+    const noneConflicts = detectFragmentRootStyleConflicts({
+      fragment: makeIncomingFragment(
+        { type: "keyword", value: "none" },
+        makeAssetKeyframes("asset-existing")
+      ),
+      targetData,
+    });
+    expect(noneConflicts.map((c) => c.incomingStyle.property)).toEqual([
+      "backgroundImage",
+    ]);
+
+    // Identical asset IDs produce zero conflicts
+    expect(
+      detectFragmentRootStyleConflicts({
+        fragment: makeIncomingFragment(
+          makeAssetImage("asset-existing"),
+          makeAssetKeyframes("asset-existing")
+        ),
+        targetData,
+      })
+    ).toEqual([]);
   });
 });

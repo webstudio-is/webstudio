@@ -1664,7 +1664,12 @@ export const parseMediaQuery = (
   mediaQuery: string,
   options: { preserveNonPixelWidth?: boolean } = {}
 ): undefined | ParsedBreakpoint => {
-  const ast = csstree.parse(mediaQuery, { context: "mediaQuery" });
+  let ast: csstree.CssNode;
+  try {
+    ast = csstree.parse(mediaQuery, { context: "mediaQuery" });
+  } catch {
+    return;
+  }
   let minWidth: undefined | number;
   let maxWidth: undefined | number;
   let currentWidthProperty: undefined | "minWidth" | "maxWidth";
@@ -2135,6 +2140,19 @@ export const normalizeSupportedMediaPrelude = (
   prelude: csstree.Atrule["prelude"]
 ): { valid: boolean; breakpoint?: string } =>
   normalizeMediaPrelude(prelude, { strict: true });
+
+export const isExtractableCssRuleMediaPrelude = (
+  prelude: csstree.Atrule["prelude"]
+): boolean => {
+  const normalized = normalizeMediaPrelude(prelude, { strict: false });
+  if (normalized.valid === false) {
+    return false;
+  }
+  if (normalized.breakpoint === undefined) {
+    return true;
+  }
+  return parseMediaQuery(normalized.breakpoint) !== undefined;
+};
 
 const getMediaBreakpointFromStack = (
   mediaStack: csstree.Atrule[],

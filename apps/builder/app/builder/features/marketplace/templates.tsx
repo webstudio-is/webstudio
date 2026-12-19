@@ -42,6 +42,7 @@ import {
   resolveTokenConflicts,
 } from "~/shared/resolve-token-conflicts";
 import { resolveRootStyleConflicts } from "~/shared/resolve-root-style-conflicts";
+import { resolveFragmentRootStyleConflictsInteractive } from "~/shared/copy-paste/fragment-utils";
 
 const isBody = (instance: Instance) =>
   instance.component === "Body" ||
@@ -75,11 +76,21 @@ const insertSection = async ({
     if (insertable.position === "end") {
       insertable.position = "after";
     }
-    const conflictResolution = await resolveFragmentTokenConflicts(fragment);
+    const resolvedFragment =
+      await resolveFragmentRootStyleConflictsInteractive(fragment);
+    if (resolvedFragment === undefined) {
+      return;
+    }
+    const conflictResolution =
+      await resolveFragmentTokenConflicts(resolvedFragment);
     if (conflictResolution === "cancel") {
       return;
     }
-    await insertWebstudioFragmentAt(fragment, insertable, conflictResolution);
+    await insertWebstudioFragmentAt(
+      resolvedFragment,
+      insertable,
+      conflictResolution
+    );
   }
 };
 

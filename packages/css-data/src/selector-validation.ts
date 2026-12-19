@@ -172,11 +172,7 @@ export const validateSelector = (
       pseudoClassNames.every((name) => isKnownSelector(name, pseudoElements))
     ) {
       // Keep the legacy single-colon pseudo-element classification.
-      return {
-        success: true,
-        type: "pseudo-element",
-        ...parts,
-      };
+      return { success: true, type: "pseudo-element", ...parts };
     }
     if (isTagSelector && stateNodes[0]?.type === "TypeSelector") {
       return {
@@ -192,11 +188,7 @@ export const validateSelector = (
       // Validate that the pseudo-element actually exists
       // Some pseudo-elements are functional (e.g., ::part(), ::slotted())
       // The list includes both "part" and "part()" variants
-      return {
-        success: true,
-        type: "pseudo-element",
-        ...parts,
-      };
+      return { success: true, type: "pseudo-element", ...parts };
     }
 
     if (pseudoClassNames.length > 0) {
@@ -205,25 +197,13 @@ export const validateSelector = (
       if (
         pseudoClassNames.every((name) => isKnownSelector(name, pseudoElements))
       ) {
-        return {
-          success: true,
-          type: "pseudo-element",
-          ...parts,
-        };
+        return { success: true, type: "pseudo-element", ...parts };
       }
-      return {
-        success: true,
-        type: "pseudo-class",
-        ...parts,
-      };
+      return { success: true, type: "pseudo-class", ...parts };
     }
 
     if (foundAttribute) {
-      return {
-        success: true,
-        type: "attribute",
-        ...parts,
-      };
+      return { success: true, type: "attribute", ...parts };
     }
 
     // If we get here, something unexpected happened

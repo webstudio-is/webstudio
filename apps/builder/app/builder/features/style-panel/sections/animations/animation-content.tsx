@@ -1,13 +1,9 @@
 import { Fragment } from "react";
-import { useStore } from "@nanostores/react";
 import {
   Flex,
   Grid,
-  Link,
   PanelContent,
   ScrollArea,
-  Separator,
-  Text,
   theme,
 } from "@webstudio-is/design-system";
 import {
@@ -19,10 +15,8 @@ import {
 import { PropertyLabel } from "../../property-label";
 import { CssValueInputContainer } from "../../shared/css-value-input";
 import {
-  $availableKeyframeNames,
   $availableUnitVariables,
   $availableVariables,
-  jumpToGlobalRootKeyframes,
   useComputedStyles,
 } from "../../shared/model";
 import { useReadonly } from "../../shared/readonly";
@@ -32,12 +26,16 @@ import {
 } from "../../shared/use-style-data";
 import {
   animationLongHandProperties,
+  clearAnimationEntryName,
   getAlignedPropertyLayers,
+  getAnimationEntryCount,
   getAnimationItemName,
   getAnimationNameLayers,
+  isAnimationEntryHidden,
   resetAnimationEntryName,
   selectAnimationEntryName,
   setAnimationLayerItem,
+  withoutHiddenFlag,
   type AnimationLonghandProperty,
 } from "./animation-layers";
 import { AnimationNameControl } from "./animation-name";
@@ -65,17 +63,18 @@ const playbackPropertyRows: ReadonlyArray<{
 
 export const AnimationContent = ({ index }: { index: number }) => {
   const readonly = useReadonly();
-  const availableKeyframeNames = useStore($availableKeyframeNames);
   const styles = useComputedStyles(animationLongHandProperties);
   const styleByProperty = new Map(
     styles.map((styleDecl) => [styleDecl.property, styleDecl])
   );
   const animationName = styleByProperty.get("animation-name") ?? styles[0];
   const nameLayers = getAnimationNameLayers(animationName);
+  const entryCount = getAnimationEntryCount(styles);
+  const hiddenEntries = Array.from({ length: entryCount }, (_, entryIndex) =>
+    isAnimationEntryHidden(styles, entryIndex)
+  );
   const nameLayer = nameLayers[index];
   const keyframeName = getAnimationItemName(nameLayer);
-  const isAvailableGlobalKeyframe =
-    keyframeName !== "none" && availableKeyframeNames.includes(keyframeName);
 
   const resetLayerItem = (
     styleDecl: (typeof styles)[number],
@@ -86,7 +85,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
       return;
     }
     const property = styleDecl.property as AnimationLonghandProperty;
-    if (nameLayers.length <= 1) {
+    if (entryCount <= 1) {
       deleteProperty(property);
       return;
     }
@@ -95,7 +94,9 @@ export const AnimationContent = ({ index }: { index: number }) => {
       index,
       propertiesData[property].initial,
       undefined,
-      nameLayers
+      nameLayers,
+      entryCount,
+      hiddenEntries
     );
   };
 
@@ -109,53 +110,17 @@ export const AnimationContent = ({ index }: { index: number }) => {
             gridTemplateColumns: `1fr ${theme.spacing[23]}`,
           }}
         >
-          <PropertyLabel
-            label="Name"
-            description={propertyDescriptions.animationName}
-            properties={["animation-name"]}
-            onReset={() => resetAnimationEntryName(animationName, index)}
-          />
-          <AnimationNameControl
-            keyframeName={keyframeName}
-            disabled={readonly}
-            onSelectName={(nextName) =>
-              selectAnimationEntryName(animationName, index, nextName)
-            }
-          />
-          {isAvailableGlobalKeyframe && (
-            <Text color="subtle" css={{ gridColumn: "1 / -1" }}>
-              Defined on{" "}
-              <Link
-                href="#global-root-keyframes"
-                variant="inherit"
-                onClick={(event) => {
-                  event.preventDefault();
-                  jumpToGlobalRootKeyframes(keyframeName);
-                }}
-              >
-                Global Root
-              </Link>{" "}
-              and available across the project.
-            </Text>
-          )}
-        </PanelContent>
-
-        <Separator />
-
-        <PanelContent
-          as={Grid}
-          gap="2"
-          css={{
-            gridTemplateColumns: `1fr ${theme.spacing[23]}`,
-          }}
-        >
           {playbackPropertyRows.map(({ label, property, unitVariables }) => {
             const styleDecl = styleByProperty.get(property)!;
             const layerValue = getAlignedPropertyLayers(
               property,
               styleDecl.cascadedValue,
-              nameLayers.length
+              entryCount
             )[index];
+            const editableValue =
+              layerValue === undefined
+                ? propertiesData[property].initial
+                : withoutHiddenFlag(layerValue);
             return (
               <Fragment key={property}>
                 <PropertyLabel
@@ -179,7 +144,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
                       ? $availableUnitVariables.get()
                       : $availableVariables.get()),
                   ]}
-                  value={layerValue ?? propertiesData[property].initial}
+                  value={editableValue}
                   onDelete={(options) => resetLayerItem(styleDecl, options)}
                   onUpdate={(value, options) => {
                     setAnimationLayerItem(
@@ -187,13 +152,29 @@ export const AnimationContent = ({ index }: { index: number }) => {
                       index,
                       value,
                       options,
-                      nameLayers
+                      nameLayers,
+                      entryCount,
+                      hiddenEntries
                     );
                   }}
                 />
               </Fragment>
             );
           })}
+          <PropertyLabel
+            label="Name"
+            description={propertyDescriptions.animationName}
+            properties={["animation-name"]}
+            onReset={() => resetAnimationEntryName(animationName, index)}
+          />
+          <AnimationNameControl
+            keyframeName={keyframeName}
+            disabled={readonly}
+            onSelectName={(nextName) =>
+              selectAnimationEntryName(styles, index, nextName)
+            }
+            onClearName={() => clearAnimationEntryName(styles, index)}
+          />
         </PanelContent>
       </Flex>
     </ScrollArea>

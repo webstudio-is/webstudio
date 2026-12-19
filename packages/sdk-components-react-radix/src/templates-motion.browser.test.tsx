@@ -69,8 +69,61 @@ const nextAnimationFrames = async (count = 2) => {
   }
 };
 
-const waitMs = (ms: number) =>
-  new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+const getCssAnimation = (
+  element: Element,
+  animationName: string
+): CSSAnimation | undefined =>
+  (element.getAnimations() as CSSAnimation[]).find(
+    (animation) => animation.animationName === animationName
+  );
+
+const waitForAnimationsToFinish = async (element: Element) => {
+  await Promise.all(
+    element
+      .getAnimations()
+      .map((animation) => animation.finished.catch(() => undefined))
+  );
+  await nextAnimationFrames(1);
+};
+
+const waitForDataState = <T,>(
+  element: Element,
+  expectedState: string,
+  onMatch: () => T
+): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const check = () => {
+      if (element.getAttribute("data-state") !== expectedState) {
+        return false;
+      }
+      observer.disconnect();
+      window.clearTimeout(timeoutId);
+      try {
+        resolve(onMatch());
+      } catch (error) {
+        reject(error);
+      }
+      return true;
+    };
+
+    const observer = new MutationObserver(() => {
+      check();
+    });
+    const timeoutId = window.setTimeout(() => {
+      observer.disconnect();
+      reject(
+        new Error(
+          `Timed out waiting for data-state="${expectedState}" (current: "${element.getAttribute("data-state")}")`
+        )
+      );
+    }, 5000);
+
+    observer.observe(element, {
+      attributes: true,
+      attributeFilter: ["data-state"],
+    });
+    check();
+  });
 
 const parseRgbaColor = (
   color: string
@@ -166,35 +219,35 @@ describe("Radix template motion runtime (browser)", () => {
 
     await nextAnimationFrames(2);
 
+    const openAnimationPromise = waitForDataState(content, "open", () => {
+      const animation = getCssAnimation(content, collapsibleDown);
+      animation?.pause();
+      return animation;
+    });
+
     const trigger = getByRole("button");
     fireEvent.click(trigger);
 
-    await waitFor(() => {
-      expect(content.getAttribute("data-state")).toBe("open");
-      expect(content.hidden).toBe(false);
-      expect(
-        (content.getAnimations() as CSSAnimation[]).some(
-          (animation) => animation.animationName === collapsibleDown
-        )
-      ).toBe(true);
-    });
+    const openAnimation = await openAnimationPromise;
+    expect(content.getAttribute("data-state")).toBe("open");
+    expect(content.hidden).toBe(false);
+    expect(openAnimation).toBeDefined();
 
-    const openAnimations = content.getAnimations() as CSSAnimation[];
-    expect(
-      openAnimations.some(
-        (animation) => animation.animationName === collapsibleDown
-      )
-    ).toBe(true);
-
-    // Mid-animation (before 50% of 200ms), height must smoothly interpolate between 0 and target
-    await waitMs(50);
+    // At midpoint of the open animation, height must smoothly interpolate between 0 and target
+    const openDuration = Number(
+      openAnimation!.effect?.getComputedTiming().duration
+    );
+    expect(openDuration).toBeGreaterThan(0);
+    openAnimation!.currentTime = openDuration / 2;
+    await nextAnimationFrames(1);
     const midOpenHeight = content.getBoundingClientRect().height;
     expect(midOpenHeight).toBeGreaterThan(0);
 
-    // Wait for 200ms open animation to finish
-    await waitMs(220);
+    // Resume open animation and wait for completion
+    openAnimation!.play();
+    await waitForAnimationsToFinish(content);
     const initialOpenHeight = content.getBoundingClientRect().height;
-    expect(initialOpenHeight).toBeGreaterThan(0);
+    expect(initialOpenHeight).toBeGreaterThan(midOpenHeight);
 
     // Dynamic growth and child padding while open must collapse on close.
     const textChild = content.querySelector<HTMLElement>(".w-text")!;
@@ -431,7 +484,7 @@ describe("Radix template motion runtime (browser)", () => {
       collapsibleInnerButton.focus();
       expect(document.activeElement).toBe(collapsibleInnerButton);
 
-      await waitMs(220);
+      await waitForAnimationsToFinish(collapsiblePanel);
       let collapsibleCloseEnded = false;
       collapsiblePanel.addEventListener("animationend", (event) => {
         if (event.animationName === "collapse-up") {
@@ -644,7 +697,7 @@ describe("Radix template motion runtime (browser)", () => {
           .filter((animation) => animation.playState === "running")
       ).toHaveLength(0);
 
-      await waitMs(40);
+      await nextAnimationFrames(3);
       expect(ssrCollapsibleContent.getBoundingClientRect().height).toBe(0);
       expect(getComputedStyle(ssrCollapsibleContent).visibility).toBe("hidden");
 
@@ -717,7 +770,7 @@ describe("Radix template motion runtime (browser)", () => {
         ).toBe(true);
       });
 
-      await waitMs(220);
+      await waitForAnimationsToFinish(preHydrationEl);
       let hydratedCollapseEnded = false;
       preHydrationEl.addEventListener("animationend", (event) => {
         if (event.animationName === "collapse-up") {
@@ -775,7 +828,7 @@ describe("Radix template motion runtime (browser)", () => {
         ).toHaveLength(0);
       }
 
-      await waitMs(40);
+      await nextAnimationFrames(3);
       for (const closedPanel of [ssrPanels[1], ssrPanels[2]]) {
         expect(closedPanel.getBoundingClientRect().height).toBe(0);
         expect(getComputedStyle(closedPanel).visibility).toBe("hidden");
@@ -911,12 +964,19 @@ describe("Radix template motion runtime (browser)", () => {
     fireEvent.click(getByRole("button", { name: "Button" }));
 
     const dialog = await waitFor(() => getByRole("dialog"));
+    const overlay = dialog.parentElement!;
+    const overlayOut = getStoryStateAnimationName(
+      styleText,
+      overlay,
+      '[data-state="closed"]'
+    );
     const dialogContentOut = getStoryStateAnimationName(
       styleText,
       dialog,
       '[data-state="closed"]'
     );
-    await waitMs(240);
+    await waitForAnimationsToFinish(overlay);
+    await waitForAnimationsToFinish(dialog);
 
     // Resting open DialogContent must not retain transform: matrix(...) from forwards fill
     expect(getComputedStyle(dialog).transform).toBe("none");
@@ -934,28 +994,53 @@ describe("Radix template motion runtime (browser)", () => {
     expect(fixedRect.left).toBe(0);
     fixedChild.remove();
 
+    let overlayExitEnded = false;
+    overlay.addEventListener("animationend", (event) => {
+      if (event.target === overlay && event.animationName === overlayOut) {
+        overlayExitEnded = true;
+      }
+    });
     let contentExitEnded = false;
     dialog.addEventListener("animationend", (event) => {
-      if (event.animationName === dialogContentOut) {
+      if (event.target === dialog && event.animationName === dialogContentOut) {
         contentExitEnded = true;
       }
+    });
+
+    const exitAnimationsPromise = waitForDataState(dialog, "closed", () => {
+      const overlayExit = getCssAnimation(overlay, overlayOut);
+      const contentExit = getCssAnimation(dialog, dialogContentOut);
+      overlayExit?.pause();
+      contentExit?.pause();
+      return { overlayExit, contentExit };
     });
 
     const closeButton = dialog.querySelector<HTMLButtonElement>("button")!;
     fireEvent.click(closeButton);
 
-    await waitFor(() => {
-      expect(dialog.getAttribute("data-state")).toBe("closed");
-    });
+    const { overlayExit, contentExit } = await exitAnimationsPromise;
+    expect(overlayExit).toBeDefined();
+    expect(contentExit).toBeDefined();
+    expect(overlayExit!.effect?.getComputedTiming().duration).toBe(180);
+    expect(contentExit!.effect?.getComputedTiming().duration).toBe(180);
 
-    // At 100ms, the shared 180ms exit animation has not completed.
-    await waitMs(100);
+    // Hold both exit animations at midpoint (90ms of 180ms) and verify neither unmounts early.
+    overlayExit!.currentTime = 90;
+    contentExit!.currentTime = 90;
+    await nextAnimationFrames(2);
+    expect(document.body.contains(overlay)).toBe(true);
     expect(document.body.contains(dialog)).toBe(true);
+    expect(overlayExitEnded).toBe(false);
     expect(contentExitEnded).toBe(false);
 
-    // After 180ms content duration, content exit completes and dialog unmounts
+    // Resume exit animations; completion fires animationend and unmounts dialog.
+    overlayExit!.play();
+    contentExit!.play();
+    await Promise.all([overlayExit!.finished, contentExit!.finished]);
     await waitFor(() => {
+      expect(overlayExitEnded).toBe(true);
       expect(contentExitEnded).toBe(true);
+      expect(document.body.contains(overlay)).toBe(false);
       expect(document.body.contains(dialog)).toBe(false);
     });
   });
@@ -974,40 +1059,72 @@ describe("Radix template motion runtime (browser)", () => {
     fireEvent.click(getByRole("button"));
 
     const sheet = await waitFor(() => getByRole("dialog"));
+    const overlay = sheet.parentElement!;
+    const overlayOut = getStoryStateAnimationName(
+      styleText,
+      overlay,
+      '[data-state="closed"]'
+    );
     const sheetContentOut = getStoryStateAnimationName(
       styleText,
       sheet,
       '[data-state="closed"]'
     );
-    const overlay = sheet.parentElement!;
 
     // During RTL slide-in, overlay hides horizontal overflow so no horizontal scrollbar appears
     expect(getComputedStyle(overlay).overflowX).toBe("hidden");
     expect(overlay.offsetHeight - overlay.clientHeight).toBe(0);
 
-    await waitMs(220);
+    await waitForAnimationsToFinish(overlay);
+    await waitForAnimationsToFinish(sheet);
     expect(getComputedStyle(sheet).transform).toBe("none");
 
+    let overlayExitEnded = false;
+    overlay.addEventListener("animationend", (event) => {
+      if (event.target === overlay && event.animationName === overlayOut) {
+        overlayExitEnded = true;
+      }
+    });
     let sheetExitEnded = false;
     sheet.addEventListener("animationend", (event) => {
-      if (event.animationName === sheetContentOut) {
+      if (event.target === sheet && event.animationName === sheetContentOut) {
         sheetExitEnded = true;
       }
+    });
+
+    const exitAnimationsPromise = waitForDataState(sheet, "closed", () => {
+      const overlayExit = getCssAnimation(overlay, overlayOut);
+      const contentExit = getCssAnimation(sheet, sheetContentOut);
+      overlayExit?.pause();
+      contentExit?.pause();
+      return { overlayExit, contentExit };
     });
 
     const closeButton = sheet.querySelector<HTMLButtonElement>("button")!;
     fireEvent.click(closeButton);
 
-    await waitFor(() => {
-      expect(sheet.getAttribute("data-state")).toBe("closed");
-    });
+    const { overlayExit, contentExit } = await exitAnimationsPromise;
+    expect(overlayExit).toBeDefined();
+    expect(contentExit).toBeDefined();
+    expect(overlayExit!.effect?.getComputedTiming().duration).toBe(180);
+    expect(contentExit!.effect?.getComputedTiming().duration).toBe(180);
 
-    await waitMs(100);
+    // Hold both exit animations at midpoint (90ms of 180ms) and verify neither unmounts early.
+    overlayExit!.currentTime = 90;
+    contentExit!.currentTime = 90;
+    await nextAnimationFrames(2);
+    expect(document.body.contains(overlay)).toBe(true);
     expect(document.body.contains(sheet)).toBe(true);
+    expect(overlayExitEnded).toBe(false);
     expect(sheetExitEnded).toBe(false);
 
+    overlayExit!.play();
+    contentExit!.play();
+    await Promise.all([overlayExit!.finished, contentExit!.finished]);
     await waitFor(() => {
+      expect(overlayExitEnded).toBe(true);
       expect(sheetExitEnded).toBe(true);
+      expect(document.body.contains(overlay)).toBe(false);
       expect(document.body.contains(sheet)).toBe(false);
     });
   });
@@ -1085,13 +1202,14 @@ describe("Radix template motion runtime (browser)", () => {
       expect(entering?.getAttribute("data-motion")).toBe("from-end");
     });
 
-    await waitMs(260);
     const ltrActiveContent =
       ltr.container.querySelector<HTMLElement>(".w-menu-content-2")!;
-    expect(getComputedStyle(ltrActiveContent).transform).toBe("none");
-
     const ltrViewport =
       ltr.container.querySelector<HTMLElement>(".w-menu-viewport-1")!;
+    await waitForAnimationsToFinish(ltrActiveContent);
+    await waitForAnimationsToFinish(ltrViewport);
+    expect(getComputedStyle(ltrActiveContent).transform).toBe("none");
+
     const viewportOut = getStoryStateAnimationName(
       styleText,
       ltrViewport,
@@ -1200,7 +1318,7 @@ describe("Radix template motion runtime (browser)", () => {
       popover,
       '[data-state="closed"]'
     );
-    await waitMs(220);
+    await waitForAnimationsToFinish(popover);
     expect(getComputedStyle(popover).transform).toBe("none");
 
     let exitEnded = false;
@@ -1230,7 +1348,7 @@ describe("Radix template motion runtime (browser)", () => {
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
 
     const listbox = await waitFor(() => getByRole("listbox"));
-    await waitMs(220);
+    await waitForAnimationsToFinish(listbox);
     expect(getComputedStyle(listbox).transform).toBe("none");
 
     fireEvent.keyDown(listbox, { key: "Escape" });
@@ -1264,7 +1382,7 @@ describe("Radix template motion runtime (browser)", () => {
       tooltipContent,
       '[data-state="closed"]'
     );
-    await waitMs(220);
+    await waitForAnimationsToFinish(tooltipContent);
     expect(getComputedStyle(tooltipContent).transform).toBe("none");
 
     let exitEnded = false;
@@ -1316,7 +1434,7 @@ describe("Radix template motion runtime (browser)", () => {
         (animation) => animation.animationName === tooltipIn
       )
     ).toBe(true);
-    await waitMs(220);
+    await waitForAnimationsToFinish(delayedContent);
     expect(getComputedStyle(delayedContent).transform).toBe("none");
   });
 
@@ -1338,7 +1456,7 @@ describe("Radix template motion runtime (browser)", () => {
       checkboxIndicator,
       '[data-state="unchecked"]'
     );
-    await waitMs(200);
+    await waitForAnimationsToFinish(checkboxIndicator);
     expect(getComputedStyle(checkboxIndicator).transform).toBe("none");
     const checkedIndicatorColor = getComputedStyle(checkboxIndicator).color;
     const checkedBackgroundColor =
@@ -1390,7 +1508,7 @@ describe("Radix template motion runtime (browser)", () => {
       radioIndicator1,
       '[data-state="unchecked"]'
     );
-    await waitMs(200);
+    await waitForAnimationsToFinish(radioIndicator1);
     expect(getComputedStyle(radioIndicator1).transform).toBe("none");
 
     let radioExitEnded = false;

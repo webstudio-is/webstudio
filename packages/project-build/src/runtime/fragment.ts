@@ -66,6 +66,7 @@ import {
   collectStyleSourcesFromInstances,
   detectRootStyleConflicts,
   detectTokenConflicts,
+  getFragmentKeyframesValidationIssues,
   getFragmentRootLocalStyleSourceIds,
   getRootLocalStyleSourceIds,
   insertLocalStyleSourcesWithNewIds,
@@ -80,9 +81,7 @@ import {
   collectFontFamiliesFromStyleDecls,
   collectFontFamiliesFromStyleValue,
   getUniqueNameWithSuffix,
-  isKeyframesStyleValue,
   mapCssValueUrls,
-  parseGeneratedStyleDeclaration,
   traverseStyleValue,
 } from "./style-utils";
 import { countDataSourceAssetReferences } from "./assets";
@@ -100,6 +99,15 @@ export const assertNoAmbiguousFormInstance = (
       "BAD_REQUEST",
       ambiguousFormClipboardMessage
     );
+  }
+};
+
+export const assertValidFragmentKeyframes = (
+  fragment: Parameters<typeof getFragmentKeyframesValidationIssues>[0]
+) => {
+  const [firstIssue] = getFragmentKeyframesValidationIssues(fragment);
+  if (firstIssue !== undefined) {
+    return throwBuilderRuntimeError("BAD_REQUEST", firstIssue.message);
   }
 };
 
@@ -351,30 +359,12 @@ export const webstudioFragmentMutationInput = webstudioFragment.superRefine(
       });
       addExpressionValidationIssues(context, errors, entry.path);
     }
-    const rootLocalIds = getFragmentRootLocalStyleSourceIds(fragment);
-    for (let index = 0; index < fragment.styles.length; index += 1) {
-      const style = fragment.styles[index];
-      const isKeyframesProp = isKeyframesProperty(style.property);
-      const isKeyframesVal = isKeyframesStyleValue(style.value);
-      if (isKeyframesProp === false && isKeyframesVal === false) {
-        continue;
-      }
-      if (isKeyframesProp && rootLocalIds.has(style.styleSourceId) === false) {
-        context.addIssue({
-          code: "custom",
-          message: "Global keyframes can only be defined on Global Root",
-          path: ["styles", index, "styleSourceId"],
-        });
-        continue;
-      }
-      const parsed = parseGeneratedStyleDeclaration(style);
-      for (const message of parsed.errors) {
-        context.addIssue({
-          code: "custom",
-          message,
-          path: ["styles", index],
-        });
-      }
+    for (const issue of getFragmentKeyframesValidationIssues(fragment)) {
+      context.addIssue({
+        code: "custom",
+        message: issue.message,
+        path: issue.path,
+      });
     }
   }
 );

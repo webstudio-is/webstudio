@@ -202,6 +202,33 @@ const findAnimationNameNodeInSegment = (
   return undefined;
 };
 
+export const parseAnimationNameValue = (input: string): string | undefined => {
+  if (input.trim() === "") {
+    return undefined;
+  }
+  const ast = parseValueAst(input);
+  if (ast === undefined) {
+    return undefined;
+  }
+  const segments = splitCommaSeparatedSegments(ast);
+  if (segments.length !== 1) {
+    return undefined;
+  }
+  return findAnimationNameNodeInSegment(segments[0])?.name;
+};
+
+export const getAnimationLayerKeyframeName = (
+  item: LayerValueItem | undefined
+): string | undefined => {
+  if (
+    item === undefined ||
+    (item.type !== "keyword" && item.type !== "unparsed")
+  ) {
+    return undefined;
+  }
+  return parseAnimationNameValue(item.value);
+};
+
 const findShorthandNameNodeInSegment = (
   nodes: csstree.CssNode[]
 ): ShorthandSegmentResult => {

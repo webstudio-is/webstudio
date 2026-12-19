@@ -219,9 +219,13 @@ const validateStopBlock = (
   }> = [];
 
   for (const child of block.children) {
-    const childFrom = child.loc?.start.offset ?? blockFrom;
-    const childTo = child.loc?.end.offset ?? blockTo;
-    if (child.type !== "Declaration") {
+    const childNode = child as csstree.CssNode;
+    if (childNode.type === "Raw" && /^[\s;]*$/.test(childNode.value)) {
+      continue;
+    }
+    const childFrom = childNode.loc?.start.offset ?? blockFrom;
+    const childTo = childNode.loc?.end.offset ?? blockTo;
+    if (childNode.type !== "Declaration") {
       hasErrors = true;
       diagnostics.push({
         from: childFrom,
@@ -232,13 +236,32 @@ const validateStopBlock = (
       });
       continue;
     }
-    if (child.property.startsWith("--")) {
-      draftCssVars.set(child.property, csstree.generate(child.value).trim());
+    if (
+      childNode.property.startsWith("--") &&
+      childNode.important !== true &&
+      typeof childNode.important !== "string"
+    ) {
+      draftCssVars.set(
+        childNode.property,
+        csstree.generate(childNode.value).trim()
+      );
     }
-    declarations.push({ node: child, from: childFrom, to: childTo });
+    declarations.push({ node: childNode, from: childFrom, to: childTo });
   }
 
   for (const { node, from, to } of declarations) {
+    // CSS Animations 1 §3 ignores !important in @keyframes; flag it via the
+    // existing declaration diagnostic so authored rules are never silently dropped.
+    if (node.important === true || typeof node.important === "string") {
+      hasErrors = true;
+      diagnostics.push({
+        from,
+        to,
+        severity: "error",
+        message: `Invalid value for ${node.property}.`,
+      });
+      continue;
+    }
     const rawText = csstree.generate(node);
     const rawValue = csstree.generate(node.value).trim();
     const lowercaseProperty = node.property.startsWith("--")

@@ -364,6 +364,47 @@ describe("parseKeyframesBlock", () => {
       expect(parsed.keyframes.size, declaration).toBe(0);
     }
   });
+
+  test("parses valid repeated empty semicolons and flags !important instead of silently discarding it", () => {
+    const withEmptySemis = parseKeyframesBlock(`
+      @keyframes fadeIn {
+        from { ; opacity: 0;; }
+        50% { ;;; }
+        to { opacity: 1;;; }
+      }
+    `);
+    expect(withEmptySemis.diagnostics).toEqual([]);
+    expect(withEmptySemis.canDelete).toBe(true);
+    expect(withEmptySemis.keyframes.get("@keyframes fadeIn")).toEqual({
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        { offset: 0.5, styles: {} },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    });
+
+    const withImportant = parseKeyframesBlock(`
+      @keyframes fadeIn {
+        from { opacity: 0 !important; }
+        to { opacity: 1; }
+      }
+    `);
+    expect(withImportant.canDelete).toBe(false);
+    expect(withImportant.keyframes.size).toBe(0);
+    expect(withImportant.diagnostics).toEqual([
+      expect.objectContaining({
+        severity: "error",
+        message: "Invalid value for opacity.",
+      }),
+    ]);
+  });
 });
 
 describe("getOwnedEditableKeyframes", () => {

@@ -34,9 +34,10 @@ import {
   addAnimationEntry,
   animationLongHandProperties,
   deleteAnimationEntry,
+  getAnimationEntryNameLayers,
   getAnimationItemName,
-  getAnimationNameLayers,
   getAnimationPropertyLayers,
+  isAnimationEntryHidden,
   resetAnimationsSection,
   swapAnimationEntries,
   toggleAnimationEntry,
@@ -49,7 +50,7 @@ const label = "Animations";
 
 const getAnimationItemSummary = (
   styles: ComputedStyleDecl[],
-  nameLayer: ReturnType<typeof getAnimationNameLayers>[number] | undefined,
+  nameLayer: ReturnType<typeof getAnimationEntryNameLayers>[number] | undefined,
   primaryCount: number,
   index: number
 ) => {
@@ -106,22 +107,22 @@ export const Section = () => {
     setOpenIndex(undefined);
   }, [selectedInstance?.id]);
 
-  const nameLayers = getAnimationNameLayers(styles[0]);
+  const entryNameLayers = getAnimationEntryNameLayers(styles);
   const dots = getDots(styles);
 
   useEffect(() => {
-    if (openIndex !== undefined && openIndex >= nameLayers.length) {
+    if (openIndex !== undefined && openIndex >= entryNameLayers.length) {
       setOpenIndex(undefined);
     }
-  }, [nameLayers.length, openIndex]);
+  }, [entryNameLayers.length, openIndex]);
 
   const sortableItems = useMemo(
     () =>
-      Array.from(Array(nameLayers.length), (_, index) => ({
+      Array.from(Array(entryNameLayers.length), (_, index) => ({
         id: String(index),
         index,
       })),
-    [nameLayers.length]
+    [entryNameLayers.length]
   );
 
   const { dragItemId, placementIndicator, sortableRefCallback } = useSortable({
@@ -182,16 +183,16 @@ export const Section = () => {
         </SectionTitle>
       }
     >
-      {nameLayers.length > 0 && (
+      {entryNameLayers.length > 0 && (
         <InteractiveListArrowFocus dragItemId={dragItemId}>
           <Flex direction="column" ref={sortableRefCallback}>
-            {nameLayers.map((nameItem, index) => {
+            {entryNameLayers.map((nameItem, index) => {
               const id = String(index);
-              const isHidden = nameItem.hidden === true;
+              const isHidden = isAnimationEntryHidden(styles, index);
               const itemSummary = getAnimationItemSummary(
                 styles,
                 nameItem,
-                nameLayers.length,
+                entryNameLayers.length,
                 index
               );
               return (
@@ -201,6 +202,15 @@ export const Section = () => {
                   open={openIndex === index}
                   onOpenChange={(open) => {
                     setOpenIndex(open ? index : undefined);
+                  }}
+                  onInteractOutside={(event) => {
+                    const target = event.detail.originalEvent.target;
+                    if (
+                      target instanceof Element &&
+                      target.closest('[role="listbox"]') !== null
+                    ) {
+                      event.preventDefault();
+                    }
                   }}
                   content={<AnimationContent index={index} />}
                 >

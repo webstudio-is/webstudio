@@ -3,6 +3,8 @@ import {
   collectAnimationNamesInCssStylesheet,
   collectAnimationNamesInCssText,
   collectAnimationNamesInStyleValue,
+  getAnimationLayerKeyframeName,
+  parseAnimationNameValue,
   renameAnimationNamesInCssStylesheet,
   renameAnimationNamesInCssText,
   renameAnimationNamesInStyleValue,
@@ -576,5 +578,20 @@ describe("animation keyframes helpers", () => {
         new Map([["fadeIn", "inherit"]])
       )
     ).toBe('1s "inherit"');
+  });
+
+  test("parses quoted and escaped animation-name values by CSS semantics", () => {
+    expect(parseAnimationNameValue('"fadeIn"')).toBe("fadeIn");
+    expect(parseAnimationNameValue("'fadeIn'")).toBe("fadeIn");
+    expect(parseAnimationNameValue("\\66 adeIn")).toBe("fadeIn");
+    expect(parseAnimationNameValue('"none"')).toBe("none");
+    expect(parseAnimationNameValue("none")).toBeUndefined();
+    expect(parseAnimationNameValue("initial")).toBeUndefined();
+    expect(
+      getAnimationLayerKeyframeName({ type: "unparsed", value: '"fadeIn"' })
+    ).toBe("fadeIn");
+    expect(
+      getAnimationLayerKeyframeName({ type: "keyword", value: "none" })
+    ).toBeUndefined();
   });
 });

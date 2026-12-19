@@ -1,57 +1,88 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
 import { matchSorter } from "match-sorter";
 import {
+  Box,
   ComboboxAnchor,
   ComboboxContent,
+  ComboboxItemDescription,
   ComboboxListbox,
   ComboboxListboxItem,
   ComboboxRoot,
   ComboboxScrollArea,
+  comboboxStateChangeTypes,
   InputErrorsTooltip,
   InputField,
+  Link,
   NestedInputButton,
+  theme,
   useCombobox,
 } from "@webstudio-is/design-system";
-import { validateKeyframesName } from "@webstudio-is/css-data";
-import { $availableKeyframeNames } from "../../shared/model";
+import {
+  parseAnimationNameValue,
+  validateKeyframesName,
+} from "@webstudio-is/css-data";
+import {
+  $availableKeyframeNames,
+  jumpToGlobalRootKeyframes,
+} from "../../shared/model";
 import { useCommitOnUnmount } from "../../shared/use-commit-on-unmount";
 
 export const AnimationNameControl = ({
   keyframeName,
   disabled,
   onSelectName,
+  onClearName,
 }: {
   keyframeName: string;
   disabled?: boolean;
-  onSelectName: (name: string) => void;
+  onSelectName: (name: string) => boolean | void;
+  onClearName: () => boolean | void;
 }) => {
   const globalKeyframeNames = useStore($availableKeyframeNames);
   const [inputValue, setInputValue] = useState(keyframeName);
   const [error, setError] = useState<string>();
-
-  useEffect(() => {
-    setInputValue(keyframeName);
-    setError(undefined);
-  }, [keyframeName]);
+  const [isEmptyMenuOpen, setIsEmptyMenuOpen] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const inputContainerRef = useRef<HTMLDivElement>(null);
+  const toggleButtonRef = useRef<HTMLButtonElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const globalRootLinkRef = useRef<HTMLAnchorElement>(null);
+  const movingFocusToMenuRef = useRef(false);
 
   const commitSelection = (rawValue: string) => {
     const trimmed = rawValue.trim();
-    if (trimmed === keyframeName || trimmed === "") {
+    if (trimmed === "" || trimmed.toLowerCase() === "none") {
+      setError(undefined);
+      if (keyframeName !== "none") {
+        const cleared = onClearName() !== false;
+        setInputValue(cleared ? "none" : keyframeName);
+      } else {
+        setInputValue("none");
+      }
+      return;
+    }
+    if (trimmed === keyframeName) {
+      setError(undefined);
+      setInputValue(keyframeName);
+      return;
+    }
+    const candidateName = parseAnimationNameValue(trimmed) ?? trimmed;
+    if (candidateName === keyframeName) {
       setError(undefined);
       setInputValue(keyframeName);
       return;
     }
     const matchedGlobal = globalKeyframeNames.find(
-      (globalName) => globalName === trimmed
+      (globalName) => globalName === candidateName
     );
     if (matchedGlobal !== undefined) {
       setError(undefined);
-      setInputValue(matchedGlobal);
-      onSelectName(matchedGlobal);
+      const selected = onSelectName(matchedGlobal) !== false;
+      setInputValue(selected ? matchedGlobal : keyframeName);
       return;
     }
-    const validation = validateKeyframesName(trimmed);
+    const validation = validateKeyframesName(candidateName);
     setError(
       validation.success
         ? "Choose a keyframe defined on Global Root."
@@ -60,11 +91,21 @@ export const AnimationNameControl = ({
     setInputValue(keyframeName);
   };
 
-  const { commitNow: commitDraft, cancel: cancelDraft } = useCommitOnUnmount(
+  const {
+    commitNow: commitDraft,
+    cancel: cancelDraft,
+    targetKey,
+  } = useCommitOnUnmount(
     disabled || inputValue === keyframeName
       ? undefined
       : () => commitSelection(inputValue)
   );
+
+  useEffect(() => {
+    setInputValue(keyframeName);
+    setError(undefined);
+    setIsEmptyMenuOpen(false);
+  }, [keyframeName, targetKey]);
 
   const {
     items,
@@ -84,14 +125,26 @@ export const AnimationNameControl = ({
     onItemSelect: (selected) => {
       cancelDraft();
       setError(undefined);
-      setInputValue(selected);
-      onSelectName(selected);
+      const updated = onSelectName(selected) !== false;
+      setInputValue(updated ? selected : keyframeName);
     },
     onChange: (nextValue) => {
       if (nextValue !== undefined) {
         setInputValue(nextValue);
         setError(undefined);
+        setIsEmptyMenuOpen(false);
       }
+    },
+    stateReducer: (state, { type, changes }) => {
+      if (
+        type === comboboxStateChangeTypes.InputBlur &&
+        (movingFocusToMenuRef.current ||
+          (document.activeElement !== null &&
+            contentRef.current?.contains(document.activeElement) === true))
+      ) {
+        return state;
+      }
+      return changes;
     },
     match: (search, itemsToFilter, itemToString) => {
       if (search === "" || search === keyframeName) {
@@ -103,15 +156,85 @@ export const AnimationNameControl = ({
     },
   });
 
-  const inputProps = getInputProps({
-    onBlur: () => {
+  const emptyMenuOpen =
+    isEmptyMenuOpen &&
+    items.length === 0 &&
+    globalKeyframeNames.length === 0 &&
+    disabled !== true;
+  const menuOpen = (isOpen && items.length > 0) || emptyMenuOpen;
+
+  const highlightedKeyframe =
+    highlightedIndex >= 0 ? items[highlightedIndex] : undefined;
+  const resolvedCurrentKeyframe = parseAnimationNameValue(keyframeName);
+  const targetGlobalKeyframe =
+    highlightedKeyframe ??
+    (resolvedCurrentKeyframe !== undefined &&
+    globalKeyframeNames.includes(resolvedCurrentKeyframe)
+      ? resolvedCurrentKeyframe
+      : undefined);
+
+  const dismissMenu = ({ commit }: { commit: boolean }) => {
+    if (commit) {
       commitDraft();
-      if (isOpen) {
-        closeMenu();
+    } else {
+      cancelDraft();
+      setInputValue(keyframeName);
+      setError(undefined);
+    }
+    setIsEmptyMenuOpen(false);
+    if (isOpen) {
+      closeMenu();
+    }
+  };
+
+  const activateGlobalRootLink = () => {
+    cancelDraft();
+    setIsEmptyMenuOpen(false);
+    if (isOpen) {
+      closeMenu();
+    }
+    jumpToGlobalRootKeyframes(targetGlobalKeyframe);
+  };
+
+  const menuProps = getMenuProps({
+    onMouseDown: (event) => event.preventDefault(),
+  });
+
+  const inputProps = getInputProps({
+    onBlur: (event) => {
+      const nextFocused = event.relatedTarget as Node | null;
+      if (
+        movingFocusToMenuRef.current ||
+        (nextFocused !== null &&
+          contentRef.current?.contains(nextFocused) === true)
+      ) {
+        return;
       }
+      dismissMenu({ commit: true });
     },
     onKeyDown: (event) => {
       event.stopPropagation();
+      if (
+        event.key === "Tab" &&
+        event.shiftKey === false &&
+        menuOpen &&
+        globalRootLinkRef.current !== null
+      ) {
+        event.preventDefault();
+        movingFocusToMenuRef.current = true;
+        globalRootLinkRef.current.focus();
+        movingFocusToMenuRef.current = false;
+        return;
+      }
+      if (
+        (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+        globalKeyframeNames.length === 0 &&
+        disabled !== true
+      ) {
+        event.preventDefault();
+        setIsEmptyMenuOpen(true);
+        return;
+      }
       if (
         event.key === "Enter" &&
         (isOpen === false || items.length === 0 || highlightedIndex === -1)
@@ -121,56 +244,202 @@ export const AnimationNameControl = ({
         } else {
           commitDraft();
         }
+        setIsEmptyMenuOpen(false);
         if (isOpen) {
           closeMenu();
         }
       }
       if (event.key === "Escape") {
-        cancelDraft();
-        setInputValue(keyframeName);
-        setError(undefined);
-        closeMenu();
+        if (menuOpen) {
+          event.preventDefault();
+        }
+        dismissMenu({ commit: false });
       }
     },
   });
 
+  const toggleButtonProps = disabled
+    ? {}
+    : globalKeyframeNames.length > 0
+      ? getToggleButtonProps({
+          ref: toggleButtonRef,
+          onClick: () => {
+            if (isOpen === false) {
+              inputRef.current?.focus();
+            }
+          },
+        })
+      : {
+          ref: toggleButtonRef,
+          onClick: () => {
+            const nextOpen = !isEmptyMenuOpen;
+            setIsEmptyMenuOpen(nextOpen);
+            if (nextOpen) {
+              inputRef.current?.focus();
+            }
+          },
+        };
+
   return (
     <InputErrorsTooltip errors={error ? [error] : undefined}>
-      <ComboboxRoot open={isOpen && items.length > 0}>
-        <div {...getComboboxProps()}>
+      <ComboboxRoot
+        open={menuOpen}
+        modal={false}
+        onOpenChange={(open) => {
+          if (open === false) {
+            dismissMenu({ commit: true });
+          }
+        }}
+      >
+        <div {...getComboboxProps()} aria-expanded={menuOpen}>
           <ComboboxAnchor>
             <InputField
               {...inputProps}
+              inputRef={inputRef}
+              containerRef={inputContainerRef}
               name="animation-name"
               color={error ? "error" : undefined}
               disabled={disabled}
               suffix={
                 <NestedInputButton
-                  {...(disabled ? {} : getToggleButtonProps())}
+                  {...toggleButtonProps}
+                  type="button"
+                  aria-label="Toggle menu"
+                  aria-expanded={menuOpen}
+                  aria-controls={menuProps.id}
                   disabled={disabled}
-                  data-state={isOpen ? "open" : "closed"}
+                  data-state={menuOpen ? "open" : "closed"}
                   tabIndex={-1}
                 />
               }
             />
           </ComboboxAnchor>
-          <ComboboxContent align="end" sideOffset={5}>
+          <ComboboxContent
+            ref={contentRef}
+            align="end"
+            sideOffset={5}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+            }}
+            onEscapeKeyDown={(event) => {
+              event.preventDefault();
+              dismissMenu({ commit: false });
+              inputRef.current?.focus();
+            }}
+            onInteractOutside={(event) => {
+              const target = event.target as Node | null;
+              if (
+                target !== null &&
+                (toggleButtonRef.current?.contains(target) === true ||
+                  inputContainerRef.current?.contains(target) === true)
+              ) {
+                event.preventDefault();
+              }
+            }}
+          >
             <ComboboxListbox
-              {...getMenuProps({
-                onMouseDown: (event) => event.preventDefault(),
-              })}
+              {...menuProps}
+              state={menuOpen ? "open" : "closed"}
+              empty={false}
+              css={
+                items.length === 0
+                  ? {
+                      '[data-side] & > li[data-combobox-description$="separator"]':
+                        {
+                          display: "none",
+                        },
+                    }
+                  : undefined
+              }
             >
-              <ComboboxScrollArea>
-                {items.map((item, index) => (
-                  <ComboboxListboxItem
-                    {...getItemProps({ item, index })}
-                    key={item}
-                    selected={item === keyframeName}
+              {items.length > 0 && (
+                <ComboboxScrollArea>
+                  {items.map((item, index) => (
+                    <ComboboxListboxItem
+                      {...getItemProps({ item, index })}
+                      key={item}
+                      selected={item === keyframeName}
+                    >
+                      {item}
+                    </ComboboxListboxItem>
+                  ))}
+                </ComboboxScrollArea>
+              )}
+              <ComboboxItemDescription descriptions={[]}>
+                <Box css={{ width: theme.spacing[27] }}>
+                  Defined on{" "}
+                  <Link
+                    ref={globalRootLinkRef}
+                    href="#global-root-keyframes"
+                    variant="inherit"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      activateGlobalRootLink();
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        activateGlobalRootLink();
+                        return;
+                      }
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        dismissMenu({ commit: false });
+                        inputRef.current?.focus();
+                        return;
+                      }
+                      if (event.key === "Tab") {
+                        if (event.shiftKey) {
+                          event.preventDefault();
+                          inputRef.current?.focus();
+                          return;
+                        }
+                        dismissMenu({ commit: true });
+                        const dialog =
+                          inputRef.current?.closest('[role="dialog"]');
+                        if (
+                          dialog !== null &&
+                          dialog !== undefined &&
+                          inputRef.current !== null
+                        ) {
+                          const tabbables = Array.from(
+                            dialog.querySelectorAll<HTMLElement>(
+                              'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+                            )
+                          ).filter((el) => el.tabIndex >= 0);
+                          const inputIndex = tabbables.indexOf(
+                            inputRef.current
+                          );
+                          const nextElement =
+                            inputIndex >= 0
+                              ? tabbables[inputIndex + 1]
+                              : undefined;
+                          if (nextElement !== undefined) {
+                            event.preventDefault();
+                            nextElement.focus();
+                          }
+                        }
+                      }
+                    }}
+                    onBlur={(event) => {
+                      const nextFocused = event.relatedTarget as Node | null;
+                      if (
+                        nextFocused !== null &&
+                        (inputContainerRef.current?.contains(nextFocused) ===
+                          true ||
+                          contentRef.current?.contains(nextFocused) === true)
+                      ) {
+                        return;
+                      }
+                      dismissMenu({ commit: true });
+                    }}
                   >
-                    {item}
-                  </ComboboxListboxItem>
-                ))}
-              </ComboboxScrollArea>
+                    Global Root
+                  </Link>{" "}
+                  and available across the project.
+                </Box>
+              </ComboboxItemDescription>
             </ComboboxListbox>
           </ComboboxContent>
         </div>

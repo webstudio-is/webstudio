@@ -17,7 +17,7 @@ import {
 import {
   analyzeCssKeyframes,
   getSupportedKeyframesName,
-  normalizeSupportedMediaPrelude,
+  isExtractableCssRuleMediaPrelude,
   parseCss,
   parseCssAst,
   parseCssKeyframes,
@@ -299,8 +299,9 @@ const collectNonClassFromAtrule = (
       : undefined;
   }
   if (atruleName === "media") {
-    // Check if this @media is unsupported (e.g. print, non-px width)
-    if (normalizeSupportedMediaPrelude(node.prelude).valid === false) {
+    // Keep the entire @media block when parseCss/resolveBreakpointId cannot
+    // represent its prelude (e.g. print, non-px width, range syntax, media lists).
+    if (isExtractableCssRuleMediaPrelude(node.prelude) === false) {
       return csstree.generate(node);
     }
     if (!node.block) {

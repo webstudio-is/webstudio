@@ -7,6 +7,7 @@ import {
   elementComponent,
   encodeDataVariableId,
   getStyleDeclKey,
+  ROOT_INSTANCE_ID,
   type Instance,
   type Page,
   type PageTemplate,
@@ -2249,6 +2250,89 @@ test("uses component content models to require element children", async () => {
       { createId: createIdFactory(), projectId: "project-id" }
     )
   ).not.toThrow();
+});
+
+test("insertFragment enforces root-only keyframes including styleSourceId shared between root and non-root", () => {
+  const parent = createParent();
+  const baseKeyframes = {
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 0 },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  };
+
+  const sharedSourceFragment = {
+    children: [{ type: "id" as const, value: "box" }],
+    instances: [
+      { type: "instance" as const, id: "box", component: "Box", children: [] },
+    ],
+    props: [],
+    dataSources: [],
+    resources: [],
+    breakpoints: [{ id: "base", label: "Base" }],
+    assets: [],
+    styleSources: [{ type: "local" as const, id: "shared-local" }],
+    styleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["shared-local"] },
+      { instanceId: "box", values: ["shared-local"] },
+    ],
+    styles: [
+      {
+        styleSourceId: "shared-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn" as const,
+        value: baseKeyframes,
+      },
+    ],
+  };
+
+  expect(
+    insertFragmentInput.safeParse({
+      parentInstanceId: parent.id,
+      fragment: sharedSourceFragment,
+    }).success
+  ).toBe(false);
+
+  expect(() =>
+    insertFragment(
+      createState(parent),
+      { parentInstanceId: parent.id, fragment: sharedSourceFragment },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow("Global keyframes can only be defined on Global Root");
+
+  const nonRootFragment = {
+    ...sharedSourceFragment,
+    styleSources: [{ type: "local" as const, id: "box-local" }],
+    styleSourceSelections: [{ instanceId: "box", values: ["box-local"] }],
+    styles: [
+      {
+        styleSourceId: "box-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn" as const,
+        value: baseKeyframes,
+      },
+    ],
+  };
+
+  expect(() =>
+    insertFragment(
+      createState(parent),
+      { parentInstanceId: parent.id, fragment: nonRootFragment },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow("Global keyframes can only be defined on Global Root");
 });
 
 test("reports unsupported existing resource references in jsx", async () => {

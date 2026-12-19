@@ -16,6 +16,7 @@ import {
 import { runtimeOperationContracts } from "../contracts/builder-runtime";
 import { getRuntimeGeneratedInputPaths } from "../contracts/input-schema";
 import { builderRuntimeCutoverManifests } from "./cutover";
+import { BuilderRuntimeError } from "./errors";
 import {
   builderRuntimeOperations,
   executeBuilderRuntimeOperation,
@@ -2511,6 +2512,98 @@ describe("builder runtime read families", () => {
         context,
       })
     ).toThrow("Global keyframes can only be defined on Global Root");
+
+    const sharedSourceFragment = {
+      children: [{ type: "id" as const, value: "box-1" }],
+      instances: [
+        {
+          type: "instance" as const,
+          id: "box-1",
+          component: "Box",
+          children: [],
+        },
+      ],
+      props: [],
+      dataSources: [],
+      resources: [],
+      breakpoints: [{ id: "base", label: "Base" }],
+      assets: [],
+      styleSources: [{ type: "local" as const, id: "shared-local" }],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["shared-local"] },
+        { instanceId: "box-1", values: ["shared-local"] },
+      ],
+      styles: [
+        {
+          styleSourceId: "shared-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn" as const,
+          value: validKeyframes,
+        },
+      ],
+    };
+
+    const expectRootOnlyKeyframesValidationError = (run: () => unknown) => {
+      let caught: unknown;
+      try {
+        run();
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(BuilderRuntimeError);
+      expect((caught as BuilderRuntimeError).code).toBe("INVALID_INPUT");
+      expect((caught as BuilderRuntimeError).issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            message: "Global keyframes can only be defined on Global Root",
+          }),
+        ])
+      );
+    };
+
+    expectRootOnlyKeyframesValidationError(() =>
+      executeBuilderRuntimeOperation({
+        id: "instances.insertFragment",
+        state: rootState,
+        input: {
+          parentInstanceId: "body",
+          fragment: sharedSourceFragment,
+        },
+        context,
+      })
+    );
+
+    expectRootOnlyKeyframesValidationError(() =>
+      executeBuilderRuntimeOperation({
+        id: "pageTransfer.insert",
+        state: rootState,
+        input: {
+          projectId: "project",
+          targetFolderId: rootState.pages.rootFolderId,
+          item: {
+            type: "page",
+            page: {
+              id: "copied-page",
+              name: "Copied",
+              path: "/copied",
+              title: `"Copied"`,
+              meta: {},
+              rootInstanceId: "box-1",
+            },
+            rootFragment: {
+              ...sharedSourceFragment,
+              children: [],
+              instances: [],
+              styleSources: [],
+              styleSourceSelections: [],
+              styles: [],
+            },
+            bodyFragment: sharedSourceFragment,
+          },
+        },
+        context,
+      })
+    );
   });
 
   test("validates asset update mutations through the public runtime operation", () => {

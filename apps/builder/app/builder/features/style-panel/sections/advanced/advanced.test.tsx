@@ -39,6 +39,11 @@ import {
 import { $settings, getSetting } from "~/builder/shared/client-settings";
 import { clientSettingsStorageKey } from "~/shared/color-scheme";
 import { $styleBlockEditorOpenFor } from "./style-block-editor-state";
+import { CommandPanel } from "../../../command-panel/command-panel";
+import {
+  $commandSearch,
+  closeCommandPanel,
+} from "../../../command-panel/command-state";
 import { Section as AdvancedSection } from "./advanced";
 import { Section as AnimationsSection } from "../animations/animations";
 
@@ -54,6 +59,7 @@ $registeredComponentMetas.set(
 let root: Root | undefined;
 
 afterEach(() => {
+  act(() => closeCommandPanel());
   act(() => root?.unmount());
   root = undefined;
   $ephemeralStyles.set([]);
@@ -1193,5 +1199,647 @@ describe("Advanced editable authored @keyframes", () => {
       type: "keyword",
       value: "blue",
     });
+  });
+
+  test("renaming a keyframe in Advanced preserves project-wide animation references and responsive definitions", () => {
+    setupProject();
+    const mobileFadeIn: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "mobile",
+      property: "@keyframes fadeIn",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.4 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const childAnimRef: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    const bodyShorthandRef: StyleDecl = {
+      styleSourceId: "body-local",
+      breakpointId: "base",
+      property: "animation" as StyleDecl["property"],
+      value: { type: "unparsed", value: "fadeIn 300ms ease" },
+    };
+    $styles.set(
+      new Map($styles.get())
+        .set(getStyleDeclKey(mobileFadeIn), mobileFadeIn)
+        .set(getStyleDeclKey(childAnimRef), childAnimRef)
+        .set(getStyleDeclKey(bodyShorthandRef), bodyShorthandRef)
+    );
+
+    selectInstance([ROOT_INSTANCE_ID]);
+    const { view } = renderAdvanced();
+
+    replaceKeyframesBlockContent(
+      view,
+      [
+        "@keyframes fadeInRenamed {",
+        "  0% {",
+        "    opacity: 0;",
+        "  }",
+        "  100% {",
+        "    opacity: 1;",
+        "  }",
+        "}",
+      ].join("\n")
+    );
+    blurEditor(view);
+
+    // Base and mobile definitions both move to fadeInRenamed while preserving responsive overrides
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(false);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "mobile",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(false);
+
+    const renamedBase = $styles.get().get(
+      getStyleDeclKey({
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fadeInRenamed",
+      })
+    );
+    const renamedMobile = $styles.get().get(
+      getStyleDeclKey({
+        styleSourceId: "root-local",
+        breakpointId: "mobile",
+        property: "@keyframes fadeInRenamed",
+      })
+    );
+    expect(
+      renamedBase?.value.type === "keyframes"
+        ? renamedBase.value.value[0].styles.opacity
+        : undefined
+    ).toEqual({ type: "unit", unit: "number", value: 0 });
+    expect(
+      renamedMobile?.value.type === "keyframes"
+        ? renamedMobile.value.value[0].styles.opacity
+        : undefined
+    ).toEqual({ type: "unit", unit: "number", value: 0.4 });
+
+    // Project-wide animation references are rewritten
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )?.value
+    ).toEqual({ type: "unparsed", value: "fadeInRenamed" });
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "body-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )?.value
+    ).toEqual({ type: "unparsed", value: "fadeInRenamed" });
+  });
+
+  test("deleting a referenced keyframe in Advanced prompts before deleting, respects cancel/confirm, and deletes redundant mobile overrides directly", async () => {
+    setupProject();
+    const mobileFadeIn: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "mobile",
+      property: "@keyframes fadeIn",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.4 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const childAnimRef: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    $styles.set(
+      new Map($styles.get())
+        .set(getStyleDeclKey(mobileFadeIn), mobileFadeIn)
+        .set(getStyleDeclKey(childAnimRef), childAnimRef)
+    );
+
+    // 1. On mobile, deleting mobile override while base covers fadeIn deletes immediately without prompt
+    selectInstance([ROOT_INSTANCE_ID]);
+    $selectedBreakpointId.set("mobile");
+    const mobileRender = renderAdvanced();
+    replaceKeyframesBlockContent(mobileRender.view, "");
+    blurEditor(mobileRender.view);
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect($styles.get().has(getStyleDeclKey(mobileFadeIn))).toBe(false);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(true);
+
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+
+    // 2. On base, deleting referenced fadeIn prompts; Escape dismisses, preserves fadeIn, and resyncs editor
+    $selectedBreakpointId.set("base");
+    const baseRender = renderAdvanced();
+    replaceKeyframesBlockContent(baseRender.view, "");
+    blurEditor(baseRender.view);
+
+    const dialog = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(dialog.textContent).toContain('"fadeIn" is referenced by 1');
+    const dialogBody = dialog.children[1] as HTMLElement;
+    const dialogFooter = dialog.lastElementChild as HTMLElement;
+    expect(dialogBody.querySelectorAll("button")).toHaveLength(0);
+    expect(
+      Array.from(
+        dialogFooter.querySelectorAll<HTMLButtonElement>("button")
+      ).map((btn) => btn.textContent?.trim())
+    ).toEqual(["Delete", "Find usages"]);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(true);
+
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(true);
+    const resyncedView = EditorView.findFromDOM(
+      baseRender.container.querySelector<HTMLElement>(".cm-content")!
+    )!;
+    expect(resyncedView.state.doc.toString()).toContain("@keyframes fadeIn {");
+
+    // 3. Confirming Delete removes base fadeIn
+    replaceKeyframesBlockContent(resyncedView, "");
+    blurEditor(resyncedView);
+
+    const confirmDialog = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const deleteButton = Array.from(
+      confirmDialog.querySelectorAll("button")
+    ).find((btn) => btn.textContent?.trim() === "Delete")!;
+    act(() => {
+      deleteButton.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(false);
+  });
+
+  test("does not infer a project-wide rename when stop bodies differ on responsive override replacement or delete+add", async () => {
+    setupProject();
+    const mobileFadeIn: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "mobile",
+      property: "@keyframes fadeIn",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.4 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const childAnimRef: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    $styles.set(
+      new Map($styles.get())
+        .set(getStyleDeclKey(mobileFadeIn), mobileFadeIn)
+        .set(getStyleDeclKey(childAnimRef), childAnimRef)
+    );
+
+    // Scenario 1: On mobile, replacing mobile's fadeIn override with a different-body keyframe
+    // deletes only the mobile override and adds the new keyframe without renaming base or retargeting references.
+    selectInstance([ROOT_INSTANCE_ID]);
+    $selectedBreakpointId.set("mobile");
+    const mobileRender = renderAdvanced();
+    replaceKeyframesBlockContent(
+      mobileRender.view,
+      [
+        "@keyframes mobileSlide {",
+        "  0% {",
+        "    transform: translateX(0px);",
+        "  }",
+        "  100% {",
+        "    transform: translateX(10px);",
+        "  }",
+        "}",
+      ].join("\n")
+    );
+    blurEditor(mobileRender.view);
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect($styles.get().has(getStyleDeclKey(mobileFadeIn))).toBe(false);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "mobile",
+          property: "@keyframes mobileSlide",
+        })
+      )
+    ).toBe(true);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(true);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes mobileSlide",
+        })
+      )
+    ).toBe(false);
+    expect($styles.get().get(getStyleDeclKey(childAnimRef))?.value).toEqual({
+      type: "unparsed",
+      value: "fadeIn",
+    });
+
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+
+    // Scenario 2: On base, deleting referenced fadeIn and adding an unrelated keyframe
+    // prompts before deleting fadeIn instead of silently retargeting animation references.
+    $selectedBreakpointId.set("base");
+    const baseRender = renderAdvanced();
+    replaceKeyframesBlockContent(
+      baseRender.view,
+      [
+        "@keyframes spin {",
+        "  0% {",
+        "    transform: rotate(0deg);",
+        "  }",
+        "  100% {",
+        "    transform: rotate(360deg);",
+        "  }",
+        "}",
+      ].join("\n")
+    );
+    blurEditor(baseRender.view);
+
+    const dialog = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(dialog.textContent).toContain('"fadeIn" is referenced by 1');
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes spin",
+        })
+      )
+    ).toBe(true);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(true);
+    expect($styles.get().get(getStyleDeclKey(childAnimRef))?.value).toEqual({
+      type: "unparsed",
+      value: "fadeIn",
+    });
+
+    const dialogFooter = dialog.lastElementChild as HTMLElement;
+    expect(
+      Array.from(
+        dialogFooter.querySelectorAll<HTMLButtonElement>("button")
+      ).map((btn) => btn.textContent?.trim())
+    ).toEqual(["Delete", "Find usages"]);
+
+    // Outside click on dialog overlay dismisses the dialog and preserves fadeIn
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const overlay = dialog.previousElementSibling as HTMLElement;
+    expect(overlay).not.toBeNull();
+    act(() => {
+      overlay.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          pointerType: "mouse",
+        })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(true);
+    expect($styles.get().get(getStyleDeclKey(childAnimRef))?.value).toEqual({
+      type: "unparsed",
+      value: "fadeIn",
+    });
+  });
+
+  test("Find usages from Advanced keyframe deletion opens Command Panel with keyframe name in search field", async () => {
+    setupProject();
+    const childAnimRef: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    $styles.set(
+      new Map($styles.get()).set(getStyleDeclKey(childAnimRef), childAnimRef)
+    );
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <TooltipProvider>
+          <CollapsibleProvider initialOpen="*">
+            <AdvancedSection />
+            <CommandPanel />
+          </CollapsibleProvider>
+        </TooltipProvider>
+      );
+    });
+    const editor = container.querySelector<HTMLElement>(".cm-content")!;
+    const view = EditorView.findFromDOM(editor)!;
+    replaceKeyframesBlockContent(view, "");
+    blurEditor(view);
+
+    const findUsagesButton = await vi.waitFor(() => {
+      const button = Array.from(
+        document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')
+      ).find((candidate) => candidate.textContent?.trim() === "Find usages");
+      expect(button).toBeDefined();
+      return button!;
+    });
+    await act(async () => {
+      findUsagesButton.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const searchInput = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Search instances..."]'
+    );
+    expect(searchInput).not.toBeNull();
+    expect($commandSearch.get()).toBe("fadeIn");
+    expect(searchInput!.value).toBe("fadeIn");
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>("[cmdk-item]")).map(
+        (item) => item.getAttribute("data-value")
+      )
+    ).toEqual(["childId"]);
+  });
+
+  test("deleting multiple referenced keyframes in Advanced uses Delete confirmation copy and Delete action", async () => {
+    setupProject();
+    const slideUpDecl: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes slideUp",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.2 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const childFadeInRef: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    const childHoverFadeInRef: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      state: ":hover",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    const bodySlideUpRef: StyleDecl = {
+      styleSourceId: "body-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "slideUp" },
+    };
+    $styles.set(
+      new Map($styles.get())
+        .set(getStyleDeclKey(slideUpDecl), slideUpDecl)
+        .set(getStyleDeclKey(childFadeInRef), childFadeInRef)
+        .set(getStyleDeclKey(childHoverFadeInRef), childHoverFadeInRef)
+        .set(getStyleDeclKey(bodySlideUpRef), bodySlideUpRef)
+    );
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <TooltipProvider>
+          <CollapsibleProvider initialOpen="*">
+            <AdvancedSection />
+            <CommandPanel />
+          </CollapsibleProvider>
+        </TooltipProvider>
+      );
+    });
+
+    const getView = () =>
+      EditorView.findFromDOM(
+        container.querySelector<HTMLElement>(".cm-content")!
+      )!;
+
+    // Remove both fadeIn and slideUp at once
+    replaceKeyframesBlockContent(getView(), "");
+    blurEditor(getView());
+
+    const dialog = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    expect(dialog.textContent).toContain("Delete confirmation");
+    expect(dialog.textContent).not.toContain("Reset keyframes?");
+    expect(dialog.textContent).toContain(
+      "fadeIn is referenced by 2 animation styles."
+    );
+    expect(dialog.textContent).toContain(
+      "slideUp is referenced by 1 animation style."
+    );
+    expect(dialog.textContent).toContain(
+      "Deleting these keyframes will stop the listed animations from playing."
+    );
+    expect(dialog.textContent).not.toContain("Resetting these keyframes");
+
+    const dialogFooter = dialog.lastElementChild as HTMLElement;
+    expect(
+      Array.from(
+        dialogFooter.querySelectorAll<HTMLButtonElement>("button")
+      ).map((btn) => btn.textContent?.trim())
+    ).toEqual(["Delete", "Find usages"]);
+
+    // Find usages opens Command Panel with both keyframe names in the search field
+    const findUsagesButton = Array.from(
+      dialogFooter.querySelectorAll<HTMLButtonElement>("button")
+    ).find((btn) => btn.textContent?.trim() === "Find usages")!;
+    await act(async () => {
+      findUsagesButton.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    const searchInput = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Search instances..."]'
+    );
+    expect(searchInput?.value).toBe("fadeIn, slideUp");
+    expect(
+      new Set(
+        Array.from(document.querySelectorAll<HTMLElement>("[cmdk-item]")).map(
+          (item) => item.getAttribute("data-value")
+        )
+      )
+    ).toEqual(new Set(["bodyId", "childId"]));
+
+    act(() => closeCommandPanel());
+
+    // Confirming Delete removes both keyframes
+    replaceKeyframesBlockContent(getView(), "");
+    blurEditor(getView());
+
+    const confirmDialog = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const deleteButton = Array.from(
+      confirmDialog.querySelectorAll<HTMLButtonElement>("button")
+    ).find((btn) => btn.textContent?.trim() === "Delete")!;
+    act(() => {
+      deleteButton.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(false);
+    expect($styles.get().has(getStyleDeclKey(slideUpDecl))).toBe(false);
   });
 });

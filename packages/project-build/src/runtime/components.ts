@@ -54,6 +54,7 @@ import { isContentModeTemplateDefaultPropType } from "./content-mode-permissions
 import { findAvailableVariables } from "./data";
 import { addZodValidationIssue, throwBuilderRuntimeError } from "./errors";
 import {
+  assertValidFragmentKeyframes,
   detectFragmentTokenConflicts,
   extractWebstudioFragment,
   insertWebstudioFragmentCopy,
@@ -1406,6 +1407,7 @@ export const insertFragment = (
   input: z.infer<typeof insertFragmentInput>,
   context: BuilderRuntimeContext
 ): BuilderRuntimeMutation<FragmentInsertResult> => {
+  assertValidFragmentKeyframes(input.fragment);
   const htmlEmbedError = validateFragmentHtmlEmbedCode(input.fragment);
   if (htmlEmbedError !== undefined) {
     return throwBuilderRuntimeError("BAD_REQUEST", htmlEmbedError.message);

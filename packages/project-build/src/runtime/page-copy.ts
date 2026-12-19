@@ -5,6 +5,7 @@ import {
   insertWebstudioFragmentCopy,
   resolveFragmentRootStyleConflicts,
   assertNoAmbiguousFormInstance,
+  assertValidFragmentKeyframes,
 } from "./fragment";
 import { isFragmentContentModeCopyableProp } from "./content-mode-copy-policy";
 import { z } from "zod";
@@ -960,8 +961,27 @@ export const copyPage = (
   if (sourcePage === undefined) {
     return throwBuilderRuntimeError("BAD_REQUEST", "Page could not be copied");
   }
+  const sourceRootFragment = extractWebstudioFragment(
+    input.sourceData,
+    ROOT_INSTANCE_ID
+  );
+  const sourceBodyFragment = extractWebstudioFragment(
+    input.sourceData,
+    sourcePage.rootInstanceId,
+    {
+      unsetVariables:
+        sourcePage.systemDataSourceId === undefined
+          ? undefined
+          : new Set([sourcePage.systemDataSourceId]),
+    }
+  );
+  assertValidFragmentKeyframes({
+    styleSources: input.sourceData.styleSources.values(),
+    styleSourceSelections: input.sourceData.styleSourceSelections.values(),
+    styles: [...sourceRootFragment.styles, ...sourceBodyFragment.styles],
+  });
   requireRootStyleConflictResolution({
-    rootFragment: extractWebstudioFragment(input.sourceData, ROOT_INSTANCE_ID),
+    rootFragment: sourceRootFragment,
     targetData: before,
     resolution: input.rootStyleConflictResolution,
   });
@@ -1656,6 +1676,8 @@ export const insertPageTransferItem = (
   for (const item of collectPageTransferItems(input.item)) {
     assertNoAmbiguousFormInstance(item.rootFragment);
     assertNoAmbiguousFormInstance(item.bodyFragment);
+    assertValidFragmentKeyframes(item.rootFragment);
+    assertValidFragmentKeyframes(item.bodyFragment);
   }
   const data = getRequiredWebstudioData(state);
   if (data.pages.folders.has(input.targetFolderId) === false) {

@@ -34,6 +34,8 @@ import {
   $styleSourceSelections,
 } from "~/shared/sync/data-stores";
 import {
+  $authPermit,
+  $canOpenPageTemplates,
   $registeredComponentMetas,
   $selectedBreakpointId,
   $selectedInstance,
@@ -50,11 +52,15 @@ import {
 } from "../../shared/model";
 import { ReadonlyProvider } from "../../shared/readonly";
 import { CommandPanel } from "../../../command-panel/command-panel";
-import { closeCommandPanel } from "../../../command-panel/command-state";
+import {
+  $commandSearch,
+  closeCommandPanel,
+} from "../../../command-panel/command-state";
 import { $visibleAdvancedStyleDeclarations } from "../advanced/stores";
 import { getOwnedEditableKeyframes } from "../advanced/keyframes-css";
 import { formatStyleSources } from "../advanced/style-block-sources";
 import { Section as KeyframesSection } from "../keyframes/keyframes";
+import { renameGlobalKeyframeAcrossProject } from "../keyframes/global-keyframe-operations";
 import { sections } from "../sections";
 import {
   getReorderedOpenIndex,
@@ -244,6 +250,22 @@ const setInputValue = (input: HTMLInputElement, value: string) => {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 
+const openAnimationNameDropdown = (panel: HTMLElement) => {
+  const nameInput = panel.querySelector<HTMLInputElement>(
+    'input[name="animation-name"]'
+  );
+  expect(nameInput).not.toBeNull();
+  const toggleButton = nameInput!.parentElement?.querySelector("button");
+  expect(toggleButton).not.toBeNull();
+  act(() => {
+    toggleButton!.click();
+  });
+  return nameInput!;
+};
+
+const getDropdownDescription = () =>
+  document.querySelector<HTMLElement>('[data-combobox-description="content"]');
+
 describe("Animations and Global Keyframes style panel sections", () => {
   test("registers Animations after Transitions and Keyframes as a separate section", () => {
     const keys = Array.from(sections.keys());
@@ -318,10 +340,13 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(advancedStyles).not.toContain("@keyframes leakedLocal");
   });
 
-  test("Animations UI only chooses existing root keyframes, preserves playback settings, shows exact Global Root link description, and has no local keyframe editor", async () => {
+  test("Animations UI makes animation-name optional and last, keeps playback settings editable, puts Global Root guidance in dropdown description, and creates no keyframes", async () => {
     setupProject();
     selectInstance(["childId", "parentId", "bodyId"]);
 
+    const initialKeyframeKeys = Array.from($styles.get().keys()).filter((key) =>
+      key.includes("@keyframes ")
+    );
     const container = renderSection(<AnimationsSection />);
     const addButton = getSectionAddButton(container);
 
@@ -329,18 +354,16 @@ describe("Animations and Global Keyframes style panel sections", () => {
       addButton.click();
     });
 
-    // Adding an animation picks the first existing root keyframe and creates NO local @keyframes.
+    // Adding an animation leaves animation-name unselected (none) and creates NO @keyframes anywhere.
     expect(
-      Array.from($styles.get().values()).some(
-        (decl) =>
-          decl.styleSourceId === "child-local" &&
-          decl.property.startsWith("@keyframes ")
+      Array.from($styles.get().keys()).filter((key) =>
+        key.includes("@keyframes ")
       )
-    ).toBe(false);
+    ).toEqual(initialKeyframeKeys);
 
     const row = getListItemButton(container, "0");
     expect(row).not.toBeNull();
-    expect(row!.textContent).toBe("fadeIn: 0s ease 0s");
+    expect(row!.textContent).toBe("none: 0s ease 0s");
 
     // Open animation popover
     act(() => {
@@ -360,41 +383,43 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(panel.textContent).not.toContain("Local name");
     expect(panel.textContent).not.toContain("0%");
 
-    // Exact approved description and Global Root link
-    expect(panel.textContent).toContain(
+    // Global Root guidance must NOT appear as separate text below the property
+    expect(panel.textContent).not.toContain(
       "Defined on Global Root and available across the project."
     );
-    const globalRootLink = Array.from(panel.querySelectorAll("a")).find(
-      (link) => link.textContent === "Global Root"
-    );
-    expect(globalRootLink).toBeDefined();
+    expect(panel.querySelector("a")).toBeNull();
 
-    // Playback controls remain present
-    for (const expectedLabel of [
-      "Name",
-      "Duration",
-      "Delay",
-      "Easing",
-      "Iterations",
-      "Direction",
-      "Fill mode",
-      "Composition",
-    ]) {
-      expect(panel.textContent).toContain(expectedLabel);
-    }
+    // Playback controls come first and animation-name ("Name") is the last item in the section
+    const propertyInputs = Array.from(
+      panel.querySelectorAll<HTMLInputElement>("input[name]")
+    ).map((input) => input.name);
+    expect(propertyInputs).toEqual([
+      "animation-duration",
+      "animation-delay",
+      "animation-timing-function",
+      "animation-iteration-count",
+      "animation-direction",
+      "animation-fill-mode",
+      "animation-composition",
+      "animation-name",
+    ]);
 
-    // Dropdown only offers existing root keyframes (no "local" option)
-    const nameInput = panel.querySelector<HTMLInputElement>(
-      'input[name="animation-name"]'
-    );
-    expect(nameInput).not.toBeNull();
-    expect(nameInput!.value).toBe("fadeIn");
-
-    const toggleButton = nameInput!.parentElement?.querySelector("button");
-    expect(toggleButton).not.toBeNull();
+    // Playback settings remain editable without selecting a keyframe
+    const durationInput = panel.querySelector<HTMLInputElement>(
+      'input[name="animation-duration"]'
+    )!;
     act(() => {
-      toggleButton!.click();
+      durationInput.focus();
+      setInputValue(durationInput, "350ms");
+      durationInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
     });
+    expect(row!.textContent).toBe("none: 350ms ease 0s");
+
+    // Dropdown only offers existing root keyframes and puts Global Root guidance in description slot
+    const nameInput = openAnimationNameDropdown(panel);
+    expect(nameInput.value).toBe("none");
 
     const optionTexts = await vi.waitFor(() => {
       const options = Array.from(
@@ -405,7 +430,17 @@ describe("Animations and Global Keyframes style panel sections", () => {
     });
     expect(optionTexts).toEqual(["fadeIn", "slideUp"]);
 
-    // Select slideUp
+    const description = getDropdownDescription();
+    expect(description).not.toBeNull();
+    expect(description!.textContent).toBe(
+      "Defined on Global Root and available across the project."
+    );
+    const globalRootLink = Array.from(description!.querySelectorAll("a")).find(
+      (link) => link.textContent === "Global Root"
+    );
+    expect(globalRootLink).toBeDefined();
+
+    // Select slideUp while preserving playback settings
     const slideUpOption = Array.from(
       document.querySelectorAll<HTMLElement>('[role="option"]')
     ).find((option) => option.textContent === "slideUp");
@@ -413,27 +448,46 @@ describe("Animations and Global Keyframes style panel sections", () => {
     act(() => {
       slideUpOption!.click();
     });
-    expect(row!.textContent).toBe("slideUp: 0s ease 0s");
+    expect(row!.textContent).toBe("slideUp: 350ms ease 0s");
 
     // Typing an undefined name reverts to current selection instead of referencing it
     act(() => {
-      nameInput!.focus();
-      setInputValue(nameInput!, "doesNotExist");
-      nameInput!.blur();
+      nameInput.focus();
+      setInputValue(nameInput, "doesNotExist");
+      nameInput.blur();
     });
-    expect(nameInput!.value).toBe("slideUp");
-    expect(row!.textContent).toBe("slideUp: 0s ease 0s");
+    expect(nameInput.value).toBe("slideUp");
+    expect(row!.textContent).toBe("slideUp: 350ms ease 0s");
 
     // Typing an invalid CSS identifier shows an error tooltip and keeps valid style
     act(() => {
-      nameInput!.focus();
-      setInputValue(nameInput!, "none");
-      nameInput!.blur();
+      nameInput.focus();
+      setInputValue(nameInput, "initial");
+      nameInput.blur();
     });
-    expect(nameInput!.value).toBe("slideUp");
+    expect(nameInput.value).toBe("slideUp");
+
+    // Clearing animation-name back to empty or "none" is allowed and keeps playback settings editable
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "");
+      nameInput.blur();
+    });
+    expect(nameInput.value).toBe("none");
+    expect(row!.textContent).toBe("none: 350ms ease 0s");
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )
+    ).toBe(false);
+    expect(document.querySelector("[data-floating-panel]")).not.toBeNull();
   });
 
-  test("clicking Global Root link in Animations jumps to Global Root local source, switches to the defining breakpoint, and opens matching keyframe definition", async () => {
+  test("clicking Global Root link in Animations dropdown description jumps to Global Root local source, switches to the defining breakpoint, and opens matching keyframe definition", async () => {
     setupProject();
     // Pre-select a token on Global Root to verify jump resets to root local source
     $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-token"]]));
@@ -473,8 +527,22 @@ describe("Animations and Global Keyframes style panel sections", () => {
       row!.click();
     });
 
+    const panel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(floating).not.toBeNull();
+      return floating!;
+    });
+    // Guidance is not rendered outside the dropdown
+    expect(panel.querySelector("a")).toBeNull();
+
+    openAnimationNameDropdown(panel);
+
     const link = await vi.waitFor(() => {
-      const anchor = Array.from(document.querySelectorAll("a")).find(
+      const description = getDropdownDescription();
+      expect(description).not.toBeNull();
+      const anchor = Array.from(description!.querySelectorAll("a")).find(
         (el) => el.textContent === "Global Root"
       );
       expect(anchor).toBeDefined();
@@ -495,8 +563,8 @@ describe("Animations and Global Keyframes style panel sections", () => {
       const panels = Array.from(
         document.querySelectorAll<HTMLElement>("[data-floating-panel]")
       );
-      const slideUpPanel = panels.find((panel) =>
-        panel.textContent?.includes("slideUp")
+      const slideUpPanel = panels.find((floatingPanel) =>
+        floatingPanel.textContent?.includes("slideUp")
       );
       expect(slideUpPanel).toBeDefined();
       const nameField = slideUpPanel!.querySelector<HTMLInputElement>("input");
@@ -525,16 +593,29 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect($keyframesFocusRequest.get()?.name).toBe("desktopOnly");
   });
 
-  test("AnimationNameControl shows exact Global Root error for syntactically valid but unavailable names and keeps root-only behavior", async () => {
+  test("AnimationNameControl shows exact Global Root error for syntactically valid but unavailable names, allows none, and rejects invalid keywords", async () => {
     setupProject();
     selectInstance(["childId", "parentId", "bodyId"]);
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        }),
+        {
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: {
+            type: "layers",
+            value: [{ type: "unparsed", value: "fadeIn" }],
+          },
+        }
+      )
+    );
 
     const container = renderSection(<AnimationsSection />);
-    const addButton = getSectionAddButton(container);
-    act(() => {
-      addButton.click();
-    });
-
     const row = getListItemButton(container, "0");
     expect(row).not.toBeNull();
     act(() => {
@@ -616,7 +697,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     // Syntactically invalid keyword shows syntax validation error instead of unavailable-name error
     act(() => {
       nameInput.focus();
-      setInputValue(nameInput, "none");
+      setInputValue(nameInput, "initial");
       nameInput.blur();
     });
     expect(nameInput.value).toBe("fadeIn");
@@ -632,9 +713,20 @@ describe("Animations and Global Keyframes style panel sections", () => {
         )
       ).toBe(false);
     });
+
+    // Typing "none" clears animation-name cleanly without error and keeps the panel open
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "none");
+      nameInput.blur();
+    });
+    expect(nameInput.value).toBe("none");
+    expect(row!.textContent).toBe("none: 0s ease 0s");
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    expect(document.querySelector("[data-floating-panel]")).not.toBeNull();
   });
 
-  test("AnimationContent shows Global Root helper only for currently available Global Root keyframes and hides it for none and missing names", async () => {
+  test("AnimationNameControl renders Global Root guidance in dropdown description slot for both populated and empty Global Root keyframes", async () => {
     setupProject();
     selectInstance(["childId", "parentId", "bodyId"]);
     $styles.set(
@@ -663,94 +755,101 @@ describe("Animations and Global Keyframes style panel sections", () => {
 
     const container = renderSection(<AnimationsSection />);
 
-    // Selected available Global Root keyframe shows helper text and link
+    // For every entry state, separate Global Root text is NOT shown below the property,
+    // and opening the dropdown renders the guidance inside the design-system description slot.
+    for (const [entryId, expectedInput, expectedFocusName] of [
+      ["0", "fadeIn", "fadeIn"],
+      ["1", "none", undefined],
+      ["2", "missingKeyframe", undefined],
+      ["3", "hiddenGlobal", undefined],
+    ] as const) {
+      act(() => {
+        selectInstance(["childId", "parentId", "bodyId"]);
+      });
+      $keyframesFocusRequest.set(undefined);
+      act(() => {
+        getListItemButton(container, entryId)!.click();
+      });
+      const panel = await vi.waitFor(() => {
+        const floating = document.querySelector<HTMLElement>(
+          "[data-floating-panel]"
+        );
+        const input = floating?.querySelector<HTMLInputElement>(
+          'input[name="animation-name"]'
+        );
+        expect(input?.value).toBe(expectedInput);
+        return floating!;
+      });
+      expect(panel.textContent).not.toContain(
+        "Defined on Global Root and available across the project."
+      );
+      expect(panel.querySelector("a")).toBeNull();
+
+      openAnimationNameDropdown(panel);
+      const description = await vi.waitFor(() => {
+        const slot = getDropdownDescription();
+        expect(slot).not.toBeNull();
+        return slot!;
+      });
+      expect(description.textContent).toBe(
+        "Defined on Global Root and available across the project."
+      );
+      const link = Array.from(description.querySelectorAll("a")).find(
+        (anchor) => anchor.textContent === "Global Root"
+      );
+      expect(link).toBeDefined();
+      act(() => {
+        link!.click();
+      });
+      expect($selectedInstance.get()?.id).toBe(ROOT_INSTANCE_ID);
+      expect($keyframesFocusRequest.get()?.name).toBe(expectedFocusName);
+    }
+
+    // Even when NO global keyframes exist on Global Root, adding an animation creates NO keyframes,
+    // keeps playback editable, and opening the dropdown still shows the Global Root description slot.
+    setupProject();
+    $styles.set(new Map());
+    selectInstance(["childId", "parentId", "bodyId"]);
+    const emptyContainer = renderSection(<AnimationsSection />);
+    const addButton = getSectionAddButton(emptyContainer);
     act(() => {
-      getListItemButton(container, "0")!.click();
+      addButton.click();
     });
-    const availablePanel = await vi.waitFor(() => {
+    expect(
+      Array.from($styles.get().values()).some((decl) =>
+        decl.property.startsWith("@keyframes ")
+      )
+    ).toBe(false);
+    const emptyRow = getListItemButton(emptyContainer, "0");
+    expect(emptyRow?.textContent).toBe("none: 0s ease 0s");
+    act(() => {
+      emptyRow!.click();
+    });
+    const emptyPanel = await vi.waitFor(() => {
       const floating = document.querySelector<HTMLElement>(
         "[data-floating-panel]"
       );
       expect(floating).not.toBeNull();
       return floating!;
     });
-    expect(availablePanel.textContent).toContain(
+    openAnimationNameDropdown(emptyPanel);
+    const emptyDescription = await vi.waitFor(() => {
+      const slot = getDropdownDescription();
+      expect(slot).not.toBeNull();
+      return slot!;
+    });
+    expect(emptyDescription.textContent).toBe(
       "Defined on Global Root and available across the project."
     );
-    expect(
-      Array.from(availablePanel.querySelectorAll("a")).some(
-        (link) => link.textContent === "Global Root"
-      )
-    ).toBe(true);
-
-    // "none" hides helper text and link
+    const emptyGlobalRootLink = Array.from(
+      emptyDescription.querySelectorAll("a")
+    ).find((anchor) => anchor.textContent === "Global Root");
+    expect(emptyGlobalRootLink).toBeDefined();
     act(() => {
-      getListItemButton(container, "1")!.click();
+      emptyGlobalRootLink!.click();
     });
-    const nonePanel = await vi.waitFor(() => {
-      const floating = document.querySelector<HTMLElement>(
-        "[data-floating-panel]"
-      );
-      const input = floating?.querySelector<HTMLInputElement>(
-        'input[name="animation-name"]'
-      );
-      expect(input?.value).toBe("none");
-      return floating!;
-    });
-    expect(nonePanel.textContent).not.toContain(
-      "Defined on Global Root and available across the project."
-    );
-    expect(
-      Array.from(nonePanel.querySelectorAll("a")).some(
-        (link) => link.textContent === "Global Root"
-      )
-    ).toBe(false);
-
-    // Missing keyframe hides helper text and link
-    act(() => {
-      getListItemButton(container, "2")!.click();
-    });
-    const missingPanel = await vi.waitFor(() => {
-      const floating = document.querySelector<HTMLElement>(
-        "[data-floating-panel]"
-      );
-      const input = floating?.querySelector<HTMLInputElement>(
-        'input[name="animation-name"]'
-      );
-      expect(input?.value).toBe("missingKeyframe");
-      return floating!;
-    });
-    expect(missingPanel.textContent).not.toContain(
-      "Defined on Global Root and available across the project."
-    );
-    expect(
-      Array.from(missingPanel.querySelectorAll("a")).some(
-        (link) => link.textContent === "Global Root"
-      )
-    ).toBe(false);
-
-    // Hidden Global Root keyframe is not available, so helper text and link are hidden
-    act(() => {
-      getListItemButton(container, "3")!.click();
-    });
-    const hiddenPanel = await vi.waitFor(() => {
-      const floating = document.querySelector<HTMLElement>(
-        "[data-floating-panel]"
-      );
-      const input = floating?.querySelector<HTMLInputElement>(
-        'input[name="animation-name"]'
-      );
-      expect(input?.value).toBe("hiddenGlobal");
-      return floating!;
-    });
-    expect(hiddenPanel.textContent).not.toContain(
-      "Defined on Global Root and available across the project."
-    );
-    expect(
-      Array.from(hiddenPanel.querySelectorAll("a")).some(
-        (link) => link.textContent === "Global Root"
-      )
-    ).toBe(false);
+    expect($selectedInstance.get()?.id).toBe(ROOT_INSTANCE_ID);
+    expect($keyframesFocusRequest.get()?.name).toBeUndefined();
   });
 
   test("Global Root Keyframes section creates literal @keyframes, renames across breakpoints and references, protects referenced delete, and disables edits on tokens", async () => {
@@ -899,16 +998,17 @@ describe("Animations and Global Keyframes style panel sections", () => {
       ...childAnimation,
       styleSourceId: tagStyleSourceId,
     };
-    const secondChildAnimation: StyleDecl = {
-      ...childAnimation,
+    const bodyAnimation: StyleDecl = {
+      styleSourceId: "body-local",
       breakpointId: "mobile",
+      property: "animationName",
       value: { type: "unparsed", value: "slideUp" },
     };
     $styles.set(
       new Map($styles.get())
         .set(getStyleDeclKey(childAnimation), childAnimation)
         .set(getStyleDeclKey(tagAnimation), tagAnimation)
-        .set(getStyleDeclKey(secondChildAnimation), secondChildAnimation)
+        .set(getStyleDeclKey(bodyAnimation), bodyAnimation)
     );
     selectInstance([ROOT_INSTANCE_ID]);
 
@@ -932,40 +1032,129 @@ describe("Animations and Global Keyframes style panel sections", () => {
       );
     });
 
-    await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("Reset keyframes?");
-      expect(document.body.textContent).toContain(
+    const dialog = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(element).not.toBeNull();
+      expect(element?.textContent).toContain("Reset keyframes?");
+      expect(element?.textContent).toContain(
         "fadeIn is referenced by 2 animation styles."
       );
-      expect(document.body.textContent).toContain(
+      expect(element?.textContent).toContain(
         "slideUp is referenced by 1 animation style."
       );
-      expect(document.body.textContent).toContain(
+      expect(element?.textContent).toContain(
         "Resetting these keyframes will stop the listed animations from playing."
       );
+      return element!;
     });
 
+    // Body keeps per-keyframe text with no buttons; footer holds Reset and a single Find usages (no Cancel)
+    const dialogBody = dialog.children[1] as HTMLElement;
+    const dialogFooter = dialog.lastElementChild as HTMLElement;
+    expect(dialogBody.querySelectorAll("button")).toHaveLength(0);
+    expect(
+      Array.from(
+        dialogFooter.querySelectorAll<HTMLButtonElement>("button")
+      ).map((button) => button.textContent?.trim())
+    ).toEqual(["Reset", "Find usages"]);
+    expect(
+      Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).filter(
+        (button) => button.textContent?.trim() === "Find usages"
+      )
+    ).toHaveLength(1);
+    expect(
+      Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).some(
+        (button) => button.textContent?.trim() === "Cancel"
+      )
+    ).toBe(false);
+
     const findUsagesButton = Array.from(
-      document.querySelectorAll<HTMLButtonElement>("button")
-    ).find((button) => button.textContent === "Find usages");
+      dialogFooter.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent?.trim() === "Find usages");
     expect(findUsagesButton).toBeDefined();
     await act(async () => {
       findUsagesButton!.click();
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
+    // Clicking Find usages immediately closes the confirmation dialog while opening the usage list
+    // with the shown keyframe names prefilled in Command Panel's search state and visible input
+    expect(document.body.textContent).not.toContain("Reset keyframes?");
+    expect(
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')
+      ).some((button) => button.textContent?.trim() === "Reset")
+    ).toBe(false);
+    const searchInput = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Search instances..."]'
+    );
+    expect(searchInput).not.toBeNull();
+    expect($commandSearch.get()).toBe("fadeIn, slideUp");
+    expect(searchInput!.value).toBe("fadeIn, slideUp");
+    // Combined usage list includes the union of instance IDs across both fadeIn (childId, parentId) and slideUp (bodyId)
+    const getVisibleUsageIds = () =>
+      Array.from(document.querySelectorAll<HTMLElement>("[cmdk-item]")).map(
+        (item) => item.getAttribute("data-value")
+      );
+    expect(new Set(getVisibleUsageIds())).toEqual(
+      new Set(["bodyId", "parentId", "childId"])
+    );
+
+    // Narrowing to one keyframe name filters to that keyframe's usages
+    act(() => {
+      setInputValue(searchInput!, "slideUp");
+    });
+    expect($commandSearch.get()).toBe("slideUp");
+    expect(getVisibleUsageIds()).toEqual(["bodyId"]);
+
+    // Appending an instance label after the initial multi-keyframe query narrows the shown usages
+    act(() => {
+      setInputValue(searchInput!, "fadeIn, slideUp Body");
+    });
+    expect(getVisibleUsageIds()).toEqual(["bodyId"]);
+
+    // Clearing search shows all usages again
+    act(() => {
+      setInputValue(searchInput!, "");
+    });
+    expect(new Set(getVisibleUsageIds())).toEqual(
+      new Set(["bodyId", "parentId", "childId"])
+    );
+
+    // Clicking Go back resets command search and returns to the main Command Panel
+    const backButton = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Go back"]'
+    );
+    expect(backButton).not.toBeNull();
+    act(() => {
+      backButton!.click();
+    });
+    expect($commandSearch.get()).toBe("");
     expect(
       document.querySelector<HTMLInputElement>(
-        'input[placeholder="Search instances..."]'
+        'input[placeholder="Type a command or search..."]'
       )
     ).not.toBeNull();
-    expect(document.body.textContent).toContain("<div>");
     act(() => closeCommandPanel());
+    expect($commandSearch.get()).toBe("");
 
-    const resetButton = Array.from(
-      document.querySelectorAll<HTMLButtonElement>("button")
-    ).find((button) => button.textContent === "Reset");
-    expect(resetButton).toBeDefined();
-    act(() => resetButton!.click());
+    // Re-open confirmation and confirm Reset
+    act(() => {
+      keyframesLabel!.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          altKey: true,
+        })
+      );
+    });
+    const resetButton = await vi.waitFor(() => {
+      const button = Array.from(
+        document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')
+      ).find((candidate) => candidate.textContent?.trim() === "Reset");
+      expect(button).toBeDefined();
+      return button!;
+    });
+    act(() => resetButton.click());
     expect(
       $styles.get().has(
         getStyleDeclKey({
@@ -978,9 +1167,9 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect($styles.get().get(getStyleDeclKey(childAnimation))?.value).toEqual(
       childAnimation.value
     );
-    expect(
-      $styles.get().get(getStyleDeclKey(secondChildAnimation))?.value
-    ).toEqual(secondChildAnimation.value);
+    expect($styles.get().get(getStyleDeclKey(bodyAnimation))?.value).toEqual(
+      bodyAnimation.value
+    );
   });
 
   test("closes removal confirmation when selecting a Global Root usage from Find usages while Global Root is already selected", async () => {
@@ -1036,6 +1225,12 @@ describe("Animations and Global Keyframes style panel sections", () => {
       findUsagesButton!.click();
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
+
+    // Dialog closes immediately while Command Panel usage list remains open
+    expect(document.body.textContent).not.toContain("Reset keyframes?");
+    expect(
+      document.querySelector('input[placeholder="Search instances..."]')
+    ).not.toBeNull();
 
     const rootItem = Array.from(
       document.querySelectorAll<HTMLElement>("[cmdk-item]")
@@ -1814,11 +2009,23 @@ describe("Animations and Global Keyframes style panel sections", () => {
       property: "animationName",
       value: { type: "unparsed", value: "fadeIn" },
     };
+    const bodyOtherAnimName: StyleDecl = {
+      styleSourceId: "body-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "slideUp" },
+    };
     styles.set(getStyleDeclKey(childAnimName), childAnimName);
+    styles.set(getStyleDeclKey(bodyOtherAnimName), bodyOtherAnimName);
     $styles.set(styles);
 
     selectInstance([ROOT_INSTANCE_ID]);
-    const container = renderSection(<KeyframesSection />);
+    const container = renderSection(
+      <>
+        <KeyframesSection />
+        <CommandPanel />
+      </>
+    );
 
     const fadeInRow = getListItemButton(container, "fadeIn");
     expect(fadeInRow).not.toBeNull();
@@ -1855,9 +2062,95 @@ describe("Animations and Global Keyframes style panel sections", () => {
         : true
     ).toBe(false);
 
-    // Clicking delete opens confirmation dialog; confirming deletes the keyframe
+    // Clicking delete opens single-keyframe confirmation with Find usages in the footer and no Cancel button
     act(() => {
       deleteButton.click();
+    });
+    const dialog = await vi.waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    const dialogBody = dialog.children[1] as HTMLElement;
+    const dialogFooter = dialog.lastElementChild as HTMLElement;
+    expect(dialogBody.querySelectorAll("button")).toHaveLength(0);
+    expect(
+      Array.from(
+        dialogFooter.querySelectorAll<HTMLButtonElement>("button")
+      ).map((button) => button.textContent?.trim())
+    ).toEqual(["Delete", "Find usages"]);
+
+    // Find usages in single-keyframe delete immediately closes the dialog and opens only that keyframe's usages (childId, not bodyId)
+    const findUsagesButton = Array.from(
+      dialogFooter.querySelectorAll<HTMLButtonElement>("button")
+    ).find((candidate) => candidate.textContent?.trim() === "Find usages")!;
+    await act(async () => {
+      findUsagesButton.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(document.body.textContent).not.toContain("Delete confirmation");
+    const singleUsageSearchInput = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Search instances..."]'
+    );
+    expect(singleUsageSearchInput).not.toBeNull();
+    expect($commandSearch.get()).toBe("fadeIn");
+    expect(singleUsageSearchInput!.value).toBe("fadeIn");
+    const usageIds = Array.from(
+      document.querySelectorAll<HTMLElement>("[cmdk-item]")
+    ).map((item) => item.getAttribute("data-value"));
+    expect(usageIds).toEqual(["childId"]);
+
+    // Selecting an instance from the usage list navigates to it and closes the Command Panel
+    const childUsageItem = document.querySelector<HTMLElement>(
+      '[cmdk-item][data-value="childId"]'
+    );
+    expect(childUsageItem).not.toBeNull();
+    await act(async () => {
+      childUsageItem!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector('input[placeholder="Search instances..."]')
+      ).toBeNull();
+    });
+    expect($commandSearch.get()).toBe("");
+    expect($selectedInstance.get()?.id).toBe("childId");
+
+    // Return to Global Root and verify Escape dismisses the single-keyframe delete dialog without deleting fadeIn
+    act(() => {
+      selectInstance([ROOT_INSTANCE_ID]);
+    });
+    const reopenDeleteButton = getListItemActionButtons(
+      getListItemButton(container, "fadeIn")!
+    )[1];
+    act(() => {
+      reopenDeleteButton.click();
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    });
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(true);
+
+    // Re-opening and confirming deletes the keyframe
+    act(() => {
+      reopenDeleteButton.click();
     });
     const confirmDeleteButton = await vi.waitFor(() => {
       const button = Array.from(
@@ -1886,5 +2179,1547 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(getReorderedOpenIndex(1, 0, 2)).toBe(0);
     expect(getReorderedOpenIndex(1, 2, 0)).toBe(2);
     expect(getReorderedOpenIndex(0, 1, 2)).toBe(0);
+  });
+
+  test("hidden playback layers display stored values, ignore Backspace reset, and preserve hidden flags on write", async () => {
+    setupProject();
+    selectInstance(["childId", "parentId", "bodyId"]);
+    const nextStyles = new Map($styles.get());
+    nextStyles.set(
+      getStyleDeclKey({
+        styleSourceId: "child-local",
+        breakpointId: "base",
+        property: "animationName",
+      }),
+      {
+        styleSourceId: "child-local",
+        breakpointId: "base",
+        property: "animationName",
+        value: {
+          type: "layers",
+          value: [
+            { type: "unparsed", value: "fadeIn" },
+            { type: "unparsed", value: "slideUp" },
+          ],
+        },
+      }
+    );
+    nextStyles.set(
+      getStyleDeclKey({
+        styleSourceId: "child-local",
+        breakpointId: "base",
+        property: "animationDuration",
+      }),
+      {
+        styleSourceId: "child-local",
+        breakpointId: "base",
+        property: "animationDuration",
+        value: {
+          type: "layers",
+          value: [
+            { type: "unit", unit: "ms", value: 400 },
+            { type: "unit", unit: "ms", value: 600 },
+          ],
+        },
+      }
+    );
+    nextStyles.set(
+      getStyleDeclKey({
+        styleSourceId: "child-local",
+        breakpointId: "base",
+        property: "animationTimingFunction",
+      }),
+      {
+        styleSourceId: "child-local",
+        breakpointId: "base",
+        property: "animationTimingFunction",
+        value: {
+          type: "layers",
+          value: [
+            {
+              type: "unparsed",
+              value: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+            },
+            { type: "keyword", value: "ease-out" },
+          ],
+        },
+      }
+    );
+    nextStyles.set(
+      getStyleDeclKey({
+        styleSourceId: "child-local",
+        breakpointId: "base",
+        property: "animationDirection",
+      }),
+      {
+        styleSourceId: "child-local",
+        breakpointId: "base",
+        property: "animationDirection",
+        value: {
+          type: "layers",
+          value: [
+            { type: "keyword", value: "alternate" },
+            { type: "keyword", value: "normal" },
+          ],
+        },
+      }
+    );
+    nextStyles.set(
+      getStyleDeclKey({
+        styleSourceId: "child-local",
+        breakpointId: "base",
+        property: "animationDelay",
+      }),
+      {
+        styleSourceId: "child-local",
+        breakpointId: "base",
+        property: "animationDelay",
+        value: {
+          type: "layers",
+          value: [
+            { type: "var", value: "delay" },
+            { type: "unit", unit: "s", value: 0 },
+          ],
+        },
+      }
+    );
+    $styles.set(nextStyles);
+
+    const container = renderSection(<AnimationsSection />);
+    const firstRow = getListItemButton(container, "0")!;
+    act(() => {
+      firstRow.click();
+    });
+
+    const panel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(floating).not.toBeNull();
+      return floating!;
+    });
+
+    // Toggle entry 0 hidden while its floating panel is open
+    const [toggleButton] = getListItemActionButtons(firstRow);
+    act(() => {
+      toggleButton.click();
+    });
+
+    const durationInput = panel.querySelector<HTMLInputElement>(
+      'input[name="animation-duration"]'
+    )!;
+    const easingInput = panel.querySelector<HTMLInputElement>(
+      'input[name="animation-timing-function"]'
+    )!;
+    const directionInput = panel.querySelector<HTMLInputElement>(
+      'input[name="animation-direction"]'
+    )!;
+    const delayInput = panel.querySelector<HTMLInputElement>(
+      'input[name="animation-delay"]'
+    )!;
+
+    expect(durationInput.value).toBe("400");
+    expect(easingInput.value).toBe("cubic-bezier(0.2, 0.8, 0.2, 1)");
+    expect(directionInput.value).toBe("alternate");
+    expect(delayInput.value).toBe("--delay");
+
+    act(() => {
+      delayInput.focus();
+    });
+    expect(delayInput.value).toBe("var(--delay)");
+
+    // Pressing Backspace on a focused hidden keyword input must not reset the stored value
+    act(() => {
+      directionInput.focus();
+      directionInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Backspace", bubbles: true })
+      );
+    });
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationDirection",
+        })
+      )?.value
+    ).toEqual({
+      type: "layers",
+      value: [
+        { type: "keyword", value: "alternate", hidden: true },
+        { type: "keyword", value: "normal" },
+      ],
+    });
+
+    // Editing a hidden playback layer updates its value while preserving hidden: true
+    act(() => {
+      directionInput.focus();
+      setInputValue(directionInput, "reverse");
+      directionInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationDirection",
+        })
+      )?.value
+    ).toEqual({
+      type: "layers",
+      value: [
+        { type: "keyword", value: "reverse", hidden: true },
+        { type: "keyword", value: "normal" },
+      ],
+    });
+  });
+
+  test("uncommitted animation-name draft does not commit across instance, breakpoint, or token switches before blur", async () => {
+    setupProject();
+    $styleSources.set(
+      new Map($styleSources.get()).set("shared-token", {
+        type: "token",
+        id: "shared-token",
+        name: "SharedToken",
+      })
+    );
+    $styleSourceSelections.set(
+      new Map($styleSourceSelections.get()).set("childId", {
+        instanceId: "childId",
+        values: ["shared-token", "child-local"],
+      })
+    );
+    const fadeInLayers: StyleDecl["value"] = {
+      type: "layers",
+      value: [{ type: "unparsed", value: "fadeIn" }],
+    };
+    $styles.set(
+      new Map($styles.get())
+        .set(
+          getStyleDeclKey({
+            styleSourceId: "child-local",
+            breakpointId: "base",
+            property: "animationName",
+          }),
+          {
+            styleSourceId: "child-local",
+            breakpointId: "base",
+            property: "animationName",
+            value: fadeInLayers,
+          }
+        )
+        .set(
+          getStyleDeclKey({
+            styleSourceId: "parent-local",
+            breakpointId: "base",
+            property: "animationName",
+          }),
+          {
+            styleSourceId: "parent-local",
+            breakpointId: "base",
+            property: "animationName",
+            value: fadeInLayers,
+          }
+        )
+    );
+
+    selectInstance(["childId", "parentId", "bodyId"]);
+    const container = renderSection(<AnimationsSection />);
+
+    // 1. Instance switch before blur
+    act(() => {
+      getListItemButton(container, "0")!.click();
+    });
+    const firstInput = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        '[data-floating-panel] input[name="animation-name"]'
+      );
+      expect(input).not.toBeNull();
+      return input!;
+    });
+    act(() => {
+      firstInput.focus();
+      setInputValue(firstInput, "slideUp");
+    });
+    act(() => {
+      selectInstance(["parentId", "bodyId"]);
+    });
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "parent-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )?.value
+    ).toEqual(fadeInLayers);
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )?.value
+    ).toEqual(fadeInLayers);
+
+    // 2. Breakpoint switch before blur
+    act(() => {
+      selectInstance(["childId", "parentId", "bodyId"]);
+    });
+    act(() => {
+      getListItemButton(container, "0")!.click();
+    });
+    const breakpointInput = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        '[data-floating-panel] input[name="animation-name"]'
+      );
+      expect(input).not.toBeNull();
+      return input!;
+    });
+    act(() => {
+      breakpointInput.focus();
+      setInputValue(breakpointInput, "slideUp");
+    });
+    act(() => {
+      $selectedBreakpointId.set("mobile");
+    });
+    act(() => {
+      breakpointInput.blur();
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "mobile",
+          property: "animationName",
+        })
+      )
+    ).toBe(false);
+    expect(breakpointInput.value).toBe("fadeIn");
+
+    // Subsequent edit on the new breakpoint commits normally
+    act(() => {
+      breakpointInput.focus();
+      setInputValue(breakpointInput, "slideUp");
+      breakpointInput.blur();
+    });
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "mobile",
+          property: "animationName",
+        })
+      )?.value
+    ).toEqual({
+      type: "layers",
+      value: [{ type: "unparsed", value: "slideUp" }],
+    });
+
+    // 3. Token switch before blur
+    act(() => {
+      $selectedBreakpointId.set("base");
+    });
+    act(() => {
+      breakpointInput.focus();
+      setInputValue(breakpointInput, "slideUp");
+    });
+    act(() => {
+      $selectedStyleSources.set(new Map([["childId", "shared-token"]]));
+    });
+    act(() => {
+      breakpointInput.blur();
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "shared-token",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )
+    ).toBe(false);
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )?.value
+    ).toEqual(fadeInLayers);
+
+    // 4. Closing panel without blur on the same target still commits
+    act(() => {
+      $selectedStyleSources.set(new Map([["childId", "child-local"]]));
+    });
+    act(() => {
+      breakpointInput.focus();
+      setInputValue(breakpointInput, "slideUp");
+    });
+    const closeButton = document.querySelector<HTMLButtonElement>(
+      '[data-floating-panel] button[aria-label="Close"]'
+    );
+    expect(closeButton).not.toBeNull();
+    act(() => {
+      closeButton!.click();
+    });
+    await vi.waitFor(() => {
+      expect(
+        $styles.get().get(
+          getStyleDeclKey({
+            styleSourceId: "child-local",
+            breakpointId: "base",
+            property: "animationName",
+          })
+        )?.value
+      ).toEqual({
+        type: "layers",
+        value: [{ type: "unparsed", value: "slideUp" }],
+      });
+    });
+  });
+
+  test("quoted animation-name values match Global Root keyframes by CSS semantics while preserving ambiguous/invalid quoted strings", async () => {
+    setupProject();
+    selectInstance(["childId", "parentId", "bodyId"]);
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        }),
+        {
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: {
+            type: "layers",
+            value: [
+              { type: "unparsed", value: '"fadeIn"' },
+              { type: "unparsed", value: "'slideUp'" },
+              { type: "unparsed", value: "\\66 adeIn" },
+              { type: "unparsed", value: '"none"' },
+              { type: "unparsed", value: '""' },
+              { type: "unparsed", value: '"initial"' },
+              { type: "unparsed", value: '"default"' },
+              { type: "unparsed", value: '"fade in"' },
+            ],
+          },
+        }
+      )
+    );
+
+    const container = renderSection(<AnimationsSection />);
+
+    // List labels display resolved valid keyframe names and preserve quotes for empty/keyword/non-identifier values
+    expect(getListItemButton(container, "0")?.textContent).toContain("fadeIn:");
+    expect(getListItemButton(container, "1")?.textContent).toContain(
+      "slideUp:"
+    );
+    expect(getListItemButton(container, "2")?.textContent).toContain("fadeIn:");
+    expect(getListItemButton(container, "3")?.textContent).toContain('"none":');
+    expect(getListItemButton(container, "4")?.textContent).toContain('"":');
+    expect(getListItemButton(container, "5")?.textContent).toContain(
+      '"initial":'
+    );
+    expect(getListItemButton(container, "6")?.textContent).toContain(
+      '"default":'
+    );
+    expect(getListItemButton(container, "7")?.textContent).toContain(
+      '"fade in":'
+    );
+
+    const openEntryPanel = async (entryId: string) => {
+      act(() => {
+        getListItemButton(container, entryId)!.click();
+      });
+      return vi.waitFor(() => {
+        const panel = document.querySelector<HTMLElement>(
+          "[data-floating-panel]"
+        );
+        expect(panel).not.toBeNull();
+        return panel!;
+      });
+    };
+
+    const closePanel = async (panel: HTMLElement) => {
+      act(() => {
+        panel
+          .querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
+          .click();
+      });
+      await vi.waitFor(() => {
+        expect(document.querySelector("[data-floating-panel]")).toBeNull();
+      });
+    };
+
+    // Entry 0: double-quoted "fadeIn" matches Global Root fadeIn
+    const firstPanel = await openEntryPanel("0");
+    const nameInput = openAnimationNameDropdown(firstPanel);
+    expect(nameInput.value).toBe("fadeIn");
+    expect(firstPanel.textContent).not.toContain("Defined on Global Root");
+    const firstSelectedOption = await vi.waitFor(() => {
+      const selected = document.querySelector<HTMLElement>(
+        '[role="option"][aria-current="true"]'
+      );
+      expect(selected).not.toBeNull();
+      return selected!;
+    });
+    expect(firstSelectedOption.textContent).toBe("fadeIn");
+    expect(getDropdownDescription()?.textContent).toContain(
+      "Defined on Global Root"
+    );
+
+    // Typing a quoted name in the input resolves and selects the matching Global Root keyframe
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, '"slideUp"');
+      nameInput.blur();
+    });
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )?.value
+    ).toEqual({
+      type: "layers",
+      value: [
+        { type: "unparsed", value: "slideUp" },
+        { type: "unparsed", value: "'slideUp'" },
+        { type: "unparsed", value: "\\66 adeIn" },
+        { type: "unparsed", value: '"none"' },
+        { type: "unparsed", value: '""' },
+        { type: "unparsed", value: '"initial"' },
+        { type: "unparsed", value: '"default"' },
+        { type: "unparsed", value: '"fade in"' },
+      ],
+    });
+    await closePanel(firstPanel);
+
+    // Entry 1: single-quoted 'slideUp' matches Global Root slideUp
+    const secondPanel = await openEntryPanel("1");
+    expect(openAnimationNameDropdown(secondPanel).value).toBe("slideUp");
+    expect(secondPanel.textContent).not.toContain("Defined on Global Root");
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector<HTMLElement>(
+          '[role="option"][aria-current="true"]'
+        )?.textContent
+      ).toBe("slideUp");
+    });
+    await closePanel(secondPanel);
+
+    // Entry 2: CSS-escaped \66 adeIn matches Global Root fadeIn
+    const escapedPanel = await openEntryPanel("2");
+    expect(openAnimationNameDropdown(escapedPanel).value).toBe("fadeIn");
+    expect(escapedPanel.textContent).not.toContain("Defined on Global Root");
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector<HTMLElement>(
+          '[role="option"][aria-current="true"]'
+        )?.textContent
+      ).toBe("fadeIn");
+    });
+    await closePanel(escapedPanel);
+
+    // Entries 3-7: quoted "none", empty "", quoted "initial"/"default", and invalid identifier "fade in"
+    // do not match Global Root keyframes and preserve their raw quoted CSS form.
+    for (const [entryId, expectedRaw] of [
+      ["3", '"none"'],
+      ["4", '""'],
+      ["5", '"initial"'],
+      ["6", '"default"'],
+      ["7", '"fade in"'],
+    ] as const) {
+      const panel = await openEntryPanel(entryId);
+      expect(openAnimationNameDropdown(panel).value).toBe(expectedRaw);
+      expect(panel.textContent).not.toContain("Defined on Global Root");
+      await vi.waitFor(() => {
+        expect(
+          document.querySelectorAll('[role="option"]').length
+        ).toBeGreaterThan(0);
+      });
+      expect(
+        document.querySelector('[role="option"][aria-current="true"]')
+      ).toBeNull();
+      await closePanel(panel);
+    }
+  });
+
+  test("renameGlobalKeyframeAcrossProject guards missing style sources and returns false when mutation aborts", () => {
+    setupProject();
+
+    // 1. Orphan style referencing fadeIn whose styleSourceId is missing from $styleSources
+    const orphanDecl: StyleDecl = {
+      styleSourceId: "missing-source",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    const validRef: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    $styleSourceSelections.set(
+      new Map($styleSourceSelections.get()).set("parentId", {
+        instanceId: "parentId",
+        values: ["parent-local", "missing-source"],
+      })
+    );
+    $styles.set(
+      new Map($styles.get())
+        .set(getStyleDeclKey(orphanDecl), orphanDecl)
+        .set(getStyleDeclKey(validRef), validRef)
+    );
+
+    expect(renameGlobalKeyframeAcrossProject("fadeIn", "fadeInSafe")).toBe(
+      true
+    );
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeInSafe",
+        })
+      )
+    ).toBe(true);
+    expect($styles.get().get(getStyleDeclKey(validRef))?.value).toEqual({
+      type: "unparsed",
+      value: "fadeInSafe",
+    });
+
+    // 2. Mutation abort (e.g. template page selected without template edit permission) returns false
+    const previousAuthPermit = $authPermit.get();
+    const pages = $pages.get()!;
+    pages.pageTemplates = new Map([
+      [
+        "template-page",
+        {
+          id: "template-page",
+          name: "Template",
+          title: `"Template"`,
+          meta: {},
+          rootInstanceId: "bodyId",
+        },
+      ],
+    ]);
+    $pages.set({ ...pages });
+    $authPermit.set("edit");
+    $selectedPageId.set("template-page");
+    expect($canOpenPageTemplates.get()).toBe(false);
+    try {
+      expect(
+        renameGlobalKeyframeAcrossProject("fadeInSafe", "fadeInAborted")
+      ).toBe(false);
+      expect(
+        $styles.get().has(
+          getStyleDeclKey({
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes fadeInSafe",
+          })
+        )
+      ).toBe(true);
+      expect(
+        $styles.get().has(
+          getStyleDeclKey({
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes fadeInAborted",
+          })
+        )
+      ).toBe(false);
+    } finally {
+      $authPermit.set(previousAuthPermit);
+    }
+  });
+
+  test("renaming a keyframe on blur keeps its floating panel mounted and does not swallow clicks", async () => {
+    setupProject();
+    selectInstance([ROOT_INSTANCE_ID]);
+    const container = renderSection(<KeyframesSection />);
+
+    // Open fadeIn (currently sorted before slideUp)
+    const fadeInRow = Array.from(
+      container.querySelectorAll<HTMLElement>("[data-id]")
+    ).find((el) => el.getAttribute("data-id") === "fadeIn")!;
+    act(() => {
+      fadeInRow.click();
+    });
+
+    const panelBefore = await vi.waitFor(() => {
+      const panel = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(panel).not.toBeNull();
+      return panel!;
+    });
+
+    const nameInput = panelBefore.querySelector<HTMLInputElement>("input")!;
+    const closeButtonBefore = panelBefore.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close"]'
+    )!;
+    expect(nameInput.value).toBe("fadeIn");
+    expect(closeButtonBefore).not.toBeNull();
+
+    // Rename fadeIn -> zoomIn (changes alphabetical sort position past slideUp)
+    // and simulate clicking Close (mousedown -> blur -> mouseup -> click)
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "zoomIn");
+    });
+    act(() => {
+      closeButtonBefore.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true })
+      );
+      nameInput.blur();
+    });
+
+    // Panel and button DOM nodes must remain mounted (not remounted by key change)
+    const panelAfterBlur = document.querySelector<HTMLElement>(
+      "[data-floating-panel]"
+    );
+    expect(panelAfterBlur).toBe(panelBefore);
+    expect(panelAfterBlur?.contains(closeButtonBefore)).toBe(true);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes zoomIn",
+        })
+      )
+    ).toBe(true);
+
+    // Completing the click on the same button closes the panel without being swallowed
+    act(() => {
+      closeButtonBefore.dispatchEvent(
+        new MouseEvent("mouseup", { bubbles: true })
+      );
+      closeButtonBefore.click();
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelector("[data-floating-panel]")).toBeNull();
+    });
+  });
+
+  test("playback settings stay visible and editable without animation-name, after resetting Name, and across toggle/add/delete", async () => {
+    setupProject();
+    // Playback-only declaration with no animation-name set
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationDuration",
+        }),
+        {
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationDuration",
+          value: { type: "unit", unit: "ms", value: 500 },
+        }
+      )
+    );
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    const row = getListItemButton(container, "0");
+    expect(row).not.toBeNull();
+    expect(row!.textContent).toBe("none: 500ms ease 0s");
+
+    // Open popover and edit delay without selecting animation-name
+    act(() => {
+      row!.click();
+    });
+    const panel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(floating).not.toBeNull();
+      return floating!;
+    });
+    const delayInput = panel.querySelector<HTMLInputElement>(
+      'input[name="animation-delay"]'
+    )!;
+    act(() => {
+      delayInput.focus();
+      setInputValue(delayInput, "150ms");
+      delayInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    expect(row!.textContent).toBe("none: 500ms ease 150ms");
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )
+    ).toBe(false);
+
+    // Optionally selecting a keyframe sets animation-name while preserving playback settings
+    const nameInput = openAnimationNameDropdown(panel);
+    const fadeInOption = await vi.waitFor(() => {
+      const option = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="option"]')
+      ).find((item) => item.textContent === "fadeIn");
+      expect(option).toBeDefined();
+      return option!;
+    });
+    act(() => {
+      fadeInOption.click();
+    });
+    expect(row!.textContent).toBe("fadeIn: 500ms ease 150ms");
+
+    // Resetting Name on this single entry deletes animation-name while keeping the row and panel open
+    const nameLabelButton = Array.from(
+      panel.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent === "Name")!;
+    act(() => {
+      nameLabelButton.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, altKey: true })
+      );
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )
+    ).toBe(false);
+    expect(nameInput.value).toBe("none");
+    expect(document.querySelector("[data-floating-panel]")).not.toBeNull();
+    expect(row!.textContent).toBe("none: 500ms ease 150ms");
+
+    // Playback settings remain editable after Name reset
+    const durationInput = panel.querySelector<HTMLInputElement>(
+      'input[name="animation-duration"]'
+    )!;
+    act(() => {
+      durationInput.focus();
+      setInputValue(durationInput, "800ms");
+      durationInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    expect(row!.textContent).toBe("none: 800ms ease 150ms");
+
+    // Toggling visibility, adding a second entry, and deleting work without materializing animation-name
+    const [toggleButton] = getListItemActionButtons(row!);
+    act(() => {
+      toggleButton.click();
+    });
+    expect(toggleButton.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )
+    ).toBe(false);
+
+    const addButton = getSectionAddButton(container);
+    act(() => {
+      addButton.click();
+    });
+    expect(getListItemButton(container, "1")?.textContent).toBe(
+      "none: 0s ease 0s"
+    );
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )
+    ).toBe(false);
+
+    const [, deleteFirstButton] = getListItemActionButtons(
+      getListItemButton(container, "0")!
+    );
+    act(() => {
+      deleteFirstButton.click();
+    });
+    expect(getListItemButton(container, "0")?.textContent).toBe(
+      "none: 0s ease 0s"
+    );
+    expect(getListItemButton(container, "1")).toBeNull();
+  });
+
+  test("Find usages search query includes only keyframe names that have shown instance usages", async () => {
+    setupProject();
+    // unattached-token references slideUp with no attached instance; child-local references fadeIn
+    $styleSources.set(
+      new Map($styleSources.get()).set("unattached-token", {
+        type: "token",
+        id: "unattached-token",
+        name: "UnattachedToken",
+      })
+    );
+    const childFadeIn: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    const tokenSlideUp: StyleDecl = {
+      styleSourceId: "unattached-token",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "slideUp" },
+    };
+    $styles.set(
+      new Map($styles.get())
+        .set(getStyleDeclKey(childFadeIn), childFadeIn)
+        .set(getStyleDeclKey(tokenSlideUp), tokenSlideUp)
+    );
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = renderSection(
+      <>
+        <KeyframesSection />
+        <CommandPanel />
+      </>
+    );
+    const keyframesLabel = Array.from(
+      container.querySelectorAll<HTMLElement>('[role="button"]')
+    ).find((element) => element.textContent === "Keyframes")!;
+    act(() => {
+      keyframesLabel.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          altKey: true,
+        })
+      );
+    });
+
+    const findUsagesButton = await vi.waitFor(() => {
+      const button = Array.from(
+        document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')
+      ).find((candidate) => candidate.textContent?.trim() === "Find usages");
+      expect(button).toBeDefined();
+      return button!;
+    });
+    await act(async () => {
+      findUsagesButton.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const searchInput = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Search instances..."]'
+    );
+    expect(searchInput).not.toBeNull();
+    expect($commandSearch.get()).toBe("fadeIn");
+    expect(searchInput!.value).toBe("fadeIn");
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>("[cmdk-item]")).map(
+        (item) => item.getAttribute("data-value")
+      )
+    ).toEqual(["childId"]);
+  });
+
+  test("clearing animation-name on mobile writes a local none override over cascaded base name and PropertyLabel reset returns to cascade", async () => {
+    setupProject();
+    const baseNameKey = getStyleDeclKey({
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+    });
+    const baseDurationKey = getStyleDeclKey({
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationDuration",
+    });
+    const mobileNameKey = getStyleDeclKey({
+      styleSourceId: "child-local",
+      breakpointId: "mobile",
+      property: "animationName",
+    });
+    $styles.set(
+      new Map($styles.get())
+        .set(baseNameKey, {
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: {
+            type: "layers",
+            value: [{ type: "unparsed", value: "fadeIn" }],
+          },
+        })
+        .set(baseDurationKey, {
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationDuration",
+          value: { type: "unit", unit: "ms", value: 500 },
+        })
+    );
+    $selectedBreakpointId.set("mobile");
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    const row = getListItemButton(container, "0");
+    expect(row?.textContent).toBe("fadeIn: 500ms ease 0s");
+
+    act(() => {
+      row!.click();
+    });
+
+    const panel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(floating).not.toBeNull();
+      return floating!;
+    });
+    const nameInput = panel.querySelector<HTMLInputElement>(
+      'input[name="animation-name"]'
+    )!;
+    const nameLabelButton = Array.from(
+      panel.querySelectorAll<HTMLButtonElement>("button")
+    ).find((button) => button.textContent === "Name")!;
+    expect(nameInput.value).toBe("fadeIn");
+
+    // 1. Cascaded base -> mobile (no local mobile declaration yet):
+    // clearing Name writes a local "none" override on mobile instead of deleting
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "");
+      nameInput.blur();
+    });
+    expect($styles.get().get(mobileNameKey)?.value).toEqual({
+      type: "layers",
+      value: [{ type: "keyword", value: "none" }],
+    });
+    expect(row!.textContent).toBe("none: 500ms ease 0s");
+    expect(nameInput.value).toBe("none");
+
+    // PropertyLabel reset deletes the mobile override and returns to base's fadeIn
+    act(() => {
+      nameLabelButton.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, altKey: true })
+      );
+    });
+    expect($styles.get().has(mobileNameKey)).toBe(false);
+    expect(row!.textContent).toBe("fadeIn: 500ms ease 0s");
+    expect(nameInput.value).toBe("fadeIn");
+
+    // 2. Local mobile override over base's fadeIn:
+    // set mobile to slideUp, then clear via typing "none" -> writes local "none" instead of reverting to base
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "slideUp");
+      nameInput.blur();
+    });
+    expect($styles.get().get(mobileNameKey)?.value).toEqual({
+      type: "layers",
+      value: [{ type: "unparsed", value: "slideUp" }],
+    });
+    expect(row!.textContent).toBe("slideUp: 500ms ease 0s");
+    expect(nameInput.value).toBe("slideUp");
+
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "none");
+      nameInput.blur();
+    });
+    expect($styles.get().get(mobileNameKey)?.value).toEqual({
+      type: "layers",
+      value: [{ type: "keyword", value: "none" }],
+    });
+    expect(row!.textContent).toBe("none: 500ms ease 0s");
+    expect(nameInput.value).toBe("none");
+
+    // PropertyLabel reset deletes the local "none" override and restores cascaded fadeIn
+    act(() => {
+      nameLabelButton.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, altKey: true })
+      );
+    });
+    expect($styles.get().has(mobileNameKey)).toBe(false);
+    expect(row!.textContent).toBe("fadeIn: 500ms ease 0s");
+    expect(nameInput.value).toBe("fadeIn");
+  });
+
+  test("editing an unset playback property on a hidden playback-only animation preserves hidden state", async () => {
+    setupProject();
+    const delayKey = getStyleDeclKey({
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationDelay",
+    });
+    const durationKey = getStyleDeclKey({
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationDuration",
+    });
+    const nameKey = getStyleDeclKey({
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+    });
+    $styles.set(
+      new Map($styles.get()).set(delayKey, {
+        styleSourceId: "child-local",
+        breakpointId: "base",
+        property: "animationDelay",
+        value: { type: "unit", unit: "ms", value: 200 },
+      })
+    );
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    const row = getListItemButton(container, "0");
+    expect(row?.textContent).toBe("none: 0s ease 200ms");
+
+    // Open the floating panel first, then hide the playback-only entry while the panel is open
+    act(() => {
+      row!.click();
+    });
+    const panel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(floating).not.toBeNull();
+      return floating!;
+    });
+
+    const [toggleButton] = getListItemActionButtons(row!);
+    act(() => {
+      toggleButton.click();
+    });
+    expect(toggleButton.getAttribute("aria-pressed")).toBe("true");
+    expect(row!.disabled).toBe(true);
+    expect($styles.get().get(delayKey)?.value).toEqual({
+      type: "layers",
+      value: [{ type: "unit", unit: "ms", value: 200, hidden: true }],
+    });
+
+    // Edit previously unset animation-duration on the hidden playback-only entry
+    const durationInput = panel.querySelector<HTMLInputElement>(
+      'input[name="animation-duration"]'
+    )!;
+    act(() => {
+      durationInput.focus();
+      setInputValue(durationInput, "500ms");
+      durationInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+
+    expect($styles.get().has(nameKey)).toBe(false);
+    expect($styles.get().get(durationKey)?.value).toEqual({
+      type: "layers",
+      value: [{ type: "unit", unit: "ms", value: 500, hidden: true }],
+    });
+    expect(row!.textContent).toBe("none: 500ms ease 200ms");
+    expect(toggleButton.getAttribute("aria-pressed")).toBe("true");
+    expect(row!.disabled).toBe(true);
+
+    // Toggling visibility again unhides both playback properties cleanly
+    act(() => {
+      toggleButton.click();
+    });
+    expect(toggleButton.getAttribute("aria-pressed")).toBe("false");
+    expect($styles.get().get(durationKey)?.value).toEqual({
+      type: "layers",
+      value: [{ type: "unit", unit: "ms", value: 500 }],
+    });
+    expect($styles.get().get(delayKey)?.value).toEqual({
+      type: "layers",
+      value: [{ type: "unit", unit: "ms", value: 200 }],
+    });
+  });
+
+  test("Global Root description link is keyboard reachable and dropdown dismisses cleanly when focus leaves", async () => {
+    setupProject();
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationDuration",
+        }),
+        {
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationDuration",
+          value: { type: "unit", unit: "ms", value: 300 },
+        }
+      )
+    );
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    act(() => {
+      getListItemButton(container, "0")!.click();
+    });
+    const panel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(floating).not.toBeNull();
+      return floating!;
+    });
+
+    const nameInput = panel.querySelector<HTMLInputElement>(
+      'input[name="animation-name"]'
+    )!;
+    const toggleButton =
+      nameInput.parentElement?.querySelector<HTMLButtonElement>("button")!;
+    const durationInput = panel.querySelector<HTMLInputElement>(
+      'input[name="animation-duration"]'
+    )!;
+
+    // 0. Populated keyframes: opening via toggle button focuses input so immediate Tab reaches Global Root link
+    act(() => {
+      toggleButton.focus();
+      toggleButton.click();
+    });
+    const toggleOpenedLink = await vi.waitFor(() => {
+      const anchor =
+        getDropdownDescription()?.querySelector<HTMLAnchorElement>("a");
+      expect(anchor?.textContent).toBe("Global Root");
+      return anchor!;
+    });
+    expect(document.activeElement).toBe(nameInput);
+    await act(async () => {
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(document.activeElement).toBe(toggleOpenedLink);
+    expect(getDropdownDescription()).not.toBeNull();
+    await act(async () => {
+      toggleOpenedLink.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(getDropdownDescription()).toBeNull();
+    expect(document.activeElement).toBe(nameInput);
+
+    // 1. Populated keyframes: open dropdown with ArrowDown, Tab to Global Root link
+    act(() => {
+      nameInput.focus();
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    const link = await vi.waitFor(() => {
+      const description = getDropdownDescription();
+      expect(description).not.toBeNull();
+      const anchor = description!.querySelector<HTMLAnchorElement>("a");
+      expect(anchor?.textContent).toBe("Global Root");
+      return anchor!;
+    });
+
+    await act(async () => {
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(document.activeElement).toBe(link);
+    expect(getDropdownDescription()).not.toBeNull();
+    expect(document.querySelector("[data-floating-panel]")).not.toBeNull();
+
+    // Shift+Tab returns focus to input while keeping dropdown open
+    await act(async () => {
+      link.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(document.activeElement).toBe(nameInput);
+    expect(getDropdownDescription()).not.toBeNull();
+
+    // Escape from the link dismisses dropdown, returns focus to input, and keeps FloatingPanel open
+    act(() => {
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(document.activeElement).toBe(link);
+    await act(async () => {
+      link.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(getDropdownDescription()).toBeNull();
+    expect(document.activeElement).toBe(nameInput);
+    expect(document.querySelector("[data-floating-panel]")).not.toBeNull();
+
+    // Moving focus out of the link to another field dismisses the dropdown
+    act(() => {
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    const reopenedLink = await vi.waitFor(() => {
+      const anchor =
+        getDropdownDescription()?.querySelector<HTMLAnchorElement>("a");
+      expect(anchor).not.toBeNull();
+      return anchor!;
+    });
+    act(() => {
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(document.activeElement).toBe(reopenedLink);
+    act(() => {
+      durationInput.focus();
+    });
+    await vi.waitFor(() => {
+      expect(getDropdownDescription()).toBeNull();
+    });
+
+    // Forward Tab from the link dismisses the dropdown and moves focus out
+    act(() => {
+      nameInput.focus();
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    const tabOutLink = await vi.waitFor(() => {
+      const anchor =
+        getDropdownDescription()?.querySelector<HTMLAnchorElement>("a");
+      expect(anchor).not.toBeNull();
+      return anchor!;
+    });
+    act(() => {
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(document.activeElement).toBe(tabOutLink);
+    act(() => {
+      tabOutLink.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(getDropdownDescription()).toBeNull();
+    });
+    expect(document.activeElement).not.toBe(tabOutLink);
+
+    // Pressing Enter on the focused Global Root link jumps to Global Root
+    act(() => {
+      nameInput.focus();
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    const enterLink = await vi.waitFor(() => {
+      const anchor =
+        getDropdownDescription()?.querySelector<HTMLAnchorElement>("a");
+      expect(anchor).not.toBeNull();
+      return anchor!;
+    });
+    act(() => {
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(document.activeElement).toBe(enterLink);
+    act(() => {
+      enterLink.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect($selectedInstance.get()?.id).toBe(ROOT_INSTANCE_ID);
+  });
+
+  test("empty-state AnimationNameControl toggle button exposes button semantics and keyboard access to Global Root link", async () => {
+    setupProject();
+    $styles.set(new Map());
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    act(() => {
+      getSectionAddButton(container).click();
+    });
+    act(() => {
+      getListItemButton(container, "0")!.click();
+    });
+    const panel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(floating).not.toBeNull();
+      return floating!;
+    });
+
+    const nameInput = panel.querySelector<HTMLInputElement>(
+      'input[name="animation-name"]'
+    )!;
+    const toggleButton =
+      nameInput.parentElement?.querySelector<HTMLButtonElement>("button")!;
+    const combobox = nameInput.closest<HTMLElement>('[role="combobox"]')!;
+
+    expect(toggleButton).not.toBeNull();
+    expect(toggleButton.getAttribute("type")).toBe("button");
+    expect(toggleButton.getAttribute("aria-label")).toBe("Toggle menu");
+    expect(toggleButton.getAttribute("aria-expanded")).toBe("false");
+    expect(combobox.getAttribute("aria-expanded")).toBe("false");
+
+    // Clicking toggle button opens empty-state dropdown, focuses input, and updates aria-expanded
+    act(() => {
+      toggleButton.click();
+    });
+    const link = await vi.waitFor(() => {
+      const anchor =
+        getDropdownDescription()?.querySelector<HTMLAnchorElement>("a");
+      expect(anchor?.textContent).toBe("Global Root");
+      return anchor!;
+    });
+    expect(toggleButton.getAttribute("aria-expanded")).toBe("true");
+    expect(combobox.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(nameInput);
+
+    // Tab moves focus to Global Root link in empty-state dropdown and keeps it open
+    await act(async () => {
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(document.activeElement).toBe(link);
+    expect(getDropdownDescription()).not.toBeNull();
+
+    // Clicking toggle button closes the menu and resets aria-expanded
+    act(() => {
+      toggleButton.click();
+    });
+    await vi.waitFor(() => {
+      expect(getDropdownDescription()).toBeNull();
+    });
+    expect(toggleButton.getAttribute("aria-expanded")).toBe("false");
+    expect(combobox.getAttribute("aria-expanded")).toBe("false");
+
+    // ArrowDown -> Tab -> Enter activates the Global Root link in empty state
+    act(() => {
+      nameInput.focus();
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    const emptyLink = await vi.waitFor(() => {
+      const anchor =
+        getDropdownDescription()?.querySelector<HTMLAnchorElement>("a");
+      expect(anchor).not.toBeNull();
+      return anchor!;
+    });
+    act(() => {
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(document.activeElement).toBe(emptyLink);
+    act(() => {
+      emptyLink.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect($selectedInstance.get()?.id).toBe(ROOT_INSTANCE_ID);
   });
 });

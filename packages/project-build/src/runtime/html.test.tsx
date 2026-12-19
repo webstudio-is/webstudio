@@ -3637,5 +3637,73 @@ describe("style tag to tokens", () => {
         )
       ).toBe(false);
     });
+
+    test("does not duplicate extracted compound @media rules into leftover HtmlEmbed after extracting @keyframes while preserving unrelated rules", () => {
+      const pureExtracted = generateFragmentFromHtml(`
+        <style>
+          @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+          }
+          .card { animation: fadeIn 300ms ease; }
+          @media (min-width: 768px) and (prefers-color-scheme: dark) {
+            .card { color: white; }
+          }
+        </style>
+        <div class="card">Hello</div>
+      `);
+
+      expect(
+        pureExtracted.styles.some((s) => s.property === "@keyframes fadeIn")
+      ).toBe(true);
+      expect(
+        pureExtracted.breakpoints.some(
+          (bp) =>
+            bp.condition === "min-width:768px and prefers-color-scheme:dark"
+        )
+      ).toBe(true);
+      expect(
+        pureExtracted.instances.some((i) => i.component === "HtmlEmbed")
+      ).toBe(false);
+
+      const mixed = generateFragmentFromHtml(`
+        <style>
+          @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+          }
+          @media (min-width: 768px) and (prefers-color-scheme: dark) {
+            .card { color: white; }
+            div { background-color: black; }
+            @keyframes darkPulse {
+              from { opacity: 0.2; }
+              to { opacity: 1; }
+            }
+          }
+        </style>
+        <div class="card">Hello</div>
+      `);
+
+      expect(mixed.styles.some((s) => s.property === "@keyframes fadeIn")).toBe(
+        true
+      );
+      expect(
+        mixed.styles.some((s) => s.property === "@keyframes darkPulse")
+      ).toBe(false);
+      const embed = mixed.instances.find((i) => i.component === "HtmlEmbed");
+      expect(embed).toBeDefined();
+      const embedCodeProp = mixed.props.find(
+        (p) => p.instanceId === embed!.id && p.name === "code"
+      );
+      const embedCode =
+        embedCodeProp?.type === "string" ? embedCodeProp.value : "";
+      expect(embedCode).toContain(
+        "@media (min-width:768px) and (prefers-color-scheme:dark)"
+      );
+      expect(embedCode).toContain("div{background-color:black}");
+      expect(embedCode).toContain("@keyframes darkPulse");
+      expect(embedCode).not.toContain(".card");
+      expect(embedCode).not.toContain("@keyframes fadeIn");
+    });
   });
 });
