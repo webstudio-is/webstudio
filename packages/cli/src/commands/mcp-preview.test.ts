@@ -1362,9 +1362,10 @@ test("shares one configured timeout across viewports of one page without summing
 
     await vi.advanceTimersByTimeAsync(0);
     expect(
-      capturePage.mock.calls[0]?.[0].map(
-        ({ timeout, reportedTimeout }) => [timeout, reportedTimeout]
-      )
+      capturePage.mock.calls[0]?.[0].map(({ timeout, reportedTimeout }) => [
+        timeout,
+        reportedTimeout,
+      ])
     ).toEqual([
       [80, 80],
       [80, 80],

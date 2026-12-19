@@ -675,7 +675,7 @@ type CaptureScreenshotOptions = {
 };
 
 const withRemainingCaptureTimeout = <
-  Options extends { timeout?: number; reportedTimeout?: number }
+  Options extends { timeout?: number; reportedTimeout?: number },
 >(
   options: Options,
   startedAt: number,
@@ -1072,8 +1072,7 @@ export const createScreenshotCaptureSession = (
       const readyAt = dependencies.now();
       let firstUrlGroup = true;
       const captureTargets = optionsList.map((options, index) => {
-        const deductStartup =
-          firstUrlGroup && options.url === firstOptions.url;
+        const deductStartup = firstUrlGroup && options.url === firstOptions.url;
         if (options.url !== firstOptions.url) {
           firstUrlGroup = false;
         }

@@ -423,8 +423,8 @@ describe("captureScreenshot", () => {
         command === "chromium"
           ? "/usr/bin/chromium"
           : command === "google-chrome"
-          ? "/usr/bin/google-chrome"
-          : undefined
+            ? "/usr/bin/google-chrome"
+            : undefined
       ),
       captureBrowserScreenshot,
     });
@@ -457,8 +457,8 @@ describe("captureScreenshot", () => {
         command === "chromium"
           ? "/usr/bin/chromium"
           : command === "google-chrome"
-          ? "/usr/bin/google-chrome"
-          : undefined
+            ? "/usr/bin/google-chrome"
+            : undefined
       ),
       captureBrowserScreenshot,
     });

@@ -1390,13 +1390,14 @@ const createFormBrowserSession = (socket: FakeWebSocket) =>
 
 test("reports the original timeout while waiting for Form navigation", async () => {
   vi.useFakeTimers();
-  let session:
-    | Awaited<ReturnType<typeof createFormBrowserSession>>
-    | undefined;
+  let session: Awaited<ReturnType<typeof createFormBrowserSession>> | undefined;
   try {
     const socket = createFormSubmissionSocket(
       "http://127.0.0.1:5173/contact",
-      () => ({ pageUrl: "http://127.0.0.1:5173/contact", formState: "initial" }),
+      () => ({
+        pageUrl: "http://127.0.0.1:5173/contact",
+        formState: "initial",
+      }),
       "initial",
       false,
       undefined,
@@ -2443,9 +2444,9 @@ test("validates empty page batches and rejects them after session close", async 
     createDependencies()
   );
 
-  await expect(
-    session.capturePage([], { concurrency: 0 })
-  ).rejects.toThrow("Screenshot concurrency must be a positive integer.");
+  await expect(session.capturePage([], { concurrency: 0 })).rejects.toThrow(
+    "Screenshot concurrency must be a positive integer."
+  );
   await expect(session.capturePage([])).resolves.toEqual([]);
   await session.close();
   await expect(session.capturePage([])).rejects.toThrow(

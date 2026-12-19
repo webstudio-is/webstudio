@@ -1901,7 +1901,7 @@ const startBrowserRuntime = async (
   const reportedStartupTimeout =
     startupBudget < options.timeout
       ? startupBudget
-      : options.reportedTimeout ?? startupBudget;
+      : (options.reportedTimeout ?? startupBudget);
   const startupDeadline = Date.now() + startupBudget;
   try {
     return await startBrowserRuntimeOnce(
@@ -2730,23 +2730,23 @@ export const submitRenderedForm = (input: BrowserFormSubmitOptions) => {
           name: element.name,
           message: validity.valueMissing
             ? "A value is required."
-              : validity.typeMismatch
-                ? "Enter a valid value for this field."
-                : validity.patternMismatch
-                  ? "Value does not match the required pattern."
-                  : validity.tooLong
-                    ? "Value is too long."
-                    : validity.tooShort
-                      ? "Value is too short."
-                      : validity.rangeUnderflow
-                        ? "Value is below the allowed range."
-                        : validity.rangeOverflow
-                          ? "Value is above the allowed range."
-                          : validity.stepMismatch
-                            ? "Value does not match the required step."
-                            : validity.badInput
-                              ? "Enter a valid value for this field."
-                              : "This field is invalid.",
+            : validity.typeMismatch
+              ? "Enter a valid value for this field."
+              : validity.patternMismatch
+                ? "Value does not match the required pattern."
+                : validity.tooLong
+                  ? "Value is too long."
+                  : validity.tooShort
+                    ? "Value is too short."
+                    : validity.rangeUnderflow
+                      ? "Value is below the allowed range."
+                      : validity.rangeOverflow
+                        ? "Value is above the allowed range."
+                        : validity.stepMismatch
+                          ? "Value does not match the required step."
+                          : validity.badInput
+                            ? "Enter a valid value for this field."
+                            : "This field is invalid.",
         };
       }),
     };
@@ -2872,11 +2872,11 @@ const submitFormWithBrowserRuntime = async (
               ? params.frameId
               : undefined
             : "frame" in params &&
-              typeof params.frame === "object" &&
-              params.frame !== null &&
-              "id" in params.frame
-            ? params.frame.id
-            : undefined;
+                typeof params.frame === "object" &&
+                params.frame !== null &&
+                "id" in params.frame
+              ? params.frame.id
+              : undefined;
         if (frameId === mainFrameId) {
           navigationObserved = true;
           const url =
@@ -2885,11 +2885,11 @@ const submitFormWithBrowserRuntime = async (
                 ? params.url
                 : undefined
               : "frame" in params &&
-                typeof params.frame === "object" &&
-                params.frame !== null &&
-                "url" in params.frame
-              ? params.frame.url
-              : undefined;
+                  typeof params.frame === "object" &&
+                  params.frame !== null &&
+                  "url" in params.frame
+                ? params.frame.url
+                : undefined;
           if (typeof url === "string") {
             navigatedUrl = url;
           }
@@ -3117,7 +3117,7 @@ const submitFormWithBrowserRuntime = async (
       const destinationUrl =
         current?.pageUrl !== undefined && current.pageUrl !== initialPageUrl
           ? current.pageUrl
-          : navigatedUrl ?? current?.pageUrl ?? initialPageUrl;
+          : (navigatedUrl ?? current?.pageUrl ?? initialPageUrl);
       pageUrl = redactUrl(destinationUrl);
       didNavigate = destinationUrl !== initialPageUrl;
       formState = current?.formState ?? "unknown";
@@ -3404,7 +3404,7 @@ export const createBrowserScreenshotSession = async (
         throw createTimeoutError(
           restartFailure.message,
           deadlineExpired
-            ? currentOptions.reportedTimeout ?? currentOptions.timeout
+            ? (currentOptions.reportedTimeout ?? currentOptions.timeout)
             : restartFailure.startupTimeout
         );
       }
@@ -3453,8 +3453,8 @@ export const createBrowserScreenshotSession = async (
         activeRuntime = await restart(
           activeRuntime,
           restartOptions,
-            getRemainingOptions,
-            deadline
+          getRemainingOptions,
+          deadline
         );
       }
       if (closed) {
@@ -3463,11 +3463,7 @@ export const createBrowserScreenshotSession = async (
         );
       }
       try {
-        return await capture(
-          activeRuntime,
-          getRemainingOptions(),
-          deadline
-        );
+        return await capture(activeRuntime, getRemainingOptions(), deadline);
       } catch (error) {
         if (error instanceof BrowserSessionClosedError) {
           error.processExit ??= activeRuntime.processExit;
