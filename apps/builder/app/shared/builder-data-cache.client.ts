@@ -15,6 +15,8 @@ export type CachedBuilderData = Omit<
 export type BuilderDataValidator = Readonly<{
   id: string;
   version: number;
+  updatedAt: string;
+  lastTransactionId: string | null;
 }>;
 
 const defaultCacheDurationMs = 7 * 24 * 60 * 60 * 1000;
@@ -55,12 +57,19 @@ const isValidBuilderDataValidator = (
   isRecordObject(value) &&
   typeof value.id === "string" &&
   typeof value.version === "number" &&
-  Number.isInteger(value.version);
+  Number.isInteger(value.version) &&
+  typeof value.updatedAt === "string" &&
+  (value.lastTransactionId === null ||
+    typeof value.lastTransactionId === "string");
 
 const matchesBuilderDataValidator = (
   cached: BuilderDataValidator,
   response: BuilderDataValidator
-) => cached.id === response.id && cached.version === response.version;
+) =>
+  cached.id === response.id &&
+  cached.version === response.version &&
+  cached.updatedAt === response.updatedAt &&
+  cached.lastTransactionId === response.lastTransactionId;
 
 export const createBuilderDataCache = (
   cache: ClientDataCache = clientDataCache

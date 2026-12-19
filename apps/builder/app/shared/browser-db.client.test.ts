@@ -163,6 +163,42 @@ describe("createBrowserDatabase", () => {
     await expect(store.clear()).resolves.toBeUndefined();
   });
 
+  test("clears openPromise after a synchronous factory.open throw so later retries succeed", async () => {
+    const name = createUniqueDbName("ws-db-sync-throw");
+    let attempts = 0;
+    const flakyFactory = {
+      open: (dbName: string, dbVersion?: number) => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new DOMException("Storage access denied", "SecurityError");
+        }
+        return indexedDB.open(dbName, dbVersion);
+      },
+    } as unknown as IDBFactory;
+
+    const db = createBrowserDatabase<"items">({
+      name,
+      version: 1,
+      migrations: [
+        {
+          version: 1,
+          upgrade(database) {
+            database.createObjectStore("items", { keyPath: "key" });
+          },
+        },
+      ],
+      getIndexedDB: () => flakyFactory,
+    });
+    createdDatabases.push({ name, close: db.close });
+
+    await expect(db.open()).rejects.toThrow("Storage access denied");
+
+    const store = db.getStore<{ key: string; value: string }>("items");
+    await store.put({ key: "k1", value: "recovered" });
+    expect(await store.get("k1")).toEqual({ key: "k1", value: "recovered" });
+    expect(attempts).toBe(2);
+  });
+
   test("upgrades existing v1 webstudio schema from builder-data to data-cache without touching other stores", async () => {
     const name = createUniqueDbName("ws-db-v1-to-v2");
     const legacyDb = createBrowserDatabase<"builder-data" | "user-data">({

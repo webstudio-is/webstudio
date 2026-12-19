@@ -81,7 +81,13 @@ export const createBrowserDatabase = <StoreName extends string>({
     }
 
     const nextPromise = new Promise<IDBDatabase>((resolve, reject) => {
-      const request = factory.open(name, version);
+      let request: IDBOpenDBRequest;
+      try {
+        request = factory.open(name, version);
+      } catch (error) {
+        reject(error);
+        return;
+      }
 
       request.onupgradeneeded = (event) => {
         const database = request.result;
@@ -134,7 +140,14 @@ export const createBrowserDatabase = <StoreName extends string>({
     });
 
     openPromise = nextPromise;
-    return await nextPromise;
+    try {
+      return await nextPromise;
+    } catch (error) {
+      if (openPromise === nextPromise) {
+        openPromise = undefined;
+      }
+      throw error;
+    }
   };
 
   const close = () => {

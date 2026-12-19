@@ -21,9 +21,11 @@ import { normalizePatchRequest } from "~/shared/sync/patch/patch-normalize.serve
 import { loadById } from "@webstudio-is/project/index.server";
 import type { BuildPatchTransaction } from "@webstudio-is/project/index.server";
 import {
-  loadBuildById,
+  loadBuildWithIdentityById,
   loadDevBuildByProjectId,
   loadDevBuildIdentityByProjectId,
+  loadDevBuildWithIdentityByProjectId,
+  type BuildIdentity,
 } from "@webstudio-is/project-build/server";
 import { parseWebstudioJsxFragment } from "@webstudio-is/project-build/transfer/server";
 import { serializePages } from "@webstudio-is/project-migrations/pages";
@@ -309,15 +311,40 @@ export const loadBuilderDataByProjectId = async (
   };
 };
 
+const buildIdentityInput = z.object({
+  id: z.string(),
+  version: z.number().int(),
+  updatedAt: z.string(),
+  lastTransactionId: z.string().nullable(),
+});
+
+const matchesBuildIdentity = (left: BuildIdentity, right: BuildIdentity) =>
+  left.id === right.id &&
+  left.version === right.version &&
+  left.updatedAt === right.updatedAt &&
+  left.lastTransactionId === right.lastTransactionId;
+
 export const loadBuilderDataByProjectIdIfModified = async (
   projectId: string,
   ctx: AppContext,
-  cachedBuildIdentity?: { id: string; version: number }
+  cachedBuildIdentity?: BuildIdentity
 ) => {
   if (cachedBuildIdentity === undefined) {
+    const project = await loadBuilderProject(projectId, ctx);
+    const [{ build, buildIdentity }, assetData] = await Promise.all([
+      loadDevBuildWithIdentityByProjectId(ctx, project.id),
+      loadAssetDataByProject(project.id, ctx),
+    ]);
     return {
       status: "changed" as const,
-      data: await loadBuilderDataByProjectId(projectId, ctx),
+      buildIdentity,
+      data: {
+        ...build,
+        pages: serializePages(build.pages),
+        ...assetData,
+        project,
+        publisherHost: env.PUBLISHER_HOST,
+      },
     };
   }
 
@@ -327,14 +354,10 @@ export const loadBuilderDataByProjectIdIfModified = async (
     loadAssetDataByProject(project.id, ctx),
   ]);
 
-  if (
-    cachedBuildIdentity.id === buildIdentity.id &&
-    cachedBuildIdentity.version === buildIdentity.version
-  ) {
+  if (matchesBuildIdentity(cachedBuildIdentity, buildIdentity)) {
     return {
       status: "unchanged" as const,
-      id: buildIdentity.id,
-      version: buildIdentity.version,
+      buildIdentity,
       projectId: project.id,
       ...assetData,
       project,
@@ -342,9 +365,11 @@ export const loadBuilderDataByProjectIdIfModified = async (
     };
   }
 
-  const build = await loadBuildById(ctx, buildIdentity.id);
+  const { build, buildIdentity: loadedBuildIdentity } =
+    await loadBuildWithIdentityById(ctx, buildIdentity.id);
   return {
     status: "changed" as const,
+    buildIdentity: loadedBuildIdentity,
     data: {
       ...build,
       pages: serializePages(build.pages),
@@ -379,9 +404,7 @@ export const buildRouter = router({
     .input(
       z.object({
         projectId: z.string(),
-        cachedBuildIdentity: z
-          .object({ id: z.string(), version: z.number().int() })
-          .optional(),
+        cachedBuildIdentity: buildIdentityInput.optional(),
       })
     )
     .query(async ({ ctx, input }) => {

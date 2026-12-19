@@ -39,54 +39,88 @@ const createProject = (title: string) => ({
   domainsVirtual: [],
 });
 
-const createChangedPayload = (version: number, title = "Project") => ({
-  status: "changed" as const,
-  data: {
-    id: "build-1",
-    version,
-    projectId,
-    createdAt: "2026-12-19T00:00:00.000Z",
-    updatedAt: "2026-12-19T00:00:00.000Z",
-    pages: {
-      meta: {},
-      homePage: {
-        id: "page-1",
-        name: "Home",
-        path: "/",
-        title: '"Home"',
-        meta: {},
-        rootInstanceId: "body-1",
-      },
-      pages: [],
-    },
-    breakpoints: [],
-    styles: [],
-    styleSources: [],
-    styleSourceSelections: [],
-    props: [],
-    dataSources: [],
-    resources: [],
-    instances: [
-      {
-        id: "body-1",
-        type: "instance" as const,
-        component: "Body",
-        children: [],
-      },
-    ],
-    marketplaceProduct: undefined,
-    projectSettings: { meta: {}, compiler: {} },
-    deployment: undefined,
-    assets: [],
-    assetFolders: [],
-    project: createProject(title),
-    publisherHost: "wstd.io",
-  },
+const createBuildIdentity = (
+  version: number,
+  overrides: {
+    id?: string;
+    updatedAt?: string;
+    lastTransactionId?: string | null;
+  } = {}
+) => ({
+  id: overrides.id ?? "build-1",
+  version,
+  updatedAt: overrides.updatedAt ?? "2026-12-19T00:00:00.000Z",
+  lastTransactionId:
+    overrides.lastTransactionId === undefined
+      ? `tx-${version}`
+      : overrides.lastTransactionId,
 });
+
+const createChangedPayload = (
+  version: number,
+  title = "Project",
+  identityOverrides?: {
+    id?: string;
+    updatedAt?: string;
+    lastTransactionId?: string | null;
+  }
+) => {
+  const buildIdentity = createBuildIdentity(version, identityOverrides);
+  return {
+    status: "changed" as const,
+    buildIdentity,
+    data: {
+      id: buildIdentity.id,
+      version,
+      projectId,
+      createdAt: "2026-12-19T00:00:00.000Z",
+      updatedAt: buildIdentity.updatedAt,
+      pages: {
+        meta: {},
+        homePage: {
+          id: "page-1",
+          name: "Home",
+          path: "/",
+          title: '"Home"',
+          meta: {},
+          rootInstanceId: "body-1",
+        },
+        pages: [],
+      },
+      breakpoints: [],
+      styles: [],
+      styleSources: [],
+      styleSourceSelections: [],
+      props: [],
+      dataSources: [],
+      resources: [],
+      instances: [
+        {
+          id: "body-1",
+          type: "instance" as const,
+          component: "Body",
+          children: [],
+        },
+      ],
+      marketplaceProduct: undefined,
+      projectSettings: { meta: {}, compiler: {} },
+      deployment: undefined,
+      assets: [],
+      assetFolders: [],
+      project: createProject(title),
+      publisherHost: "wstd.io",
+    },
+  };
+};
 
 type LoadDataIfModifiedInput = {
   projectId: string;
-  cachedBuildIdentity?: { id: string; version: number };
+  cachedBuildIdentity?: {
+    id: string;
+    version: number;
+    updatedAt: string;
+    lastTransactionId: string | null;
+  };
 };
 
 type HttpErrorResponse = {
@@ -190,12 +224,12 @@ afterEach(async () => {
 
 describe("loadBuilderData (HTTP boundary)", () => {
   test("caches build data and restores it with fresh metadata on unchanged response", async () => {
+    const buildIdentity = createBuildIdentity(4);
     const receivedInputs = interceptLoadDataIfModified([
       createChangedPayload(4, "Initial Title"),
       {
         status: "unchanged",
-        id: "build-1",
-        version: 4,
+        buildIdentity,
         projectId,
         assets: [
           {
@@ -234,7 +268,7 @@ describe("loadBuilderData (HTTP boundary)", () => {
     });
     expect(receivedInputs).toEqual([
       { projectId },
-      { projectId, cachedBuildIdentity: { id: "build-1", version: 4 } },
+      { projectId, cachedBuildIdentity: buildIdentity },
     ]);
     expect(second.version).toBe(4);
     expect(second.project.title).toBe("Updated Title");
@@ -293,12 +327,14 @@ describe("loadBuilderData (HTTP boundary)", () => {
   });
 
   test("rejects an unchanged response whose build identity does not match cache and clears it", async () => {
+    const initialIdentity = createBuildIdentity(4);
     const receivedInputs = interceptLoadDataIfModified([
       createChangedPayload(4),
       {
         status: "unchanged",
-        id: "build-1",
-        version: 99,
+        buildIdentity: createBuildIdentity(4, {
+          lastTransactionId: "tx-4-different-branch",
+        }),
         projectId,
         assets: [],
         assetFolders: [],
@@ -332,7 +368,7 @@ describe("loadBuilderData (HTTP boundary)", () => {
     expect(recovered.version).toBe(5);
     expect(receivedInputs).toEqual([
       { projectId },
-      { projectId, cachedBuildIdentity: { id: "build-1", version: 4 } },
+      { projectId, cachedBuildIdentity: initialIdentity },
       { projectId },
     ]);
   });

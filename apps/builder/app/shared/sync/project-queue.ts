@@ -314,13 +314,12 @@ const pollQueue = async (signal: AbortSignal) => {
             result.status === "authorization_error" ||
             result.status === "partial"
           ) {
-            if (
+            const invalidation =
               result.status === "version_mismatched" ||
               (result.status === "partial" &&
                 result.entries.some((entry) => entry.status === "accepted"))
-            ) {
-              void invalidateCachedBuilderData(projectId);
-            }
+                ? invalidateCachedBuilderData(projectId)
+                : undefined;
             const error =
               ("errors" in result ? result.errors : undefined) ??
               ("entries" in result
@@ -333,6 +332,9 @@ const pollQueue = async (signal: AbortSignal) => {
 
             const shouldReload = confirm(error);
             if (shouldReload) {
+              if (invalidation !== undefined) {
+                await invalidation;
+              }
               location.reload();
             }
 

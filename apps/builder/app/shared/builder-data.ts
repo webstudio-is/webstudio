@@ -98,13 +98,16 @@ const restoreCachedBuilderData = (
   cached: CachedBuilderData,
   metadata: Extract<LoadDataIfModifiedOutput, { status: "unchanged" }>
 ): LoadedBuilderData => {
-  if (cached.id !== metadata.id || cached.version !== metadata.version) {
+  if (
+    cached.id !== metadata.buildIdentity.id ||
+    cached.version !== metadata.buildIdentity.version
+  ) {
     throw new Error("Cached build identity did not match server response");
   }
   return {
     ...cached,
-    id: metadata.id,
-    version: metadata.version,
+    id: metadata.buildIdentity.id,
+    version: metadata.buildIdentity.version,
     projectId: metadata.projectId,
     project: metadata.project,
     publisherHost: metadata.publisherHost,
@@ -140,7 +143,7 @@ export const loadBuilderData = async ({
         if (result.status === "unchanged") {
           return {
             status: "unchanged",
-            validator: { id: result.id, version: result.version },
+            validator: result.buildIdentity,
             resolve: (cached) => restoreCachedBuilderData(cached, result),
           };
         }
@@ -150,7 +153,7 @@ export const loadBuilderData = async ({
           status: "changed",
           data,
           cacheValue: toCachedBuilderData(data),
-          validator: { id: data.id, version: data.version },
+          validator: result.buildIdentity,
         };
       },
     });

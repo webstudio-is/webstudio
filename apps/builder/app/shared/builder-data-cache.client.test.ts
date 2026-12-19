@@ -98,6 +98,23 @@ const createTestStore = () => {
   return db.getStore<ClientDataCacheRecord>("data-cache");
 };
 
+const createValidator = (
+  version: number,
+  overrides: {
+    id?: string;
+    updatedAt?: string;
+    lastTransactionId?: string | null;
+  } = {}
+) => ({
+  id: overrides.id ?? "build-1",
+  version,
+  updatedAt: overrides.updatedAt ?? "2026-12-19T00:00:00.000Z",
+  lastTransactionId:
+    overrides.lastTransactionId === undefined
+      ? `tx-${version}`
+      : overrides.lastTransactionId,
+});
+
 describe("createBuilderDataCache", () => {
   test("stores and restores build data preserving Maps in IndexedDB via clientDataCache", async () => {
     const store = createTestStore();
@@ -109,6 +126,7 @@ describe("createBuilderDataCache", () => {
     );
 
     const cachedValue = createCachedBuilderData("project-1", 5);
+    const validator = createValidator(5);
     await cache.fetch({
       projectId: "project-1",
       fetch: async ({ cachedBuildIdentity }) => {
@@ -117,7 +135,7 @@ describe("createBuilderDataCache", () => {
           status: "changed",
           data: toLoadedBuilderData(cachedValue, "Initial"),
           cacheValue: cachedValue,
-          validator: { id: cachedValue.id, version: cachedValue.version },
+          validator,
         };
       },
     });
@@ -125,10 +143,10 @@ describe("createBuilderDataCache", () => {
     const restored = await cache.fetch({
       projectId: "project-1",
       fetch: async ({ cachedBuildIdentity }) => {
-        expect(cachedBuildIdentity).toEqual({ id: "build-1", version: 5 });
+        expect(cachedBuildIdentity).toEqual(validator);
         return {
           status: "unchanged",
-          validator: { id: "build-1", version: 5 },
+          validator,
           resolve: (cached) => toLoadedBuilderData(cached, "Fresh Metadata"),
         };
       },
@@ -144,7 +162,7 @@ describe("createBuilderDataCache", () => {
     });
   });
 
-  test("discards corrupt, wrong-project, or invalid-validator Build records", async () => {
+  test("discards corrupt, wrong-project, legacy, or invalid-validator Build records", async () => {
     const store = createTestStore();
     const cache = createBuilderDataCache(
       createClientDataCache({
@@ -169,7 +187,7 @@ describe("createBuilderDataCache", () => {
         entryKey: "default",
         expiresAt: 10_000,
         value: createCachedBuilderData("project-other", 1),
-        validator: { id: "build-1", version: 1 },
+        validator: createValidator(1),
       },
       {
         key: storageKey,
@@ -179,7 +197,7 @@ describe("createBuilderDataCache", () => {
         entryKey: "default",
         expiresAt: 10_000,
         value: { id: "build-1", version: 1, projectId: "project-1" },
-        validator: { id: "build-1", version: 1 },
+        validator: createValidator(1),
       },
       {
         key: storageKey,
@@ -189,7 +207,18 @@ describe("createBuilderDataCache", () => {
         entryKey: "default",
         expiresAt: 10_000,
         value: createCachedBuilderData("project-1", 1),
-        validator: { id: "build-1", version: 1.5 },
+        validator: createValidator(1.5),
+      },
+      {
+        key: storageKey,
+        appVersion: "sha-1",
+        namespace: builderDataCacheNamespace,
+        scope: { projectId: "project-1" },
+        entryKey: "default",
+        expiresAt: 10_000,
+        value: createCachedBuilderData("project-1", 1),
+        // Legacy validator missing updatedAt/lastTransactionId.
+        validator: { id: "build-1", version: 1 },
       },
       {
         key: storageKey,
@@ -199,7 +228,7 @@ describe("createBuilderDataCache", () => {
         entryKey: "default",
         expiresAt: 10_000,
         value: createCachedBuilderData("project-1", 4),
-        validator: { id: "build-1", version: 5 },
+        validator: createValidator(5),
       },
       {
         key: storageKey,
@@ -209,13 +238,14 @@ describe("createBuilderDataCache", () => {
         entryKey: "default",
         expiresAt: 10_000,
         value: createCachedBuilderData("project-1", 5),
-        validator: { id: "build-other", version: 5 },
+        validator: createValidator(5, { id: "build-other" }),
       },
     ];
 
     for (const badRecord of cases) {
       await store.put(badRecord);
       const fresh = createCachedBuilderData("project-1", 6);
+      const freshValidator = createValidator(6, { lastTransactionId: null });
       const result = await cache.fetch({
         projectId: "project-1",
         fetch: async ({ cachedBuildIdentity }) => {
@@ -224,20 +254,20 @@ describe("createBuilderDataCache", () => {
             status: "changed",
             data: toLoadedBuilderData(fresh, "Recovered"),
             cacheValue: fresh,
-            validator: { id: fresh.id, version: fresh.version },
+            validator: freshValidator,
           };
         },
       });
       expect(result.version).toBe(6);
 
-      // Repaired record is reusable on the next load.
+      // Repaired record is reusable on the next load (including null lastTransactionId).
       const reused = await cache.fetch({
         projectId: "project-1",
         fetch: async ({ cachedBuildIdentity }) => {
-          expect(cachedBuildIdentity).toEqual({ id: "build-1", version: 6 });
+          expect(cachedBuildIdentity).toEqual(freshValidator);
           return {
             status: "unchanged",
-            validator: { id: "build-1", version: 6 },
+            validator: freshValidator,
             resolve: (cached) => toLoadedBuilderData(cached, "Reused"),
           };
         },
@@ -264,7 +294,7 @@ describe("createBuilderDataCache", () => {
           status: "changed",
           data: toLoadedBuilderData(value, projectId),
           cacheValue: value,
-          validator: { id: value.id, version },
+          validator: createValidator(version),
         }),
       });
     };
@@ -283,7 +313,7 @@ describe("createBuilderDataCache", () => {
           status: "changed",
           data: toLoadedBuilderData(fresh, "project-1"),
           cacheValue: fresh,
-          validator: { id: fresh.id, version: 3 },
+          validator: createValidator(3),
         };
       },
     });
@@ -291,10 +321,10 @@ describe("createBuilderDataCache", () => {
     await cache.fetch({
       projectId: "project-2",
       fetch: async ({ cachedBuildIdentity }) => {
-        expect(cachedBuildIdentity).toEqual({ id: "build-1", version: 2 });
+        expect(cachedBuildIdentity).toEqual(createValidator(2));
         return {
           status: "unchanged",
-          validator: { id: "build-1", version: 2 },
+          validator: createValidator(2),
           resolve: (cached) => toLoadedBuilderData(cached, "project-2"),
         };
       },
