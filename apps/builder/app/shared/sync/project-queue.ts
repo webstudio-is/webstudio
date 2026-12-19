@@ -22,6 +22,7 @@ import {
 import { publicStaticEnv } from "~/env/env.static";
 import { $externalContentAssetStatuses } from "~/shared/external-content-mutations";
 import { createNativeClient, nativeClient } from "~/shared/trpc/trpc-client";
+import { invalidateCachedBuilderData } from "~/shared/builder-data-cache.client";
 import * as commandQueue from "./command-queue";
 import type { SyncStorage } from "~/shared/sync-client";
 import type { Transaction } from "@webstudio-is/sync-client";
@@ -279,6 +280,7 @@ const pollQueue = async (signal: AbortSignal) => {
           if (result.status === "ok") {
             details.version = result.version ?? details.version + 1;
             $committedVersion.set(details.version);
+            void invalidateCachedBuilderData(projectId);
 
             completeTransactions(true);
 
@@ -312,6 +314,12 @@ const pollQueue = async (signal: AbortSignal) => {
             result.status === "authorization_error" ||
             result.status === "partial"
           ) {
+            const invalidation =
+              result.status === "version_mismatched" ||
+              (result.status === "partial" &&
+                result.entries.some((entry) => entry.status === "accepted"))
+                ? invalidateCachedBuilderData(projectId)
+                : undefined;
             const error =
               ("errors" in result ? result.errors : undefined) ??
               ("entries" in result
@@ -324,6 +332,9 @@ const pollQueue = async (signal: AbortSignal) => {
 
             const shouldReload = confirm(error);
             if (shouldReload) {
+              if (invalidation !== undefined) {
+                await invalidation;
+              }
               location.reload();
             }
 

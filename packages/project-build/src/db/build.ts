@@ -183,13 +183,43 @@ export const loadRawBuildById = async (
   return build.data[0];
 };
 
+export type BuildIdentity = {
+  id: Build["id"];
+  version: Build["version"];
+  updatedAt: Build["updatedAt"];
+  lastTransactionId: string | null;
+};
+
+const toBuildIdentity = (
+  build: Pick<
+    Database["public"]["Tables"]["Build"]["Row"],
+    "id" | "version" | "updatedAt" | "lastTransactionId"
+  >
+): BuildIdentity => ({
+  id: build.id,
+  version: build.version,
+  updatedAt: build.updatedAt,
+  lastTransactionId: build.lastTransactionId ?? null,
+});
+
 export const loadBuildById = async (context: AppContext, id: Build["id"]) => {
   const build = await loadRawBuildById(context, id);
 
   return parseCompactBuild(build);
 };
 
-export const loadDevBuildByProjectId = async (
+export const loadBuildWithIdentityById = async (
+  context: AppContext,
+  id: Build["id"]
+) => {
+  const rawBuild = await loadRawBuildById(context, id);
+  return {
+    build: await parseCompactBuild(rawBuild),
+    buildIdentity: toBuildIdentity(rawBuild),
+  };
+};
+
+const loadRawDevBuildByProjectId = async (
   context: AppContext,
   projectId: Build["projectId"],
   signal?: AbortSignal
@@ -215,7 +245,52 @@ export const loadDevBuildByProjectId = async (
   }
 
   signal?.throwIfAborted();
-  return parseCompactBuild(build.data[0]);
+  return build.data[0];
+};
+
+export const loadDevBuildByProjectId = async (
+  context: AppContext,
+  projectId: Build["projectId"],
+  signal?: AbortSignal
+) =>
+  parseCompactBuild(
+    await loadRawDevBuildByProjectId(context, projectId, signal)
+  );
+
+export const loadDevBuildWithIdentityByProjectId = async (
+  context: AppContext,
+  projectId: Build["projectId"],
+  signal?: AbortSignal
+) => {
+  const rawBuild = await loadRawDevBuildByProjectId(context, projectId, signal);
+  return {
+    build: await parseCompactBuild(rawBuild),
+    buildIdentity: toBuildIdentity(rawBuild),
+  };
+};
+
+export const loadDevBuildIdentityByProjectId = async (
+  context: AppContext,
+  projectId: Build["projectId"]
+): Promise<BuildIdentity> => {
+  const build = await context.postgrest.client
+    .from("Build")
+    .select("id, version, updatedAt, lastTransactionId")
+    .eq("projectId", projectId)
+    .is("deployment", null)
+    .order("createdAt", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (build.error) {
+    throw build.error;
+  }
+
+  if (build.data === null) {
+    throw new Error("No dev build found");
+  }
+
+  return toBuildIdentity(build.data);
 };
 
 export const loadDevBuildContentEngineDataByProjectId = async (

@@ -2,13 +2,24 @@ import { DocumentGraphResolutionError } from "@webstudio-is/content-engine";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { bundleVersion } from "@webstudio-is/protocol";
 import { createPublishedProjectBundleFixture } from "@webstudio-is/protocol/fixtures";
-import { buildRouter, __testing__ } from "./build-router.server";
+import {
+  buildRouter,
+  __testing__,
+  loadBuilderDataByProjectIdIfModified,
+} from "./build-router.server";
 import { authorizeProject } from "@webstudio-is/trpc-interface/index.server";
 import { getApiCompatibilityPayload } from "@webstudio-is/trpc-interface/api-compatibility";
+import {
+  createTestServer,
+  db,
+  json,
+  testContext,
+} from "@webstudio-is/postgrest/testing";
 import {
   createAssetIndex,
   createCanonicalAssetFileEntry,
 } from "@webstudio-is/content-engine/compiler";
+import type { AppContext } from "@webstudio-is/trpc-interface/index.server";
 
 const {
   assertCliBundleVersion,
@@ -18,8 +29,354 @@ const {
   prepareProjectBundleForClient,
 } = __testing__;
 
+const server = createTestServer();
+
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("conditional Builder data loading", () => {
+  const identitySelect = "id,version,updatedAt,lastTransactionId";
+
+  const createBuildRow = (
+    version: number,
+    overrides: {
+      updatedAt?: string;
+      lastTransactionId?: string | null;
+    } = {}
+  ) => ({
+    id: "build-1",
+    projectId: "project-1",
+    version,
+    createdAt: "2026-12-19T00:00:00.000Z",
+    updatedAt: overrides.updatedAt ?? "2026-12-19T00:00:00.000Z",
+    lastTransactionId:
+      overrides.lastTransactionId === undefined
+        ? `tx-${version}`
+        : overrides.lastTransactionId,
+    pages: JSON.stringify({
+      meta: {},
+      homePage: {
+        id: "page-1",
+        name: "Home",
+        path: "/",
+        title: '"Home"',
+        meta: {},
+        rootInstanceId: "body-1",
+      },
+      pages: [],
+    }),
+    breakpoints: JSON.stringify([]),
+    styles: JSON.stringify([]),
+    styleSources: JSON.stringify([]),
+    styleSourceSelections: JSON.stringify([]),
+    props: JSON.stringify([]),
+    dataSources: JSON.stringify([]),
+    resources: JSON.stringify([]),
+    instances: JSON.stringify([
+      { id: "body-1", type: "instance", component: "Body", children: [] },
+    ]),
+    deployment: null,
+    marketplaceProduct: JSON.stringify({}),
+    projectSettings: JSON.stringify({ meta: {}, compiler: {} }),
+  });
+
+  const createProjectRow = () => ({
+    id: "project-1",
+    userId: "user-1",
+    title: "Project",
+    isDeleted: false,
+    previewImageAsset: null,
+    latestBuildVirtual: [],
+    latestStaticBuild: [],
+    domainsVirtual: [],
+  });
+
+  const createAuthContext = () =>
+    ({
+      ...testContext,
+      authorization: { type: "user", userId: "user-1" },
+      getOwnerPlanFeatures: () => Promise.resolve({}),
+    }) as unknown as AppContext;
+
+  test("returns fresh metadata without loading an unchanged Build", async () => {
+    vi.spyOn(authorizeProject, "hasProjectPermit").mockResolvedValue(true);
+    let fullBuildReads = 0;
+    const identity = {
+      id: "build-1",
+      version: 5,
+      updatedAt: "2026-12-19T00:00:00.000Z",
+      lastTransactionId: "tx-5",
+    };
+    server.use(
+      db.get("Project", () => json(createProjectRow())),
+      db.get("Asset", () => json([])),
+      db.get("AssetFolder", () => json([])),
+      db.get("Build", ({ request }) => {
+        const select = new URL(request.url).searchParams.get("select");
+        if (select === identitySelect) {
+          return json(identity);
+        }
+        fullBuildReads += 1;
+        return json([]);
+      })
+    );
+
+    const result = await loadBuilderDataByProjectIdIfModified(
+      "project-1",
+      createAuthContext(),
+      identity
+    );
+
+    expect(result).toMatchObject({
+      status: "unchanged",
+      buildIdentity: identity,
+      projectId: "project-1",
+      assets: [],
+      assetFolders: [],
+    });
+    expect(fullBuildReads).toBe(0);
+  });
+
+  test("loads the full Build when cached build version is stale", async () => {
+    vi.spyOn(authorizeProject, "hasProjectPermit").mockResolvedValue(true);
+    let identityReads = 0;
+    let fullBuildReads = 0;
+    server.use(
+      db.get("Project", () => json(createProjectRow())),
+      db.get("Asset", () => json([])),
+      db.get("AssetFolder", () => json([])),
+      db.get("Build", ({ request }) => {
+        const select = new URL(request.url).searchParams.get("select");
+        if (select === identitySelect) {
+          identityReads += 1;
+          return json({
+            id: "build-1",
+            version: 6,
+            updatedAt: "2026-12-19T00:01:00.000Z",
+            lastTransactionId: "tx-6",
+          });
+        }
+        fullBuildReads += 1;
+        return json([
+          createBuildRow(6, {
+            updatedAt: "2026-12-19T00:01:00.000Z",
+            lastTransactionId: "tx-6",
+          }),
+        ]);
+      })
+    );
+
+    const result = await loadBuilderDataByProjectIdIfModified(
+      "project-1",
+      createAuthContext(),
+      {
+        id: "build-1",
+        version: 5,
+        updatedAt: "2026-12-19T00:00:00.000Z",
+        lastTransactionId: "tx-5",
+      }
+    );
+
+    expect(result.status).toBe("changed");
+    if (result.status === "changed") {
+      expect(result.data.id).toBe("build-1");
+      expect(result.data.version).toBe(6);
+      expect(result.data.projectId).toBe("project-1");
+      expect(result.buildIdentity).toEqual({
+        id: "build-1",
+        version: 6,
+        updatedAt: "2026-12-19T00:01:00.000Z",
+        lastTransactionId: "tx-6",
+      });
+    }
+    expect(identityReads).toBe(1);
+    expect(fullBuildReads).toBe(1);
+  });
+
+  test("detects backup-restore version rewind/re-advance and same-version branch collisions", async () => {
+    vi.spyOn(authorizeProject, "hasProjectPermit").mockResolvedValue(true);
+
+    // Scenario A: version rewound via restore_development_build then re-advanced to version 7.
+    server.use(
+      db.get("Project", () => json(createProjectRow())),
+      db.get("Asset", () => json([])),
+      db.get("AssetFolder", () => json([])),
+      db.get("Build", ({ request }) => {
+        const select = new URL(request.url).searchParams.get("select");
+        if (select === identitySelect) {
+          return json({
+            id: "build-1",
+            version: 7,
+            updatedAt: "2026-12-19T01:00:00.000Z",
+            lastTransactionId: "tx-7-rebuilt",
+          });
+        }
+        return json([
+          createBuildRow(7, {
+            updatedAt: "2026-12-19T01:00:00.000Z",
+            lastTransactionId: "tx-7-rebuilt",
+          }),
+        ]);
+      })
+    );
+
+    const rewoundResult = await loadBuilderDataByProjectIdIfModified(
+      "project-1",
+      createAuthContext(),
+      {
+        id: "build-1",
+        version: 7,
+        updatedAt: "2026-12-19T00:00:00.000Z",
+        lastTransactionId: "tx-7-original",
+      }
+    );
+    expect(rewoundResult.status).toBe("changed");
+    if (rewoundResult.status === "changed") {
+      expect(rewoundResult.buildIdentity).toEqual({
+        id: "build-1",
+        version: 7,
+        updatedAt: "2026-12-19T01:00:00.000Z",
+        lastTransactionId: "tx-7-rebuilt",
+      });
+    }
+
+    // Scenario B: restore between two backups sharing both version and unchanged updatedAt.
+    server.use(
+      db.get("Build", ({ request }) => {
+        const select = new URL(request.url).searchParams.get("select");
+        if (select === identitySelect) {
+          return json({
+            id: "build-1",
+            version: 7,
+            updatedAt: "2026-12-19T01:00:00.000Z",
+            lastTransactionId: "tx-7-backup-a",
+          });
+        }
+        return json([
+          createBuildRow(7, {
+            updatedAt: "2026-12-19T01:00:00.000Z",
+            lastTransactionId: "tx-7-backup-a",
+          }),
+        ]);
+      })
+    );
+
+    const branchRestoreResult = await loadBuilderDataByProjectIdIfModified(
+      "project-1",
+      createAuthContext(),
+      {
+        id: "build-1",
+        version: 7,
+        updatedAt: "2026-12-19T01:00:00.000Z",
+        lastTransactionId: "tx-7-backup-b",
+      }
+    );
+    expect(branchRestoreResult.status).toBe("changed");
+    if (branchRestoreResult.status === "changed") {
+      expect(branchRestoreResult.buildIdentity.lastTransactionId).toBe(
+        "tx-7-backup-a"
+      );
+    }
+  });
+
+  test("derives changed buildIdentity from the same raw Build row when build advances mid-request", async () => {
+    vi.spyOn(authorizeProject, "hasProjectPermit").mockResolvedValue(true);
+    server.use(
+      db.get("Project", () => json(createProjectRow())),
+      db.get("Asset", () => json([])),
+      db.get("AssetFolder", () => json([])),
+      db.get("Build", ({ request }) => {
+        const select = new URL(request.url).searchParams.get("select");
+        if (select === identitySelect) {
+          return json({
+            id: "build-1",
+            version: 6,
+            updatedAt: "2026-12-19T00:01:00.000Z",
+            lastTransactionId: "tx-6",
+          });
+        }
+        // Concurrent mutation landed before full Build read completed.
+        return json([
+          createBuildRow(7, {
+            updatedAt: "2026-12-19T00:02:00.000Z",
+            lastTransactionId: "tx-7",
+          }),
+        ]);
+      })
+    );
+
+    const result = await loadBuilderDataByProjectIdIfModified(
+      "project-1",
+      createAuthContext(),
+      {
+        id: "build-1",
+        version: 5,
+        updatedAt: "2026-12-19T00:00:00.000Z",
+        lastTransactionId: "tx-5",
+      }
+    );
+
+    expect(result.status).toBe("changed");
+    if (result.status === "changed") {
+      expect(result.data.version).toBe(7);
+      expect(result.buildIdentity).toEqual({
+        id: "build-1",
+        version: 7,
+        updatedAt: "2026-12-19T00:02:00.000Z",
+        lastTransactionId: "tx-7",
+      });
+    }
+  });
+
+  test("skips the identity pre-query when no cached build identity is provided", async () => {
+    vi.spyOn(authorizeProject, "hasProjectPermit").mockResolvedValue(true);
+    let identityReads = 0;
+    let fullBuildReads = 0;
+    server.use(
+      db.get("Project", () => json(createProjectRow())),
+      db.get("Asset", () => json([])),
+      db.get("AssetFolder", () => json([])),
+      db.get("Build", ({ request }) => {
+        const select = new URL(request.url).searchParams.get("select");
+        if (select === identitySelect) {
+          identityReads += 1;
+          return json({
+            id: "build-1",
+            version: 6,
+            updatedAt: "2026-12-19T00:01:00.000Z",
+            lastTransactionId: "tx-6",
+          });
+        }
+        fullBuildReads += 1;
+        return json([
+          createBuildRow(6, {
+            updatedAt: "2026-12-19T00:01:00.000Z",
+            lastTransactionId: "tx-6",
+          }),
+        ]);
+      })
+    );
+
+    const result = await loadBuilderDataByProjectIdIfModified(
+      "project-1",
+      createAuthContext(),
+      undefined
+    );
+
+    expect(result.status).toBe("changed");
+    if (result.status === "changed") {
+      expect(result.data.version).toBe(6);
+      expect(result.buildIdentity).toEqual({
+        id: "build-1",
+        version: 6,
+        updatedAt: "2026-12-19T00:01:00.000Z",
+        lastTransactionId: "tx-6",
+      });
+    }
+    expect(identityReads).toBe(0);
+    expect(fullBuildReads).toBe(1);
+  });
 });
 
 describe("build router project bundle compatibility", () => {

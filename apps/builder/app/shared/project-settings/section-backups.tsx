@@ -19,6 +19,7 @@ import {
 } from "@webstudio-is/design-system";
 import { UpgradeIcon } from "@webstudio-is/icons";
 import { nativeClient, trpcClient } from "~/shared/trpc/trpc-client";
+import { invalidateCachedBuilderData } from "~/shared/builder-data-cache.client";
 import { $project } from "~/shared/sync/data-stores";
 import { $permissions } from "~/shared/nano-states";
 import { sectionSpacing } from "./utils";
@@ -62,6 +63,7 @@ export const SectionBackups = ({
       fromBuildId: backupBuild.buildId,
     });
     if (result.success) {
+      await invalidateCachedBuilderData(projectId);
       location.reload();
       return;
     }

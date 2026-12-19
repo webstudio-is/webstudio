@@ -18,8 +18,11 @@ import {
 import {
   loadRawBuildById,
   loadBuildById,
+  loadBuildWithIdentityById,
   loadDevBuildContentEngineDataByProjectId,
   loadDevBuildByProjectId,
+  loadDevBuildWithIdentityByProjectId,
+  loadDevBuildIdentityByProjectId,
   createBuild,
   createProductionBuild,
   unpublishBuild,
@@ -464,6 +467,84 @@ describe("loadDevBuildByProjectId (msw)", () => {
     ).rejects.toMatchObject({
       message: expect.stringContaining("AbortError"),
     });
+  });
+});
+
+describe("loadDevBuildIdentityByProjectId (msw)", () => {
+  test("loads only the latest dev build identity fields", async () => {
+    let requestedUrl: URL | undefined;
+    server.use(
+      db.get("Build", ({ request }) => {
+        requestedUrl = new URL(request.url);
+        return json({
+          id: "build-1",
+          version: 7,
+          updatedAt: "2026-12-19T01:02:03.000Z",
+          lastTransactionId: "tx-7",
+        });
+      })
+    );
+
+    await expect(
+      loadDevBuildIdentityByProjectId(createContext(), "proj-1")
+    ).resolves.toEqual({
+      id: "build-1",
+      version: 7,
+      updatedAt: "2026-12-19T01:02:03.000Z",
+      lastTransactionId: "tx-7",
+    });
+    expect(requestedUrl?.searchParams.get("select")).toBe(
+      "id,version,updatedAt,lastTransactionId"
+    );
+    expect(requestedUrl?.searchParams.get("projectId")).toBe("eq.proj-1");
+    expect(requestedUrl?.searchParams.get("deployment")).toBe("is.null");
+  });
+
+  test("returns build and buildIdentity from the same raw Build row", async () => {
+    let readCount = 0;
+    const rawRow = {
+      ...buildRow,
+      id: "build-1",
+      projectId: "proj-1",
+      version: 9,
+      updatedAt: "2026-12-19T02:00:00.000Z",
+      lastTransactionId: "tx-9",
+    };
+    server.use(
+      db.get("Build", () => {
+        readCount += 1;
+        return json([rawRow]);
+      })
+    );
+
+    const devResult = await loadDevBuildWithIdentityByProjectId(
+      createContext(),
+      "proj-1"
+    );
+    expect(readCount).toBe(1);
+    expect(devResult.build.id).toBe("build-1");
+    expect(devResult.build.version).toBe(9);
+    expect(devResult.buildIdentity).toEqual({
+      id: "build-1",
+      version: 9,
+      updatedAt: "2026-12-19T02:00:00.000Z",
+      lastTransactionId: "tx-9",
+    });
+
+    const byIdResult = await loadBuildWithIdentityById(
+      createContext(),
+      "build-1"
+    );
+    expect(readCount).toBe(2);
+    expect(byIdResult.buildIdentity).toEqual(devResult.buildIdentity);
+  });
+
+  test("throws when there is no dev build", async () => {
+    server.use(db.get("Build", () => json(null)));
+
+    await expect(
+      loadDevBuildIdentityByProjectId(createContext(), "proj-1")
+    ).rejects.toThrow("No dev build found");
   });
 });
 

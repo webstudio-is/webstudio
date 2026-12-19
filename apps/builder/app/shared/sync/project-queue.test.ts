@@ -52,6 +52,18 @@ import {
   type Transaction,
 } from "@webstudio-is/sync-client";
 import { toast } from "@webstudio-is/design-system";
+import {
+  webstudioBrowserDb,
+  webstudioBrowserDbStores,
+} from "~/shared/browser-db.client";
+import { clientDataCache } from "~/shared/client-data-cache.client";
+import {
+  builderDataCacheNamespace,
+  fetchCachedBuilderData,
+  invalidateCachedBuilderData,
+  type CachedBuilderData,
+} from "~/shared/builder-data-cache.client";
+import type { LoadedBuilderData } from "~/shared/builder-data";
 import type { ServerSyncState } from "./sync-stores";
 import {
   $lastTransactionId,
@@ -834,6 +846,245 @@ describe("project-queue", () => {
       expect(failedCompletion).toHaveBeenCalledWith(false);
 
       vi.unstubAllGlobals();
+    });
+
+    test("partial response with accepted entries invalidates cached builder data", async () => {
+      vi.stubGlobal(
+        "confirm",
+        vi.fn(() => false)
+      );
+
+      const partialProjectId = `p-partial-${Math.random().toString(36).slice(2)}`;
+      const cachedBuild = {
+        id: "b1",
+        version: 1,
+        projectId: partialProjectId,
+        pages: { meta: {}, homePage: { id: "page-1" }, pages: [] },
+        instances: new Map(),
+        dataSources: new Map(),
+        resources: new Map(),
+        props: new Map(),
+        breakpoints: new Map(),
+        styleSources: new Map(),
+        styleSourceSelections: new Map(),
+        styles: new Map(),
+        marketplaceProduct: undefined,
+        projectSettings: { meta: {}, compiler: {} },
+      } as unknown as CachedBuilderData;
+
+      try {
+        await fetchCachedBuilderData({
+          projectId: partialProjectId,
+          fetch: async () => ({
+            status: "changed",
+            data: cachedBuild as unknown as LoadedBuilderData,
+            cacheValue: cachedBuild,
+            validator: {
+              id: "b1",
+              version: 1,
+              updatedAt: "2026-12-19T00:00:00.000Z",
+              lastTransactionId: "tx-1",
+            },
+          }),
+        });
+
+        mockBuildPatch.mockResolvedValue({
+          status: "partial",
+          version: 2,
+          entries: [
+            {
+              seq: 0,
+              transactionId: "tx-accepted",
+              status: "accepted",
+            },
+            {
+              seq: 1,
+              transactionId: "tx-failed",
+              status: "failed",
+              errors: "Patch failed",
+            },
+          ],
+        });
+
+        enqueueProjectDetails({
+          projectId: partialProjectId,
+          buildId: "b1",
+          version: 1,
+          authPermit: "edit",
+          authToken: "tok",
+        });
+        commandQueue.enqueue({
+          type: "transactions",
+          projectId: partialProjectId,
+          transactions: [makeTx("tx-accepted"), makeTx("tx-failed")],
+        });
+
+        await vi.advanceTimersByTimeAsync(NEW_ENTRIES_INTERVAL * 3);
+        await flush();
+
+        // Real IndexedDB delete runs outside fake timers; wait for deletion.
+        vi.useRealTimers();
+        const storageKey = JSON.stringify([
+          "test-version",
+          builderDataCacheNamespace,
+          [["projectId", partialProjectId]],
+          "default",
+        ]);
+        const cacheStore = webstudioBrowserDb.getStore(
+          webstudioBrowserDbStores.dataCache
+        );
+        await vi.waitFor(async () => {
+          expect(await cacheStore.get(storageKey)).toBeUndefined();
+        });
+
+        let observedValidator:
+          | {
+              id: string;
+              version: number;
+              updatedAt: string;
+              lastTransactionId: string | null;
+            }
+          | undefined = {
+          id: "b1",
+          version: 1,
+          updatedAt: "2026-12-19T00:00:00.000Z",
+          lastTransactionId: "tx-1",
+        };
+        await fetchCachedBuilderData({
+          projectId: partialProjectId,
+          fetch: async ({ cachedBuildIdentity }) => {
+            observedValidator = cachedBuildIdentity;
+            return {
+              status: "changed",
+              data: cachedBuild as unknown as LoadedBuilderData,
+              cacheValue: cachedBuild,
+              validator: {
+                id: "b1",
+                version: 2,
+                updatedAt: "2026-12-19T00:01:00.000Z",
+                lastTransactionId: "tx-2",
+              },
+            };
+          },
+        });
+        expect(observedValidator).toBeUndefined();
+      } finally {
+        await invalidateCachedBuilderData(partialProjectId);
+        vi.unstubAllGlobals();
+      }
+    });
+
+    test("confirmed reload awaits cache invalidation before calling location.reload", async () => {
+      vi.stubGlobal(
+        "confirm",
+        vi.fn(() => true)
+      );
+
+      const reloadProjectId = `p-reload-${Math.random().toString(36).slice(2)}`;
+      const cachedBuild = {
+        id: "b1",
+        version: 1,
+        projectId: reloadProjectId,
+        pages: { meta: {}, homePage: { id: "page-1" }, pages: [] },
+        instances: new Map(),
+        dataSources: new Map(),
+        resources: new Map(),
+        props: new Map(),
+        breakpoints: new Map(),
+        styleSources: new Map(),
+        styleSourceSelections: new Map(),
+        styles: new Map(),
+        marketplaceProduct: undefined,
+        projectSettings: { meta: {}, compiler: {} },
+      } as unknown as CachedBuilderData;
+
+      const storageKey = JSON.stringify([
+        "test-version",
+        builderDataCacheNamespace,
+        [["projectId", reloadProjectId]],
+        "default",
+      ]);
+      const cacheStore = webstudioBrowserDb.getStore(
+        webstudioBrowserDbStores.dataCache
+      );
+
+      let reloadTriggered = false;
+      const interceptReload = (event: NavigateEvent) => {
+        if (event.navigationType === "reload") {
+          event.preventDefault();
+          reloadTriggered = true;
+        }
+      };
+      window.navigation.addEventListener("navigate", interceptReload);
+
+      let releaseInvalidation!: () => void;
+      const invalidationGate = new Promise<void>((resolve) => {
+        releaseInvalidation = resolve;
+      });
+      const originalInvalidate = clientDataCache.invalidate;
+      let invalidationStarted = false;
+      const invalidateSpy = vi
+        .spyOn(clientDataCache, "invalidate")
+        .mockImplementation(async (descriptor) => {
+          invalidationStarted = true;
+          await invalidationGate;
+          await originalInvalidate(descriptor);
+        });
+
+      try {
+        await fetchCachedBuilderData({
+          projectId: reloadProjectId,
+          fetch: async () => ({
+            status: "changed",
+            data: cachedBuild as unknown as LoadedBuilderData,
+            cacheValue: cachedBuild,
+            validator: {
+              id: "b1",
+              version: 1,
+              updatedAt: "2026-12-19T00:00:00.000Z",
+              lastTransactionId: "tx-1",
+            },
+          }),
+        });
+        expect(await cacheStore.get(storageKey)).toBeDefined();
+
+        mockBuildPatch.mockResolvedValue({
+          status: "version_mismatched",
+          errors: "Version mismatch",
+        });
+
+        enqueueProjectDetails({
+          projectId: reloadProjectId,
+          buildId: "b1",
+          version: 1,
+          authPermit: "edit",
+          authToken: "tok",
+        });
+        commandQueue.enqueue({
+          type: "transactions",
+          projectId: reloadProjectId,
+          transactions: [makeTx("tx-mismatch")],
+        });
+
+        await vi.advanceTimersByTimeAsync(NEW_ENTRIES_INTERVAL * 3);
+        await flush();
+
+        // Reload must wait until cache invalidation completes.
+        expect(invalidationStarted).toBe(true);
+        expect(reloadTriggered).toBe(false);
+
+        vi.useRealTimers();
+        releaseInvalidation();
+        await vi.waitFor(() => {
+          expect(reloadTriggered).toBe(true);
+        });
+        expect(await cacheStore.get(storageKey)).toBeUndefined();
+      } finally {
+        invalidateSpy.mockRestore();
+        window.navigation.removeEventListener("navigate", interceptReload);
+        await invalidateCachedBuilderData(reloadProjectId);
+        vi.unstubAllGlobals();
+      }
     });
 
     test("fatal after MAX_ALLOWED_API_ERRORS unknown API errors", async () => {

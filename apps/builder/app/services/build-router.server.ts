@@ -20,7 +20,13 @@ import {
 import { normalizePatchRequest } from "~/shared/sync/patch/patch-normalize.server";
 import { loadById } from "@webstudio-is/project/index.server";
 import type { BuildPatchTransaction } from "@webstudio-is/project/index.server";
-import { loadDevBuildByProjectId } from "@webstudio-is/project-build/server";
+import {
+  loadBuildWithIdentityById,
+  loadDevBuildByProjectId,
+  loadDevBuildIdentityByProjectId,
+  loadDevBuildWithIdentityByProjectId,
+  type BuildIdentity,
+} from "@webstudio-is/project-build/server";
 import { parseWebstudioJsxFragment } from "@webstudio-is/project-build/transfer/server";
 import { serializePages } from "@webstudio-is/project-migrations/pages";
 import { loadAssetDataByProject } from "@webstudio-is/asset-uploader/server";
@@ -273,10 +279,7 @@ const assertRelayPatchContext = (
   }
 };
 
-export const loadBuilderDataByProjectId = async (
-  projectId: string,
-  ctx: AppContext
-) => {
+const loadBuilderProject = async (projectId: string, ctx: AppContext) => {
   const project = await loadById(projectId, ctx);
   if (project === null) {
     throw new Error(`Project "${projectId}" not found`);
@@ -284,6 +287,15 @@ export const loadBuilderDataByProjectId = async (
   if (project.userId === null) {
     throw new Error("Project must have project userId defined");
   }
+
+  return project;
+};
+
+export const loadBuilderDataByProjectId = async (
+  projectId: string,
+  ctx: AppContext
+) => {
+  const project = await loadBuilderProject(projectId, ctx);
 
   const [build, assetData] = await Promise.all([
     loadDevBuildByProjectId(ctx, project.id),
@@ -296,6 +308,75 @@ export const loadBuilderDataByProjectId = async (
     ...assetData,
     project,
     publisherHost: env.PUBLISHER_HOST,
+  };
+};
+
+const buildIdentityInput = z.object({
+  id: z.string(),
+  version: z.number().int(),
+  updatedAt: z.string(),
+  lastTransactionId: z.string().nullable(),
+});
+
+const matchesBuildIdentity = (left: BuildIdentity, right: BuildIdentity) =>
+  left.id === right.id &&
+  left.version === right.version &&
+  left.updatedAt === right.updatedAt &&
+  left.lastTransactionId === right.lastTransactionId;
+
+export const loadBuilderDataByProjectIdIfModified = async (
+  projectId: string,
+  ctx: AppContext,
+  cachedBuildIdentity?: BuildIdentity
+) => {
+  if (cachedBuildIdentity === undefined) {
+    const project = await loadBuilderProject(projectId, ctx);
+    const [{ build, buildIdentity }, assetData] = await Promise.all([
+      loadDevBuildWithIdentityByProjectId(ctx, project.id),
+      loadAssetDataByProject(project.id, ctx),
+    ]);
+    return {
+      status: "changed" as const,
+      buildIdentity,
+      data: {
+        ...build,
+        pages: serializePages(build.pages),
+        ...assetData,
+        project,
+        publisherHost: env.PUBLISHER_HOST,
+      },
+    };
+  }
+
+  const project = await loadBuilderProject(projectId, ctx);
+  const [buildIdentity, assetData] = await Promise.all([
+    loadDevBuildIdentityByProjectId(ctx, project.id),
+    loadAssetDataByProject(project.id, ctx),
+  ]);
+
+  if (matchesBuildIdentity(cachedBuildIdentity, buildIdentity)) {
+    return {
+      status: "unchanged" as const,
+      buildIdentity,
+      projectId: project.id,
+      ...assetData,
+      project,
+      publisherHost: env.PUBLISHER_HOST,
+    };
+  }
+
+  const { build, buildIdentity: loadedBuildIdentity } =
+    await loadBuildWithIdentityById(ctx, buildIdentity.id);
+  return {
+    status: "changed" as const,
+    buildIdentity: loadedBuildIdentity,
+    data: {
+      ...build,
+      pages: serializePages(build.pages),
+      ...assetData,
+      project,
+      publisherHost: env.PUBLISHER_HOST,
+    },
   };
 };
 
@@ -317,6 +398,21 @@ export const buildRouter = router({
     .input(z.object({ projectId: z.string() }))
     .query(async ({ ctx, input }) => {
       return await loadBuilderDataByProjectId(input.projectId, ctx);
+    }),
+
+  loadDataIfModified: procedure
+    .input(
+      z.object({
+        projectId: z.string(),
+        cachedBuildIdentity: buildIdentityInput.optional(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      return await loadBuilderDataByProjectIdIfModified(
+        input.projectId,
+        ctx,
+        input.cachedBuildIdentity
+      );
     }),
 
   loadProjectBundleByBuildId: procedure
