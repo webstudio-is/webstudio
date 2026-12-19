@@ -874,7 +874,9 @@ const forEachPersistedRestorePoint = async (
     await pipeline(
       fileHandle.createReadStream(),
       pick.withParserAsStream({ filter: "points" }),
-      streamArray.asStream(),
+      streamArray.asStream({
+        readableHighWaterMark: 1,
+      } as Parameters<typeof streamArray.asStream>[0]),
       async function (source) {
         for await (const item of source) {
           const point = (item as { value: PersistedCliProjectRestorePoint })
@@ -955,12 +957,10 @@ export const createCliProjectRestorePointStorage = (
     writtenMigrationFiles: string[]
   ): Promise<PersistedIndexedCliProjectRestorePoint> => {
     if ("snapshot" in candidate) {
-      const preferred = `${candidate.id}.json`;
-      const migratedFile =
-        isSafeRestorePointFilename(preferred) &&
-        usedSnapshotFiles.has(preferred) === false
-          ? preferred
-          : `${randomUUID()}.json`;
+      let migratedFile: string;
+      do {
+        migratedFile = `${randomUUID()}.json`;
+      } while (usedSnapshotFiles.has(migratedFile));
       usedSnapshotFiles.add(migratedFile);
       await writeSnapshotFile(migratedFile, candidate.snapshot);
       writtenMigrationFiles.push(migratedFile);
@@ -1054,6 +1054,16 @@ export const createCliProjectRestorePointStorage = (
     },
     async delete(id: string) {
       return await withFileLock(path, async () => {
+        let exists = false;
+        await forEachPersistedRestorePoint(path, (candidate) => {
+          if (candidate.id === id) {
+            exists = true;
+            return false;
+          }
+        });
+        if (exists === false) {
+          return false;
+        }
         const retained: PersistedIndexedCliProjectRestorePoint[] = [];
         const writtenMigrationFiles: string[] = [];
         const usedSnapshotFiles = new Set<string>();

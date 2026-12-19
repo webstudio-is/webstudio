@@ -28,6 +28,9 @@ const parseConfig = (): PreviewProcessConfig => {
 
 const main = async () => {
   const config = parseConfig();
+  if (process.connected === false) {
+    return;
+  }
   const child = execa(config.command, config.args, {
     cwd: config.cwd,
     env: process.env,
@@ -46,18 +49,21 @@ const main = async () => {
       await rm(config.ownerFile, { force: true }).catch(() => undefined);
     }
   };
-  if (config.ownerFile !== undefined) {
-    await writeFile(
-      config.ownerFile,
-      JSON.stringify({
-        supervisorPid: process.pid,
-        previewPid: child.pid,
-        previewDirectory: config.cwd,
-      })
-    ).catch(() => undefined);
-  }
+  let ownerFileReady = Promise.resolve();
   let stopping: Promise<void> | undefined;
   let childExited = false;
+  const sendResult = (message: object) =>
+    new Promise<void>((resolve) => {
+      if (process.connected === false || process.send === undefined) {
+        resolve();
+        return;
+      }
+      try {
+        process.send(message, () => resolve());
+      } catch {
+        resolve();
+      }
+    });
   const stop = () => {
     if (childExited) {
       return Promise.resolve();
@@ -65,6 +71,7 @@ const main = async () => {
     stopping ??= (async () => {
       child.kill("SIGKILL");
       await child;
+      await ownerFileReady;
       await clearOwnerFile();
     })().finally(() => {
       process.exitCode = 0;
@@ -79,31 +86,54 @@ const main = async () => {
     process.once(signal, () => void stop());
   }
   child.nodeChildProcess.once("error", (error) => {
-    childExited = true;
-    console.error(`Could not start the generated preview process: ${error}`);
-    process.exitCode = 1;
-    void clearOwnerFile().finally(() => {
-      if (process.connected) {
-        process.disconnect();
-      }
-    });
-  });
-  child.nodeChildProcess.once("exit", (code, signal) => {
-    if (stopping !== undefined) {
+    if (stopping !== undefined || childExited) {
       return;
     }
     childExited = true;
-    if (signal !== null) {
-      process.exitCode = 1;
-    } else {
-      process.exitCode = code ?? 0;
-    }
-    void clearOwnerFile().finally(() => {
-      if (process.connected) {
-        process.disconnect();
-      }
-    });
+    const code = "code" in error ? error.code : undefined;
+    console.error(`Could not start the generated preview process: ${error}`);
+    void ownerFileReady
+      .then(async () => {
+        await sendResult({
+          type: "preview-child-error",
+          ...(typeof code === "string" ? { code } : {}),
+        });
+        await clearOwnerFile();
+      })
+      .finally(() => {
+        process.exitCode = 1;
+        if (process.connected) {
+          process.disconnect();
+        }
+      });
   });
+  child.nodeChildProcess.once("exit", (code, signal) => {
+    if (stopping !== undefined || childExited) {
+      return;
+    }
+    childExited = true;
+    void ownerFileReady
+      .then(async () => {
+        await sendResult({ type: "preview-child-exit", code, signal });
+        await clearOwnerFile();
+      })
+      .finally(() => {
+        process.exitCode = signal === null ? (code ?? 0) : 1;
+        if (process.connected) {
+          process.disconnect();
+        }
+      });
+  });
+  if (config.ownerFile !== undefined) {
+    ownerFileReady = writeFile(
+      config.ownerFile,
+      JSON.stringify({
+        supervisorPid: process.pid,
+        previewPid: child.pid,
+        previewDirectory: config.cwd,
+      })
+    ).catch(() => undefined);
+  }
 };
 
 if (process.argv[1] !== undefined) {

@@ -181,9 +181,30 @@ const execSupervisedPreviewInstall = async (
     env: options.env,
     stdio: ["ignore", "pipe", "pipe"],
   });
+  const ipcClosed = child.connected
+    ? new Promise<void>((resolve) => child.once("disconnect", resolve))
+    : Promise.resolve();
   let stdout = "";
   let stderr = "";
   let timedOut = false;
+  let previewResult:
+    | {
+        type: "preview-child-exit";
+        code: number | null;
+        signal: NodeJS.Signals | null;
+      }
+    | { type: "preview-child-error"; code?: string }
+    | undefined;
+  child.on("message", (value: unknown) => {
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      (("type" in value && value.type === "preview-child-exit") ||
+        ("type" in value && value.type === "preview-child-error"))
+    ) {
+      previewResult = value as typeof previewResult;
+    }
+  });
   child.stdout?.on("data", (chunk: unknown) => {
     stdout = `${stdout}${String(chunk)}`.slice(-maxInstallOutputChars);
   });
@@ -200,6 +221,7 @@ const execSupervisedPreviewInstall = async (
   const streamsClosed = Promise.all([
     waitForStreamClose(child.stdout),
     waitForStreamClose(child.stderr),
+    ipcClosed,
   ]);
   return await new Promise<{ stdout: string; stderr: string }>(
     (resolve, reject) => {
@@ -237,9 +259,20 @@ const execSupervisedPreviewInstall = async (
           }
           reject(
             Object.assign(new Error(`Command failed: ${file}`), {
-              code,
-              signal,
-              killed: signal !== null,
+              code:
+                previewResult?.type === "preview-child-exit"
+                  ? previewResult.code
+                  : previewResult?.type === "preview-child-error"
+                    ? (previewResult.code ?? code)
+                    : code,
+              signal:
+                previewResult?.type === "preview-child-exit"
+                  ? previewResult.signal
+                  : signal,
+              killed:
+                previewResult?.type === "preview-child-exit"
+                  ? previewResult.signal !== null
+                  : signal !== null,
               stdout,
               stderr,
             })

@@ -154,22 +154,28 @@ export const materializePreviewAssets = async (
   }
 };
 
-const getSupervisorExecArgv = (
+export const getSupervisorExecArgv = (
   supervisorPath: string,
   processExecArgv: string[]
 ) => {
   if (supervisorPath.endsWith(".ts") === false) {
     return [];
   }
-  const forwarded = processExecArgv.filter(
-    (argument) =>
-      argument.startsWith("--conditions=") || argument.startsWith("--import=")
-  );
-  if (forwarded.some((argument) => argument.startsWith("--import="))) {
-    return forwarded;
+  const conditions: string[] = [];
+  for (let index = 0; index < processExecArgv.length; index += 1) {
+    const argument = processExecArgv[index];
+    if (argument?.startsWith("--conditions=")) {
+      conditions.push(argument);
+    } else if (argument === "--conditions") {
+      const value = processExecArgv[index + 1];
+      if (value !== undefined) {
+        conditions.push(argument, value);
+        index += 1;
+      }
+    }
   }
   return [
-    ...forwarded,
+    ...conditions,
     `--import=${pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href}`,
   ];
 };

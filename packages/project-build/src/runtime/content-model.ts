@@ -59,7 +59,7 @@ const potentialCustomElementNamePattern =
 const autonomousCustomElementContentModel: (typeof elementsByTag)[string] = {
   description: "Autonomous custom element",
   categories: ["html-element", "flow", "phrasing", "palpable"],
-  children: ["flow", "phrasing"],
+  children: ["transparent"],
 };
 
 const getElementContentModel = (tag: undefined | string) => {

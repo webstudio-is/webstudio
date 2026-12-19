@@ -142,3 +142,90 @@ test.each(lifecycleCases)(
     }
   }
 );
+
+test("stops a preview when its owner disconnects during startup", async () => {
+  const directory = await mkdtemp(
+    join(await getLifecycleTestRoot(), "webstudio-preview-early-disconnect-")
+  );
+  const processFile = join(directory, "process.json");
+  const ownerFile = join(directory, "preview-process.json");
+  const childScript = [
+    'const { writeFileSync } = require("node:fs");',
+    `writeFileSync(${JSON.stringify(processFile)}, String(process.pid));`,
+    "setInterval(() => {}, 1000);",
+  ].join("\n");
+  const supervisor = spawn(
+    process.execPath,
+    [
+      "--import=tsx",
+      fileURLToPath(
+        new URL("./preview-process-supervisor.ts", import.meta.url)
+      ),
+      JSON.stringify({
+        command: process.execPath,
+        args: ["-e", childScript],
+        cwd: directory,
+        ownerFile,
+      }),
+    ],
+    { stdio: ["ignore", "ignore", "inherit", "ipc"] }
+  );
+  const supervisorExit = new Promise<void>((resolve) => {
+    supervisor.once("exit", () => resolve());
+  });
+  let previewPid: number | undefined;
+
+  try {
+    supervisor.once("spawn", () => supervisor.disconnect());
+    await supervisorExit;
+    previewPid = await readFile(processFile, "utf8")
+      .then(Number)
+      .catch(() => undefined);
+    if (previewPid !== undefined) {
+      await waitFor(() => isProcessRunning(previewPid!) === false);
+    }
+  } finally {
+    supervisor.kill("SIGKILL");
+    stopProcess(previewPid);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  {
+    name: "exit code",
+    args: ["-e", "process.exit(23)"],
+    result: { type: "preview-child-exit", code: 23, signal: null },
+  },
+  {
+    name: "signal",
+    args: ["-e", 'process.kill(process.pid, "SIGTERM")'],
+    result: { type: "preview-child-exit", code: null, signal: "SIGTERM" },
+  },
+])(
+  "reports the preview child's $name through IPC",
+  async ({ args, result }) => {
+    const supervisor = spawn(
+      process.execPath,
+      [
+        "--import=tsx",
+        fileURLToPath(
+          new URL("./preview-process-supervisor.ts", import.meta.url)
+        ),
+        JSON.stringify({ command: process.execPath, args }),
+      ],
+      { stdio: ["ignore", "ignore", "inherit", "ipc"] }
+    );
+    const supervisorExit = new Promise<void>((resolve) =>
+      supervisor.once("exit", () => resolve())
+    );
+    try {
+      await expect(
+        new Promise<unknown>((resolve) => supervisor.once("message", resolve))
+      ).resolves.toEqual(result);
+      await supervisorExit;
+    } finally {
+      supervisor.kill("SIGKILL");
+    }
+  }
+);

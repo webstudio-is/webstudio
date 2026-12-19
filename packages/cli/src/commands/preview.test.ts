@@ -938,6 +938,54 @@ test("reports signal and timeout details when preview dependency install is term
   );
 });
 
+test.each([
+  {
+    name: "signal",
+    nodeExecPath: (_directory: string) => process.execPath,
+    script: 'process.kill(process.pid, "SIGKILL");\n',
+    diagnostics: "package-manager process terminated by signal SIGKILL",
+  },
+  {
+    name: "spawn error",
+    nodeExecPath: (directory: string) => join(directory, "missing-node"),
+    script: "process.exit(1);\n",
+    diagnostics: "package-manager process error ENOENT.",
+  },
+])(
+  "preserves a real package-manager $name through the preview supervisor",
+  async ({ nodeExecPath, script, diagnostics }) => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "webstudio-preview-install-signal-")
+    );
+    try {
+      const previewDirectory = join(directory, "preview");
+      const npmDirectory = join(directory, "npm");
+      const npmCliPath = join(npmDirectory, "bin", "npm-cli.js");
+      await mkdir(previewDirectory, { recursive: true });
+      await mkdir(join(npmDirectory, "bin"), { recursive: true });
+      await writeFile(
+        join(previewDirectory, "package.json"),
+        JSON.stringify({ dependencies: { vite: "1.0.0" } })
+      );
+      await writeFile(
+        join(npmDirectory, "package.json"),
+        JSON.stringify({ name: "npm", bin: { npm: "bin/npm-cli.js" } })
+      );
+      await writeFile(npmCliPath, script);
+
+      await expect(
+        ensurePreviewDependencies(previewDirectory, {
+          nodeExecPath: nodeExecPath(directory),
+          npmExecPath: npmCliPath,
+          installTimeoutMs: 5_000,
+        })
+      ).rejects.toThrow(diagnostics);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+);
+
 test("terminates supervised preview install descendants on timeout without inventing a signal", async () => {
   const directory = await mkdtemp(
     join(tmpdir(), "webstudio-preview-install-timeout-")

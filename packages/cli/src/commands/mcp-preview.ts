@@ -549,6 +549,7 @@ export const createMcpPreviewHandlers = ({
     waitForFonts: input.waitForFonts,
     waitForTimeout: input.waitForTimeout,
     timeout: input.timeout,
+    reportedTimeout: input.timeout ?? defaultScreenshotTimeout,
     format: input.format,
     quality: input.quality,
     scale: input.scale,
@@ -909,6 +910,7 @@ export const createMcpPreviewHandlers = ({
                     return {
                       ...options,
                       timeout: Math.min(pageTimeout, remainingTimeout),
+                      reportedTimeout: pageTimeout,
                     };
                   });
                 };
