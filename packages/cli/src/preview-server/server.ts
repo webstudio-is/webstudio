@@ -1,6 +1,8 @@
 import type { ChildProcess, StdioOptions } from "node:child_process";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import detectPort from "detect-port";
 import { previewProcessOwnerFile } from "./constants";
 import { defaultPreviewServerDependencies } from "./dependencies";
@@ -152,6 +154,68 @@ export const materializePreviewAssets = async (
   }
 };
 
+const getSupervisorExecArgv = (
+  supervisorPath: string,
+  processExecArgv: string[]
+) => {
+  if (supervisorPath.endsWith(".ts") === false) {
+    return [];
+  }
+  const forwarded = processExecArgv.filter(
+    (argument) =>
+      argument.startsWith("--conditions=") || argument.startsWith("--import=")
+  );
+  if (forwarded.some((argument) => argument.startsWith("--import="))) {
+    return forwarded;
+  }
+  return [
+    ...forwarded,
+    `--import=${pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href}`,
+  ];
+};
+
+export const spawnSupervisedPreviewProcess = (
+  options: {
+    command: string;
+    args: string[];
+    cwd?: string;
+    ownerFile?: string;
+    stdio?: StdioOptions;
+    detached?: boolean;
+    env: NodeJS.ProcessEnv;
+  },
+  dependencies = defaultPreviewServerDependencies
+) => {
+  const stdio = options.stdio ?? "inherit";
+  const supervisorStdio: StdioOptions = Array.isArray(stdio)
+    ? [...stdio.slice(0, 3), "ipc"]
+    : [stdio, stdio, stdio, "ipc"];
+  return dependencies.spawn(
+    dependencies.nodeExecPath,
+    [
+      ...getSupervisorExecArgv(
+        dependencies.supervisorPath,
+        dependencies.processExecArgv
+      ),
+      dependencies.supervisorPath,
+      JSON.stringify({
+        command: options.command,
+        args: options.args,
+        cwd: options.cwd,
+        ...(options.ownerFile === undefined
+          ? {}
+          : { ownerFile: options.ownerFile }),
+      }),
+    ],
+    {
+      cwd: options.cwd,
+      ...(options.detached === undefined ? {} : { detached: options.detached }),
+      stdio: supervisorStdio,
+      env: options.env,
+    }
+  );
+};
+
 export const startPreviewServer = (
   options: PreviewServerOptions & {
     stdio?: StdioOptions;
@@ -163,37 +227,18 @@ export const startPreviewServer = (
     getPreviewStartArgs(options),
     dependencies
   );
-  const stdio = options.stdio ?? "inherit";
-  const supervisorStdio: StdioOptions = Array.isArray(stdio)
-    ? [...stdio.slice(0, 3), "ipc"]
-    : [stdio, stdio, stdio, "ipc"];
-  const supervisorExecArgv = dependencies.supervisorPath.endsWith(".ts")
-    ? dependencies.processExecArgv.filter(
-        (argument) =>
-          argument.startsWith("--conditions=") ||
-          argument.startsWith("--import=")
-      )
-    : [];
-  const previewProcess = dependencies.spawn(
-    dependencies.nodeExecPath,
-    [
-      ...supervisorExecArgv,
-      dependencies.supervisorPath,
-      JSON.stringify({
-        command: invocation.command,
-        args: invocation.args,
-        cwd: options.cwd,
-        ...(options.cwd === undefined
-          ? {}
-          : {
-              ownerFile: join(dirname(options.cwd), previewProcessOwnerFile),
-            }),
-      }),
-    ],
+  const previewProcess = spawnSupervisedPreviewProcess(
     {
+      command: invocation.command,
+      args: invocation.args,
       cwd: options.cwd,
-      ...(options.detached === undefined ? {} : { detached: options.detached }),
-      stdio: supervisorStdio,
+      ...(options.cwd === undefined
+        ? {}
+        : {
+            ownerFile: join(dirname(options.cwd), previewProcessOwnerFile),
+          }),
+      stdio: options.stdio,
+      detached: options.detached,
       env: getPreviewEnv({
         cwd: options.cwd,
         extraEnv: {
@@ -211,7 +256,8 @@ export const startPreviewServer = (
         nodeExecPath: dependencies.nodeExecPath,
         platform: dependencies.platform,
       }),
-    }
+    },
+    dependencies
   );
   return {
     url: getPreviewUrl(options),

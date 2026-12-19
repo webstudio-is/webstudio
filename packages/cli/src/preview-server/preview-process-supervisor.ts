@@ -57,7 +57,11 @@ const main = async () => {
     ).catch(() => undefined);
   }
   let stopping: Promise<void> | undefined;
+  let childExited = false;
   const stop = () => {
+    if (childExited) {
+      return Promise.resolve();
+    }
     stopping ??= (async () => {
       child.kill("SIGKILL");
       await child;
@@ -75,6 +79,7 @@ const main = async () => {
     process.once(signal, () => void stop());
   }
   child.nodeChildProcess.once("error", (error) => {
+    childExited = true;
     console.error(`Could not start the generated preview process: ${error}`);
     process.exitCode = 1;
     void clearOwnerFile().finally(() => {
@@ -87,6 +92,7 @@ const main = async () => {
     if (stopping !== undefined) {
       return;
     }
+    childExited = true;
     if (signal !== null) {
       process.exitCode = 1;
     } else {

@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { open, rm } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import { pick } from "stream-json/filters/pick.js";
+import { streamArray } from "stream-json/streamers/stream-array.js";
 import { release } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { cwd } from "node:process";
 import { parseContentDatabaseMaxBytes } from "@webstudio-is/content-engine";
 import { compileContentSource } from "@webstudio-is/content-engine/compiler";
@@ -822,19 +825,79 @@ export const createCliProjectSessionStorage = (
   },
 });
 
-type PersistedCliProjectRestorePoint = Pick<
+type PersistedLegacyCliProjectRestorePoint = Pick<
   ProjectSessionRestorePointSummary,
   "id" | "name" | "createdAt"
 > & {
   snapshot: PersistedCliProjectSessionSnapshot;
 };
 
-type PersistedCliProjectRestorePoints = {
-  version: 1;
-  points: PersistedCliProjectRestorePoint[];
-};
+type PersistedIndexedCliProjectRestorePoint =
+  ProjectSessionRestorePointSummary & {
+    snapshotFile: string;
+  };
+
+type PersistedCliProjectRestorePoint =
+  | PersistedLegacyCliProjectRestorePoint
+  | PersistedIndexedCliProjectRestorePoint;
 
 const maxCliProjectRestorePoints = 20;
+
+const getRestorePointSnapshotsDirectory = (indexPath: string) =>
+  indexPath.endsWith(".json")
+    ? indexPath.slice(0, -".json".length)
+    : `${indexPath}-snapshots`;
+
+const isSafeRestorePointFilename = (value: string) =>
+  value.length > 0 &&
+  basename(value) === value &&
+  value !== "." &&
+  value !== "..";
+
+const forEachPersistedRestorePoint = async (
+  filePath: string,
+  onPoint: (
+    point: PersistedCliProjectRestorePoint
+  ) => boolean | void | Promise<boolean | void>
+) => {
+  let fileHandle;
+  try {
+    fileHandle = await open(filePath, "r");
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return;
+    }
+    throw error;
+  }
+  const controller = new AbortController();
+  try {
+    await pipeline(
+      fileHandle.createReadStream(),
+      pick.withParserAsStream({ filter: "points" }),
+      streamArray.asStream(),
+      async function (source) {
+        for await (const item of source) {
+          const point = (item as { value: PersistedCliProjectRestorePoint })
+            .value;
+          if ((await onPoint(point)) === false) {
+            controller.abort();
+            return;
+          }
+        }
+      },
+      { signal: controller.signal }
+    );
+  } catch (error) {
+    if (
+      controller.signal.aborted === false ||
+      !(error instanceof Error && error.name === "AbortError")
+    ) {
+      throw error;
+    }
+  } finally {
+    await fileHandle.close().catch(() => undefined);
+  }
+};
 
 export const createCliProjectRestorePointStorage = (
   path = getCliProjectRestorePointsFile(),
@@ -843,65 +906,189 @@ export const createCliProjectRestorePointStorage = (
   if (Number.isInteger(maxPoints) === false || maxPoints < 1) {
     throw new Error("Restore point retention must be a positive integer");
   }
-  const load = async (): Promise<PersistedCliProjectRestorePoints> =>
-    (await loadJSONFile<PersistedCliProjectRestorePoints>(path)) ?? {
-      version: 1,
-      points: [],
-    };
-  const getSummary = ({
-    id,
-    name,
-    createdAt,
-    snapshot,
-  }: PersistedCliProjectRestorePoint): ProjectSessionRestorePointSummary => ({
-    id,
-    name,
-    createdAt,
-    projectId: snapshot.projectId,
-    buildId: snapshot.buildId,
-    version: snapshot.version,
-  });
-  const save = async (points: PersistedCliProjectRestorePoint[]) => {
+  const snapshotsDirectory = getRestorePointSnapshotsDirectory(path);
+  const getSnapshotPath = (snapshotFile: string) => {
+    if (isSafeRestorePointFilename(snapshotFile) === false) {
+      throw new Error("Invalid restore point snapshot filename");
+    }
+    return join(snapshotsDirectory, snapshotFile);
+  };
+  const getSummary = (
+    point: PersistedCliProjectRestorePoint
+  ): ProjectSessionRestorePointSummary =>
+    "snapshot" in point
+      ? {
+          id: point.id,
+          name: point.name,
+          createdAt: point.createdAt,
+          projectId: point.snapshot.projectId,
+          buildId: point.snapshot.buildId,
+          version: point.snapshot.version,
+        }
+      : {
+          id: point.id,
+          name: point.name,
+          createdAt: point.createdAt,
+          projectId: point.projectId,
+          buildId: point.buildId,
+          version: point.version,
+        };
+  const writeSnapshotFile = async (
+    snapshotFile: string,
+    snapshot: PersistedCliProjectSessionSnapshot
+  ) => {
+    await writeFileAtomic(
+      getSnapshotPath(snapshotFile),
+      `${JSON.stringify(snapshot)}\n`
+    );
+  };
+  const removeSnapshotFile = async (snapshotFile: string) => {
+    if (isSafeRestorePointFilename(snapshotFile)) {
+      await rm(join(snapshotsDirectory, snapshotFile), {
+        force: true,
+      }).catch(() => undefined);
+    }
+  };
+  const migrateCandidate = async (
+    candidate: PersistedCliProjectRestorePoint,
+    usedSnapshotFiles: Set<string>,
+    writtenMigrationFiles: string[]
+  ): Promise<PersistedIndexedCliProjectRestorePoint> => {
+    if ("snapshot" in candidate) {
+      const preferred = `${candidate.id}.json`;
+      const migratedFile =
+        isSafeRestorePointFilename(preferred) &&
+        usedSnapshotFiles.has(preferred) === false
+          ? preferred
+          : `${randomUUID()}.json`;
+      usedSnapshotFiles.add(migratedFile);
+      await writeSnapshotFile(migratedFile, candidate.snapshot);
+      writtenMigrationFiles.push(migratedFile);
+      return { ...getSummary(candidate), snapshotFile: migratedFile };
+    }
+    usedSnapshotFiles.add(candidate.snapshotFile);
+    return candidate;
+  };
+  const save = async (points: PersistedIndexedCliProjectRestorePoint[]) => {
     await writeFileAtomic(
       path,
-      `${JSON.stringify({ version: 1, points }, undefined, 2)}\n`
+      `${JSON.stringify({ version: 2, points }, undefined, 2)}\n`
     );
   };
   return {
     async create(name: string, snapshot: ProjectSessionSnapshot) {
-      return await withFileLock(path, async () => {
-        const persisted = await load();
-        const point: PersistedCliProjectRestorePoint = {
-          id: randomUUID(),
-          name,
-          createdAt: new Date().toISOString(),
-          snapshot: serializePersistedSnapshot(snapshot),
-        };
-        await save([...persisted.points, point].slice(-maxPoints));
-        return getSummary(point);
-      });
+      const id = randomUUID();
+      const snapshotFile = `${id}.json`;
+      const createdPoint: PersistedIndexedCliProjectRestorePoint = {
+        id,
+        name,
+        createdAt: new Date().toISOString(),
+        projectId: snapshot.projectId,
+        buildId: snapshot.buildId,
+        version: snapshot.version,
+        snapshotFile,
+      };
+      await writeSnapshotFile(
+        snapshotFile,
+        serializePersistedSnapshot(snapshot)
+      );
+      const writtenMigrationFiles: string[] = [];
+      let saved = false;
+      try {
+        await withFileLock(path, async () => {
+          const usedSnapshotFiles = new Set([snapshotFile]);
+          const existingPoints: PersistedIndexedCliProjectRestorePoint[] = [];
+          await forEachPersistedRestorePoint(path, async (candidate) => {
+            existingPoints.push(
+              await migrateCandidate(
+                candidate,
+                usedSnapshotFiles,
+                writtenMigrationFiles
+              )
+            );
+          });
+          const allPoints = [...existingPoints, createdPoint];
+          const evictedCount = Math.max(0, allPoints.length - maxPoints);
+          const evicted = allPoints.slice(0, evictedCount);
+          await save(allPoints.slice(evictedCount));
+          saved = true;
+          await Promise.all(
+            evicted.map((point) => removeSnapshotFile(point.snapshotFile))
+          );
+        });
+      } catch (error) {
+        if (saved === false) {
+          await Promise.all(
+            [snapshotFile, ...writtenMigrationFiles].map(removeSnapshotFile)
+          );
+        }
+        throw error;
+      }
+      return getSummary(createdPoint);
     },
     async list() {
-      return (await load()).points.map(getSummary);
+      const summaries: ProjectSessionRestorePointSummary[] = [];
+      await forEachPersistedRestorePoint(path, (candidate) => {
+        summaries.push(getSummary(candidate));
+      });
+      return summaries;
     },
     async get(id: string) {
-      const point = (await load()).points.find(
-        (candidate) => candidate.id === id
-      );
-      if (point === undefined) {
+      let matched: PersistedCliProjectRestorePoint | undefined;
+      await forEachPersistedRestorePoint(path, (candidate) => {
+        if (candidate.id === id) {
+          matched = candidate;
+          return false;
+        }
+      });
+      if (matched === undefined) {
         return;
       }
-      return parsePersistedSnapshot(point.snapshot);
+      if ("snapshot" in matched) {
+        return parsePersistedSnapshot(matched.snapshot);
+      }
+      const persisted = await loadJSONFile<PersistedCliProjectSessionSnapshot>(
+        getSnapshotPath(matched.snapshotFile)
+      );
+      return persisted === null ? undefined : parsePersistedSnapshot(persisted);
     },
     async delete(id: string) {
       return await withFileLock(path, async () => {
-        const persisted = await load();
-        const points = persisted.points.filter((point) => point.id !== id);
-        if (points.length === persisted.points.length) {
-          return false;
+        const retained: PersistedIndexedCliProjectRestorePoint[] = [];
+        const writtenMigrationFiles: string[] = [];
+        const usedSnapshotFiles = new Set<string>();
+        let removed: PersistedCliProjectRestorePoint | undefined;
+        let saved = false;
+        try {
+          await forEachPersistedRestorePoint(path, async (candidate) => {
+            if (candidate.id === id && removed === undefined) {
+              removed = candidate;
+              return;
+            }
+            retained.push(
+              await migrateCandidate(
+                candidate,
+                usedSnapshotFiles,
+                writtenMigrationFiles
+              )
+            );
+          });
+          if (removed === undefined) {
+            await Promise.all(writtenMigrationFiles.map(removeSnapshotFile));
+            return false;
+          }
+          await save(retained);
+          saved = true;
+          if ("snapshotFile" in removed) {
+            await removeSnapshotFile(removed.snapshotFile);
+          }
+          return true;
+        } catch (error) {
+          if (saved === false) {
+            await Promise.all(writtenMigrationFiles.map(removeSnapshotFile));
+          }
+          throw error;
         }
-        await save(points);
-        return true;
       });
     },
   };

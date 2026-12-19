@@ -974,6 +974,25 @@ export const createScreenshotCaptureSession = (
       isCancelled: () => closed,
     });
   };
+  const withRemainingCaptureTimeout = (
+    options: CaptureScreenshotOptions,
+    startedAt: number
+  ): CaptureScreenshotOptions => {
+    if (options.timeout === undefined) {
+      return options;
+    }
+    const elapsedMs = Math.max(0, dependencies.now() - startedAt);
+    const remainingMs = options.timeout - elapsedMs;
+    if (remainingMs <= 0) {
+      throw Object.assign(
+        new Error(
+          `Browser startup did not finish within ${options.timeout}ms.`
+        ),
+        { code: "SCREENSHOT_TIMEOUT" }
+      );
+    }
+    return { ...options, timeout: remainingMs };
+  };
   return {
     async submitForm(
       options: BrowserFormSubmitOptions &
@@ -993,9 +1012,10 @@ export const createScreenshotCaptureSession = (
       return await session.submitForm(options);
     },
     async capture(options: CaptureScreenshotOptions) {
+      const startedAt = dependencies.now();
       const { browser, session } = await getReadyBrowser(options);
       return await captureResolvedScreenshot(
-        options,
+        withRemainingCaptureTimeout(options, startedAt),
         browser,
         dependencies,
         session
@@ -1007,27 +1027,31 @@ export const createScreenshotCaptureSession = (
       if (firstOptions === undefined) {
         return [];
       }
+      const startedAt = dependencies.now();
       const { browser, session } = await getReadyBrowser(
         firstOptions,
         optionsList
       );
-      const startedAt = dependencies.now();
       const batchSequence = screenshotBatchSequence;
       screenshotBatchSequence += 1;
       const captures = await Promise.all(
         optionsList.map(async (options, index) => {
+          const remainingOptions = withRemainingCaptureTimeout(
+            options,
+            startedAt
+          );
           const output = getScreenshotOutputPath({
-            output: options.output,
+            output: remainingOptions.output,
             now: startedAt,
-            format: options.format,
+            format: remainingOptions.format,
             suffix: `-${batchSequence}-${index}`,
           });
           await dependencies.mkdir(dirname(output), { recursive: true });
           return {
-            options,
+            options: remainingOptions,
             output,
             browserOptions: getBrowserScreenshotOptions(
-              options,
+              remainingOptions,
               browser.path,
               output,
               dependencies
