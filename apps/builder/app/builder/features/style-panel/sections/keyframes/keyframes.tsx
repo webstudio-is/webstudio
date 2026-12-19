@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
 import {
+  Button,
   Flex,
   FloatingPanel,
   Grid,
@@ -17,12 +18,14 @@ import {
   SmallIconButton,
   SmallToggleButton,
   theme,
+  Tooltip,
 } from "@webstudio-is/design-system";
 import {
   EyeClosedIcon,
   EyeOpenIcon,
   MinusIcon,
   PlusIcon,
+  SearchIcon,
 } from "@webstudio-is/icons";
 import { validateKeyframesName } from "@webstudio-is/css-data";
 import {
@@ -45,6 +48,7 @@ import {
 } from "~/shared/nano-states";
 import {
   $breakpoints,
+  $project,
   $styleSourceSelections,
   $styleSources,
   $styles,
@@ -72,7 +76,9 @@ import {
   resetEphemeralStyles,
   setProperty,
 } from "../../shared/use-style-data";
+import { $isCommandPanelOpen } from "../../../command-panel/command-state";
 import {
+  findGlobalKeyframeUsages,
   getAllRootKeyframeNames,
   getInstanceIdsByStyleSourceId,
   getKeyframeReferences,
@@ -85,6 +91,20 @@ import {
 export const properties = [] satisfies CssProperty[];
 
 const label = "Keyframes";
+const keyframesPageSize = 20;
+
+const getClampedVisibleCount = (count: number, totalCount: number): number =>
+  Math.min(count, Math.max(keyframesPageSize, totalCount));
+
+const getRevealedVisibleCount = (
+  count: number,
+  keyframes: readonly GlobalKeyframe[],
+  targetName: string
+): number => {
+  const clamped = getClampedVisibleCount(count, keyframes.length);
+  const targetIndex = keyframes.findIndex((item) => item.name === targetName);
+  return targetIndex === -1 ? clamped : Math.max(clamped, targetIndex + 1);
+};
 
 const getNextKeyframeName = (existingNames: Iterable<string>): string => {
   const existing = new Set(existingNames);
@@ -231,8 +251,28 @@ const GlobalKeyframeItem = ({
   return (
     <FloatingPanel
       title={name}
+      titleSuffix={
+        <Tooltip content="Find usages" side="bottom">
+          <Button
+            type="button"
+            color="ghost"
+            prefix={<SearchIcon />}
+            aria-label="Find usages"
+            onClick={() => findGlobalKeyframeUsages(name)}
+          />
+        </Tooltip>
+      }
       open={isOpen}
       onOpenChange={onOpenChange}
+      onInteractOutside={(event) => {
+        const target = event.detail.originalEvent.target;
+        if (
+          $isCommandPanelOpen.get() ||
+          (target instanceof Element && target.closest("[cmdk-root]") !== null)
+        ) {
+          event.preventDefault();
+        }
+      }}
       content={
         <ScrollArea>
           <Grid gap={2} css={{ paddingBlock: theme.panel.paddingBlock }}>
@@ -306,6 +346,7 @@ const GlobalKeyframeItem = ({
 
 export const Section = () => {
   const [isOpen, setIsOpen] = useOpenState(label);
+  const [visibleCount, setVisibleCount] = useState(keyframesPageSize);
   const [openDefinitionName, setOpenDefinitionName] = useState<string>();
   const [pendingRemoval, setPendingRemoval] =
     useState<PendingKeyframeRemoval>();
@@ -313,6 +354,7 @@ export const Section = () => {
   const nextItemKeyRef = useRef(0);
   const itemKeyByNameRef = useRef(new Map<string, number>());
   const readonly = useReadonly();
+  const project = useStore($project);
   const selectedInstance = useStore($selectedInstance);
   const selectedBreakpoint = useStore($selectedBreakpoint);
   const selectedStyleSource = useStore($selectedStyleSource);
@@ -348,12 +390,45 @@ export const Section = () => {
     selectedStyleSource?.type === "local";
   const effectiveReadonly = readonly || isRootLocalSource === false;
 
+  const clampedVisibleCount = getClampedVisibleCount(
+    visibleCount,
+    globalKeyframes.length
+  );
+  const visibleKeyframes = globalKeyframes.slice(0, clampedVisibleCount);
+  const hasMoreKeyframes = globalKeyframes.length > clampedVisibleCount;
+  const isOpenDefinitionVisible =
+    openDefinitionName === undefined ||
+    visibleKeyframes.some((item) => item.name === openDefinitionName);
+
+  useEffect(() => {
+    setVisibleCount(keyframesPageSize);
+  }, [
+    project?.id,
+    selectedInstance?.id,
+    selectedBreakpoint?.id,
+    selectedStyleSource?.id,
+  ]);
+
   useEffect(() => {
     setPendingRemoval(undefined);
     if ($keyframesFocusRequest.get() === undefined) {
       setOpenDefinitionName(undefined);
     }
-  }, [selectedInstance?.id]);
+  }, [project?.id, selectedInstance?.id]);
+
+  useEffect(() => {
+    setVisibleCount((count) =>
+      getClampedVisibleCount(count, globalKeyframes.length)
+    );
+  }, [globalKeyframes.length]);
+
+  useEffect(() => {
+    if (isOpenDefinitionVisible === false) {
+      setOpenDefinitionName((current) =>
+        current === openDefinitionName ? undefined : current
+      );
+    }
+  }, [isOpenDefinitionVisible, openDefinitionName]);
 
   useEffect(() => {
     if (
@@ -363,11 +438,15 @@ export const Section = () => {
       return;
     }
     setIsOpen(true);
+    const focusName = focusRequest.name;
     if (
-      focusRequest.name !== undefined &&
-      globalKeyframes.some((item) => item.name === focusRequest.name)
+      focusName !== undefined &&
+      globalKeyframes.some((item) => item.name === focusName)
     ) {
-      setOpenDefinitionName(focusRequest.name);
+      setVisibleCount((count) =>
+        getRevealedVisibleCount(count, globalKeyframes, focusName)
+      );
+      setOpenDefinitionName(focusName);
     } else {
       setOpenDefinitionName(undefined);
       addButtonRef.current?.scrollIntoView?.({ block: "nearest" });
@@ -422,6 +501,10 @@ export const Section = () => {
     setProperty(toKeyframesProperty(nextName))(defaultKeyframesValue, {
       stateless: true,
     });
+    const nextKeyframes = $globalKeyframes.get();
+    setVisibleCount((count) =>
+      getRevealedVisibleCount(count, nextKeyframes, nextName)
+    );
   };
 
   const handleReset = () => {
@@ -481,6 +564,10 @@ export const Section = () => {
         itemKeyByNameRef.current.delete(oldName);
         itemKeyByNameRef.current.set(newName, existingKey);
       }
+      const nextKeyframes = $globalKeyframes.get();
+      setVisibleCount((count) =>
+        getRevealedVisibleCount(count, nextKeyframes, newName)
+      );
       setOpenDefinitionName((current) =>
         current === oldName ? newName : current
       );
@@ -605,26 +692,50 @@ export const Section = () => {
         }
       >
         {globalKeyframes.length > 0 && (
-          <InteractiveListArrowFocus>
-            <Flex direction="column">
-              {globalKeyframes.map((definition, index) => (
-                <GlobalKeyframeItem
-                  key={getItemKey(definition.name)}
-                  definition={definition}
-                  index={index}
-                  existingGlobalNames={allRootKeyframeNames}
-                  isLocal={localKeyframeNames.has(definition.name)}
-                  isOpen={openDefinitionName === definition.name}
-                  readonly={effectiveReadonly}
-                  onOpenChange={(open) => {
-                    setOpenDefinitionName(open ? definition.name : undefined);
-                  }}
-                  onRename={handleRename}
-                  onDelete={handleDelete}
-                />
-              ))}
-            </Flex>
-          </InteractiveListArrowFocus>
+          <>
+            <InteractiveListArrowFocus>
+              <Flex direction="column">
+                {visibleKeyframes.map((definition, index) => (
+                  <GlobalKeyframeItem
+                    key={getItemKey(definition.name)}
+                    definition={definition}
+                    index={index}
+                    existingGlobalNames={allRootKeyframeNames}
+                    isLocal={localKeyframeNames.has(definition.name)}
+                    isOpen={openDefinitionName === definition.name}
+                    readonly={effectiveReadonly}
+                    onOpenChange={(open) => {
+                      setOpenDefinitionName(open ? definition.name : undefined);
+                    }}
+                    onRename={handleRename}
+                    onDelete={handleDelete}
+                  />
+                ))}
+              </Flex>
+            </InteractiveListArrowFocus>
+            {hasMoreKeyframes && (
+              <Flex
+                justify="center"
+                css={{ paddingInline: theme.panel.paddingInline }}
+              >
+                <Button
+                  color="ghost"
+                  type="button"
+                  onClick={() =>
+                    setVisibleCount((count) =>
+                      Math.min(
+                        globalKeyframes.length,
+                        getClampedVisibleCount(count, globalKeyframes.length) +
+                          keyframesPageSize
+                      )
+                    )
+                  }
+                >
+                  Show more
+                </Button>
+              </Flex>
+            )}
+          </>
         )}
       </CollapsibleSectionRoot>
 

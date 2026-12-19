@@ -455,7 +455,11 @@ const showKeyframeUsages = (references: KeyframeReferences[]) => {
   const instanceIds = new Set<Instance["id"]>();
   const keyframeNamesByInstanceId = new Map<Instance["id"], string[]>();
   const keyframeNames: string[] = [];
+  const fallbackKeyframeNames: string[] = [];
   for (const reference of references) {
+    if (fallbackKeyframeNames.includes(reference.name) === false) {
+      fallbackKeyframeNames.push(reference.name);
+    }
     if (
       reference.instanceIds.size > 0 &&
       keyframeNames.includes(reference.name) === false
@@ -469,7 +473,9 @@ const showKeyframeUsages = (references: KeyframeReferences[]) => {
       keyframeNamesByInstanceId.set(instanceId, names);
     }
   }
-  const query = keyframeNames.join(", ");
+  const query = (
+    keyframeNames.length > 0 ? keyframeNames : fallbackKeyframeNames
+  ).join(", ");
   $commandSearch.set(query);
   $commandContentKey.set($commandContentKey.get() + 1);
   $commandContent.set(
@@ -485,6 +491,17 @@ const showKeyframeUsages = (references: KeyframeReferences[]) => {
     />
   );
   openCommandPanel();
+};
+
+export const findGlobalKeyframeUsages = (name: string) => {
+  const reference = getKeyframeReferences(
+    $styles.get(),
+    $styleSources.get(),
+    $breakpoints.get(),
+    name,
+    getInstanceIdsByStyleSourceId()
+  );
+  showKeyframeUsages([reference]);
 };
 
 export const KeyframeRemovalDialog = ({

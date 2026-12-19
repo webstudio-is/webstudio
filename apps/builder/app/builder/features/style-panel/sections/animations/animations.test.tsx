@@ -3722,4 +3722,530 @@ describe("Animations and Global Keyframes style panel sections", () => {
     });
     expect($selectedInstance.get()?.id).toBe(ROOT_INSTANCE_ID);
   });
+
+  const seedGlobalKeyframes = (names: string[], breakpointId = "base") => {
+    const styles = new Map<string, StyleDecl>();
+    for (const name of names) {
+      const decl: StyleDecl = {
+        styleSourceId: "root-local",
+        breakpointId,
+        property: `@keyframes ${name}`,
+        value: kfValue,
+      };
+      styles.set(getStyleDeclKey(decl), decl);
+    }
+    $styles.set(styles);
+  };
+
+  const getVisibleKeyframeIds = (container: HTMLElement) =>
+    Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button[data-id]")
+    ).map((button) => button.getAttribute("data-id"));
+
+  const getShowMoreButton = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (button) => button.textContent === "Show more"
+    );
+
+  test("Global Root Keyframes section renders all 20 keyframes without a Show more button", () => {
+    setupProject();
+    const names = Array.from(
+      { length: 20 },
+      (_, index) => `keyframe${String(index + 1).padStart(2, "0")}`
+    );
+    seedGlobalKeyframes(names);
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = renderSection(<KeyframesSection />);
+    expect(getVisibleKeyframeIds(container)).toEqual(names);
+    expect(getShowMoreButton(container)).toBeUndefined();
+  });
+
+  test("Global Root Keyframes section paginates 45 keyframes in batches of 20 with Show more at the bottom", () => {
+    setupProject();
+    const names = Array.from(
+      { length: 45 },
+      (_, index) => `keyframe${String(index + 1).padStart(2, "0")}`
+    );
+    seedGlobalKeyframes(names);
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = renderSection(<KeyframesSection />);
+    const getVisibleRows = () =>
+      Array.from(
+        container.querySelectorAll<HTMLButtonElement>("button[data-id]")
+      );
+
+    // Initially 20 rows are shown and Show more appears after the last visible row
+    const initialRows = getVisibleRows();
+    expect(initialRows.map((row) => row.getAttribute("data-id"))).toEqual(
+      names.slice(0, 20)
+    );
+    const firstShowMoreButton = getShowMoreButton(container);
+    expect(firstShowMoreButton).toBeDefined();
+    expect(
+      initialRows.at(-1)!.compareDocumentPosition(firstShowMoreButton!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    // First click reveals 20 additional items (40 total) and keeps Show more at the bottom
+    act(() => {
+      firstShowMoreButton!.click();
+    });
+    const secondPageRows = getVisibleRows();
+    expect(secondPageRows.map((row) => row.getAttribute("data-id"))).toEqual(
+      names.slice(0, 40)
+    );
+    const secondShowMoreButton = getShowMoreButton(container);
+    expect(secondShowMoreButton).toBeDefined();
+    expect(
+      secondPageRows.at(-1)!.compareDocumentPosition(secondShowMoreButton!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    // Second click reveals the remaining 5 items (45 total) and hides Show more
+    act(() => {
+      secondShowMoreButton!.click();
+    });
+    const finalRows = getVisibleRows();
+    expect(finalRows.map((row) => row.getAttribute("data-id"))).toEqual(names);
+    expect(getShowMoreButton(container)).toBeUndefined();
+  });
+
+  test("renaming an open keyframe past the visible slice reveals it, preserves FloatingPanel across blur-click, and never leaves openDefinitionName targeting an unrendered row", async () => {
+    setupProject();
+    const names = Array.from(
+      { length: 30 },
+      (_, index) => `keyframe${String(index + 1).padStart(2, "0")}`
+    );
+    seedGlobalKeyframes(names);
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = renderSection(<KeyframesSection />);
+    expect(getVisibleKeyframeIds(container)).toEqual(names.slice(0, 20));
+
+    // Open keyframe01
+    act(() => {
+      getListItemButton(container, "keyframe01")!.click();
+    });
+    const panelBefore = await vi.waitFor(() => {
+      const panel = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(panel).not.toBeNull();
+      return panel!;
+    });
+
+    const nameInput = panelBefore.querySelector<HTMLInputElement>("input")!;
+    expect(nameInput.value).toBe("keyframe01");
+
+    // Rename keyframe01 -> keyframe25z (sorts at index 24, beyond initial 20) via Enter
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "keyframe25z");
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+
+    expect(document.querySelector("[data-floating-panel]")).toBe(panelBefore);
+    expect(getListItemButton(container, "keyframe25z")).not.toBeNull();
+    expect(getVisibleKeyframeIds(container)).toHaveLength(25);
+    expect(getVisibleKeyframeIds(container).at(-1)).toBe("keyframe25z");
+    expect(getShowMoreButton(container)).toBeDefined();
+
+    // Rename keyframe25z -> zzzMoved (sorts at index 29, beyond current 25-item slice)
+    // on blur while clicking Close (mousedown -> blur -> mouseup -> click)
+    const closeButtonBefore = panelBefore.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close"]'
+    )!;
+    expect(closeButtonBefore).not.toBeNull();
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "zzzMoved");
+    });
+    act(() => {
+      closeButtonBefore.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true })
+      );
+      nameInput.blur();
+    });
+
+    const panelAfterBlur = document.querySelector<HTMLElement>(
+      "[data-floating-panel]"
+    );
+    expect(panelAfterBlur).toBe(panelBefore);
+    expect(panelAfterBlur?.contains(closeButtonBefore)).toBe(true);
+    expect(getListItemButton(container, "zzzMoved")).not.toBeNull();
+    expect(getVisibleKeyframeIds(container)).toHaveLength(30);
+    expect(getShowMoreButton(container)).toBeUndefined();
+
+    // Completing the click on Close is not swallowed and closes the panel
+    act(() => {
+      closeButtonBefore.dispatchEvent(
+        new MouseEvent("mouseup", { bubbles: true })
+      );
+      closeButtonBefore.click();
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelector("[data-floating-panel]")).toBeNull();
+    });
+
+    // Opening a row past the first 20 and resetting pagination clears openDefinitionName
+    // instead of reopening a stale FloatingPanel when Show more is clicked later
+    act(() => {
+      getListItemButton(container, "keyframe25")!.click();
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelector("[data-floating-panel]")).not.toBeNull();
+    });
+    act(() => {
+      $selectedBreakpointId.set("mobile");
+    });
+    await vi.waitFor(() => {
+      expect(getVisibleKeyframeIds(container)).toHaveLength(20);
+      expect(document.querySelector("[data-floating-panel]")).toBeNull();
+    });
+    act(() => {
+      getShowMoreButton(container)!.click();
+    });
+    expect(getListItemButton(container, "keyframe25")).not.toBeNull();
+    expect(document.querySelector("[data-floating-panel]")).toBeNull();
+  });
+
+  test("$keyframesFocusRequest targeting an item beyond the current slice reveals it and opens its FloatingPanel", async () => {
+    setupProject();
+    const names = Array.from(
+      { length: 30 },
+      (_, index) => `keyframe${String(index + 1).padStart(2, "0")}`
+    );
+    seedGlobalKeyframes(names);
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = renderSection(<KeyframesSection />);
+    expect(getVisibleKeyframeIds(container)).toEqual(names.slice(0, 20));
+    expect(getListItemButton(container, "keyframe25")).toBeNull();
+
+    // Direct $keyframesFocusRequest while on Global Root reveals up to keyframe25 and opens its panel
+    act(() => {
+      $keyframesFocusRequest.set({ id: 1, name: "keyframe25" });
+    });
+    const firstNameInput = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        "[data-floating-panel] input"
+      );
+      expect(input?.value).toBe("keyframe25");
+      return input!;
+    });
+    expect(firstNameInput.value).toBe("keyframe25");
+    expect(getVisibleKeyframeIds(container)).toEqual(names.slice(0, 25));
+    expect(getListItemButton(container, "keyframe25")).not.toBeNull();
+    expect(getShowMoreButton(container)).toBeDefined();
+
+    // jumpToGlobalRootKeyframes across instance, style source, and breakpoint reset
+    // still reveals keyframe28 and opens its panel
+    act(() => {
+      $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-token"]]));
+      $selectedBreakpointId.set("mobile");
+      selectInstance(["childId", "parentId", "bodyId"]);
+    });
+    act(() => {
+      jumpToGlobalRootKeyframes("keyframe28");
+    });
+    const secondNameInput = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        "[data-floating-panel] input"
+      );
+      expect(input?.value).toBe("keyframe28");
+      return input!;
+    });
+    expect(secondNameInput.value).toBe("keyframe28");
+    expect(getVisibleKeyframeIds(container)).toEqual(names.slice(0, 28));
+    expect(getListItemButton(container, "keyframe28")).not.toBeNull();
+    expect(getShowMoreButton(container)).toBeDefined();
+  });
+
+  test("Keyframes pagination caps Show more at list length, clamps after shrink, and resets on project, instance, breakpoint, and style source changes", () => {
+    setupProject();
+    const makeNames = (count: number) =>
+      Array.from(
+        { length: count },
+        (_, index) => `keyframe${String(index + 1).padStart(2, "0")}`
+      );
+    seedGlobalKeyframes(makeNames(25));
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = renderSection(<KeyframesSection />);
+    expect(getVisibleKeyframeIds(container)).toHaveLength(20);
+
+    // 1. Cap Show more at list length: 25-item list reaches 25, not 40
+    act(() => {
+      getShowMoreButton(container)!.click();
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(25);
+    expect(getShowMoreButton(container)).toBeUndefined();
+
+    // Adding 5 more items proves visibleCount stayed capped at 25 instead of overshooting to 40
+    act(() => {
+      seedGlobalKeyframes(makeNames(30));
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(25);
+    expect(getShowMoreButton(container)).toBeDefined();
+
+    // 2. Clamp count after list shrink
+    act(() => {
+      seedGlobalKeyframes(makeNames(45));
+    });
+    act(() => {
+      getShowMoreButton(container)!.click();
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(45);
+    // Shrink from 45 down to 25, then grow to 30 -> clamped at 25
+    act(() => {
+      seedGlobalKeyframes(makeNames(25));
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(25);
+    expect(getShowMoreButton(container)).toBeUndefined();
+    act(() => {
+      seedGlobalKeyframes(makeNames(30));
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(25);
+    expect(getShowMoreButton(container)).toBeDefined();
+
+    // Shrink below default page size (10), then grow to 25 -> clamped at 20
+    act(() => {
+      seedGlobalKeyframes(makeNames(10));
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(10);
+    expect(getShowMoreButton(container)).toBeUndefined();
+    act(() => {
+      seedGlobalKeyframes(makeNames(25));
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(20);
+    expect(getShowMoreButton(container)).toBeDefined();
+
+    // 3. Reset to 20 on project, selected instance, breakpoint, and selected style source changes
+    act(() => {
+      seedGlobalKeyframes(makeNames(30));
+    });
+
+    // Project change
+    act(() => {
+      getShowMoreButton(container)!.click();
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(30);
+    act(() => {
+      $project.set({ id: "otherProjectId" } as Project);
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(20);
+    expect(getShowMoreButton(container)).toBeDefined();
+
+    // Selected instance change
+    act(() => {
+      getShowMoreButton(container)!.click();
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(30);
+    act(() => {
+      selectInstance(["childId", "parentId", "bodyId"]);
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(20);
+    expect(getShowMoreButton(container)).toBeDefined();
+    act(() => {
+      selectInstance([ROOT_INSTANCE_ID]);
+    });
+
+    // Breakpoint change
+    act(() => {
+      getShowMoreButton(container)!.click();
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(30);
+    act(() => {
+      $selectedBreakpointId.set("mobile");
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(20);
+    expect(getShowMoreButton(container)).toBeDefined();
+
+    // Selected style source change
+    act(() => {
+      getShowMoreButton(container)!.click();
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(30);
+    act(() => {
+      $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-token"]]));
+    });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(20);
+    expect(getShowMoreButton(container)).toBeDefined();
+  });
+
+  test("clicking + reveals the newly added keyframe even when its generated name sorts beyond the visible slice", () => {
+    setupProject();
+    const beforeNames = Array.from(
+      { length: 22 },
+      (_, index) => `aa${String(index + 1).padStart(2, "0")}`
+    );
+    const afterNames = ["zz01", "zz02", "zz03"];
+    seedGlobalKeyframes([...beforeNames, ...afterNames]);
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = renderSection(<KeyframesSection />);
+    expect(getVisibleKeyframeIds(container)).toEqual(beforeNames.slice(0, 20));
+    expect(getShowMoreButton(container)).toBeDefined();
+
+    // Clicking + creates "animation", which sorts after aa22 (index 22, beyond initial 20)
+    const addButton = getSectionAddButton(container);
+    act(() => {
+      addButton.click();
+    });
+    expect(getListItemButton(container, "animation")).not.toBeNull();
+    expect(getVisibleKeyframeIds(container)).toEqual([
+      ...beforeNames,
+      "animation",
+    ]);
+    expect(getShowMoreButton(container)).toBeDefined();
+
+    // Clicking + again creates "animation-1", which sorts at index 23 (beyond current 23-item slice)
+    act(() => {
+      addButton.click();
+    });
+    expect(getListItemButton(container, "animation-1")).not.toBeNull();
+    expect(getVisibleKeyframeIds(container)).toEqual([
+      ...beforeNames,
+      "animation",
+      "animation-1",
+    ]);
+    expect(getShowMoreButton(container)).toBeDefined();
+  });
+
+  test("Global Root keyframe editor Find usages button opens global search with matching usages and keeps the editor panel open", async () => {
+    setupProject();
+    const childFadeIn: StyleDecl = {
+      styleSourceId: "child-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    const bodySlideUp: StyleDecl = {
+      styleSourceId: "body-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "slideUp" },
+    };
+    const rootUnusedAnim: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes unusedAnim",
+      value: kfValue,
+    };
+    $styles.set(
+      new Map($styles.get())
+        .set(getStyleDeclKey(childFadeIn), childFadeIn)
+        .set(getStyleDeclKey(bodySlideUp), bodySlideUp)
+        .set(getStyleDeclKey(rootUnusedAnim), rootUnusedAnim)
+    );
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = renderSection(
+      <>
+        <KeyframesSection />
+        <CommandPanel />
+      </>
+    );
+
+    act(() => {
+      getListItemButton(container, "fadeIn")!.click();
+    });
+    const floatingPanel = await vi.waitFor(() => {
+      const panel = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(panel).not.toBeNull();
+      return panel!;
+    });
+
+    const closeButton = floatingPanel.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close"]'
+    );
+    const findUsagesButton = floatingPanel.querySelector<HTMLButtonElement>(
+      'button[aria-label="Find usages"]'
+    );
+    expect(closeButton).not.toBeNull();
+    expect(findUsagesButton).not.toBeNull();
+    expect(findUsagesButton!.parentElement).toBe(closeButton!.parentElement);
+    expect(findUsagesButton!.querySelector("svg")).not.toBeNull();
+
+    await act(async () => {
+      findUsagesButton!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const searchInput = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Search instances..."]'
+    );
+    expect(searchInput).not.toBeNull();
+    expect($commandSearch.get()).toBe("fadeIn");
+    expect(searchInput!.value).toBe("fadeIn");
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>("[cmdk-item]")).map(
+        (item) => item.getAttribute("data-value")
+      )
+    ).toEqual(["childId"]);
+
+    // Keyframe editing FloatingPanel remains open while global search is open
+    expect(document.querySelector("[data-floating-panel]")).toBe(floatingPanel);
+    expect(floatingPanel.querySelector<HTMLInputElement>("input")?.value).toBe(
+      "fadeIn"
+    );
+
+    // Interacting with and closing global search still leaves the editor panel open
+    act(() => {
+      setInputValue(searchInput!, "fadeIn div");
+    });
+    await act(async () => {
+      closeCommandPanel({ restoreFocus: true });
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(document.querySelector("[data-floating-panel]")).toBe(floatingPanel);
+
+    // Closing the editor panel normally still works after global search closes
+    act(() => {
+      closeButton!.click();
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelector("[data-floating-panel]")).toBeNull();
+    });
+
+    // Unused keyframes also populate the visible search query and keep the editor panel open
+    act(() => {
+      getListItemButton(container, "unusedAnim")!.click();
+    });
+    const unusedPanel = await vi.waitFor(() => {
+      const panel = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(panel?.querySelector<HTMLInputElement>("input")?.value).toBe(
+        "unusedAnim"
+      );
+      return panel!;
+    });
+    const unusedFindUsagesButton = unusedPanel.querySelector<HTMLButtonElement>(
+      'button[aria-label="Find usages"]'
+    );
+    expect(unusedFindUsagesButton).not.toBeNull();
+    await act(async () => {
+      unusedFindUsagesButton!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    const unusedSearchInput = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Search instances..."]'
+    );
+    expect(unusedSearchInput).not.toBeNull();
+    expect($commandSearch.get()).toBe("unusedAnim");
+    expect(unusedSearchInput!.value).toBe("unusedAnim");
+    expect(document.querySelectorAll("[cmdk-item]")).toHaveLength(0);
+    expect(document.body.textContent).toContain("No instances found");
+    expect(document.querySelector("[data-floating-panel]")).toBe(unusedPanel);
+  });
 });
