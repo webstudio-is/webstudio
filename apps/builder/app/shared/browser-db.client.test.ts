@@ -1,7 +1,6 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   createBrowserDatabase,
-  requestToPromise,
   webstudioBrowserDbMigrations,
   webstudioBrowserDbStores,
   webstudioBrowserDbVersion,
@@ -21,7 +20,21 @@ const deleteIndexedDb = (name: string) =>
     request.onblocked = () => resolve();
   });
 
+const openRawIndexedDb = (name: string, version: number) =>
+  new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(name, version);
+    request.onupgradeneeded = () => {
+      if (request.result.objectStoreNames.contains("items") === false) {
+        request.result.createObjectStore("items", { keyPath: "key" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+
 afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   while (createdDatabases.length > 0) {
     const entry = createdDatabases.pop();
     if (entry !== undefined) {
@@ -64,6 +77,29 @@ describe("createBrowserDatabase", () => {
     expect(await store.get("a")).toBeUndefined();
   });
 
+  test("deduplicates concurrent open() calls", async () => {
+    const name = createUniqueDbName("ws-db-dedupe");
+    const openSpy = vi.spyOn(indexedDB, "open");
+    const db = createBrowserDatabase<"items">({
+      name,
+      version: 1,
+      migrations: [
+        {
+          version: 1,
+          upgrade(database) {
+            database.createObjectStore("items", { keyPath: "key" });
+          },
+        },
+      ],
+    });
+    createdDatabases.push({ name, close: db.close });
+
+    const [first, second] = await Promise.all([db.open(), db.open()]);
+    expect(first).toBeDefined();
+    expect(second).toBe(first);
+    expect(openSpy).toHaveBeenCalledTimes(1);
+  });
+
   test("applies incremental schema upgrades and closes open connections on versionchange", async () => {
     const name = createUniqueDbName("ws-db-upgrade");
     const v1Migration: BrowserDatabaseMigration = {
@@ -89,7 +125,7 @@ describe("createBrowserDatabase", () => {
     const buildsV1 = dbV1.getStore<{ key: string; version: number }>("builds");
     await buildsV1.put({ key: "project-1", version: 3 });
 
-    // Leave dbV1 open; opening v2 must trigger dbV1's onversionchange handler
+    // Leave dbV1 open; opening v2 must trigger dbV1's versionchange handler
     // instead of blocking the upgrade.
     const dbV2 = createBrowserDatabase<"builds" | "drafts">({
       name,
@@ -133,9 +169,7 @@ describe("createBrowserDatabase", () => {
 
     await expect(
       db.transaction("items", "readwrite", async (tx) => {
-        await requestToPromise(
-          tx.objectStore("items").put({ key: "k1", label: "rolled-back" })
-        );
+        await tx.objectStore("items").put({ key: "k1", label: "rolled-back" });
         throw new Error("boom");
       })
     ).rejects.toThrow("boom");
@@ -143,12 +177,38 @@ describe("createBrowserDatabase", () => {
     expect(await store.get("k1")).toEqual({ key: "k1", label: "initial" });
   });
 
+  test("retries transaction creation once on InvalidStateError after connection closes", async () => {
+    const name = createUniqueDbName("ws-db-reopen");
+    const db = createBrowserDatabase<"items">({
+      name,
+      version: 1,
+      migrations: [
+        {
+          version: 1,
+          upgrade(database) {
+            database.createObjectStore("items", { keyPath: "key" });
+          },
+        },
+      ],
+    });
+    createdDatabases.push({ name, close: db.close });
+
+    const connection = await db.open();
+    expect(connection).toBeDefined();
+    // Simulate a closed underlying connection without resetting via db.close().
+    connection?.close();
+
+    const store = db.getStore<{ key: string; value: string }>("items");
+    await store.put({ key: "k1", value: "reopened" });
+    expect(await store.get("k1")).toEqual({ key: "k1", value: "reopened" });
+  });
+
   test("degrades cleanly when indexedDB is unavailable", async () => {
+    vi.stubGlobal("indexedDB", undefined);
     const db = createBrowserDatabase<"items">({
       name: "unavailable-db",
       version: 1,
       migrations: [],
-      getIndexedDB: () => undefined,
     });
 
     const store = db.getStore<{ key: string }>("items");
@@ -158,18 +218,11 @@ describe("createBrowserDatabase", () => {
     await expect(store.delete("k1")).resolves.toBeUndefined();
   });
 
-  test("clears openPromise after a synchronous factory.open throw so later retries succeed", async () => {
+  test("clears openPromise after a synchronous indexedDB.open throw so later retries succeed", async () => {
     const name = createUniqueDbName("ws-db-sync-throw");
-    let attempts = 0;
-    const flakyFactory = {
-      open: (dbName: string, dbVersion?: number) => {
-        attempts += 1;
-        if (attempts === 1) {
-          throw new DOMException("Storage access denied", "SecurityError");
-        }
-        return indexedDB.open(dbName, dbVersion);
-      },
-    } as unknown as IDBFactory;
+    const openSpy = vi.spyOn(indexedDB, "open").mockImplementationOnce(() => {
+      throw new DOMException("Storage access denied", "SecurityError");
+    });
 
     const db = createBrowserDatabase<"items">({
       name,
@@ -182,7 +235,6 @@ describe("createBrowserDatabase", () => {
           },
         },
       ],
-      getIndexedDB: () => flakyFactory,
     });
     createdDatabases.push({ name, close: db.close });
 
@@ -191,7 +243,74 @@ describe("createBrowserDatabase", () => {
     const store = db.getStore<{ key: string; value: string }>("items");
     await store.put({ key: "k1", value: "recovered" });
     expect(await store.get("k1")).toEqual({ key: "k1", value: "recovered" });
-    expect(attempts).toBe(2);
+    expect(openSpy).toHaveBeenCalledTimes(2);
+  });
+
+  test("rejects promptly when upgrade is blocked and closes late-resolving DB without unhandled rejections", async () => {
+    const name = createUniqueDbName("ws-db-blocked");
+    const unhandledRejections: unknown[] = [];
+    const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+      unhandledRejections.push(event.reason);
+    };
+    window.addEventListener("unhandledrejection", onUnhandledRejection);
+
+    // Keep an uncooperative v1 connection open so v2 upgrade fires `blocked`.
+    const blockingV1 = await openRawIndexedDb(name, 1);
+    createdDatabases.push({ name, close: () => blockingV1.close() });
+
+    let v2UpgradeCount = 0;
+    const dbV2 = createBrowserDatabase<"items" | "v2-store">({
+      name,
+      version: 2,
+      migrations: [
+        {
+          version: 2,
+          upgrade(database) {
+            v2UpgradeCount += 1;
+            if (database.objectStoreNames.contains("v2-store") === false) {
+              database.createObjectStore("v2-store", { keyPath: "key" });
+            }
+          },
+        },
+      ],
+    });
+    createdDatabases.push({ name, close: dbV2.close });
+
+    try {
+      await expect(dbV2.open()).rejects.toThrow(
+        `Database "${name}" upgrade is blocked`
+      );
+
+      // Closing the blocker lets the original openDB request finish late;
+      // the adapter must close that late connection so subsequent opens/deletes are not blocked.
+      blockingV1.close();
+      await vi.waitFor(() => {
+        expect(v2UpgradeCount).toBe(1);
+      });
+
+      // Subsequent open succeeds cleanly on the upgraded database.
+      const store = dbV2.getStore<{ key: string; ok: boolean }>("v2-store");
+      await store.put({ key: "k1", ok: true });
+      expect(await store.get("k1")).toEqual({ key: "k1", ok: true });
+
+      // Closing dbV2 must leave no orphaned late-resolved connection blocking deleteDatabase.
+      dbV2.close();
+      let deleteBlocked = false;
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name);
+        request.onblocked = () => {
+          deleteBlocked = true;
+          resolve();
+        };
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      expect(deleteBlocked).toBe(false);
+      expect(unhandledRejections).toEqual([]);
+    } finally {
+      blockingV1.close();
+      window.removeEventListener("unhandledrejection", onUnhandledRejection);
+    }
   });
 
   test("upgrades existing v1 webstudio schema from builder-data to data-cache without touching other stores", async () => {

@@ -1,6 +1,11 @@
+import { openDB, type IDBPDatabase, type IDBPTransaction } from "idb";
+
 export type BrowserDatabaseMigration = Readonly<{
   version: number;
-  upgrade: (database: IDBDatabase, transaction: IDBTransaction) => void;
+  upgrade: (
+    database: IDBPDatabase,
+    transaction: IDBPTransaction<unknown, string[], "versionchange">
+  ) => void;
 }>;
 
 export type BrowserDatabaseStore<RecordType> = Readonly<{
@@ -10,33 +15,19 @@ export type BrowserDatabaseStore<RecordType> = Readonly<{
 }>;
 
 export type BrowserDatabase<StoreName extends string> = Readonly<{
-  open: () => Promise<IDBDatabase | undefined>;
+  open: () => Promise<IDBPDatabase | undefined>;
   close: () => void;
-  transaction: <Result>(
+  transaction: <Result, Mode extends IDBTransactionMode = IDBTransactionMode>(
     storeNames: StoreName | readonly StoreName[],
-    mode: IDBTransactionMode,
-    run: (transaction: IDBTransaction) => Promise<Result> | Result
+    mode: Mode,
+    run: (
+      transaction: IDBPTransaction<unknown, string[], Mode>
+    ) => Promise<Result> | Result
   ) => Promise<Result | undefined>;
   getStore: <RecordType>(
     storeName: StoreName
   ) => BrowserDatabaseStore<RecordType>;
 }>;
-
-export const requestToPromise = <Result>(request: IDBRequest<Result>) =>
-  new Promise<Result>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () =>
-      reject(request.error ?? new Error("IndexedDB request failed"));
-  });
-
-const waitForTransaction = (transaction: IDBTransaction) =>
-  new Promise<void>((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error("IndexedDB transaction failed"));
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error("IndexedDB transaction aborted"));
-  });
 
 const isInvalidStateError = (error: unknown) =>
   (error instanceof DOMException || error instanceof Error) &&
@@ -46,91 +37,81 @@ export const createBrowserDatabase = <StoreName extends string>({
   name,
   version,
   migrations,
-  getIndexedDB = () =>
-    typeof indexedDB === "undefined" ? undefined : indexedDB,
 }: {
   name: string;
   version: number;
   migrations: readonly BrowserDatabaseMigration[];
-  getIndexedDB?: () => IDBFactory | undefined;
 }): BrowserDatabase<StoreName> => {
   const orderedMigrations = [...migrations].sort(
     (left, right) => left.version - right.version
   );
 
-  let openPromise: Promise<IDBDatabase> | undefined;
-  let activeDatabase: IDBDatabase | undefined;
+  let openPromise: Promise<IDBPDatabase> | undefined;
+  let activeDatabase: IDBPDatabase | undefined;
 
-  const resetConnection = (database?: IDBDatabase) => {
-    if (database !== undefined && activeDatabase !== database) {
+  const resetConnection = (database: IDBPDatabase) => {
+    if (activeDatabase !== database) {
       return;
     }
     activeDatabase = undefined;
     openPromise = undefined;
   };
 
-  const open = async (): Promise<IDBDatabase | undefined> => {
-    const factory = getIndexedDB();
-    if (factory === undefined) {
+  const open = async (): Promise<IDBPDatabase | undefined> => {
+    if (typeof indexedDB === "undefined") {
       return undefined;
     }
-
     if (openPromise !== undefined) {
       return await openPromise;
     }
 
-    const nextPromise = new Promise<IDBDatabase>((resolve, reject) => {
-      let request: IDBOpenDBRequest;
-      try {
-        request = factory.open(name, version);
-      } catch (error) {
-        reject(error);
-        return;
-      }
+    let openedDatabase: IDBPDatabase | undefined;
+    let rejectBlocked!: (error: Error) => void;
+    const blockedPromise = new Promise<never>((_, reject) => {
+      rejectBlocked = reject;
+    });
 
-      request.onupgradeneeded = (event) => {
-        const database = request.result;
-        const transaction = request.transaction;
-        if (transaction === null) {
-          return;
-        }
-        const targetVersion = event.newVersion ?? version;
+    const openRequest = openDB(name, version, {
+      upgrade(database, oldVersion, newVersion, transaction) {
+        const targetVersion = newVersion ?? version;
         for (const migration of orderedMigrations) {
           if (
-            migration.version > event.oldVersion &&
+            migration.version > oldVersion &&
             migration.version <= targetVersion
           ) {
             migration.upgrade(database, transaction);
           }
         }
-      };
+      },
+      blocked() {
+        rejectBlocked(new Error(`Database "${name}" upgrade is blocked`));
+      },
+      blocking() {
+        if (openedDatabase !== undefined) {
+          openedDatabase.close();
+          resetConnection(openedDatabase);
+        }
+      },
+      terminated() {
+        if (openedDatabase !== undefined) {
+          resetConnection(openedDatabase);
+        }
+      },
+    });
 
-      request.onsuccess = () => {
-        const database = request.result;
+    const nextPromise = Promise.race([
+      openRequest.then((database) => {
+        openedDatabase = database;
         if (openPromise !== nextPromise) {
           database.close();
-          resolve(database);
-          return;
+          return database;
         }
         activeDatabase = database;
-        database.onversionchange = () => {
-          database.close();
-          resetConnection(database);
-        };
-        database.onclose = () => {
-          resetConnection(database);
-        };
-        resolve(database);
-      };
-
-      request.onerror = () => {
-        reject(request.error ?? new Error(`Unable to open database "${name}"`));
-      };
-
-      request.onblocked = () => {
-        reject(new Error(`Database "${name}" upgrade is blocked`));
-      };
-    });
+        return database;
+      }),
+      blockedPromise,
+    ]);
+    openRequest.catch(() => {});
 
     openPromise = nextPromise;
     try {
@@ -150,11 +131,12 @@ export const createBrowserDatabase = <StoreName extends string>({
     database?.close();
   };
 
-  const startTransaction = async (
+  const startTransaction = async <Mode extends IDBTransactionMode>(
     storeNames: StoreName | readonly StoreName[],
-    mode: IDBTransactionMode
-  ): Promise<IDBTransaction | undefined> => {
-    const names = typeof storeNames === "string" ? storeNames : [...storeNames];
+    mode: Mode
+  ): Promise<IDBPTransaction<unknown, string[], Mode> | undefined> => {
+    const names: string[] =
+      typeof storeNames === "string" ? [storeNames] : [...storeNames];
     const database = await open();
     if (database === undefined) {
       return undefined;
@@ -180,54 +162,50 @@ export const createBrowserDatabase = <StoreName extends string>({
     mode,
     run
   ) => {
-    const idbTransaction = await startTransaction(storeNames, mode);
-    if (idbTransaction === undefined) {
+    const tx = await startTransaction(storeNames, mode);
+    if (tx === undefined) {
       return undefined;
     }
 
-    const completion = waitForTransaction(idbTransaction);
+    tx.done.catch(() => {});
     let result: Awaited<ReturnType<typeof run>>;
     try {
-      result = await run(idbTransaction);
+      result = await run(tx);
     } catch (error) {
       try {
-        idbTransaction.abort();
+        tx.abort();
       } catch {
         // The transaction may already have finished or aborted.
       }
-      await completion.catch(() => {});
+      await tx.done.catch(() => {});
       throw error;
     }
 
-    await completion;
+    await tx.done;
     return result;
   };
 
   const getStore = <RecordType>(
     storeName: StoreName
-  ): BrowserDatabaseStore<RecordType> => {
-    const runStore = <Result>(
-      mode: IDBTransactionMode,
-      run: (store: IDBObjectStore) => IDBRequest<Result>
-    ) =>
-      transaction(storeName, mode, (tx) =>
-        requestToPromise(run(tx.objectStore(storeName)))
+  ): BrowserDatabaseStore<RecordType> => ({
+    get: (key) =>
+      transaction(
+        storeName,
+        "readonly",
+        (tx) =>
+          tx.objectStore(storeName).get(key) as Promise<RecordType | undefined>
+      ),
+    put: async (value) => {
+      await transaction(storeName, "readwrite", (tx) =>
+        tx.objectStore(storeName).put(value)
       );
-
-    return {
-      get: (key) =>
-        runStore(
-          "readonly",
-          (store) => store.get(key) as IDBRequest<RecordType | undefined>
-        ),
-      put: async (value) => {
-        await runStore("readwrite", (store) => store.put(value));
-      },
-      delete: async (key) => {
-        await runStore("readwrite", (store) => store.delete(key));
-      },
-    };
-  };
+    },
+    delete: async (key) => {
+      await transaction(storeName, "readwrite", (tx) =>
+        tx.objectStore(storeName).delete(key)
+      );
+    },
+  });
 
   return {
     open,
