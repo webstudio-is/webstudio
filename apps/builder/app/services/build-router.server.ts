@@ -20,7 +20,11 @@ import {
 import { normalizePatchRequest } from "~/shared/sync/patch/patch-normalize.server";
 import { loadById } from "@webstudio-is/project/index.server";
 import type { BuildPatchTransaction } from "@webstudio-is/project/index.server";
-import { loadDevBuildByProjectId } from "@webstudio-is/project-build/server";
+import {
+  loadBuildById,
+  loadDevBuildByProjectId,
+  loadDevBuildIdentityByProjectId,
+} from "@webstudio-is/project-build/server";
 import { parseWebstudioJsxFragment } from "@webstudio-is/project-build/transfer/server";
 import { serializePages } from "@webstudio-is/project-migrations/pages";
 import { loadAssetDataByProject } from "@webstudio-is/asset-uploader/server";
@@ -273,10 +277,7 @@ const assertRelayPatchContext = (
   }
 };
 
-export const loadBuilderDataByProjectId = async (
-  projectId: string,
-  ctx: AppContext
-) => {
+const loadBuilderProject = async (projectId: string, ctx: AppContext) => {
   const project = await loadById(projectId, ctx);
   if (project === null) {
     throw new Error(`Project "${projectId}" not found`);
@@ -284,6 +285,15 @@ export const loadBuilderDataByProjectId = async (
   if (project.userId === null) {
     throw new Error("Project must have project userId defined");
   }
+
+  return project;
+};
+
+export const loadBuilderDataByProjectId = async (
+  projectId: string,
+  ctx: AppContext
+) => {
+  const project = await loadBuilderProject(projectId, ctx);
 
   const [build, assetData] = await Promise.all([
     loadDevBuildByProjectId(ctx, project.id),
@@ -296,6 +306,45 @@ export const loadBuilderDataByProjectId = async (
     ...assetData,
     project,
     publisherHost: env.PUBLISHER_HOST,
+  };
+};
+
+export const loadBuilderDataByProjectIdIfModified = async (
+  projectId: string,
+  ctx: AppContext,
+  cachedBuildIdentity?: { id: string; version: number }
+) => {
+  const project = await loadBuilderProject(projectId, ctx);
+  const [buildIdentity, assetData] = await Promise.all([
+    loadDevBuildIdentityByProjectId(ctx, project.id),
+    loadAssetDataByProject(project.id, ctx),
+  ]);
+  const metadata = {
+    id: buildIdentity.id,
+    version: buildIdentity.version,
+    projectId: project.id,
+    ...assetData,
+    project,
+    publisherHost: env.PUBLISHER_HOST,
+  };
+
+  if (
+    cachedBuildIdentity?.id === buildIdentity.id &&
+    cachedBuildIdentity.version === buildIdentity.version
+  ) {
+    return { status: "unchanged" as const, ...metadata };
+  }
+
+  const build = await loadBuildById(ctx, buildIdentity.id);
+  return {
+    status: "changed" as const,
+    data: {
+      ...build,
+      pages: serializePages(build.pages),
+      ...assetData,
+      project,
+      publisherHost: env.PUBLISHER_HOST,
+    },
   };
 };
 
@@ -317,6 +366,23 @@ export const buildRouter = router({
     .input(z.object({ projectId: z.string() }))
     .query(async ({ ctx, input }) => {
       return await loadBuilderDataByProjectId(input.projectId, ctx);
+    }),
+
+  loadDataIfModified: procedure
+    .input(
+      z.object({
+        projectId: z.string(),
+        cachedBuildIdentity: z
+          .object({ id: z.string(), version: z.number().int() })
+          .optional(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      return await loadBuilderDataByProjectIdIfModified(
+        input.projectId,
+        ctx,
+        input.cachedBuildIdentity
+      );
     }),
 
   loadProjectBundleByBuildId: procedure

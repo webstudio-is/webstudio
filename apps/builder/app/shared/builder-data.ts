@@ -13,6 +13,11 @@ import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "~/services/trcp-router.server";
 import { $project, readBuilderStateStores } from "~/shared/sync/data-stores";
 import { nativeClient } from "~/shared/trpc/trpc-client";
+import {
+  readCachedBuilderData,
+  writeCachedBuilderData,
+  type CachedBuilderData,
+} from "./builder-data-cache.client";
 
 export type BuilderData = Omit<WebstudioData, "assetFolders"> & {
   assetFolders: AssetFolders;
@@ -22,6 +27,8 @@ export type BuilderData = Omit<WebstudioData, "assetFolders"> & {
 };
 
 type LoadDataOutput = inferRouterOutputs<AppRouter>["build"]["loadData"];
+type LoadDataIfModifiedOutput =
+  inferRouterOutputs<AppRouter>["build"]["loadDataIfModified"];
 
 export type LoadedBuilderData = BuilderData &
   Pick<LoadDataOutput, "id" | "version" | "publisherHost" | "projectId">;
@@ -56,44 +63,93 @@ const hydrateIdMap = <Item extends { id: string }>(items: Item[]) =>
 const hydrateMap = <Item, Key>(items: Item[], getKey: (item: Item) => Key) =>
   new Map(items.map((item) => [getKey(item), item] as const));
 
+const hydrateBuilderData = (data: LoadDataOutput): LoadedBuilderData => {
+  const pages = migratePages(data.pages);
+  return {
+    id: data.id,
+    version: data.version,
+    projectId: data.projectId,
+    project: data.project,
+    publisherHost: data.publisherHost,
+    assets: hydrateIdMap(data.assets),
+    assetFolders: hydrateIdMap(data.assetFolders),
+    instances: hydrateIdMap(data.instances),
+    dataSources: hydrateIdMap(data.dataSources),
+    resources: hydrateIdMap(data.resources),
+    props: hydrateIdMap(data.props),
+    pages,
+    breakpoints: hydrateIdMap(data.breakpoints),
+    styleSources: hydrateIdMap(data.styleSources),
+    styleSourceSelections: hydrateMap(
+      data.styleSourceSelections,
+      (item) => item.instanceId
+    ),
+    styles: hydrateMap(data.styles, (item) => getStyleDeclKey(item)),
+    marketplaceProduct: data.marketplaceProduct,
+    projectSettings: data.projectSettings,
+  };
+};
+
+const toCachedBuilderData = (data: LoadedBuilderData): CachedBuilderData => {
+  const { assets, assetFolders, project, publisherHost, ...buildData } = data;
+  return buildData;
+};
+
+const restoreCachedBuilderData = (
+  cached: CachedBuilderData,
+  metadata: Extract<LoadDataIfModifiedOutput, { status: "unchanged" }>
+): LoadedBuilderData => ({
+  ...cached,
+  id: metadata.id,
+  version: metadata.version,
+  projectId: metadata.projectId,
+  project: metadata.project,
+  publisherHost: metadata.publisherHost,
+  assets: hydrateIdMap(metadata.assets),
+  assetFolders: hydrateIdMap(metadata.assetFolders),
+});
+
 export const loadBuilderData = async ({
   projectId,
   signal,
   silent = false,
+  skipCache = false,
 }: {
   projectId: string;
   signal: AbortSignal;
   silent?: boolean;
+  skipCache?: boolean;
 }): Promise<LoadedBuilderData> => {
   try {
-    const data = await nativeClient.build.loadData.query(
-      { projectId },
+    const cached = skipCache
+      ? undefined
+      : await readCachedBuilderData(projectId);
+    const result = await nativeClient.build.loadDataIfModified.query(
+      {
+        projectId,
+        cachedBuildIdentity:
+          cached === undefined
+            ? undefined
+            : { id: cached.id, version: cached.version },
+      },
       { signal }
     );
-    const pages = migratePages(data.pages);
-    return {
-      id: data.id,
-      version: data.version,
-      projectId: data.projectId,
-      project: data.project,
-      publisherHost: data.publisherHost,
-      assets: hydrateIdMap(data.assets),
-      assetFolders: hydrateIdMap(data.assetFolders),
-      instances: hydrateIdMap(data.instances),
-      dataSources: hydrateIdMap(data.dataSources),
-      resources: hydrateIdMap(data.resources),
-      props: hydrateIdMap(data.props),
-      pages,
-      breakpoints: hydrateIdMap(data.breakpoints),
-      styleSources: hydrateIdMap(data.styleSources),
-      styleSourceSelections: hydrateMap(
-        data.styleSourceSelections,
-        (item) => item.instanceId
-      ),
-      styles: hydrateMap(data.styles, (item) => getStyleDeclKey(item)),
-      marketplaceProduct: data.marketplaceProduct,
-      projectSettings: data.projectSettings,
-    };
+    if (result.status === "unchanged") {
+      if (
+        cached === undefined ||
+        cached.id !== result.id ||
+        cached.version !== result.version
+      ) {
+        throw new Error("Cached build identity did not match server response");
+      }
+      const data = restoreCachedBuilderData(cached, result);
+      await writeCachedBuilderData(projectId, toCachedBuilderData(data));
+      return data;
+    }
+
+    const data = hydrateBuilderData(result.data);
+    await writeCachedBuilderData(projectId, toCachedBuilderData(data));
+    return data;
   } catch (error) {
     const message =
       error instanceof Error ? error.message : JSON.stringify(error);

@@ -20,6 +20,7 @@ import {
   loadBuildById,
   loadDevBuildContentEngineDataByProjectId,
   loadDevBuildByProjectId,
+  loadDevBuildIdentityByProjectId,
   createBuild,
   createProductionBuild,
   unpublishBuild,
@@ -464,6 +465,33 @@ describe("loadDevBuildByProjectId (msw)", () => {
     ).rejects.toMatchObject({
       message: expect.stringContaining("AbortError"),
     });
+  });
+});
+
+describe("loadDevBuildIdentityByProjectId (msw)", () => {
+  test("loads only the latest dev build identity", async () => {
+    let requestedUrl: URL | undefined;
+    server.use(
+      db.get("Build", ({ request }) => {
+        requestedUrl = new URL(request.url);
+        return json({ id: "build-1", version: 7 });
+      })
+    );
+
+    await expect(
+      loadDevBuildIdentityByProjectId(createContext(), "proj-1")
+    ).resolves.toEqual({ id: "build-1", version: 7 });
+    expect(requestedUrl?.searchParams.get("select")).toBe("id,version");
+    expect(requestedUrl?.searchParams.get("projectId")).toBe("eq.proj-1");
+    expect(requestedUrl?.searchParams.get("deployment")).toBe("is.null");
+  });
+
+  test("throws when there is no dev build", async () => {
+    server.use(db.get("Build", () => json(null)));
+
+    await expect(
+      loadDevBuildIdentityByProjectId(createContext(), "proj-1")
+    ).rejects.toThrow("No dev build found");
   });
 });
 

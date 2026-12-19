@@ -218,6 +218,30 @@ export const loadDevBuildByProjectId = async (
   return parseCompactBuild(build.data[0]);
 };
 
+export const loadDevBuildIdentityByProjectId = async (
+  context: AppContext,
+  projectId: Build["projectId"]
+) => {
+  const build = await context.postgrest.client
+    .from("Build")
+    .select("id, version")
+    .eq("projectId", projectId)
+    .is("deployment", null)
+    .order("createdAt", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (build.error) {
+    throw build.error;
+  }
+
+  if (build.data === null) {
+    throw new Error("No dev build found");
+  }
+
+  return build.data;
+};
+
 export const loadDevBuildContentEngineDataByProjectId = async (
   context: AppContext,
   projectId: Build["projectId"],

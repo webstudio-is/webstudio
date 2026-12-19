@@ -2,13 +2,24 @@ import { DocumentGraphResolutionError } from "@webstudio-is/content-engine";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { bundleVersion } from "@webstudio-is/protocol";
 import { createPublishedProjectBundleFixture } from "@webstudio-is/protocol/fixtures";
-import { buildRouter, __testing__ } from "./build-router.server";
+import {
+  buildRouter,
+  __testing__,
+  loadBuilderDataByProjectIdIfModified,
+} from "./build-router.server";
 import { authorizeProject } from "@webstudio-is/trpc-interface/index.server";
 import { getApiCompatibilityPayload } from "@webstudio-is/trpc-interface/api-compatibility";
+import {
+  createTestServer,
+  db,
+  json,
+  testContext,
+} from "@webstudio-is/postgrest/testing";
 import {
   createAssetIndex,
   createCanonicalAssetFileEntry,
 } from "@webstudio-is/content-engine/compiler";
+import type { AppContext } from "@webstudio-is/trpc-interface/index.server";
 
 const {
   assertCliBundleVersion,
@@ -18,8 +29,62 @@ const {
   prepareProjectBundleForClient,
 } = __testing__;
 
+const server = createTestServer();
+
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("conditional Builder data loading", () => {
+  test("returns fresh metadata without loading an unchanged Build", async () => {
+    vi.spyOn(authorizeProject, "hasProjectPermit").mockResolvedValue(true);
+    let fullBuildReads = 0;
+    server.use(
+      db.get("Project", () =>
+        json({
+          id: "project-1",
+          userId: "user-1",
+          title: "Project",
+          isDeleted: false,
+          previewImageAsset: null,
+          latestBuildVirtual: [],
+          latestStaticBuild: [],
+          domainsVirtual: [],
+        })
+      ),
+      db.get("Asset", () => json([])),
+      db.get("AssetFolder", () => json([])),
+      db.get("Build", ({ request }) => {
+        const select = new URL(request.url).searchParams.get("select");
+        if (select === "id,version") {
+          return json({ id: "build-1", version: 5 });
+        }
+        fullBuildReads += 1;
+        return json([]);
+      })
+    );
+
+    const context = {
+      ...testContext,
+      authorization: { type: "user", userId: "user-1" },
+      getOwnerPlanFeatures: () => Promise.resolve({}),
+    } as unknown as AppContext;
+    const result = await loadBuilderDataByProjectIdIfModified(
+      "project-1",
+      context,
+      { id: "build-1", version: 5 }
+    );
+
+    expect(result).toMatchObject({
+      status: "unchanged",
+      id: "build-1",
+      version: 5,
+      projectId: "project-1",
+      assets: [],
+      assetFolders: [],
+    });
+    expect(fullBuildReads).toBe(0);
+  });
 });
 
 describe("build router project bundle compatibility", () => {

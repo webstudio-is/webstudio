@@ -138,6 +138,7 @@ export const createMultiplayerSyncClient = ({
           projectId,
           signal: combinedSignal,
           silent: true,
+          skipCache: true,
         });
         combinedSignal.throwIfAborted();
         applyBuilderData(reloaded);
