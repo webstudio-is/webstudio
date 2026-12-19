@@ -1,53 +1,3 @@
-const multiplier = 10000;
-
-export const calcOffsets = (
-  keyframes: { offset?: number | undefined }[]
-): number[] => {
-  if (keyframes.length === 0) {
-    return [];
-  }
-
-  const offsets = keyframes.map((k) =>
-    k.offset !== undefined ? k.offset * multiplier : undefined
-  );
-
-  if (offsets.length === 1 && offsets[0] === undefined) {
-    return [1];
-  }
-
-  if (offsets[0] === undefined) {
-    offsets[0] = 0;
-  }
-
-  if (offsets.at(-1) === undefined) {
-    offsets[offsets.length - 1] = 1 * multiplier;
-  }
-
-  let prev = 0;
-
-  for (let i = 1; i < offsets.length - 1;) {
-    if (offsets[i] !== undefined) {
-      prev = i;
-      i++;
-      continue;
-    }
-
-    if (offsets[i] === undefined) {
-      const next = offsets.findIndex((v, vi) => vi >= i && v !== undefined);
-
-      const step = (offsets[next]! - offsets[prev]!) / (next - prev);
-
-      for (let j = prev + 1; j < next; j++) {
-        offsets[j] = offsets[j - 1]! + step; // offsets[prev]! + step * (j - prev);
-      }
-      prev = next;
-
-      i = next + 1;
-    }
-  }
-  return offsets.map((v) => v! / multiplier);
-};
-
 // [0, undefined, undefined, 0.5, undefined, 1]
 export const findInsertionIndex = (
   keyframes: { offset?: number | undefined }[],
@@ -58,7 +8,7 @@ export const findInsertionIndex = (
     return currentIndex;
   }
 
-  // There are 2 ways to approach this. Using calcOffsets to find the index would be technically more correct,
+  // There are 2 ways to approach this. Using calcKeyframeOffsets to find the index would be technically more correct,
   // as it would place the keyframe in the right position. However, visually placing something between "auto" keyframes
   // is not very intuitive. Let's try the "visually correct" way first.
 

@@ -188,7 +188,7 @@ export const SyncStatus = () => {
   if (statusObject.status === "fatal") {
     return (
       <Flex {...containerProps}>
-        <Tooltip variant="wrapped" content={<>{statusObject.error}</>}>
+        <Tooltip variant="wrapped" content={<Text>{statusObject.error}</Text>}>
           <OfflineIcon
             aria-label={`Sync status: fatal`}
             color={cssVar("--foreground-negative")}

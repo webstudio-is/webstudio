@@ -9400,6 +9400,9 @@ export const runtimeOperationContractData = [
                                                   offset: {
                                                     type: "number",
                                                   },
+                                                  easing: {
+                                                    type: "string",
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -10129,6 +10132,9 @@ export const runtimeOperationContractData = [
                                                 properties: {
                                                   offset: {
                                                     type: "number",
+                                                  },
+                                                  easing: {
+                                                    type: "string",
                                                   },
                                                   styles: {
                                                     type: "object",
@@ -12682,6 +12688,9 @@ export const runtimeOperationContractData = [
                                                   offset: {
                                                     type: "number",
                                                   },
+                                                  easing: {
+                                                    type: "string",
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -13411,6 +13420,9 @@ export const runtimeOperationContractData = [
                                                 properties: {
                                                   offset: {
                                                     type: "number",
+                                                  },
+                                                  easing: {
+                                                    type: "string",
                                                   },
                                                   styles: {
                                                     type: "object",
@@ -16083,6 +16095,9 @@ export const runtimeOperationContractData = [
                                                   offset: {
                                                     type: "number",
                                                   },
+                                                  easing: {
+                                                    type: "string",
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -16812,6 +16827,9 @@ export const runtimeOperationContractData = [
                                                 properties: {
                                                   offset: {
                                                     type: "number",
+                                                  },
+                                                  easing: {
+                                                    type: "string",
                                                   },
                                                   styles: {
                                                     type: "object",
@@ -19365,6 +19383,9 @@ export const runtimeOperationContractData = [
                                                   offset: {
                                                     type: "number",
                                                   },
+                                                  easing: {
+                                                    type: "string",
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -20094,6 +20115,9 @@ export const runtimeOperationContractData = [
                                                 properties: {
                                                   offset: {
                                                     type: "number",
+                                                  },
+                                                  easing: {
+                                                    type: "string",
                                                   },
                                                   styles: {
                                                     type: "object",
@@ -23914,6 +23938,40 @@ export const runtimeOperationContractData = [
               },
               required: ["type", "position", "offsetX", "offsetY"],
             },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyframes",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      offset: {
+                        type: "number",
+                      },
+                      styles: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {
+                          $ref: "#/$defs/__schema0",
+                        },
+                      },
+                    },
+                    required: ["styles"],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
           ],
         },
         __schema1: {
@@ -25553,6 +25611,9 @@ export const runtimeOperationContractData = [
                                                         offset: {
                                                           type: "number",
                                                         },
+                                                        easing: {
+                                                          type: "string",
+                                                        },
                                                         styles: {
                                                           type: "object",
                                                           propertyNames: {
@@ -26365,6 +26426,9 @@ export const runtimeOperationContractData = [
                                                       properties: {
                                                         offset: {
                                                           type: "number",
+                                                        },
+                                                        easing: {
+                                                          type: "string",
                                                         },
                                                         styles: {
                                                           type: "object",
@@ -29043,6 +29107,9 @@ export const runtimeOperationContractData = [
                                                         offset: {
                                                           type: "number",
                                                         },
+                                                        easing: {
+                                                          type: "string",
+                                                        },
                                                         styles: {
                                                           type: "object",
                                                           propertyNames: {
@@ -29855,6 +29922,9 @@ export const runtimeOperationContractData = [
                                                       properties: {
                                                         offset: {
                                                           type: "number",
+                                                        },
+                                                        easing: {
+                                                          type: "string",
                                                         },
                                                         styles: {
                                                           type: "object",
@@ -32175,6 +32245,9 @@ export const runtimeOperationContractData = [
                                       offset: {
                                         type: "number",
                                       },
+                                      easing: {
+                                        type: "string",
+                                      },
                                       styles: {
                                         type: "object",
                                         propertyNames: {
@@ -32866,6 +32939,9 @@ export const runtimeOperationContractData = [
                                     properties: {
                                       offset: {
                                         type: "number",
+                                      },
+                                      easing: {
+                                        type: "string",
                                       },
                                       styles: {
                                         type: "object",
@@ -34528,6 +34604,9 @@ export const runtimeOperationContractData = [
                                       offset: {
                                         type: "number",
                                       },
+                                      easing: {
+                                        type: "string",
+                                      },
                                       styles: {
                                         type: "object",
                                         propertyNames: {
@@ -35219,6 +35298,9 @@ export const runtimeOperationContractData = [
                                     properties: {
                                       offset: {
                                         type: "number",
+                                      },
+                                      easing: {
+                                        type: "string",
                                       },
                                       styles: {
                                         type: "object",
@@ -38820,6 +38902,40 @@ export const runtimeOperationContractData = [
                 },
               },
               required: ["type", "position", "offsetX", "offsetY"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyframes",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      offset: {
+                        type: "number",
+                      },
+                      styles: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {
+                          $ref: "#/$defs/__schema0",
+                        },
+                      },
+                    },
+                    required: ["styles"],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
             },
           ],
         },
@@ -43836,6 +43952,9 @@ export const runtimeOperationContractData = [
                                                   offset: {
                                                     type: "number",
                                                   },
+                                                  easing: {
+                                                    type: "string",
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -44565,6 +44684,9 @@ export const runtimeOperationContractData = [
                                                 properties: {
                                                   offset: {
                                                     type: "number",
+                                                  },
+                                                  easing: {
+                                                    type: "string",
                                                   },
                                                   styles: {
                                                     type: "object",
@@ -47197,6 +47319,9 @@ export const runtimeOperationContractData = [
                                                   offset: {
                                                     type: "number",
                                                   },
+                                                  easing: {
+                                                    type: "string",
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -47926,6 +48051,9 @@ export const runtimeOperationContractData = [
                                                 properties: {
                                                   offset: {
                                                     type: "number",
+                                                  },
+                                                  easing: {
+                                                    type: "string",
                                                   },
                                                   styles: {
                                                     type: "object",
@@ -51886,6 +52014,40 @@ export const runtimeOperationContractData = [
               },
               required: ["type", "position", "offsetX", "offsetY"],
             },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyframes",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      offset: {
+                        type: "number",
+                      },
+                      styles: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {
+                          $ref: "#/$defs/__schema0",
+                        },
+                      },
+                    },
+                    required: ["styles"],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
           ],
         },
         __schema1: {
@@ -54266,6 +54428,9 @@ export const runtimeOperationContractData = [
                                           offset: {
                                             type: "number",
                                           },
+                                          easing: {
+                                            type: "string",
+                                          },
                                           styles: {
                                             type: "object",
                                             propertyNames: {
@@ -54965,6 +55130,9 @@ export const runtimeOperationContractData = [
                                         properties: {
                                           offset: {
                                             type: "number",
+                                          },
+                                          easing: {
+                                            type: "string",
                                           },
                                           styles: {
                                             type: "object",
@@ -58735,6 +58903,40 @@ export const runtimeOperationContractData = [
               },
               required: ["type", "position", "offsetX", "offsetY"],
             },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyframes",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      offset: {
+                        type: "number",
+                      },
+                      styles: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {
+                          $ref: "#/$defs/__schema0",
+                        },
+                      },
+                    },
+                    required: ["styles"],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
           ],
         },
         __schema1: {
@@ -60244,6 +60446,9 @@ export const runtimeOperationContractData = [
                                           offset: {
                                             type: "number",
                                           },
+                                          easing: {
+                                            type: "string",
+                                          },
                                           styles: {
                                             type: "object",
                                             propertyNames: {
@@ -60943,6 +61148,9 @@ export const runtimeOperationContractData = [
                                         properties: {
                                           offset: {
                                             type: "number",
+                                          },
+                                          easing: {
+                                            type: "string",
                                           },
                                           styles: {
                                             type: "object",
@@ -64748,6 +64956,40 @@ export const runtimeOperationContractData = [
               },
               required: ["type", "position", "offsetX", "offsetY"],
             },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyframes",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      offset: {
+                        type: "number",
+                      },
+                      styles: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {
+                          $ref: "#/$defs/__schema0",
+                        },
+                      },
+                    },
+                    required: ["styles"],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
+            },
           ],
         },
         __schema1: {
@@ -66313,6 +66555,9 @@ export const runtimeOperationContractData = [
                                       offset: {
                                         type: "number",
                                       },
+                                      easing: {
+                                        type: "string",
+                                      },
                                       styles: {
                                         type: "object",
                                         propertyNames: {
@@ -67021,6 +67266,9 @@ export const runtimeOperationContractData = [
                                     properties: {
                                       offset: {
                                         type: "number",
+                                      },
+                                      easing: {
+                                        type: "string",
                                       },
                                       styles: {
                                         type: "object",
@@ -69650,48 +69898,83 @@ export const runtimeOperationContractData = [
           minItems: 1,
           type: "array",
           items: {
-            type: "object",
-            properties: {
-              instanceId: {
-                type: "string",
-              },
-              property: {
-                type: "string",
-              },
-              value: {
-                description: "Typed CSS StyleValue object.",
+            anyOf: [
+              {
                 type: "object",
                 properties: {
-                  type: {
+                  instanceId: {
                     type: "string",
                   },
-                },
-                required: ["type"],
-                additionalProperties: {},
-                examples: [
-                  {
-                    type: "keyword",
-                    value: "red",
+                  property: {
+                    type: "string",
                   },
-                ],
+                  value: {
+                    description: "Typed CSS StyleValue object.",
+                    type: "object",
+                    properties: {
+                      type: {
+                        type: "string",
+                      },
+                    },
+                    required: ["type"],
+                    additionalProperties: {},
+                    examples: [
+                      {
+                        type: "keyword",
+                        value: "red",
+                      },
+                    ],
+                  },
+                  breakpoint: {
+                    description:
+                      "Breakpoint id from list-breakpoints; omit for the base.",
+                    type: "string",
+                  },
+                  state: {
+                    type: "string",
+                  },
+                  listed: {
+                    type: "boolean",
+                  },
+                  createLocalIfMissing: {
+                    type: "boolean",
+                  },
+                },
+                required: ["instanceId", "property", "value"],
+                additionalProperties: false,
               },
-              breakpoint: {
-                description:
-                  "Breakpoint id from list-breakpoints; omit for the base.",
-                type: "string",
+              {
+                type: "object",
+                properties: {
+                  instanceId: {
+                    type: "string",
+                  },
+                  css: {
+                    type: "string",
+                    minLength: 1,
+                    description:
+                      'Standard CSS declarations, @media rules, and/or @keyframes rules for this instance. @keyframes rules are global and allowed only on Global Root (":root"); inspect existing root keyframes first and reuse a suitable definition where possible.',
+                    examples: ["color: red;"],
+                  },
+                  breakpoint: {
+                    description:
+                      "Breakpoint id from list-breakpoints; omit for the base.",
+                    type: "string",
+                  },
+                  state: {
+                    type: "string",
+                  },
+                  listed: {
+                    type: "boolean",
+                  },
+                  createLocalIfMissing: {
+                    type: "boolean",
+                  },
+                },
+                required: ["instanceId", "css"],
+                additionalProperties: false,
               },
-              state: {
-                type: "string",
-              },
-              listed: {
-                type: "boolean",
-              },
-              createLocalIfMissing: {
-                type: "boolean",
-              },
-            },
-            required: ["instanceId", "property", "value"],
-            additionalProperties: false,
+            ],
           },
         },
       },
@@ -71417,9 +71700,14 @@ export const runtimeOperationContractData = [
       required: ["styleSourceId"],
       additionalProperties: {},
     },
-    readNamespaces: ["instances", "styleSources", "styleSourceSelections"],
-    writeNamespaces: ["styleSources", "styleSourceSelections"],
-    invalidatesNamespaces: ["styleSources", "styleSourceSelections"],
+    readNamespaces: [
+      "instances",
+      "styles",
+      "styleSources",
+      "styleSourceSelections",
+    ],
+    writeNamespaces: ["styles", "styleSources", "styleSourceSelections"],
+    invalidatesNamespaces: ["styles", "styleSources", "styleSourceSelections"],
     retryOnConflict: false,
   },
   {
@@ -74026,6 +74314,40 @@ export const runtimeOperationContractData = [
                 },
               },
               required: ["type", "position", "offsetX", "offsetY"],
+            },
+            {
+              type: "object",
+              properties: {
+                type: {
+                  type: "string",
+                  const: "keyframes",
+                },
+                value: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      offset: {
+                        type: "number",
+                      },
+                      styles: {
+                        type: "object",
+                        propertyNames: {
+                          type: "string",
+                        },
+                        additionalProperties: {
+                          $ref: "#/$defs/__schema0",
+                        },
+                      },
+                    },
+                    required: ["styles"],
+                  },
+                },
+                hidden: {
+                  type: "boolean",
+                },
+              },
+              required: ["type", "value"],
             },
           ],
         },

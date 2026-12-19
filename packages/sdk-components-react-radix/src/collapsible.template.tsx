@@ -4,13 +4,21 @@ import {
   PlaceholderValue,
   type TemplateMeta,
 } from "@webstudio-is/template";
-import { Button, Text } from "@webstudio-is/sdk-components-react/components";
+import {
+  Box,
+  Button,
+  Text,
+} from "@webstudio-is/sdk-components-react/components";
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "./components";
 import { getButtonStyle } from "./shared/styles";
+import {
+  collapseUpKeyframes,
+  expandDownKeyframes,
+} from "./shared/animation-keyframes";
 
 export const meta: TemplateMeta = {
   category: "radix",
@@ -26,17 +34,35 @@ export const meta: TemplateMeta = {
       </CollapsibleTrigger>
       <CollapsibleContent
         forceMount={true}
-        ws:style={css`
-          overflow: hidden;
-          &[data-state="closed"] {
-            height: 0;
-          }
-          &[data-state="open"] {
-            height: var(--radix-collapsible-content-height);
-          }
-        `}
+        ws:style={[
+          ...expandDownKeyframes,
+          ...collapseUpKeyframes,
+          ...css`
+            display: grid;
+            overflow: hidden;
+            animation-duration: var(--radix-collapsible-duration, 200ms);
+            &[data-state="closed"] {
+              grid-template-rows: 0fr;
+              visibility: hidden;
+              animation-name: collapse-up;
+              animation-fill-mode: forwards;
+            }
+            &[data-state="open"] {
+              grid-template-rows: 1fr;
+              visibility: visible;
+              animation-name: expand-down;
+            }
+          `,
+        ]}
       >
-        <Text>{new PlaceholderValue("Collapsible Content")}</Text>
+        <Box
+          ws:style={css`
+            min-height: 0;
+            overflow: hidden;
+          `}
+        >
+          <Text>{new PlaceholderValue("Collapsible Content")}</Text>
+        </Box>
       </CollapsibleContent>
     </Collapsible>
   ),

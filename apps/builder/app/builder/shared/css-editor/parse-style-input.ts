@@ -175,7 +175,12 @@ export const parseStyleInput = (
   } catch {
     hasSyntaxErrors = true;
   }
-  const { styles, errors } = parseCss(`selector{${validCss}}`, cssVars);
+  const { styles, errors } = parseCss(
+    `selector{${validCss}}`,
+    cssVars,
+    undefined,
+    { preserveShorthandVariables: true }
+  );
   const styleMap: CssStyleMap = new Map(
     styles.map(({ property, value }) => [property, value])
   );

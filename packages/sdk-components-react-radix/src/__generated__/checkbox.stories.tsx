@@ -71,6 +71,27 @@ const Story = {
     box-sizing: border-box
   }
 }
+@keyframes zoom-in {
+  0% {
+    opacity: 0;
+    transform: scale3d(0.3, 0.3, 0.3)
+  }
+  50% {
+    opacity: 1
+  }
+}
+@keyframes zoom-out {
+  0% {
+    opacity: 1
+  }
+  50% {
+    opacity: 0;
+    transform: scale3d(0.3, 0.3, 0.3)
+  }
+  100% {
+    opacity: 0
+  }
+}
 @media all {
   .w-checkbox-field {
     display: flex;
@@ -86,6 +107,7 @@ const Story = {
     border-top-right-radius: 0.125rem;
     border-bottom-right-radius: 0.125rem;
     border-bottom-left-radius: 0.125rem;
+    color: rgb(15 23 42 / 1);
     border: 1px solid rgb(15 23 42 / 1)
   }
   .w-checkbox-1:disabled {
@@ -104,7 +126,18 @@ const Story = {
     display: flex;
     align-items: center;
     justify-content: center;
-    color: currentcolor
+    color: currentcolor;
+    animation-duration: var(--radix-checkbox-duration, 150ms)
+  }
+  .w-checkbox-indicator-1[data-state="checked"] {
+    animation-name: zoom-in
+  }
+  .w-checkbox-indicator-1[data-state="indeterminate"] {
+    animation-name: zoom-in
+  }
+  .w-checkbox-indicator-1[data-state="unchecked"] {
+    animation-name: zoom-out;
+    animation-fill-mode: forwards
   }
   .w-indicator-icon {
     display: block;

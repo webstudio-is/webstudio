@@ -57,7 +57,10 @@ import {
 import { builderApi } from "../builder-api";
 import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
 import { resolveFragmentTokenConflicts } from "../resolve-token-conflicts";
-import { reportFragmentContentModelWarnings } from "./fragment-utils";
+import {
+  reportFragmentContentModelWarnings,
+  resolveFragmentRootStyleConflictsInteractive,
+} from "./fragment-utils";
 import { transferFragmentAssets } from "./asset-transfer-utils";
 import { hasNonReusableAssets } from "~/shared/asset-reuse";
 import { mapUploadProgress } from "~/shared/upload-progress";
@@ -362,12 +365,18 @@ const insertPastedFragment = async ({
       fragment,
       metas: $registeredComponentMetas.get(),
     });
-    const conflictResolution = await resolveFragmentTokenConflicts(fragment);
+    const resolvedFragment =
+      await resolveFragmentRootStyleConflictsInteractive(fragment);
+    if (resolvedFragment === undefined) {
+      return pasteHandled;
+    }
+    const conflictResolution =
+      await resolveFragmentTokenConflicts(resolvedFragment);
     if (conflictResolution === "cancel") {
       return pasteHandled;
     }
     const progress = hasNonReusableAssets({
-      assets: fragment.assets,
+      assets: resolvedFragment.assets,
       existingAssets: $assets.get(),
       projectId,
       sourceOrigin,
@@ -378,7 +387,7 @@ const insertPastedFragment = async ({
       const transferred = await transferFragmentAssets({
         sourceOrigin,
         projectId,
-        fragments: [fragment],
+        fragments: [resolvedFragment],
         importAssets: builderApi.importAssets,
         onProgress:
           progress === undefined
@@ -401,7 +410,7 @@ const insertPastedFragment = async ({
             await builderApi.rewriteTransferredDocumentAssetReferences({
               sourceOrigin,
               projectId,
-              sourceAssets: fragment.assets,
+              sourceAssets: resolvedFragment.assets,
               sourceAssetPaths: assetPaths,
               importedAssets: transferred.assets,
             });
@@ -425,7 +434,7 @@ const insertPastedFragment = async ({
         } as const;
       }
       progress?.set(90);
-      const transferredFragment = transferred.fragments.get(fragment);
+      const transferredFragment = transferred.fragments.get(resolvedFragment);
       if (transferredFragment === undefined) {
         return pasteHandled;
       }

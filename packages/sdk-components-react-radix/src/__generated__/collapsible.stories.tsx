@@ -18,8 +18,13 @@ const Component = () => {
             {"Click to toggle content"}
           </Button>
         </CollapsibleTrigger>
-        <CollapsibleContent className={`w-collapsible-content`}>
-          <Text className={`w-text`}>{"Collapsible Content"}</Text>
+        <CollapsibleContent
+          forceMount={true}
+          className={`w-collapsible-content w-collapsible-content-1`}
+        >
+          <Box className={`w-box w-box-1`}>
+            <Text className={`w-text`}>{"Collapsible Content"}</Text>
+          </Box>
         </CollapsibleContent>
       </Collapsible>
     </Box>
@@ -63,6 +68,26 @@ const Story = {
     box-sizing: border-box
   }
 }
+@keyframes expand-down {
+  0% {
+    grid-template-rows: 0fr;
+    visibility: visible
+  }
+  100% {
+    grid-template-rows: 1fr;
+    visibility: visible
+  }
+}
+@keyframes collapse-up {
+  0% {
+    grid-template-rows: 1fr;
+    visibility: visible
+  }
+  100% {
+    grid-template-rows: 0fr;
+    visibility: hidden
+  }
+}
 @media all {
   .w-button-1 {
     display: inline-flex;
@@ -95,6 +120,28 @@ const Story = {
   .w-button-1:hover {
     background-color: rgb(241 245 249 / 1);
     color: rgb(15 23 42 / 1)
+  }
+  .w-collapsible-content-1 {
+    display: grid;
+    overflow-x: hidden;
+    overflow-y: hidden;
+    animation-duration: var(--radix-collapsible-duration, 200ms)
+  }
+  .w-collapsible-content-1[data-state="closed"] {
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    animation-name: collapse-up;
+    animation-fill-mode: forwards
+  }
+  .w-collapsible-content-1[data-state="open"] {
+    grid-template-rows: 1fr;
+    visibility: visible;
+    animation-name: expand-down
+  }
+  .w-box-1 {
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: hidden
   }
 }
       `}

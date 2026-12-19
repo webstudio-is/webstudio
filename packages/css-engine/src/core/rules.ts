@@ -1,8 +1,13 @@
-import type { StyleValue } from "../schema";
+import type { KeyframesValue, StyleValue } from "../schema";
 import { toValue, type TransformValue } from "./to-value";
 import { hyphenateProperty } from "./to-property";
 import { prefixStyles } from "./prefixer";
 import { mergeStyles } from "./merger";
+import {
+  calcKeyframeOffsets,
+  formatKeyframeOffset,
+  isValidKeyframesName,
+} from "./keyframes";
 
 const mapGroupBy = <Item, Key>(
   array: Item[] | Iterable<Item>,
@@ -332,17 +337,32 @@ export class MediaRule {
   }
   generateRule({
     nestingRules,
+    keyframesRules = [],
     transformValue,
   }: {
     nestingRules: NestingRule[];
+    keyframesRules?: KeyframesRule[];
     transformValue?: TransformValue;
   }) {
-    if (this.rules.size === 0 && nestingRules.length === 0) {
+    if (
+      this.rules.size === 0 &&
+      nestingRules.length === 0 &&
+      keyframesRules.length === 0
+    ) {
       return "";
     }
     const rules = [];
     for (const rule of this.rules.values()) {
       rules.push(rule.toString());
+    }
+    for (const rule of keyframesRules) {
+      const generatedRule = rule.toString({
+        indent: 2,
+        transformValue,
+      });
+      if (generatedRule !== "") {
+        rules.push(generatedRule);
+      }
     }
     for (const rule of nestingRules) {
       const generatedRule = rule.toString({
@@ -430,5 +450,58 @@ export class FontFaceRule {
     decls.push(`src: ${src}`);
     this.#cached = `@font-face {\n  ${decls.join("; ")};\n}`;
     return this.#cached;
+  }
+}
+
+export class KeyframesRule {
+  #name: string;
+  #value: KeyframesValue;
+  constructor(name: string, value: KeyframesValue) {
+    this.#name = name;
+    this.#value = value;
+  }
+  toString({
+    indent = 0,
+    transformValue,
+  }: {
+    indent?: number;
+    transformValue?: TransformValue;
+  } = {}) {
+    if (
+      this.#value.hidden === true ||
+      isValidKeyframesName(this.#name) === false
+    ) {
+      return "";
+    }
+    const offsets = calcKeyframeOffsets(this.#value.value);
+    const spaces = " ".repeat(indent);
+    const stopSpaces = " ".repeat(indent + 2);
+    const stops: string[] = [];
+    for (let index = 0; index < this.#value.value.length; index += 1) {
+      const keyframe = this.#value.value[index];
+      const offset = offsets[index];
+      if (Number.isFinite(offset) === false || offset < 0 || offset > 1) {
+        continue;
+      }
+      const offsetLabel = formatKeyframeOffset(offset);
+      const styleMap: StyleMap = new Map(
+        Object.entries(keyframe.styles)
+          .filter(([, value]) => value.type !== "keyframes")
+          .map(([property, value]) => [hyphenateProperty(property), value])
+      );
+      const content = generateStyleMap(prefixStyles(mergeStyles(styleMap)), {
+        indent: indent + 4,
+        transformValue,
+      });
+      if (content === "") {
+        stops.push(`${stopSpaces}${offsetLabel} {}`);
+      } else {
+        stops.push(`${stopSpaces}${offsetLabel} {\n${content}\n${stopSpaces}}`);
+      }
+    }
+    if (stops.length === 0) {
+      return `${spaces}@keyframes ${this.#name} {}`;
+    }
+    return `${spaces}@keyframes ${this.#name} {\n${stops.join("\n")}\n${spaces}}`;
   }
 }

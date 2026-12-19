@@ -15,13 +15,14 @@ import {
 import { formatStyleBlock, sameStyles } from "./style-block-format";
 import { createColorSwatches } from "./style-block-colors";
 import { cssAutocomplete } from "./css-autocomplete";
-import { preserveAssetLayers } from "./preserve-asset-layers";
+import { preserveLayerMetadata } from "./preserve-layer-metadata";
 
 type Props = {
   styles: CssStyleMap;
   cssVars: Map<string, string>;
   availableVariables: ReadonlyArray<{ value: string }>;
   placeholderText?: string;
+  readonly?: boolean;
   onApply: (styles: CssStyleMap) => void;
   onPreview?: (styles?: CssStyleMap) => void;
 };
@@ -31,6 +32,7 @@ export const LocalStyleBlockEditor = ({
   cssVars,
   availableVariables,
   placeholderText = "Add local styles",
+  readonly = false,
   onApply,
   onPreview,
 }: Props) => {
@@ -78,7 +80,7 @@ export const LocalStyleBlockEditor = ({
         result.delete(property);
       }
     }
-    const edited = preserveAssetLayers(
+    const edited = preserveLayerMetadata(
       savedStylesRef.current,
       parsedSavedRef.current,
       parsed.styleMap
@@ -169,6 +171,7 @@ export const LocalStyleBlockEditor = ({
     >
       <EditorContent
         ariaLabel="Styles"
+        readOnly={readonly}
         showLineNumbers={false}
         extensions={extensions}
         value={code}

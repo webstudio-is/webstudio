@@ -19,6 +19,10 @@ import {
   width,
 } from "./shared/theme";
 import { iconEmbedStyle } from "./shared/styles";
+import {
+  zoomInKeyframes,
+  zoomOutKeyframes,
+} from "./shared/animation-keyframes";
 
 export const meta: TemplateMeta = {
   category: "radix",
@@ -46,6 +50,7 @@ export const meta: TemplateMeta = {
           flex-shrink: 0;
           border-radius: ${borderRadius.sm};
           border: ${borderWidth.DEFAULT} solid ${colors.primary};
+          color: ${colors.primary};
           &:focus-visible {
             outline: none;
             box-shadow: ${boxShadow.ring};
@@ -62,12 +67,27 @@ export const meta: TemplateMeta = {
       >
         <CheckboxIndicator
           // flex items-center justify-center text-current
-          ws:style={css`
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: currentColor;
-          `}
+          ws:style={[
+            ...zoomInKeyframes,
+            ...zoomOutKeyframes,
+            ...css`
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              color: currentColor;
+              animation-duration: var(--radix-checkbox-duration, 150ms);
+              &[data-state="checked"] {
+                animation-name: zoom-in;
+              }
+              &[data-state="indeterminate"] {
+                animation-name: zoom-in;
+              }
+              &[data-state="unchecked"] {
+                animation-name: zoom-out;
+                animation-fill-mode: forwards;
+              }
+            `,
+          ]}
         >
           {setInstanceMeta(
             { label: "Indicator Icon" },

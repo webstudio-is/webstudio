@@ -127,6 +127,23 @@ const Story = {
     box-sizing: border-box
   }
 }
+@keyframes fade-in {
+  0% {
+    opacity: 0
+  }
+  100% {
+    opacity: 1
+  }
+}
+@keyframes zoom-in {
+  0% {
+    opacity: 0;
+    transform: scale3d(0.3, 0.3, 0.3)
+  }
+  50% {
+    opacity: 1
+  }
+}
 @media all {
   .w-select-trigger-1 {
     display: flex;
@@ -171,7 +188,11 @@ const Story = {
     background-color: rgb(255 255 255 / 1);
     color: rgb(2 8 23 / 1);
     box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+    animation-duration: var(--radix-select-duration, 150ms);
     border: 1px solid rgb(226 232 240 / 1)
+  }
+  .w-select-content-1[data-state="open"] {
+    animation-name: fade-in
   }
   .w-select-viewport-1 {
     height: var(--radix-select-trigger-height);
@@ -214,7 +235,9 @@ const Story = {
     height: 0.875rem;
     width: 0.875rem;
     align-items: center;
-    justify-content: center
+    justify-content: center;
+    animation-name: zoom-in;
+    animation-duration: var(--radix-select-duration, 150ms)
   }
   .w-indicator-icon {
     display: block;
@@ -257,7 +280,9 @@ const Story = {
     height: 0.875rem;
     width: 0.875rem;
     align-items: center;
-    justify-content: center
+    justify-content: center;
+    animation-name: zoom-in;
+    animation-duration: var(--radix-select-duration, 150ms)
   }
   .w-indicator-icon-1 {
     display: block;
@@ -300,7 +325,9 @@ const Story = {
     height: 0.875rem;
     width: 0.875rem;
     align-items: center;
-    justify-content: center
+    justify-content: center;
+    animation-name: zoom-in;
+    animation-duration: var(--radix-select-duration, 150ms)
   }
   .w-indicator-icon-2 {
     display: block;

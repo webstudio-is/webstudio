@@ -2,6 +2,12 @@ import { kebabCase } from "change-case";
 import {
   createRegularStyleSheet,
   generateAtomic,
+  getKeyframesName,
+  isKeyframesProperty,
+  isStatelessKeyframesState,
+  isValidKeyframesName,
+  type KeyframesProperty,
+  type KeyframesValue,
   type NestingRule,
   type StyleSheetRegular,
   type TransformValue,
@@ -11,7 +17,7 @@ import type { Assets, FontAsset } from "./schema/assets";
 import type { Instance, Instances } from "./schema/instances";
 import type { Props } from "./schema/props";
 import type { Breakpoints } from "./schema/breakpoints";
-import type { Styles } from "./schema/styles";
+import { getStyleDeclKey, type StyleDecl, type Styles } from "./schema/styles";
 import type { StyleSourceSelections } from "./schema/style-source-selections";
 import type { StyleSources } from "./schema/style-sources";
 import type { WsComponentMeta } from "./schema/component-meta";
@@ -23,6 +29,62 @@ import {
   ROOT_INSTANCE_ID,
 } from "./instances-utils";
 import { descendantComponent, rootComponent } from "./core-metas";
+
+type RenderableKeyframesStyleDecl = StyleDecl & {
+  property: KeyframesProperty;
+  value: KeyframesValue;
+};
+
+const isRenderableKeyframesDecl = (
+  styleDecl: StyleDecl
+): styleDecl is RenderableKeyframesStyleDecl =>
+  isKeyframesProperty(styleDecl.property) &&
+  styleDecl.value.type === "keyframes" &&
+  styleDecl.value.hidden !== true &&
+  isStatelessKeyframesState(styleDecl.state) &&
+  isValidKeyframesName(getKeyframesName(styleDecl.property));
+
+export const addKeyframesRules = ({
+  sheet,
+  styles,
+  rootStyleSourceOrder,
+}: {
+  sheet: StyleSheetRegular;
+  styles: Iterable<StyleDecl>;
+  rootStyleSourceOrder: readonly string[];
+}): void => {
+  const rootStyleSourceIds = new Set(rootStyleSourceOrder);
+  const rootKeyframesBySourceId = new Map<
+    string,
+    RenderableKeyframesStyleDecl[]
+  >();
+
+  for (const styleDecl of styles) {
+    if (
+      rootStyleSourceIds.has(styleDecl.styleSourceId) === false ||
+      isRenderableKeyframesDecl(styleDecl) === false
+    ) {
+      continue;
+    }
+    let list = rootKeyframesBySourceId.get(styleDecl.styleSourceId);
+    if (list === undefined) {
+      list = [];
+      rootKeyframesBySourceId.set(styleDecl.styleSourceId, list);
+    }
+    list.push(styleDecl);
+  }
+
+  for (const styleSourceId of rootStyleSourceOrder) {
+    for (const styleDecl of rootKeyframesBySourceId.get(styleSourceId) ?? []) {
+      sheet.setKeyframesRule(
+        getStyleDeclKey(styleDecl),
+        getKeyframesName(styleDecl.property),
+        styleDecl.value,
+        styleDecl.breakpointId
+      );
+    }
+  }
+};
 
 export const addFontRules = ({
   sheet,
@@ -167,9 +229,30 @@ export const generateCss = ({
   userSheet.setTransformer(imageValueTransformer);
   tagStyleSheet.setTransformer(imageValueTransformer);
 
+  const rootLocalStyleSourceOrder = (
+    styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
+  ).filter(
+    (styleSourceId) => styleSources.get(styleSourceId)?.type === "local"
+  );
+  const rootLocalStyleSourceIds = new Set(rootLocalStyleSourceOrder);
+
+  const rootKeyframes: StyleDecl[] = [];
   for (const styleDecl of styles.values()) {
     const styleSource = styleSources.get(styleDecl.styleSourceId);
-    const sheet = styleSource?.type === "tag" ? tagStyleSheet : userSheet;
+    const isTagStyleSource = styleSource?.type === "tag";
+    const sheet = isTagStyleSource ? tagStyleSheet : userSheet;
+    if (
+      isKeyframesProperty(styleDecl.property) ||
+      styleDecl.value.type === "keyframes"
+    ) {
+      if (
+        isKeyframesProperty(styleDecl.property) &&
+        rootLocalStyleSourceIds.has(styleDecl.styleSourceId)
+      ) {
+        rootKeyframes.push(styleDecl);
+      }
+      continue;
+    }
     const rule = sheet.addMixinRule(styleDecl.styleSourceId);
     rule.setDeclaration({
       breakpoint: styleDecl.breakpointId,
@@ -178,10 +261,16 @@ export const generateCss = ({
       value: styleDecl.value,
     });
   }
+  addKeyframesRules({
+    sheet: userSheet,
+    styles: rootKeyframes,
+    rootStyleSourceOrder: rootLocalStyleSourceOrder,
+  });
 
   for (const source of styleSources.values()) {
     if (source.type === "tag") {
-      tagStyleSheet.addNestingRule(source.tag).applyMixins([source.id]);
+      const rule = tagStyleSheet.addNestingRule(source.tag);
+      rule.applyMixins([source.id]);
     }
   }
 

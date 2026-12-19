@@ -1,5 +1,5 @@
 import { AnimationPanelContent } from "./animation-panel-content";
-import { StorySection, cssVar, theme } from "@webstudio-is/design-system";
+import { Box, StorySection, cssVar, theme } from "@webstudio-is/design-system";
 import { useState } from "react";
 import type { ScrollAnimation, ViewAnimation } from "@webstudio-is/sdk";
 
@@ -11,15 +11,15 @@ export default {
   },
   decorators: [
     (Story: React.ComponentType) => (
-      <div
-        style={{
+      <Box
+        css={{
           background: cssVar("--background-primary"),
           padding: 16,
           width: theme.sizes.sidebarWidth,
         }}
       >
         <Story />
-      </div>
+      </Box>
     ),
   ],
 };
@@ -64,7 +64,10 @@ const ScrollAnimationDemo = () => {
     <AnimationPanelContent
       type="scroll"
       value={value}
-      onChange={(newValue) => {
+      onChange={(newValue, isEphemeral) => {
+        if (newValue === undefined || isEphemeral) {
+          return;
+        }
         setValue(newValue as ScrollAnimation);
       }}
     />
@@ -77,7 +80,10 @@ const ViewAnimationDemo = () => {
     <AnimationPanelContent
       type="view"
       value={value}
-      onChange={(newValue) => {
+      onChange={(newValue, isEphemeral) => {
+        if (newValue === undefined || isEphemeral) {
+          return;
+        }
         setValue(newValue as ViewAnimation);
       }}
     />

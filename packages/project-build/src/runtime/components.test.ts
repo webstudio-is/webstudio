@@ -7,6 +7,7 @@ import {
   elementComponent,
   encodeDataVariableId,
   getStyleDeclKey,
+  ROOT_INSTANCE_ID,
   type Instance,
   type Page,
   type PageTemplate,
@@ -1856,11 +1857,139 @@ test("inspects webstudio jsx fragment syntax without evaluation", () => {
 test("rejects unsupported css rules after interpolation", async () => {
   await expect(
     parseWebstudioJsxFragment(
-      '<ws.element ws:tag="div" ws:style={css`${"@keyframes pulse { 0% { opacity: 0; } 100% { opacity: 1; } }"} animation-name: pulse;`} />'
+      '<ws.element ws:tag="div" ws:style={css`${"@supports (display: grid) { color: red; }"}`} />'
     )
   ).rejects.toThrow(
-    "css templates do not support selectors or at-rules such as @keyframes"
+    "css templates do not support selectors or unsupported at-rules"
   );
+  await expect(
+    parseWebstudioJsxFragment(
+      '<ws.element ws:tag="div" ws:style={css`${".child { color: red; }"}`} />'
+    )
+  ).rejects.toThrow(
+    "css templates do not support selectors or unsupported at-rules"
+  );
+});
+
+test("rejects authored @keyframes in insert-fragment css templates while allowing animation references", async () => {
+  await expect(
+    parseWebstudioJsxFragment(
+      '<ws.element ws:tag="div" ws:style={css`@keyframes pulse { 0% { opacity: 0; } 100% { opacity: 1; } } animation: pulse 300ms ease-out;`} />'
+    )
+  ).rejects.toThrow("Global keyframes can only be defined on Global Root");
+
+  await expect(
+    parseWebstudioJsxFragment(
+      '<ws.element ws:tag="div" ws:style={[{ property: "@keyframes pulse", value: { type: "keyframes", value: [] } }]} />'
+    )
+  ).rejects.toThrow("Global keyframes can only be defined on Global Root");
+
+  const parent = createParent();
+  const fragment = await parseWebstudioJsxFragment(
+    '<ws.element ws:tag="div" ws:style={css`animation: pulse 300ms ease-out;`} />'
+  );
+  const mutation = insertFragment(
+    createState(parent),
+    { parentInstanceId: parent.id, fragment },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const addedStyles = getAddedValues<StyleDecl>(mutation, "styles");
+  expect(
+    addedStyles.find((decl) => decl.property === "animationName")?.value
+  ).toEqual({
+    type: "unparsed",
+    value: "pulse",
+  });
+  expect(
+    addedStyles.find((decl) => decl.property === "animationDuration")?.value
+  ).toEqual({
+    type: "unit",
+    value: 300,
+    unit: "ms",
+  });
+});
+
+test("inserting a Radix component template hoists its @keyframes onto Global Root and preserves existing root definitions", async () => {
+  const parent = createParent();
+  const state = createState(parent);
+  state.styleSources.set("root-local", { type: "local", id: "root-local" });
+  state.styleSourceSelections.set(":root", {
+    instanceId: ":root",
+    values: ["root-local"],
+  });
+  const customFadeIn: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fade-in",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.25 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.9 } },
+        },
+      ],
+    },
+  };
+  const customFadeInKey = getStyleDeclKey(customFadeIn);
+  state.styles.set(customFadeInKey, customFadeIn);
+
+  const mutation = await insertComponent(
+    state,
+    {
+      parentInstanceId: parent.id,
+      component: "@webstudio-is/sdk-components-react-radix:Dialog",
+    },
+    {
+      createId: createIdFactory(),
+      projectId: "project-id",
+    }
+  );
+  const addedStyles = getAddedValues<StyleDecl>(mutation, "styles");
+  const replacedStyles = getReplacedValues<StyleDecl>(mutation, "styles");
+  const addedKeyframes = addedStyles.filter((decl) =>
+    decl.property.startsWith("@keyframes ")
+  );
+  // Existing customized :root @keyframes fade-in is preserved ("ours"), while missing keyframes are added onto root-local.
+  expect(
+    addedKeyframes.some((decl) => decl.property === "@keyframes fade-in")
+  ).toBe(false);
+  expect(
+    replacedStyles.some((decl) => decl.property === "@keyframes fade-in")
+  ).toBe(false);
+  expect(
+    addedKeyframes.some(
+      (decl) =>
+        decl.styleSourceId === "root-local" &&
+        decl.property === "@keyframes fade-out"
+    )
+  ).toBe(true);
+  expect(
+    addedKeyframes.every((decl) => decl.styleSourceId === "root-local")
+  ).toBe(true);
+
+  const next = applyBuilderPatchTransactions(state, [
+    { id: "insert", payload: mutation.payload },
+  ]).state;
+  expect(next.styles?.get(customFadeInKey)).toEqual(customFadeIn);
+  expect(
+    next.styles?.get(
+      getStyleDeclKey({
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fade-out",
+      })
+    )
+  ).toMatchObject({
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fade-out",
+    value: { type: "keyframes" },
+  });
 });
 
 test("explains unmatched jsx without implying session state", async () => {
@@ -2121,6 +2250,89 @@ test("uses component content models to require element children", async () => {
       { createId: createIdFactory(), projectId: "project-id" }
     )
   ).not.toThrow();
+});
+
+test("insertFragment enforces root-only keyframes including styleSourceId shared between root and non-root", () => {
+  const parent = createParent();
+  const baseKeyframes = {
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 0 },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  };
+
+  const sharedSourceFragment = {
+    children: [{ type: "id" as const, value: "box" }],
+    instances: [
+      { type: "instance" as const, id: "box", component: "Box", children: [] },
+    ],
+    props: [],
+    dataSources: [],
+    resources: [],
+    breakpoints: [{ id: "base", label: "Base" }],
+    assets: [],
+    styleSources: [{ type: "local" as const, id: "shared-local" }],
+    styleSourceSelections: [
+      { instanceId: ROOT_INSTANCE_ID, values: ["shared-local"] },
+      { instanceId: "box", values: ["shared-local"] },
+    ],
+    styles: [
+      {
+        styleSourceId: "shared-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn" as const,
+        value: baseKeyframes,
+      },
+    ],
+  };
+
+  expect(
+    insertFragmentInput.safeParse({
+      parentInstanceId: parent.id,
+      fragment: sharedSourceFragment,
+    }).success
+  ).toBe(false);
+
+  expect(() =>
+    insertFragment(
+      createState(parent),
+      { parentInstanceId: parent.id, fragment: sharedSourceFragment },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow("Global keyframes can only be defined on Global Root");
+
+  const nonRootFragment = {
+    ...sharedSourceFragment,
+    styleSources: [{ type: "local" as const, id: "box-local" }],
+    styleSourceSelections: [{ instanceId: "box", values: ["box-local"] }],
+    styles: [
+      {
+        styleSourceId: "box-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn" as const,
+        value: baseKeyframes,
+      },
+    ],
+  };
+
+  expect(() =>
+    insertFragment(
+      createState(parent),
+      { parentInstanceId: parent.id, fragment: nonRootFragment },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow("Global keyframes can only be defined on Global Root");
 });
 
 test("reports unsupported existing resource references in jsx", async () => {

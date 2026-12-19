@@ -1,25 +1,13 @@
-import { generateStyleMap, hyphenateProperty } from "@webstudio-is/css-engine";
-import {
-  parseSingleCssDeclaration,
-  validateSelector,
-} from "@webstudio-is/css-data";
+import { validateSelector } from "@webstudio-is/css-data";
 import {
   type Styles,
   type StyleDecl,
   getStyleDeclKey,
   styles,
 } from "@webstudio-is/sdk";
+import { parseGeneratedStyleDeclaration } from "../runtime/style-utils";
 
-export const parseGeneratedStyleDeclaration = ({
-  property,
-  value,
-}: StyleDecl): {
-  declaration?: { property: string; value: string };
-  errors: string[];
-} => {
-  const declarationCss = generateStyleMap(new Map([[property, value]]));
-  return parseSingleCssDeclaration(declarationCss, hyphenateProperty(property));
-};
+export { parseGeneratedStyleDeclaration };
 
 export const writableStyles = styles.refine((value) =>
   Array.from(value.values()).every(

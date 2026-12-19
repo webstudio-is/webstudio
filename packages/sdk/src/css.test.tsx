@@ -9,7 +9,9 @@ import { generateCss, type CssConfig } from "./css";
 import type { Breakpoint } from "./schema/breakpoints";
 import type { Asset } from "./schema/assets";
 import { rootComponent } from "./core-metas";
+import { ROOT_INSTANCE_ID } from "./instances-utils";
 import { getTagStyleId } from "./schema/style-sources";
+import { getStyleDeclKey, type StyleDecl } from "./schema/styles";
 
 const Body = createTemplateComponentFixture("Body");
 const Box = createTemplateComponentFixture("Box");
@@ -699,5 +701,303 @@ test("generate presets only for used tags", () => {
       ["1", ["w-box"]],
       ["2", ["w-box"]],
     ])
+  );
+});
+
+test("emits Global Root local @keyframes and ignores non-root, token, tag, hidden, and stateful @keyframes", () => {
+  const data = renderData(
+    <Body ws:id="body">
+      <Box ws:id="card" />
+    </Body>
+  );
+  const kfValue: StyleDecl["value"] = {
+    type: "keyframes",
+    value: [
+      {
+        offset: 0,
+        styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+      },
+      {
+        offset: 1,
+        styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+      },
+    ],
+  };
+  const rootGlobalDecl: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: kfValue,
+  };
+  const rootMobileDecl: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "mobile",
+    property: "@keyframes mobilePop",
+    value: kfValue,
+  };
+  const rootStatefulDecl: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    state: ":hover",
+    property: "@keyframes invalidStateful",
+    value: kfValue,
+  };
+  const hiddenGlobalDecl: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes hiddenAnim",
+    value: { ...kfValue, hidden: true },
+  };
+  const rootTokenDecl: StyleDecl = {
+    styleSourceId: "root-token",
+    breakpointId: "base",
+    property: "@keyframes tokenAnim",
+    value: kfValue,
+  };
+  const cardDecl: StyleDecl = {
+    styleSourceId: "card-local",
+    breakpointId: "base",
+    property: "@keyframes nonRootAnim",
+    value: kfValue,
+  };
+  const tagDecl: StyleDecl = {
+    styleSourceId: getTagStyleId("div"),
+    breakpointId: "base",
+    property: "@keyframes tagAnim",
+    value: kfValue,
+  };
+  const cardAnimationDecl: StyleDecl = {
+    styleSourceId: "card-local",
+    breakpointId: "base",
+    property: "animationName",
+    value: {
+      type: "layers",
+      value: [
+        { type: "unparsed", value: "fadeIn" },
+        { type: "unparsed", value: "externalAnim" },
+      ],
+    },
+  };
+
+  const { cssText, atomicCssText } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([
+      { id: "base", label: "Base" },
+      { id: "mobile", label: "Mobile", maxWidth: 767 },
+    ]),
+    styleSources: new Map([
+      ["root-token", { type: "token", id: "root-token", name: "Theme" }],
+      ["root-local", { type: "local", id: "root-local" }],
+      ["card-local", { type: "local", id: "card-local" }],
+      [
+        getTagStyleId("div"),
+        { type: "tag", id: getTagStyleId("div"), tag: "div" },
+      ],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-token", "root-local"] },
+      ],
+      ["card", { instanceId: "card", values: ["card-local"] }],
+    ]),
+    styles: new Map([
+      [getStyleDeclKey(rootGlobalDecl), rootGlobalDecl],
+      [getStyleDeclKey(rootMobileDecl), rootMobileDecl],
+      [getStyleDeclKey(rootStatefulDecl), rootStatefulDecl],
+      [getStyleDeclKey(hiddenGlobalDecl), hiddenGlobalDecl],
+      [getStyleDeclKey(rootTokenDecl), rootTokenDecl],
+      [getStyleDeclKey(cardDecl), cardDecl],
+      [getStyleDeclKey(tagDecl), tagDecl],
+      [getStyleDeclKey(cardAnimationDecl), cardAnimationDecl],
+    ]),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  for (const output of [cssText, atomicCssText]) {
+    expect(output).toContain("@keyframes fadeIn {");
+    expect(output).toContain(
+      "@media all and (max-width: 767px) {\n  @keyframes mobilePop {"
+    );
+    expect(output).toContain("animation-name: fadeIn, externalAnim");
+    expect(output).not.toContain("hiddenAnim");
+    expect(output).not.toContain("invalidStateful");
+    expect(output).not.toContain("tokenAnim");
+    expect(output).not.toContain("nonRootAnim");
+    expect(output).not.toContain("tagAnim");
+  }
+});
+
+test("leaves animation-name untouched when no matching Webstudio keyframes exist", () => {
+  const data = renderData(<Box ws:id="card" />);
+  const animDecl: StyleDecl = {
+    styleSourceId: "card-local",
+    breakpointId: "base",
+    property: "animationName",
+    value: { type: "unparsed", value: "externalSpin" },
+  };
+  const { cssText, atomicCssText } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([{ id: "base", label: "Base" }]),
+    styleSources: new Map([
+      ["card-local", { type: "local", id: "card-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      ["card", { instanceId: "card", values: ["card-local"] }],
+    ]),
+    styles: new Map([[getStyleDeclKey(animDecl), animDecl]]),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  expect(cssText).toContain("animation-name: externalSpin");
+  expect(atomicCssText).toContain("animation-name: externalSpin");
+});
+
+test("skips invalid @keyframes declarations on Global Root", () => {
+  const data = renderData(<Body ws:id="body" />);
+  const validDecl: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.9 } },
+        },
+      ],
+    },
+  };
+  const malformedValue: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes brokenVal",
+    value: { type: "unparsed", value: "foo" },
+  };
+  const invalidName: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes bad name",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.9 } },
+        },
+      ],
+    },
+  };
+
+  const { cssText } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([{ id: "base", label: "Base" }]),
+    styleSources: new Map([
+      ["root-local", { type: "local", id: "root-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+    ]),
+    styles: new Map([
+      [getStyleDeclKey(validDecl), validDecl],
+      [getStyleDeclKey(malformedValue), malformedValue],
+      [getStyleDeclKey(invalidName), invalidName],
+    ]),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  expect(cssText).toContain("@keyframes fadeIn {");
+  expect(cssText).not.toContain("brokenVal");
+  expect(cssText).not.toContain("bad name");
+});
+
+test("skips keyframes style values on non-@keyframes properties and orders multiple root local sources by selection order", () => {
+  const data = renderData(
+    <Body ws:id="body">
+      <Box ws:id="box" />
+    </Body>
+  );
+  const malformedPropDecl: StyleDecl = {
+    styleSourceId: "box-local",
+    breakpointId: "base",
+    property: "color",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+      ],
+    },
+  };
+  const earlierRootDecl: StyleDecl = {
+    styleSourceId: "root-local-1",
+    breakpointId: "base",
+    property: "@keyframes shared",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.2 } },
+        },
+      ],
+    },
+  };
+  const laterRootDecl: StyleDecl = {
+    styleSourceId: "root-local-2",
+    breakpointId: "base",
+    property: "@keyframes shared",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.8 } },
+        },
+      ],
+    },
+  };
+
+  const { cssText } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([{ id: "base", label: "Base" }]),
+    styleSources: new Map([
+      ["root-local-1", { type: "local", id: "root-local-1" }],
+      ["root-local-2", { type: "local", id: "root-local-2" }],
+      ["box-local", { type: "local", id: "box-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          values: ["root-local-1", "root-local-2"],
+        },
+      ],
+      ["box", { instanceId: "box", values: ["box-local"] }],
+    ]),
+    styles: new Map([
+      [getStyleDeclKey(malformedPropDecl), malformedPropDecl],
+      [getStyleDeclKey(laterRootDecl), laterRootDecl],
+      [getStyleDeclKey(earlierRootDecl), earlierRootDecl],
+    ]),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  expect(cssText).not.toContain("color:");
+  expect(cssText).toContain("@keyframes shared {");
+  expect(cssText.indexOf("opacity: 0.2")).toBeGreaterThan(-1);
+  expect(cssText.indexOf("opacity: 0.2")).toBeLessThan(
+    cssText.indexOf("opacity: 0.8")
   );
 });

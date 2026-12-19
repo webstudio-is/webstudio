@@ -1,9 +1,11 @@
 import {
   type ComponentPropsWithoutRef,
   type ForwardRefExoticComponent,
+  createContext,
   forwardRef,
   type ComponentProps,
   type RefAttributes,
+  useContext,
   useState,
   useEffect,
 } from "react";
@@ -15,6 +17,9 @@ import {
   Content,
 } from "@radix-ui/react-accordion";
 import { getIndexWithinAncestorFromProps } from "@webstudio-is/sdk/runtime";
+
+const AccordionValueContext = createContext<string | undefined>(undefined);
+const AccordionItemOpenContext = createContext<boolean | undefined>(undefined);
 
 export const Accordion = forwardRef<
   HTMLDivElement,
@@ -28,13 +33,15 @@ export const Accordion = forwardRef<
   // synchronize external value with local one when changed
   useEffect(() => setValue(currentValue), [currentValue]);
   return (
-    <Root
-      {...props}
-      ref={ref}
-      type="single"
-      value={value}
-      onValueChange={setValue}
-    />
+    <AccordionValueContext.Provider value={value}>
+      <Root
+        {...props}
+        ref={ref}
+        type="single"
+        value={value}
+        onValueChange={setValue}
+      />
+    </AccordionValueContext.Provider>
   );
 });
 
@@ -43,7 +50,17 @@ export const AccordionItem = forwardRef<
   Omit<ComponentPropsWithoutRef<typeof Item>, "value"> & { value?: string }
 >(({ value, ...props }, ref) => {
   const index = getIndexWithinAncestorFromProps(props);
-  return <Item ref={ref} value={value ?? index ?? ""} {...props} />;
+  const itemValue = value ?? index ?? "";
+  const accordionValue = useContext(AccordionValueContext);
+  const isOpen =
+    accordionValue === undefined
+      ? undefined
+      : Boolean(itemValue) && accordionValue === itemValue;
+  return (
+    <AccordionItemOpenContext.Provider value={isOpen}>
+      <Item ref={ref} value={itemValue} {...props} />
+    </AccordionItemOpenContext.Provider>
+  );
 });
 
 export const AccordionHeader: ForwardRefExoticComponent<
@@ -60,6 +77,34 @@ export const AccordionContent: ForwardRefExoticComponent<
   Omit<ComponentPropsWithoutRef<typeof Content>, "asChild" | "forceMount"> & {
     forceMount?: boolean;
   } & RefAttributes<HTMLDivElement>
-> = forwardRef(({ forceMount, ...props }, ref) => (
-  <Content ref={ref} forceMount={forceMount ? true : undefined} {...props} />
-));
+> = forwardRef(({ forceMount, style, ...props }, ref) => {
+  const isOpen = useContext(AccordionItemOpenContext);
+  const [initialIsOpen] = useState(isOpen);
+  const [hasStateChanged, setHasStateChanged] = useState(false);
+  if (hasStateChanged === false && isOpen !== initialIsOpen) {
+    setHasStateChanged(true);
+  }
+  // React 18 serializes inert="" to the HTML boolean attribute without warnings.
+  const inertProps =
+    forceMount && isOpen === false
+      ? ({ inert: "" } as Record<string, unknown>)
+      : {};
+  // Fast-forward initial mount animation past completion so force-mounted SSR markup starts at rest.
+  const resolvedStyle =
+    forceMount &&
+    isOpen !== undefined &&
+    hasStateChanged === false &&
+    style?.animation === undefined &&
+    style?.animationDelay === undefined
+      ? { ...style, animationDelay: "-99999s" }
+      : style;
+  return (
+    <Content
+      ref={ref}
+      forceMount={forceMount ? true : undefined}
+      {...inertProps}
+      {...props}
+      style={resolvedStyle}
+    />
+  );
+});

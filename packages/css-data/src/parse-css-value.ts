@@ -14,6 +14,7 @@ import {
 import warnOnce from "warn-once";
 import {
   color,
+  isKeyframesProperty,
   toColorSpace,
   toColorComponent,
   cssWideKeywords,
@@ -254,7 +255,7 @@ export const isValidCustomPropertyValue = (value: string): boolean => {
     }
 
     if (type === tokenTypes.Comment) {
-      if (tokenValue.endsWith("*/") === false) {
+      if (tokenValue.length < 4 || tokenValue.endsWith("*/") === false) {
         blockStack.push(Number.NaN);
       }
       return;
@@ -304,10 +305,17 @@ export const isValidDeclaration = (
   property: CssProperty,
   value: string
 ): boolean => {
-  // Custom properties accept any valid declaration value token stream, but
-  // malformed strings, URLs, comments, or blocks can invalidate the whole rule.
+  if (isKeyframesProperty(property)) {
+    return false;
+  }
+  // Malformed strings, URLs, comments, blocks, or top-level semicolons can
+  // invalidate the whole rule even when CSS.supports/css-tree auto-close at EOF.
+  if (isValidCustomPropertyValue(value) === false) {
+    return false;
+  }
+  // Custom properties accept any valid declaration value token stream.
   if (property.startsWith("--")) {
-    return isValidCustomPropertyValue(value);
+    return true;
   }
 
   // Parse once upfront for structural inspection. cssTryParseValue may return
@@ -327,7 +335,7 @@ export const isValidDeclaration = (
     walk(ast, (node) => {
       if (node.type === "Function") {
         if (
-          node.name === "var" ||
+          node.name.toLowerCase() === "var" ||
           (node.children.first?.type === "Identifier" &&
             node.children.first.name === "from")
         ) {
@@ -488,7 +496,7 @@ const parseColorWithVarAlpha = (node: FunctionNode): undefined | ColorValue => {
     } else if (
       foundSlash &&
       child.type === "Function" &&
-      child.name === "var"
+      child.name.toLowerCase() === "var"
     ) {
       varNode = child;
       break;
@@ -587,22 +595,50 @@ const parseShadow = (
 };
 
 export const parseCssVar = (node: FunctionNode): undefined | VarValue => {
-  const [name, _comma, ...fallback] = node.children;
+  const children = node.children.toArray();
+  let index = 0;
+  while (
+    index < children.length &&
+    (children[index].type === "WhiteSpace" ||
+      children[index].type === "Comment")
+  ) {
+    index += 1;
+  }
+  const name = children[index];
+  if (
+    name?.type !== "Identifier" ||
+    name.name.startsWith("--") === false ||
+    name.name.length <= 2
+  ) {
+    return;
+  }
+  index += 1;
+  while (
+    index < children.length &&
+    (children[index].type === "WhiteSpace" ||
+      children[index].type === "Comment")
+  ) {
+    index += 1;
+  }
+  const value: VarValue = {
+    type: "var",
+    value: name.name.slice("--".length),
+  };
+  if (index === children.length) {
+    return value;
+  }
+  const comma = children[index];
+  if (comma.type !== "Operator" || comma.value !== ",") {
+    return;
+  }
+  const fallback = children.slice(index + 1);
   const fallbackString = generate({
     type: "Value",
     loc: null,
     children: new List<CssNode>().fromArray(fallback),
   }).trim();
-  if (name.type === "Identifier") {
-    const value: VarValue = {
-      type: "var",
-      value: name.name.slice("--".length),
-    };
-    if (fallback.length > 0) {
-      value.fallback = { type: "unparsed", value: fallbackString };
-    }
-    return value;
-  }
+  value.fallback = { type: "unparsed", value: fallbackString };
+  return value;
 };
 
 const parseLiteral = (
@@ -691,7 +727,7 @@ const parseLiteral = (
         return colorWithVarAlpha;
       }
     }
-    if (node.name === "var") {
+    if (node.name.toLowerCase() === "var") {
       return parseCssVar(node);
     }
 
@@ -720,11 +756,7 @@ const parseLiteral = (
       node.name === "rotateX" ||
       node.name === "rotateY" ||
       node.name === "rotateZ" ||
-      node.name === "perspective" ||
-      // <easing-function>
-      node.name === "cubic-bezier" ||
-      node.name === "steps"
-      // treat linear function as unparsed
+      node.name === "perspective"
     ) {
       const args: LayersValue = { type: "layers", value: [] };
       for (const arg of node.children) {
@@ -734,6 +766,47 @@ const parseLiteral = (
         }
         if (arg.type === "Identifier") {
           args.value.push({ type: "keyword", value: arg.name });
+        }
+      }
+      return { type: "function", args, name: node.name };
+    }
+
+    // <easing-function>: preserve as unparsed whenever arguments cannot be
+    // represented losslessly (math functions, empty/extra commas, space-separated
+    // args, non-integer step counts, or invalid var()).
+    if (node.name === "cubic-bezier" || node.name === "steps") {
+      const segments = splitRepeated(node.children.toArray()).map((segment) =>
+        segment.filter(
+          (child) => child.type !== "WhiteSpace" && child.type !== "Comment"
+        )
+      );
+      if (
+        segments.length === 0 ||
+        segments.some((segment) => segment.length !== 1)
+      ) {
+        return;
+      }
+      const args: LayersValue = { type: "layers", value: [] };
+      for (const [arg] of segments) {
+        if (arg.type === "Number") {
+          if (node.name === "steps" && /^[+-]?\d+$/.test(arg.value) === false) {
+            return;
+          }
+          args.value.push({
+            type: "unit",
+            unit: "number",
+            value: Number(arg.value),
+          });
+        } else if (arg.type === "Identifier") {
+          args.value.push({ type: "keyword", value: arg.name });
+        } else if (arg.type === "Function" && arg.name === "var") {
+          const varValue = parseCssVar(arg);
+          if (varValue === undefined) {
+            return;
+          }
+          args.value.push(varValue);
+        } else {
+          return;
         }
       }
       return { type: "function", args, name: node.name };
@@ -779,6 +852,15 @@ export const parseCssValue = (
   input: string,
   topLevel = true
 ): StyleValue => {
+  const invalidValue = {
+    type: "invalid",
+    value: input,
+  } as const;
+
+  if (isKeyframesProperty(property)) {
+    return invalidValue;
+  }
+
   const potentialKeyword = input.toLowerCase().trim();
   if (cssWideKeywords.has(potentialKeyword)) {
     return { type: "keyword", value: potentialKeyword };
@@ -792,11 +874,6 @@ export const parseCssValue = (
       return { type: "unparsed", value: potentialKeyword };
     }
   }
-
-  const invalidValue = {
-    type: "invalid",
-    value: input,
-  } as const;
 
   if (input.length === 0) {
     // custom properties can be empty
@@ -843,7 +920,7 @@ export const parseCssValue = (
   if (
     nodes.length === 1 &&
     nodes[0].type === "Function" &&
-    nodes[0].name === "var"
+    nodes[0].name.toLowerCase() === "var"
   ) {
     return parseLiteral(nodes[0]) ?? invalidValue;
   }
@@ -921,6 +998,14 @@ export const parseCssValue = (
   if (ast.type === "Value" && ast.children.size === 1) {
     // Try extract units from 1st children
     const first = ast.children.first;
+    // Keyframe names are case-sensitive identifiers; don't let CSS named-color
+    // matching lowercase names like "Gold" or "Coral".
+    if (property === "animation-name") {
+      if (first?.type === "Identifier" && first.name.toLowerCase() === "none") {
+        return { type: "keyword", value: "none" };
+      }
+      return { type: "unparsed", value: input };
+    }
     const matchedValue = parseLiteral(first, keywordValues[property]);
     if (matchedValue) {
       return matchedValue;

@@ -2984,13 +2984,37 @@ export const mcpArgumentExamples: Record<
       limit: 20,
     },
   ],
+  "get-styles": [
+    { instanceIds: ["instance-id"], verbose: true },
+    {
+      instanceIds: [":root"],
+      propertyFilter: "@keyframes ",
+      verbose: true,
+    },
+    {
+      instanceIds: [":root"],
+      property: "@keyframes bounce",
+      verbose: true,
+    },
+  ],
   "update-styles": [
     {
       updates: [
         {
           instanceId: "instance-id",
-          property: "color",
-          value: { type: "keyword", value: "red" },
+          css: "color: red;",
+        },
+      ],
+    },
+    {
+      updates: [
+        {
+          instanceId: ":root",
+          css: "@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }",
+        },
+        {
+          instanceId: "instance-id",
+          css: "animation: bounce 1s ease-in-out infinite;",
         },
       ],
     },
@@ -7322,7 +7346,7 @@ const metaGoalGuides = [
     workflow: [
       "The guide and MCP handshake already provide the required tool schemas. Do not call meta.index or meta.get-more-tools for this workflow.",
       "Interpret the supplied design before mutating: identify page sections, responsive behavior, reusable patterns, assets, typography, color, spacing, and interaction states. Ask for missing source assets rather than inventing brand-critical content.",
-      "Before the first mutation, call inspect-design-context exactly once instead of calling list-pages, list-breakpoints, list-design-tokens, list-assets, or list-variables separately. Use one list-instances call only when needed to inspect a representative existing page pattern. Do not call get-styles: the bounded design context and optional focused instance result provide the reusable design-system evidence needed here without risking an oversized style dump. Reuse exact existing values, breakpoint ids, and patterns; do not create a parallel design system from approximate screenshot colors or spacing.",
+      'Before the first mutation, call inspect-design-context exactly once instead of calling list-pages, list-breakpoints, list-design-tokens, list-assets, or list-variables separately. Use one list-instances call only when needed to inspect a representative existing page pattern. Do not call get-styles except to inspect existing Global Root @keyframes (instanceIds: [":root"], propertyFilter: "@keyframes ") when CSS keyframe motion is needed — reuse a suitable existing :root @keyframes definition before authoring a new one on ":root". Otherwise the bounded design context and optional focused instance result provide the reusable design-system evidence needed here without risking an oversized style dump. Reuse exact existing values, breakpoint ids, and patterns; do not create a parallel design system from approximate screenshot colors or spacing.',
       "Call create-page exactly once and use its returned rootInstanceId as the insertion parent. Insert the complete semantic page in one fragment when practical, and use the insertion result's instanceIds for follow-up token attachments. Do not call list-instances after the first mutation to rediscover ids already returned by mutations.",
       "After insertion, call attach-design-token at least once with an exact existing style source id returned by inspect-design-context. Attach it where the shared typography, color, or other token is intended. Reusing only the token's current raw value creates a disconnected local copy.",
       "Create semantic editable structure with insert-fragment-verified using only lowercase HTML elements and literal text. Do not include inline styles or ws:style in the fragment; apply fixed CSS with update-styles after insertion. Do not improvise component names, expression syntax, or object-valued style expressions. Use assets for real imagery and text or controls for real content; do not flatten the design into one image or absolute-position every instance.",

@@ -477,8 +477,13 @@ const curatedPublicApiOperationDocumentation = [
   },
   {
     command: "get-styles",
-    description: "List style declarations",
-    examples: ["webstudio get-styles --instance instance-id --json"],
+    description:
+      'List style declarations, including global @keyframes defined on Global Root (":root")',
+    examples: [
+      "webstudio get-styles --instance instance-id --json",
+      'MCP tool: get-styles {"instanceIds":[":root"],"propertyFilter":"@keyframes ","verbose":true}',
+      'MCP tool: get-styles {"instanceIds":[":root"],"property":"@keyframes bounce","verbose":true}',
+    ],
   },
   {
     command: "list-tag-styles",
@@ -490,9 +495,13 @@ const curatedPublicApiOperationDocumentation = [
   },
   {
     command: "update-styles",
-    description: "Create or update local style declarations",
+    description:
+      'Create or update style declarations with standard CSS strings (preferred) or structured JSON StyleValue entries. CSS @keyframes are global and defined only on Global Root (":root"); inspect existing :root @keyframes with get-styles first and reuse a suitable definition before authoring a new one on ":root".',
     requiredOptions: ["input", "json"],
-    examples: ["webstudio update-styles --input styles.json --json"],
+    examples: [
+      "webstudio update-styles --input styles.json --json",
+      'MCP tool: update-styles {"updates":[{"instanceId":":root","css":"@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }"},{"instanceId":"instance-id","css":"animation: bounce 1s ease-in-out infinite;"}]}',
+    ],
   },
   {
     command: "update-selected-styles",

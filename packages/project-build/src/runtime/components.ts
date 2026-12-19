@@ -54,11 +54,14 @@ import { isContentModeTemplateDefaultPropType } from "./content-mode-permissions
 import { findAvailableVariables } from "./data";
 import { addZodValidationIssue, throwBuilderRuntimeError } from "./errors";
 import {
+  assertValidFragmentKeyframes,
   detectFragmentTokenConflicts,
   extractWebstudioFragment,
   insertWebstudioFragmentCopy,
+  resolveFragmentRootStyleConflicts,
   webstudioFragmentMutationInput,
 } from "./fragment";
+import { hasFragmentRootStyles, type ConflictResolution } from "./style-copy";
 import {
   blockTemplateNameConfirmationInput,
   createInstanceAppendPayload,
@@ -69,7 +72,6 @@ import {
 } from "./instances";
 import { createRuntimeMutation, type BuilderRuntimeMutation } from "./mutation";
 import { getSlotFragmentDropTargetMutable } from "./slot";
-import type { ConflictResolution } from "./style-copy";
 import { findPageAndSelectorByInstanceId } from "./lookup";
 import { validateFragmentHtmlEmbedCode } from "./html-embed";
 import {
@@ -406,11 +408,20 @@ const createRecordAddPatches = <Value>({
 const createRecordUpsertPatches = <Value>({
   before,
   after,
+  includeRemovals = false,
 }: {
   before: Map<string, Value>;
   after: Map<string, Value>;
+  includeRemovals?: boolean;
 }): BuilderPatch[] => {
   const patches: BuilderPatch[] = [];
+  if (includeRemovals) {
+    for (const id of before.keys()) {
+      if (after.has(id) === false) {
+        patches.push({ op: "remove", path: [id] });
+      }
+    }
+  }
   for (const [id, value] of after) {
     const previous = before.get(id);
     if (previous === undefined) {
@@ -476,8 +487,7 @@ const createFragmentPayload = ({
     },
     {
       namespace: "styleSourceSelections",
-      patches: createRecordAddPatches({
-        namespace: "styleSourceSelections",
+      patches: createRecordUpsertPatches({
         before: before.styleSourceSelections,
         after: after.styleSourceSelections,
       }),
@@ -487,6 +497,7 @@ const createFragmentPayload = ({
       patches: createRecordUpsertPatches({
         before: before.styles,
         after: after.styles,
+        includeRemovals: true,
       }),
     },
     {
@@ -587,10 +598,18 @@ const createTokenFragmentInsertPayload = ({
       }),
     },
     {
+      namespace: "styleSourceSelections",
+      patches: createRecordUpsertPatches({
+        before: before.styleSourceSelections,
+        after: after.styleSourceSelections,
+      }),
+    },
+    {
       namespace: "styles",
       patches: createRecordUpsertPatches({
         before: before.styles,
         after: after.styles,
+        includeRemovals: true,
       }),
     },
   ]);
@@ -1262,10 +1281,17 @@ export const insertComponent = (
       }
     }
   }
+  const resolvedFragment = hasFragmentRootStyles(fragment)
+    ? resolveFragmentRootStyleConflicts({
+        fragment,
+        targetData: mutationState,
+        resolution: "ours",
+      })
+    : fragment;
   return createInsertFragmentMutation({
     state,
     parentInstanceId: input.parentInstanceId,
-    fragment,
+    fragment: resolvedFragment,
     templates,
     mode: input.mode,
     insertIndex: input.insertIndex,
@@ -1381,6 +1407,7 @@ export const insertFragment = (
   input: z.infer<typeof insertFragmentInput>,
   context: BuilderRuntimeContext
 ): BuilderRuntimeMutation<FragmentInsertResult> => {
+  assertValidFragmentKeyframes(input.fragment);
   const htmlEmbedError = validateFragmentHtmlEmbedCode(input.fragment);
   if (htmlEmbedError !== undefined) {
     return throwBuilderRuntimeError("BAD_REQUEST", htmlEmbedError.message);

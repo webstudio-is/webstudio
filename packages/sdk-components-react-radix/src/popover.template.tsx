@@ -29,6 +29,10 @@ import {
   height,
   opacity,
 } from "./shared/theme";
+import {
+  fadeInKeyframes,
+  fadeOutKeyframes,
+} from "./shared/animation-keyframes";
 
 /**
  * Styles source without animations:
@@ -53,17 +57,29 @@ export const meta: TemplateMeta = {
         /**
          *  z-50 w-72 rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none
          **/
-        ws:style={css`
-          z-index: ${zIndex[50]};
-          width: ${width[72]};
-          border-radius: ${borderRadius.md};
-          border: ${borderWidth.DEFAULT} solid ${colors.border};
-          background-color: ${colors.popover};
-          padding: ${spacing[4]};
-          color: ${colors.popoverForeground};
-          box-shadow: ${boxShadow.md};
-          outline: none;
-        `}
+        ws:style={[
+          ...fadeInKeyframes,
+          ...fadeOutKeyframes,
+          ...css`
+            z-index: ${zIndex[50]};
+            width: ${width[72]};
+            border-radius: ${borderRadius.md};
+            border: ${borderWidth.DEFAULT} solid ${colors.border};
+            background-color: ${colors.popover};
+            padding: ${spacing[4]};
+            color: ${colors.popoverForeground};
+            box-shadow: ${boxShadow.md};
+            outline: none;
+            animation-duration: var(--radix-popover-duration, 200ms);
+            &[data-state="open"] {
+              animation-name: fade-in;
+            }
+            &[data-state="closed"] {
+              animation-name: fade-out;
+              animation-fill-mode: forwards;
+            }
+          `,
+        ]}
       >
         <Text>{new PlaceholderValue("The text you can edit")}</Text>
         {setInstanceMeta(

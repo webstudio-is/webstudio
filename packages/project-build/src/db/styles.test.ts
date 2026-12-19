@@ -74,3 +74,105 @@ test("rejects malformed state selectors before saving styles", () => {
     ).success
   ).toBe(true);
 });
+
+test("validates @keyframes declarations and rejects malformed keyframes", () => {
+  const validKeyframes: StyleDecl = {
+    styleSourceId: "source",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    },
+  };
+  expect(parseGeneratedStyleDeclaration(validKeyframes).errors).toEqual([]);
+  expect(
+    writableStyles.safeParse(new Map([["valid", validKeyframes]])).success
+  ).toBe(true);
+
+  const invalidName: StyleDecl = {
+    ...validKeyframes,
+    property: "@keyframes fade;}" as StyleDecl["property"],
+  };
+  expect(
+    writableStyles.safeParse(new Map([["invalidName", invalidName]])).success
+  ).toBe(false);
+
+  const invalidOffset: StyleDecl = {
+    ...validKeyframes,
+    value: {
+      type: "keyframes",
+      value: [{ offset: 1.5, styles: {} }],
+    },
+  };
+  expect(
+    writableStyles.safeParse(new Map([["invalidOffset", invalidOffset]]))
+      .success
+  ).toBe(false);
+
+  const injectedStop: StyleDecl = {
+    ...validKeyframes,
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            color: { type: "unparsed", value: "red; width: 10px" },
+          },
+        },
+      ],
+    },
+  };
+  expect(
+    writableStyles.safeParse(new Map([["injectedStop", injectedStop]])).success
+  ).toBe(false);
+
+  const statefulKeyframes: StyleDecl = {
+    ...validKeyframes,
+    state: ":hover",
+  };
+  expect(parseGeneratedStyleDeclaration(statefulKeyframes).errors).toEqual([
+    "Keyframes declarations cannot have a state selector",
+  ]);
+  expect(
+    writableStyles.safeParse(
+      new Map([["statefulKeyframes", statefulKeyframes]])
+    ).success
+  ).toBe(false);
+
+  // Keyframes values are rejected on non-@keyframes properties and inside stops.
+  expect(
+    parseGeneratedStyleDeclaration({
+      property: "color",
+      value: {
+        type: "keyframes",
+        value: [],
+      },
+    }).errors
+  ).toEqual(["Keyframes style value requires a @keyframes property"]);
+  expect(
+    parseGeneratedStyleDeclaration({
+      property: "--foo",
+      value: validKeyframes.value,
+    }).errors
+  ).toEqual(["Keyframes style value requires a @keyframes property"]);
+  expect(
+    parseGeneratedStyleDeclaration({
+      ...validKeyframes,
+      value: {
+        type: "keyframes",
+        value: [{ offset: 0, styles: { "--foo": validKeyframes.value } }],
+      },
+    }).errors
+  ).toEqual(["Keyframes style value requires a @keyframes property"]);
+});

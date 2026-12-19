@@ -30,6 +30,10 @@ import {
 } from "./shared/theme";
 import { ChevronDownIcon } from "@webstudio-is/icons/svg";
 import { iconEmbedStyle } from "./shared/styles";
+import {
+  collapseUpKeyframes,
+  expandDownKeyframes,
+} from "./shared/animation-keyframes";
 
 const createAccordionItem = (triggerText: string, contentText: string) => {
   return (
@@ -87,22 +91,39 @@ const createAccordionItem = (triggerText: string, contentText: string) => {
       </AccordionHeader>
       <AccordionContent
         forceMount={true}
-        // overflow-hidden text-sm transition-all data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down
+        // overflow-hidden text-sm data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down
         // pb-4 pt-0
-        ws:style={css`
-          overflow: hidden;
-          font-size: ${fontSize.sm};
-          line-height: ${fontSizeLineHeight.sm};
-          transition: ${transition.all};
-          &[data-state="closed"] {
-            height: 0;
-          }
-          &[data-state="open"] {
-            height: var(--radix-accordion-content-height);
-          }
-        `}
+        ws:style={[
+          ...expandDownKeyframes,
+          ...collapseUpKeyframes,
+          ...css`
+            display: grid;
+            overflow: hidden;
+            font-size: ${fontSize.sm};
+            line-height: ${fontSizeLineHeight.sm};
+            animation-duration: var(--radix-accordion-duration, 200ms);
+            &[data-state="closed"] {
+              grid-template-rows: 0fr;
+              visibility: hidden;
+              animation-name: collapse-up;
+              animation-fill-mode: forwards;
+            }
+            &[data-state="open"] {
+              grid-template-rows: 1fr;
+              visibility: visible;
+              animation-name: expand-down;
+            }
+          `,
+        ]}
       >
-        {new PlaceholderValue(contentText)}
+        <Box
+          ws:style={css`
+            min-height: 0;
+            overflow: hidden;
+          `}
+        >
+          {new PlaceholderValue(contentText)}
+        </Box>
       </AccordionContent>
     </AccordionItem>
   );

@@ -1,9 +1,13 @@
 import { Fragment, type JSX, type ReactNode } from "react";
-import { hyphenateProperty } from "@webstudio-is/css-engine";
+import {
+  hyphenateProperty,
+  isKeyframesProperty,
+} from "@webstudio-is/css-engine";
 import {
   animationAction,
   encodeDataSourceVariable,
   getStyleDeclKey,
+  ROOT_INSTANCE_ID,
   tags,
 } from "@webstudio-is/sdk";
 import type {
@@ -585,7 +589,10 @@ export const renderTemplate = (
   const getBreakpointId = (mediaQuery: undefined | string) => {
     if (mediaQuery === undefined) {
       let baseBreakpoint = breakpoints.find(
-        (item) => item.minWidth === undefined && item.maxWidth === undefined
+        (item) =>
+          item.minWidth === undefined &&
+          item.maxWidth === undefined &&
+          item.condition === undefined
       );
       if (baseBreakpoint === undefined) {
         baseBreakpoint = { id: "base", label: "" };
@@ -597,14 +604,28 @@ export const renderTemplate = (
     if (parsedMediaQuery === undefined) {
       return;
     }
+    const hasWidth =
+      parsedMediaQuery.minWidth !== undefined ||
+      parsedMediaQuery.maxWidth !== undefined;
+    if (
+      (hasWidth && parsedMediaQuery.condition !== undefined) ||
+      (parsedMediaQuery.minWidth !== undefined &&
+        parsedMediaQuery.maxWidth !== undefined &&
+        parsedMediaQuery.minWidth >= parsedMediaQuery.maxWidth)
+    ) {
+      return;
+    }
     let breakpoint = breakpoints.find(
       (item) =>
         item.minWidth === parsedMediaQuery.minWidth &&
-        item.maxWidth === parsedMediaQuery.maxWidth
+        item.maxWidth === parsedMediaQuery.maxWidth &&
+        item.condition === parsedMediaQuery.condition
     );
     if (breakpoint === undefined) {
       const id = getIdForList(breakpoints);
-      const label = `${parsedMediaQuery.minWidth ?? parsedMediaQuery.maxWidth}`;
+      const label =
+        parsedMediaQuery.condition ??
+        `${parsedMediaQuery.minWidth ?? parsedMediaQuery.maxWidth}`;
       breakpoint = { id, label, ...parsedMediaQuery };
       breakpoints.push(breakpoint);
     }
@@ -886,8 +907,32 @@ export const renderTemplate = (
       "JSX fragment must contain at least one element or component, for example <section><p>Text</p></section>."
     );
   }
+  const rootKeyframes: Array<{
+    style: TemplateStyleDecl;
+    priority: number;
+  }> = [];
+  const rootLocalStyleSourceId = `${ROOT_INSTANCE_ID}:ws:style`;
+  let hasRootLocalStyleSource = false;
+
   for (const [instanceId, localStyles] of localStylesByInstanceId) {
+    const regularStyles: TemplateStyleDecl[] = [];
+    for (const style of localStyles) {
+      if (isKeyframesProperty(style.property)) {
+        rootKeyframes.push({
+          style: { ...style, state: undefined },
+          priority: instanceId === ROOT_INSTANCE_ID ? 2 : 1,
+        });
+      } else {
+        regularStyles.push(style);
+      }
+    }
+    if (regularStyles.length === 0) {
+      continue;
+    }
     const styleSourceId = `${instanceId}:ws:style`;
+    if (instanceId === ROOT_INSTANCE_ID) {
+      hasRootLocalStyleSource = true;
+    }
     styleSources.push({
       type: "local",
       id: styleSourceId,
@@ -896,7 +941,7 @@ export const renderTemplate = (
       instanceId,
       values: [styleSourceId],
     });
-    for (const { breakpoint, state, property, value } of localStyles) {
+    for (const { breakpoint, state, property, value } of regularStyles) {
       const breakpointId = getBreakpointId(breakpoint);
       if (breakpointId === undefined) {
         continue;
@@ -931,6 +976,13 @@ export const renderTemplate = (
         referenceTokenIds.push(tokenId);
       }
       for (const { breakpoint, state, property, value } of token.styles ?? []) {
+        if (isKeyframesProperty(property)) {
+          rootKeyframes.push({
+            style: { breakpoint, property, value },
+            priority: 0,
+          });
+          continue;
+        }
         const breakpointId = getBreakpointId(breakpoint);
         if (breakpointId === undefined) {
           continue;
@@ -956,6 +1008,53 @@ export const renderTemplate = (
         instanceId,
         values: tokenIds,
       });
+    }
+  }
+  if (rootKeyframes.length > 0) {
+    // Precedence on name collision: token defaults (0) < instance local (1) < :root local (2).
+    const dedupedRootKeyframes = new Map<
+      string,
+      { decl: StyleDecl; priority: number }
+    >();
+    for (const { style, priority } of rootKeyframes) {
+      const { breakpoint, property, value } = style;
+      const breakpointId = getBreakpointId(breakpoint);
+      if (breakpointId === undefined) {
+        continue;
+      }
+      const styleDecl: StyleDecl = {
+        breakpointId,
+        styleSourceId: rootLocalStyleSourceId,
+        property: camelCaseProperty(property),
+        value,
+      };
+      const key = getStyleDeclKey(styleDecl);
+      const existing = dedupedRootKeyframes.get(key);
+      if (existing === undefined || priority >= existing.priority) {
+        dedupedRootKeyframes.set(key, { decl: styleDecl, priority });
+      }
+    }
+    if (dedupedRootKeyframes.size > 0) {
+      if (hasRootLocalStyleSource === false) {
+        styleSources.push({
+          type: "local",
+          id: rootLocalStyleSourceId,
+        });
+        const existingRootSelection = styleSourceSelections.find(
+          (sel) => sel.instanceId === ROOT_INSTANCE_ID
+        );
+        if (existingRootSelection) {
+          existingRootSelection.values.push(rootLocalStyleSourceId);
+        } else {
+          styleSourceSelections.push({
+            instanceId: ROOT_INSTANCE_ID,
+            values: [rootLocalStyleSourceId],
+          });
+        }
+      }
+      for (const { decl } of dedupedRootKeyframes.values()) {
+        styles.push(decl);
+      }
     }
   }
   return {

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useStore } from "@nanostores/react";
 import { matchSorter } from "match-sorter";
 import {
   CommandGroup,
@@ -17,7 +18,10 @@ import { getPageById, type Instance } from "@webstudio-is/sdk";
 import { $instances, $pages } from "~/shared/sync/data-stores";
 import { getInstanceLabel } from "~/builder/shared/instance-label";
 import { buildInstancePath } from "~/shared/instance-utils/lookup";
-import { $commandContent } from "~/builder/features/command-panel/command-state";
+import {
+  $commandContent,
+  $commandSearch,
+} from "~/builder/features/command-panel/command-state";
 import { findPageAndSelectorByInstanceId } from "@webstudio-is/project-build/runtime";
 import { $activeInspectorPanel } from "~/builder/shared/nano-states";
 import { $selectedPageId, selectInstance } from "~/shared/nano-states";
@@ -30,23 +34,31 @@ export type InstanceOption = {
   id: string;
   path: string[];
   pageName: string;
+  terms: string[];
 };
 
 type InstanceListProps = {
   instanceIds: Set<Instance["id"]>;
   onSelect: (instanceId: Instance["id"]) => void;
   onBack?: () => void;
+  useCommandSearch?: boolean;
+  defaultSearch?: string;
+  searchTermsByInstanceId?: ReadonlyMap<Instance["id"], readonly string[]>;
 };
 
 export const InstanceList = ({
   instanceIds,
   onSelect,
   onBack,
+  useCommandSearch = false,
+  defaultSearch,
+  searchTermsByInstanceId,
 }: InstanceListProps) => {
   const instances = $instances.get();
   const pages = $pages.get();
   const action = useSelectedAction();
   const highlightedValue = useCommandState((state) => state.value);
+  const commandSearch = useStore($commandSearch);
   const usedInInstances: InstanceOption[] = [];
   for (const instanceId of instanceIds) {
     const instance = instances.get(instanceId);
@@ -65,9 +77,14 @@ export const InstanceList = ({
       id: instance.id,
       path,
       pageName: page === undefined ? "" : getPageDisplayName(page),
+      terms: [...(searchTermsByInstanceId?.get(instance.id) ?? [])],
     });
   }
-  const [search, setSearch] = useState("");
+  const [localSearch, setLocalSearch] = useState("");
+  const search = useCommandSearch ? commandSearch : localSearch;
+  const setSearch = useCommandSearch
+    ? (value: string) => $commandSearch.set(value)
+    : setLocalSearch;
 
   const listRef = useAutoSelectFirstItem(search);
 
@@ -75,17 +92,34 @@ export const InstanceList = ({
     if (onBack) {
       onBack();
     } else {
+      if (useCommandSearch) {
+        $commandSearch.set("");
+      }
       $commandContent.set(undefined);
     }
   };
 
   let matches = usedInInstances;
-  // prevent searching when value is empty
+  const trimmedSearch = search.trim();
+  const trimmedDefaultSearch = defaultSearch?.trim() ?? "";
+  let effectiveSearch = trimmedSearch;
+  if (trimmedDefaultSearch.length > 0) {
+    if (trimmedSearch === trimmedDefaultSearch) {
+      effectiveSearch = "";
+    } else if (trimmedSearch.startsWith(trimmedDefaultSearch)) {
+      const remainder = trimmedSearch.slice(trimmedDefaultSearch.length);
+      if (/^[\s,]/.test(remainder)) {
+        effectiveSearch = remainder.replace(/^[\s,]+/, "");
+      }
+    }
+  }
+  // prevent searching when value is empty or matches the initial context filter
   // to preserve original items order
-  if (search.trim().length > 0) {
-    for (const word of search.trim().split(/\s+/)) {
+  if (effectiveSearch.length > 0) {
+    const queryWords = effectiveSearch.split(/[\s,]+/).filter(Boolean);
+    for (const word of queryWords) {
       matches = matchSorter(matches, word, {
-        keys: ["label"],
+        keys: searchTermsByInstanceId ? ["label", "terms"] : ["label"],
       });
     }
   }

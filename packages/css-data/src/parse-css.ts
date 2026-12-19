@@ -1,9 +1,13 @@
 import { camelCase } from "change-case";
 import * as csstree from "css-tree";
-import type {
-  StyleValue,
-  CssProperty,
-  StyleProperty,
+import {
+  isKeyframesProperty,
+  isValidKeyframesName,
+  type StyleValue,
+  type CssProperty,
+  type StyleProperty,
+  type KeyframesValue,
+  type KeyframeItem,
 } from "@webstudio-is/css-engine";
 import {
   parseCssValue as parseCssValueLonghand,
@@ -93,16 +97,50 @@ const getCssErrorOffset = (error: unknown, maxOffset: number) =>
     ? Math.min((error as { offset: number }).offset, maxOffset)
     : undefined;
 
+export const extractKeyframesNameToken = (
+  node: csstree.Atrule
+): string | undefined => {
+  if (node.prelude === null || node.prelude.type !== "AtrulePrelude") {
+    return undefined;
+  }
+  const parts = node.prelude.children
+    .toArray()
+    .filter((child) => child.type !== "WhiteSpace" && child.type !== "Comment");
+  if (parts.length !== 1) {
+    return undefined;
+  }
+  const [first] = parts;
+  if (first.type === "Identifier") {
+    return csstree.ident.decode(first.name);
+  }
+  if (first.type === "String") {
+    return first.value;
+  }
+  return undefined;
+};
+
 const parseValidatedCssStylesheet = (
   css: string
-): { children?: csstree.CssNode[]; error?: CssSyntaxError } => {
+): {
+  ast?: csstree.StyleSheet;
+  children?: csstree.CssNode[];
+  error?: CssSyntaxError;
+} => {
   if (css.trim().length === 0) {
-    return { children: [] };
+    return {
+      ast: {
+        type: "StyleSheet",
+        loc: null,
+        children: new csstree.List(),
+      },
+      children: [],
+    };
   }
   const endRule = ".__webstudio_css_end__{--webstudio-css-end:1}";
   let syntaxError: CssSyntaxError | undefined;
   try {
     const stylesheet = csstree.parse(`${css}\n${endRule}`, {
+      positions: true,
       onParseError: (
         error: { message: string; offset?: number },
         fallbackNode?: csstree.CssNode | null
@@ -121,15 +159,29 @@ const parseValidatedCssStylesheet = (
     if (syntaxError !== undefined) {
       return { error: syntaxError };
     }
-    const children =
-      stylesheet.type === "StyleSheet" ? stylesheet.children.toArray() : [];
+    if (stylesheet.type !== "StyleSheet") {
+      return {
+        error: { message: "Unexpected input", offset: 0 },
+      };
+    }
+    const children = stylesheet.children.toArray();
     const lastRule = children.at(-1);
     if (lastRule?.type !== "Rule" || csstree.generate(lastRule) !== endRule) {
       return {
         error: { message: "Unexpected end of input", offset: css.length },
       };
     }
-    return { children: children.slice(0, -1) };
+    const trimmedChildren = children.slice(0, -1);
+    return {
+      ast: {
+        type: "StyleSheet",
+        loc: stylesheet.loc,
+        children: new csstree.List().fromArray(
+          trimmedChildren
+        ) as csstree.StyleSheet["children"],
+      },
+      children: trimmedChildren,
+    };
   } catch (error) {
     return {
       error: {
@@ -141,6 +193,13 @@ const parseValidatedCssStylesheet = (
       },
     };
   }
+};
+
+export const parseValidatedCssAst = (
+  css: string
+): { ast?: csstree.StyleSheet; error?: CssSyntaxError } => {
+  const { ast, error } = parseValidatedCssStylesheet(css);
+  return { ast, error };
 };
 
 export const getCssSyntaxErrorDetails = (
@@ -159,19 +218,46 @@ export const isBareCssStylesheet = (source: string): boolean => {
   );
 };
 
-export const hasUnsupportedCssTemplateRules = (source: string): boolean => {
+export const hasUnsupportedCssTemplateRules = (
+  source: string,
+  // Callers that already parsed `.styles{ ${source} }` may pass the stylesheet AST to avoid reparsing.
+  parsedWrappedAst?: csstree.CssNode
+): boolean => {
   try {
-    const ast = csstree.parse(source, { context: "declarationList" });
+    let rootNode: csstree.CssNode;
+    if (parsedWrappedAst !== undefined) {
+      if (
+        parsedWrappedAst.type !== "StyleSheet" ||
+        parsedWrappedAst.children.size !== 1
+      ) {
+        return true;
+      }
+      const wrapperRule = parsedWrappedAst.children.first;
+      if (wrapperRule?.type !== "Rule" || wrapperRule.block === null) {
+        return true;
+      }
+      rootNode = wrapperRule.block;
+    } else {
+      rootNode = csstree.parse(source, { context: "declarationList" });
+    }
     let unsupported = false;
     let declarationDepth = 0;
-    csstree.walk(ast, {
+    csstree.walk(rootNode, {
       enter(node) {
         if (node.type === "Declaration") {
           declarationDepth += 1;
         }
+        if (node.type === "Atrule" && node.name.toLowerCase() === "keyframes") {
+          if (getSupportedKeyframesName(node) === undefined) {
+            unsupported = true;
+          }
+          return walkSkip;
+        }
         if (
           node.type === "Rule" ||
-          (node.type === "Raw" && declarationDepth === 0) ||
+          (node.type === "Raw" &&
+            declarationDepth === 0 &&
+            !/^[\s;]*$/.test(node.value)) ||
           (node.type === "Atrule" && node.name.toLowerCase() !== "media")
         ) {
           unsupported = true;
@@ -194,6 +280,9 @@ const prefixes = ["webkit", "moz", "ms", "o"];
 const prefixRegex = new RegExp(`^-(${prefixes.join("|")})-`);
 
 const normalizeProperty = (property: string): CssProperty => {
+  if (isKeyframesProperty(property)) {
+    return property;
+  }
   // convert unprefixed used by webflow version into prefixed one
   if (property === "tap-highlight-color") {
     return "-webkit-tap-highlight-color";
@@ -216,6 +305,9 @@ const normalizeProperty = (property: string): CssProperty => {
 export const camelCaseProperty = (
   property: CssProperty | StyleProperty
 ): StyleProperty => {
+  if (isKeyframesProperty(property)) {
+    return property;
+  }
   property = normalizeProperty(property) as CssProperty | StyleProperty;
   // these are manually added with pascal case
   if (
@@ -259,6 +351,8 @@ const parseCssValue = (property: CssProperty, value: string) => {
  * Returns undefined when the value contains no var() (fast path) or when the
  * recursion depth limit is exceeded.
  */
+const hasVarFunction = (value: string) => /var\(/i.test(value);
+
 const resolveVars = (
   value: string,
   customProperties: Map<string, string>,
@@ -267,7 +361,7 @@ const resolveVars = (
 ):
   | { resolved: string; dropped: string[]; usedCssVarsSubstitution: boolean }
   | undefined => {
-  if (!value.includes("var(") || depth > 8) {
+  if (!hasVarFunction(value) || depth > 8) {
     return;
   }
 
@@ -286,7 +380,7 @@ const resolveVars = (
     visit: "Function",
     enter(node) {
       const fnNode = node as csstree.FunctionNode;
-      if (fnNode.name !== "var" || !fnNode.loc) {
+      if (fnNode.name.toLowerCase() !== "var" || !fnNode.loc) {
         return;
       }
       const varRef = parseCssVar(fnNode);
@@ -315,7 +409,7 @@ const resolveVars = (
         const fbValue = varRef.fallback.value;
         // If the fallback itself has no var(), use it directly.
         // Otherwise recursively resolve any nested vars inside it.
-        const fallbackResult = fbValue.includes("var(")
+        const fallbackResult = hasVarFunction(fbValue)
           ? resolveVars(fbValue, customProperties, cssVars, depth + 1)
           : { resolved: fbValue, dropped: [] };
         if (
@@ -342,7 +436,7 @@ const resolveVars = (
   }
   // Substituted text may itself contain var() references (transitive vars).
   // Re-resolve until no more substitutions are possible.
-  if (resolved !== value && resolved.includes("var(")) {
+  if (resolved !== value && hasVarFunction(resolved)) {
     const deeper = resolveVars(resolved, customProperties, cssVars, depth + 1);
     if (deeper) {
       return {
@@ -354,6 +448,239 @@ const resolveVars = (
     }
   }
   return { resolved, dropped, usedCssVarsSubstitution };
+};
+
+const directVarShorthandMaxTokens = new Map<string, number>([
+  ...[
+    "margin",
+    "padding",
+    "inset",
+    "scroll-margin",
+    "scroll-padding",
+    "border-width",
+    "border-style",
+    "border-color",
+  ].map((p) => [p, 4] as const),
+  ...[
+    "border",
+    "border-inline",
+    "border-inline-start",
+    "border-inline-end",
+    "border-block",
+    "border-block-start",
+    "border-block-end",
+    "border-top",
+    "border-right",
+    "border-bottom",
+    "border-left",
+    "outline",
+  ].map((p) => [p, 3] as const),
+  ...[
+    "margin-inline",
+    "margin-block",
+    "padding-inline",
+    "padding-block",
+    "inset-inline",
+    "inset-block",
+    "scroll-margin-inline",
+    "scroll-margin-block",
+    "scroll-padding-inline",
+    "scroll-padding-block",
+    "border-inline-width",
+    "border-inline-style",
+    "border-inline-color",
+    "border-block-width",
+    "border-block-style",
+    "border-block-color",
+    "gap",
+    "grid-gap",
+    "overflow",
+    "overscroll-behavior",
+    "place-content",
+    "place-items",
+    "place-self",
+  ].map((p) => [p, 2] as const),
+]);
+
+const getMeaningfulValueNodes = (ast: csstree.CssNode): csstree.CssNode[] =>
+  ast.type === "Value"
+    ? ast.children
+        .toArray()
+        .filter(
+          (child) => child.type !== "WhiteSpace" && child.type !== "Comment"
+        )
+    : [];
+
+const collectVarNodeTexts = (ast: csstree.CssNode): string[] => {
+  const vars: string[] = [];
+  csstree.walk(ast, {
+    visit: "Function",
+    enter(node) {
+      if ((node as csstree.FunctionNode).name.toLowerCase() === "var") {
+        vars.push(csstree.generate(node));
+        return walkSkip;
+      }
+    },
+  });
+  return vars;
+};
+
+const canDirectlyExpandShorthandWithVars = (
+  property: string,
+  nodes: csstree.CssNode[]
+): boolean => {
+  if (nodes.length === 0) {
+    return false;
+  }
+  if (property === "border-radius") {
+    const slashIndex = nodes.findIndex(
+      (node) => node.type === "Operator" && node.value === "/"
+    );
+    if (
+      nodes.some(
+        (node, index) => node.type === "Operator" && index !== slashIndex
+      )
+    ) {
+      return false;
+    }
+    return slashIndex === -1
+      ? nodes.length <= 4
+      : slashIndex >= 1 &&
+          slashIndex <= 4 &&
+          nodes.length - slashIndex - 1 >= 1 &&
+          nodes.length - slashIndex - 1 <= 4;
+  }
+  const maxTokens = directVarShorthandMaxTokens.get(property);
+  return (
+    maxTokens !== undefined &&
+    nodes.length <= maxTokens &&
+    nodes.every((node) => node.type !== "Operator")
+  );
+};
+
+const tryParseValueAst = (value: string): csstree.Value | undefined => {
+  try {
+    const ast = csstree.parse(value, { context: "value" });
+    return ast.type === "Value" ? ast : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const isSingleNonOperatorToken = (value: string): boolean => {
+  const ast = tryParseValueAst(value);
+  if (ast === undefined) {
+    return false;
+  }
+  const nodes = getMeaningfulValueNodes(ast);
+  return nodes.length === 1 && nodes[0]?.type !== "Operator";
+};
+
+const hasUnsafeTopLevelVarExpansion = (
+  nodes: csstree.CssNode[],
+  customProperties: Map<string, string>,
+  cssVars: Map<string, string>
+): boolean => {
+  for (const node of nodes) {
+    if (node.type !== "Function" || node.name.toLowerCase() !== "var") {
+      continue;
+    }
+    const varText = csstree.generate(node);
+    const resolved = resolveVars(varText, customProperties, cssVars);
+    if (resolved !== undefined) {
+      if (resolved.dropped.length > 0) {
+        if (resolved.resolved !== varText) {
+          return true;
+        }
+      } else if (isSingleNonOperatorToken(resolved.resolved) === false) {
+        return true;
+      }
+    }
+    const parsedVar = parseCssVar(node);
+    if (parsedVar?.fallback?.type === "unparsed") {
+      const fallbackValue = parsedVar.fallback.value;
+      if (isSingleNonOperatorToken(fallbackValue) === false) {
+        return true;
+      }
+      const fallbackAst = tryParseValueAst(fallbackValue);
+      if (
+        fallbackAst !== undefined &&
+        hasUnsafeTopLevelVarExpansion(
+          getMeaningfulValueNodes(fallbackAst),
+          customProperties,
+          cssVars
+        )
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+const parseShorthandWithPreservedVars = (
+  property: CssProperty,
+  valueNode: csstree.Value,
+  stringValue: string,
+  rawValue: string | undefined,
+  customProperties: Map<string, string>,
+  cssVars: Map<string, string>
+): Map<CssProperty, StyleValue> => {
+  if (isValidCustomPropertyValue(rawValue ?? stringValue) === false) {
+    return new Map([[property, { type: "invalid", value: stringValue }]]);
+  }
+
+  const meaningfulNodes = getMeaningfulValueNodes(valueNode);
+  const inputVars = collectVarNodeTexts(valueNode);
+
+  // If any top-level var() resolves (or falls back) to zero tokens, multiple
+  // tokens, or a separator operator such as `/`, keep the authored shorthand
+  // rather than expanding into invalid or semantically shifted longhands.
+  const hasUnsafeVarExpansion = hasUnsafeTopLevelVarExpansion(
+    meaningfulNodes,
+    customProperties,
+    cssVars
+  );
+
+  if (
+    hasUnsafeVarExpansion === false &&
+    canDirectlyExpandShorthandWithVars(property, meaningfulNodes)
+  ) {
+    const expanded = expandShorthands([[property, stringValue]]);
+    const parsedLonghands = new Map<CssProperty, StyleValue>();
+    const expandedVars = new Set<string>();
+    let validExpansion = expanded.length > 0;
+
+    for (const [longhandProperty, expandedValue] of expanded) {
+      const parsedValue = parseCssValueLonghand(
+        longhandProperty,
+        expandedValue
+      );
+      if (
+        parsedValue.type === "invalid" ||
+        parsedValue.type === "guaranteedInvalid"
+      ) {
+        validExpansion = false;
+        break;
+      }
+      parsedLonghands.set(longhandProperty, parsedValue);
+      const expandedAst = tryParseValueAst(expandedValue);
+      if (expandedAst !== undefined) {
+        for (const varText of collectVarNodeTexts(expandedAst)) {
+          expandedVars.add(varText);
+        }
+      }
+    }
+
+    if (
+      validExpansion &&
+      inputVars.every((varText) => expandedVars.has(varText))
+    ) {
+      return parsedLonghands;
+    }
+  }
+
+  return new Map([[property, { type: "unparsed", value: stringValue }]]);
 };
 
 const preserveOriginalVarLonghands = (
@@ -692,7 +1019,15 @@ const substituteVarsInShorthand = (
   if (crossRuleVarMatch !== null && cssVars !== undefined) {
     const varName = crossRuleVarMatch[1];
     if (!customProperties.has(varName) && cssVars.has(varName)) {
-      const rawResolved = cssVars.get(varName)!.trim();
+      const initialResolved = cssVars.get(varName)!.trim();
+      const transitiveResolution = initialResolved.includes("var(")
+        ? resolveVars(initialResolved, customProperties, cssVars)
+        : undefined;
+      const rawResolved =
+        transitiveResolution !== undefined &&
+        transitiveResolution.dropped.length === 0
+          ? transitiveResolution.resolved.trim()
+          : initialResolved;
       let normalizedResolved = rawResolved;
       try {
         normalizedResolved = csstree.generate(
@@ -740,9 +1075,12 @@ const substituteVarsInShorthand = (
   const { resolved, dropped } = resolution;
   const { usedCssVarsSubstitution } = resolution;
 
-  // An unresolved var() can represent any transition part (or several parts).
+  // An unresolved var() can represent any transition/animation part (or several parts).
   // Keep the shorthand for the browser instead of guessing its longhands.
-  if (property === "transition" && dropped.length > 0) {
+  if (
+    (property === "transition" || property === "animation") &&
+    dropped.length > 0
+  ) {
     return {
       result: new Map<CssProperty, StyleValue>([
         [normalizeProperty(property), { type: "unparsed", value }],
@@ -786,24 +1124,107 @@ const substituteVarsInShorthand = (
   };
 };
 
-const cssTreeTryParse = (input: string) => {
+export const parseCssAst = (input: string): csstree.CssNode | undefined => {
   try {
-    const ast = csstree.parse(input, { positions: true });
-    return ast;
+    return csstree.parse(input, { positions: true });
   } catch {
     return;
   }
 };
 
 const getRawDeclarationValue = (
-  css: string,
+  css: string | undefined,
   declaration: csstree.Declaration
 ) => {
   const loc = declaration.value.loc;
-  if (loc === null) {
+  if (css === undefined || loc === null) {
     return;
   }
   return css.slice(loc.start.offset, loc.end.offset).trim();
+};
+
+const getDeclarationStringValue = (
+  property: CssProperty,
+  node: csstree.Declaration,
+  css?: string
+): string => {
+  if (property.startsWith("--")) {
+    const rawValue =
+      getRawDeclarationValue(css, node) ?? csstree.generate(node.value).trim();
+    return isValidCustomPropertyValue(rawValue)
+      ? normalizeCustomPropertyValue(rawValue)
+      : rawValue;
+  }
+  return csstree.generate(node.value).trim();
+};
+
+const parseDeclarationNode = (
+  node: csstree.Declaration,
+  {
+    css,
+    customProperties,
+    cssVars,
+    preserveShorthandVariables,
+    errors,
+  }: {
+    css?: string;
+    customProperties: Map<string, string>;
+    cssVars: Map<string, string>;
+    preserveShorthandVariables?: boolean;
+    errors: string[];
+  }
+): Map<CssProperty, StyleValue> | undefined => {
+  const property = normalizeProperty(node.property);
+  const stringValue = getDeclarationStringValue(property, node, css);
+
+  let parsedCss: Map<CssProperty, StyleValue>;
+  if (shorthandSet.has(property)) {
+    const valueAst =
+      node.value.type === "Value" ? node.value : tryParseValueAst(stringValue);
+    if (
+      preserveShorthandVariables &&
+      valueAst !== undefined &&
+      collectVarNodeTexts(valueAst).length > 0
+    ) {
+      parsedCss = parseShorthandWithPreservedVars(
+        property,
+        valueAst,
+        stringValue,
+        getRawDeclarationValue(css, node),
+        customProperties,
+        cssVars
+      );
+    } else {
+      const substituted = substituteVarsInShorthand(
+        property,
+        stringValue,
+        customProperties,
+        cssVars
+      );
+      if (substituted !== undefined) {
+        parsedCss = substituted.result;
+        for (const varName of substituted.droppedVars) {
+          errors.push(
+            `"${property}" was not applied because ${varName} could not be resolved`
+          );
+        }
+      } else {
+        parsedCss = parseCssValue(property, stringValue);
+      }
+    }
+  } else {
+    parsedCss = parseCssValue(property, stringValue);
+  }
+
+  if (
+    property.startsWith("--") &&
+    [...parsedCss.values()].some((value) => value.type === "invalid")
+  ) {
+    errors.push(`"${property}" was not applied because its value is invalid`);
+    return undefined;
+  }
+
+  return parsedCss;
 };
 
 const normalizeCustomPropertyValue = (value: string) => {
@@ -833,28 +1254,40 @@ export type ParseCssResult = {
  * Useful when CSS from multiple rules (e.g. Tailwind utility classes) needs
  * to be resolved together as if they apply to the same element.
  */
+const collectCustomProperties = (
+  rootNode: csstree.CssNode,
+  css: string,
+  target: Map<string, string>
+) => {
+  csstree.walk(rootNode, {
+    enter(node) {
+      if (node.type === "Atrule" && node.name.toLowerCase() !== "media") {
+        return walkSkip;
+      }
+      if (node.type !== "Declaration") {
+        return;
+      }
+      const prop = normalizeProperty(node.property);
+      if (prop.startsWith("--")) {
+        const value = getRawDeclarationValue(css, node);
+        if (value !== undefined && isValidCustomPropertyValue(value)) {
+          target.set(prop, normalizeCustomPropertyValue(value));
+        }
+      }
+    },
+  });
+};
+
 export const extractCssCustomProperties = (
   css: string,
   parsedAst?: csstree.CssNode
 ): Map<string, string> => {
   const map = new Map<string, string>();
-  const ast = parsedAst ?? cssTreeTryParse(css);
+  const ast = parsedAst ?? parseCssAst(css);
   if (ast === undefined) {
     return map;
   }
-  csstree.walk(ast, {
-    visit: "Declaration",
-    enter(node) {
-      const decl = node as csstree.Declaration;
-      const prop = normalizeProperty(decl.property);
-      if (prop.startsWith("--")) {
-        const value = getRawDeclarationValue(css, decl);
-        if (value !== undefined && isValidCustomPropertyValue(value)) {
-          map.set(prop, normalizeCustomPropertyValue(value));
-        }
-      }
-    },
-  });
+  collectCustomProperties(ast, css, map);
   return map;
 };
 
@@ -869,7 +1302,7 @@ export const parseCss = (
     parseSelector?: (selector: csstree.Selector) => Selector;
   } = {}
 ): ParseCssResult => {
-  const ast = parsedAst ?? cssTreeTryParse(css);
+  const ast = parsedAst ?? parseCssAst(css);
   const stylesMap = new Map<string, ParsedStyleDecl>();
   const errors: string[] = [];
 
@@ -877,31 +1310,25 @@ export const parseCss = (
     return { styles: [], errors };
   }
 
-  // Track context as we traverse — use a stack to support nested @media
+  // Track context as we traverse — use stacks to support nested @media and @keyframes
   const atruleStack: csstree.Atrule[] = [];
-  let currentRule: csstree.Rule | undefined;
+  const ruleStack: csstree.Rule[] = [];
   // Custom properties declared in the current rule, used to resolve var() in shorthand expansion.
   // Pre-populated for each rule (two-pass) so that forward references like
   //   border-color: rgb(x y z / var(--op));  --op: 0.6;
   // resolve correctly regardless of declaration order.
   const customProperties = new Map<string, string>();
-  const emptyCustomProperties = new Map<string, string>();
+  const mediaPreludeCache = new Map<
+    csstree.Atrule,
+    { valid: boolean; breakpoint?: string }
+  >();
+
+  const isInsideUnsupportedAtrule = () =>
+    atruleStack.some((atrule) => atrule.name.toLowerCase() !== "media");
 
   const collectRuleCustomProperties = (rule: csstree.Rule) => {
     customProperties.clear();
-    csstree.walk(rule, {
-      visit: "Declaration",
-      enter(node) {
-        const decl = node as csstree.Declaration;
-        const prop = normalizeProperty(decl.property);
-        if (prop.startsWith("--")) {
-          const value = getRawDeclarationValue(css, decl);
-          if (value !== undefined && isValidCustomPropertyValue(value)) {
-            customProperties.set(prop, normalizeCustomPropertyValue(value));
-          }
-        }
-      },
-    });
+    collectCustomProperties(rule, css, customProperties);
   };
 
   csstree.walk(ast, {
@@ -909,16 +1336,24 @@ export const parseCss = (
       if (node.type === "Atrule") {
         atruleStack.push(node);
       } else if (node.type === "Rule") {
-        currentRule = node;
-        collectRuleCustomProperties(node);
+        ruleStack.push(node);
+        if (isInsideUnsupportedAtrule() === false) {
+          collectRuleCustomProperties(node);
+        }
       }
     },
     leave(node) {
       if (node.type === "Atrule") {
         atruleStack.pop();
       } else if (node.type === "Rule") {
-        currentRule = undefined;
+        ruleStack.pop();
+        const parentRule = ruleStack.at(-1);
+        if (parentRule !== undefined && isInsideUnsupportedAtrule() === false) {
+          collectRuleCustomProperties(parentRule);
+        }
       }
+
+      const currentRule = ruleStack.at(-1);
 
       // Process declarations
       if (
@@ -930,70 +1365,23 @@ export const parseCss = (
       }
 
       // All enclosing at-rules must be @media — reject @supports, @keyframes, etc.
-      if (atruleStack.some((atrule) => atrule.name.toLowerCase() !== "media")) {
+      if (isInsideUnsupportedAtrule()) {
         return;
       }
 
-      let breakpoint: undefined | string;
-      let invalidBreakpoint = false;
-
-      // Collect and flatten all enclosing @media preludes
-      const flattenedParts: string[] = [];
-      for (const atrule of atruleStack) {
-        if (atrule.prelude?.type === "AtrulePrelude") {
-          let hasNonPxWidthUnit = false;
-          let hasPrintMedia = false;
-          let currentFeatureName: string | undefined;
-          csstree.walk(atrule.prelude, {
-            enter: (node) => {
-              if (node.type === "MediaQuery") {
-                // Mutates AST in-place to normalize media type for breakpoint string generation;
-                // the AST is discarded after parseCss returns so this is safe.
-                if (node.mediaType === "screen" || node.mediaType === "all") {
-                  node.mediaType = null;
-                }
-                if (node.mediaType === "print") {
-                  hasPrintMedia = true;
-                }
-              }
-              if (node.type === "Feature") {
-                currentFeatureName = node.name;
-              }
-              // Only reject non-px units on width features (min-width, max-width)
-              if (
-                node.type === "Dimension" &&
-                node.unit !== "px" &&
-                options.preserveNonPixelWidth !== true &&
-                (currentFeatureName === "min-width" ||
-                  currentFeatureName === "max-width")
-              ) {
-                hasNonPxWidthUnit = true;
-              }
-            },
-            leave: (node) => {
-              if (node.type === "Feature") {
-                currentFeatureName = undefined;
-              }
-            },
-          });
-          if (hasPrintMedia || hasNonPxWidthUnit) {
-            invalidBreakpoint = true;
-            break;
-          }
-          const generated = csstree.generate(atrule.prelude);
-          if (generated) {
-            flattenedParts.push(generated);
-          }
-        }
-      }
-
-      if (!invalidBreakpoint && flattenedParts.length > 0) {
-        breakpoint = flattenedParts.join(" and ");
-      }
-
-      if (invalidBreakpoint || currentRule.prelude.type !== "SelectorList") {
+      // Collect and flatten all enclosing @media preludes without mutating the AST
+      const mediaResult = getMediaBreakpointFromStack(atruleStack, {
+        strict: false,
+        preserveNonPixelWidth: options.preserveNonPixelWidth,
+        cache: mediaPreludeCache,
+      });
+      if (
+        mediaResult.valid === false ||
+        currentRule.prelude.type !== "SelectorList"
+      ) {
         return;
       }
+      const breakpoint = mediaResult.breakpoint;
 
       const selectors: Selector[] = [];
 
@@ -1064,55 +1452,14 @@ export const parseCss = (
         }
       }
 
-      const property = normalizeProperty(node.property);
-      const rawValue = getRawDeclarationValue(css, node);
-      const stringValue =
-        property.startsWith("--") && rawValue !== undefined
-          ? isValidCustomPropertyValue(rawValue)
-            ? normalizeCustomPropertyValue(rawValue)
-            : rawValue
-          : csstree.generate(node.value).trim();
-
-      let parsedCss: Map<CssProperty, StyleValue>;
-      if (shorthandSet.has(property)) {
-        const substituted = substituteVarsInShorthand(
-          property,
-          stringValue,
-          options.preserveShorthandVariables
-            ? emptyCustomProperties
-            : customProperties,
-          cssVars
-        );
-        if (substituted !== undefined) {
-          parsedCss =
-            options.preserveShorthandVariables && stringValue.includes("var(")
-              ? preserveOriginalVarLonghands(
-                  property,
-                  stringValue,
-                  substituted.result
-                )
-              : substituted.result;
-          if (!options.preserveShorthandVariables) {
-            for (const varName of substituted.droppedVars) {
-              errors.push(
-                `"${property}" was not applied because ${varName} could not be resolved`
-              );
-            }
-          }
-        } else {
-          parsedCss = parseCssValue(property, stringValue);
-        }
-      } else {
-        parsedCss = parseCssValue(property, stringValue);
-      }
-
-      if (
-        property.startsWith("--") &&
-        [...parsedCss.values()].some((value) => value.type === "invalid")
-      ) {
-        errors.push(
-          `"${property}" was not applied because its value is invalid`
-        );
+      const parsedCss = parseDeclarationNode(node, {
+        css,
+        customProperties,
+        cssVars,
+        preserveShorthandVariables: options.preserveShorthandVariables,
+        errors,
+      });
+      if (parsedCss === undefined) {
         return;
       }
 
@@ -1317,7 +1664,12 @@ export const parseMediaQuery = (
   mediaQuery: string,
   options: { preserveNonPixelWidth?: boolean } = {}
 ): undefined | ParsedBreakpoint => {
-  const ast = csstree.parse(mediaQuery, { context: "mediaQuery" });
+  let ast: csstree.CssNode;
+  try {
+    ast = csstree.parse(mediaQuery, { context: "mediaQuery" });
+  } catch {
+    return;
+  }
   let minWidth: undefined | number;
   let maxWidth: undefined | number;
   let currentWidthProperty: undefined | "minWidth" | "maxWidth";
@@ -1325,9 +1677,10 @@ export const parseMediaQuery = (
 
   csstree.walk(ast, (node) => {
     if (node.type === "Feature") {
-      if (node.name === "min-width") {
+      const featureName = node.name.toLowerCase();
+      if (featureName === "min-width") {
         currentWidthProperty = "minWidth";
-      } else if (node.name === "max-width") {
+      } else if (featureName === "max-width") {
         currentWidthProperty = "maxWidth";
       } else {
         currentWidthProperty = undefined;
@@ -1344,7 +1697,7 @@ export const parseMediaQuery = (
       }
     }
     if (node.type === "Dimension" && currentWidthProperty !== undefined) {
-      if (node.unit === "px") {
+      if (node.unit.toLowerCase() === "px") {
         const value = Number(node.value);
         if (currentWidthProperty === "minWidth") {
           minWidth = value;
@@ -1380,3 +1733,588 @@ export const parseMediaQuery = (
     ...(condition !== undefined ? { condition } : {}),
   };
 };
+
+export type ParsedKeyframesRule = {
+  breakpoint?: string;
+  name: string;
+  value: KeyframesValue;
+};
+
+const parseKeyframeSelectorNodeOffset = (
+  selectorNode: csstree.CssNode
+): number | undefined => {
+  if (selectorNode.type !== "Selector") {
+    return undefined;
+  }
+  const childNodes: csstree.CssNode[] = selectorNode.children.toArray();
+  const parts = childNodes.filter(
+    (node) => node.type !== "WhiteSpace" && node.type !== "Comment"
+  );
+  if (parts.length !== 1) {
+    return undefined;
+  }
+  const [part] = parts;
+  if (part.type === "TypeSelector" || part.type === "Identifier") {
+    const keyword = part.name.toLowerCase();
+    if (keyword === "from") {
+      return 0;
+    }
+    if (keyword === "to") {
+      return 1;
+    }
+    return undefined;
+  }
+  if (part.type === "Percentage") {
+    const percent = Number(part.value);
+    if (Number.isFinite(percent) === false || percent < 0 || percent > 100) {
+      return undefined;
+    }
+    return percent / 100;
+  }
+  return undefined;
+};
+
+export const extractKeyframeSelectorOffsets = (
+  prelude: csstree.CssNode | null
+): number[] | undefined => {
+  if (prelude === null || prelude.type !== "SelectorList") {
+    return undefined;
+  }
+  const offsets: number[] = [];
+  for (const selectorNode of prelude.children) {
+    const offset = parseKeyframeSelectorNodeOffset(selectorNode);
+    if (offset === undefined) {
+      return undefined;
+    }
+    offsets.push(offset);
+  }
+  return offsets.length > 0 ? offsets : undefined;
+};
+
+const INVALID_KEYFRAMES_NAME_ERROR =
+  "Use a CSS identifier, such as `fade-in`. Spaces and reserved names such as `none`, `default`, and `inherit` aren’t allowed.";
+
+type KeyframesNameValidationResult =
+  | { success: true }
+  | { success: false; error: string };
+
+/**
+ * Validates a CSS `@keyframes` identifier using the CSS engine's identifier
+ * validator so UI inputs share the exact same rules as `@keyframes` storage
+ * and emission.
+ */
+export const validateKeyframesName = (
+  name: string
+): KeyframesNameValidationResult =>
+  isValidKeyframesName(name)
+    ? { success: true }
+    : { success: false, error: INVALID_KEYFRAMES_NAME_ERROR };
+
+type ValidatedKeyframesStructure = {
+  name: string;
+  stops: Array<{
+    offsets: number[];
+    declarations: csstree.Declaration[];
+  }>;
+};
+
+const validateKeyframesAtruleStructure = (
+  node: csstree.Atrule
+): ValidatedKeyframesStructure | undefined => {
+  if (node.name.toLowerCase() !== "keyframes" || node.block === null) {
+    return undefined;
+  }
+  const name = extractKeyframesNameToken(node);
+  if (name === undefined || isValidKeyframesName(name) === false) {
+    return undefined;
+  }
+  const stops: ValidatedKeyframesStructure["stops"] = [];
+  for (const child of node.block.children) {
+    if (child.type !== "Rule" || child.block === null) {
+      return undefined;
+    }
+    const offsets = extractKeyframeSelectorOffsets(child.prelude);
+    if (offsets === undefined) {
+      return undefined;
+    }
+    const declarations: csstree.Declaration[] = [];
+    for (const stopChild of child.block.children) {
+      const stopChildNode = stopChild as csstree.CssNode;
+      if (
+        stopChildNode.type === "Raw" &&
+        /^[\s;]*$/.test(stopChildNode.value)
+      ) {
+        continue;
+      }
+      if (stopChildNode.type !== "Declaration") {
+        return undefined;
+      }
+      // CSS Animations 1 §3: !important declarations in keyframes are ignored.
+      if (
+        stopChildNode.important === true ||
+        typeof stopChildNode.important === "string"
+      ) {
+        continue;
+      }
+      declarations.push(stopChildNode);
+    }
+    stops.push({ offsets, declarations });
+  }
+  return { name, stops };
+};
+
+/**
+ * Validates `@keyframes` structure (name, stop selectors, declaration-only stop
+ * bodies) without parsing stop declaration values.
+ */
+export const getSupportedKeyframesName = (
+  node: csstree.Atrule
+): string | undefined => validateKeyframesAtruleStructure(node)?.name;
+
+const parseKeyframesAtruleWithErrors = (
+  node: csstree.Atrule,
+  cssVars: Map<string, string>,
+  css?: string,
+  stopErrors?: string[],
+  preserveShorthandVariables?: boolean
+): { name: string; value: KeyframesValue } | undefined => {
+  const structure = validateKeyframesAtruleStructure(node);
+  if (structure === undefined) {
+    return undefined;
+  }
+
+  const stylesByOffset = new Map<number, Record<string, StyleValue>>();
+  for (const { offsets, declarations } of structure.stops) {
+    const stopStyles: Record<string, StyleValue> = {};
+    if (declarations.length > 0) {
+      // Pre-collect stop-local custom properties for var() resolution in shorthands.
+      const stopCustomProperties = new Map<string, string>();
+      for (const decl of declarations) {
+        const prop = normalizeProperty(decl.property);
+        if (prop.startsWith("--")) {
+          const rawValue =
+            getRawDeclarationValue(css, decl) ??
+            csstree.generate(decl.value).trim();
+          if (isValidCustomPropertyValue(rawValue)) {
+            stopCustomProperties.set(
+              prop,
+              normalizeCustomPropertyValue(rawValue)
+            );
+          }
+        }
+      }
+      const localErrors: string[] = [];
+      for (const decl of declarations) {
+        const parsedDecl = parseDeclarationNode(decl, {
+          css,
+          customProperties: stopCustomProperties,
+          cssVars,
+          preserveShorthandVariables,
+          errors: localErrors,
+        });
+        if (parsedDecl === undefined) {
+          continue;
+        }
+        for (const [prop, value] of parsedDecl) {
+          const normalizedProp = normalizeProperty(prop);
+          if (value.type === "invalid" || value.type === "guaranteedInvalid") {
+            stopErrors?.push(
+              `Invalid CSS value for property "${normalizedProp}" in @keyframes`
+            );
+            if (value.type === "guaranteedInvalid") {
+              stopStyles[normalizedProp] = value;
+            }
+          } else {
+            stopStyles[normalizedProp] = value;
+          }
+        }
+      }
+      if (stopErrors !== undefined && localErrors.length > 0) {
+        stopErrors.push(...localErrors);
+      }
+    }
+
+    for (const offset of offsets) {
+      const existing = stylesByOffset.get(offset);
+      stylesByOffset.set(offset, {
+        ...existing,
+        ...stopStyles,
+      });
+    }
+  }
+
+  const keyframes: KeyframeItem[] = Array.from(stylesByOffset.entries())
+    .sort(([left], [right]) => left - right)
+    .map(([offset, styles]) => ({ offset, styles }));
+
+  return {
+    name: structure.name,
+    value: {
+      type: "keyframes",
+      value: keyframes,
+    },
+  };
+};
+
+export const parseKeyframesAtrule = (
+  node: csstree.Atrule,
+  cssVars: Map<string, string> = new Map(),
+  options: { preserveShorthandVariables?: boolean } = {}
+): { name: string; value: KeyframesValue } | undefined => {
+  const stopErrors: string[] = [];
+  const parsed = parseKeyframesAtruleWithErrors(
+    node,
+    cssVars,
+    undefined,
+    stopErrors,
+    options.preserveShorthandVariables ?? true
+  );
+  return stopErrors.length > 0 ? undefined : parsed;
+};
+
+const isValidStrictMediaBreakpoint = (mediaQuery: string): boolean => {
+  const parsed = parseMediaQuery(mediaQuery);
+  if (parsed === undefined) {
+    return false;
+  }
+  const hasWidth =
+    parsed.minWidth !== undefined || parsed.maxWidth !== undefined;
+  if (hasWidth && parsed.condition !== undefined) {
+    return false;
+  }
+  if (
+    parsed.minWidth !== undefined &&
+    parsed.maxWidth !== undefined &&
+    parsed.minWidth >= parsed.maxWidth
+  ) {
+    return false;
+  }
+  let minWidthCount = 0;
+  let maxWidthCount = 0;
+  let nonWidthCount = 0;
+  try {
+    const ast = csstree.parse(mediaQuery, {
+      context: "atrulePrelude",
+      atrule: "media",
+    });
+    csstree.walk(ast, (node) => {
+      if (node.type !== "Feature") {
+        return;
+      }
+      const name = node.name.toLowerCase();
+      if (name === "min-width") {
+        minWidthCount += 1;
+      } else if (name === "max-width") {
+        maxWidthCount += 1;
+      } else {
+        nonWidthCount += 1;
+      }
+    });
+  } catch {
+    return false;
+  }
+  if (minWidthCount > 1 || maxWidthCount > 1 || nonWidthCount > 1) {
+    return false;
+  }
+  return true;
+};
+
+const normalizeMediaPrelude = (
+  prelude: csstree.Atrule["prelude"],
+  {
+    strict,
+    preserveNonPixelWidth = false,
+  }: {
+    strict: boolean;
+    preserveNonPixelWidth?: boolean;
+  }
+): { valid: boolean; breakpoint?: string } => {
+  if (prelude === null || prelude.type !== "AtrulePrelude") {
+    return strict ? { valid: false } : { valid: true };
+  }
+  let unsupported = false;
+  let preludeAst: csstree.CssNode;
+  try {
+    // Clone prelude string to avoid mutating caller AST
+    preludeAst = csstree.parse(csstree.generate(prelude), {
+      context: "atrulePrelude",
+      atrule: "media",
+    });
+  } catch {
+    return { valid: false };
+  }
+  let currentFeatureName: string | undefined;
+  csstree.walk(preludeAst, {
+    enter: (walkNode) => {
+      if (
+        strict &&
+        walkNode.type === "MediaQueryList" &&
+        walkNode.children.size !== 1
+      ) {
+        unsupported = true;
+      }
+      if (walkNode.type === "MediaQuery") {
+        const mediaType = walkNode.mediaType?.toLowerCase() ?? null;
+        if (mediaType === "screen" || mediaType === "all") {
+          walkNode.mediaType = null;
+        } else if (mediaType === "print" || (strict && mediaType !== null)) {
+          unsupported = true;
+        }
+        const modifier = walkNode.modifier?.toLowerCase() ?? null;
+        if (modifier === "only") {
+          walkNode.modifier = null;
+        } else if (strict && modifier !== null) {
+          unsupported = true;
+        }
+      }
+      if (
+        strict &&
+        (walkNode.type === "FeatureRange" ||
+          walkNode.type === "GeneralEnclosed")
+      ) {
+        unsupported = true;
+      }
+      if (strict && walkNode.type === "Condition") {
+        for (const child of walkNode.children) {
+          if (child.type === "Identifier") {
+            const keyword = child.name.toLowerCase();
+            child.name = keyword;
+            if (keyword !== "and") {
+              unsupported = true;
+            }
+          }
+        }
+      }
+      if (walkNode.type === "Feature") {
+        const featureName = walkNode.name.toLowerCase();
+        walkNode.name = featureName;
+        currentFeatureName = featureName;
+        if (strict) {
+          if (featureName === "min-width" || featureName === "max-width") {
+            if (
+              walkNode.value?.type !== "Dimension" ||
+              walkNode.value.unit.toLowerCase() !== "px"
+            ) {
+              unsupported = true;
+            } else {
+              walkNode.value.unit = "px";
+            }
+          } else if (walkNode.value?.type === "Identifier") {
+            walkNode.value.name = walkNode.value.name.toLowerCase();
+          }
+        }
+      }
+      if (
+        strict === false &&
+        walkNode.type === "Dimension" &&
+        (currentFeatureName === "min-width" ||
+          currentFeatureName === "max-width")
+      ) {
+        if (walkNode.unit.toLowerCase() === "px") {
+          walkNode.unit = "px";
+        } else if (preserveNonPixelWidth !== true) {
+          unsupported = true;
+        }
+      }
+    },
+    leave: (walkNode) => {
+      if (walkNode.type === "Feature") {
+        currentFeatureName = undefined;
+      }
+    },
+  });
+  if (unsupported) {
+    return { valid: false };
+  }
+  const generated = csstree.generate(preludeAst).trim();
+  if (generated === "") {
+    return { valid: true };
+  }
+  if (strict && !isValidStrictMediaBreakpoint(generated)) {
+    return { valid: false };
+  }
+  return { valid: true, breakpoint: generated };
+};
+
+export const normalizeSupportedMediaPrelude = (
+  prelude: csstree.Atrule["prelude"]
+): { valid: boolean; breakpoint?: string } =>
+  normalizeMediaPrelude(prelude, { strict: true });
+
+export const isExtractableCssRuleMediaPrelude = (
+  prelude: csstree.Atrule["prelude"]
+): boolean => {
+  const normalized = normalizeMediaPrelude(prelude, { strict: false });
+  if (normalized.valid === false) {
+    return false;
+  }
+  if (normalized.breakpoint === undefined) {
+    return true;
+  }
+  return parseMediaQuery(normalized.breakpoint) !== undefined;
+};
+
+const getMediaBreakpointFromStack = (
+  mediaStack: csstree.Atrule[],
+  {
+    strict,
+    preserveNonPixelWidth = false,
+    cache,
+  }: {
+    strict: boolean;
+    preserveNonPixelWidth?: boolean;
+    cache?: Map<csstree.Atrule, { valid: boolean; breakpoint?: string }>;
+  }
+): { valid: boolean; breakpoint?: string } => {
+  if (mediaStack.length === 0) {
+    return { valid: true };
+  }
+  const parts: string[] = [];
+  for (const atrule of mediaStack) {
+    let normalized = cache?.get(atrule);
+    if (normalized === undefined) {
+      normalized = normalizeMediaPrelude(atrule.prelude, {
+        strict,
+        preserveNonPixelWidth,
+      });
+      cache?.set(atrule, normalized);
+    }
+    if (normalized.valid === false) {
+      return { valid: false };
+    }
+    if (normalized.breakpoint !== undefined) {
+      parts.push(normalized.breakpoint);
+    }
+  }
+  if (parts.length === 0) {
+    return { valid: true };
+  }
+  if (parts.length === 1) {
+    return {
+      valid: true,
+      breakpoint: parts[0],
+    };
+  }
+  const combined = parts.join(" and ");
+  if (strict && !isValidStrictMediaBreakpoint(combined)) {
+    return { valid: false };
+  }
+  return {
+    valid: true,
+    breakpoint: combined,
+  };
+};
+
+export const analyzeCssKeyframes = (
+  css: string,
+  cssVars: Map<string, string> = new Map(),
+  options: {
+    includeNestedRules?: boolean;
+    preserveShorthandVariables?: boolean;
+  } = {},
+  // Callers may reuse a css-tree AST parsed with positions: true.
+  parsedAst?: csstree.CssNode
+): {
+  keyframes: ParsedKeyframesRule[];
+  unextractableNames: Set<string>;
+  errors: string[];
+} => {
+  const unextractableNames = new Set<string>();
+  const results = new Map<string, ParsedKeyframesRule>();
+  const errors: string[] = [];
+  const ast = parsedAst ?? parseCssAst(css);
+  if (ast === undefined || ast.type !== "StyleSheet") {
+    return { keyframes: [], unextractableNames, errors };
+  }
+  const preserveShorthandVariables = options.preserveShorthandVariables ?? true;
+  const mediaPreludeCache = new Map<
+    csstree.Atrule,
+    { valid: boolean; breakpoint?: string }
+  >();
+
+  const visitChildren = (
+    children: csstree.List<csstree.CssNode>,
+    mediaStack: csstree.Atrule[],
+    insideUnsupportedAtrule: boolean
+  ) => {
+    for (const node of children) {
+      if (
+        options.includeNestedRules === true &&
+        node.type === "Rule" &&
+        node.block !== null
+      ) {
+        visitChildren(node.block.children, mediaStack, insideUnsupportedAtrule);
+        continue;
+      }
+      if (node.type !== "Atrule") {
+        continue;
+      }
+      const lowerName = node.name.toLowerCase();
+      if (lowerName === "keyframes") {
+        const name = extractKeyframesNameToken(node);
+        if (name === undefined) {
+          continue;
+        }
+        const media = insideUnsupportedAtrule
+          ? { valid: false as const }
+          : getMediaBreakpointFromStack(mediaStack, {
+              strict: true,
+              cache: mediaPreludeCache,
+            });
+        const ruleErrors: string[] = [];
+        const parsed = media.valid
+          ? parseKeyframesAtruleWithErrors(
+              node,
+              cssVars,
+              css,
+              ruleErrors,
+              preserveShorthandVariables
+            )
+          : undefined;
+        if (ruleErrors.length > 0 || parsed === undefined) {
+          errors.push(...ruleErrors);
+          unextractableNames.add(name);
+          continue;
+        }
+        const key = `${media.breakpoint ?? ""}:${parsed.name}`;
+        results.set(key, {
+          ...(media.breakpoint ? { breakpoint: media.breakpoint } : {}),
+          ...parsed,
+        });
+        continue;
+      }
+      if (node.block === null) {
+        continue;
+      }
+      if (lowerName === "media") {
+        visitChildren(
+          node.block.children,
+          [...mediaStack, node],
+          insideUnsupportedAtrule
+        );
+      } else {
+        visitChildren(node.block.children, mediaStack, true);
+      }
+    }
+  };
+
+  visitChildren(ast.children, [], false);
+  return {
+    keyframes: Array.from(results.values()).filter(
+      (rule) => unextractableNames.has(rule.name) === false
+    ),
+    unextractableNames,
+    errors,
+  };
+};
+
+export const parseCssKeyframes = (
+  css: string,
+  cssVars: Map<string, string> = new Map(),
+  options: {
+    includeNestedRules?: boolean;
+    preserveShorthandVariables?: boolean;
+  } = {},
+  parsedAst?: csstree.CssNode
+): ParsedKeyframesRule[] =>
+  analyzeCssKeyframes(css, cssVars, options, parsedAst).keyframes;

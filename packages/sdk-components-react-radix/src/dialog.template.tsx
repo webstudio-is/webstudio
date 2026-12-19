@@ -39,6 +39,10 @@ import {
   zIndex,
 } from "./shared/theme";
 import { getButtonStyle, iconEmbedStyle } from "./shared/styles";
+import {
+  fadeInKeyframes,
+  fadeOutKeyframes,
+} from "./shared/animation-keyframes";
 
 /**
  * Styles source without animations:
@@ -65,16 +69,28 @@ export const meta: TemplateMeta = {
          * fixed inset-0 z-50 bg-background/80 backdrop-blur-sm
          * flex
          **/
-        ws:style={css`
-          position: fixed;
-          inset: 0;
-          z-index: ${zIndex[50]};
-          background-color: rgb(255 255 255 / 0.8);
-          backdrop-filter: ${blur.sm};
-          /* To allow positioning Content */
-          display: flex;
-          overflow: auto;
-        `}
+        ws:style={[
+          ...fadeInKeyframes,
+          ...fadeOutKeyframes,
+          ...css`
+            position: fixed;
+            inset: 0;
+            z-index: ${zIndex[50]};
+            background-color: rgb(255 255 255 / 0.8);
+            backdrop-filter: ${blur.sm};
+            /* To allow positioning Content */
+            display: flex;
+            overflow: auto;
+            animation-duration: var(--radix-dialog-duration, 200ms);
+            &[data-state="open"] {
+              animation-name: fade-in;
+            }
+            &[data-state="closed"] {
+              animation-name: fade-out;
+              animation-fill-mode: forwards;
+            }
+          `,
+        ]}
       >
         <DialogContent
           /**
@@ -83,20 +99,32 @@ export const meta: TemplateMeta = {
            * m-auto
            * border bg-background p-6 shadow-lg
            **/
-          ws:style={css`
-            width: ${width.full};
-            z-index: ${zIndex[50]};
-            display: flex;
-            flex-direction: column;
-            gap: ${spacing[4]};
-            margin: auto;
-            max-width: ${maxWidth.lg};
-            border: ${borderWidth.DEFAULT} solid ${colors.border};
-            background-color: ${colors.background};
-            padding: ${spacing[6]};
-            box-shadow: ${boxShadow.lg};
-            position: relative;
-          `}
+          ws:style={[
+            ...fadeInKeyframes,
+            ...fadeOutKeyframes,
+            ...css`
+              width: ${width.full};
+              z-index: ${zIndex[50]};
+              display: flex;
+              flex-direction: column;
+              gap: ${spacing[4]};
+              margin: auto;
+              max-width: ${maxWidth.lg};
+              border: ${borderWidth.DEFAULT} solid ${colors.border};
+              background-color: ${colors.background};
+              padding: ${spacing[6]};
+              box-shadow: ${boxShadow.lg};
+              position: relative;
+              animation-duration: var(--radix-dialog-duration, 200ms);
+              &[data-state="open"] {
+                animation-name: fade-in;
+              }
+              &[data-state="closed"] {
+                animation-name: fade-out;
+                animation-fill-mode: forwards;
+              }
+            `,
+          ]}
         >
           {setInstanceMeta(
             { label: "Dialog Header" },

@@ -3330,6 +3330,223 @@ describe("project session mcp adapter", () => {
     });
   });
 
+  test("passes global keyframe declarations through update-styles", async () => {
+    const updates = [
+      {
+        instanceId: ROOT_INSTANCE_ID,
+        property: "@keyframes bounce",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                transform: { type: "unparsed", value: "translateY(0)" },
+              },
+            },
+            {
+              offset: 1,
+              styles: {
+                transform: {
+                  type: "unparsed",
+                  value: "translateY(-20px)",
+                },
+              },
+            },
+          ],
+        },
+      },
+    ];
+    const { adapter, executeOperation } = createTestMcpCore({
+      operationId: "styles.updateDeclarations",
+      result: { styleKeys: [] },
+    });
+
+    await adapter.callTool({
+      name: "update-styles",
+      input: { updates },
+    });
+
+    expect(executeOperation).toHaveBeenCalledWith({
+      command: "update-styles",
+      input: { updates },
+      dryRun: false,
+    });
+  });
+
+  test("passes CSS-string global keyframe updates on Global Root through update-styles without hashes", async () => {
+    const updates = [
+      {
+        instanceId: ROOT_INSTANCE_ID,
+        css: "@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }",
+      },
+      {
+        instanceId: "instance-id",
+        css: "animation: fade-in 300ms ease-out;",
+      },
+    ];
+    const { adapter, executeOperation } = createTestMcpCore({
+      operationId: "styles.updateDeclarations",
+      result: { styleKeys: [] },
+    });
+
+    await adapter.callTool({
+      name: "update-styles",
+      input: { updates },
+    });
+
+    expect(executeOperation).toHaveBeenCalledWith({
+      command: "update-styles",
+      input: { updates },
+      dryRun: false,
+    });
+  });
+
+  test("executes CSS-string global keyframe and shorthand var() updates through the real runtime update-styles contract", async () => {
+    const contract = runtimeOperationContracts.find(
+      ({ command }) => command === "update-styles"
+    )!;
+    const state = {
+      breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+      instances: new Map([
+        [
+          "box-1",
+          {
+            type: "instance" as const,
+            id: "box-1",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ]),
+      styleSources: new Map(),
+      styleSourceSelections: new Map(),
+      styles: new Map(),
+    };
+    const adapter = createProjectSessionMcpCore({
+      operations: [
+        publicOperation({
+          ...contract,
+          description: contract.command,
+          method: "mutation",
+        }),
+      ],
+      createProjectSession: createSessionFactory(),
+      executeOperation: async ({ input }) =>
+        createEnvelope({
+          operationId: contract.id,
+          result: await executeBuilderRuntimeOperation({
+            id: contract.id,
+            state,
+            input,
+          }),
+        }),
+    });
+
+    const response = await adapter.callTool({
+      name: "update-styles",
+      input: {
+        updates: [
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            css: "@keyframes pulse { from { border: 1px solid var(--accent); } to { opacity: 1; } }",
+          },
+          {
+            instanceId: "box-1",
+            css: "animation: pulse 300ms ease-out; padding: var(--space-md);",
+          },
+        ],
+      },
+    });
+
+    expect(response.isError).not.toBe(true);
+    const data = response.structuredContent.data as {
+      result?: { styleKeys?: string[] };
+    };
+    const styleKeys = data.result?.styleKeys ?? [];
+    expect(styleKeys.some((key) => key.includes("@keyframes pulse"))).toBe(
+      true
+    );
+    expect(styleKeys.some((key) => key.includes(":animationName:"))).toBe(true);
+    expect(styleKeys.some((key) => key.includes(":paddingTop:"))).toBe(true);
+  });
+
+  test("surfaces Global Root CSS-string keyframes examples in meta.get-more-tools for update-styles and get-styles", async () => {
+    const adapter = createProjectSessionMcpCore({
+      operations: ["update-styles", "get-styles"].map((command) => {
+        const contract = runtimeOperationContracts.find(
+          (candidate) => candidate.command === command
+        )!;
+        return publicOperation({
+          ...contract,
+          description: contract.command,
+          method: command === "get-styles" ? "query" : "mutation",
+        });
+      }),
+      createProjectSession: createSessionFactory(),
+      executeOperation: async () =>
+        createEnvelope({ operationId: "styles.getDeclarations", result: {} }),
+    });
+    const discovery = await adapter.callTool({
+      name: "meta.get-more-tools",
+      input: { tools: ["update-styles", "get-styles"] },
+    });
+    const { tools } = discovery.structuredContent.data as {
+      tools: Array<{
+        name: string;
+        mcpExamples: Array<Record<string, unknown>>;
+      }>;
+    };
+
+    const updateStyles = tools.find((tool) => tool.name === "update-styles");
+    const getStyles = tools.find((tool) => tool.name === "get-styles");
+
+    expect(updateStyles?.mcpExamples).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          updates: expect.arrayContaining([
+            expect.objectContaining({
+              instanceId: ROOT_INSTANCE_ID,
+              css: expect.stringContaining("@keyframes bounce"),
+            }),
+            expect.objectContaining({
+              instanceId: "instance-id",
+              css: expect.stringContaining("animation: bounce"),
+            }),
+          ]),
+        }),
+      ])
+    );
+    expect(
+      updateStyles?.mcpExamples.some((example) =>
+        (
+          example.updates as
+            | Array<{ instanceId?: string; css?: string }>
+            | undefined
+        )?.some(
+          (update) =>
+            update.instanceId !== ROOT_INSTANCE_ID &&
+            update.css?.includes("@keyframes")
+        )
+      )
+    ).toBe(false);
+    expect(JSON.stringify(updateStyles?.mcpExamples)).not.toMatch(
+      /fade-in-[a-f0-9]{8}/
+    );
+    expect(getStyles?.mcpExamples).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          instanceIds: [ROOT_INSTANCE_ID],
+          propertyFilter: "@keyframes ",
+        }),
+        expect.objectContaining({
+          instanceIds: [ROOT_INSTANCE_ID],
+          property: "@keyframes bounce",
+        }),
+      ])
+    );
+  });
+
   test("bounds large style mutation results at the MCP boundary", async () => {
     const styleKeys = Array.from(
       { length: 100 },

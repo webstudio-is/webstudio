@@ -216,7 +216,7 @@ Rules:
 - Inside the Webstudio monorepo, replace `webstudio` in the examples above with `node packages/cli/local.js`, for example `node packages/cli/local.js meta.index`.
 - For a simple authored/styled section, run `meta.index`, then `meta.get-more-tools '{"tools":["insert-fragment"]}'`, then `insert-fragment`. Do not grep source files, dump full MCP resources, or write parser scripts first.
 - In `insert-fragment` JSX, use ``ws:style={css`...`}`` for Webstudio-native CSS, or use React-style object syntax such as `style={{ padding: 24 }}` when that is simpler. Both forms create editable Webstudio style data.
-- `css` templates accept declarations and `@media` rules. Do not put selectors or unsupported at-rules such as `@keyframes` inside them. Use direct animation component identifiers such as `<AnimateChildren>`; `animation` is accepted only as legacy input and is not a callable CSS keyframes helper.
+- `css` templates accept declarations and `@media` rules. Do not put `@keyframes` rules, selectors, or unsupported at-rules such as `@import` or `@supports` inside them; inspect existing Global Root (`":root"`) `@keyframes` with `get-styles`, reuse a suitable existing definition where possible, author new global `@keyframes` only on Global Root (`":root"`) via `update-styles`, and reference them via `animation` / `animation-name`. For scroll/view-driven animations, use direct animation component identifiers such as `<AnimateChildren>`; `animation` is accepted only as legacy input and is not a callable CSS keyframes helper.
 - Do not access host globals or dynamic code APIs in JSX fragments, including `process`, `globalThis`, `eval`, `Function`, or `constructor`.
 - Use Webstudio prop names such as `class` and `for`; do not use React aliases `className` or `htmlFor`.
 - Use Webstudio actions for event/action props, for example `onClick={new ActionValue(["event"], expression\`console.log(event)\`)}`. Do not pass JavaScript functions such as `onClick={() => ...}`.
@@ -1951,6 +1951,37 @@ source of truth. For tools with no required arguments, pass `{}`.
 }
 ```
 
+### get-styles
+
+```json
+{
+  "instanceIds": [
+    "instance-id"
+  ],
+  "verbose": true
+}
+```
+
+```json
+{
+  "instanceIds": [
+    ":root"
+  ],
+  "propertyFilter": "@keyframes ",
+  "verbose": true
+}
+```
+
+```json
+{
+  "instanceIds": [
+    ":root"
+  ],
+  "property": "@keyframes bounce",
+  "verbose": true
+}
+```
+
 ### update-styles
 
 ```json
@@ -1958,11 +1989,22 @@ source of truth. For tools with no required arguments, pass `{}`.
   "updates": [
     {
       "instanceId": "instance-id",
-      "property": "color",
-      "value": {
-        "type": "keyword",
-        "value": "red"
-      }
+      "css": "color: red;"
+    }
+  ]
+}
+```
+
+```json
+{
+  "updates": [
+    {
+      "instanceId": ":root",
+      "css": "@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }"
+    },
+    {
+      "instanceId": "instance-id",
+      "css": "animation: bounce 1s ease-in-out infinite;"
     }
   ]
 }

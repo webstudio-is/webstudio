@@ -2,13 +2,15 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { userEvent } from "@vitest/browser/context";
+import { Text, TooltipProvider } from "@webstudio-is/design-system";
 import { $syncStatus } from "@webstudio-is/sync-client";
 import {
   $externalContentRoots,
   $externalContentAssetStatuses,
 } from "~/shared/external-content-mutations";
 import { usePreventUnload } from "~/shared/sync/project-queue";
-import { SyncStatusDot } from "./sync-status";
+import { SyncStatus, SyncStatusDot } from "./sync-status";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -161,6 +163,43 @@ describe("SyncStatusDot", () => {
     expect(getDot().getAttribute("aria-label")).toBe(
       "Sync status: error: broken"
     );
+  });
+});
+
+test("renders fatal sync error tooltip with design-system Text styles", async () => {
+  const error = "You are currently in single-player mode.";
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+
+  act(() => {
+    root?.render(
+      <>
+        <TooltipProvider delayDuration={0}>
+          <SyncStatus />
+        </TooltipProvider>
+        <Text data-testid="text-style-reference">{error}</Text>
+      </>
+    );
+    $syncStatus.set({ status: "fatal", error });
+  });
+
+  const trigger = container.querySelector<HTMLElement>(
+    '[aria-label="Sync status: fatal"]'
+  );
+  expect(trigger).not.toBeNull();
+  await act(async () => await userEvent.hover(trigger!));
+
+  await vi.waitFor(() => {
+    const tooltip = document.querySelector<HTMLElement>('[role="tooltip"]');
+    expect(tooltip).not.toBeNull();
+    const message = Array.from(
+      tooltip!.querySelectorAll<HTMLElement>("*")
+    ).find((element) => element.textContent === error);
+    const textStyleReference = container.querySelector<HTMLElement>(
+      '[data-testid="text-style-reference"]'
+    );
+    expect(message?.className).toBe(textStyleReference?.className);
   });
 });
 

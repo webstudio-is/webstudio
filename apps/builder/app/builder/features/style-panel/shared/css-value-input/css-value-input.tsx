@@ -953,19 +953,20 @@ export const CssValueInput = ({
   );
 
   const suffixRef = useRef<HTMLDivElement | null>(null);
-  const valueEditorButtonElement = isComplexValue(value) ? (
-    <ValueEditorDialog
-      property={property}
-      value={inputProps.value}
-      onChangeComplete={(value) => {
-        onChangeComplete({
-          type: "dialog-change-complete",
-          value,
-          close: false,
-        });
-      }}
-    />
-  ) : undefined;
+  const valueEditorButtonElement =
+    !disabled && isComplexValue(value) ? (
+      <ValueEditorDialog
+        property={property}
+        value={inputProps.value}
+        onChangeComplete={(value) => {
+          onChangeComplete({
+            type: "dialog-change-complete",
+            value,
+            close: false,
+          });
+        }}
+      />
+    ) : undefined;
   const invalidValueElement = value.type === "invalid" ? <></> : undefined;
   const suffixElement =
     invalidValueElement ??

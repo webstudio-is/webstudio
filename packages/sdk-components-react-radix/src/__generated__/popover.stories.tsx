@@ -85,6 +85,22 @@ const Story = {
     box-sizing: border-box
   }
 }
+@keyframes fade-in {
+  0% {
+    opacity: 0
+  }
+  100% {
+    opacity: 1
+  }
+}
+@keyframes fade-out {
+  0% {
+    opacity: 1
+  }
+  100% {
+    opacity: 0
+  }
+}
 @media all {
   .w-button-1 {
     display: inline-flex;
@@ -128,9 +144,17 @@ const Story = {
     background-color: rgb(255 255 255 / 1);
     color: rgb(2 8 23 / 1);
     box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+    animation-duration: var(--radix-popover-duration, 200ms);
     outline: medium none currentcolor;
     border: 1px solid rgb(226 232 240 / 1);
     padding: 1rem
+  }
+  .w-popover-content-1[data-state="closed"] {
+    animation-name: fade-out;
+    animation-fill-mode: forwards
+  }
+  .w-popover-content-1[data-state="open"] {
+    animation-name: fade-in
   }
   .w-close-button-1 {
     position: absolute;

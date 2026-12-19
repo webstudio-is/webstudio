@@ -889,6 +889,43 @@ test("generate breakpoints", () => {
   ]);
 });
 
+test("keeps condition-only media queries and the base breakpoint distinct", () => {
+  const { breakpoints, styles } = renderTemplate(
+    <Body
+      ws:style={css`
+        @media (prefers-color-scheme: dark) {
+          color: white;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          color: gray;
+        }
+        color: black;
+      `}
+    />
+  );
+
+  expect(breakpoints).toEqual([
+    {
+      id: "0",
+      label: "prefers-color-scheme:dark",
+      condition: "prefers-color-scheme:dark",
+    },
+    {
+      id: "1",
+      label: "prefers-reduced-motion:reduce",
+      condition: "prefers-reduced-motion:reduce",
+    },
+    { id: "base", label: "" },
+  ]);
+  expect(
+    styles.map(({ breakpointId, value }) => [breakpointId, value])
+  ).toEqual([
+    ["0", { type: "keyword", value: "white" }],
+    ["1", { type: "keyword", value: "gray" }],
+    ["base", { type: "keyword", value: "black" }],
+  ]);
+});
+
 test("render variable used in prop expression", () => {
   const count = new Variable("count", 1);
   const { props, dataSources } = renderTemplate(
@@ -1396,4 +1433,203 @@ test("render camel-cased ws component as canonical kebab-case", () => {
       children: [],
     },
   ]);
+});
+
+test("hoists authored @keyframes onto Global Root local style source with literal CSS names and preserves animation-name references", () => {
+  const sharedPanelStyle = css`
+    &[data-state="open"] {
+      animation-name: panel-in, externalGlobal;
+    }
+    @keyframes panel-in {
+      0% {
+        opacity: 0;
+      }
+      100% {
+        opacity: 1;
+      }
+    }
+  `;
+  const { styles, styleSourceSelections } = renderTemplate(
+    <ws.root
+      ws:id=":root"
+      ws:style={css`
+        @keyframes globalFade {
+          from {
+            opacity: 0;
+          }
+          to {
+            opacity: 1;
+          }
+        }
+      `}
+    >
+      <div ws:style={sharedPanelStyle} />
+      <div ws:style={sharedPanelStyle} />
+    </ws.root>
+  );
+
+  expect(
+    styleSourceSelections.find((sel) => sel.instanceId === ":root")?.values
+  ).toEqual([":root:ws:style"]);
+
+  const keyframesDecls = styles.filter((decl) =>
+    decl.property.startsWith("@keyframes ")
+  );
+  expect(keyframesDecls).toHaveLength(2);
+  expect(
+    keyframesDecls.every((decl) => decl.styleSourceId === ":root:ws:style")
+  ).toBe(true);
+  expect(keyframesDecls.map((decl) => decl.property)).toEqual([
+    "@keyframes globalFade",
+    "@keyframes panel-in",
+  ]);
+  expect(keyframesDecls[0].value).toEqual({
+    type: "keyframes",
+    value: [
+      {
+        offset: 0,
+        styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+      },
+      {
+        offset: 1,
+        styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+      },
+    ],
+  });
+
+  const animationNameDecls = styles.filter(
+    (decl) => decl.property === "animationName"
+  );
+  expect(animationNameDecls).toHaveLength(2);
+  expect(animationNameDecls[0].value).toEqual({
+    type: "unparsed",
+    value: "panel-in,externalGlobal",
+  });
+  expect(animationNameDecls[1].value).toEqual({
+    type: "unparsed",
+    value: "panel-in,externalGlobal",
+  });
+});
+
+test("hoists @keyframes with precedence token < instance local < :root local and omits orphan :root style source on unresolvable breakpoints", () => {
+  const tokenFade = token(
+    "FadeToken",
+    css`
+      @keyframes sharedFade {
+        from {
+          opacity: 0.1;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+      @keyframes tokenOnly {
+        from {
+          opacity: 0.2;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+    `
+  );
+  const { styles } = renderTemplate(
+    <>
+      <ws.root
+        ws:id=":root"
+        ws:style={css`
+          @keyframes sharedFade {
+            from {
+              opacity: 0.9;
+            }
+            to {
+              opacity: 1;
+            }
+          }
+        `}
+      />
+      <Box
+        ws:tokens={[tokenFade]}
+        ws:style={css`
+          @keyframes sharedFade {
+            from {
+              opacity: 0.5;
+            }
+            to {
+              opacity: 1;
+            }
+          }
+        `}
+      />
+    </>
+  );
+  const sharedFade = styles.find(
+    (decl) => decl.property === "@keyframes sharedFade"
+  );
+  const tokenOnly = styles.find(
+    (decl) => decl.property === "@keyframes tokenOnly"
+  );
+  expect(
+    sharedFade?.value.type === "keyframes"
+      ? sharedFade.value.value[0].styles.opacity
+      : undefined
+  ).toEqual({ type: "unit", unit: "number", value: 0.9 });
+  expect(tokenOnly?.styleSourceId).toBe(":root:ws:style");
+
+  const unresolvable = renderTemplate(
+    <Box
+      ws:style={[
+        {
+          breakpoint: "(min-width: 900px) and (max-width: 500px)",
+          property: "@keyframes badMedia",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+            ],
+          },
+        },
+      ]}
+    />
+  );
+  expect(
+    unresolvable.styleSources.some((source) => source.id === ":root:ws:style")
+  ).toBe(false);
+  expect(
+    unresolvable.styleSourceSelections.some((sel) => sel.instanceId === ":root")
+  ).toBe(false);
+
+  const unresolvableRoot = renderTemplate(
+    <ws.root
+      ws:id=":root"
+      ws:style={[
+        {
+          breakpoint: "(min-width: 900px) and (max-width: 500px)",
+          property: "@keyframes badMedia",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+            ],
+          },
+        },
+      ]}
+    />
+  );
+  expect(
+    unresolvableRoot.styleSources.some(
+      (source) => source.id === ":root:ws:style"
+    )
+  ).toBe(false);
+  expect(
+    unresolvableRoot.styleSourceSelections.some(
+      (sel) => sel.instanceId === ":root"
+    )
+  ).toBe(false);
 });

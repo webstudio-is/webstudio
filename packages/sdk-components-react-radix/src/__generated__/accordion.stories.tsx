@@ -33,7 +33,9 @@ const Component = () => {
             forceMount={true}
             className={`w-item-content w-item-content-1`}
           >
-            {"Yes. It adheres to the WAI-ARIA design pattern."}
+            <Box className={`w-box w-box-1`}>
+              {"Yes. It adheres to the WAI-ARIA design pattern."}
+            </Box>
           </AccordionContent>
         </AccordionItem>
         <AccordionItem data-ws-index="1" className={`w-item w-item-2`}>
@@ -54,9 +56,11 @@ const Component = () => {
             forceMount={true}
             className={`w-item-content w-item-content-2`}
           >
-            {
-              "Yes. It comes with default styles that matches the other components' aesthetic."
-            }
+            <Box className={`w-box w-box-2`}>
+              {
+                "Yes. It comes with default styles that matches the other components' aesthetic."
+              }
+            </Box>
           </AccordionContent>
         </AccordionItem>
         <AccordionItem data-ws-index="2" className={`w-item w-item-3`}>
@@ -77,9 +81,11 @@ const Component = () => {
             forceMount={true}
             className={`w-item-content w-item-content-3`}
           >
-            {
-              "Yes. It's animated by default, but you can disable it if you prefer."
-            }
+            <Box className={`w-box w-box-3`}>
+              {
+                "Yes. It's animated by default, but you can disable it if you prefer."
+              }
+            </Box>
           </AccordionContent>
         </AccordionItem>
       </Accordion>
@@ -137,6 +143,26 @@ const Story = {
     padding: 0px
   }
 }
+@keyframes expand-down {
+  0% {
+    grid-template-rows: 0fr;
+    visibility: visible
+  }
+  100% {
+    grid-template-rows: 1fr;
+    visibility: visible
+  }
+}
+@keyframes collapse-up {
+  0% {
+    grid-template-rows: 1fr;
+    visibility: visible
+  }
+  100% {
+    grid-template-rows: 0fr;
+    visibility: hidden
+  }
+}
 @media all {
   .w-item-1 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -182,21 +208,28 @@ const Story = {
     line-height: 0
   }
   .w-item-content-1 {
+    display: grid;
     overflow-x: hidden;
     overflow-y: hidden;
     font-size: 0.875rem;
     line-height: 1.25rem;
-    transition-property: all;
-    transition-duration: 150ms;
-    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-    transition-delay: 0s;
-    transition-behavior: normal
+    animation-duration: var(--radix-accordion-duration, 200ms)
   }
   .w-item-content-1[data-state="closed"] {
-    height: 0
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    animation-name: collapse-up;
+    animation-fill-mode: forwards
   }
   .w-item-content-1[data-state="open"] {
-    height: var(--radix-accordion-content-height)
+    grid-template-rows: 1fr;
+    visibility: visible;
+    animation-name: expand-down
+  }
+  .w-box-1 {
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: hidden
   }
   .w-item-2 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -242,21 +275,28 @@ const Story = {
     line-height: 0
   }
   .w-item-content-2 {
+    display: grid;
     overflow-x: hidden;
     overflow-y: hidden;
     font-size: 0.875rem;
     line-height: 1.25rem;
-    transition-property: all;
-    transition-duration: 150ms;
-    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-    transition-delay: 0s;
-    transition-behavior: normal
+    animation-duration: var(--radix-accordion-duration, 200ms)
   }
   .w-item-content-2[data-state="closed"] {
-    height: 0
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    animation-name: collapse-up;
+    animation-fill-mode: forwards
   }
   .w-item-content-2[data-state="open"] {
-    height: var(--radix-accordion-content-height)
+    grid-template-rows: 1fr;
+    visibility: visible;
+    animation-name: expand-down
+  }
+  .w-box-2 {
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: hidden
   }
   .w-item-3 {
     border-bottom: 1px solid rgb(226 232 240 / 1)
@@ -302,21 +342,28 @@ const Story = {
     line-height: 0
   }
   .w-item-content-3 {
+    display: grid;
     overflow-x: hidden;
     overflow-y: hidden;
     font-size: 0.875rem;
     line-height: 1.25rem;
-    transition-property: all;
-    transition-duration: 150ms;
-    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-    transition-delay: 0s;
-    transition-behavior: normal
+    animation-duration: var(--radix-accordion-duration, 200ms)
   }
   .w-item-content-3[data-state="closed"] {
-    height: 0
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    animation-name: collapse-up;
+    animation-fill-mode: forwards
   }
   .w-item-content-3[data-state="open"] {
-    height: var(--radix-accordion-content-height)
+    grid-template-rows: 1fr;
+    visibility: visible;
+    animation-name: expand-down
+  }
+  .w-box-3 {
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: hidden
   }
 }
       `}

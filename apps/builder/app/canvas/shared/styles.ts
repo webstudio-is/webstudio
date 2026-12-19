@@ -13,6 +13,7 @@ import {
   type StyleSourceSelection,
   createImageValueTransformer,
   addFontRules,
+  addKeyframesRules,
   getTagStyleId,
 } from "@webstudio-is/sdk";
 import { inflatedAttribute, idAttribute } from "@webstudio-is/react-sdk";
@@ -30,6 +31,7 @@ import {
   type VarValue,
   createRegularStyleSheet,
   hyphenateProperty,
+  isKeyframesProperty,
   toValue,
   toVarFallback,
 } from "@webstudio-is/css-engine";
@@ -373,6 +375,10 @@ const toDeclarationParams = (styleDecl: StyleDecl) => ({
   property: styleDecl.property,
 });
 
+const isKeyframesStyleDecl = (styleDecl: StyleDecl) =>
+  isKeyframesProperty(styleDecl.property) ||
+  styleDecl.value.type === "keyframes";
+
 /**
  * Compute added and deleted styles by comparing current styles with previous.
  * Returns new prevStylesSet to track for next diff.
@@ -593,6 +599,9 @@ export const subscribeStyles = () => {
         if (tag === undefined) {
           continue;
         }
+        if (isKeyframesStyleDecl(styleDecl)) {
+          continue;
+        }
         tagStyleSheet.addNestingRule(tag).setDeclaration({
           ...toDeclarationParams(styleDecl),
           value: styleDecl.value,
@@ -626,11 +635,17 @@ export const subscribeStyles = () => {
       if ($styleSources.get().get(styleDecl.styleSourceId)?.type === "tag") {
         continue;
       }
+      if (isKeyframesStyleDecl(styleDecl)) {
+        continue;
+      }
       const rule = userSheet.addMixinRule(styleDecl.styleSourceId);
       rule.deleteDeclaration(toDeclarationParams(styleDecl));
     }
     for (const styleDecl of addedStyles) {
       if ($styleSources.get().get(styleDecl.styleSourceId)?.type === "tag") {
+        continue;
+      }
+      if (isKeyframesStyleDecl(styleDecl)) {
         continue;
       }
       const rule = userSheet.addMixinRule(styleDecl.styleSourceId);
@@ -641,6 +656,115 @@ export const subscribeStyles = () => {
     }
     renderUserSheetInTheNextFrame();
   });
+
+  // keep userSheet @keyframes in sync with persisted and ephemeral styles
+  let initializedUserKeyframes = false;
+  let prevUserKeyframes = new Map<string, StyleDecl>();
+  let prevRootOrder: string[] = [];
+  let prevHadEphemeralKeyframes = false;
+  const unsubscribeUserKeyframes = computed(
+    [
+      $styles,
+      $ephemeralStyles,
+      $styleSources,
+      $styleSourceSelections,
+      $selectedInstance,
+    ],
+    (styles, ephemeralStyles, styleSources, selections, selectedInstance) => ({
+      styles,
+      ephemeralStyles,
+      styleSources,
+      rootStyleSourceOrder: (
+        selections.get(ROOT_INSTANCE_ID)?.values ?? []
+      ).filter((id) => styleSources.get(id)?.type === "local"),
+      selectedInstanceId: selectedInstance?.id,
+    })
+  ).subscribe(
+    ({
+      styles,
+      ephemeralStyles,
+      styleSources,
+      rootStyleSourceOrder,
+      selectedInstanceId,
+    }) => {
+      const rootStyleSourceIds = new Set(rootStyleSourceOrder);
+      const effectiveRootOrder = [...rootStyleSourceOrder];
+      const mergedKeyframes = new Map<string, StyleDecl>();
+      for (const styleDecl of styles.values()) {
+        if (
+          rootStyleSourceIds.has(styleDecl.styleSourceId) === false ||
+          isKeyframesProperty(styleDecl.property) === false
+        ) {
+          continue;
+        }
+        mergedKeyframes.set(getStyleDeclKey(styleDecl), styleDecl);
+      }
+
+      let hasEphemeralKeyframes = false;
+      for (const styleDecl of ephemeralStyles) {
+        if (
+          getTagFromStyleId(styleDecl.styleSourceId) !== undefined ||
+          isKeyframesProperty(styleDecl.property) === false
+        ) {
+          continue;
+        }
+        const existingSource = styleSources.get(styleDecl.styleSourceId);
+        if (existingSource !== undefined && existingSource.type !== "local") {
+          continue;
+        }
+        const isRootLocalSource =
+          rootStyleSourceIds.has(styleDecl.styleSourceId) ||
+          (selectedInstanceId === ROOT_INSTANCE_ID &&
+            existingSource === undefined);
+        if (isRootLocalSource === false) {
+          continue;
+        }
+        hasEphemeralKeyframes = true;
+        if (rootStyleSourceIds.has(styleDecl.styleSourceId) === false) {
+          rootStyleSourceIds.add(styleDecl.styleSourceId);
+          effectiveRootOrder.push(styleDecl.styleSourceId);
+        }
+        mergedKeyframes.set(getStyleDeclKey(styleDecl), styleDecl);
+      }
+
+      const orderUnchanged =
+        effectiveRootOrder.length === prevRootOrder.length &&
+        effectiveRootOrder.every((id, index) => id === prevRootOrder[index]);
+      let keyframesUnchanged =
+        orderUnchanged && mergedKeyframes.size === prevUserKeyframes.size;
+      if (keyframesUnchanged) {
+        for (const [key, decl] of mergedKeyframes) {
+          if (prevUserKeyframes.get(key) !== decl) {
+            keyframesUnchanged = false;
+            break;
+          }
+        }
+      }
+      if (initializedUserKeyframes && keyframesUnchanged) {
+        return;
+      }
+
+      initializedUserKeyframes = true;
+      const renderImmediately =
+        hasEphemeralKeyframes || prevHadEphemeralKeyframes;
+      prevUserKeyframes = mergedKeyframes;
+      prevRootOrder = effectiveRootOrder;
+      prevHadEphemeralKeyframes = hasEphemeralKeyframes;
+
+      userSheet.clearKeyframesRules();
+      addKeyframesRules({
+        sheet: userSheet,
+        styles: mergedKeyframes.values(),
+        rootStyleSourceOrder: effectiveRootOrder,
+      });
+      if (renderImmediately) {
+        userSheet.setTransformer($transformValue.get());
+        userSheet.render();
+      } else {
+        renderUserSheetInTheNextFrame();
+      }
+    }
+  );
 
   // apply mixins to nesting rules
   let prevSelectionsSet = new Set<StyleSourceSelection>();
@@ -680,6 +804,8 @@ export const subscribeStyles = () => {
   return () => {
     unsubscribeBreakpoints();
     unsubscribeStyles();
+    unsubscribeUserKeyframes();
+    userSheet.clearKeyframesRules();
     unsubscribeStyleSourceSelections();
     unsubscribeTagStyles();
     unsubscribeDescendantSelectors();
@@ -909,6 +1035,9 @@ const renderStateStyles = ({
   }
   const selector = `[${idAttribute}="${instanceId}"]`;
   for (const styleDecl of styles) {
+    if (isKeyframesStyleDecl(styleDecl)) {
+      continue;
+    }
     const tag = getTagFromStyleId(styleDecl.styleSourceId);
     const previewSelector = tag
       ? getTagStatePreviewSelector(selector, tag, selectedState)
@@ -948,29 +1077,36 @@ const subscribeEphemeralStyle = () => {
     [StyleDecl, HTMLElement[]]
   >();
 
+  const clearEphemeralDeclaration = (
+    styleDecl: StyleDecl,
+    elements: HTMLElement[]
+  ) => {
+    const property = getEphemeralProperty(styleDecl);
+    document.documentElement.style.removeProperty(property);
+    for (const element of elements) {
+      element.style.removeProperty(property);
+    }
+  };
+
   return $ephemeralStyles.subscribe((ephemeralStyles) => {
     const instance = $selectedInstance.get();
     const instanceSelector = $selectedInstanceSelector.get();
 
-    if (instance === undefined || instanceSelector === undefined) {
-      return;
-    }
-
-    // reset ephemeral styles
+    // reset ephemeral styles (even if selection cleared before reset)
     if (ephemeralStyles.length === 0) {
+      if (
+        (instance === undefined || instanceSelector === undefined) &&
+        appliedEphemeralDeclarations.size === 0
+      ) {
+        return;
+      }
       canvasApi.resetInert();
 
       for (const [
         styleDecl,
         elements,
       ] of appliedEphemeralDeclarations.values()) {
-        document.documentElement.style.removeProperty(
-          getEphemeralProperty(styleDecl)
-        );
-
-        for (const element of elements) {
-          element.style.removeProperty(getEphemeralProperty(styleDecl));
-        }
+        clearEphemeralDeclaration(styleDecl, elements);
       }
       userSheet.setTransformer($transformValue.get());
       userSheet.render();
@@ -982,87 +1118,107 @@ const subscribeEphemeralStyle = () => {
         toStyleValue: (styleDecl, transformValue) =>
           toVarValue(styleDecl, transformValue),
       });
+      return;
+    }
+
+    if (instance === undefined || instanceSelector === undefined) {
+      return;
     }
 
     // add ephemeral styles
-    if (ephemeralStyles.length > 0) {
-      canvasApi.setInert();
-      const selector = getInstanceSelector(instance.id);
-      const rule = userSheet.addNestingRule(selector);
-      let ephemeralSheetUpdated = false;
-      for (const styleDecl of ephemeralStyles) {
-        const tag = getTagFromStyleId(styleDecl.styleSourceId);
-        const isTagStyle = tag !== undefined;
-        // update custom property
-        document.documentElement.style.setProperty(
+    canvasApi.setInert();
+    const selector = getInstanceSelector(instance.id);
+    const rule = userSheet.addNestingRule(selector);
+    let ephemeralSheetUpdated = false;
+    const nextEphemeralDeclarationKeys = new Set<string>();
+    const styleSources = $styleSources.get();
+    for (const styleDecl of ephemeralStyles) {
+      const tag = getTagFromStyleId(styleDecl.styleSourceId);
+      const isTagStyle =
+        tag !== undefined ||
+        styleSources.get(styleDecl.styleSourceId)?.type === "tag";
+      if (isKeyframesStyleDecl(styleDecl)) {
+        continue;
+      }
+      // update custom property
+      document.documentElement.style.setProperty(
+        getEphemeralProperty(styleDecl),
+        toValue(styleDecl.value, $transformValue.get())
+      );
+
+      // We need to apply the custom property to the selected element as well.
+      // Otherwise, variables defined on it will not be visible on documentElement.
+      const elements = getAllElementsByInstanceSelector(instanceSelector);
+      for (const element of elements) {
+        element.style.setProperty(
           getEphemeralProperty(styleDecl),
           toValue(styleDecl.value, $transformValue.get())
         );
+      }
 
-        // We need to apply the custom property to the selected element as well.
-        // Otherwise, variables defined on it will not be visible on documentElement.
-        const elements = getAllElementsByInstanceSelector(instanceSelector);
-        for (const element of elements) {
-          element.style.setProperty(
-            getEphemeralProperty(styleDecl),
-            toValue(styleDecl.value, $transformValue.get())
-          );
+      // Lazily add a rule to the user stylesheet (it might not be created yet if no styles have been added to the instance property).
+      const styleDeclKey = getStyleDeclKey(styleDecl);
+      nextEphemeralDeclarationKeys.add(styleDeclKey);
+      if (appliedEphemeralDeclarations.has(styleDeclKey) === false) {
+        ephemeralSheetUpdated = true;
+
+        // Use the actual style value as a fallback (non-ephemeral); see the "Lazy" comment above.
+        const computedStyleDecl = createComputedStyleDeclStore(
+          hyphenateProperty(styleDecl.property)
+        ).get();
+
+        const value = toVarValue(
+          styleDecl,
+          $transformValue.get(),
+          computedStyleDecl.cascadedValue
+        );
+
+        if (!isTagStyle) {
+          const mixinRule = userSheet.addMixinRule(styleDecl.styleSourceId);
+          mixinRule.setDeclaration({
+            ...toDeclarationParams(styleDecl),
+            value,
+          });
+          rule.addMixin(styleDecl.styleSourceId);
         }
 
-        // Lazily add a rule to the user stylesheet (it might not be created yet if no styles have been added to the instance property).
-        const styleDeclKey = getStyleDeclKey(styleDecl);
-        if (appliedEphemeralDeclarations.has(styleDeclKey) === false) {
-          ephemeralSheetUpdated = true;
-
-          // Use the actual style value as a fallback (non-ephemeral); see the "Lazy" comment above.
-          const computedStyleDecl = createComputedStyleDeclStore(
-            hyphenateProperty(styleDecl.property)
-          ).get();
-
-          const value = toVarValue(
+        // When editing state styles (e.g., :hover), also render var() in stateSheet
+        // so ephemeral updates are visible in the state preview
+        if (
+          styleDecl.state !== undefined &&
+          shouldRenderEphemeralTagState(
             styleDecl,
-            $transformValue.get(),
-            computedStyleDecl.cascadedValue
-          );
-
-          if (!isTagStyle) {
-            const mixinRule = userSheet.addMixinRule(styleDecl.styleSourceId);
-            mixinRule.setDeclaration({
-              ...toDeclarationParams(styleDecl),
-              value,
-            });
-            rule.addMixin(styleDecl.styleSourceId);
-          }
-
-          // When editing state styles (e.g., :hover), also render var() in stateSheet
-          // so ephemeral updates are visible in the state preview
-          if (
-            styleDecl.state !== undefined &&
-            shouldRenderEphemeralTagState(
-              styleDecl,
-              isTagStyle,
-              computedStyleDecl.source
-            )
-          ) {
-            const previewSelector = tag
-              ? getTagStatePreviewSelector(selector, tag, styleDecl.state)
-              : getInstanceStatePreviewSelector(selector, styleDecl.state);
-            const stateRule = stateSheet.addNestingRule(previewSelector);
-            stateRule.setDeclaration({
-              breakpoint: styleDecl.breakpointId,
-              selector: "",
-              property: styleDecl.property,
-              value,
-            });
-          }
+            isTagStyle,
+            computedStyleDecl.source
+          )
+        ) {
+          const previewSelector = tag
+            ? getTagStatePreviewSelector(selector, tag, styleDecl.state)
+            : getInstanceStatePreviewSelector(selector, styleDecl.state);
+          const stateRule = stateSheet.addNestingRule(previewSelector);
+          stateRule.setDeclaration({
+            breakpoint: styleDecl.breakpointId,
+            selector: "",
+            property: styleDecl.property,
+            value,
+          });
         }
-        appliedEphemeralDeclarations.set(styleDeclKey, [styleDecl, elements]);
       }
-      // avoid stylesheet rerendering on every ephemeral update
-      if (ephemeralSheetUpdated) {
-        userSheet.render();
-        stateSheet.render();
+      appliedEphemeralDeclarations.set(styleDeclKey, [styleDecl, elements]);
+    }
+    for (const [key, [styleDecl, elements]] of Array.from(
+      appliedEphemeralDeclarations
+    )) {
+      if (nextEphemeralDeclarationKeys.has(key)) {
+        continue;
       }
+      clearEphemeralDeclaration(styleDecl, elements);
+      appliedEphemeralDeclarations.delete(key);
+    }
+    // avoid stylesheet rerendering on every ephemeral update
+    if (ephemeralSheetUpdated) {
+      userSheet.render();
+      stateSheet.render();
     }
   });
 };

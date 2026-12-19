@@ -1,7 +1,10 @@
 import { Fragment, useId, useRef, useState } from "react";
 import {
+  calcKeyframeOffsets,
+  hyphenateProperty,
   type StyleValue,
   type CssProperty,
+  type VarValue,
   toValue,
 } from "@webstudio-is/css-engine";
 import {
@@ -19,20 +22,15 @@ import {
 } from "@webstudio-is/design-system";
 import { MinusIcon, PlusIcon } from "@webstudio-is/icons";
 import type { AnimationKeyframe } from "@webstudio-is/sdk";
-import {
-  CssValueInput,
-  type IntermediateStyleValue,
-} from "~/builder/features/style-panel/shared/css-value-input";
 import { LocalStyleBlockEditor } from "~/builder/shared/css-editor/local-style-block-editor";
-import {
-  $availableVariables,
-  $cssVarsMap,
-} from "~/builder/features/style-panel/shared/model";
-import { calcOffsets, findInsertionIndex, moveItem } from "./keyframe-helpers";
+import { CssValueInput } from "../css-value-input";
+import { findInsertionIndex, moveItem } from "./keyframe-helpers";
 import {
   AnimationTransforms,
-  transformProperties,
+  isHandledByAnimationTransforms,
+  type KeyframeIntermediateStyleValue,
 } from "./animation-transforms";
+import { EasingInput } from "./easing-input";
 
 const unitOptions = [
   {
@@ -48,20 +46,23 @@ const OffsetInput = ({
   id,
   value,
   placeholder,
+  disabled,
   onChange,
 }: {
   id: string;
   value: number | undefined;
   placeholder: number;
+  disabled?: boolean;
   onChange: (value: number | undefined) => void;
 }) => {
   const [intermediateValue, setIntermediateValue] = useState<
-    StyleValue | IntermediateStyleValue
+    StyleValue | KeyframeIntermediateStyleValue
   >();
 
   return (
     <CssValueInput
       id={id}
+      disabled={disabled}
       placeholder={
         value === undefined ? `auto (${roundOffset(placeholder)}%)` : "auto"
       }
@@ -122,31 +123,65 @@ const OffsetInput = ({
   );
 };
 
+const normalizeKeyframeStyles = (
+  styles: Record<string, StyleValue>
+): Array<[CssProperty, StyleValue]> =>
+  Object.entries(styles).map(([property, styleValue]) => [
+    hyphenateProperty(property),
+    styleValue,
+  ]);
+
+const stripFinalKeyframeEasing = (
+  items: AnimationKeyframe[]
+): AnimationKeyframe[] => {
+  const last = items.at(-1);
+  if (last === undefined || last.easing === undefined) {
+    return items;
+  }
+  const { easing: _removed, ...rest } = last;
+  return [...items.slice(0, -1), rest];
+};
+
 const Keyframe = ({
+  itemId,
   value,
   index,
   offsetPlaceholder,
+  disabled,
+  getCssVars,
+  getAvailableVariables,
+  getAvailableUnitVariables,
+  showEasing,
   onChange,
   onResetPreview,
   onDelete,
 }: {
+  itemId: string;
   value: AnimationKeyframe;
   index: number;
   offsetPlaceholder: number;
+  disabled?: boolean;
+  getCssVars: () => Map<string, string>;
+  getAvailableVariables: () => ReadonlyArray<{ value: string }>;
+  getAvailableUnitVariables: () => VarValue[];
+  showEasing?: boolean;
   onChange: (value: AnimationKeyframe, isEphemeral: boolean) => void;
   onResetPreview: () => void;
   onDelete: () => void;
 }) => {
   const offsetId = useId();
+  const easingId = useId();
+  const normalizedEntries = normalizeKeyframeStyles(value.styles);
   const localStyles = new Map(
-    (Object.entries(value.styles) as [CssProperty, StyleValue][]).filter(
-      ([property]) => !transformProperties.includes(property)
+    normalizedEntries.filter(
+      ([property, styleValue]) =>
+        !isHandledByAnimationTransforms(property, styleValue)
     )
   );
   const mergeStyles = (styles: Map<CssProperty, StyleValue>) => {
     const transforms = Object.fromEntries(
-      (Object.entries(value.styles) as [CssProperty, StyleValue][]).filter(
-        ([property]) => transformProperties.includes(property)
+      normalizedEntries.filter(([property, styleValue]) =>
+        isHandledByAnimationTransforms(property, styleValue)
       )
     );
     return { ...transforms, ...Object.fromEntries(styles) };
@@ -170,20 +205,49 @@ const Keyframe = ({
               id={offsetId}
               value={value.offset}
               placeholder={offsetPlaceholder}
+              disabled={disabled}
               onChange={(offset) => {
                 onChange({ ...value, offset }, false);
               }}
             />
+            {showEasing && (
+              <>
+                <Label htmlFor={easingId}>Easing</Label>
+                <EasingInput
+                  id={easingId}
+                  aria-label="Easing"
+                  value={value.easing}
+                  defaultValue="linear"
+                  disabled={disabled}
+                  getAvailableUnitVariables={getAvailableUnitVariables}
+                  onChange={(easing, isEphemeral) => {
+                    if (easing === undefined && isEphemeral) {
+                      onResetPreview();
+                      return;
+                    }
+                    if (easing === undefined) {
+                      const { easing: _removed, ...rest } = value;
+                      onChange(rest, false);
+                      return;
+                    }
+                    onChange({ ...value, easing }, isEphemeral);
+                  }}
+                />
+              </>
+            )}
           </Grid>
 
           <AnimationTransforms
             styles={value.styles}
+            disabled={disabled}
+            getAvailableUnitVariables={getAvailableUnitVariables}
             onUpdate={(property, newValue, options) => {
               const styles = { ...value.styles, [property]: newValue };
               onChange({ ...value, styles }, options?.isEphemeral ?? false);
             }}
             onDelete={(property, options) => {
               if (options?.isEphemeral === true) {
+                onResetPreview();
                 return;
               }
               const styles = { ...value.styles };
@@ -195,8 +259,9 @@ const Keyframe = ({
           <LocalStyleBlockEditor
             styles={localStyles}
             placeholderText="Add styles"
-            cssVars={$cssVarsMap.get()}
-            availableVariables={$availableVariables.get()}
+            readonly={disabled}
+            cssVars={getCssVars()}
+            availableVariables={getAvailableVariables()}
             onPreview={(styles) => {
               if (styles === undefined) {
                 onResetPreview();
@@ -212,11 +277,11 @@ const Keyframe = ({
       }
     >
       <InteractiveListItem
-        id={offsetPlaceholder.toString()}
+        id={itemId}
         index={index}
         label={
           <Label truncate>
-            {value.offset
+            {value.offset !== undefined
               ? `${roundOffset(value.offset)}%`
               : `auto (${roundOffset(offsetPlaceholder)}%)`}
           </Label>
@@ -225,6 +290,7 @@ const Keyframe = ({
           <Tooltip content="Remove keyframe">
             <SmallIconButton
               variant="destructive"
+              disabled={disabled}
               tabIndex={-1}
               icon={<MinusIcon />}
               onClick={onDelete}
@@ -238,25 +304,39 @@ const Keyframe = ({
 
 export const Keyframes = ({
   value: keyframes,
+  disabled,
+  getCssVars,
+  getAvailableVariables,
+  getAvailableUnitVariables,
+  showEasing = false,
   onChange,
 }: {
   value: AnimationKeyframe[];
+  disabled?: boolean;
+  getCssVars: () => Map<string, string>;
+  getAvailableVariables: () => ReadonlyArray<{ value: string }>;
+  getAvailableUnitVariables: () => VarValue[];
+  showEasing?: boolean;
   onChange: ((value: undefined, isEphemeral: true) => void) &
     ((value: AnimationKeyframe[], isEphemeral: boolean) => void);
 }) => {
-  // To preserve focus on children swap
+  // To preserve focus and FloatingPanel state on reorder, add, and delete
+  const nextKeyRef = useRef(keyframes.length);
   const keyRefs = useRef(
     Array.from({ length: keyframes.length }, (_, index) => index)
   );
 
   if (keyframes.length !== keyRefs.current.length) {
-    keyRefs.current = Array.from(
-      { length: keyframes.length },
-      (_, index) => index
-    );
+    if (keyframes.length > keyRefs.current.length) {
+      while (keyRefs.current.length < keyframes.length) {
+        keyRefs.current.push(nextKeyRef.current++);
+      }
+    } else {
+      keyRefs.current = keyRefs.current.slice(0, keyframes.length);
+    }
   }
 
-  const offsets = calcOffsets(keyframes);
+  const offsets = calcKeyframeOffsets(keyframes);
 
   return (
     <div>
@@ -264,14 +344,15 @@ export const Keyframes = ({
         collapsible={false}
         suffix={
           <SectionTitleButton
+            disabled={disabled}
             tabIndex={0}
             prefix={<PlusIcon />}
             onClick={() => {
+              keyRefs.current = [...keyRefs.current, nextKeyRef.current++];
               onChange(
                 [...keyframes, { offset: undefined, styles: {} }],
                 false
               );
-              keyRefs.current = [...keyRefs.current, keyframes.length];
             }}
           />
         }
@@ -279,41 +360,55 @@ export const Keyframes = ({
         <SectionTitleLabel>Keyframes</SectionTitleLabel>
       </SectionTitle>
       <InteractiveListArrowFocus>
-        {keyframes.map((value, index) => (
-          <Fragment key={keyRefs.current[index]}>
-            <Keyframe
-              value={value}
-              index={index}
-              offsetPlaceholder={offsets[index]}
-              onChange={(newValue, isEphemeral) => {
-                let newValues = [...keyframes];
-                newValues[index] = newValue;
+        {keyframes.map((value, index) => {
+          const stableKey = keyRefs.current[index];
+          return (
+            <Fragment key={stableKey}>
+              <Keyframe
+                itemId={String(stableKey)}
+                value={value}
+                index={index}
+                offsetPlaceholder={offsets[index]}
+                disabled={disabled}
+                getCssVars={getCssVars}
+                getAvailableVariables={getAvailableVariables}
+                getAvailableUnitVariables={getAvailableUnitVariables}
+                showEasing={showEasing && index < keyframes.length - 1}
+                onChange={(newValue, isEphemeral) => {
+                  let newValues = [...keyframes];
+                  newValues[index] = newValue;
 
-                const { offset } = newValue;
-                if (offset === undefined) {
-                  onChange(newValues, isEphemeral);
-                  return;
-                }
+                  const { offset } = newValue;
+                  if (offset === undefined || isEphemeral) {
+                    onChange(newValues, isEphemeral);
+                    return;
+                  }
 
-                const insertionIndex = findInsertionIndex(newValues, index);
-                newValues = moveItem(newValues, index, insertionIndex);
-                keyRefs.current = moveItem(
-                  keyRefs.current,
-                  index,
-                  insertionIndex
-                );
+                  const insertionIndex = findInsertionIndex(newValues, index);
+                  if (insertionIndex !== index) {
+                    newValues = moveItem(newValues, index, insertionIndex);
+                    keyRefs.current = moveItem(
+                      keyRefs.current,
+                      index,
+                      insertionIndex
+                    );
+                  }
 
-                onChange(newValues, isEphemeral);
-              }}
-              onResetPreview={() => onChange(undefined, true)}
-              onDelete={() => {
-                const newValues = [...keyframes];
-                newValues.splice(index, 1);
-                onChange(newValues, false);
-              }}
-            />
-          </Fragment>
-        ))}
+                  onChange(stripFinalKeyframeEasing(newValues), isEphemeral);
+                }}
+                onResetPreview={() => onChange(undefined, true)}
+                onDelete={() => {
+                  const newValues = [...keyframes];
+                  newValues.splice(index, 1);
+                  const nextKeys = [...keyRefs.current];
+                  nextKeys.splice(index, 1);
+                  keyRefs.current = nextKeys;
+                  onChange(stripFinalKeyframeEasing(newValues), false);
+                }}
+              />
+            </Fragment>
+          );
+        })}
       </InteractiveListArrowFocus>
     </div>
   );

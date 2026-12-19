@@ -702,6 +702,18 @@ Commands:
 
 - MCP tool: update-styles {"updates":"styles.json contents"}
 
+## Create and use keyframe animations
+
+Prefer standard CSS strings in `update-styles` instead of hand-writing JSON `StyleValue` objects.
+
+CSS `@keyframes` are standard named global CSS rules and can only be defined on Global Root (`":root"`). Whenever keyframe motion is needed, inspect existing `:root` `@keyframes` with `get-styles` first and reuse a suitable existing definition where possible. Only author a new `@keyframes <name>` rule on `":root"` when no suitable definition exists, then reference its literal name with `animation` or `animation-name` on animated elements. Do not define `@keyframes` on non-root instances, design tokens, or tag styles, and never invent hashes. Structured `{ property, value }` JSON updates on `":root"` remain supported.
+
+Commands:
+
+- MCP tool: get-styles {"instanceIds":[":root"],"propertyFilter":"@keyframes ","verbose":true}
+- MCP tool: get-styles {"instanceIds":[":root"],"property":"@keyframes bounce","verbose":true}
+- MCP tool: update-styles {"updates":[{"instanceId":":root","css":"@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }"},{"instanceId":"<instanceId>","css":"animation: bounce 1s ease-in-out infinite;"}]}
+
 ## Delete local styles
 
 Commands:

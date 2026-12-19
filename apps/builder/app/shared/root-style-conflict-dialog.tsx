@@ -1,7 +1,12 @@
 import { atom } from "nanostores";
 import { useStore } from "@nanostores/react";
-import { hyphenateProperty, toValue } from "@webstudio-is/css-engine";
+import {
+  hyphenateProperty,
+  isKeyframesProperty,
+  toValue,
+} from "@webstudio-is/css-engine";
 import type {
+  FragmentRootStyleConflictResolution,
   RootStyleConflict,
   RootStyleConflictResolution,
 } from "@webstudio-is/project-build/runtime";
@@ -10,12 +15,15 @@ import { ConflictResolutionDialog } from "./conflict-resolution-dialog";
 export type RootStyleConflictDialogResult =
   | RootStyleConflictResolution
   | "cancel";
+export type FragmentRootStyleConflictDialogResult =
+  | FragmentRootStyleConflictResolution
+  | "cancel";
 export type RootStyleConflictDialogConflict = Pick<
   RootStyleConflict,
   "existingStyle" | "incomingStyle"
 > & { breakpointLabel: string };
 
-const conflictResolutionOptions = [
+const baseConflictResolutionOptions = [
   {
     value: "ours",
     label: "Keep existing",
@@ -32,23 +40,58 @@ const conflictResolutionOptions = [
   description: string;
 }>;
 
+const keyframeConflictResolutionOptions = [
+  ...baseConflictResolutionOptions,
+  {
+    value: "keepBoth",
+    label: "Keep both",
+    description:
+      "Keep existing keyframes and rename incoming conflicting keyframes",
+  },
+] as const satisfies ReadonlyArray<{
+  value: FragmentRootStyleConflictResolution;
+  label: string;
+  description: string;
+}>;
+
 type DialogState =
   | {
       conflicts: RootStyleConflictDialogConflict[];
-      resolution: RootStyleConflictResolution;
-      resolve: (result: RootStyleConflictDialogResult) => void;
+      allowKeepBoth: boolean;
+      resolution: FragmentRootStyleConflictResolution;
+      resolve: (result: FragmentRootStyleConflictDialogResult) => void;
     }
   | undefined;
 
 const $dialogState = atom<DialogState>(undefined);
 
-export const showRootStyleConflictDialog = (
-  conflicts: RootStyleConflictDialogConflict[]
-): Promise<RootStyleConflictDialogResult> =>
+type ShowRootStyleConflictDialog = {
+  (
+    conflicts: RootStyleConflictDialogConflict[]
+  ): Promise<RootStyleConflictDialogResult>;
+  (
+    conflicts: RootStyleConflictDialogConflict[],
+    options: { allowKeepBoth?: false }
+  ): Promise<RootStyleConflictDialogResult>;
+  (
+    conflicts: RootStyleConflictDialogConflict[],
+    options: { allowKeepBoth: true }
+  ): Promise<FragmentRootStyleConflictDialogResult>;
+};
+
+export const showRootStyleConflictDialog: ShowRootStyleConflictDialog = ((
+  conflicts: RootStyleConflictDialogConflict[],
+  options?: { allowKeepBoth?: boolean }
+): Promise<FragmentRootStyleConflictDialogResult> =>
   new Promise((resolve) => {
     $dialogState.get()?.resolve("cancel");
-    $dialogState.set({ conflicts, resolution: "ours", resolve });
-  });
+    $dialogState.set({
+      conflicts,
+      allowKeepBoth: options?.allowKeepBoth === true,
+      resolution: "ours",
+      resolve,
+    });
+  })) as ShowRootStyleConflictDialog;
 
 export const RootStyleConflictDialog = () => {
   const dialogState = useStore($dialogState);
@@ -56,7 +99,7 @@ export const RootStyleConflictDialog = () => {
     return;
   }
 
-  const { conflicts, resolution, resolve } = dialogState;
+  const { conflicts, allowKeepBoth, resolution, resolve } = dialogState;
   const handleClose = () => {
     if ($dialogState.get()?.resolve === resolve) {
       $dialogState.set(undefined);
@@ -69,6 +112,15 @@ export const RootStyleConflictDialog = () => {
   if (conflicts.length === 0) {
     return null;
   }
+
+  const canKeepBoth =
+    allowKeepBoth &&
+    conflicts.some((conflict) =>
+      isKeyframesProperty(conflict.incomingStyle.property)
+    );
+  const options = canKeepBoth
+    ? keyframeConflictResolutionOptions
+    : baseConflictResolutionOptions;
 
   return (
     <ConflictResolutionDialog
@@ -88,11 +140,12 @@ export const RootStyleConflictDialog = () => {
         })
         .join("; ")}
       resolution={resolution}
-      options={conflictResolutionOptions}
+      options={options}
       onResolutionChange={(nextResolution) => {
         if ($dialogState.get()?.resolve === resolve) {
           $dialogState.set({
             conflicts,
+            allowKeepBoth,
             resolution: nextResolution,
             resolve,
           });

@@ -1,17 +1,23 @@
 import { useMemo, useRef } from "react";
 import type { HtmlTags } from "@webstudio-is/html-data";
-import { computed, type ReadableAtom } from "nanostores";
+import { atom, computed, type ReadableAtom } from "nanostores";
 import { useStore } from "@nanostores/react";
 import { propertiesData } from "@webstudio-is/css-data";
 import {
   compareMedia,
+  getKeyframesName,
   hyphenateProperty,
+  isKeyframesProperty,
+  isStatelessKeyframesState,
   toValue,
   toVarFallback,
   type CssProperty,
+  type KeyframesProperty,
+  type KeyframesValue,
   type StyleValue,
   type VarValue,
 } from "@webstudio-is/css-engine";
+import { isBaseWidthBreakpoint } from "@webstudio-is/project-build/runtime";
 import {
   getHtmlTagFromInstance,
   ROOT_INSTANCE_ID,
@@ -26,9 +32,14 @@ import {
   $registeredComponentMetas,
   $propsIndex,
   $selectedBreakpoint,
+  $selectedBreakpointId,
   $selectedInstanceStates,
   $selectedInstanceStatesByInstanceId,
+  $selectedInstanceStyleSources,
   $selectedOrLastStyleSourceSelector,
+  $selectedStyleSources,
+  $selectedStyleState,
+  selectInstance,
 } from "~/shared/nano-states";
 import { $breakpoints } from "~/shared/sync/data-stores";
 import {
@@ -345,6 +356,298 @@ export const $computedStyleDeclarations = computed(
       computedStyles.set(property, computedStyleDecl);
     }
     return Array.from(computedStyles.values());
+  }
+);
+
+export const defaultKeyframesValue: KeyframesValue = {
+  type: "keyframes",
+  value: [
+    { offset: 0, styles: {} },
+    { offset: 1, styles: {} },
+  ],
+};
+
+export const doesBreakpointApplyTo = (
+  defBreakpointId: string,
+  targetBreakpointId: string,
+  breakpoints: ReadonlyMap<string, Breakpoint>
+): boolean => {
+  if (defBreakpointId === targetBreakpointId) {
+    return true;
+  }
+  const defBp = breakpoints.get(defBreakpointId);
+  if (defBp === undefined) {
+    return false;
+  }
+  if (isBaseWidthBreakpoint(defBp)) {
+    return true;
+  }
+  const targetBp = breakpoints.get(targetBreakpointId);
+  if (targetBp === undefined) {
+    return false;
+  }
+  if (defBp.condition !== undefined) {
+    return (
+      targetBp.condition !== undefined &&
+      defBp.condition.trim() === targetBp.condition.trim()
+    );
+  }
+  if (targetBp.condition !== undefined) {
+    return false;
+  }
+  if (
+    defBp.minWidth !== undefined &&
+    (targetBp.minWidth === undefined || targetBp.minWidth < defBp.minWidth)
+  ) {
+    return false;
+  }
+  if (
+    defBp.maxWidth !== undefined &&
+    (targetBp.maxWidth === undefined || targetBp.maxWidth > defBp.maxWidth)
+  ) {
+    return false;
+  }
+  return true;
+};
+
+export type GlobalKeyframe = {
+  name: string;
+  property: KeyframesProperty;
+  value: KeyframesValue;
+  declaration: ComputedStyleDecl;
+};
+
+export const getRootLocalStyleSourceIds = (
+  styleSourceSelections: ReadonlyMap<string, { values: string[] }>,
+  styleSources: ReadonlyMap<string, { type: string }>
+): string[] =>
+  (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []).filter(
+    (id) => styleSources.get(id)?.type === "local"
+  );
+
+export const $globalKeyframes = computed(
+  [
+    $styleObjectModel,
+    $selectedInstancePathWithRoot,
+    $selectedOrLastStyleSourceSelector,
+    $matchingBreakpoints,
+    $breakpoints,
+    $selectedBreakpoint,
+    $styleSourceSelections,
+    $styleSources,
+    $styles,
+  ],
+  (
+    model,
+    instancePath,
+    styleSourceSelector,
+    matchingBreakpoints,
+    breakpoints,
+    selectedBreakpoint,
+    styleSourceSelections,
+    styleSources,
+    styles
+  ): GlobalKeyframe[] => {
+    const allRootStyleSourceOrder =
+      styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? [];
+    const rootLocalStyleSourceOrder = getRootLocalStyleSourceIds(
+      styleSourceSelections,
+      styleSources
+    );
+    if (rootLocalStyleSourceOrder.length === 0) {
+      return [];
+    }
+    const rootLocalStyleSourceSet = new Set(rootLocalStyleSourceOrder);
+    const applicableBreakpoints =
+      selectedBreakpoint === undefined
+        ? matchingBreakpoints
+        : matchingBreakpoints.filter((bpId) =>
+            doesBreakpointApplyTo(bpId, selectedBreakpoint.id, breakpoints)
+          );
+    const applicableBreakpointSet = new Set(applicableBreakpoints);
+    const selectedInstanceId = instancePath?.[0]?.instance.id;
+    const rootStyleSourceId =
+      selectedInstanceId === ROOT_INSTANCE_ID
+        ? styleSourceSelector?.styleSourceId
+        : undefined;
+    const propertiesByName = new Map<string, KeyframesProperty>();
+    for (const styleDecl of styles.values()) {
+      if (
+        !rootLocalStyleSourceSet.has(styleDecl.styleSourceId) ||
+        !applicableBreakpointSet.has(styleDecl.breakpointId) ||
+        !isKeyframesProperty(styleDecl.property) ||
+        styleDecl.value.type !== "keyframes" ||
+        !isStatelessKeyframesState(styleDecl.state)
+      ) {
+        continue;
+      }
+      const name = getKeyframesName(styleDecl.property);
+      if (!propertiesByName.has(name)) {
+        propertiesByName.set(name, styleDecl.property);
+      }
+    }
+    if (propertiesByName.size === 0) {
+      return [];
+    }
+    let contextModel = model;
+    if (applicableBreakpoints.length !== model.matchingBreakpoints.length) {
+      contextModel = {
+        ...contextModel,
+        matchingBreakpoints: applicableBreakpoints,
+      };
+    }
+    if (rootLocalStyleSourceOrder.length !== allRootStyleSourceOrder.length) {
+      const nextSelections = new Map(contextModel.styleSourceSelections);
+      nextSelections.set(ROOT_INSTANCE_ID, {
+        instanceId: ROOT_INSTANCE_ID,
+        values: rootLocalStyleSourceOrder,
+      });
+      contextModel = {
+        ...contextModel,
+        styleSourceSelections: nextSelections,
+      };
+    }
+    const sortedEntries = Array.from(propertiesByName.entries()).sort(
+      ([nameA], [nameB]) => propertyNameCollator.compare(nameA, nameB)
+    );
+    const globalKeyframes: GlobalKeyframe[] = [];
+    for (const [name, property] of sortedEntries) {
+      const declaration = getComputedStyleDecl({
+        model: contextModel,
+        instanceSelector: [ROOT_INSTANCE_ID],
+        styleSourceId: rootStyleSourceId,
+        state: undefined,
+        property,
+      });
+      if (declaration.cascadedValue.type === "keyframes") {
+        globalKeyframes.push({
+          name,
+          property,
+          value: declaration.cascadedValue,
+          declaration,
+        });
+      }
+    }
+    return globalKeyframes;
+  }
+);
+
+export type KeyframesFocusRequest = {
+  id: number;
+  name?: string;
+};
+
+let nextKeyframesFocusRequestId = 0;
+
+export const $keyframesFocusRequest = atom<KeyframesFocusRequest | undefined>(
+  undefined
+);
+
+export const jumpToGlobalRootKeyframes = (keyframeName?: string) => {
+  const breakpoints = $breakpoints.get();
+  const rootLocalStyleSourceIds = new Set(
+    getRootLocalStyleSourceIds(
+      $styleSourceSelections.get(),
+      $styleSources.get()
+    )
+  );
+  const matchingDefinitions =
+    keyframeName === undefined
+      ? []
+      : Array.from($styles.get().values()).filter(
+          (styleDecl) =>
+            styleDecl.property === `@keyframes ${keyframeName}` &&
+            styleDecl.value.type === "keyframes" &&
+            styleDecl.value.hidden !== true &&
+            isStatelessKeyframesState(styleDecl.state) &&
+            rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
+            breakpoints.has(styleDecl.breakpointId)
+        );
+  let matchingDefinition = matchingDefinitions[0];
+  if (matchingDefinitions.length > 1) {
+    const selectedBreakpointId = $selectedBreakpointId.get();
+    const matchingBreakpoints = $matchingBreakpoints.get();
+    const exactMatch =
+      selectedBreakpointId === undefined
+        ? undefined
+        : matchingDefinitions.find(
+            (styleDecl) => styleDecl.breakpointId === selectedBreakpointId
+          );
+    if (exactMatch !== undefined) {
+      matchingDefinition = exactMatch;
+    } else {
+      let cascadedMatch: (typeof matchingDefinitions)[number] | undefined;
+      if (selectedBreakpointId !== undefined) {
+        for (let i = matchingBreakpoints.length - 1; i >= 0; i -= 1) {
+          const bpId = matchingBreakpoints[i];
+          if (doesBreakpointApplyTo(bpId, selectedBreakpointId, breakpoints)) {
+            const candidate = matchingDefinitions.find(
+              (styleDecl) => styleDecl.breakpointId === bpId
+            );
+            if (candidate !== undefined) {
+              cascadedMatch = candidate;
+              break;
+            }
+          }
+        }
+      }
+      matchingDefinition =
+        cascadedMatch ??
+        matchingDefinitions.find((styleDecl) => {
+          const bp = breakpoints.get(styleDecl.breakpointId);
+          return bp !== undefined && isBaseWidthBreakpoint(bp);
+        }) ??
+        matchingDefinitions[0];
+    }
+  }
+  selectInstance([ROOT_INSTANCE_ID]);
+  const rootLocalStyleSource = $selectedInstanceStyleSources
+    .get()
+    .find(
+      (styleSource) =>
+        styleSource.type === "local" &&
+        (matchingDefinition === undefined ||
+          styleSource.id === matchingDefinition.styleSourceId)
+    );
+  const nextSelectedStyleSources = new Map($selectedStyleSources.get());
+  if (rootLocalStyleSource !== undefined) {
+    nextSelectedStyleSources.set(ROOT_INSTANCE_ID, rootLocalStyleSource.id);
+  } else {
+    nextSelectedStyleSources.delete(ROOT_INSTANCE_ID);
+  }
+  $selectedStyleSources.set(nextSelectedStyleSources);
+  $selectedStyleState.set(undefined);
+  if (matchingDefinition?.breakpointId !== undefined) {
+    $selectedBreakpointId.set(matchingDefinition.breakpointId);
+  }
+  nextKeyframesFocusRequestId += 1;
+  $keyframesFocusRequest.set({
+    id: nextKeyframesFocusRequestId,
+    name: matchingDefinition === undefined ? undefined : keyframeName,
+  });
+};
+
+export const $availableKeyframeNames = computed(
+  [$breakpoints, $styleSourceSelections, $styleSources, $styles],
+  (breakpoints, styleSourceSelections, styleSources, styles): string[] => {
+    const rootLocalStyleSourceIds = new Set(
+      getRootLocalStyleSourceIds(styleSourceSelections, styleSources)
+    );
+    const names = new Set<string>();
+    for (const styleDecl of styles.values()) {
+      if (
+        !rootLocalStyleSourceIds.has(styleDecl.styleSourceId) ||
+        !breakpoints.has(styleDecl.breakpointId) ||
+        !isKeyframesProperty(styleDecl.property) ||
+        styleDecl.value.type !== "keyframes" ||
+        styleDecl.value.hidden === true ||
+        !isStatelessKeyframesState(styleDecl.state)
+      ) {
+        continue;
+      }
+      names.add(getKeyframesName(styleDecl.property));
+    }
+    return Array.from(names).sort(propertyNameCollator.compare);
   }
 );
 

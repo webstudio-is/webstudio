@@ -6,6 +6,7 @@ import {
   isBareCssStylesheet,
   parseClassBasedSelector,
   parseCss,
+  parseCssKeyframes,
   parseSingleCssDeclaration,
   parseMediaQuery,
 } from "./parse-css";
@@ -27,6 +28,14 @@ test("single declaration parser rejects recovered syntax errors", () => {
   expect(
     parseSingleCssDeclaration("color:rgb(1, 2, 3", "color").errors.length
   ).toBeGreaterThan(0);
+});
+
+test("rejects non-standard :local() keyframe syntax", () => {
+  const css =
+    "@keyframes :local(fade-in) { from { opacity: 0; } to { opacity: 1; } }";
+
+  expect(hasCssSyntaxError(css)).toBe(true);
+  expect(parseCssKeyframes(css, new Map())).toEqual([]);
 });
 
 test.each([
@@ -167,6 +176,19 @@ describe("Parse CSS", () => {
       hasUnsupportedCssTemplateRules(
         "@keyframes fade { from { opacity: 0 } to { opacity: 1 } }"
       )
+    ).toBe(false);
+    expect(
+      hasUnsupportedCssTemplateRules(
+        "@media (min-width: 768px) { @keyframes fade { from { opacity: 0 } } }"
+      )
+    ).toBe(false);
+    expect(
+      hasUnsupportedCssTemplateRules(
+        "@keyframes 123bad { from { opacity: 0 } }"
+      )
+    ).toBe(true);
+    expect(
+      hasUnsupportedCssTemplateRules("@keyframes fade { .bad { opacity: 0 } }")
     ).toBe(true);
     expect(
       hasUnsupportedCssTemplateRules(
@@ -174,10 +196,54 @@ describe("Parse CSS", () => {
       )
     ).toBe(true);
     expect(
-      hasUnsupportedCssTemplateRules(
-        "@media (min-width: 768px) { @keyframes fade { from { opacity: 0 } } }"
-      )
+      hasUnsupportedCssTemplateRules("@supports (display: grid) { color: red }")
     ).toBe(true);
+    expect(
+      hasUnsupportedCssTemplateRules('@import "https://example.com/a.css";')
+    ).toBe(true);
+  });
+
+  test("preserves declarations following @keyframes inside a rule without leaking stop custom properties", () => {
+    expect(
+      parseCss(
+        ".styles { --op: 1; @keyframes fade { from { --op: 0; opacity: var(--op); } to { opacity: 1; } } animation-name: fade; border-color: rgb(0 0 0 / var(--op)); }",
+        new Map()
+      ).styles
+    ).toEqual(
+      expect.arrayContaining([
+        {
+          selector: ".styles",
+          property: "animation-name",
+          value: { type: "unparsed", value: "fade" },
+        },
+        {
+          selector: ".styles",
+          property: "border-top-color",
+          value: {
+            type: "color",
+            colorSpace: "srgb",
+            components: [0, 0, 0],
+            alpha: 1,
+          },
+        },
+      ])
+    );
+  });
+
+  test("normalizes case-insensitive @media only screen and px width units", () => {
+    expect(
+      parseCss(
+        ".styles { @media only screen and (MAX-WIDTH: 767PX) { color: blue; } }",
+        new Map()
+      ).styles
+    ).toEqual([
+      {
+        breakpoint: "(max-width:767px)",
+        selector: ".styles",
+        property: "color",
+        value: { type: "keyword", value: "blue" },
+      },
+    ]);
   });
 
   test("longhand property name with keyword value", () => {
@@ -2082,6 +2148,24 @@ test("transition with unresolved vars keeps the authored shorthand", () => {
   ]);
 });
 
+test("animation with unresolved vars keeps the authored shorthand", () => {
+  const result = parseCss(
+    ".box { animation: pendulum var(--time-1) ease-in-out infinite; }",
+    new Map()
+  );
+
+  expect(result.errors).toEqual([]);
+  expect(result.styles).toEqual([
+    expect.objectContaining({
+      property: "animation",
+      value: {
+        type: "unparsed",
+        value: "pendulum var(--time-1) ease-in-out infinite",
+      },
+    }),
+  ]);
+});
+
 // ─── Comprehensive var() substitution in shorthands ───────────────────────────
 
 const u = (value: number, unit: string) =>
@@ -2876,6 +2960,475 @@ describe("parseCss — external cssVars parameter", () => {
     expect(bMarginTop?.value).toEqual(
       expect.objectContaining({ type: "var", value: "w" })
     );
+  });
+
+  test("preserveShorthandVariables preserves authored var() shorthands without corruption", () => {
+    // Multi-var ambiguous shorthand keeps original shorthand (same-rule or external)
+    for (const css of [
+      `.x { --w: 2px; --c: red; border: var(--w) solid var(--c); }`,
+      `.x { --w: 2px; border: var(--w) solid var(--c); }`,
+      `.x { border: var(--w) solid var(--c); }`,
+    ]) {
+      const parsed = parseCss(css, new Map(), undefined, {
+        preserveShorthandVariables: true,
+      });
+      expect(parsed.errors, css).toEqual([]);
+      expect(
+        parsed.styles.find((d) => String(d.property) === "border")?.value,
+        css
+      ).toEqual({ type: "unparsed", value: "var(--w) solid var(--c)" });
+      expect(
+        parsed.styles.some((d) => d.property.startsWith("border-top-")),
+        css
+      ).toBe(false);
+    }
+
+    // Unambiguous single-missing-slot border with nested var() fallback expands cleanly
+    const withFallback = parseCss(
+      `.x { --c: red; border: 1px solid var(--c, var(--fallback)); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(withFallback.errors).toEqual([]);
+    for (const side of ["top", "right", "bottom", "left"]) {
+      expect(
+        withFallback.styles.find((d) => d.property === `border-${side}-width`)
+          ?.value
+      ).toEqual({ type: "unit", value: 1, unit: "px" });
+      expect(
+        withFallback.styles.find((d) => d.property === `border-${side}-style`)
+          ?.value
+      ).toEqual({ type: "keyword", value: "solid" });
+      expect(
+        withFallback.styles.find((d) => d.property === `border-${side}-color`)
+          ?.value
+      ).toEqual({
+        type: "var",
+        value: "c",
+        fallback: { type: "unparsed", value: "var(--fallback)" },
+      });
+    }
+
+    // Positional padding with identical resolved values preserves distinct vars per axis
+    const sameValueVars = parseCss(
+      `.x { --py: 10px; --px: 10px; padding: var(--py) var(--px); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(sameValueVars.errors).toEqual([]);
+    expect(
+      sameValueVars.styles.find((d) => d.property === "padding-top")?.value
+    ).toEqual({ type: "var", value: "py" });
+    expect(
+      sameValueVars.styles.find((d) => d.property === "padding-bottom")?.value
+    ).toEqual({ type: "var", value: "py" });
+    expect(
+      sameValueVars.styles.find((d) => d.property === "padding-right")?.value
+    ).toEqual({ type: "var", value: "px" });
+    expect(
+      sameValueVars.styles.find((d) => d.property === "padding-left")?.value
+    ).toEqual({ type: "var", value: "px" });
+
+    // Multi-token single var on a box shorthand keeps original shorthand
+    const multiTokenPadding = parseCss(
+      `.x { --space: 10px 20px; padding: var(--space); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(multiTokenPadding.errors).toEqual([]);
+    expect(
+      multiTokenPadding.styles.find((d) => String(d.property) === "padding")
+        ?.value
+    ).toEqual({ type: "unparsed", value: "var(--space)" });
+
+    // Finding 1: background gradient shorthand with var() never writes the entire
+    // shorthand into background-image
+    const bgGradient = parseCss(
+      `.x { --a: red; --b: blue; background: linear-gradient(var(--a), var(--b)) center / cover no-repeat; }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(bgGradient.errors).toEqual([]);
+    expect(
+      bgGradient.styles.find((d) => String(d.property) === "background")?.value
+    ).toEqual({
+      type: "unparsed",
+      value: "linear-gradient(var(--a),var(--b)) center/cover no-repeat",
+    });
+    expect(
+      bgGradient.styles.find((d) => d.property === "background-image")
+    ).toBeUndefined();
+
+    // Finding 2: multiple var()s targeting one longhand preserve every var reference
+    const borderRadius = parseCss(
+      `.x { --rx: 4px; --ry: 8px; border-radius: var(--rx) / var(--ry); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(borderRadius.errors).toEqual([]);
+    for (const corner of [
+      "top-left",
+      "top-right",
+      "bottom-right",
+      "bottom-left",
+    ]) {
+      expect(
+        borderRadius.styles.find(
+          (d) => d.property === `border-${corner}-radius`
+        )?.value
+      ).toEqual({
+        type: "tuple",
+        value: [
+          { type: "var", value: "rx" },
+          { type: "var", value: "ry" },
+        ],
+      });
+    }
+
+    const multiAnimation = parseCss(
+      `.x { --d1: 1s; --d2: 2s; animation: fade var(--d1), slide var(--d2); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(multiAnimation.errors).toEqual([]);
+    expect(
+      multiAnimation.styles.find((d) => String(d.property) === "animation")
+        ?.value
+    ).toEqual({
+      type: "unparsed",
+      value: "fade var(--d1),slide var(--d2)",
+    });
+
+    const multiTransition = parseCss(
+      `.x { --d1: 150ms; --d2: 300ms; transition: opacity var(--d1), transform var(--d2); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(multiTransition.errors).toEqual([]);
+    expect(
+      multiTransition.styles.find((d) => String(d.property) === "transition")
+        ?.value
+    ).toEqual({
+      type: "unparsed",
+      value: "opacity var(--d1),transform var(--d2)",
+    });
+
+    const multiBgSize = parseCss(
+      `.x { --w: 100px; --h: 50px; background: url(a.png) center / var(--w) var(--h) no-repeat; }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(multiBgSize.errors).toEqual([]);
+    expect(
+      multiBgSize.styles.find((d) => String(d.property) === "background")?.value
+    ).toEqual({
+      type: "unparsed",
+      value: "url(a.png)center/var(--w) var(--h) no-repeat",
+    });
+
+    // Finding 3: keyword-valued vars never corrupt sibling or default-reset longhands
+    const marginAuto = parseCss(
+      `.x { --y: auto; margin: var(--y) auto; }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(marginAuto.errors).toEqual([]);
+    expect(
+      marginAuto.styles.find((d) => d.property === "margin-top")?.value
+    ).toEqual({ type: "var", value: "y" });
+    expect(
+      marginAuto.styles.find((d) => d.property === "margin-right")?.value
+    ).toEqual({ type: "keyword", value: "auto" });
+    expect(
+      marginAuto.styles.find((d) => d.property === "margin-bottom")?.value
+    ).toEqual({ type: "var", value: "y" });
+    expect(
+      marginAuto.styles.find((d) => d.property === "margin-left")?.value
+    ).toEqual({ type: "keyword", value: "auto" });
+
+    const insetAuto = parseCss(
+      `.x { --y: auto; inset: var(--y) auto; }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(insetAuto.errors).toEqual([]);
+    expect(insetAuto.styles.find((d) => d.property === "top")?.value).toEqual({
+      type: "var",
+      value: "y",
+    });
+    expect(insetAuto.styles.find((d) => d.property === "right")?.value).toEqual(
+      { type: "keyword", value: "auto" }
+    );
+    expect(
+      insetAuto.styles.find((d) => d.property === "bottom")?.value
+    ).toEqual({ type: "var", value: "y" });
+    expect(insetAuto.styles.find((d) => d.property === "left")?.value).toEqual({
+      type: "keyword",
+      value: "auto",
+    });
+
+    const placeItemsCenter = parseCss(
+      `.x { --align: center; place-items: var(--align) center; }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(placeItemsCenter.errors).toEqual([]);
+    expect(
+      placeItemsCenter.styles.find((d) => d.property === "align-items")?.value
+    ).toEqual({ type: "var", value: "align" });
+    expect(
+      placeItemsCenter.styles.find((d) => d.property === "justify-items")?.value
+    ).toEqual({ type: "keyword", value: "center" });
+
+    const animationNormal = parseCss(
+      `.x { --dir: normal; animation: var(--dir) 1s fade; }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(animationNormal.errors).toEqual([]);
+    expect(
+      animationNormal.styles.find((d) => String(d.property) === "animation")
+        ?.value
+    ).toEqual({ type: "unparsed", value: "var(--dir) 1s fade" });
+    expect(
+      animationNormal.styles.find((d) => d.property === "animation-range-start")
+    ).toBeUndefined();
+    expect(
+      animationNormal.styles.find((d) => d.property === "animation-range-end")
+    ).toBeUndefined();
+
+    // Unclosed var() / unterminated string inside shorthand is not silently accepted
+    const unclosedVar = parseCss(
+      `.x { border: 1px solid var(--c }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(
+      unclosedVar.styles.length === 0 ||
+        unclosedVar.styles.some((d) => d.value.type === "invalid")
+    ).toBe(true);
+
+    const badStringVar = parseCss(
+      `.x { border: 1px solid var(--c, "unterminated\n"); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(badStringVar.styles.some((d) => d.value.type === "invalid")).toBe(
+      true
+    );
+  });
+
+  test("preserveShorthandVariables preserves multi-token shorthands when any top-level var() resolves to zero, multiple, or slash tokens", () => {
+    const cases: Array<{
+      label: string;
+      css: string;
+      cssVars?: Map<string, string>;
+      property: string;
+      expectedValue: string;
+      forbiddenPrefix: string;
+    }> = [
+      {
+        label: "padding with multi-token var",
+        css: `.x { --pair: 10px 20px; padding: var(--pair) 30px; }`,
+        property: "padding",
+        expectedValue: "var(--pair) 30px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "margin with multi-token var",
+        css: `.x { --pair: 4px 8px; margin: 2px var(--pair); }`,
+        property: "margin",
+        expectedValue: "2px var(--pair)",
+        forbiddenPrefix: "margin-",
+      },
+      {
+        label: "padding with empty same-rule custom property",
+        css: `.x { --empty: ; padding: var(--empty) 10px; }`,
+        property: "padding",
+        expectedValue: "var(--empty) 10px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "margin with empty external custom property",
+        css: `.x { margin: var(--empty) 10px; }`,
+        cssVars: new Map([["--empty", ""]]),
+        property: "margin",
+        expectedValue: "var(--empty) 10px",
+        forbiddenPrefix: "margin-",
+      },
+      {
+        label: "border-radius with slash-containing multi-token var",
+        css: `.x { --radii: 4px / 8px; border-radius: var(--radii) 12px; }`,
+        property: "border-radius",
+        expectedValue: "var(--radii) 12px",
+        forbiddenPrefix: "border-top-left-radius",
+      },
+      {
+        label: "border-radius with standalone slash var",
+        css: `.x { --slash: /; border-radius: 4px var(--slash) 8px; }`,
+        property: "border-radius",
+        expectedValue: "4px var(--slash) 8px",
+        forbiddenPrefix: "border-top-left-radius",
+      },
+      {
+        label: "padding with multi-token inline fallback",
+        css: `.x { padding: var(--missing, 10px 20px) 30px; }`,
+        property: "padding",
+        expectedValue: "var(--missing, 10px 20px) 30px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "padding with empty inline fallback",
+        css: `.x { padding: var(--missing, ) 10px; }`,
+        property: "padding",
+        expectedValue: "var(--missing, ) 10px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "border-radius with slash inline fallback",
+        css: `.x { border-radius: 4px var(--missing, / 8px); }`,
+        property: "border-radius",
+        expectedValue: "4px var(--missing, / 8px)",
+        forbiddenPrefix: "border-top-left-radius",
+      },
+      {
+        label: "padding with uppercase VAR() and multi-token value",
+        css: `.x { --pair: 10px 20px; padding: VAR(--pair) 30px; }`,
+        property: "padding",
+        expectedValue: "VAR(--pair) 30px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "padding with uppercase VAR() fallback containing var()",
+        css: `.x { --pair: 10px 20px; padding: VAR(--pair, var(--fallback)); }`,
+        property: "padding",
+        expectedValue: "VAR(--pair, var(--fallback))",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "margin with transitive uppercase VAR()",
+        css: `.x { --a: VAR(--b); --b: 10px 20px; margin: var(--a) 30px; }`,
+        property: "margin",
+        expectedValue: "var(--a) 30px",
+        forbiddenPrefix: "margin-",
+      },
+      {
+        label: "padding with partially resolved multi-token var()",
+        css: `.x { --a: 10px var(--missing); padding: var(--a); }`,
+        property: "padding",
+        expectedValue: "var(--a)",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label:
+          "padding with partially resolved multi-token var() and sibling token",
+        css: `.x { --a: var(--missing) 20px; padding: var(--a) 30px; }`,
+        property: "padding",
+        expectedValue: "var(--a) 30px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label: "border-radius with partially resolved slash var()",
+        css: `.x { --a: var(--missing) / 20px; border-radius: 4px var(--a); }`,
+        property: "border-radius",
+        expectedValue: "4px var(--a)",
+        forbiddenPrefix: "border-top-left-radius",
+      },
+      {
+        label: "padding with nested fallback alias partially resolving",
+        css: `.x { --a: 10px var(--missing); padding: var(--outer, var(--a)) 30px; }`,
+        property: "padding",
+        expectedValue: "var(--outer, var(--a)) 30px",
+        forbiddenPrefix: "padding-",
+      },
+      {
+        label:
+          "border-radius with nested fallback alias partially resolving to slash",
+        css: `.x { --a: var(--missing) / 20px; border-radius: 4px var(--outer, var(--a)); }`,
+        property: "border-radius",
+        expectedValue: "4px var(--outer, var(--a))",
+        forbiddenPrefix: "border-top-left-radius",
+      },
+      {
+        label: "padding with transitive nested fallback alias",
+        css: `.x { --outer: var(--inner, var(--a)); --a: 10px var(--missing); padding: var(--outer); }`,
+        property: "padding",
+        expectedValue: "var(--outer)",
+        forbiddenPrefix: "padding-",
+      },
+    ];
+
+    for (const {
+      label,
+      css,
+      cssVars = new Map(),
+      property,
+      expectedValue,
+      forbiddenPrefix,
+    } of cases) {
+      const parsed = parseCss(css, cssVars, undefined, {
+        preserveShorthandVariables: true,
+      });
+      expect(parsed.errors, label).toEqual([]);
+      expect(
+        parsed.styles.find((d) => String(d.property) === property)?.value,
+        label
+      ).toEqual({ type: "unparsed", value: expectedValue });
+      expect(
+        parsed.styles.some((d) => d.property.startsWith(forbiddenPrefix)),
+        label
+      ).toBe(false);
+    }
+
+    // Simple unknown external variable remains exact single token and expands safely
+    const unknownExternal = parseCss(
+      `.x { padding: var(--missing); }`,
+      new Map(),
+      undefined,
+      { preserveShorthandVariables: true }
+    );
+    expect(unknownExternal.errors).toEqual([]);
+    expect(
+      unknownExternal.styles.find((d) => String(d.property) === "padding")
+    ).toBeUndefined();
+    for (const side of ["top", "right", "bottom", "left"]) {
+      expect(
+        unknownExternal.styles.find((d) => d.property === `padding-${side}`)
+          ?.value
+      ).toEqual({ type: "var", value: "missing" });
+    }
+  });
+
+  test("parseCss marks duplicate-token border side and outline shorthands invalid", () => {
+    for (const [property, value] of [
+      ["border-top", "1px 2px solid red"],
+      ["border-top", "1px solid dashed red"],
+      ["border-top", "1px solid red blue"],
+      ["outline", "1px 2px solid red"],
+    ] as const) {
+      const parsed = parseCss(`.x { ${property}: ${value}; }`, new Map());
+      expect(parsed.styles, `${property}: ${value}`).toEqual([
+        {
+          selector: ".x",
+          property,
+          value: { type: "invalid", value },
+        },
+      ]);
+    }
   });
 
   const unsupportedFixtures = propertyVarTestFixtures.filter(

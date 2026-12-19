@@ -20,8 +20,14 @@ import {
   $temporaryTagStyleId,
 } from "~/shared/nano-states";
 import { $allSelectedInstanceSelectors } from "~/shared/nano-states/instance-selection";
-import { $breakpoints, $instances, $styles } from "~/shared/sync/data-stores";
-import { __testing__, mountStyles } from "./styles";
+import {
+  $breakpoints,
+  $instances,
+  $styles,
+  $styleSources,
+  $styleSourceSelections,
+} from "~/shared/sync/data-stores";
+import { __testing__, mountStyles, subscribeStyles } from "./styles";
 
 const {
   getEphemeralProperty,
@@ -1242,4 +1248,479 @@ describe("simulateConditionBreakpoints", () => {
     // Empty condition doesn't parse, so it passes through unchanged
     expect(result.get("empty")).toEqual(emptyCondition);
   });
+});
+
+test("canvas styles emit Global Root local @keyframes and ignore token, non-root, tag, and stateful @keyframes", async () => {
+  const previous = {
+    breakpoints: $breakpoints.get(),
+    styleSources: $styleSources.get(),
+    styleSourceSelections: $styleSourceSelections.get(),
+    styles: $styles.get(),
+  };
+  mountStyles();
+  const unsubscribe = subscribeStyles();
+  try {
+    const kfValue: Extract<StyleDecl["value"], { type: "keyframes" }> = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    };
+    const rootGlobalKf = createStyleDecl({
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fadeIn",
+      value: kfValue,
+    });
+    const rootMobileKf = createStyleDecl({
+      styleSourceId: "root-local",
+      breakpointId: "mobile",
+      property: "@keyframes mobilePop",
+      value: kfValue,
+    });
+    const rootStatefulKf = createStyleDecl({
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      state: ":hover",
+      property: "@keyframes invalidStateful",
+      value: kfValue,
+    });
+    const rootTokenKf = createStyleDecl({
+      styleSourceId: "root-token",
+      breakpointId: "base",
+      property: "@keyframes tokenAnim",
+      value: kfValue,
+    });
+    const boxKf = createStyleDecl({
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "@keyframes nonRootAnim",
+      value: kfValue,
+    });
+    const tagKf = createStyleDecl({
+      styleSourceId: "tag-div",
+      breakpointId: "base",
+      property: "@keyframes tagAnim",
+      value: kfValue,
+    });
+    const animDecl = createStyleDecl({
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [{ type: "unparsed", value: "fadeIn" }],
+      },
+    });
+    $breakpoints.set(
+      new Map([
+        ["base", { id: "base", label: "Base" }],
+        ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+      ])
+    );
+    $styleSources.set(
+      new Map([
+        ["root-token", { type: "token", id: "root-token", name: "Theme" }],
+        ["root-local", { type: "local", id: "root-local" }],
+        ["box-local", { type: "local", id: "box-local" }],
+        ["tag-div", { type: "tag", id: "tag-div", tag: "div" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-token", "root-local"],
+          },
+        ],
+        ["box-1", { instanceId: "box-1", values: ["box-local"] }],
+      ])
+    );
+    $styles.set(
+      new Map([
+        ["root-local:base:@keyframes fadeIn:", rootGlobalKf],
+        ["root-local:mobile:@keyframes mobilePop:", rootMobileKf],
+        ["root-local:base:@keyframes invalidStateful::hover", rootStatefulKf],
+        ["root-token:base:@keyframes tokenAnim:", rootTokenKf],
+        ["box-local:base:@keyframes nonRootAnim:", boxKf],
+        ["tag-div:base:@keyframes tagAnim:", tagKf],
+        ["box-local:base:animationName:", animDecl],
+      ])
+    );
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    const userCss =
+      document.querySelector('style[data-webstudio="user-styles"]')
+        ?.textContent ?? "";
+    const tagCss =
+      document.querySelector('style[data-webstudio="tag-style-styles"]')
+        ?.textContent ?? "";
+
+    expect(userCss).toContain("@keyframes fadeIn {");
+    expect(userCss).toContain(
+      "@media all and (max-width: 767px) {\n  @keyframes mobilePop {"
+    );
+    expect(userCss).toContain(
+      "animation-name: var(--box-local--animationName, fadeIn)"
+    );
+    expect(userCss).not.toContain("invalidStateful");
+    expect(userCss).not.toContain("tokenAnim");
+    expect(userCss).not.toContain("nonRootAnim");
+
+    expect(tagCss).not.toContain("tagAnim");
+  } finally {
+    unsubscribe();
+    $styles.set(previous.styles);
+    $styleSourceSelections.set(previous.styleSourceSelections);
+    $styleSources.set(previous.styleSources);
+    $breakpoints.set(previous.breakpoints);
+  }
+});
+
+test("ephemeral keyframe preview updates Global Root local keyframes and cleans dropped local preview declarations", async () => {
+  const previous = {
+    breakpoints: $breakpoints.get(),
+    instances: $instances.get(),
+    styleSources: $styleSources.get(),
+    styleSourceSelections: $styleSourceSelections.get(),
+    styles: $styles.get(),
+    selectedSelectors: $allSelectedInstanceSelectors.get(),
+    ephemeralStyles: $ephemeralStyles.get(),
+  };
+  mountStyles();
+  const unsubscribeStyles = subscribeStyles();
+  const unsubscribeEphemeral = subscribeEphemeralStyle();
+  try {
+    const localKf: StyleDecl = createStyleDecl({
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes shared",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.9 } },
+          },
+        ],
+      },
+    });
+    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+    $instances.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            type: "instance",
+            id: ROOT_INSTANCE_ID,
+            component: rootComponent,
+            children: [],
+          },
+        ],
+      ])
+    );
+    $styleSources.set(
+      new Map([["root-local", { type: "local", id: "root-local" }]])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-local"],
+          },
+        ],
+      ])
+    );
+    $styles.set(new Map([["root-local:base:@keyframes shared:", localKf]]));
+    $allSelectedInstanceSelectors.set([[ROOT_INSTANCE_ID]]);
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    const getUserCss = () =>
+      document.querySelector('style[data-webstudio="user-styles"]')
+        ?.textContent ?? "";
+
+    expect(getUserCss()).toContain("@keyframes shared {");
+    expect(getUserCss()).toContain("opacity: 0.9");
+
+    // Preview updating the root-local @keyframes, then cancel.
+    $ephemeralStyles.set([
+      {
+        ...localKf,
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                opacity: { type: "unit", unit: "number", value: 0.25 },
+              },
+            },
+          ],
+        },
+      },
+    ]);
+    expect(getUserCss()).toContain("opacity: 0.25");
+    expect(getUserCss()).not.toContain("opacity: 0.9");
+
+    $ephemeralStyles.set([]);
+    expect(getUserCss()).toContain("opacity: 0.9");
+    expect(getUserCss()).not.toContain("opacity: 0.25");
+
+    // Preview deleting the root-local @keyframes via hidden: true, then cancel.
+    $ephemeralStyles.set([
+      {
+        ...localKf,
+        value: {
+          ...localKf.value,
+          hidden: true,
+        },
+      },
+    ]);
+    expect(getUserCss()).not.toContain("@keyframes shared {");
+    $ephemeralStyles.set([]);
+    expect(getUserCss()).toContain("@keyframes shared {");
+
+    // Preview two local declarations, then drop one while the other stays active.
+    const colorDecl = createStyleDecl({
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "red" },
+    });
+    const bgDecl = createStyleDecl({
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "backgroundColor",
+      value: { type: "keyword", value: "blue" },
+    });
+    $ephemeralStyles.set([colorDecl, bgDecl]);
+    expect(
+      document.documentElement.style.getPropertyValue(
+        getEphemeralProperty(colorDecl)
+      )
+    ).toBe("red");
+    expect(
+      document.documentElement.style.getPropertyValue(
+        getEphemeralProperty(bgDecl)
+      )
+    ).toBe("blue");
+
+    $ephemeralStyles.set([bgDecl]);
+    expect(
+      document.documentElement.style.getPropertyValue(
+        getEphemeralProperty(colorDecl)
+      )
+    ).toBe("");
+    expect(
+      document.documentElement.style.getPropertyValue(
+        getEphemeralProperty(bgDecl)
+      )
+    ).toBe("blue");
+
+    $ephemeralStyles.set([]);
+    expect(
+      document.documentElement.style.getPropertyValue(
+        getEphemeralProperty(bgDecl)
+      )
+    ).toBe("");
+  } finally {
+    $ephemeralStyles.set([]);
+    unsubscribeEphemeral();
+    unsubscribeStyles();
+    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
+    $styles.set(previous.styles);
+    $styleSourceSelections.set(previous.styleSourceSelections);
+    $styleSources.set(previous.styleSources);
+    $instances.set(previous.instances);
+    $breakpoints.set(previous.breakpoints);
+    $ephemeralStyles.set(previous.ephemeralStyles);
+  }
+});
+
+test("canvas CSS renderer paths skip malformed keyframes values on non-keyframes properties", async () => {
+  const previous = {
+    breakpoints: $breakpoints.get(),
+    instances: $instances.get(),
+    styleSources: $styleSources.get(),
+    styleSourceSelections: $styleSourceSelections.get(),
+    styles: $styles.get(),
+    selectedSelectors: $allSelectedInstanceSelectors.get(),
+    selectedStyleState: $selectedStyleState.get(),
+    ephemeralStyles: $ephemeralStyles.get(),
+  };
+  const malformedKfValue: Extract<StyleDecl["value"], { type: "keyframes" }> = {
+    type: "keyframes",
+    value: [
+      {
+        offset: 0,
+        styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+      },
+      {
+        offset: 1,
+        styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+      },
+    ],
+  };
+
+  // 1. renderStateStyles skips malformed keyframes values on non-keyframes properties
+  const stateSheet = createTestSheet();
+  renderStateStyles({
+    instanceStyles: {
+      instanceId: "box-1",
+      selectedState: ":hover",
+      breakpoints: [{ id: "base", label: "Base" }],
+      styles: [
+        createStyleDecl({
+          styleSourceId: "box-local",
+          state: ":hover",
+          property: "color",
+          value: malformedKfValue,
+        }),
+        createStyleDecl({
+          styleSourceId: "box-local",
+          state: ":hover",
+          property: "display",
+          value: { type: "keyword", value: "flex" },
+        }),
+      ],
+    },
+    sheet: stateSheet,
+    transformValue: mockTransformValue,
+    toStyleValue: mockToStyleValue,
+  });
+  expect(stateSheet.cssText).toContain("display: flex");
+  expect(stateSheet.cssText).not.toContain("color:");
+  expect(stateSheet.cssText).not.toContain("opacity");
+
+  // 2. subscribeStyles (user + tag sheets) and subscribeEphemeralStyle skip malformed keyframes values
+  mountStyles();
+  const unsubscribeStyles = subscribeStyles();
+  const unsubscribeState = subscribeStateStyles();
+  const unsubscribeEphemeral = subscribeEphemeralStyle();
+  try {
+    const tagStyleId = getTagStyleId("div");
+    const malformedUserDecl = createStyleDecl({
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "color",
+      value: malformedKfValue,
+    });
+    const malformedTagDecl = createStyleDecl({
+      styleSourceId: tagStyleId,
+      breakpointId: "base",
+      property: "color",
+      value: malformedKfValue,
+    });
+    const validUserDecl = createStyleDecl({
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "display",
+      value: { type: "keyword", value: "flex" },
+    });
+    const validTagDecl = createStyleDecl({
+      styleSourceId: tagStyleId,
+      breakpointId: "base",
+      property: "display",
+      value: { type: "keyword", value: "block" },
+    });
+
+    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+    $instances.set(
+      new Map([
+        [
+          "box-1",
+          {
+            type: "instance",
+            id: "box-1",
+            component: "Box",
+            tag: "div",
+            children: [],
+          },
+        ],
+      ])
+    );
+    $styleSources.set(
+      new Map([
+        ["box-local", { type: "local", id: "box-local" }],
+        [tagStyleId, { type: "tag", id: tagStyleId, tag: "div" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([["box-1", { instanceId: "box-1", values: ["box-local"] }]])
+    );
+    $allSelectedInstanceSelectors.set([["box-1"]]);
+    $selectedStyleState.set(":hover");
+    $styles.set(
+      new Map([
+        ["box-local:base:color:", malformedUserDecl],
+        [`${tagStyleId}:base:color:`, malformedTagDecl],
+        ["box-local:base:display:", validUserDecl],
+        [`${tagStyleId}:base:display:`, validTagDecl],
+      ])
+    );
+
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
+    const userCss =
+      document.querySelector('style[data-webstudio="user-styles"]')
+        ?.textContent ?? "";
+    const tagCss =
+      document.querySelector('style[data-webstudio="tag-style-styles"]')
+        ?.textContent ?? "";
+
+    expect(userCss).toContain("display:");
+    expect(userCss).not.toContain("--box-local--color");
+    expect(userCss).not.toContain("opacity");
+    expect(tagCss).toContain("display: block");
+    expect(tagCss).not.toContain("color:");
+    expect(tagCss).not.toContain("opacity");
+
+    const ephemeralMalformedDecl = createStyleDecl({
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      state: ":hover",
+      property: "color",
+      value: malformedKfValue,
+    });
+    $ephemeralStyles.set([ephemeralMalformedDecl]);
+    expect(
+      document.documentElement.style.getPropertyValue(
+        getEphemeralProperty(ephemeralMalformedDecl)
+      )
+    ).toBe("");
+    const liveStateCss =
+      document.querySelector('style[data-webstudio="state-styles"]')
+        ?.textContent ?? "";
+    expect(liveStateCss).not.toContain("color:");
+    expect(liveStateCss).not.toContain("opacity");
+  } finally {
+    $ephemeralStyles.set([]);
+    unsubscribeEphemeral();
+    unsubscribeState();
+    unsubscribeStyles();
+    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
+    $selectedStyleState.set(previous.selectedStyleState);
+    $styles.set(previous.styles);
+    $styleSourceSelections.set(previous.styleSourceSelections);
+    $styleSources.set(previous.styleSources);
+    $instances.set(previous.instances);
+    $breakpoints.set(previous.breakpoints);
+    $ephemeralStyles.set(previous.ephemeralStyles);
+  }
 });

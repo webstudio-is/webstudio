@@ -20,6 +20,7 @@ import {
   Flex,
 } from "@webstudio-is/design-system";
 import { toValue } from "@webstudio-is/css-engine";
+import { ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
 import { EllipsesIcon } from "@webstudio-is/icons";
 import {
   $selectedInstanceRenderState,
@@ -91,6 +92,7 @@ export const ModeMenu = () => {
 
 export const StylePanel = () => {
   const { stylePanelMode } = useStore($settings);
+  const selectedInstance = useStore($selectedInstance);
   const selectedInstanceRenderState = useStore($selectedInstanceRenderState);
   const readonly = isStyleSourceLocked(useStore($selectedStyleSource));
   const tag = useStore($selectedInstanceTag);
@@ -133,6 +135,10 @@ export const StylePanel = () => {
       tag !== "ol" &&
       tag !== "li"
     ) {
+      continue;
+    }
+    // show global Keyframes section only on Global Root
+    if (category === "keyframes" && selectedInstance?.id !== ROOT_INSTANCE_ID) {
       continue;
     }
     all.push(<Section key={category} />);
