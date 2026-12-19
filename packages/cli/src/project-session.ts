@@ -36,6 +36,7 @@ import {
 } from "@webstudio-is/protocol";
 import packageJson from "../package.json";
 import {
+  createEmptyStyleManagerData,
   createReachableAssetContentCompilationPlan,
   getHomePage,
 } from "@webstudio-is/sdk";
@@ -200,6 +201,7 @@ type PublicBuildSnapshot = Omit<
   compiler?: unknown;
   redirects?: unknown;
   projectSettings?: BuilderBuildDataSnapshot["projectSettings"];
+  styleManager?: BuilderBuildDataSnapshot["styleManager"];
   dataSources?: BuilderBuildDataSnapshot["dataSources"];
   variables?: BuilderBuildDataSnapshot["dataSources"];
 };
@@ -242,40 +244,53 @@ const createCliProjectSessionCompatibility = (
   apiCompatibilityVersion: connection.headers?.["x-webstudio-client-version"],
 });
 
-const isUnsupportedProjectSettingsIncludeError = (
+const getUnsupportedLegacyBuildIncludes = (
   error: unknown,
   includes: readonly string[]
-) => {
-  return getIssueReportErrorRecords(error).some((record) => {
+): Set<"projectSettings" | "styleManager"> => {
+  const unsupported = new Set<"projectSettings" | "styleManager">();
+  for (const record of getIssueReportErrorRecords(error)) {
     const data = isPlainRecord(record.data) ? record.data : record;
-    return (
-      Array.isArray(data.issues) &&
-      data.issues.some((issue) => {
-        if (
-          !isPlainRecord(issue) ||
-          (issue.code !== "invalid_enum_value" &&
-            issue.code !== "invalid_value") ||
-          !Array.isArray(issue.path) ||
-          issue.path.length !== 2 ||
-          issue.path[0] !== "include"
-        ) {
-          return false;
+    if (!Array.isArray(data.issues)) {
+      continue;
+    }
+    for (const issue of data.issues) {
+      if (
+        !isPlainRecord(issue) ||
+        (issue.code !== "invalid_enum_value" &&
+          issue.code !== "invalid_value") ||
+        !Array.isArray(issue.path) ||
+        issue.path.length !== 2 ||
+        issue.path[0] !== "include"
+      ) {
+        continue;
+      }
+      const index = issue.path[1];
+      if (
+        (typeof index === "number" || typeof index === "string") &&
+        Number.isInteger(Number(index))
+      ) {
+        const include = includes[Number(index)];
+        if (include === "projectSettings" || include === "styleManager") {
+          unsupported.add(include);
         }
-        const index = issue.path[1];
-        return (
-          (typeof index === "number" || typeof index === "string") &&
-          Number.isInteger(Number(index)) &&
-          includes[Number(index)] === "projectSettings"
-        );
-      })
-    );
-  });
+      }
+    }
+  }
+  return unsupported;
 };
 
-const getLegacyPublicApiInclude = (namespaces: readonly BuilderNamespace[]) =>
+const getLegacyPublicApiInclude = (
+  namespaces: readonly BuilderNamespace[],
+  unsupported: ReadonlySet<"projectSettings" | "styleManager">
+) =>
   getPublicBuildIncludes([
-    ...namespaces.filter((namespace) => namespace !== "projectSettings"),
-    "pages",
+    ...namespaces.filter(
+      (namespace) =>
+        (namespace !== "projectSettings" && namespace !== "styleManager") ||
+        unsupported.has(namespace) === false
+    ),
+    ...(unsupported.has("projectSettings") ? (["pages"] as const) : []),
   ]);
 
 const toPages = (snapshot: PublicBuildSnapshot) => {
@@ -937,16 +952,26 @@ export const createCliProjectSessionTransport = ({
       : namespaces;
     const includes = getPublicBuildIncludes(readNamespaces);
     let snapshot: PublicBuildSnapshot;
+    let fallbackStyleManager = false;
     try {
       snapshot = await fetchSnapshot(includes);
     } catch (error) {
-      if (
-        namespaces.includes("projectSettings") === false ||
-        isUnsupportedProjectSettingsIncludeError(error, includes) === false
-      ) {
+      const unsupported = getUnsupportedLegacyBuildIncludes(error, includes);
+      if (unsupported.size === 0) {
         throw error;
       }
-      snapshot = await fetchSnapshot(getLegacyPublicApiInclude(readNamespaces));
+      fallbackStyleManager = unsupported.has("styleManager");
+      const legacyIncludes = getLegacyPublicApiInclude(
+        readNamespaces,
+        unsupported
+      );
+      snapshot = await fetchSnapshot(legacyIncludes);
+    }
+    if (fallbackStyleManager && snapshot.styleManager === undefined) {
+      snapshot = {
+        ...snapshot,
+        styleManager: createEmptyStyleManagerData(),
+      };
     }
     return toRemoteSnapshot(snapshot);
   },
@@ -1140,8 +1165,12 @@ export const createLocalProjectBundleFromSessionSnapshot = (
     assetIndex?: PublishedProjectBundle["assetIndex"];
   } = {}
 ): PublishedProjectBundle => {
+  const previewState = {
+    ...snapshot.state,
+    styleManager: snapshot.state.styleManager ?? createEmptyStyleManagerData(),
+  };
   const missing = getMissingBuilderStateNamespaces(
-    snapshot.state,
+    previewState,
     webstudioDataNamespaces
   );
   if (missing.length > 0) {
@@ -1149,17 +1178,17 @@ export const createLocalProjectBundleFromSessionSnapshot = (
       `Project session is missing preview data: ${missing.join(", ")}`
     );
   }
-  const pages = snapshot.state.pages;
+  const pages = previewState.pages;
   if (pages === undefined) {
     throw new Error("Project session pages namespace is missing.");
   }
-  const projectSettings = snapshot.state.projectSettings;
+  const projectSettings = previewState.projectSettings;
   const persistedPages = removeLegacyProjectSettingsFromPages(
     structuredClone(pages)
   );
   const serializedPages = serializePages(persistedPages);
   const { pages: _pages, ...serializedBuildState } =
-    createSerializedBuilderBuildDataFromState(snapshot.state);
+    createSerializedBuilderBuildDataFromState(previewState);
   const homePage = getHomePage(persistedPages);
   return {
     bundleVersion,

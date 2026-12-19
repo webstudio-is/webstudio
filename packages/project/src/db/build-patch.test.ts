@@ -68,6 +68,7 @@ const buildRow = {
   }),
   breakpoints: JSON.stringify([]),
   styles: JSON.stringify([]),
+  styleManager: JSON.stringify({ groups: [], themes: [] }),
   styleSources: JSON.stringify([]),
   styleSourceSelections: JSON.stringify([]),
   props: JSON.stringify([

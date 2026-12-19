@@ -17,6 +17,7 @@ export * from "./managed-form-handler";
 export * from "./managed-form-email";
 export * from "./form-submission";
 export * from "./json-ld";
+export * from "./theme-runtime";
 
 export const tagProperty = "data-ws-tag";
 

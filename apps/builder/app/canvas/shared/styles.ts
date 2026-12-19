@@ -4,8 +4,12 @@ import { useStore } from "@nanostores/react";
 import {
   type Instance,
   ROOT_INSTANCE_ID,
+  clearTheme,
   getStyleDeclKey,
   getTagFromStyleId,
+  getThemeAttributeSelector,
+  registerThemeRuntimeApi,
+  setTheme,
   descendantComponent,
   rootComponent,
   type Breakpoint,
@@ -47,6 +51,7 @@ import {
   $props,
   $styleSourceSelections,
   $styleSources,
+  $styleManager,
   $styles,
 } from "~/shared/sync/data-stores";
 import { setDifference } from "~/shared/shim";
@@ -59,6 +64,7 @@ import {
 } from "~/shared/nano-states";
 import {
   findAllNavigableTextInstanceSelectors,
+  isValidStyleManagerThemeName,
   type InstanceSelector,
 } from "@webstudio-is/project-build/runtime";
 import { getAllElementsByInstanceSelector } from "~/shared/dom-utils";
@@ -642,6 +648,32 @@ export const subscribeStyles = () => {
     renderUserSheetInTheNextFrame();
   });
 
+  let prevThemeSelectors = new Set<string>();
+  let orderedThemeSelectors: string[] = [];
+  let appliedDocumentTheme = false;
+  const syncThemeRuleOrder = () => {
+    const entries = Array.from(userSheet.nestingRules.entries());
+    userSheet.nestingRules.clear();
+    const rootRule = entries.find(([key]) => key === ":root");
+    if (rootRule !== undefined) {
+      userSheet.nestingRules.set(rootRule[0], rootRule[1]);
+    }
+    const themeSelectorSet = new Set(orderedThemeSelectors);
+    const byKey = new Map(entries);
+    for (const selector of orderedThemeSelectors) {
+      const rule = byKey.get(selector);
+      if (rule !== undefined) {
+        userSheet.nestingRules.set(selector, rule);
+      }
+    }
+    for (const [key, rule] of entries) {
+      if (key === ":root" || themeSelectorSet.has(key)) {
+        continue;
+      }
+      userSheet.nestingRules.set(key, rule);
+    }
+  };
+
   // apply mixins to nesting rules
   let prevSelectionsSet = new Set<StyleSourceSelection>();
   const unsubscribeStyleSourceSelections = $styleSourceSelections.subscribe(
@@ -649,13 +681,75 @@ export const subscribeStyles = () => {
       const selectionsSet = new Set(styleSourceSelections.values());
       const addedSelections = setDifference(selectionsSet, prevSelectionsSet);
       prevSelectionsSet = selectionsSet;
+      let addedRoot = false;
       for (const { instanceId, values } of addedSelections) {
         const rule = userSheet.addNestingRule(getInstanceSelector(instanceId));
         rule.applyMixins(values);
+        if (instanceId === ROOT_INSTANCE_ID) {
+          addedRoot = true;
+        }
+      }
+      if (addedRoot && orderedThemeSelectors.length > 0) {
+        syncThemeRuleOrder();
       }
       renderUserSheetInTheNextFrame();
     }
   );
+
+  if (typeof window !== "undefined") {
+    registerThemeRuntimeApi();
+  }
+
+  const unsubscribeStyleManager = $styleManager.subscribe((styleManager) => {
+    const nextOrderedThemeSelectors: string[] = [];
+    const nextThemeSelectors = new Set<string>();
+    for (const theme of styleManager.themes) {
+      const themeName = theme.name.trim();
+      if (
+        isValidStyleManagerThemeName(themeName) === false ||
+        theme.tokenIds.length === 0
+      ) {
+        continue;
+      }
+      const selector = getThemeAttributeSelector(themeName);
+      if (nextThemeSelectors.has(selector) === false) {
+        nextOrderedThemeSelectors.push(selector);
+      }
+      nextThemeSelectors.add(selector);
+      const rule = userSheet.addNestingRule(selector);
+      rule.applyMixins(theme.tokenIds);
+    }
+    for (const removedSelector of prevThemeSelectors) {
+      if (nextThemeSelectors.has(removedSelector) === false) {
+        userSheet.nestingRules.delete(removedSelector);
+      }
+    }
+    prevThemeSelectors = nextThemeSelectors;
+    orderedThemeSelectors = nextOrderedThemeSelectors;
+    syncThemeRuleOrder();
+
+    if (typeof document !== "undefined") {
+      const activeTheme =
+        styleManager.activeThemeId === undefined
+          ? undefined
+          : styleManager.themes.find(
+              (theme) => theme.id === styleManager.activeThemeId
+            );
+      const activeThemeName = activeTheme?.name.trim();
+      if (
+        activeThemeName !== undefined &&
+        isValidStyleManagerThemeName(activeThemeName)
+      ) {
+        setTheme(activeThemeName);
+        appliedDocumentTheme = true;
+      } else if (appliedDocumentTheme) {
+        clearTheme();
+        appliedDocumentTheme = false;
+      }
+    }
+
+    renderUserSheetInTheNextFrame();
+  });
 
   const unsubscribeDescendantSelectors = $descendantSelectors.subscribe(
     (descendantSelectors) => {
@@ -681,6 +775,15 @@ export const subscribeStyles = () => {
     unsubscribeBreakpoints();
     unsubscribeStyles();
     unsubscribeStyleSourceSelections();
+    unsubscribeStyleManager();
+    for (const selector of prevThemeSelectors) {
+      userSheet.nestingRules.delete(selector);
+    }
+    prevThemeSelectors.clear();
+    if (appliedDocumentTheme && typeof document !== "undefined") {
+      clearTheme();
+      appliedDocumentTheme = false;
+    }
     unsubscribeTagStyles();
     unsubscribeDescendantSelectors();
     unsubscribeTransformValue();

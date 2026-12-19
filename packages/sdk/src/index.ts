@@ -12,6 +12,7 @@ export * from "./email-addresses";
 export * from "./email-resource";
 export * from "./schema/props";
 export * from "./schema/breakpoints";
+export * from "./schema/style-manager";
 export * from "./schema/style-sources";
 export * from "./schema/style-source-selections";
 export * from "./schema/styles";
@@ -55,6 +56,7 @@ export * from "./link-utils";
 export * from "./json-ld";
 export * from "./id";
 export * from "./css";
+export * from "./theme-runtime";
 export * from "./__generated__/tags";
 export {
   getInputJsonSchemaAdditionalProperties,

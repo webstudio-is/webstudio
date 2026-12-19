@@ -1,5 +1,10 @@
 import { type Root, hydrateRoot } from "react-dom/client";
 import type { OnRenderClientSync } from "vike/types";
+import { registerThemeRuntimeApi } from "@webstudio-is/sdk/theme-runtime";
+
+if (typeof window !== "undefined") {
+  registerThemeRuntimeApi();
+}
 
 let root: Root;
 

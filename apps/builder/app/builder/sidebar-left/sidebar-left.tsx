@@ -51,9 +51,13 @@ import { PagesPanel } from "~/builder/features/pages";
 import { NavigatorPanel } from "~/builder/features/navigator";
 import { AssetsPanel } from "~/builder/features/assets";
 import { MarketplacePanel } from "~/builder/features/marketplace";
+import { StyleManagerPanel } from "~/builder/features/style-manager";
 import type { SidebarPanelName } from "./types";
 
 const none = { Panel: () => null };
+const StyleManagerSidebarPanel = ({ onClose }: { onClose: () => void }) => (
+  <StyleManagerPanel onClose={onClose} />
+);
 
 const HelpTabTrigger = () => {
   return (
@@ -191,7 +195,10 @@ type SidebarLeftProps = {
 export const SidebarLeft = ({ publish }: SidebarLeftProps) => {
   const activePanel = useStore($activeSidebarPanel);
   const dragAndDropState = useStore($dragAndDropState);
-  const { Panel } = panels.find((item) => item.name === activePanel) ?? none;
+  const Panel =
+    activePanel === "styleManager"
+      ? StyleManagerSidebarPanel
+      : (panels.find((item) => item.name === activePanel) ?? none).Panel;
   const isPreviewMode = useStore($isPreviewMode);
   const isContentMode = useStore($isContentMode);
   const selectedPage = useStore($selectedPage);

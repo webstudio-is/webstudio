@@ -31,6 +31,8 @@ import {
   createPage,
   createApiClientHeaders,
   createResource,
+  createStyleManagerGroup,
+  createStyleManagerTheme,
   createVariable,
   deleteDesignTokenStyles,
   deleteCssVariables,
@@ -42,6 +44,8 @@ import {
   deleteDomain,
   deletePage,
   deleteFolder,
+  deleteStyleManagerGroup,
+  deleteStyleManagerTheme,
   detachDesignToken,
   deleteInstance,
   deleteProps,
@@ -128,9 +132,12 @@ import {
   updateProps,
   updateProjectSettings,
   setResponseHeader,
+  setStyleManagerActiveTheme,
   updateRedirect,
   updateResource,
   updateStyleDeclarations,
+  updateStyleManagerGroup,
+  updateStyleManagerTheme,
   updateText,
   updateVariable,
   unpublish,
@@ -1183,6 +1190,274 @@ test("wraps project api trpc calls in named functions", async () => {
   expect(decodeURIComponent(copyRequest?.search ?? "")).toContain(
     '"sourceOrigin":"http://127.0.0.1:'
   );
+});
+
+test("wraps style manager api trpc calls with contract payloads and confirmation", async () => {
+  const requests: Array<{
+    path: string;
+    input: unknown;
+    token?: string;
+  }> = [];
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    const rawBody = (await readRequestBody(request)).toString("utf8");
+    const parsedBody = JSON.parse(rawBody) as Record<string, unknown>;
+    const input = parsedBody["0"];
+    requests.push({
+      path: url.pathname,
+      input,
+      token: request.headers["x-auth-token"] as string | undefined,
+    });
+    const inputRecord =
+      typeof input === "object" && input !== null
+        ? (input as Record<string, unknown>)
+        : undefined;
+    const activeThemeId =
+      typeof inputRecord?.themeId === "string" || inputRecord?.themeId === null
+        ? inputRecord.themeId
+        : null;
+    const activeInstanceId =
+      typeof inputRecord?.instanceId === "string"
+        ? inputRecord.instanceId
+        : undefined;
+    const dataByPath: Record<string, unknown> = {
+      "/trpc/api.styleManager.createGroup": {
+        version: 1,
+        groupId: "group-1",
+      },
+      "/trpc/api.styleManager.updateGroup": {
+        version: 2,
+        groupId: "group-1",
+      },
+      "/trpc/api.styleManager.deleteGroup": {
+        version: 3,
+        groupId: "group-1",
+      },
+      "/trpc/api.styleManager.createTheme": {
+        version: 4,
+        themeId: "theme-1",
+        name: "dark",
+      },
+      "/trpc/api.styleManager.updateTheme": {
+        version: 5,
+        themeId: "theme-1",
+        name: "midnight",
+      },
+      "/trpc/api.styleManager.deleteTheme": {
+        version: 6,
+        themeId: "theme-1",
+        deletedTokenIds: ["token-1"],
+        sharedTokenIds: ["token-2"],
+      },
+      "/trpc/api.styleManager.setActiveTheme":
+        activeInstanceId !== undefined
+          ? {
+              version: 8,
+              target: "instance",
+              instanceId: activeInstanceId,
+              themeId: activeThemeId,
+              themeName: activeThemeId === null ? null : "midnight",
+            }
+          : {
+              version: 7,
+              target: "document",
+              themeId: activeThemeId,
+              themeName: null,
+            },
+    };
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(
+      JSON.stringify([{ result: { data: dataByPath[url.pathname] } }])
+    );
+  });
+
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+
+  try {
+    const address = server.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("Server address is unavailable");
+    }
+    const params = {
+      authToken: "token",
+      origin: `http://127.0.0.1:${address.port}`,
+      projectId: "project-id",
+    };
+
+    const createdGroup = await createStyleManagerGroup({
+      ...params,
+      name: "Brand",
+      tokenIds: ["token-1"],
+    });
+    expect(createdGroup).toEqual({ version: 1, groupId: "group-1" });
+
+    const updatedGroup = await updateStyleManagerGroup({
+      ...params,
+      groupId: "group-1",
+      name: "Core Brand",
+      tokenIds: ["token-1", "token-2"],
+    });
+    expect(updatedGroup).toEqual({ version: 2, groupId: "group-1" });
+
+    const deletedGroup = await deleteStyleManagerGroup({
+      ...params,
+      groupId: "group-1",
+    });
+    expect(deletedGroup).toEqual({ version: 3, groupId: "group-1" });
+
+    const createdTheme = await createStyleManagerTheme({
+      ...params,
+      name: "dark",
+      tokenIds: ["token-1"],
+    });
+    expect(createdTheme).toEqual({
+      version: 4,
+      themeId: "theme-1",
+      name: "dark",
+    });
+
+    const updatedTheme = await updateStyleManagerTheme({
+      ...params,
+      themeId: "theme-1",
+      name: "midnight",
+      tokenIds: ["token-1", "token-2"],
+    });
+    expect(updatedTheme).toEqual({
+      version: 5,
+      themeId: "theme-1",
+      name: "midnight",
+    });
+
+    const deletedTheme = await deleteStyleManagerTheme({
+      ...params,
+      themeId: "theme-1",
+      deleteTokens: true,
+    });
+    expect(deletedTheme).toEqual({
+      version: 6,
+      themeId: "theme-1",
+      deletedTokenIds: ["token-1"],
+      sharedTokenIds: ["token-2"],
+    });
+
+    const documentTheme = await setStyleManagerActiveTheme({
+      ...params,
+      themeId: null,
+    });
+    expect(documentTheme).toEqual({
+      version: 7,
+      target: "document",
+      themeId: null,
+      themeName: null,
+    });
+
+    const instanceTheme = await setStyleManagerActiveTheme({
+      ...params,
+      themeId: "theme-1",
+      instanceId: "section-1",
+    });
+    expect(instanceTheme).toEqual({
+      version: 8,
+      target: "instance",
+      instanceId: "section-1",
+      themeId: "theme-1",
+      themeName: "midnight",
+    });
+
+    expect([
+      createdGroup.version,
+      updatedGroup.version,
+      deletedGroup.version,
+      createdTheme.version,
+      updatedTheme.version,
+      deletedTheme.version,
+      documentTheme.version,
+      instanceTheme.version,
+    ]).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
+
+  expect(requests).toEqual([
+    {
+      path: "/trpc/api.styleManager.createGroup",
+      token: "token",
+      input: {
+        projectId: "project-id",
+        name: "Brand",
+        tokenIds: ["token-1"],
+      },
+    },
+    {
+      path: "/trpc/api.styleManager.updateGroup",
+      token: "token",
+      input: {
+        projectId: "project-id",
+        groupId: "group-1",
+        name: "Core Brand",
+        tokenIds: ["token-1", "token-2"],
+      },
+    },
+    {
+      path: "/trpc/api.styleManager.deleteGroup",
+      token: "token",
+      input: {
+        projectId: "project-id",
+        groupId: "group-1",
+        confirm: true,
+      },
+    },
+    {
+      path: "/trpc/api.styleManager.createTheme",
+      token: "token",
+      input: {
+        projectId: "project-id",
+        name: "dark",
+        tokenIds: ["token-1"],
+      },
+    },
+    {
+      path: "/trpc/api.styleManager.updateTheme",
+      token: "token",
+      input: {
+        projectId: "project-id",
+        themeId: "theme-1",
+        name: "midnight",
+        tokenIds: ["token-1", "token-2"],
+      },
+    },
+    {
+      path: "/trpc/api.styleManager.deleteTheme",
+      token: "token",
+      input: {
+        projectId: "project-id",
+        themeId: "theme-1",
+        deleteTokens: true,
+        confirm: true,
+      },
+    },
+    {
+      path: "/trpc/api.styleManager.setActiveTheme",
+      token: "token",
+      input: {
+        projectId: "project-id",
+        themeId: null,
+      },
+    },
+    {
+      path: "/trpc/api.styleManager.setActiveTheme",
+      token: "token",
+      input: {
+        projectId: "project-id",
+        themeId: "theme-1",
+        instanceId: "section-1",
+      },
+    },
+  ]);
 });
 
 test("reports invalid build patch transactions", async () => {

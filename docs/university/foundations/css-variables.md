@@ -66,6 +66,8 @@ This syntax is not unique to Webstudio. It’s the official [CSS variable](https
 
 Then, the variable's value can be anything such as a color, gradient, duration, size, or number.
 
+You can also view, create, rename, delete, type, and import or export CSS variables across `:root`, tokens, and themes in [Style manager](style-manager.md).
+
 <figure><picture><source srcset="../../.gitbook/assets/css-var-example-dark.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/css-var-example-light.png" alt="--gray-5 CSS variable defined in Advanced with a color value" width="240"></picture><figcaption><p>Creating a variable and assigning a value</p></figcaption></figure>
 
 ## Using variables

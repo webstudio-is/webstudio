@@ -65,6 +65,10 @@ If an imported name conflicts with an existing token, choose how to continue:
 Review imported tokens and CSS variables before applying them throughout the
 Project, especially when the source contains multiple modes or aliases.
 
+To organize tokens into groups, assign them to `data-theme` themes, or import
+and export DTCG 2025.10 Format and Resolver files from one workspace, open
+[Style manager](style-manager.md).
+
 ## Copy tokens between projects
 
 Open a token’s menu and choose Copy. Select an instance in another project, then paste. Webstudio attaches a new token named “Button copy 1” (or the next available number) to that instance, with the source token’s breakpoint styles, referenced CSS variables, image assets, and fonts. Missing breakpoints are created.

@@ -3,6 +3,7 @@ import { dangerouslySkipEscape, escapeInject } from "vike/server";
 import type { OnRenderHtmlAsync } from "vike/types";
 import {
   CustomCode,
+  activeTheme,
   projectId,
   projectVersion,
   lastPublished,
@@ -18,6 +19,7 @@ export const onRenderHtml: OnRenderHtmlAsync = async (pageContext) => {
   const stream = await renderToReadableStream(
     <html
       lang={lang}
+      data-theme={activeTheme}
       data-ws-project={projectId}
       data-ws-version={projectVersion}
       data-ws-last-published={lastPublished}

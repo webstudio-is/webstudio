@@ -42,6 +42,7 @@ import {
   createId,
   getHomePage,
   normalizeAssetFolderData,
+  parseStyleManagerData,
   assetFolders as assetFoldersSchema,
   type Asset,
   type AssetFolder,
@@ -124,6 +125,9 @@ const createBuildImportUpdate = ({
         }),
     breakpoints: serializeData<Breakpoint>(toMap(data.build.breakpoints)),
     styles: serializeStyles(writableStyles.parse(toMap(data.build.styles))),
+    styleManager: serializeConfig(
+      parseStyleManagerData(data.build.styleManager)
+    ),
     styleSources: serializeData<StyleSource>(toMap(data.build.styleSources)),
     styleSourceSelections: serializeStyleSourceSelections(
       toMap(data.build.styleSourceSelections)

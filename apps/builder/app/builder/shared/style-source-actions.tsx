@@ -23,6 +23,7 @@ import {
   $selectedStyleState,
 } from "~/shared/nano-states";
 import {
+  $styleManager,
   $styleSourceSelections,
   $styleSources,
 } from "~/shared/sync/data-stores";
@@ -87,7 +88,11 @@ export const deleteStyleSource = (styleSourceId: StyleSource["id"]) => {
 export const deleteUnusedTokens = () => {
   const styleSources = $styleSources.get();
   const styleSourceUsages = $styleSourceUsages.get();
-  const unusedTokenIds = findUnusedTokens({ styleSources, styleSourceUsages });
+  const unusedTokenIds = findUnusedTokens({
+    styleSources,
+    styleSourceUsages,
+    themes: $styleManager.get().themes,
+  });
 
   if (unusedTokenIds.length === 0) {
     return 0;
@@ -275,12 +280,17 @@ export const DeleteUnusedTokensDialog = () => {
   const open = useStore($isDeleteUnusedTokensDialogOpen);
   const styleSourceUsages = useStore($styleSourceUsages);
   const styleSources = useStore($styleSources);
+  const styleManager = useStore($styleManager);
 
   const handleClose = () => {
     $isDeleteUnusedTokensDialogOpen.set(false);
   };
 
-  const unusedTokenIds = findUnusedTokens({ styleSources, styleSourceUsages });
+  const unusedTokenIds = findUnusedTokens({
+    styleSources,
+    styleSourceUsages,
+    themes: styleManager.themes,
+  });
   const unusedTokens: Array<{ id: string; name: string }> = unusedTokenIds
     .map((id) => {
       const styleSource = styleSources.get(id);

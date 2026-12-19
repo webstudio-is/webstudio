@@ -4389,6 +4389,14 @@ const mcpOperationSchemaInlineSizes = new Map<string, number>([
   ["update-assets-resource", 2_500],
   ["validate-asset-query", 2_500],
   ["preview-asset-query", 2_500],
+  // Nested StyleValue, DTCG type metadata, and Resolver schemas are available
+  // through meta.get-more-tools and focused schema discovery.
+  ["import-design-tokens", 200],
+  ["create-design-token", 200],
+  ["create-attached-design-token", 200],
+  ["update-design-token-styles", 200],
+  ["update-selected-styles", 200],
+  ["define-css-variable", 200],
 ]);
 
 const detailedMcpInputSchemas = new WeakMap<

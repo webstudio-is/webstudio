@@ -10,6 +10,7 @@
       export const projectId = "8a7358b1-7de3-459d-b7b1-56dddfb6ce1e";
 
       export const projectVersion = 7;
+      export const activeTheme: string | undefined = undefined;
 
       export const projectDomain = "fixture-client-do-not-touch-wsmel";
 

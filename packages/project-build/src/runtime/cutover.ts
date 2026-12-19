@@ -274,6 +274,19 @@ export const builderRuntimeCutoverManifests = [
     callers: ["Builder style source controls"] as const,
   },
   {
+    family: "style-manager-mutations",
+    operationIds: [
+      "styleManager.createGroup",
+      "styleManager.updateGroup",
+      "styleManager.deleteGroup",
+      "styleManager.createTheme",
+      "styleManager.updateTheme",
+      "styleManager.deleteTheme",
+      "styleManager.setActiveTheme",
+    ] as const,
+    callers: ["Builder style manager"] as const,
+  },
+  {
     family: "css-variable-operations",
     operationIds: [
       "cssVariables.list",
