@@ -5,48 +5,15 @@ import {
   type BrowserDatabaseStore,
 } from "./browser-db.client";
 
-export type ClientDataCacheScopeValue =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined;
-
 export type ClientDataCacheScope = Readonly<
-  Record<string, ClientDataCacheScopeValue>
+  Record<string, string | number | boolean | null | undefined>
 >;
-
-export type ClientDataCacheKey = Readonly<{
-  namespace: string;
-  /**
-   * Explicit tenant/project/auth scope dimensions for this cached entry
-   * (for example `{ projectId }` or `{ projectId, authScope }`).
-   */
-  scope: ClientDataCacheScope;
-  /** Optional resource key within the namespace and scope. Defaults to `"default"`. */
-  key?: string;
-}>;
-
-/**
- * Explicit opt-in client data-fetching cache policy.
- * `"revalidate"` always calls the server with any cached validator and reuses
- * the cached payload only when the server confirms `"unchanged"` and the
- * validator matches.
- */
-export type ClientDataCachePolicy = "revalidate";
-
-type NormalizedScopePrimitive = string | number | boolean | null;
-type NormalizedScopeEntry = readonly [string, NormalizedScopePrimitive];
 
 export type ClientDataCacheRecord<
   CachedValue = unknown,
   Validator = unknown,
 > = {
   key: string;
-  appVersion: string;
-  namespace: string;
-  scope: Readonly<Record<string, NormalizedScopePrimitive>>;
-  entryKey: string;
   expiresAt: number;
   value: CachedValue;
   validator: Validator;
@@ -75,55 +42,64 @@ export type ClientDataCacheRevalidateResult<
   | UnchangedRevalidateResult<Result, CachedValue, Validator>
   | ChangedRevalidateResult<Result, CachedValue, Validator>;
 
-export type ClientDataCacheFetchOptions<
+export type ClientDataCacheResource<Params, Result> = Readonly<{
+  fetch: (
+    params: Params,
+    options?: Readonly<{
+      signal?: AbortSignal;
+      /** Skip reading from cache for this call while still writing fresh data on success. */
+      bypassCache?: boolean;
+    }>
+  ) => Promise<Result>;
+  invalidate: (params: Params) => Promise<void>;
+}>;
+
+export type ClientDataCacheResourceConfig<
+  Params,
   Result,
   CachedValue = Result,
   Validator = unknown,
-> = ClientDataCacheKey &
-  Readonly<{
-    policy: ClientDataCachePolicy;
-    ttlMs?: number;
-    refreshIntervalMs?: number;
-    /** Skip reading from cache for this call while still writing fresh data on success. */
-    bypassCache?: boolean;
+> = Readonly<{
+  namespace: string;
+  /**
+   * Explicit tenant/project/auth scope dimensions for this cached entry
+   * (for example `{ projectId }` or `{ projectId, authScope }`).
+   */
+  getScope: (params: Params) => ClientDataCacheScope;
+  ttlMs?: number;
+  refreshIntervalMs?: number;
+  isValidValidator?: (validator: unknown) => validator is Validator;
+  isValidValue?: (
+    value: unknown,
+    validator: Validator,
+    params: Params
+  ) => value is CachedValue;
+  matchesValidator?: (
+    cachedValidator: Validator,
+    responseValidator: Validator
+  ) => boolean;
+  fetch: (context: {
+    params: Params;
+    validator: Validator | undefined;
     signal?: AbortSignal;
-    isValidValue?: (
-      value: unknown,
-      validator: Validator
-    ) => value is CachedValue;
-    isValidValidator?: (validator: unknown) => validator is Validator;
-    matchesValidator?: (
-      cachedValidator: Validator,
-      responseValidator: Validator
-    ) => boolean;
-    fetch: (context: {
-      validator: Validator | undefined;
-      cached: CachedValue | undefined;
-      signal?: AbortSignal;
-    }) => Promise<
-      ClientDataCacheRevalidateResult<Result, CachedValue, Validator>
-    >;
-  }>;
-
-export type ClientDataCache = Readonly<{
-  fetch: <Result, CachedValue = Result, Validator = unknown>(
-    options: ClientDataCacheFetchOptions<Result, CachedValue, Validator>
-  ) => Promise<Result>;
-  invalidate: (descriptor: ClientDataCacheKey) => Promise<void>;
-  clear: () => Promise<void>;
+  }) => Promise<
+    ClientDataCacheRevalidateResult<Result, CachedValue, Validator>
+  >;
 }>;
 
 const defaultCacheDurationMs = 7 * 24 * 60 * 60 * 1000;
 const defaultRefreshIntervalMs = 24 * 60 * 60 * 1000;
-const defaultEntryKey = "default";
 
 const isRecordObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
-const normalizeScope = (
+const toStorageKey = (
+  appVersion: string,
+  namespace: string,
   scope: ClientDataCacheScope
-): readonly NormalizedScopeEntry[] => {
-  const entries: NormalizedScopeEntry[] = [];
+) => {
+  const entries: Array<readonly [string, string | number | boolean | null]> =
+    [];
   for (const [key, value] of Object.entries(scope)) {
     if (value === undefined) {
       continue;
@@ -139,15 +115,9 @@ const normalizeScope = (
     }
     entries.push([key, value]);
   }
-  return entries.sort(([left], [right]) => left.localeCompare(right));
+  entries.sort(([left], [right]) => left.localeCompare(right));
+  return JSON.stringify([appVersion, namespace, entries]);
 };
-
-const buildStorageKey = (
-  appVersion: string,
-  namespace: string,
-  scopeEntries: readonly NormalizedScopeEntry[],
-  entryKey: string
-) => JSON.stringify([appVersion, namespace, scopeEntries, entryKey]);
 
 type InFlightWrite = {
   storageKey: string;
@@ -167,7 +137,7 @@ export const createClientDataCache = ({
   defaultTtlMs?: number;
   defaultRefreshIntervalMs?: number;
   now?: () => number;
-}): ClientDataCache => {
+}) => {
   const inFlightWrites = new Set<InFlightWrite>();
 
   const deleteStorageKey = async (storageKey: string) => {
@@ -178,33 +148,18 @@ export const createClientDataCache = ({
     }
   };
 
-  const writeRecord = async ({
-    storageKey,
-    namespace,
-    scopeEntries,
-    entryKey,
-    ttlMs,
-    value,
-    validator,
-  }: {
-    storageKey: string;
-    namespace: string;
-    scopeEntries: readonly NormalizedScopeEntry[];
-    entryKey: string;
-    ttlMs: number;
-    value: unknown;
-    validator: unknown;
-  }) => {
+  const writeRecord = async (
+    storageKey: string,
+    ttlMs: number,
+    value: unknown,
+    validator: unknown
+  ) => {
     if (ttlMs <= 0 || validator === undefined) {
       return;
     }
     try {
       await store.put({
         key: storageKey,
-        appVersion,
-        namespace,
-        scope: Object.fromEntries(scopeEntries),
-        entryKey,
         expiresAt: now() + ttlMs,
         value,
         validator,
@@ -214,22 +169,14 @@ export const createClientDataCache = ({
     }
   };
 
-  const readRecord = async <CachedValue, Validator>({
-    storageKey,
-    namespace,
-    entryKey,
-    isValidValue,
-    isValidValidator,
-  }: {
-    storageKey: string;
-    namespace: string;
-    entryKey: string;
+  const readRecord = async <CachedValue, Validator>(
+    storageKey: string,
+    isValidValidator?: (validator: unknown) => validator is Validator,
     isValidValue?: (
       value: unknown,
       validator: Validator
-    ) => value is CachedValue;
-    isValidValidator?: (validator: unknown) => validator is Validator;
-  }): Promise<ClientDataCacheRecord<CachedValue, Validator> | undefined> => {
+    ) => value is CachedValue
+  ): Promise<ClientDataCacheRecord<CachedValue, Validator> | undefined> => {
     try {
       const record = await store.get(storageKey);
       if (record === undefined) {
@@ -239,9 +186,6 @@ export const createClientDataCache = ({
       if (
         isRecordObject(record) === false ||
         record.key !== storageKey ||
-        record.appVersion !== appVersion ||
-        record.namespace !== namespace ||
-        record.entryKey !== entryKey ||
         typeof record.expiresAt !== "number" ||
         Number.isFinite(record.expiresAt) === false ||
         record.expiresAt <= now() ||
@@ -261,154 +205,140 @@ export const createClientDataCache = ({
     }
   };
 
-  const invalidate = async (descriptor: ClientDataCacheKey) => {
-    const scopeEntries = normalizeScope(descriptor.scope);
-    const storageKey = buildStorageKey(
-      appVersion,
-      descriptor.namespace,
-      scopeEntries,
-      descriptor.key ?? defaultEntryKey
-    );
-
+  const invalidate = async (namespace: string, scope: ClientDataCacheScope) => {
+    const storageKey = toStorageKey(appVersion, namespace, scope);
     for (const active of inFlightWrites) {
       if (active.storageKey === storageKey) {
         active.invalidated = true;
       }
     }
-
     await deleteStorageKey(storageKey);
   };
 
-  const clear = async () => {
-    for (const active of inFlightWrites) {
-      active.invalidated = true;
-    }
-
-    try {
-      await store.clear();
-    } catch {
-      // Cache cleanup is best effort.
-    }
-  };
-
-  const fetch: ClientDataCache["fetch"] = async <
-    Result,
-    CachedValue = Result,
-    Validator = unknown,
-  >(
-    options: ClientDataCacheFetchOptions<Result, CachedValue, Validator>
-  ): Promise<Result> => {
-    options.signal?.throwIfAborted();
-
-    const scopeEntries = normalizeScope(options.scope);
-    const entryKey = options.key ?? defaultEntryKey;
-    const storageKey = buildStorageKey(
-      appVersion,
-      options.namespace,
-      scopeEntries,
-      entryKey
-    );
-    const ttlMs = options.ttlMs ?? defaultTtlMs;
-    const refreshIntervalMs =
-      options.refreshIntervalMs ?? configuredRefreshIntervalMs;
-    const matchesValidator = options.matchesValidator ?? Object.is;
-
-    const writeToken: InFlightWrite = {
-      storageKey,
-      invalidated: false,
-    };
-    inFlightWrites.add(writeToken);
-
-    try {
-      const readCachedRecord =
-        options.bypassCache === true
-          ? undefined
-          : await readRecord<CachedValue, Validator>({
-              storageKey,
-              namespace: options.namespace,
-              entryKey,
-              isValidValue: options.isValidValue,
-              isValidValidator: options.isValidValidator,
-            });
-      options.signal?.throwIfAborted();
-      const cachedRecord = writeToken.invalidated
-        ? undefined
-        : readCachedRecord;
-
-      const response = await options.fetch({
-        validator: cachedRecord?.validator,
-        cached: cachedRecord?.value,
-        signal: options.signal,
-      });
-
-      if (response.status === "unchanged") {
-        if (cachedRecord === undefined) {
-          throw new Error("Server returned unchanged without a cached entry");
-        }
-        if (
-          response.validator === undefined ||
-          matchesValidator(cachedRecord.validator, response.validator) === false
-        ) {
-          await deleteStorageKey(storageKey);
-          throw new Error("Cached validator did not match server response");
-        }
-
-        const resolved =
-          "resolve" in response && response.resolve !== undefined
-            ? response.resolve(cachedRecord.value)
-            : (cachedRecord.value as unknown as Result);
-
-        if (
-          writeToken.invalidated === false &&
-          options.signal?.aborted !== true &&
-          cachedRecord.expiresAt - now() <= ttlMs - refreshIntervalMs
-        ) {
-          await writeRecord({
-            storageKey,
-            namespace: options.namespace,
-            scopeEntries,
-            entryKey,
-            ttlMs,
-            value: cachedRecord.value,
-            validator: cachedRecord.validator,
-          });
-        }
-
-        return resolved;
-      }
-
-      const valueToCache =
-        "cacheValue" in response && response.cacheValue !== undefined
-          ? response.cacheValue
-          : response.data;
-
-      if (
-        writeToken.invalidated === false &&
-        options.signal?.aborted !== true
-      ) {
-        await writeRecord({
-          storageKey,
-          namespace: options.namespace,
-          scopeEntries,
-          entryKey,
-          ttlMs,
-          value: valueToCache,
-          validator: response.validator,
-        });
-      }
-
-      return response.data;
-    } finally {
-      inFlightWrites.delete(writeToken);
-    }
-  };
-
-  return {
-    fetch,
+  const cache = {
     invalidate,
-    clear,
+    defineResource: <Params, Result, CachedValue = Result, Validator = unknown>(
+      config: ClientDataCacheResourceConfig<
+        Params,
+        Result,
+        CachedValue,
+        Validator
+      >
+    ): ClientDataCacheResource<Params, Result> => {
+      const ttlMs = config.ttlMs ?? defaultTtlMs;
+      const refreshIntervalMs =
+        config.refreshIntervalMs ?? configuredRefreshIntervalMs;
+      const matchesValidator = config.matchesValidator ?? Object.is;
+      const validateValue = config.isValidValue;
+
+      return {
+        fetch: async (params, options) => {
+          options?.signal?.throwIfAborted();
+
+          const storageKey = toStorageKey(
+            appVersion,
+            config.namespace,
+            config.getScope(params)
+          );
+          const writeToken: InFlightWrite = {
+            storageKey,
+            invalidated: false,
+          };
+          inFlightWrites.add(writeToken);
+
+          try {
+            const readCachedRecord =
+              options?.bypassCache === true
+                ? undefined
+                : await readRecord<CachedValue, Validator>(
+                    storageKey,
+                    config.isValidValidator,
+                    validateValue === undefined
+                      ? undefined
+                      : (value, validator): value is CachedValue =>
+                          validateValue(value, validator, params)
+                  );
+            options?.signal?.throwIfAborted();
+            const cachedRecord = writeToken.invalidated
+              ? undefined
+              : readCachedRecord;
+
+            const response = await config.fetch({
+              params,
+              validator: cachedRecord?.validator,
+              signal: options?.signal,
+            });
+
+            if (response.status === "unchanged") {
+              if (cachedRecord === undefined) {
+                throw new Error(
+                  "Server returned unchanged without a cached entry"
+                );
+              }
+              if (
+                response.validator === undefined ||
+                matchesValidator(cachedRecord.validator, response.validator) ===
+                  false
+              ) {
+                await deleteStorageKey(storageKey);
+                throw new Error(
+                  "Cached validator did not match server response"
+                );
+              }
+
+              const resolved =
+                "resolve" in response && response.resolve !== undefined
+                  ? response.resolve(cachedRecord.value)
+                  : (cachedRecord.value as unknown as Result);
+
+              if (
+                writeToken.invalidated === false &&
+                options?.signal?.aborted !== true &&
+                cachedRecord.expiresAt - now() <= ttlMs - refreshIntervalMs
+              ) {
+                await writeRecord(
+                  storageKey,
+                  ttlMs,
+                  cachedRecord.value,
+                  cachedRecord.validator
+                );
+              }
+
+              return resolved;
+            }
+
+            const valueToCache =
+              "cacheValue" in response && response.cacheValue !== undefined
+                ? response.cacheValue
+                : response.data;
+
+            if (
+              writeToken.invalidated === false &&
+              options?.signal?.aborted !== true
+            ) {
+              await writeRecord(
+                storageKey,
+                ttlMs,
+                valueToCache,
+                response.validator
+              );
+            }
+
+            return response.data;
+          } finally {
+            inFlightWrites.delete(writeToken);
+          }
+        },
+        invalidate: (params) =>
+          cache.invalidate(config.namespace, config.getScope(params)),
+      };
+    },
   };
+
+  return cache;
 };
+
+export type ClientDataCache = ReturnType<typeof createClientDataCache>;
 
 export const clientDataCache = createClientDataCache({
   store: webstudioBrowserDb.getStore<ClientDataCacheRecord>(

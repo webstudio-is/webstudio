@@ -55,26 +55,22 @@ const createMemoryStore = () => {
   const deleteSpy = vi.fn(async (key: IDBValidKey) => {
     records.delete(String(key));
   });
-  const clearSpy = vi.fn(async () => {
-    records.clear();
-  });
 
   const store: BrowserDatabaseStore<ClientDataCacheRecord> = {
     get: getSpy,
     put: putSpy,
     delete: deleteSpy,
-    clear: clearSpy,
   };
 
   return {
     records,
     store,
-    spies: { getSpy, putSpy, deleteSpy, clearSpy },
+    spies: { getSpy, putSpy, deleteSpy },
   };
 };
 
 describe("createClientDataCache", () => {
-  describe("revalidate policy", () => {
+  describe("revalidation", () => {
     test("caches structured values with validators and merges fresh metadata on unchanged", async () => {
       const store = createTestStore();
       const cache = createClientDataCache({
@@ -87,43 +83,29 @@ describe("createClientDataCache", () => {
       type Validator = { id: string; version: number };
 
       const receivedValidators: Array<Validator | undefined> = [];
+      let callCount = 0;
 
-      const first = await cache.fetch<
+      const projectDoc = cache.defineResource<
+        string,
         ResolvedPayload,
         CachedPayload,
         Validator
       >({
         namespace: "project-doc",
-        scope: { projectId: "project-1" },
-        policy: "revalidate",
+        getScope: (projectId) => ({ projectId }),
         matchesValidator: (a, b) => a.id === b.id && a.version === b.version,
         fetch: async ({ validator }) => {
           receivedValidators.push(validator);
-          const items = new Map([["a", "alpha"]]);
-          return {
-            status: "changed",
-            data: { items, freshTitle: "Initial" },
-            cacheValue: { items },
-            validator: { id: "doc-1", version: 3 },
-          };
-        },
-      });
-
-      expect(first.freshTitle).toBe("Initial");
-      expect(first.items).toBeInstanceOf(Map);
-      expect(first.items.get("a")).toBe("alpha");
-
-      const second = await cache.fetch<
-        ResolvedPayload,
-        CachedPayload,
-        Validator
-      >({
-        namespace: "project-doc",
-        scope: { projectId: "project-1" },
-        policy: "revalidate",
-        matchesValidator: (a, b) => a.id === b.id && a.version === b.version,
-        fetch: async ({ validator }) => {
-          receivedValidators.push(validator);
+          callCount += 1;
+          if (callCount === 1) {
+            const items = new Map([["a", "alpha"]]);
+            return {
+              status: "changed",
+              data: { items, freshTitle: "Initial" },
+              cacheValue: { items },
+              validator: { id: "doc-1", version: 3 },
+            };
+          }
           return {
             status: "unchanged",
             validator: { id: "doc-1", version: 3 },
@@ -132,6 +114,12 @@ describe("createClientDataCache", () => {
         },
       });
 
+      const first = await projectDoc.fetch("project-1");
+      expect(first.freshTitle).toBe("Initial");
+      expect(first.items).toBeInstanceOf(Map);
+      expect(first.items.get("a")).toBe("alpha");
+
+      const second = await projectDoc.fetch("project-1");
       expect(receivedValidators).toEqual([
         undefined,
         { id: "doc-1", version: 3 },
@@ -145,28 +133,26 @@ describe("createClientDataCache", () => {
       const store = createTestStore();
       const cache = createClientDataCache({ store, appVersion: "sha-1" });
 
-      const first = await cache.fetch<string[], string[], string>({
+      let callCount = 0;
+      const catalog = cache.defineResource<string, string[], string[], string>({
         namespace: "catalog",
-        scope: { visibility: "public" },
-        policy: "revalidate",
-        fetch: async () => ({
-          status: "changed",
-          data: ["one", "two"],
-          validator: "etag-1",
-        }),
-      });
-      expect(first).toEqual(["one", "two"]);
-
-      const second = await cache.fetch<string[], string[], string>({
-        namespace: "catalog",
-        scope: { visibility: "public" },
-        policy: "revalidate",
+        getScope: (visibility) => ({ visibility }),
         fetch: async ({ validator }) => {
+          callCount += 1;
+          if (callCount === 1) {
+            return {
+              status: "changed",
+              data: ["one", "two"],
+              validator: "etag-1",
+            };
+          }
           expect(validator).toBe("etag-1");
           return { status: "unchanged", validator: "etag-1" };
         },
       });
-      expect(second).toEqual(["one", "two"]);
+
+      expect(await catalog.fetch("public")).toEqual(["one", "two"]);
+      expect(await catalog.fetch("public")).toEqual(["one", "two"]);
     });
 
     test("expires and deletes stale entries once ttlMs has elapsed", async () => {
@@ -179,31 +165,29 @@ describe("createClientDataCache", () => {
         now: () => currentTime,
       });
 
-      await cache.fetch<string, string, string>({
-        namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
-        fetch: async () => ({
-          status: "changed",
-          data: "v1",
-          validator: "etag-1",
-        }),
-      });
-      expect(records.size).toBe(1);
-
-      currentTime = 6_000;
       const seenValidators: Array<string | undefined> = [];
-      const result = await cache.fetch<string, string, string>({
+      let callCount = 0;
+      const doc = cache.defineResource<string, string, string, string>({
         namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
+        getScope: (projectId) => ({ projectId }),
         fetch: async ({ validator }) => {
           seenValidators.push(validator);
-          return { status: "changed", data: "v2", validator: "etag-2" };
+          callCount += 1;
+          return {
+            status: "changed",
+            data: `v${callCount}`,
+            validator: `etag-${callCount}`,
+          };
         },
       });
 
-      expect(seenValidators).toEqual([undefined]);
+      await doc.fetch("p1");
+      expect(records.size).toBe(1);
+
+      currentTime = 6_000;
+      const result = await doc.fetch("p1");
+
+      expect(seenValidators).toEqual([undefined, undefined]);
       expect(result).toBe("v2");
     });
 
@@ -211,48 +195,51 @@ describe("createClientDataCache", () => {
       const { store, records } = createMemoryStore();
       const cache = createClientDataCache({ store, appVersion: "sha-1" });
 
-      const seed = () =>
-        cache.fetch<string, string, string>({
-          namespace: "catalog",
-          scope: { projectId: "p1" },
-          policy: "revalidate",
-          fetch: async () => ({
-            status: "changed",
-            data: "v1",
-            validator: "etag-1",
-          }),
-        });
+      let nextResponse:
+        | { status: "changed"; data: string; validator: string }
+        | { status: "unchanged"; validator: string } = {
+        status: "changed",
+        data: "v1",
+        validator: "etag-1",
+      };
+
+      const catalog = cache.defineResource<string, string, string, string>({
+        namespace: "catalog",
+        getScope: (projectId) => ({ projectId }),
+        fetch: async () => nextResponse,
+      });
+
+      const seed = () => {
+        nextResponse = {
+          status: "changed",
+          data: "v1",
+          validator: "etag-1",
+        };
+        return catalog.fetch("p1");
+      };
 
       await seed();
       expect(records.size).toBe(1);
 
-      await expect(
-        cache.fetch<string, string, string>({
-          namespace: "catalog",
-          scope: { projectId: "p1" },
-          policy: "revalidate",
-          fetch: async () => ({
-            status: "unchanged",
-            validator: "etag-99",
-          }),
-        })
-      ).rejects.toThrow("Cached validator did not match server response");
+      nextResponse = {
+        status: "unchanged",
+        validator: "etag-99",
+      };
+      await expect(catalog.fetch("p1")).rejects.toThrow(
+        "Cached validator did not match server response"
+      );
       expect(records.size).toBe(0);
 
       await seed();
       expect(records.size).toBe(1);
 
-      await expect(
-        cache.fetch<string, string, string>({
-          namespace: "catalog",
-          scope: { projectId: "p1" },
-          policy: "revalidate",
-          fetch: async () => ({
-            status: "unchanged",
-            validator: undefined as unknown as string,
-          }),
-        })
-      ).rejects.toThrow("Cached validator did not match server response");
+      nextResponse = {
+        status: "unchanged",
+        validator: undefined as unknown as string,
+      };
+      await expect(catalog.fetch("p1")).rejects.toThrow(
+        "Cached validator did not match server response"
+      );
       expect(records.size).toBe(0);
     });
 
@@ -260,17 +247,18 @@ describe("createClientDataCache", () => {
       const { store } = createMemoryStore();
       const cache = createClientDataCache({ store, appVersion: "sha-1" });
 
-      await expect(
-        cache.fetch<string, string, string>({
-          namespace: "catalog",
-          scope: { projectId: "p1" },
-          policy: "revalidate",
-          fetch: async () => ({
-            status: "unchanged",
-            validator: "etag-1",
-          }),
-        })
-      ).rejects.toThrow("Server returned unchanged without a cached entry");
+      const catalog = cache.defineResource<string, string, string, string>({
+        namespace: "catalog",
+        getScope: (projectId) => ({ projectId }),
+        fetch: async () => ({
+          status: "unchanged",
+          validator: "etag-1",
+        }),
+      });
+
+      await expect(catalog.fetch("p1")).rejects.toThrow(
+        "Server returned unchanged without a cached entry"
+      );
     });
 
     test("throttles TTL refresh writes on unchanged until refreshIntervalMs has elapsed", async () => {
@@ -284,36 +272,30 @@ describe("createClientDataCache", () => {
         now: () => currentTime,
       });
 
-      await cache.fetch<string, string, string>({
+      let callCount = 0;
+      const doc = cache.defineResource<string, string, string, string>({
         namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
-        fetch: async () => ({
-          status: "changed",
-          data: "body",
-          validator: "v1",
-        }),
+        getScope: (projectId) => ({ projectId }),
+        fetch: async () => {
+          callCount += 1;
+          if (callCount === 1) {
+            return { status: "changed", data: "body", validator: "v1" };
+          }
+          return { status: "unchanged", validator: "v1" };
+        },
       });
+
+      await doc.fetch("p1");
       expect(spies.putSpy).toHaveBeenCalledTimes(1);
 
       // Within refreshIntervalMs (500ms elapsed): skip redundant write.
       currentTime = 10_500;
-      await cache.fetch<string, string, string>({
-        namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
-        fetch: async () => ({ status: "unchanged", validator: "v1" }),
-      });
+      await doc.fetch("p1");
       expect(spies.putSpy).toHaveBeenCalledTimes(1);
 
       // Past refreshIntervalMs (1_500ms elapsed): extend expiresAt.
       currentTime = 11_500;
-      await cache.fetch<string, string, string>({
-        namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
-        fetch: async () => ({ status: "unchanged", validator: "v1" }),
-      });
+      await doc.fetch("p1");
       expect(spies.putSpy).toHaveBeenCalledTimes(2);
       const [stored] = [...records.values()];
       expect(stored?.expiresAt).toBe(18_500);
@@ -323,159 +305,140 @@ describe("createClientDataCache", () => {
       const store = createTestStore();
       const cache = createClientDataCache({ store, appVersion: "sha-1" });
 
-      await cache.fetch<string, string, string>({
+      const authError = new Error("Unauthorized");
+      let shouldFail = false;
+      const privateDoc = cache.defineResource<string, string, string, string>({
         namespace: "private-doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
-        fetch: async () => ({
-          status: "changed",
-          data: "secret",
-          validator: "v1",
-        }),
+        getScope: (projectId) => ({ projectId }),
+        fetch: async () => {
+          if (shouldFail) {
+            throw authError;
+          }
+          return {
+            status: "changed",
+            data: "secret",
+            validator: "v1",
+          };
+        },
       });
 
-      const authError = new Error("Unauthorized");
-      await expect(
-        cache.fetch<string, string, string>({
-          namespace: "private-doc",
-          scope: { projectId: "p1" },
-          policy: "revalidate",
-          fetch: async () => {
-            throw authError;
-          },
-        })
-      ).rejects.toBe(authError);
+      await privateDoc.fetch("p1");
+
+      shouldFail = true;
+      await expect(privateDoc.fetch("p1")).rejects.toBe(authError);
     });
 
     test("bypasses cache read when bypassCache is true and writes fresh value", async () => {
       const store = createTestStore();
       const cache = createClientDataCache({ store, appVersion: "sha-1" });
 
-      await cache.fetch<string, string, string>({
-        namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
-        fetch: async () => ({
-          status: "changed",
-          data: "v1",
-          validator: "1",
-        }),
-      });
-
       const seenValidators: Array<string | undefined> = [];
-      const fresh = await cache.fetch<string, string, string>({
+      let callCount = 0;
+      const doc = cache.defineResource<string, string, string, string>({
         namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
-        bypassCache: true,
+        getScope: (projectId) => ({ projectId }),
         fetch: async ({ validator }) => {
           seenValidators.push(validator);
-          return {
-            status: "changed",
-            data: "v2",
-            validator: "2",
-          };
-        },
-      });
-      expect(fresh).toBe("v2");
-      expect(seenValidators).toEqual([undefined]);
-
-      // Subsequent normal load sends the updated validator.
-      const next = await cache.fetch<string, string, string>({
-        namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
-        fetch: async ({ validator }) => {
-          seenValidators.push(validator);
+          callCount += 1;
+          if (callCount === 1) {
+            return { status: "changed", data: "v1", validator: "1" };
+          }
+          if (callCount === 2) {
+            return { status: "changed", data: "v2", validator: "2" };
+          }
           return { status: "unchanged", validator: "2" };
         },
       });
+
+      await doc.fetch("p1");
+
+      const fresh = await doc.fetch("p1", { bypassCache: true });
+      expect(fresh).toBe("v2");
+
+      // Subsequent normal load sends the updated validator.
+      const next = await doc.fetch("p1");
       expect(next).toBe("v2");
-      expect(seenValidators).toEqual([undefined, "2"]);
+      expect(seenValidators).toEqual([undefined, undefined, "2"]);
     });
   });
 
   describe("scoping, isolation, and invalidation", () => {
-    test("isolates app versions, namespaces, scopes, and keys without collision", async () => {
+    test("isolates app versions, namespaces, and scopes without collision", async () => {
       const store = createTestStore();
       const cacheV1 = createClientDataCache({ store, appVersion: "sha-1" });
       const cacheV2 = createClientDataCache({ store, appVersion: "sha-2" });
 
-      await cacheV1.fetch<string, string, string>({
-        namespace: "items",
-        scope: { projectId: "a:b", authScope: "user-1" },
-        key: "list",
-        policy: "revalidate",
-        fetch: async () => ({
-          status: "changed",
-          data: "v1-user-1",
-          validator: "e1",
-        }),
+      type ScopeParams = {
+        projectId: string;
+        authScope: string;
+        ignored?: string;
+      };
+
+      const defineItems = (
+        cache: ReturnType<typeof createClientDataCache>,
+        seedByUser: Record<string, { data: string; validator: string }>
+      ) =>
+        cache.defineResource<ScopeParams, string, string, string>({
+          namespace: "items",
+          getScope: (params) => params,
+          fetch: async ({ params, validator }) => {
+            const expected = seedByUser[params.authScope];
+            if (validator === expected.validator) {
+              return { status: "unchanged", validator };
+            }
+            return {
+              status: "changed",
+              data: expected.data,
+              validator: expected.validator,
+            };
+          },
+        });
+
+      const itemsV1 = defineItems(cacheV1, {
+        "user-1": { data: "v1-user-1", validator: "e1" },
+        "user-2": { data: "v1-user-2", validator: "e2" },
       });
-      await cacheV1.fetch<string, string, string>({
-        namespace: "items",
-        scope: { authScope: "user-2", projectId: "a:b" },
-        key: "list",
-        policy: "revalidate",
-        fetch: async () => ({
-          status: "changed",
-          data: "v1-user-2",
-          validator: "e2",
-        }),
-      });
-      await cacheV2.fetch<string, string, string>({
-        namespace: "items",
-        scope: { projectId: "a:b", authScope: "user-1" },
-        key: "list",
-        policy: "revalidate",
-        fetch: async () => ({
-          status: "changed",
-          data: "v2-user-1",
-          validator: "e3",
-        }),
+      const itemsV2 = defineItems(cacheV2, {
+        "user-1": { data: "v2-user-1", validator: "e3" },
       });
 
+      await itemsV1.fetch({ projectId: "a:b", authScope: "user-1" });
+      await itemsV1.fetch({ authScope: "user-2", projectId: "a:b" });
+      await itemsV2.fetch({ projectId: "a:b", authScope: "user-1" });
+
       // Key order and undefined scope fields canonicalize identically.
-      expect(
-        await cacheV1.fetch<string, string, string>({
+      const verifyUnchanged = (
+        cache: ReturnType<typeof createClientDataCache>,
+        expectedValidator: string
+      ) =>
+        cache.defineResource<ScopeParams, string, string, string>({
           namespace: "items",
-          scope: {
-            authScope: "user-1",
-            projectId: "a:b",
-            ignored: undefined,
-          },
-          key: "list",
-          policy: "revalidate",
+          getScope: (params) => params,
           fetch: async ({ validator }) => {
-            expect(validator).toBe("e1");
-            return { status: "unchanged", validator: "e1" };
+            expect(validator).toBe(expectedValidator);
+            return { status: "unchanged", validator: expectedValidator };
           },
+        });
+
+      expect(
+        await verifyUnchanged(cacheV1, "e1").fetch({
+          authScope: "user-1",
+          projectId: "a:b",
+          ignored: undefined,
         })
       ).toBe("v1-user-1");
 
       expect(
-        await cacheV1.fetch<string, string, string>({
-          namespace: "items",
-          scope: { projectId: "a:b", authScope: "user-2" },
-          key: "list",
-          policy: "revalidate",
-          fetch: async ({ validator }) => {
-            expect(validator).toBe("e2");
-            return { status: "unchanged", validator: "e2" };
-          },
+        await verifyUnchanged(cacheV1, "e2").fetch({
+          projectId: "a:b",
+          authScope: "user-2",
         })
       ).toBe("v1-user-2");
 
       expect(
-        await cacheV2.fetch<string, string, string>({
-          namespace: "items",
-          scope: { projectId: "a:b", authScope: "user-1" },
-          key: "list",
-          policy: "revalidate",
-          fetch: async ({ validator }) => {
-            expect(validator).toBe("e3");
-            return { status: "unchanged", validator: "e3" };
-          },
+        await verifyUnchanged(cacheV2, "e3").fetch({
+          projectId: "a:b",
+          authScope: "user-1",
         })
       ).toBe("v2-user-1");
     });
@@ -484,16 +447,30 @@ describe("createClientDataCache", () => {
       const store = createTestStore();
       const cache = createClientDataCache({ store, appVersion: "sha-1" });
 
-      await cache.fetch<string, string, string>({
+      let callCount = 0;
+      const items = cache.defineResource<
+        { projectId: string; page: number | null },
+        string,
+        string,
+        string
+      >({
         namespace: "items",
-        scope: { projectId: "p1", page: null },
-        policy: "revalidate",
-        fetch: async () => ({
-          status: "changed",
-          data: "null-page",
-          validator: "e-null",
-        }),
+        getScope: (params) => params,
+        fetch: async ({ validator }) => {
+          callCount += 1;
+          if (callCount === 1) {
+            return {
+              status: "changed",
+              data: "null-page",
+              validator: "e-null",
+            };
+          }
+          expect(validator).toBe("e-null");
+          return { status: "unchanged", validator: "e-null" };
+        },
       });
+
+      await items.fetch({ projectId: "p1", page: null });
 
       for (const badNumber of [
         Number.NaN,
@@ -501,99 +478,54 @@ describe("createClientDataCache", () => {
         Number.NEGATIVE_INFINITY,
       ]) {
         await expect(
-          cache.fetch<string, string, string>({
-            namespace: "items",
-            scope: { projectId: "p1", page: badNumber },
-            policy: "revalidate",
-            fetch: async () => ({
-              status: "changed",
-              data: "should-not-run",
-              validator: "bad",
-            }),
-          })
+          items.fetch({ projectId: "p1", page: badNumber })
         ).rejects.toThrow(RangeError);
 
         await expect(
-          cache.invalidate({
-            namespace: "items",
-            scope: { projectId: "p1", page: badNumber },
-          })
+          items.invalidate({ projectId: "p1", page: badNumber })
         ).rejects.toThrow(RangeError);
       }
 
       // Existing null-scoped entry remains intact.
-      expect(
-        await cache.fetch<string, string, string>({
-          namespace: "items",
-          scope: { projectId: "p1", page: null },
-          policy: "revalidate",
-          fetch: async ({ validator }) => {
-            expect(validator).toBe("e-null");
-            return { status: "unchanged", validator: "e-null" };
-          },
-        })
-      ).toBe("null-page");
+      expect(await items.fetch({ projectId: "p1", page: null })).toBe(
+        "null-page"
+      );
     });
 
-    test("supports exact entry invalidation and full cache clear", async () => {
+    test("supports exact entry invalidation without affecting other scopes", async () => {
       const store = createTestStore();
       const cache = createClientDataCache({ store, appVersion: "sha-1" });
 
-      await cache.fetch<string, string, string>({
+      const seenByProject = new Map<string, Array<string | undefined>>();
+      const builds = cache.defineResource<string, string, string, string>({
         namespace: "builds",
-        scope: { projectId: "p1" },
-        key: "dev",
-        policy: "revalidate",
-        fetch: async () => ({ status: "changed", data: "b1", validator: "1" }),
-      });
-      await cache.fetch<string, string, string>({
-        namespace: "builds",
-        scope: { projectId: "p2" },
-        key: "dev",
-        policy: "revalidate",
-        fetch: async () => ({ status: "changed", data: "b2", validator: "2" }),
+        getScope: (projectId) => ({ projectId }),
+        fetch: async ({ params: projectId, validator }) => {
+          const seen = seenByProject.get(projectId) ?? [];
+          seen.push(validator);
+          seenByProject.set(projectId, seen);
+          if (validator !== undefined) {
+            return { status: "unchanged", validator };
+          }
+          return {
+            status: "changed",
+            data: `${projectId}-data`,
+            validator: `${projectId}-v1`,
+          };
+        },
       });
 
-      await cache.invalidate({
-        namespace: "builds",
-        scope: { projectId: "p1" },
-        key: "dev",
-      });
+      await builds.fetch("p1");
+      await builds.fetch("p2");
+
+      await builds.invalidate("p1");
 
       // p1 was invalidated; p2 stays cached.
-      await cache.fetch<string, string, string>({
-        namespace: "builds",
-        scope: { projectId: "p1" },
-        key: "dev",
-        policy: "revalidate",
-        fetch: async ({ validator }) => {
-          expect(validator).toBeUndefined();
-          return { status: "changed", data: "b1-new", validator: "3" };
-        },
-      });
-      await cache.fetch<string, string, string>({
-        namespace: "builds",
-        scope: { projectId: "p2" },
-        key: "dev",
-        policy: "revalidate",
-        fetch: async ({ validator }) => {
-          expect(validator).toBe("2");
-          return { status: "unchanged", validator: "2" };
-        },
-      });
+      await builds.fetch("p1");
+      await builds.fetch("p2");
 
-      await cache.clear();
-
-      await cache.fetch<string, string, string>({
-        namespace: "builds",
-        scope: { projectId: "p2" },
-        key: "dev",
-        policy: "revalidate",
-        fetch: async ({ validator }) => {
-          expect(validator).toBeUndefined();
-          return { status: "changed", data: "b2-new", validator: "4" };
-        },
-      });
+      expect(seenByProject.get("p1")).toEqual([undefined, undefined]);
+      expect(seenByProject.get("p2")).toEqual([undefined, "p2-v1"]);
     });
 
     test("prevents an in-flight fetch from writing stale data after invalidation", async () => {
@@ -602,20 +534,22 @@ describe("createClientDataCache", () => {
 
       // Case 1: Invalidation happens immediately while initial read is pending.
       let resolveImmediate!: (value: string) => void;
-      const immediatePromise = cache.fetch<string, string, string>({
-        namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
-        fetch: async () => ({
-          status: "changed",
-          data: await new Promise<string>((resolve) => {
-            resolveImmediate = resolve;
+      const immediateDoc = cache.defineResource<string, string, string, string>(
+        {
+          namespace: "doc",
+          getScope: (projectId) => ({ projectId }),
+          fetch: async () => ({
+            status: "changed",
+            data: await new Promise<string>((resolve) => {
+              resolveImmediate = resolve;
+            }),
+            validator: "stale-1",
           }),
-          validator: "stale-1",
-        }),
-      });
+        }
+      );
 
-      await cache.invalidate({ namespace: "doc", scope: { projectId: "p1" } });
+      const immediatePromise = immediateDoc.fetch("p1");
+      await immediateDoc.invalidate("p1");
       resolveImmediate("stale-before-fetch");
       expect(await immediatePromise).toBe("stale-before-fetch");
 
@@ -625,10 +559,9 @@ describe("createClientDataCache", () => {
         markFetchStarted = resolve;
       });
       let resolveInFlight!: (value: string) => void;
-      const inFlightPromise = cache.fetch<string, string, string>({
+      const inFlightDoc = cache.defineResource<string, string, string, string>({
         namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
+        getScope: (projectId) => ({ projectId }),
         fetch: async () => {
           markFetchStarted();
           return {
@@ -641,16 +574,16 @@ describe("createClientDataCache", () => {
         },
       });
 
+      const inFlightPromise = inFlightDoc.fetch("p1");
       await fetchStarted;
-      await cache.invalidate({ namespace: "doc", scope: { projectId: "p1" } });
+      await inFlightDoc.invalidate("p1");
       resolveInFlight("stale-in-flight");
       expect(await inFlightPromise).toBe("stale-in-flight");
 
       // Cache must NOT have persisted either stale result.
-      const next = await cache.fetch<string, string, string>({
+      const nextDoc = cache.defineResource<string, string, string, string>({
         namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
+        getScope: (projectId) => ({ projectId }),
         fetch: async ({ validator }) => {
           expect(validator).toBeUndefined();
           return {
@@ -660,7 +593,7 @@ describe("createClientDataCache", () => {
           };
         },
       });
-      expect(next).toBe("fresh-after-mutation");
+      expect(await nextDoc.fetch("p1")).toBe("fresh-after-mutation");
     });
   });
 
@@ -669,16 +602,17 @@ describe("createClientDataCache", () => {
       const { store, spies } = createMemoryStore();
       const cache = createClientDataCache({ store, appVersion: "sha-1" });
 
-      await cache.fetch<string, string, string>({
+      const doc = cache.defineResource<string, string, string, string>({
         namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
+        getScope: (projectId) => ({ projectId }),
         fetch: async () => ({
           status: "changed",
           data: "fresh",
           validator: "v1",
         }),
       });
+
+      await doc.fetch("p1");
 
       expect(spies.deleteSpy).not.toHaveBeenCalled();
     });
@@ -691,40 +625,34 @@ describe("createClientDataCache", () => {
         now: () => 1_000,
       });
 
-      await cache.fetch<{ count: number }, { count: number }, string>({
-        namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
-        fetch: async () => ({
-          status: "changed",
-          data: { count: 1 },
-          validator: "v1",
-        }),
-      });
-      const [key] = [...records.keys()];
-      records.set(key, {
-        ...(records.get(key) as ClientDataCacheRecord),
-        value: { count: "not-a-number" },
-      });
-
-      const result = await cache.fetch<
+      let count = 0;
+      const doc = cache.defineResource<
+        string,
         { count: number },
         { count: number },
         string
       >({
         namespace: "doc",
-        scope: { projectId: "p1" },
-        policy: "revalidate",
+        getScope: (projectId) => ({ projectId }),
         isValidValue: (value): value is { count: number } =>
           typeof value === "object" &&
           value !== null &&
           typeof (value as { count?: unknown }).count === "number",
         fetch: async ({ validator }) => {
           expect(validator).toBeUndefined();
-          return { status: "changed", data: { count: 2 }, validator: "v2" };
+          count += 1;
+          return { status: "changed", data: { count }, validator: `v${count}` };
         },
       });
 
+      await doc.fetch("p1");
+      const [key] = [...records.keys()];
+      records.set(key, {
+        ...(records.get(key) as ClientDataCacheRecord),
+        value: { count: "not-a-number" },
+      });
+
+      const result = await doc.fetch("p1");
       expect(result).toEqual({ count: 2 });
       expect(spies.deleteSpy).toHaveBeenCalledWith(key);
     });
@@ -740,35 +668,36 @@ describe("createClientDataCache", () => {
         data: "should-not-run",
         validator: "v1",
       }));
+      const doc = cache.defineResource<string, string, string, string>({
+        namespace: "doc",
+        getScope: (projectId) => ({ projectId }),
+        fetch: fetchSpy,
+      });
 
       await expect(
-        cache.fetch<string, string, string>({
-          namespace: "doc",
-          scope: { projectId: "p1" },
-          policy: "revalidate",
-          signal: alreadyAborted.signal,
-          fetch: fetchSpy,
-        })
+        doc.fetch("p1", { signal: alreadyAborted.signal })
       ).rejects.toThrow();
       expect(fetchSpy).not.toHaveBeenCalled();
 
       // Abort mid-flight before fetch resolves: must not write to cache.
       spies.putSpy.mockClear();
       const midFlight = new AbortController();
-      await cache.fetch<string, string, string>({
-        namespace: "doc",
-        scope: { projectId: "p2" },
-        policy: "revalidate",
-        signal: midFlight.signal,
-        fetch: async () => {
-          midFlight.abort();
-          return {
-            status: "changed",
-            data: "aborted-payload",
-            validator: "v1",
-          };
-        },
-      });
+      const midFlightDoc = cache.defineResource<string, string, string, string>(
+        {
+          namespace: "doc",
+          getScope: (projectId) => ({ projectId }),
+          fetch: async () => {
+            midFlight.abort();
+            return {
+              status: "changed",
+              data: "aborted-payload",
+              validator: "v1",
+            };
+          },
+        }
+      );
+
+      await midFlightDoc.fetch("p2", { signal: midFlight.signal });
       expect(spies.putSpy).not.toHaveBeenCalled();
     });
 
@@ -783,28 +712,20 @@ describe("createClientDataCache", () => {
         delete: vi.fn(async () => {
           throw new Error("delete failed");
         }),
-        clear: vi.fn(async () => {
-          throw new Error("clear failed");
-        }),
       };
       const cache = createClientDataCache({ store: failingStore });
 
-      expect(
-        await cache.fetch<string, string, string>({
-          namespace: "doc",
-          scope: { projectId: "p1" },
-          policy: "revalidate",
-          fetch: async ({ validator }) => {
-            expect(validator).toBeUndefined();
-            return { status: "changed", data: "from-network", validator: "v1" };
-          },
-        })
-      ).toBe("from-network");
+      const doc = cache.defineResource<string, string, string, string>({
+        namespace: "doc",
+        getScope: (projectId) => ({ projectId }),
+        fetch: async ({ validator }) => {
+          expect(validator).toBeUndefined();
+          return { status: "changed", data: "from-network", validator: "v1" };
+        },
+      });
 
-      await expect(
-        cache.invalidate({ namespace: "doc", scope: { projectId: "p1" } })
-      ).resolves.toBeUndefined();
-      await expect(cache.clear()).resolves.toBeUndefined();
+      expect(await doc.fetch("p1")).toBe("from-network");
+      await expect(doc.invalidate("p1")).resolves.toBeUndefined();
     });
   });
 });

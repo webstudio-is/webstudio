@@ -62,10 +62,6 @@ describe("createBrowserDatabase", () => {
 
     await store.delete("a");
     expect(await store.get("a")).toBeUndefined();
-
-    await store.put({ key: "b", value: new Map([["count", 1]]) });
-    await store.clear();
-    expect(await store.get("b")).toBeUndefined();
   });
 
   test("applies incremental schema upgrades and closes open connections on versionchange", async () => {
@@ -160,7 +156,6 @@ describe("createBrowserDatabase", () => {
     expect(await store.get("k1")).toBeUndefined();
     await expect(store.put({ key: "k1" })).resolves.toBeUndefined();
     await expect(store.delete("k1")).resolves.toBeUndefined();
-    await expect(store.clear()).resolves.toBeUndefined();
   });
 
   test("clears openPromise after a synchronous factory.open throw so later retries succeed", async () => {

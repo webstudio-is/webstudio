@@ -14,7 +14,7 @@ import type { AppRouter } from "~/services/trcp-router.server";
 import { $project, readBuilderStateStores } from "~/shared/sync/data-stores";
 import { nativeClient } from "~/shared/trpc/trpc-client";
 import {
-  fetchCachedBuilderData,
+  createBuilderDataCache,
   type CachedBuilderData,
 } from "./builder-data-cache.client";
 
@@ -97,24 +97,41 @@ const toCachedBuilderData = (data: LoadedBuilderData): CachedBuilderData => {
 const restoreCachedBuilderData = (
   cached: CachedBuilderData,
   metadata: Extract<LoadDataIfModifiedOutput, { status: "unchanged" }>
-): LoadedBuilderData => {
-  if (
-    cached.id !== metadata.buildIdentity.id ||
-    cached.version !== metadata.buildIdentity.version
-  ) {
-    throw new Error("Cached build identity did not match server response");
+): LoadedBuilderData => ({
+  ...cached,
+  projectId: metadata.projectId,
+  project: metadata.project,
+  publisherHost: metadata.publisherHost,
+  assets: hydrateIdMap(metadata.assets),
+  assetFolders: hydrateIdMap(metadata.assetFolders),
+});
+
+const builderDataCache = createBuilderDataCache(
+  async ({ params: projectId, validator: cachedBuildIdentity, signal }) => {
+    const result = await nativeClient.build.loadDataIfModified.query(
+      {
+        projectId,
+        cachedBuildIdentity,
+      },
+      { signal }
+    );
+    if (result.status === "unchanged") {
+      return {
+        status: "unchanged",
+        validator: result.buildIdentity,
+        resolve: (cached) => restoreCachedBuilderData(cached, result),
+      };
+    }
+
+    const data = hydrateBuilderData(result.data);
+    return {
+      status: "changed",
+      data,
+      cacheValue: toCachedBuilderData(data),
+      validator: result.buildIdentity,
+    };
   }
-  return {
-    ...cached,
-    id: metadata.buildIdentity.id,
-    version: metadata.buildIdentity.version,
-    projectId: metadata.projectId,
-    project: metadata.project,
-    publisherHost: metadata.publisherHost,
-    assets: hydrateIdMap(metadata.assets),
-    assetFolders: hydrateIdMap(metadata.assetFolders),
-  };
-};
+);
 
 export const loadBuilderData = async ({
   projectId,
@@ -128,34 +145,9 @@ export const loadBuilderData = async ({
   skipCache?: boolean;
 }): Promise<LoadedBuilderData> => {
   try {
-    return await fetchCachedBuilderData({
-      projectId,
+    return await builderDataCache.fetch(projectId, {
       signal,
-      skipCache,
-      fetch: async ({ cachedBuildIdentity, signal: fetchSignal }) => {
-        const result = await nativeClient.build.loadDataIfModified.query(
-          {
-            projectId,
-            cachedBuildIdentity,
-          },
-          { signal: fetchSignal }
-        );
-        if (result.status === "unchanged") {
-          return {
-            status: "unchanged",
-            validator: result.buildIdentity,
-            resolve: (cached) => restoreCachedBuilderData(cached, result),
-          };
-        }
-
-        const data = hydrateBuilderData(result.data);
-        return {
-          status: "changed",
-          data,
-          cacheValue: toCachedBuilderData(data),
-          validator: result.buildIdentity,
-        };
-      },
+      bypassCache: skipCache,
     });
   } catch (error) {
     const message =

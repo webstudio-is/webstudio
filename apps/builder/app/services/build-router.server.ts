@@ -291,6 +291,18 @@ const loadBuilderProject = async (projectId: string, ctx: AppContext) => {
   return project;
 };
 
+const formatBuilderData = (
+  build: Awaited<ReturnType<typeof loadDevBuildByProjectId>>,
+  assetData: Awaited<ReturnType<typeof loadAssetDataByProject>>,
+  project: Awaited<ReturnType<typeof loadBuilderProject>>
+) => ({
+  ...build,
+  pages: serializePages(build.pages),
+  ...assetData,
+  project,
+  publisherHost: env.PUBLISHER_HOST,
+});
+
 export const loadBuilderDataByProjectId = async (
   projectId: string,
   ctx: AppContext
@@ -302,13 +314,7 @@ export const loadBuilderDataByProjectId = async (
     loadAssetDataByProject(project.id, ctx),
   ]);
 
-  return {
-    ...build,
-    pages: serializePages(build.pages),
-    ...assetData,
-    project,
-    publisherHost: env.PUBLISHER_HOST,
-  };
+  return formatBuilderData(build, assetData, project);
 };
 
 const buildIdentityInput = z.object({
@@ -329,8 +335,9 @@ export const loadBuilderDataByProjectIdIfModified = async (
   ctx: AppContext,
   cachedBuildIdentity?: BuildIdentity
 ) => {
+  const project = await loadBuilderProject(projectId, ctx);
+
   if (cachedBuildIdentity === undefined) {
-    const project = await loadBuilderProject(projectId, ctx);
     const [{ build, buildIdentity }, assetData] = await Promise.all([
       loadDevBuildWithIdentityByProjectId(ctx, project.id),
       loadAssetDataByProject(project.id, ctx),
@@ -338,17 +345,10 @@ export const loadBuilderDataByProjectIdIfModified = async (
     return {
       status: "changed" as const,
       buildIdentity,
-      data: {
-        ...build,
-        pages: serializePages(build.pages),
-        ...assetData,
-        project,
-        publisherHost: env.PUBLISHER_HOST,
-      },
+      data: formatBuilderData(build, assetData, project),
     };
   }
 
-  const project = await loadBuilderProject(projectId, ctx);
   const [buildIdentity, assetData] = await Promise.all([
     loadDevBuildIdentityByProjectId(ctx, project.id),
     loadAssetDataByProject(project.id, ctx),
@@ -365,18 +365,11 @@ export const loadBuilderDataByProjectIdIfModified = async (
     };
   }
 
-  const { build, buildIdentity: loadedBuildIdentity } =
-    await loadBuildWithIdentityById(ctx, buildIdentity.id);
+  const loaded = await loadBuildWithIdentityById(ctx, buildIdentity.id);
   return {
     status: "changed" as const,
-    buildIdentity: loadedBuildIdentity,
-    data: {
-      ...build,
-      pages: serializePages(build.pages),
-      ...assetData,
-      project,
-      publisherHost: env.PUBLISHER_HOST,
-    },
+    buildIdentity: loaded.buildIdentity,
+    data: formatBuilderData(loaded.build, assetData, project),
   };
 };
 

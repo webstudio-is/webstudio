@@ -59,7 +59,7 @@ import {
 import { clientDataCache } from "~/shared/client-data-cache.client";
 import {
   builderDataCacheNamespace,
-  fetchCachedBuilderData,
+  createBuilderDataCache,
   invalidateCachedBuilderData,
   type CachedBuilderData,
 } from "~/shared/builder-data-cache.client";
@@ -873,20 +873,17 @@ describe("project-queue", () => {
       } as unknown as CachedBuilderData;
 
       try {
-        await fetchCachedBuilderData({
-          projectId: partialProjectId,
-          fetch: async () => ({
-            status: "changed",
-            data: cachedBuild as unknown as LoadedBuilderData,
-            cacheValue: cachedBuild,
-            validator: {
-              id: "b1",
-              version: 1,
-              updatedAt: "2026-12-19T00:00:00.000Z",
-              lastTransactionId: "tx-1",
-            },
-          }),
-        });
+        await createBuilderDataCache(async () => ({
+          status: "changed",
+          data: cachedBuild as unknown as LoadedBuilderData,
+          cacheValue: cachedBuild,
+          validator: {
+            id: "b1",
+            version: 1,
+            updatedAt: "2026-12-19T00:00:00.000Z",
+            lastTransactionId: "tx-1",
+          },
+        })).fetch(partialProjectId);
 
         mockBuildPatch.mockResolvedValue({
           status: "partial",
@@ -928,7 +925,6 @@ describe("project-queue", () => {
           "test-version",
           builderDataCacheNamespace,
           [["projectId", partialProjectId]],
-          "default",
         ]);
         const cacheStore = webstudioBrowserDb.getStore(
           webstudioBrowserDbStores.dataCache
@@ -950,9 +946,8 @@ describe("project-queue", () => {
           updatedAt: "2026-12-19T00:00:00.000Z",
           lastTransactionId: "tx-1",
         };
-        await fetchCachedBuilderData({
-          projectId: partialProjectId,
-          fetch: async ({ cachedBuildIdentity }) => {
+        await createBuilderDataCache(
+          async ({ validator: cachedBuildIdentity }) => {
             observedValidator = cachedBuildIdentity;
             return {
               status: "changed",
@@ -965,8 +960,8 @@ describe("project-queue", () => {
                 lastTransactionId: "tx-2",
               },
             };
-          },
-        });
+          }
+        ).fetch(partialProjectId);
         expect(observedValidator).toBeUndefined();
       } finally {
         await invalidateCachedBuilderData(partialProjectId);
@@ -1002,7 +997,6 @@ describe("project-queue", () => {
         "test-version",
         builderDataCacheNamespace,
         [["projectId", reloadProjectId]],
-        "default",
       ]);
       const cacheStore = webstudioBrowserDb.getStore(
         webstudioBrowserDbStores.dataCache
@@ -1025,27 +1019,24 @@ describe("project-queue", () => {
       let invalidationStarted = false;
       const invalidateSpy = vi
         .spyOn(clientDataCache, "invalidate")
-        .mockImplementation(async (descriptor) => {
+        .mockImplementation(async (namespace, scope) => {
           invalidationStarted = true;
           await invalidationGate;
-          await originalInvalidate(descriptor);
+          await originalInvalidate(namespace, scope);
         });
 
       try {
-        await fetchCachedBuilderData({
-          projectId: reloadProjectId,
-          fetch: async () => ({
-            status: "changed",
-            data: cachedBuild as unknown as LoadedBuilderData,
-            cacheValue: cachedBuild,
-            validator: {
-              id: "b1",
-              version: 1,
-              updatedAt: "2026-12-19T00:00:00.000Z",
-              lastTransactionId: "tx-1",
-            },
-          }),
-        });
+        await createBuilderDataCache(async () => ({
+          status: "changed",
+          data: cachedBuild as unknown as LoadedBuilderData,
+          cacheValue: cachedBuild,
+          validator: {
+            id: "b1",
+            version: 1,
+            updatedAt: "2026-12-19T00:00:00.000Z",
+            lastTransactionId: "tx-1",
+          },
+        })).fetch(reloadProjectId);
         expect(await cacheStore.get(storageKey)).toBeDefined();
 
         mockBuildPatch.mockResolvedValue({

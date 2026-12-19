@@ -7,7 +7,6 @@ export type BrowserDatabaseStore<RecordType> = Readonly<{
   get: (key: IDBValidKey) => Promise<RecordType | undefined>;
   put: (value: RecordType) => Promise<void>;
   delete: (key: IDBValidKey) => Promise<void>;
-  clear: () => Promise<void>;
 }>;
 
 export type BrowserDatabase<StoreName extends string> = Readonly<{
@@ -125,16 +124,10 @@ export const createBrowserDatabase = <StoreName extends string>({
       };
 
       request.onerror = () => {
-        if (openPromise === nextPromise) {
-          openPromise = undefined;
-        }
         reject(request.error ?? new Error(`Unable to open database "${name}"`));
       };
 
       request.onblocked = () => {
-        if (openPromise === nextPromise) {
-          openPromise = undefined;
-        }
         reject(new Error(`Database "${name}" upgrade is blocked`));
       };
     });
@@ -212,31 +205,29 @@ export const createBrowserDatabase = <StoreName extends string>({
 
   const getStore = <RecordType>(
     storeName: StoreName
-  ): BrowserDatabaseStore<RecordType> => ({
-    get: async (key) =>
-      await transaction(storeName, "readonly", (tx) =>
-        requestToPromise(
-          tx.objectStore(storeName).get(key) as IDBRequest<
-            RecordType | undefined
-          >
-        )
-      ),
-    put: async (value) => {
-      await transaction(storeName, "readwrite", (tx) =>
-        requestToPromise(tx.objectStore(storeName).put(value))
+  ): BrowserDatabaseStore<RecordType> => {
+    const runStore = <Result>(
+      mode: IDBTransactionMode,
+      run: (store: IDBObjectStore) => IDBRequest<Result>
+    ) =>
+      transaction(storeName, mode, (tx) =>
+        requestToPromise(run(tx.objectStore(storeName)))
       );
-    },
-    delete: async (key) => {
-      await transaction(storeName, "readwrite", (tx) =>
-        requestToPromise(tx.objectStore(storeName).delete(key))
-      );
-    },
-    clear: async () => {
-      await transaction(storeName, "readwrite", (tx) =>
-        requestToPromise(tx.objectStore(storeName).clear())
-      );
-    },
-  });
+
+    return {
+      get: (key) =>
+        runStore(
+          "readonly",
+          (store) => store.get(key) as IDBRequest<RecordType | undefined>
+        ),
+      put: async (value) => {
+        await runStore("readwrite", (store) => store.put(value));
+      },
+      delete: async (key) => {
+        await runStore("readwrite", (store) => store.delete(key));
+      },
+    };
+  };
 
   return {
     open,
@@ -259,18 +250,6 @@ export const webstudioBrowserDbVersion = 2;
 
 export const webstudioBrowserDbMigrations: readonly BrowserDatabaseMigration[] =
   [
-    {
-      version: 1,
-      upgrade(database) {
-        if (
-          database.objectStoreNames.contains(legacyBuilderDataStore) === false
-        ) {
-          database.createObjectStore(legacyBuilderDataStore, {
-            keyPath: "key",
-          });
-        }
-      },
-    },
     {
       version: 2,
       upgrade(database) {
