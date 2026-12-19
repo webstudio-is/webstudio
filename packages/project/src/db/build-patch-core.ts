@@ -137,14 +137,32 @@ export type BuildPatchTransaction = Omit<BuilderPatchTransaction, "payload"> & {
   payload: BuildPatchChange[];
 };
 
-export type BuildPatchColumn =
-  keyof Database["public"]["Tables"]["Build"]["Row"];
+type BuildRow = Database["public"]["Tables"]["Build"]["Row"];
+
+export type BuildPatchColumn = keyof BuildRow;
 
 export const baseBuildPatchColumns = [
   "projectId",
   "version",
   "lastTransactionId",
 ] as const satisfies readonly BuildPatchColumn[];
+
+export type BuildPatchRow = Pick<
+  BuildRow,
+  (typeof baseBuildPatchColumns)[number]
+> &
+  Partial<BuildRow>;
+
+export const requireBuildColumn = <Column extends BuildPatchColumn>(
+  build: Partial<BuildRow>,
+  column: Column
+): BuildRow[Column] => {
+  const value = build[column];
+  if (value === undefined) {
+    throw new Error(`Build column "${column}" was not loaded for patch`);
+  }
+  return value as BuildRow[Column];
+};
 
 const namespaceBuildColumns = {
   pages: ["pages", "instances"],
@@ -162,13 +180,6 @@ const namespaceBuildColumns = {
 } as const satisfies Record<string, readonly BuildPatchColumn[]>;
 
 type BuildPatchNamespace = keyof typeof namespaceBuildColumns;
-
-const assetMetadataOnlyFields = new Set([
-  "filename",
-  "description",
-  "folderId",
-  "meta",
-]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && Array.isArray(value) === false;
@@ -200,32 +211,8 @@ const isNonAssetPropPatch = (patch: Patch | BuilderPatch): boolean => {
   );
 };
 
-const isNonFileChangingAssetPatch = (patch: Patch | BuilderPatch): boolean => {
-  if (
-    isRecord(patch) === false ||
-    Array.isArray(patch.path) === false ||
-    typeof patch.path[0] !== "string"
-  ) {
-    return false;
-  }
-  if (patch.op === "remove" && patch.path.length === 1) {
-    return true;
-  }
-  if (
-    patch.path.length >= 2 &&
-    typeof patch.path[1] === "string" &&
-    assetMetadataOnlyFields.has(patch.path[1])
-  ) {
-    return (
-      patch.op === "add" || patch.op === "replace" || patch.op === "remove"
-    );
-  }
-  return false;
-};
-
 const getChangeBuildColumns = (
-  change: BuildPatchChange,
-  { hasAssetFolderPatches }: { hasAssetFolderPatches: boolean }
+  change: BuildPatchChange
 ): readonly BuildPatchColumn[] => {
   if (Array.isArray(change.patches) && change.patches.length === 0) {
     return [];
@@ -239,16 +226,6 @@ const getChangeBuildColumns = (
     }
     return namespaceBuildColumns.props;
   }
-  if (change.namespace === "assets") {
-    if (
-      hasAssetFolderPatches === false &&
-      Array.isArray(change.patches) &&
-      change.patches.every(isNonFileChangingAssetPatch)
-    ) {
-      return [];
-    }
-    return namespaceBuildColumns.assets;
-  }
   if (isBuildPatchNamespace(change.namespace)) {
     return namespaceBuildColumns[change.namespace];
   }
@@ -258,19 +235,10 @@ const getChangeBuildColumns = (
 export const getBuildPatchColumns = (
   transactions: readonly BuildPatchTransaction[]
 ): BuildPatchColumn[] => {
-  const hasAssetFolderPatches = transactions.some((transaction) =>
-    transaction.payload.some(
-      (change) =>
-        change.namespace === "assetFolders" &&
-        (Array.isArray(change.patches) === false || change.patches.length > 0)
-    )
-  );
   const columns = new Set<BuildPatchColumn>(baseBuildPatchColumns);
   for (const transaction of transactions) {
     for (const change of transaction.payload) {
-      for (const column of getChangeBuildColumns(change, {
-        hasAssetFolderPatches,
-      })) {
+      for (const column of getChangeBuildColumns(change)) {
         columns.add(column);
       }
     }
@@ -304,7 +272,7 @@ export const createBuildPatchUpdate = async ({
   transactions,
   loadAssets,
 }: {
-  build: Database["public"]["Tables"]["Build"]["Row"];
+  build: BuildPatchRow;
   clientVersion: number;
   transactions: BuildPatchTransaction[];
   loadAssets: (
@@ -376,11 +344,13 @@ export const createBuildPatchUpdate = async ({
     )
   );
   if (touchesFormIdentity) {
-    const rawPages = parseConfig<unknown>(build.pages);
+    const rawPages = parseConfig<unknown>(requireBuildColumn(build, "pages"));
     const hasModernFormMarker =
       hasHistoricalFormComponentIdentityVersion(rawPages);
     buildData.pages = migratePages(rawPages);
-    buildData.instances = parseInstanceData(build.instances);
+    buildData.instances = parseInstanceData(
+      requireBuildColumn(build, "instances")
+    );
     const changedInstanceIds = migrateResourceFormInstancesMutable(
       buildData.instances.values(),
       hasModernFormMarker
@@ -405,7 +375,7 @@ export const createBuildPatchUpdate = async ({
     buildData.instances !== undefined &&
     (codeTextTargets.wholeMap || codeTextTargets.keys.size > 0)
   ) {
-    const props = parseData<Prop>(build.props);
+    const props = parseData<Prop>(requireBuildColumn(build, "props"));
     const propCount = props.size;
     migrateCodeTextContentMutable(
       { instances: getTouchedMap(buildData.instances, codeTextTargets), props },
@@ -424,7 +394,8 @@ export const createBuildPatchUpdate = async ({
       }
 
       if (namespace === "pages") {
-        const pages = buildData.pages ?? parsePages(build.pages);
+        const pages =
+          buildData.pages ?? parsePages(requireBuildColumn(build, "pages"));
         const currentSocialImageAssetId =
           getHomePage(pages).meta.socialImageAssetId;
         buildData.pages = applyBuildNamespacePatches("pages", pages, patches);
@@ -439,7 +410,9 @@ export const createBuildPatchUpdate = async ({
       if (namespace === "projectSettings") {
         const projectSettings =
           buildData.projectSettings ??
-          parseConfig<ProjectSettings>(build.projectSettings);
+          parseConfig<ProjectSettings>(
+            requireBuildColumn(build, "projectSettings")
+          );
         const nextProjectSettings = applyBuildNamespacePatches(
           "projectSettings",
           projectSettings,
@@ -453,7 +426,8 @@ export const createBuildPatchUpdate = async ({
         hasInstancePatches = true;
         addTouchedPatchKeys(touchedInstances, patches);
         const instances =
-          buildData.instances ?? parseInstanceData(build.instances);
+          buildData.instances ??
+          parseInstanceData(requireBuildColumn(build, "instances"));
 
         const patchedInstances = applyBuildNamespacePatches(
           "instances",
@@ -496,7 +470,9 @@ export const createBuildPatchUpdate = async ({
 
       if (namespace === "props") {
         addTouchedPatchKeys(touchedProps, patches);
-        const props = buildData.props ?? parseData<Prop>(build.props);
+        const props =
+          buildData.props ??
+          parseData<Prop>(requireBuildColumn(build, "props"));
         buildData.props = applyBuildNamespacePatches("props", props, patches);
         continue;
       }
@@ -515,7 +491,9 @@ export const createBuildPatchUpdate = async ({
         addTouchedPatchKeys(touchedStyleSourceSelections, patches);
         const styleSourceSelections =
           buildData.styleSourceSelections ??
-          parseStyleSourceSelections(build.styleSourceSelections);
+          parseStyleSourceSelections(
+            requireBuildColumn(build, "styleSourceSelections")
+          );
         buildData.styleSourceSelections = applyBuildNamespacePatches(
           "styleSourceSelections",
           styleSourceSelections,
@@ -527,7 +505,8 @@ export const createBuildPatchUpdate = async ({
       if (namespace === "styleSources") {
         addTouchedPatchKeys(touchedStyleSources, patches);
         const styleSources =
-          buildData.styleSources ?? parseData<StyleSource>(build.styleSources);
+          buildData.styleSources ??
+          parseData<StyleSource>(requireBuildColumn(build, "styleSources"));
         buildData.styleSources = applyBuildNamespacePatches(
           "styleSources",
           styleSources,
@@ -539,7 +518,8 @@ export const createBuildPatchUpdate = async ({
       if (namespace === "styles") {
         addTouchedPatchKeys(touchedStyles, patches);
 
-        const styles = buildData.styles ?? parseStyles(build.styles);
+        const styles =
+          buildData.styles ?? parseStyles(requireBuildColumn(build, "styles"));
         buildData.styles = applyBuildNamespacePatches(
           "styles",
           styles,
@@ -551,7 +531,8 @@ export const createBuildPatchUpdate = async ({
       if (namespace === "dataSources") {
         addTouchedPatchKeys(touchedDataSources, patches);
         const dataSources =
-          buildData.dataSources ?? parseData<DataSource>(build.dataSources);
+          buildData.dataSources ??
+          parseData<DataSource>(requireBuildColumn(build, "dataSources"));
         buildData.dataSources = applyBuildNamespacePatches(
           "dataSources",
           dataSources,
@@ -563,7 +544,8 @@ export const createBuildPatchUpdate = async ({
       if (namespace === "resources") {
         addTouchedPatchKeys(touchedResources, patches);
         const resources =
-          buildData.resources ?? parseData<Resource>(build.resources);
+          buildData.resources ??
+          parseData<Resource>(requireBuildColumn(build, "resources"));
         buildData.resources = applyBuildNamespacePatches(
           "resources",
           resources,
@@ -575,7 +557,8 @@ export const createBuildPatchUpdate = async ({
       if (namespace === "breakpoints") {
         addTouchedPatchKeys(touchedBreakpoints, patches);
         const breakpoints =
-          buildData.breakpoints ?? parseData<Breakpoint>(build.breakpoints);
+          buildData.breakpoints ??
+          parseData<Breakpoint>(requireBuildColumn(build, "breakpoints"));
         buildData.breakpoints = applyBuildNamespacePatches(
           "breakpoints",
           breakpoints,
@@ -587,7 +570,9 @@ export const createBuildPatchUpdate = async ({
       if (namespace === "marketplaceProduct") {
         const marketplaceProduct =
           buildData.marketplaceProduct ??
-          parseConfig<MarketplaceProduct>(build.marketplaceProduct);
+          parseConfig<MarketplaceProduct>(
+            requireBuildColumn(build, "marketplaceProduct")
+          );
 
         buildData.marketplaceProduct = applyBuildNamespacePatches(
           "marketplaceProduct",
@@ -631,22 +616,17 @@ export const createBuildPatchUpdate = async ({
     update.props = serializeData<Prop>(propsData);
   }
 
-  const shouldValidateAssetPatches =
-    assetPatches.length > 0 &&
-    (assetFolderPatches.length > 0 ||
-      assetPatches.some(
-        (patches) => patches.every(isNonFileChangingAssetPatch) === false
-      ));
   if (
     buildData.props !== undefined ||
     hasInstancePatches ||
-    shouldValidateAssetPatches
+    assetPatches.length > 0
   ) {
     const previousInstances = hasInstancePatches
-      ? parseInstanceData(build.instances)
+      ? parseInstanceData(requireBuildColumn(build, "instances"))
       : undefined;
     const nextInstances = hasInstancePatches ? buildData.instances : undefined;
-    const nextProps = buildData.props ?? parseData<Prop>(build.props);
+    const nextProps =
+      buildData.props ?? parseData<Prop>(requireBuildColumn(build, "props"));
     const assetProps = new Map<string, Extract<Prop, { type: "asset" }>>();
     const changedPropIds = new Set<string>();
     for (const [id, prop] of nextProps) {
@@ -661,14 +641,15 @@ export const createBuildPatchUpdate = async ({
       }
       if (
         prop.type === "asset" &&
-        (changedPropIds.has(id) || shouldValidateAssetPatches)
+        (changedPropIds.has(id) || assetPatches.length > 0)
       ) {
         assetProps.set(id, prop);
       }
     }
     if (assetProps.size > 0) {
       const validationInstances =
-        buildData.instances ?? parseInstanceData(build.instances);
+        buildData.instances ??
+        parseInstanceData(requireBuildColumn(build, "instances"));
       const loaded = await loadAssets(
         [...new Set([...assetProps.values()].map((prop) => prop.value))],
         assetPatches.flat()

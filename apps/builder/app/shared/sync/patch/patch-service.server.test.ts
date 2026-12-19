@@ -333,7 +333,7 @@ describe("applyPatchRequest", () => {
     }
   });
 
-  test("omits props and instances for metadata-only asset saves and empty patch payloads", async () => {
+  test("selects props and instances for metadata asset saves while omitting data columns for empty payloads", async () => {
     const metadataEntry = {
       ...patch.entries[0],
       transaction: {
@@ -375,7 +375,13 @@ describe("applyPatchRequest", () => {
       build: { ...build, version: 4 },
     }));
 
-    for (const entry of [metadataEntry, emptyEntry]) {
+    for (const [entry, expectedColumns] of [
+      [
+        metadataEntry,
+        "projectId, version, lastTransactionId, props, instances",
+      ],
+      [emptyEntry, "projectId, version, lastTransactionId"],
+    ] as const) {
       authorizePatchEntries.mockResolvedValueOnce({
         authorized: [{ entry, context: { writer: 1 } }],
         rejected: [],
@@ -386,53 +392,9 @@ describe("applyPatchRequest", () => {
       ).resolves.toMatchObject({ status: "ok" });
       expect(context.selectedColumns).toEqual([
         "projectId, version",
-        "projectId, version, lastTransactionId",
+        expectedColumns,
       ]);
     }
-
-    const combinedFolderAssetEntry = {
-      ...patch.entries[0],
-      transaction: {
-        id: "tx-folder-asset-meta",
-        payload: [
-          {
-            namespace: "assetFolders",
-            patches: [
-              {
-                op: "add",
-                path: ["folder-1"],
-                value: { id: "folder-1", projectId: "project-1", name: "Img" },
-              },
-            ],
-          },
-          {
-            namespace: "assets",
-            patches: [
-              {
-                op: "replace",
-                path: ["asset-1", "folderId"],
-                value: "folder-1",
-              },
-            ],
-          },
-        ],
-      } as never,
-    };
-    authorizePatchEntries.mockResolvedValueOnce({
-      authorized: [{ entry: combinedFolderAssetEntry, context: { writer: 1 } }],
-      rejected: [],
-    });
-    const combinedContext = createContext();
-    await expect(
-      applyPatchRequest(combinedContext, {
-        ...patch,
-        entries: [combinedFolderAssetEntry],
-      })
-    ).resolves.toMatchObject({ status: "ok" });
-    expect(combinedContext.selectedColumns).toEqual([
-      "projectId, version",
-      "projectId, version, lastTransactionId, props, instances",
-    ]);
   });
 
   test("keeps full projected namespace columns for multi-entry stale batches", async () => {

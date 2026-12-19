@@ -6,10 +6,11 @@ import {
   baseBuildPatchColumns,
   getBuildPatchColumns,
   patchLoadedBuild,
+  requireBuildColumn,
   selectBuildColumns,
   type BuildPatchColumn,
+  type BuildPatchRow,
 } from "@webstudio-is/project/index.server";
-import type { Database } from "@webstudio-is/postgrest/index.server";
 import type { AssetObjectReader } from "@webstudio-is/asset-uploader/server";
 import { loadAssetFoldersByProject } from "@webstudio-is/asset-uploader/server";
 import { createAssetClient } from "~/shared/asset-client";
@@ -25,8 +26,6 @@ import type {
   NormalizedPatchRequest,
   PatchEntry,
 } from "./patch-normalize.server";
-
-type BuildRow = Database["public"]["Tables"]["Build"]["Row"];
 
 const contentModeBuildColumns = [
   "pages",
@@ -119,7 +118,7 @@ const loadBuildForPatch = async ({
   state: Awaited<ReturnType<typeof loadBuildState>>;
   clientVersion: number;
   buildId: string;
-}) => {
+}): Promise<BuildPatchRow> => {
   const columns =
     authorized.length === 1 && state.version > clientVersion
       ? baseBuildPatchColumns
@@ -128,9 +127,10 @@ const loadBuildForPatch = async ({
 
   return {
     ...build,
-    projectId: String(build.projectId),
-    version: Number(build.version),
-  } as BuildRow;
+    projectId: String(requireBuildColumn(build, "projectId")),
+    version: Number(requireBuildColumn(build, "version")),
+    lastTransactionId: build.lastTransactionId ?? null,
+  };
 };
 
 const assertBuildProject = (
@@ -176,7 +176,7 @@ const applyAuthorizedEntries = async ({
   assetStore,
 }: {
   authorized: AuthorizedPatchEntry[];
-  build?: BuildRow;
+  build?: BuildPatchRow;
   patch: NormalizedPatchRequest;
   version: number;
   assetStore: AssetObjectReader;

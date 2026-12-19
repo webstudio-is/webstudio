@@ -16,15 +16,22 @@ import { validateProjectSettingsContactEmail } from "./project-settings-email";
 import {
   createBuildPatchUpdate,
   getBuildPatchColumns,
+  requireBuildColumn,
   singlePlayerVersionMismatchResult,
   type BuildPatchChange,
   type BuildPatchColumn,
+  type BuildPatchRow,
   type BuildPatchTransaction,
 } from "./build-patch-core";
 
 export type { BuildPatchChange, BuildPatchTransaction };
 
 type BuildRow = Database["public"]["Tables"]["Build"]["Row"];
+
+type SelectedBuildRow<Columns extends readonly BuildPatchColumn[]> =
+  BuildPatchColumn extends Columns[number]
+    ? Partial<BuildRow>
+    : Partial<BuildRow> & Pick<BuildRow, Columns[number]>;
 
 export const selectBuildColumns = async <
   Columns extends readonly BuildPatchColumn[],
@@ -49,8 +56,7 @@ export const selectBuildColumns = async <
     );
   }
 
-  return build.data[0] as unknown as Partial<BuildRow> &
-    Pick<BuildRow, Columns[number]>;
+  return build.data[0] as unknown as SelectedBuildRow<Columns>;
 };
 
 export type PatchBuildResult =
@@ -62,7 +68,7 @@ type PatchLoadedBuildResult =
   | {
       status: "ok";
       version: number;
-      build: Database["public"]["Tables"]["Build"]["Row"];
+      build: BuildPatchRow;
     }
   | { status: "version_mismatched"; errors: string }
   | { status: "error"; errors: string };
@@ -76,7 +82,7 @@ export const patchLoadedBuild = async (
     clientVersion,
     assetStore,
   }: {
-    build: Database["public"]["Tables"]["Build"]["Row"];
+    build: BuildPatchRow;
     buildId: Build["id"];
     projectId: Project["id"];
     transactions: BuildPatchTransaction[];
@@ -129,7 +135,9 @@ export const patchLoadedBuild = async (
     const nextSettings = parseConfig<ProjectSettings>(
       buildUpdate.projectSettings
     );
-    const currentSettings = parseConfig<ProjectSettings>(build.projectSettings);
+    const currentSettings = parseConfig<ProjectSettings>(
+      requireBuildColumn(build, "projectSettings")
+    );
     const error = await validateProjectSettingsContactEmail({
       projectId,
       currentContactEmail: currentSettings.meta.contactEmail,
@@ -219,11 +227,17 @@ export const patchBuild = async (
   },
   context: AppContext
 ): Promise<PatchBuildResult> => {
-  const build = (await selectBuildColumns(
+  const rawBuild = await selectBuildColumns(
     context,
     buildId,
     getBuildPatchColumns(transactions)
-  )) as BuildRow;
+  );
+  const build: BuildPatchRow = {
+    ...rawBuild,
+    projectId: String(requireBuildColumn(rawBuild, "projectId")),
+    version: Number(requireBuildColumn(rawBuild, "version")),
+    lastTransactionId: rawBuild.lastTransactionId ?? null,
+  };
   const result = await patchLoadedBuild(
     { build, buildId, projectId, transactions, clientVersion, assetStore },
     context
