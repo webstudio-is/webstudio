@@ -59,6 +59,24 @@ export const selectBuildColumns = async <
   return build.data[0] as unknown as SelectedBuildRow<Columns>;
 };
 
+export const loadBuildForPatch = async (
+  context: AppContext,
+  buildId: Build["id"],
+  transactions: readonly BuildPatchTransaction[]
+): Promise<BuildPatchRow> => {
+  const build = await selectBuildColumns(
+    context,
+    buildId,
+    getBuildPatchColumns(transactions)
+  );
+  return {
+    ...build,
+    projectId: String(requireBuildColumn(build, "projectId")),
+    version: Number(requireBuildColumn(build, "version")),
+    lastTransactionId: build.lastTransactionId ?? null,
+  };
+};
+
 export type PatchBuildResult =
   | { status: "ok"; version: number }
   | { status: "version_mismatched"; errors: string }
@@ -227,17 +245,7 @@ export const patchBuild = async (
   },
   context: AppContext
 ): Promise<PatchBuildResult> => {
-  const rawBuild = await selectBuildColumns(
-    context,
-    buildId,
-    getBuildPatchColumns(transactions)
-  );
-  const build: BuildPatchRow = {
-    ...rawBuild,
-    projectId: String(requireBuildColumn(rawBuild, "projectId")),
-    version: Number(requireBuildColumn(rawBuild, "version")),
-    lastTransactionId: rawBuild.lastTransactionId ?? null,
-  };
+  const build = await loadBuildForPatch(context, buildId, transactions);
   const result = await patchLoadedBuild(
     { build, buildId, projectId, transactions, clientVersion, assetStore },
     context

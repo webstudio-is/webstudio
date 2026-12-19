@@ -141,7 +141,7 @@ type BuildRow = Database["public"]["Tables"]["Build"]["Row"];
 
 export type BuildPatchColumn = keyof BuildRow;
 
-export const baseBuildPatchColumns = [
+const baseBuildPatchColumns = [
   "projectId",
   "version",
   "lastTransactionId",
@@ -316,7 +316,6 @@ export const createBuildPatchUpdate = async ({
   const touchedStyleSourceSelections = createTouchedKeys();
   const assetPatches: Patch[][] = [];
   const assetFolderPatches: Patch[][] = [];
-  let hasInstancePatches = false;
 
   // Persist the identity transition in the same Build update as either namespace.
   // A pages-only edit must not erase the historical discriminator while Form
@@ -356,10 +355,9 @@ export const createBuildPatchUpdate = async ({
       }
     }
   }
-  if (
-    buildData.instances !== undefined &&
-    (codeTextTargets.wholeMap || codeTextTargets.keys.size > 0)
-  ) {
+  const hasInstancePatches =
+    codeTextTargets.wholeMap || codeTextTargets.keys.size > 0;
+  if (buildData.instances !== undefined && hasInstancePatches) {
     const props = parseData<Prop>(requireBuildColumn(build, "props"));
     const propCount = props.size;
     migrateCodeTextContentMutable(
@@ -408,7 +406,6 @@ export const createBuildPatchUpdate = async ({
       }
 
       if (namespace === "instances") {
-        hasInstancePatches = true;
         addTouchedPatchKeys(touchedInstances, patches);
         const instances =
           buildData.instances ??

@@ -3,10 +3,8 @@ import {
   type AppContext,
 } from "@webstudio-is/trpc-interface/index.server";
 import {
-  baseBuildPatchColumns,
-  getBuildPatchColumns,
+  loadBuildForPatch,
   patchLoadedBuild,
-  requireBuildColumn,
   selectBuildColumns,
   type BuildPatchColumn,
   type BuildPatchRow,
@@ -104,33 +102,6 @@ const loadBuildForContentMode = async (
   buildId: string
 ) => {
   return selectBuildColumns(context, buildId, contentModeBuildColumns);
-};
-
-const loadBuildForPatch = async ({
-  authorized,
-  context,
-  state,
-  clientVersion,
-  buildId,
-}: {
-  authorized: AuthorizedPatchEntry[];
-  context: AppContext;
-  state: Awaited<ReturnType<typeof loadBuildState>>;
-  clientVersion: number;
-  buildId: string;
-}): Promise<BuildPatchRow> => {
-  const columns =
-    authorized.length === 1 && state.version > clientVersion
-      ? baseBuildPatchColumns
-      : getBuildPatchColumns(authorized.map(({ entry }) => entry.transaction));
-  const build = await selectBuildColumns(context, buildId, columns);
-
-  return {
-    ...build,
-    projectId: String(requireBuildColumn(build, "projectId")),
-    version: Number(requireBuildColumn(build, "version")),
-    lastTransactionId: build.lastTransactionId ?? null,
-  };
 };
 
 const assertBuildProject = (
@@ -332,13 +303,13 @@ export const applyPatchRequest = async (
   const build =
     authorized.length === 0
       ? undefined
-      : await loadBuildForPatch({
-          authorized,
+      : await loadBuildForPatch(
           context,
-          state,
-          clientVersion: patch.clientVersion,
-          buildId: patch.buildId,
-        });
+          patch.buildId,
+          authorized.length === 1 && state.version > patch.clientVersion
+            ? []
+            : authorized.map(({ entry }) => entry.transaction)
+        );
   const applied = await applyAuthorizedEntries({
     authorized,
     build,
