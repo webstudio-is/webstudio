@@ -5,7 +5,6 @@ import {
   loadAssetsByProjectWithClient,
   prepareAssetPatchWithClient,
   type AssetObjectReader,
-  type PreparedAssetPatch,
 } from "@webstudio-is/asset-uploader/server";
 import type { Build, ProjectSettings } from "@webstudio-is/project-build";
 import { parseConfig } from "@webstudio-is/project-build/persistence";
@@ -86,7 +85,6 @@ export const patchLoadedBuild = async (
   },
   context: AppContext
 ): Promise<PatchLoadedBuildResult> => {
-  let preparedAssetPatch: PreparedAssetPatch | undefined;
   const result = await createBuildPatchUpdate({
     build,
     clientVersion,
@@ -99,13 +97,11 @@ export const patchLoadedBuild = async (
           changedAssetIds: new Set(),
         };
       }
-      const prepared = await prepareAssetPatchWithClient({
+      const { assetsMap, canonicalAssets } = await prepareAssetPatchWithClient({
         projectId,
         client,
         patches,
       });
-      preparedAssetPatch = prepared;
-      const { assetsMap, canonicalAssets } = prepared;
       const changedAssetIds = new Set<string>();
       for (const [id, asset] of canonicalAssets) {
         const previous = assetsMap.get(id);
@@ -147,17 +143,6 @@ export const patchLoadedBuild = async (
   if (result.assetPatches.length > 0 && assetStore === undefined) {
     throw new Error("Asset object storage is required to patch assets");
   }
-  if (
-    result.assetFolderPatches.length > 0 &&
-    result.assetPatches.length > 0 &&
-    preparedAssetPatch === undefined
-  ) {
-    preparedAssetPatch = await prepareAssetPatchWithClient({
-      projectId,
-      client: context.postgrest.client,
-      patches: result.assetPatches.flat(),
-    });
-  }
   // build.patch does not have the worker's atomic Build+asset commit path.
   // Apply app-side asset mutations before marking the Build with
   // lastTransactionId so a failed asset mutation is not later treated as an
@@ -172,7 +157,7 @@ export const patchLoadedBuild = async (
         );
   if (result.assetPatches.length > 0) {
     await patchAssets(
-      { projectId, assetStore: assetStore!, prepared: preparedAssetPatch },
+      { projectId, assetStore: assetStore! },
       result.assetPatches.flat(),
       context
     );

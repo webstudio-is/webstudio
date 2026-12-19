@@ -389,6 +389,112 @@ describe("applyPatchRequest", () => {
         "projectId, version, lastTransactionId",
       ]);
     }
+
+    const combinedFolderAssetEntry = {
+      ...patch.entries[0],
+      transaction: {
+        id: "tx-folder-asset-meta",
+        payload: [
+          {
+            namespace: "assetFolders",
+            patches: [
+              {
+                op: "add",
+                path: ["folder-1"],
+                value: { id: "folder-1", projectId: "project-1", name: "Img" },
+              },
+            ],
+          },
+          {
+            namespace: "assets",
+            patches: [
+              {
+                op: "replace",
+                path: ["asset-1", "folderId"],
+                value: "folder-1",
+              },
+            ],
+          },
+        ],
+      } as never,
+    };
+    authorizePatchEntries.mockResolvedValueOnce({
+      authorized: [{ entry: combinedFolderAssetEntry, context: { writer: 1 } }],
+      rejected: [],
+    });
+    const combinedContext = createContext();
+    await expect(
+      applyPatchRequest(combinedContext, {
+        ...patch,
+        entries: [combinedFolderAssetEntry],
+      })
+    ).resolves.toMatchObject({ status: "ok" });
+    expect(combinedContext.selectedColumns).toEqual([
+      "projectId, version",
+      "projectId, version, lastTransactionId, props, instances",
+    ]);
+  });
+
+  test("keeps full projected namespace columns for multi-entry stale batches", async () => {
+    const firstEntry = {
+      ...patch.entries[0],
+      transaction: transaction("tx-replayed", "props") as never,
+    };
+    const secondEntry = {
+      ...patch.entries[1],
+      transaction: {
+        id: "tx-next",
+        payload: [
+          {
+            namespace: "styles",
+            patches: [
+              { op: "add", path: ["s:b:color:"], value: { property: "color" } },
+            ],
+          },
+        ],
+      } as never,
+    };
+    const context = createContext({
+      ...buildRow,
+      version: 4,
+      lastTransactionId: "tx-replayed",
+    });
+    authorizePatchEntries.mockResolvedValueOnce({
+      authorized: [
+        { entry: firstEntry, context: { writer: 1 } },
+        { entry: secondEntry, context: { writer: 2 } },
+      ],
+      rejected: [],
+    });
+    patchLoadedBuild
+      .mockImplementationOnce(async ({ build }) => ({
+        status: "ok",
+        version: build.version,
+        build,
+      }))
+      .mockImplementationOnce(async ({ build }) => {
+        expect(build.styles).toBe(JSON.stringify([]));
+        return { status: "ok", version: 5, build: { ...build, version: 5 } };
+      });
+
+    await expect(
+      applyPatchRequest(context, {
+        ...patch,
+        clientVersion: 3,
+        entries: [firstEntry, secondEntry],
+      })
+    ).resolves.toEqual({
+      status: "ok",
+      version: 5,
+      entries: [
+        { seq: 1, transactionId: "tx-replayed", status: "accepted" },
+        { seq: 2, transactionId: "tx-next", status: "accepted" },
+      ],
+    });
+    expect(context.selectedColumns).toEqual([
+      "projectId, version",
+      "projectId, version, lastTransactionId, props, instances, styles",
+    ]);
   });
 
   test("loads only base columns and uses real patchLoadedBuild for stale matching retry and conflicting ids with zero writes", async () => {

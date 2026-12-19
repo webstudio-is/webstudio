@@ -224,7 +224,8 @@ const isNonFileChangingAssetPatch = (patch: Patch | BuilderPatch): boolean => {
 };
 
 const getChangeBuildColumns = (
-  change: BuildPatchChange
+  change: BuildPatchChange,
+  { hasAssetFolderPatches }: { hasAssetFolderPatches: boolean }
 ): readonly BuildPatchColumn[] => {
   if (Array.isArray(change.patches) && change.patches.length === 0) {
     return [];
@@ -240,6 +241,7 @@ const getChangeBuildColumns = (
   }
   if (change.namespace === "assets") {
     if (
+      hasAssetFolderPatches === false &&
       Array.isArray(change.patches) &&
       change.patches.every(isNonFileChangingAssetPatch)
     ) {
@@ -256,10 +258,19 @@ const getChangeBuildColumns = (
 export const getBuildPatchColumns = (
   transactions: readonly BuildPatchTransaction[]
 ): BuildPatchColumn[] => {
+  const hasAssetFolderPatches = transactions.some((transaction) =>
+    transaction.payload.some(
+      (change) =>
+        change.namespace === "assetFolders" &&
+        (Array.isArray(change.patches) === false || change.patches.length > 0)
+    )
+  );
   const columns = new Set<BuildPatchColumn>(baseBuildPatchColumns);
   for (const transaction of transactions) {
     for (const change of transaction.payload) {
-      for (const column of getChangeBuildColumns(change)) {
+      for (const column of getChangeBuildColumns(change, {
+        hasAssetFolderPatches,
+      })) {
         columns.add(column);
       }
     }
@@ -620,13 +631,16 @@ export const createBuildPatchUpdate = async ({
     update.props = serializeData<Prop>(propsData);
   }
 
-  const hasFileChangingAssetPatches = assetPatches.some(
-    (patches) => patches.every(isNonFileChangingAssetPatch) === false
-  );
+  const shouldValidateAssetPatches =
+    assetPatches.length > 0 &&
+    (assetFolderPatches.length > 0 ||
+      assetPatches.some(
+        (patches) => patches.every(isNonFileChangingAssetPatch) === false
+      ));
   if (
     buildData.props !== undefined ||
     hasInstancePatches ||
-    hasFileChangingAssetPatches
+    shouldValidateAssetPatches
   ) {
     const previousInstances = hasInstancePatches
       ? parseInstanceData(build.instances)
@@ -647,7 +661,7 @@ export const createBuildPatchUpdate = async ({
       }
       if (
         prop.type === "asset" &&
-        (changedPropIds.has(id) || hasFileChangingAssetPatches)
+        (changedPropIds.has(id) || shouldValidateAssetPatches)
       ) {
         assetProps.set(id, prop);
       }

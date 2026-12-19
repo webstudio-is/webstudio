@@ -2619,279 +2619,53 @@ describe("build patch column projection", () => {
       )
     ).rejects.toThrow();
 
-    expect(buildSelects).toEqual(["projectId,version,lastTransactionId"]);
+    expect(buildSelects).toEqual([
+      "projectId,version,lastTransactionId,props,instances",
+    ]);
     expect(writes).toEqual([]);
   });
 
-  test("reuses prepared asset data for a successful combined folder creation and asset move with one full Asset catalog read", async () => {
-    let assetCatalogReads = 0;
-    const calls: string[] = [];
-    const buildSelects: Array<string | null> = [];
-    const assetRow = {
-      assetId: "asset-1",
-      projectId: "project-1",
-      filename: "hero.png",
-      description: null,
-      folderId: null,
-      file: {
-        name: "hero.png",
-        format: "png",
-        description: null,
-        size: 100,
-        createdAt: buildRow.createdAt,
-        meta: JSON.stringify({ width: 120, height: 80 }),
-        status: "UPLOADED",
-      },
-    };
-    server.use(
-      ownershipHandler,
-      db.get("Build", ({ request }) => {
-        const select = new URL(request.url).searchParams.get("select");
-        buildSelects.push(select);
-        const columns = (select ?? "")
-          .split(",")
-          .map((column) => column.trim());
-        return json([
-          Object.fromEntries(
-            columns.map((column) => [
-              column,
-              buildRow[column as keyof typeof buildRow],
-            ])
-          ),
-        ]);
-      }),
-      db.get("Asset", ({ request }) => {
-        const url = new URL(request.url);
-        if (!url.searchParams.has("id") && !url.searchParams.has("name")) {
-          assetCatalogReads += 1;
-        }
-        return json([assetRow]);
-      }),
-      db.get("AssetFolder", () => json([])),
-      db.post("AssetFolder", async ({ request }) => {
-        calls.push("folder-insert");
-        return json((await request.json()) as never);
-      }),
-      db.patch("Asset", async ({ request }) => {
-        calls.push("asset-update");
-        const body = (await request.json()) as { folderId?: string | null };
-        expect(body.folderId).toBe("folder-1");
-        return json({ id: "asset-1" });
-      }),
-      db.patch("Build", () => {
-        calls.push("build-update");
-        return empty({ headers: { "Content-Range": "*/1" } });
-      })
-    );
-
-    const result = await patchBuild(
-      {
-        buildId: "build-1",
-        projectId: "project-1",
-        clientVersion: 3,
-        assetStore: {
-          readFile: async () => {
-            throw new Error("Unexpected asset content read");
-          },
-        },
-        transactions: [
-          transaction({
-            payload: [
-              {
-                namespace: "assetFolders",
-                patches: [
-                  {
-                    op: "add",
-                    path: ["folder-1"],
-                    value: {
-                      id: "folder-1",
-                      projectId: "project-1",
-                      name: "Images",
-                      createdAt: buildRow.createdAt,
-                    },
-                  },
-                ],
-              },
-              {
-                namespace: "assets",
-                patches: [
-                  {
-                    op: "replace",
-                    path: ["asset-1", "folderId"],
-                    value: "folder-1",
-                  },
-                ],
-              },
-            ],
-          }),
-        ],
-      },
-      createContext()
-    );
-
-    expect(result).toEqual({ status: "ok", version: 4 });
-    expect(buildSelects).toEqual(["projectId,version,lastTransactionId"]);
-    expect(assetCatalogReads).toBe(1);
-    expect(calls).toEqual(["folder-insert", "asset-update", "build-update"]);
-  });
-
-  test.each(["field", "record"] as const)(
-    "handles a concurrent description edit during folder creation for %s asset move patches",
-    async (shape) => {
-      let assetCatalogReads = 0;
-      let assetPatchBody: Record<string, unknown> | undefined;
-      let storedAsset = {
-        assetId: "asset-1",
-        projectId: "project-1",
-        filename: "hero.png",
-        description: "Initial description" as string | null,
-        folderId: null as string | null,
-        file: {
-          name: "hero.png",
-          format: "png",
-          description: null,
-          size: 100,
-          createdAt: buildRow.createdAt,
-          meta: JSON.stringify({ width: 120, height: 80 }),
-          status: "UPLOADED",
-        },
-      };
-      server.use(
-        ownershipHandler,
-        db.get("Build", ({ request }) => {
-          const select = new URL(request.url).searchParams.get("select");
-          const columns = (select ?? "")
-            .split(",")
-            .map((column) => column.trim());
-          return json([
-            Object.fromEntries(
-              columns.map((column) => [
-                column,
-                buildRow[column as keyof typeof buildRow],
-              ])
-            ),
-          ]);
-        }),
-        db.get("Asset", ({ request }) => {
-          const url = new URL(request.url);
-          if (!url.searchParams.has("id") && !url.searchParams.has("name")) {
-            assetCatalogReads += 1;
-          }
-          return json([storedAsset]);
-        }),
-        db.get("AssetFolder", () => json([])),
-        db.post("AssetFolder", async ({ request }) => {
-          // Simulate a concurrent REST description update landing after the
-          // prepared asset snapshot was read and before the Asset PATCH runs.
-          storedAsset = {
-            ...storedAsset,
-            description: "Concurrent REST description",
-          };
-          return json((await request.json()) as never);
-        }),
-        db.patch("Asset", async ({ request }) => {
-          assetPatchBody = (await request.json()) as Record<string, unknown>;
-          storedAsset = {
-            ...storedAsset,
-            ...(Object.hasOwn(assetPatchBody, "filename")
-              ? { filename: assetPatchBody.filename as string }
-              : {}),
-            ...(Object.hasOwn(assetPatchBody, "description")
-              ? { description: assetPatchBody.description as string | null }
-              : {}),
-            ...(Object.hasOwn(assetPatchBody, "folderId")
-              ? { folderId: assetPatchBody.folderId as string | null }
-              : {}),
-          };
-          return json({ id: "asset-1" });
-        }),
-        db.patch("Build", () => empty({ headers: { "Content-Range": "*/1" } }))
-      );
-
-      const assetPatches: BuildPatchTransaction["payload"][number]["patches"] =
-        shape === "field"
-          ? [
-              {
-                op: "replace",
-                path: ["asset-1", "folderId"],
-                value: "folder-1",
-              },
-            ]
-          : [
-              {
-                op: "replace",
-                path: ["asset-1"],
-                value: {
-                  id: "asset-1",
-                  projectId: "project-1",
-                  type: "image",
-                  name: "hero.png",
-                  filename: "hero.png",
-                  description: "Initial description",
-                  folderId: "folder-1",
-                  format: "png",
-                  size: 100,
-                  createdAt: buildRow.createdAt,
-                  meta: { width: 120, height: 80 },
-                },
-              },
-            ];
-
-      const result = await patchBuild(
-        {
-          buildId: "build-1",
-          projectId: "project-1",
-          clientVersion: 3,
-          assetStore: {
-            readFile: async () => {
-              throw new Error("Unexpected asset content read");
-            },
-          },
-          transactions: [
-            transaction({
-              payload: [
+  test("conservatively includes props and instances when assetFolders and metadata-only assets are combined", () => {
+    expect(
+      getBuildPatchColumns([
+        transaction({
+          payload: [
+            {
+              namespace: "assetFolders",
+              patches: [
                 {
-                  namespace: "assetFolders",
-                  patches: [
-                    {
-                      op: "add",
-                      path: ["folder-1"],
-                      value: {
-                        id: "folder-1",
-                        projectId: "project-1",
-                        name: "Images",
-                        createdAt: buildRow.createdAt,
-                      },
-                    },
-                  ],
-                },
-                {
-                  namespace: "assets",
-                  patches: assetPatches,
+                  op: "add",
+                  path: ["folder-1"],
+                  value: {
+                    id: "folder-1",
+                    projectId: "project-1",
+                    name: "Images",
+                    createdAt: buildRow.createdAt,
+                  },
                 },
               ],
-            }),
+            },
+            {
+              namespace: "assets",
+              patches: [
+                {
+                  op: "replace",
+                  path: ["asset-1", "folderId"],
+                  value: "folder-1",
+                },
+              ],
+            },
           ],
-        },
-        createContext()
-      );
-
-      expect(result).toEqual({ status: "ok", version: 4 });
-      expect(assetCatalogReads).toBe(1);
-      expect(storedAsset.folderId).toBe("folder-1");
-      if (shape === "field") {
-        expect(assetPatchBody).toEqual({ folderId: "folder-1" });
-        expect(storedAsset.description).toBe("Concurrent REST description");
-      } else {
-        expect(assetPatchBody).toEqual({
-          filename: "hero.png",
-          description: "Initial description",
-          folderId: "folder-1",
-        });
-        expect(storedAsset.description).toBe("Initial description");
-      }
-    }
-  );
+        }),
+      ])
+    ).toEqual([
+      "projectId",
+      "version",
+      "lastTransactionId",
+      "props",
+      "instances",
+    ]);
+  });
 
   test("handles stale projected rows for both matching retry id and conflicting transaction id with zero writes", async () => {
     const writes: string[] = [];

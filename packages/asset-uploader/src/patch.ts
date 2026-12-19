@@ -6,10 +6,7 @@ import {
 } from "@webstudio-is/trpc-interface/index.server";
 import { collectionConfigFilename } from "@webstudio-is/content-engine";
 import { formatAssetName, type Asset } from "@webstudio-is/sdk";
-import {
-  patchAssetsWithClient,
-  type PreparedAssetPatch,
-} from "./asset-patch-core";
+import { patchAssetsWithClient } from "./asset-patch-core";
 import type { AssetObjectReader } from "./client";
 import {
   getCollectionFolderIds,
@@ -171,12 +168,7 @@ export const patchAssets = async (
   {
     projectId,
     assetStore,
-    prepared,
-  }: {
-    projectId: string;
-    assetStore: AssetObjectReader;
-    prepared?: PreparedAssetPatch;
-  },
+  }: { projectId: string; assetStore: AssetObjectReader },
   patches: Array<Patch>,
   context: AppContext
 ): Promise<void> => {
@@ -200,7 +192,6 @@ export const patchAssets = async (
       // Undo in cloned projects can target a File row retained from the source
       // project. This path is enabled only after the edit permit check above.
       allowSharedFileRestore: true,
-      prepared,
       validate: async ({ current, next }) =>
         validateCollectionAssetPatch({
           current,
