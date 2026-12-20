@@ -5,9 +5,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import env from "~/env/env.server";
 import { isBlockedBuildSnapshotAssetRequest } from "~/shared/asset-route-guard.server";
 import { defaultLocalBuildSnapshotsDir } from "~/shared/build-storage-client.server";
-import { loader as assetLoader } from "./cgi.asset.$";
-import { loader as imageLoader } from "./cgi.image.$";
-import { loader as videoLoader } from "./cgi.video.$";
+import { loader as assetLoader } from "~/routes/cgi.asset.$";
+import { loader as imageLoader } from "~/routes/cgi.image.$";
+import { loader as videoLoader } from "~/routes/cgi.video.$";
 
 const callLoaderExpectThrownResponse = async (
   loader: typeof assetLoader,
