@@ -15,8 +15,28 @@ import type { ContentCollection } from "./content-collections";
 import { createBuilderHttpAssetContentRepository } from "./builder-mdx-content-repository.client";
 
 export type CollectionEntryIssue = {
+  kind: "field" | "check-failed";
   fieldKey?: string;
   message: string;
+};
+
+export const getCollectionEntryValidationSummary = (
+  issues: ReadonlyMap<string, readonly CollectionEntryIssue[]> | undefined
+) => {
+  const fieldIssueAssetIds: string[] = [];
+  const checkFailedAssetIds: string[] = [];
+  if (issues === undefined) {
+    return { fieldIssueAssetIds, checkFailedAssetIds };
+  }
+  for (const [assetId, entryIssues] of issues) {
+    if (entryIssues.some((issue) => issue.kind === "field")) {
+      fieldIssueAssetIds.push(assetId);
+    }
+    if (entryIssues.some((issue) => issue.kind === "check-failed")) {
+      checkFailedAssetIds.push(assetId);
+    }
+  }
+  return { fieldIssueAssetIds, checkFailedAssetIds };
 };
 type CachedFrontmatter = {
   name: string;
@@ -57,12 +77,12 @@ export const checkCollectionEntries = async ({
         if (cancelled()) {
           return;
         }
-        cache.set(asset.id, { name: asset.name, properties });
         const entryIssues = getCollectionEntryValidationIssues({
           config: collection.config,
           properties,
           basename: getAssetDisplayNameParts(asset).basename,
-        });
+        }).map((issue) => ({ kind: "field" as const, ...issue }));
+        cache.set(asset.id, { name: asset.name, properties });
         if (entryIssues.length > 0) {
           issues.set(asset.id, entryIssues);
         }
@@ -72,6 +92,7 @@ export const checkCollectionEntries = async ({
         }
         issues.set(asset.id, [
           {
+            kind: "check-failed",
             message:
               "This entry could not be checked. Open Entry settings to inspect it or retry the check.",
           },

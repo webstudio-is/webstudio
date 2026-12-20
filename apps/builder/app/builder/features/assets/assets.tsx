@@ -62,7 +62,10 @@ import {
   CollectionRetryButton,
   CollectionUnavailableNotice,
 } from "./collection-unavailable-notice";
-import { useCollectionEntryValidation } from "~/builder/shared/assets/use-collection-entry-validation";
+import {
+  getCollectionEntryValidationSummary,
+  useCollectionEntryValidation,
+} from "~/builder/shared/assets/use-collection-entry-validation";
 import { CollectionEntrySettingsDialog } from "~/builder/shared/asset-manager/collection-entry-settings-dialog";
 import type { Asset } from "@webstudio-is/sdk";
 import { selectPage } from "~/shared/nano-states/pages";
@@ -134,6 +137,9 @@ export const AssetsPanel = ({
   const currentCollection =
     folderId === undefined ? undefined : collections.get(folderId);
   const entryValidation = useCollectionEntryValidation(currentCollection);
+  const entryValidationSummary = getCollectionEntryValidationSummary(
+    entryValidation.issues
+  );
   useEffect(() => {
     if (collectionToConfigure === undefined) {
       return;
@@ -364,13 +370,12 @@ export const AssetsPanel = ({
         folderNotice={
           <>
             {currentCollection?.status === "ready" &&
-              entryValidation.issues !== undefined &&
-              entryValidation.issues.size > 0 && (
+              entryValidationSummary.fieldIssueAssetIds.length > 0 && (
                 <PanelBanner variant="warning" role="status">
                   <Flex direction="column" gap={2}>
                     <Text>
-                      {entryValidation.issues.size}{" "}
-                      {entryValidation.issues.size === 1
+                      {entryValidationSummary.fieldIssueAssetIds.length}{" "}
+                      {entryValidationSummary.fieldIssueAssetIds.length === 1
                         ? "entry has"
                         : "entries have"}{" "}
                       fields that do not match this collection. Review Entry
@@ -379,9 +384,8 @@ export const AssetsPanel = ({
                     <Flex gap={2} wrap="wrap">
                       <Button
                         onClick={() => {
-                          const firstAssetId = entryValidation.issues
-                            ?.keys()
-                            .next().value;
+                          const firstAssetId =
+                            entryValidationSummary.fieldIssueAssetIds[0];
                           if (firstAssetId !== undefined) {
                             openEntrySettings(firstAssetId);
                           }
@@ -389,6 +393,25 @@ export const AssetsPanel = ({
                       >
                         Review first entry
                       </Button>
+                      <Button onClick={entryValidation.retry}>
+                        Check again
+                      </Button>
+                    </Flex>
+                  </Flex>
+                </PanelBanner>
+              )}
+            {currentCollection?.status === "ready" &&
+              entryValidationSummary.checkFailedAssetIds.length > 0 && (
+                <PanelBanner variant="warning" role="status">
+                  <Flex direction="column" gap={2}>
+                    <Text>
+                      {entryValidationSummary.checkFailedAssetIds.length}{" "}
+                      {entryValidationSummary.checkFailedAssetIds.length === 1
+                        ? "entry"
+                        : "entries"}{" "}
+                      could not be checked. Check again to retry validation.
+                    </Text>
+                    <Flex gap={2} wrap="wrap">
                       <Button onClick={entryValidation.retry}>
                         Check again
                       </Button>
