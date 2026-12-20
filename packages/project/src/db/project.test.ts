@@ -82,6 +82,539 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
     const result = await create({ title: "New Project" }, ctx);
     expect(result).toMatchObject({ id: "proj-new", title: "New Project" });
   });
+
+  test("does not insert an orphaned Project row when R2 snapshot staging fails during project creation", async () => {
+    const projectInserts: unknown[] = [];
+    const buildInserts: unknown[] = [];
+
+    server.use(
+      db.head("Project", () => empty({ headers: { "Content-Range": "*/0" } })),
+      db.post("Project", async ({ request }) => {
+        projectInserts.push(await request.json());
+        return json([{ id: "should-not-insert" }], { status: 201 });
+      }),
+      db.post("Build", async ({ request }) => {
+        buildInserts.push(await request.json());
+        return empty({ status: 201 });
+      })
+    );
+
+    const baseStore = createMemoryJsonObjectStore();
+    const ctx = {
+      ...createContext({ maxProjectsAllowedPerUser: 100 }),
+      buildStorage: {
+        store: {
+          ...baseStore,
+          putIfAbsent: async () => {
+            throw new Error("Object storage PUT failed with status 503");
+          },
+        },
+        writeEnabled: true,
+        keyPrefix: "builds",
+      },
+    } as unknown as AppContext;
+
+    await expect(create({ title: "Failing R2 Project" }, ctx)).rejects.toThrow(
+      "status 503"
+    );
+    expect(projectInserts).toHaveLength(0);
+    expect(buildInserts).toHaveLength(0);
+  });
+
+  test("cleans up staged R2 snapshot when Project insert fails and cleans up unowned Project when Build insert or ownership update fails", async () => {
+    // 1. Project insert fails after R2 staging -> R2 candidate deleted immediately
+    const store1 = createMemoryJsonObjectStore();
+    server.use(
+      db.head("Project", () => empty({ headers: { "Content-Range": "*/0" } })),
+      db.post("Project", () =>
+        json({ code: "23505", message: "duplicate domain" }, { status: 409 })
+      )
+    );
+    const ctx1 = {
+      ...createContext({ maxProjectsAllowedPerUser: 100 }),
+      buildStorage: {
+        store: store1,
+        writeEnabled: true,
+        keyPrefix: "builds",
+      },
+    } as unknown as AppContext;
+    await expect(create({ title: "Dup Domain" }, ctx1)).rejects.toMatchObject({
+      code: "23505",
+    });
+    expect(store1.objects.size).toBe(0);
+
+    // 2. Build insert fails after Project insert -> unowned Project row deleted
+    const store2 = createMemoryJsonObjectStore();
+    const projects2 = new Map<string, { id: string; userId: string | null }>();
+    server.use(
+      db.head("Project", () => empty({ headers: { "Content-Range": "*/0" } })),
+      db.post("Project", async ({ request }) => {
+        const body = (await request.json()) as { id: string };
+        projects2.set(body.id, { id: body.id, userId: null });
+        return json([projects2.get(body.id)], { status: 201 });
+      }),
+      db.post("Build", () =>
+        json(
+          { code: "23503", message: "build insert rejected" },
+          { status: 400 }
+        )
+      ),
+      db.get("Build", () => json([])),
+      db.delete("Build", () => empty({ headers: { "Content-Range": "*/0" } })),
+      db.delete("Project", ({ request }) => {
+        const url = new URL(request.url);
+        const id = url.searchParams.get("id")?.replace(/^eq\./, "");
+        const userIdFilter = url.searchParams.get("userId");
+        if (
+          id &&
+          userIdFilter === "is.null" &&
+          projects2.get(id)?.userId === null
+        ) {
+          projects2.delete(id);
+          return empty({ headers: { "Content-Range": "0-0/1" } });
+        }
+        return empty({ headers: { "Content-Range": "*/0" } });
+      })
+    );
+    const ctx2 = {
+      ...createContext({ maxProjectsAllowedPerUser: 100 }),
+      buildStorage: {
+        store: store2,
+        writeEnabled: true,
+        keyPrefix: "builds",
+      },
+    } as unknown as AppContext;
+    await expect(create({ title: "Build Fails" }, ctx2)).rejects.toMatchObject({
+      code: "23503",
+    });
+    expect(projects2.size).toBe(0);
+    expect(store2.objects.size).toBe(0);
+
+    // 3. Ownership PATCH fails definitively -> Build, unowned Project, and R2 snapshot cleaned up
+    const store3 = createMemoryJsonObjectStore();
+    const projects3 = new Map<string, { id: string; userId: string | null }>();
+    const builds3 = new Map<
+      string,
+      { id: string; projectId: string; snapshotKey: string | null }
+    >();
+    server.use(
+      db.head("Project", () => empty({ headers: { "Content-Range": "*/0" } })),
+      db.post("Project", async ({ request }) => {
+        const body = (await request.json()) as { id: string };
+        projects3.set(body.id, { id: body.id, userId: null });
+        return json([projects3.get(body.id)], { status: 201 });
+      }),
+      db.post("Build", async ({ request }) => {
+        const body = (await request.json()) as {
+          id: string;
+          projectId: string;
+          snapshotKey?: string | null;
+        };
+        builds3.set(body.id, {
+          id: body.id,
+          projectId: body.projectId,
+          snapshotKey: body.snapshotKey ?? null,
+        });
+        return empty({ status: 201 });
+      }),
+      db.patch("Project", () =>
+        json(
+          { code: "23503", message: "owner update rejected" },
+          { status: 400 }
+        )
+      ),
+      db.get("Project", ({ request }) => {
+        const id = new URL(request.url).searchParams
+          .get("id")
+          ?.replace(/^eq\./, "");
+        const row = id ? projects3.get(id) : undefined;
+        return json(row ? [row] : []);
+      }),
+      db.get("Build", ({ request }) => {
+        const projectId = new URL(request.url).searchParams
+          .get("projectId")
+          ?.replace(/^eq\./, "");
+        return json(
+          [...builds3.values()].filter((b) => b.projectId === projectId)
+        );
+      }),
+      db.delete("Build", ({ request }) => {
+        const projectId = new URL(request.url).searchParams
+          .get("projectId")
+          ?.replace(/^eq\./, "");
+        let deleted = 0;
+        for (const [id, b] of builds3.entries()) {
+          if (b.projectId === projectId) {
+            builds3.delete(id);
+            deleted += 1;
+          }
+        }
+        return empty({
+          headers: {
+            "Content-Range":
+              deleted > 0 ? `0-${deleted - 1}/${deleted}` : "*/0",
+          },
+        });
+      }),
+      db.delete("Project", ({ request }) => {
+        const url = new URL(request.url);
+        const id = url.searchParams.get("id")?.replace(/^eq\./, "");
+        const userIdFilter = url.searchParams.get("userId");
+        if (
+          id &&
+          userIdFilter === "is.null" &&
+          projects3.get(id)?.userId === null
+        ) {
+          projects3.delete(id);
+          return empty({ headers: { "Content-Range": "0-0/1" } });
+        }
+        return empty({ headers: { "Content-Range": "*/0" } });
+      })
+    );
+    const ctx3 = {
+      ...createContext({ maxProjectsAllowedPerUser: 100 }),
+      buildStorage: {
+        store: store3,
+        writeEnabled: true,
+        keyPrefix: "builds",
+      },
+    } as unknown as AppContext;
+    await expect(
+      create({ title: "Owner Patch Fails" }, ctx3)
+    ).rejects.toMatchObject({
+      code: "23503",
+    });
+    expect(projects3.size).toBe(0);
+    expect(builds3.size).toBe(0);
+    expect(store3.objects.size).toBe(0);
+  });
+
+  test("does not delete a live project or its Build/snapshot if ownership PATCH times out after actually committing", async () => {
+    const store = createMemoryJsonObjectStore();
+    const projects = new Map<string, { id: string; userId: string | null }>();
+    const builds = new Map<
+      string,
+      { id: string; projectId: string; snapshotKey: string | null }
+    >();
+    server.use(
+      db.head("Project", () => empty({ headers: { "Content-Range": "*/0" } })),
+      db.post("Project", async ({ request }) => {
+        const body = (await request.json()) as { id: string };
+        projects.set(body.id, { id: body.id, userId: null });
+        return json([projects.get(body.id)], { status: 201 });
+      }),
+      db.post("Build", async ({ request }) => {
+        const body = (await request.json()) as {
+          id: string;
+          projectId: string;
+          snapshotKey?: string | null;
+        };
+        builds.set(body.id, {
+          id: body.id,
+          projectId: body.projectId,
+          snapshotKey: body.snapshotKey ?? null,
+        });
+        return empty({ status: 201 });
+      }),
+      db.patch("Project", async ({ request }) => {
+        // Simulate server committing userId before gateway returns 504
+        const id = new URL(request.url).searchParams
+          .get("id")
+          ?.replace(/^eq\./, "");
+        const body = (await request.json()) as { userId: string | null };
+        if (id && projects.has(id)) {
+          projects.set(id, { id, userId: body.userId });
+        }
+        return json({ message: "Gateway Timeout" }, { status: 504 });
+      }),
+      db.get("Project", ({ request }) => {
+        const id = new URL(request.url).searchParams
+          .get("id")
+          ?.replace(/^eq\./, "");
+        const row = id ? projects.get(id) : undefined;
+        return json(row ? [row] : []);
+      })
+    );
+    const ctx = {
+      ...createContext({ maxProjectsAllowedPerUser: 100 }),
+      buildStorage: {
+        store,
+        writeEnabled: true,
+        keyPrefix: "builds",
+      },
+    } as unknown as AppContext;
+    await expect(
+      create({ title: "Committed Before 504" }, ctx)
+    ).rejects.toMatchObject({
+      message: "Gateway Timeout",
+    });
+    expect(projects.size).toBe(1);
+    expect([...projects.values()][0].userId).toBe("owner-1");
+    expect(builds.size).toBe(1);
+    expect(store.objects.size).toBe(1);
+  });
+
+  test("deletes newly committed R2 snapshot before deleting Build/Project when Build insert returns an uncertain error", async () => {
+    const baseStore = createMemoryJsonObjectStore();
+    const operations: string[] = [];
+    const store = {
+      ...baseStore,
+      delete: async (key: string) => {
+        operations.push(`r2.delete:${key}`);
+        return await baseStore.delete(key);
+      },
+    };
+    const projects = new Map<string, { id: string; userId: string | null }>();
+    const builds = new Map<
+      string,
+      { id: string; projectId: string; snapshotKey: string | null }
+    >();
+    let buildProbeCalls = 0;
+
+    server.use(
+      db.head("Project", () => empty({ headers: { "Content-Range": "*/0" } })),
+      db.post("Project", async ({ request }) => {
+        const body = (await request.json()) as { id: string };
+        projects.set(body.id, { id: body.id, userId: null });
+        return json([projects.get(body.id)], { status: 201 });
+      }),
+      db.post("Build", async ({ request }) => {
+        // Postgres commits Build row, then PostgREST returns an uncertain 504
+        const body = (await request.json()) as {
+          id: string;
+          projectId: string;
+          snapshotKey?: string | null;
+        };
+        builds.set(body.id, {
+          id: body.id,
+          projectId: body.projectId,
+          snapshotKey: body.snapshotKey ?? null,
+        });
+        return json({ message: "Gateway Timeout" }, { status: 504 });
+      }),
+      db.get("Build", ({ request }) => {
+        const url = new URL(request.url);
+        const id = url.searchParams.get("id")?.replace(/^eq\./, "");
+        if (id !== undefined) {
+          // commitBuildSnapshotWrite probe fails so createBuild throws with ownershipUpdateAttempted=false
+          buildProbeCalls += 1;
+          return json({ message: "Probe 503" }, { status: 503 });
+        }
+        const projectId = url.searchParams
+          .get("projectId")
+          ?.replace(/^eq\./, "");
+        return json(
+          [...builds.values()].filter((b) => b.projectId === projectId)
+        );
+      }),
+      db.delete("Build", ({ request }) => {
+        operations.push("db.delete.Build");
+        const projectId = new URL(request.url).searchParams
+          .get("projectId")
+          ?.replace(/^eq\./, "");
+        let deleted = 0;
+        for (const [id, b] of builds.entries()) {
+          if (b.projectId === projectId) {
+            builds.delete(id);
+            deleted += 1;
+          }
+        }
+        return empty({
+          headers: {
+            "Content-Range":
+              deleted > 0 ? `0-${deleted - 1}/${deleted}` : "*/0",
+          },
+        });
+      }),
+      db.delete("Project", ({ request }) => {
+        operations.push("db.delete.Project");
+        const url = new URL(request.url);
+        const id = url.searchParams.get("id")?.replace(/^eq\./, "");
+        const userIdFilter = url.searchParams.get("userId");
+        if (
+          id &&
+          userIdFilter === "is.null" &&
+          projects.get(id)?.userId === null
+        ) {
+          projects.delete(id);
+          return empty({ headers: { "Content-Range": "0-0/1" } });
+        }
+        return empty({ headers: { "Content-Range": "*/0" } });
+      })
+    );
+
+    const ctx = {
+      ...createContext({ maxProjectsAllowedPerUser: 100 }),
+      buildStorage: {
+        store,
+        writeEnabled: true,
+        keyPrefix: "builds",
+      },
+    } as unknown as AppContext;
+
+    await expect(
+      create({ title: "Uncertain Build Insert" }, ctx)
+    ).rejects.toMatchObject({ message: "Gateway Timeout" });
+
+    expect(buildProbeCalls).toBe(1);
+    expect(baseStore.objects.size).toBe(0);
+    expect(builds.size).toBe(0);
+    expect(projects.size).toBe(0);
+    // R2 deletion must precede DB row deletion so a failed R2 delete never erases the pointer
+    expect(operations[0]).toMatch(/^r2\.delete:builds\//);
+    expect(operations.slice(1)).toEqual([
+      "db.delete.Build",
+      "db.delete.Project",
+    ]);
+  });
+
+  test("preserves Build/Project rows and snapshot pointers when cleanup Build lookup or R2 delete fails", async () => {
+    // 1. Cleanup Build lookup errors -> must NOT delete Build/Project rows
+    const store1 = createMemoryJsonObjectStore();
+    const projects1 = new Map<string, { id: string; userId: string | null }>();
+    const builds1 = new Map<
+      string,
+      { id: string; projectId: string; snapshotKey: string | null }
+    >();
+    let buildDeletes1 = 0;
+    let projectDeletes1 = 0;
+
+    server.use(
+      db.head("Project", () => empty({ headers: { "Content-Range": "*/0" } })),
+      db.post("Project", async ({ request }) => {
+        const body = (await request.json()) as { id: string };
+        projects1.set(body.id, { id: body.id, userId: null });
+        return json([projects1.get(body.id)], { status: 201 });
+      }),
+      db.post("Build", async ({ request }) => {
+        const body = (await request.json()) as {
+          id: string;
+          projectId: string;
+          snapshotKey?: string | null;
+        };
+        builds1.set(body.id, {
+          id: body.id,
+          projectId: body.projectId,
+          snapshotKey: body.snapshotKey ?? null,
+        });
+        return json({ message: "Gateway Timeout" }, { status: 504 });
+      }),
+      db.get("Build", () =>
+        json({ message: "Build query unavailable" }, { status: 503 })
+      ),
+      db.delete("Build", () => {
+        buildDeletes1 += 1;
+        return empty({ headers: { "Content-Range": "*/0" } });
+      }),
+      db.delete("Project", () => {
+        projectDeletes1 += 1;
+        return empty({ headers: { "Content-Range": "*/0" } });
+      })
+    );
+
+    const ctx1 = {
+      ...createContext({ maxProjectsAllowedPerUser: 100 }),
+      buildStorage: {
+        store: store1,
+        writeEnabled: true,
+        keyPrefix: "builds",
+      },
+    } as unknown as AppContext;
+
+    await expect(
+      create({ title: "Cleanup Query Fails" }, ctx1)
+    ).rejects.toMatchObject({ message: "Gateway Timeout" });
+    expect(buildDeletes1).toBe(0);
+    expect(projectDeletes1).toBe(0);
+    expect(builds1.size).toBe(1);
+    expect(projects1.size).toBe(1);
+    expect(store1.objects.size).toBe(1);
+
+    // 2. R2 delete fails during cleanup after definitive ownership PATCH rejection ->
+    // must NOT delete Build/Project rows and erase the only discoverable object key
+    const baseStore2 = createMemoryJsonObjectStore();
+    const projects2 = new Map<string, { id: string; userId: string | null }>();
+    const builds2 = new Map<
+      string,
+      { id: string; projectId: string; snapshotKey: string | null }
+    >();
+    let buildDeletes2 = 0;
+    let projectDeletes2 = 0;
+
+    server.use(
+      db.head("Project", () => empty({ headers: { "Content-Range": "*/0" } })),
+      db.post("Project", async ({ request }) => {
+        const body = (await request.json()) as { id: string };
+        projects2.set(body.id, { id: body.id, userId: null });
+        return json([projects2.get(body.id)], { status: 201 });
+      }),
+      db.post("Build", async ({ request }) => {
+        const body = (await request.json()) as {
+          id: string;
+          projectId: string;
+          snapshotKey?: string | null;
+        };
+        builds2.set(body.id, {
+          id: body.id,
+          projectId: body.projectId,
+          snapshotKey: body.snapshotKey ?? null,
+        });
+        return empty({ status: 201 });
+      }),
+      db.patch("Project", () =>
+        json(
+          { code: "23503", message: "owner update rejected" },
+          { status: 400 }
+        )
+      ),
+      db.get("Project", ({ request }) => {
+        const id = new URL(request.url).searchParams
+          .get("id")
+          ?.replace(/^eq\./, "");
+        const row = id ? projects2.get(id) : undefined;
+        return json(row ? [row] : []);
+      }),
+      db.get("Build", ({ request }) => {
+        const projectId = new URL(request.url).searchParams
+          .get("projectId")
+          ?.replace(/^eq\./, "");
+        return json(
+          [...builds2.values()].filter((b) => b.projectId === projectId)
+        );
+      }),
+      db.delete("Build", () => {
+        buildDeletes2 += 1;
+        return empty({ headers: { "Content-Range": "*/0" } });
+      }),
+      db.delete("Project", () => {
+        projectDeletes2 += 1;
+        return empty({ headers: { "Content-Range": "*/0" } });
+      })
+    );
+
+    const ctx2 = {
+      ...createContext({ maxProjectsAllowedPerUser: 100 }),
+      buildStorage: {
+        store: {
+          ...baseStore2,
+          delete: async () => {
+            throw new Error("R2 DELETE 503");
+          },
+        },
+        writeEnabled: true,
+        keyPrefix: "builds",
+      },
+    } as unknown as AppContext;
+
+    await expect(
+      create({ title: "R2 Delete Fails On Rollback" }, ctx2)
+    ).rejects.toMatchObject({ code: "23503" });
+    expect(buildDeletes2).toBe(0);
+    expect(projectDeletes2).toBe(0);
+    expect(builds2.size).toBe(1);
+    expect(projects2.size).toBe(1);
+    expect(baseStore2.objects.size).toBe(1);
+  });
 });
 
 describe("loadById", () => {
@@ -210,8 +743,7 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
           version: 0,
           lastTransactionId: null,
           snapshotKey: body.target_snapshot_key,
-          marketplaceProduct:
-            body.target_payload?.marketplaceProduct ?? "{}",
+          marketplaceProduct: body.target_payload?.marketplaceProduct ?? "{}",
         };
         return json({
           id: body.target_project_id,
@@ -473,7 +1005,10 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
     expect(store.objects.has(devRow.snapshotKey!)).toBe(true);
 
     // Restored dev snapshot verifies cleanly against devRow (buildId="dev-build", version=6)
-    const resolvedDev = await resolveBuildRowPayload(devRow, okCtx.buildStorage);
+    const resolvedDev = await resolveBuildRowPayload(
+      devRow,
+      okCtx.buildStorage
+    );
     expect(resolvedDev.pages).toBe(prodPayload.pages);
     expect(resolvedDev.instances).toBe(prodPayload.instances);
   });

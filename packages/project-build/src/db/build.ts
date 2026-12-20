@@ -329,6 +329,7 @@ export const loadApprovedProdBuildByProjectId = async (
 export const createBuild = async (
   props: {
     projectId: Build["projectId"];
+    beforeCommit?: () => Promise<void>;
   },
   context: AppContext
 ): Promise<void> => {
@@ -372,6 +373,7 @@ export const createBuild = async (
       buildId,
       snapshotKey,
       document,
+      beforeCommit: props.beforeCommit,
       runPostCommitGc: false,
       commit: async (key) => {
         const newBuild = await context.postgrest.client.from("Build").insert({
@@ -385,6 +387,8 @@ export const createBuild = async (
     });
     return;
   }
+
+  await props.beforeCommit?.();
 
   const newBuild = await context.postgrest.client.from("Build").insert({
     id: buildId,

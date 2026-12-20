@@ -196,31 +196,122 @@ export const create = async (
     );
   }
 
-  // create project without user first
-  // and set user only after build is successfully created
-  // this way to make project creation transactional
-  // for user
-  const newProject = await context.postgrest.client.from("Project").insert({
-    id: projectId,
-    title,
-    domain: generateDomain(title),
-  });
-  if (newProject.error) {
-    throw newProject.error;
-  }
+  // Stage and verify the initial Build snapshot (when object storage is
+  // enabled) before inserting the unowned Project row, then assign userId only
+  // after Build creation succeeds. Roll back the unowned Project on any
+  // post-insert failure so failed creates never leave userId=null orphans.
+  let projectInserted = false;
+  let ownershipUpdateAttempted = false;
+  const insertUnownedProject = async () => {
+    const newProject = await context.postgrest.client.from("Project").insert({
+      id: projectId,
+      title,
+      domain: generateDomain(title),
+    });
+    if (newProject.error) {
+      throw newProject.error;
+    }
+    projectInserted = true;
+  };
 
-  await createBuild({ projectId }, context);
+  try {
+    await createBuild(
+      { projectId, beforeCommit: insertUnownedProject },
+      context
+    );
 
-  const updatedProject = await context.postgrest.client
-    .from("Project")
-    .update({ userId: projectOwnerUserId, workspaceId: workspaceId ?? null })
-    .eq("id", projectId)
-    .select("*")
-    .single();
-  if (updatedProject.error) {
-    throw updatedProject.error;
+    ownershipUpdateAttempted = true;
+    const updatedProject = await context.postgrest.client
+      .from("Project")
+      .update({ userId: projectOwnerUserId, workspaceId: workspaceId ?? null })
+      .eq("id", projectId)
+      .select("*")
+      .single();
+    if (updatedProject.error) {
+      throw updatedProject.error;
+    }
+    return updatedProject.data;
+  } catch (error) {
+    if (projectInserted) {
+      await cleanupUnownedProjectBestEffort({
+        projectId,
+        ownershipUpdateAttempted,
+        context,
+      });
+    }
+    throw error;
   }
-  return updatedProject.data;
+};
+
+const cleanupUnownedProjectBestEffort = async ({
+  projectId,
+  ownershipUpdateAttempted,
+  context,
+}: {
+  projectId: string;
+  ownershipUpdateAttempted: boolean;
+  context: AppContext;
+}) => {
+  try {
+    if (ownershipUpdateAttempted) {
+      // Never delete a project whose ownership update may have committed
+      // before a transport/gateway timeout.
+      const check = await context.postgrest.client
+        .from("Project")
+        .select("id, userId")
+        .eq("id", projectId)
+        .maybeSingle();
+      if (check.error || check.data === null || check.data.userId !== null) {
+        return;
+      }
+    }
+
+    if (context.buildStorage !== undefined) {
+      // Always inspect Build snapshot pointers before deleting Build/Project
+      // rows (including when Build insert returned an uncertain error). If the
+      // lookup or R2 delete fails, abort cleanup so the only discoverable
+      // snapshotKey pointer is preserved in Postgres.
+      const buildRows = await context.postgrest.client
+        .from("Build")
+        .select("id, snapshotKey")
+        .eq("projectId", projectId);
+      if (buildRows.error) {
+        throw buildRows.error;
+      }
+      const snapshotKeys = Array.isArray(buildRows.data)
+        ? buildRows.data
+            .map((row) => row.snapshotKey)
+            .filter(
+              (key): key is string => typeof key === "string" && key.length > 0
+            )
+        : [];
+      for (const key of snapshotKeys) {
+        await context.buildStorage.store.delete(key);
+      }
+    }
+
+    const deletedBuilds = await context.postgrest.client
+      .from("Build")
+      .delete({ count: "exact" })
+      .eq("projectId", projectId);
+    if (deletedBuilds.error) {
+      throw deletedBuilds.error;
+    }
+
+    const deletedProject = await context.postgrest.client
+      .from("Project")
+      .delete({ count: "exact" })
+      .eq("id", projectId)
+      .is("userId", null);
+    if (deletedProject.error) {
+      throw deletedProject.error;
+    }
+  } catch (cleanupError) {
+    console.warn(
+      `[project.create] Failed to clean up unowned project "${projectId}":`,
+      cleanupError
+    );
+  }
 };
 
 export const markAsDeleted = async (
@@ -409,7 +500,9 @@ export const clone = async (
 
   const activeBuildStorage =
     sourceContext.buildStorage ?? destinationContext.buildStorage;
-  let resolvedSourceBuild: (BuildRow & { snapshotKey: string | null }) | undefined;
+  let resolvedSourceBuild:
+    | (BuildRow & { snapshotKey: string | null })
+    | undefined;
   if (activeBuildStorage !== undefined) {
     const sourceBuildResult = await sourceContext.postgrest.client
       .from("Build")

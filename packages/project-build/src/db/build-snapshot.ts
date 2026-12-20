@@ -60,6 +60,12 @@ export type BuildSnapshotSyncState = {
   lastMutationIDs: Record<string, number>;
   clientLastVersions: Record<string, number>;
   conflicts: Record<string, BuildSyncConflict>;
+  /**
+   * Build.version at which the Build payload last changed. Metadata-only
+   * commits (such as recording a rejected client's conflict) advance
+   * Build.version for CAS/pull cookies without advancing payloadVersion.
+   */
+  payloadVersion?: number;
 };
 
 export type BuildSnapshotDocument = {
@@ -93,12 +99,13 @@ export class BuildSnapshotUnavailableError extends Error {
   }
 }
 
-export const createEmptyBuildSnapshotSyncState = (): BuildSnapshotSyncState => ({
-  clientGroupUsers: {},
-  lastMutationIDs: {},
-  clientLastVersions: {},
-  conflicts: {},
-});
+export const createEmptyBuildSnapshotSyncState =
+  (): BuildSnapshotSyncState => ({
+    clientGroupUsers: {},
+    lastMutationIDs: {},
+    clientLastVersions: {},
+    conflicts: {},
+  });
 
 export const computeBuildPayloadSha256 = (
   payload: BuildPayloadColumns
@@ -132,6 +139,9 @@ export const computeBuildSyncSha256 = (
         version: conflict.version,
       },
     ]),
+    ...(sync.payloadVersion === undefined
+      ? {}
+      : { payloadVersion: sync.payloadVersion }),
   };
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 };
@@ -334,7 +344,11 @@ export const createBuildSnapshotDocument = ({
   };
 };
 
-const FORBIDDEN_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const FORBIDDEN_RECORD_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" &&
@@ -417,12 +431,27 @@ const parseStrictSyncState = (
       details
     );
   }
+  if (
+    rawSync.payloadVersion !== undefined &&
+    (typeof rawSync.payloadVersion !== "number" ||
+      !Number.isInteger(rawSync.payloadVersion) ||
+      !Number.isSafeInteger(rawSync.payloadVersion) ||
+      rawSync.payloadVersion < 0)
+  ) {
+    throw new BuildSnapshotUnavailableError(
+      `Build snapshot "${details.snapshotKey}" has malformed sync.payloadVersion`,
+      details
+    );
+  }
 
   return {
     clientGroupUsers: { ...rawSync.clientGroupUsers },
     lastMutationIDs: { ...rawSync.lastMutationIDs },
     clientLastVersions: { ...rawSync.clientLastVersions },
     conflicts: { ...rawSync.conflicts },
+    ...(rawSync.payloadVersion === undefined
+      ? {}
+      : { payloadVersion: rawSync.payloadVersion }),
   };
 };
 
@@ -547,6 +576,15 @@ export const parseAndVerifyBuildSnapshot = ({
     buildId: expected.buildId,
     snapshotKey,
   });
+  if (
+    sync.payloadVersion !== undefined &&
+    sync.payloadVersion > candidate.version
+  ) {
+    throw new BuildSnapshotUnavailableError(
+      `Build snapshot "${snapshotKey}" has sync.payloadVersion (${sync.payloadVersion}) greater than version (${candidate.version})`,
+      { buildId: expected.buildId, snapshotKey }
+    );
+  }
   const actualSyncSha256 = computeBuildSyncSha256(sync);
   if (actualSyncSha256 !== candidate.syncSha256) {
     throw new BuildSnapshotUnavailableError(
@@ -674,7 +712,11 @@ export const probeAuthoritativeBuildPointer = async ({
       .from("Build")
       .select("id, projectId, version, lastTransactionId, snapshotKey")
       .eq("id", buildId);
-    if (result.error || !Array.isArray(result.data) || result.data.length !== 1) {
+    if (
+      result.error ||
+      !Array.isArray(result.data) ||
+      result.data.length !== 1
+    ) {
       return undefined;
     }
     const row = result.data[0];
@@ -1028,7 +1070,9 @@ export const commitBuildSnapshotWrite = async <TCommitData = undefined>({
   snapshotKey: string;
   document: BuildSnapshotDocument;
   beforeCommit?: () => Promise<void>;
-  commit: (snapshotKey: string) => Promise<BuildSnapshotCommitOutcome<TCommitData>>;
+  commit: (
+    snapshotKey: string
+  ) => Promise<BuildSnapshotCommitOutcome<TCommitData>>;
   runPostCommitGc?: boolean;
 }): Promise<BuildSnapshotWriteResult<TCommitData>> => {
   await writeAndVerifyBuildSnapshot({
@@ -1500,10 +1544,7 @@ export const runResumableBuildBackfillBatch = async ({
           buildId: id,
           dryRun,
         });
-        if (
-          outcome.status === "cleaned" ||
-          outcome.status === "would_clean"
-        ) {
+        if (outcome.status === "cleaned" || outcome.status === "would_clean") {
           result.cleaned += 1;
         } else if (
           outcome.status === "already_cleaned" ||

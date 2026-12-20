@@ -129,7 +129,9 @@ const formatCanonicalQueryString = (query: Record<string, string>): string =>
     .join("&");
 
 const parseListObjectsV2Xml = (xml: string): BuildSnapshotListResult => {
-  const truncatedMatch = xml.match(/<IsTruncated>\s*(true|false)\s*<\/IsTruncated>/i);
+  const truncatedMatch = xml.match(
+    /<IsTruncated>\s*(true|false)\s*<\/IsTruncated>/i
+  );
   if (!truncatedMatch) {
     throw new ObjectStoreUnavailableError(
       "Object storage LIST returned malformed XML: missing IsTruncated"
@@ -142,7 +144,9 @@ const parseListObjectsV2Xml = (xml: string): BuildSnapshotListResult => {
   for (const match of xml.matchAll(contentsRegex)) {
     const block = match[1];
     const keyMatch = block.match(/<Key>([\s\S]*?)<\/Key>/);
-    const modifiedMatch = block.match(/<LastModified>([\s\S]*?)<\/LastModified>/);
+    const modifiedMatch = block.match(
+      /<LastModified>([\s\S]*?)<\/LastModified>/
+    );
     if (!keyMatch || !modifiedMatch) {
       throw new ObjectStoreUnavailableError(
         "Object storage LIST returned malformed XML: missing Key or LastModified"
@@ -215,7 +219,10 @@ const createHierarchicalS3Url = ({
   const encodedPath = normalizeObjectKeySegments(key)
     .map(extendedEncodeURIComponent)
     .join("/");
-  return new URL(`/${extendedEncodeURIComponent(bucket)}/${encodedPath}`, endpoint);
+  return new URL(
+    `/${extendedEncodeURIComponent(bucket)}/${encodedPath}`,
+    endpoint
+  );
 };
 
 export type S3JsonObjectStoreOptions = {
@@ -226,12 +233,69 @@ export type S3JsonObjectStoreOptions = {
   bucket: string;
   acl?: string;
   fetchImpl?: typeof fetch;
+  maxAttempts?: number;
+  baseRetryDelayMs?: number;
+  maxRetryDelayMs?: number;
+  sleepImpl?: (ms: number) => Promise<void>;
+  randomImpl?: () => number;
+};
+
+const DEFAULT_S3_MAX_ATTEMPTS = 4;
+const DEFAULT_S3_BASE_RETRY_DELAY_MS = 100;
+const DEFAULT_S3_MAX_RETRY_DELAY_MS = 2_000;
+const RETRYABLE_S3_HTTP_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504]);
+const RETRYABLE_S3_DELETE_ERROR_CODES = new Set([
+  "InternalError",
+  "ServiceUnavailable",
+  "SlowDown",
+]);
+
+const defaultSleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+const isAbortError = (error: unknown): boolean =>
+  typeof error === "object" &&
+  error !== null &&
+  "name" in error &&
+  error.name === "AbortError";
+
+const parseRetryAfterMs = (
+  headerValue: string | null,
+  maxDelayMs: number
+): number | undefined => {
+  if (headerValue === null) {
+    return undefined;
+  }
+  const trimmed = headerValue.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(maxDelayMs, seconds * 1_000);
+    }
+  }
+  return undefined;
 };
 
 export const createS3JsonObjectStore = (
   options: S3JsonObjectStoreOptions
 ): JsonObjectStore => {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const maxAttempts = Math.max(
+    1,
+    Math.trunc(options.maxAttempts ?? DEFAULT_S3_MAX_ATTEMPTS)
+  );
+  const baseRetryDelayMs = Math.max(
+    0,
+    Math.trunc(options.baseRetryDelayMs ?? DEFAULT_S3_BASE_RETRY_DELAY_MS)
+  );
+  const maxRetryDelayMs = Math.max(
+    baseRetryDelayMs,
+    Math.trunc(options.maxRetryDelayMs ?? DEFAULT_S3_MAX_RETRY_DELAY_MS)
+  );
+  const sleepImpl = options.sleepImpl ?? defaultSleep;
+  const randomImpl = options.randomImpl ?? Math.random;
   const signer = new SignatureV4({
     credentials: {
       accessKeyId: options.accessKeyId,
@@ -243,32 +307,97 @@ export const createS3JsonObjectStore = (
     uriEscapePath: false,
   });
 
+  const computeRetryDelayMs = (
+    attempt: number,
+    retryAfterHeader: string | null = null
+  ) => {
+    const retryAfterMs = parseRetryAfterMs(retryAfterHeader, maxRetryDelayMs);
+    if (retryAfterMs !== undefined) {
+      return retryAfterMs;
+    }
+    const exponential = Math.min(
+      maxRetryDelayMs,
+      baseRetryDelayMs * 2 ** (attempt - 1)
+    );
+    const jitterWindow = Math.min(
+      baseRetryDelayMs,
+      Math.floor(exponential / 4)
+    );
+    const jitter =
+      jitterWindow > 0 ? Math.floor(randomImpl() * jitterWindow) : 0;
+    return Math.min(maxRetryDelayMs, exponential + jitter);
+  };
+
+  // All five store operations (GET, conditional PUT with If-None-Match:* + 412
+  // byte-equality check, DELETE, ListObjectsV2, DeleteObjects) are idempotent
+  // under bounded retries on transient transport/5xx/429/408 errors.
+  const sendSignedRequestWithRetry = async ({
+    createRequest,
+    networkErrorMessage,
+  }: {
+    createRequest: () => Promise<{ url: URL; init: RequestInit }>;
+    networkErrorMessage: string;
+  }): Promise<Response> => {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const { url, init } = await createRequest();
+      let response: Response;
+      try {
+        response = await fetchImpl(url, init);
+      } catch (error) {
+        if (isAbortError(error) || attempt >= maxAttempts) {
+          throw new ObjectStoreUnavailableError(networkErrorMessage, {
+            cause: error,
+          });
+        }
+        await sleepImpl(computeRetryDelayMs(attempt));
+        continue;
+      }
+
+      if (
+        RETRYABLE_S3_HTTP_STATUS_CODES.has(response.status) &&
+        attempt < maxAttempts
+      ) {
+        const delayMs = computeRetryDelayMs(
+          attempt,
+          response.headers.get("retry-after")
+        );
+        await response.body?.cancel().catch(() => {});
+        await sleepImpl(delayMs);
+        continue;
+      }
+
+      return response;
+    }
+
+    throw new ObjectStoreUnavailableError(networkErrorMessage);
+  };
+
   const get = async (key: string): Promise<string | undefined> => {
     const url = createHierarchicalS3Url({
       endpoint: options.endpoint,
       bucket: options.bucket,
       key,
     });
-    const signed = await signS3Request({
-      signer,
-      url,
-      method: "GET",
-      headers: {
-        "x-amz-content-sha256": "UNSIGNED-PAYLOAD",
+    const response = await sendSignedRequestWithRetry({
+      networkErrorMessage: `Failed to read object "${key}" from object storage`,
+      createRequest: async () => {
+        const signed = await signS3Request({
+          signer,
+          url,
+          method: "GET",
+          headers: {
+            "x-amz-content-sha256": "UNSIGNED-PAYLOAD",
+          },
+        });
+        return {
+          url,
+          init: {
+            method: signed.method,
+            headers: createS3FetchHeaders(signed.headers),
+          },
+        };
       },
     });
-    let response: Response;
-    try {
-      response = await fetchImpl(url, {
-        method: signed.method,
-        headers: createS3FetchHeaders(signed.headers),
-      });
-    } catch (error) {
-      throw new ObjectStoreUnavailableError(
-        `Failed to read object "${key}" from object storage`,
-        { cause: error }
-      );
-    }
     if (response.status === 404) {
       return undefined;
     }
@@ -287,34 +416,33 @@ export const createS3JsonObjectStore = (
       key,
     });
     const bytes = new TextEncoder().encode(body);
-    const signed = await signS3Request({
-      signer,
-      url,
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        "Content-Length": String(bytes.byteLength),
-        "Cache-Control": "private, max-age=31536000, immutable",
-        "If-None-Match": "*",
-        "x-amz-content-sha256": "UNSIGNED-PAYLOAD",
-        ...(options.acl ? { "x-amz-acl": options.acl } : {}),
+    const response = await sendSignedRequestWithRetry({
+      networkErrorMessage: `Failed to write object "${key}" to object storage`,
+      createRequest: async () => {
+        const signed = await signS3Request({
+          signer,
+          url,
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Length": String(bytes.byteLength),
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "If-None-Match": "*",
+            "x-amz-content-sha256": "UNSIGNED-PAYLOAD",
+            ...(options.acl ? { "x-amz-acl": options.acl } : {}),
+          },
+          body: bytes,
+        });
+        return {
+          url,
+          init: {
+            method: signed.method,
+            headers: createS3FetchHeaders(signed.headers),
+            body: bytes,
+          },
+        };
       },
-      body: bytes,
     });
-
-    let response: Response;
-    try {
-      response = await fetchImpl(url, {
-        method: signed.method,
-        headers: createS3FetchHeaders(signed.headers),
-        body: bytes,
-      });
-    } catch (error) {
-      throw new ObjectStoreUnavailableError(
-        `Failed to write object "${key}" to object storage`,
-        { cause: error }
-      );
-    }
 
     if (response.status === 200 || response.status === 201) {
       return;
@@ -341,26 +469,26 @@ export const createS3JsonObjectStore = (
       bucket: options.bucket,
       key,
     });
-    const signed = await signS3Request({
-      signer,
-      url,
-      method: "DELETE",
-      headers: {
-        "x-amz-content-sha256": "UNSIGNED-PAYLOAD",
+    const response = await sendSignedRequestWithRetry({
+      networkErrorMessage: `Failed to delete object "${key}" from object storage`,
+      createRequest: async () => {
+        const signed = await signS3Request({
+          signer,
+          url,
+          method: "DELETE",
+          headers: {
+            "x-amz-content-sha256": "UNSIGNED-PAYLOAD",
+          },
+        });
+        return {
+          url,
+          init: {
+            method: signed.method,
+            headers: createS3FetchHeaders(signed.headers),
+          },
+        };
       },
     });
-    let response: Response;
-    try {
-      response = await fetchImpl(url, {
-        method: signed.method,
-        headers: createS3FetchHeaders(signed.headers),
-      });
-    } catch (error) {
-      throw new ObjectStoreUnavailableError(
-        `Failed to delete object "${key}" from object storage`,
-        { cause: error }
-      );
-    }
     if (
       response.status === 200 ||
       response.status === 204 ||
@@ -400,27 +528,27 @@ export const createS3JsonObjectStore = (
       bucket: options.bucket,
       query,
     });
-    const signed = await signS3Request({
-      signer,
-      url,
-      method: "GET",
-      query,
-      headers: {
-        "x-amz-content-sha256": "UNSIGNED-PAYLOAD",
+    const response = await sendSignedRequestWithRetry({
+      networkErrorMessage: `Failed to list objects with prefix "${normalizedPrefix}" from object storage`,
+      createRequest: async () => {
+        const signed = await signS3Request({
+          signer,
+          url,
+          method: "GET",
+          query,
+          headers: {
+            "x-amz-content-sha256": "UNSIGNED-PAYLOAD",
+          },
+        });
+        return {
+          url,
+          init: {
+            method: signed.method,
+            headers: createS3FetchHeaders(signed.headers),
+          },
+        };
       },
     });
-    let response: Response;
-    try {
-      response = await fetchImpl(url, {
-        method: signed.method,
-        headers: createS3FetchHeaders(signed.headers),
-      });
-    } catch (error) {
-      throw new ObjectStoreUnavailableError(
-        `Failed to list objects with prefix "${normalizedPrefix}" from object storage`,
-        { cause: error }
-      );
-    }
     if (!response.ok) {
       throw new ObjectStoreUnavailableError(
         `Object storage LIST "${normalizedPrefix}" failed with status ${response.status}`
@@ -445,65 +573,82 @@ export const createS3JsonObjectStore = (
     }
 
     for (let i = 0; i < uniqueKeys.length; i += MAX_S3_DELETE_BATCH_SIZE) {
-      const batch = uniqueKeys.slice(i, i + MAX_S3_DELETE_BATCH_SIZE);
-      const xmlBody =
-        '<?xml version="1.0" encoding="UTF-8"?>' +
-        '<Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' +
-        "<Quiet>true</Quiet>" +
-        batch
-          .map((key) => `<Object><Key>${escapeXml(key)}</Key></Object>`)
-          .join("") +
-        "</Delete>";
-      const bytes = new TextEncoder().encode(xmlBody);
-      const contentMd5 = createHash("md5").update(bytes).digest("base64");
-      const contentSha256 = createHash("sha256").update(bytes).digest("hex");
-      const query = { delete: "" };
-      const url = createBucketS3Url({
-        endpoint: options.endpoint,
-        bucket: options.bucket,
-        query,
-      });
-      const signed = await signS3Request({
-        signer,
-        url,
-        method: "POST",
-        query,
-        headers: {
-          "Content-Type": "application/xml; charset=utf-8",
-          "Content-Length": String(bytes.byteLength),
-          "Content-MD5": contentMd5,
-          "x-amz-content-sha256": contentSha256,
-        },
-        body: bytes,
-      });
-      let response: Response;
-      try {
-        response = await fetchImpl(url, {
-          method: signed.method,
-          headers: createS3FetchHeaders(signed.headers),
-          body: bytes,
+      let pendingBatch = uniqueKeys.slice(i, i + MAX_S3_DELETE_BATCH_SIZE);
+      for (let xmlAttempt = 1; xmlAttempt <= maxAttempts; xmlAttempt += 1) {
+        const xmlBody =
+          '<?xml version="1.0" encoding="UTF-8"?>' +
+          '<Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' +
+          "<Quiet>true</Quiet>" +
+          pendingBatch
+            .map((key) => `<Object><Key>${escapeXml(key)}</Key></Object>`)
+            .join("") +
+          "</Delete>";
+        const bytes = new TextEncoder().encode(xmlBody);
+        const contentMd5 = createHash("md5").update(bytes).digest("base64");
+        const contentSha256 = createHash("sha256").update(bytes).digest("hex");
+        const query = { delete: "" };
+        const url = createBucketS3Url({
+          endpoint: options.endpoint,
+          bucket: options.bucket,
+          query,
         });
-      } catch (error) {
-        throw new ObjectStoreUnavailableError(
-          `Failed to delete ${batch.length} object(s) from object storage`,
-          { cause: error }
+        const response = await sendSignedRequestWithRetry({
+          networkErrorMessage: `Failed to delete ${pendingBatch.length} object(s) from object storage`,
+          createRequest: async () => {
+            const signed = await signS3Request({
+              signer,
+              url,
+              method: "POST",
+              query,
+              headers: {
+                "Content-Type": "application/xml; charset=utf-8",
+                "Content-Length": String(bytes.byteLength),
+                "Content-MD5": contentMd5,
+                "x-amz-content-sha256": contentSha256,
+              },
+              body: bytes,
+            });
+            return {
+              url,
+              init: {
+                method: signed.method,
+                headers: createS3FetchHeaders(signed.headers),
+                body: bytes,
+              },
+            };
+          },
+        });
+        if (!response.ok) {
+          throw new ObjectStoreUnavailableError(
+            `Object storage DeleteObjects failed with status ${response.status}`
+          );
+        }
+        const responseXml = await response.text();
+        const errors = parseDeleteObjectsErrors(responseXml);
+        if (errors.length === 0) {
+          break;
+        }
+        const allRetryable = errors.every((entry) =>
+          RETRYABLE_S3_DELETE_ERROR_CODES.has(entry.code)
         );
-      }
-      if (!response.ok) {
-        throw new ObjectStoreUnavailableError(
-          `Object storage DeleteObjects failed with status ${response.status}`
-        );
-      }
-      const responseXml = await response.text();
-      const errors = parseDeleteObjectsErrors(responseXml);
-      if (errors.length > 0) {
-        const summary = errors
-          .slice(0, 5)
-          .map((err) => `${err.key} (${err.code})`)
-          .join(", ");
-        throw new ObjectStoreUnavailableError(
-          `Object storage DeleteObjects reported ${errors.length} error(s): ${summary}`
-        );
+        if (!allRetryable || xmlAttempt >= maxAttempts) {
+          const summary = errors
+            .slice(0, 5)
+            .map((err) => `${err.key} (${err.code})`)
+            .join(", ");
+          throw new ObjectStoreUnavailableError(
+            `Object storage DeleteObjects reported ${errors.length} error(s): ${summary}`
+          );
+        }
+        pendingBatch = errors
+          .map((entry) => entry.key)
+          .filter((key) => key.length > 0);
+        if (pendingBatch.length === 0) {
+          throw new ObjectStoreUnavailableError(
+            `Object storage DeleteObjects reported ${errors.length} transient error(s) without object keys`
+          );
+        }
+        await sleepImpl(computeRetryDelayMs(xmlAttempt));
       }
     }
   };

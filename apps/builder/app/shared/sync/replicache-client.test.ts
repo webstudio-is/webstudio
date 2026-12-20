@@ -127,4 +127,96 @@ describe("createReplicacheSyncClient", () => {
       draftPersistence.reset();
     }
   });
+
+  test("skips remote reload on metadata-only version bumps and still hydrates real remote payload updates", async () => {
+    let version = 1;
+    let payloadVersion = 1;
+    const loadRemoteBuilderData = vi.fn(async () => ({
+      id: "build-1",
+      version,
+    }));
+    const onRemoteDataLoaded = vi.fn();
+
+    draftPersistence.reset("project-1");
+    $syncStatus.set({ status: "idle" });
+
+    const client = createReplicacheSyncClient({
+      authPermit: "own",
+      authToken: undefined,
+      initialServerState: new Map(),
+      projectId: "project-1",
+      kvStore: "mem",
+      pullInterval: 30,
+      pushDelay: 10,
+      loadRemoteBuilderData: loadRemoteBuilderData as never,
+      onRemoteDataLoaded: onRemoteDataLoaded as never,
+      transport: {
+        push: async () => ({ status: "ok", version }),
+        pull: async ({ request }): Promise<PullResponseOKV1> => {
+          const cookieVersion =
+            typeof request.cookie === "object" &&
+            request.cookie !== null &&
+            "version" in request.cookie
+              ? Number(request.cookie.version)
+              : -1;
+          const unchanged = cookieVersion === version;
+          return {
+            cookie: { order: version, version },
+            lastMutationIDChanges: {},
+            patch: unchanged
+              ? []
+              : [
+                  {
+                    op: "put",
+                    key: "build/meta",
+                    value: {
+                      buildId: "build-1",
+                      projectId: "project-1",
+                      version,
+                      payloadVersion,
+                      lastTransactionId: null,
+                    },
+                  },
+                  {
+                    op: "put",
+                    key: "build/conflicts",
+                    value: {},
+                  },
+                ],
+          };
+        },
+      },
+    });
+
+    try {
+      client.onDataLoaded({ id: "build-1", version: 1 });
+
+      // Simulate another client's rejected conflict bumping version 1 -> 2 without changing payloadVersion (1)
+      version = 2;
+      payloadVersion = 1;
+      await vi.waitFor(
+        () => {
+          expect($committedVersion.get()).toBe(2);
+        },
+        { timeout: 3_000 }
+      );
+      expect(loadRemoteBuilderData).not.toHaveBeenCalled();
+      expect(onRemoteDataLoaded).not.toHaveBeenCalled();
+
+      // Now simulate a real remote payload edit advancing version 2 -> 3 and payloadVersion -> 3
+      version = 3;
+      payloadVersion = 3;
+      await vi.waitFor(
+        () => {
+          expect(onRemoteDataLoaded).toHaveBeenCalledTimes(1);
+        },
+        { timeout: 3_000 }
+      );
+      expect(loadRemoteBuilderData).toHaveBeenCalledTimes(1);
+      expect($committedVersion.get()).toBe(3);
+    } finally {
+      client.destroy();
+      draftPersistence.reset();
+    }
+  });
 });

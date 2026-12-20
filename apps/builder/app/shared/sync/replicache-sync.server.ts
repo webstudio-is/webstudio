@@ -347,6 +347,8 @@ export const handleReplicachePush = async ({
         break mutationLoop;
       }
 
+      const currentPayloadVersion =
+        currentSnapshot.sync.payloadVersion ?? row.version;
       const baseSync: BuildSnapshotSyncState = {
         clientGroupUsers: {
           ...currentSnapshot.sync.clientGroupUsers,
@@ -358,6 +360,7 @@ export const handleReplicachePush = async ({
         },
         clientLastVersions: { ...currentSnapshot.sync.clientLastVersions },
         conflicts: { ...currentSnapshot.sync.conflicts },
+        payloadVersion: currentPayloadVersion,
       };
 
       const recordPermanentConflict = async (conflict: BuildSyncConflict) => {
@@ -408,15 +411,33 @@ export const handleReplicachePush = async ({
       );
       const baseVersion = parsedArgs.data.baseVersion;
 
-      // Preserve singleplayer stale-version safety: allow a client's own
-      // consecutive queued mutations to advance without false conflicts, but
-      // never silently rebase positional patches over another writer's version.
+      // Preserve singleplayer stale-version safety without making healthy
+      // clients fail when another client's rejected mutation bumped
+      // Build.version via a metadata-only conflict commit. Compare against
+      // currentPayloadVersion (the last version that actually modified the
+      // Build payload), while still rejecting mutations from a client that
+      // already has a recorded conflict at or after its baseVersion.
+      const hasPriorClientConflictAtOrAfterBase = Object.entries(
+        currentSnapshot.sync.conflicts
+      ).some(
+        ([key, conflict]) =>
+          key.startsWith(`${mutation.clientID}:`) &&
+          conflict.version >= baseVersion
+      );
       const isConsecutiveSelfEdit =
+        !hasPriorClientConflictAtOrAfterBase &&
         currentSnapshot.sync.clientLastVersions[mutation.clientID] ===
-          row.version && baseVersion <= row.version;
-      const expectedVersion = isConsecutiveSelfEdit ? row.version : baseVersion;
+          currentPayloadVersion &&
+        baseVersion <= currentPayloadVersion;
+      const expectedPayloadVersion = isConsecutiveSelfEdit
+        ? currentPayloadVersion
+        : baseVersion;
 
-      if (expectedVersion !== row.version) {
+      if (
+        hasPriorClientConflictAtOrAfterBase ||
+        expectedPayloadVersion < currentPayloadVersion ||
+        expectedPayloadVersion > row.version
+      ) {
         if (row.lastTransactionId === transaction.id) {
           const committed = await commitSyncMetadataOnly({
             context,
@@ -424,9 +445,10 @@ export const handleReplicachePush = async ({
             payload: currentSnapshot.payload,
             nextSync: {
               ...baseSync,
+              payloadVersion: currentPayloadVersion,
               clientLastVersions: {
                 ...baseSync.clientLastVersions,
-                [mutation.clientID]: row.version + 1,
+                [mutation.clientID]: currentPayloadVersion,
               },
             },
           });
@@ -541,6 +563,7 @@ export const handleReplicachePush = async ({
 
       const nextSync: BuildSnapshotSyncState = {
         ...baseSync,
+        payloadVersion: row.version + 1,
         clientLastVersions: {
           ...baseSync.clientLastVersions,
           [mutation.clientID]: row.version + 1,
@@ -687,6 +710,7 @@ export const handleReplicachePull = async ({
             buildId: row.id,
             projectId: row.projectId,
             version: row.version,
+            payloadVersion: sync.payloadVersion ?? row.version,
             lastTransactionId: row.lastTransactionId,
           },
         },

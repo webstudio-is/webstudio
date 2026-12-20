@@ -16,6 +16,7 @@ import {
   BuildSnapshotUnavailableError,
   cleanupMigratedBuildSqlPayload,
   loadDevBuildByProjectId,
+  resolveBuildRowPayload,
   type BuildRow,
 } from "@webstudio-is/project-build/server";
 import type { AppContext } from "@webstudio-is/trpc-interface/index.server";
@@ -1018,5 +1019,562 @@ describe("Replicache + R2 Build staging flow", () => {
       viewerMetaOp?.op === "put" && "snapshotKey" in viewerMetaOp.value
     ).toBe(false);
     expect(JSON.stringify(viewerPull)).not.toContain(persistedKey!);
+  });
+
+  test("recording conflict metadata does not cause healthy Replicache clients to hit spurious version_mismatched while preserving conflict durability", async () => {
+    const mockDb = setupMockDb(createBaseBuildRow());
+    const store = createMemoryJsonObjectStore();
+    const context = createAppContext({ store, writeEnabled: true });
+
+    // 1. Healthy Client A commits a real edit (v0 -> v1, payloadVersion=1)
+    const pushA1 = await handleReplicachePush({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pushVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-a",
+        clientGroupID: "cg-a",
+        mutations: [
+          {
+            id: 1,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-a",
+            timestamp: 1,
+            args: {
+              baseVersion: 0,
+              transaction: {
+                id: "tx-a1",
+                payload: [
+                  {
+                    namespace: "props",
+                    patches: [
+                      {
+                        op: "add",
+                        path: ["prop-1"],
+                        value: {
+                          id: "prop-1",
+                          instanceId: "child-a",
+                          name: "title",
+                          type: "string",
+                          value: "Client A v1",
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(pushA1).toEqual({ status: "ok", version: 1 });
+
+    // 2. Stale Client B pushes from baseVersion=0 -> rejected, metadata-only commit bumps Build.version to 2
+    await handleReplicachePush({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pushVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-b",
+        clientGroupID: "cg-b",
+        mutations: [
+          {
+            id: 1,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-b",
+            timestamp: 2,
+            args: {
+              baseVersion: 0,
+              transaction: {
+                id: "tx-b1-stale",
+                payload: [
+                  {
+                    namespace: "props",
+                    patches: [
+                      {
+                        op: "replace",
+                        path: ["prop-1", "value"],
+                        value: "Stale Clobber",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(mockDb.getRow().version).toBe(2);
+
+    // Pull exposes version=2 and payloadVersion=1
+    const pullAfterConflict = await handleReplicachePull({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pullVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-b",
+        clientGroupID: "cg-b",
+        cookie: null,
+      },
+    });
+    const metaAfterConflict = pullAfterConflict.patch.find(
+      (op) => op.op === "put" && op.key === "build/meta"
+    );
+    expect(metaAfterConflict).toMatchObject({
+      op: "put",
+      key: "build/meta",
+      value: {
+        version: 2,
+        payloadVersion: 1,
+      },
+    });
+
+    // 3. Healthy Client A pushes next edit from baseVersion=1 BEFORE pulling v2 -> MUST SUCCEED
+    const pushA2 = await handleReplicachePush({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pushVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-a",
+        clientGroupID: "cg-a",
+        mutations: [
+          {
+            id: 2,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-a",
+            timestamp: 3,
+            args: {
+              baseVersion: 1,
+              transaction: {
+                id: "tx-a2",
+                payload: [
+                  {
+                    namespace: "props",
+                    patches: [
+                      {
+                        op: "replace",
+                        path: ["prop-1", "value"],
+                        value: "Client A v3 after conflict metadata bump",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(pushA2).toEqual({ status: "ok", version: 3 });
+
+    // 4. Another stale conflict from Client B bumps Build.version 3 -> 4 (payloadVersion stays 3)
+    await handleReplicachePush({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pushVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-b",
+        clientGroupID: "cg-b",
+        mutations: [
+          {
+            id: 2,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-b",
+            timestamp: 4,
+            args: {
+              baseVersion: 0,
+              transaction: {
+                id: "tx-b2-stale",
+                payload: [],
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(mockDb.getRow().version).toBe(4);
+
+    // 5. Fresh healthy Client C (loaded at v3, never pushed before) pushes from baseVersion=3 before pulling v4 -> MUST SUCCEED
+    const pushC1 = await handleReplicachePush({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pushVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-c",
+        clientGroupID: "cg-c",
+        mutations: [
+          {
+            id: 1,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-c",
+            timestamp: 5,
+            args: {
+              baseVersion: 3,
+              transaction: {
+                id: "tx-c1",
+                payload: [
+                  {
+                    namespace: "props",
+                    patches: [
+                      {
+                        op: "replace",
+                        path: ["prop-1", "value"],
+                        value: "Client C v5 after conflict metadata bump",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(pushC1).toEqual({ status: "ok", version: 5 });
+
+    // 6. Now Client A (still at baseVersion=3) pushes AFTER Client C's real payload change at v5 -> MUST BE REJECTED
+    await handleReplicachePush({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pushVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-a",
+        clientGroupID: "cg-a",
+        mutations: [
+          {
+            id: 3,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-a",
+            timestamp: 6,
+            args: {
+              baseVersion: 3,
+              transaction: {
+                id: "tx-a3-now-stale",
+                payload: [
+                  {
+                    namespace: "props",
+                    patches: [
+                      {
+                        op: "replace",
+                        path: ["prop-1", "value"],
+                        value: "Should NOT clobber Client C",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+
+    // Verify Client C's payload is preserved, Client A's tx-a2 had NO conflict, Client B's conflicts stayed durable, and Client A's tx-a3 was rejected
+    const loaded = await loadDevBuildByProjectId(context, "project-1");
+    expect(loaded.props.find((p) => p.id === "prop-1")?.value).toBe(
+      "Client C v5 after conflict metadata bump"
+    );
+
+    const finalPull = await handleReplicachePull({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pullVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-a",
+        clientGroupID: "cg-a",
+        cookie: null,
+      },
+    });
+    expect(finalPull.lastMutationIDChanges).toEqual({
+      "client-a": 3,
+      "client-b": 2,
+      "client-c": 1,
+    });
+    const conflictsValue = (
+      finalPull.patch.find(
+        (op) => op.op === "put" && op.key === "build/conflicts"
+      ) as { op: "put"; key: string; value: Record<string, unknown> }
+    ).value;
+    expect(conflictsValue["client-a:2"]).toBeUndefined();
+    expect(conflictsValue["client-c:1"]).toBeUndefined();
+    expect(conflictsValue["client-b:1"]).toMatchObject({
+      code: "version_mismatched",
+      transactionId: "tx-b1-stale",
+    });
+    expect(conflictsValue["client-b:2"]).toMatchObject({
+      code: "version_mismatched",
+      transactionId: "tx-b2-stale",
+    });
+    expect(conflictsValue["client-a:3"]).toMatchObject({
+      code: "version_mismatched",
+      transactionId: "tx-a3-now-stale",
+    });
+
+    // 7. A client with a permanent non-version error at the current payloadVersion
+    // cannot have a subsequent queued mutation at that same baseVersion silently apply,
+    // while another healthy client at that baseVersion remains unaffected.
+    const versionBeforeD = mockDb.getRow().version;
+    await handleReplicachePush({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pushVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-d",
+        clientGroupID: "cg-d",
+        mutations: [
+          {
+            id: 1,
+            name: "unsupportedMutator",
+            clientID: "client-d",
+            timestamp: 7,
+            args: {},
+          },
+          {
+            id: 2,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-d",
+            timestamp: 8,
+            args: {
+              baseVersion: versionBeforeD,
+              transaction: {
+                id: "tx-d2-after-failed-d1",
+                payload: [
+                  {
+                    namespace: "props",
+                    patches: [
+                      {
+                        op: "replace",
+                        path: ["prop-1", "value"],
+                        value: "Client D skipped m1 should not apply m2",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+    const afterD = await loadDevBuildByProjectId(context, "project-1");
+    expect(afterD.props.find((p) => p.id === "prop-1")?.value).toBe(
+      "Client C v5 after conflict metadata bump"
+    );
+    const pullD = await handleReplicachePull({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pullVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-d",
+        clientGroupID: "cg-d",
+        cookie: null,
+      },
+    });
+    const conflictsAfterD = (
+      pullD.patch.find(
+        (op) => op.op === "put" && op.key === "build/conflicts"
+      ) as { op: "put"; key: string; value: Record<string, unknown> }
+    ).value;
+    expect(conflictsAfterD["client-d:1"]).toMatchObject({ code: "error" });
+    expect(conflictsAfterD["client-d:2"]).toMatchObject({
+      code: "version_mismatched",
+      transactionId: "tx-d2-after-failed-d1",
+    });
+  });
+
+  test("non-Replicache patchLoadedBuild advances payloadVersion so stale Replicache clients still conflict", async () => {
+    const mockDb = setupMockDb(createBaseBuildRow());
+    const store = createMemoryJsonObjectStore();
+    const context = createAppContext({ store, writeEnabled: true });
+
+    // Commit v1 via Replicache, then record a metadata-only conflict at v2 (payloadVersion=1)
+    await handleReplicachePush({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pushVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-a",
+        clientGroupID: "cg-a",
+        mutations: [
+          {
+            id: 1,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-a",
+            timestamp: 1,
+            args: {
+              baseVersion: 0,
+              transaction: {
+                id: "tx-a1",
+                payload: [
+                  {
+                    namespace: "props",
+                    patches: [
+                      {
+                        op: "add",
+                        path: ["prop-1"],
+                        value: {
+                          id: "prop-1",
+                          instanceId: "child-a",
+                          name: "title",
+                          type: "string",
+                          value: "Initial",
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+    await handleReplicachePush({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pushVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-b",
+        clientGroupID: "cg-b",
+        mutations: [
+          {
+            id: 1,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-b",
+            timestamp: 2,
+            args: {
+              baseVersion: 0,
+              transaction: { id: "tx-b1", payload: [] },
+            },
+          },
+        ],
+      },
+    });
+    expect(mockDb.getRow().version).toBe(2);
+
+    // Non-Replicache patchLoadedBuild edits payload at v2 -> v3 (no nextSyncState passed)
+    const resolvedV2 = await resolveBuildRowPayload(
+      mockDb.getRow(),
+      context.buildStorage
+    );
+    const legacyPatchResult = await patchLoadedBuild(
+      {
+        build: resolvedV2,
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 2,
+        transactions: [
+          {
+            id: "tx-legacy-v3",
+            payload: [
+              {
+                namespace: "props",
+                patches: [
+                  {
+                    op: "replace",
+                    path: ["prop-1", "value"],
+                    value: "Legacy Writer Won",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      context
+    );
+    expect(legacyPatchResult.status).toBe("ok");
+    expect(mockDb.getRow().version).toBe(3);
+
+    // Client A (still at baseVersion=1) pushes -> MUST conflict because legacy patch changed payload at v3
+    await handleReplicachePush({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pushVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-a",
+        clientGroupID: "cg-a",
+        mutations: [
+          {
+            id: 2,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-a",
+            timestamp: 3,
+            args: {
+              baseVersion: 1,
+              transaction: {
+                id: "tx-a2-stale-after-legacy",
+                payload: [
+                  {
+                    namespace: "props",
+                    patches: [
+                      {
+                        op: "replace",
+                        path: ["prop-1", "value"],
+                        value: "Should NOT clobber legacy edit",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+
+    const loaded = await loadDevBuildByProjectId(context, "project-1");
+    expect(loaded.props.find((p) => p.id === "prop-1")?.value).toBe(
+      "Legacy Writer Won"
+    );
+    const pullA = await handleReplicachePull({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pullVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-a",
+        clientGroupID: "cg-a",
+        cookie: null,
+      },
+    });
+    const conflicts = (
+      pullA.patch.find(
+        (op) => op.op === "put" && op.key === "build/conflicts"
+      ) as { op: "put"; key: string; value: Record<string, unknown> }
+    ).value;
+    expect(conflicts["client-a:2"]).toMatchObject({
+      code: "version_mismatched",
+      transactionId: "tx-a2-stale-after-legacy",
+    });
   });
 });

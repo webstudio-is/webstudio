@@ -23,6 +23,7 @@ import {
   formatSnapshotVersion,
   isDefinitivePostgresRejectionError,
   migrateLegacyBuildToSnapshot,
+  parseAndVerifyBuildSnapshot,
   resolveBuildRowPayload,
   runOpportunisticBuildSnapshotGc,
   runResumableBuildBackfillBatch,
@@ -777,8 +778,9 @@ describe("canonical project-scoped snapshot keys", () => {
       })
     ).toThrow(/attemptId/);
 
-    const hugePrefix = Array.from({ length: 10 }, (_, idx) =>
-      `seg${idx}_${"a".repeat(100)}`
+    const hugePrefix = Array.from(
+      { length: 10 },
+      (_, idx) => `seg${idx}_${"a".repeat(100)}`
     ).join("/");
     expect(() =>
       createBuildSnapshotKey({
@@ -804,7 +806,9 @@ describe("runOpportunisticBuildSnapshotGc — bounded project-scoped no-schedule
     getLiveBuilds,
   }: {
     projects: Map<string, SimulatedProjectGcRow>;
-    getLiveBuilds: (projectId: string) => Array<{ id: string; snapshotKey: string | null }>;
+    getLiveBuilds: (
+      projectId: string
+    ) => Array<{ id: string; snapshotKey: string | null }>;
   }) => {
     const claimRpcHandler = db.post(
       "rpc/claim_build_snapshot_gc_sweep",
@@ -1137,7 +1141,10 @@ describe("runOpportunisticBuildSnapshotGc — bounded project-scoped no-schedule
     for (const [key, mtime] of [
       [liveDevKey, hoursAgo(72)],
       [liveProdSharedKey, hoursAgo(96)],
-      [youngOrphanKey, new Date(now.getTime() - BUILD_SNAPSHOT_GC_GRACE_PERIOD_MS + 60_000)],
+      [
+        youngOrphanKey,
+        new Date(now.getTime() - BUILD_SNAPSHOT_GC_GRACE_PERIOD_MS + 60_000),
+      ],
       [exact24hOrphanKey, hoursAgo(24)],
       [oldOrphanKey, hoursAgo(72)],
     ] as const) {
@@ -1302,5 +1309,91 @@ describe("runOpportunisticBuildSnapshotGc — bounded project-scoped no-schedule
     expect(liveQueryFailResult.status).toBe("failed");
     expect(projects.get("project-1")?.buildSnapshotGcCursor).toBe(cursorKey);
     expect(store.objects.has(nextOrphanKey)).toBe(true);
+  });
+});
+
+describe("build-snapshot sync.payloadVersion validation", () => {
+  test("validates sync.payloadVersion strictly while keeping legacy snapshots without payloadVersion hash-compatible", () => {
+    const key = createBuildSnapshotKey({
+      projectId: "project-1",
+      buildId: "build-1",
+      version: 5,
+      attemptId: "abcd1234",
+    });
+
+    // Legacy snapshot without payloadVersion still parses and matches syncSha256
+    const legacyDoc = createBuildSnapshotDocument({
+      buildId: "build-1",
+      projectId: "project-1",
+      version: 5,
+      lastTransactionId: "tx-5",
+      payload: COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+    });
+    expect(legacyDoc.sync).not.toHaveProperty("payloadVersion");
+    const parsedLegacy = parseAndVerifyBuildSnapshot({
+      raw: JSON.stringify(legacyDoc),
+      snapshotKey: key,
+      expected: { buildId: "build-1", projectId: "project-1", version: 5 },
+    });
+    expect(parsedLegacy.sync.payloadVersion).toBeUndefined();
+
+    // Snapshot with valid payloadVersion <= version verifies and protects payloadVersion under syncSha256
+    const withPayloadVersion = createBuildSnapshotDocument({
+      buildId: "build-1",
+      projectId: "project-1",
+      version: 5,
+      lastTransactionId: "tx-4",
+      payload: COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+      sync: {
+        clientGroupUsers: {},
+        lastMutationIDs: {},
+        clientLastVersions: {},
+        conflicts: {},
+        payloadVersion: 4,
+      },
+    });
+    expect(withPayloadVersion.syncSha256).not.toBe(legacyDoc.syncSha256);
+    const parsedModern = parseAndVerifyBuildSnapshot({
+      raw: JSON.stringify(withPayloadVersion),
+      snapshotKey: key,
+      expected: { buildId: "build-1", projectId: "project-1", version: 5 },
+    });
+    expect(parsedModern.sync.payloadVersion).toBe(4);
+
+    // Tampering with payloadVersion without recomputing syncSha256 fails
+    const tampered = {
+      ...withPayloadVersion,
+      sync: { ...withPayloadVersion.sync, payloadVersion: 3 },
+    };
+    expect(() =>
+      parseAndVerifyBuildSnapshot({
+        raw: JSON.stringify(tampered),
+        snapshotKey: key,
+        expected: { buildId: "build-1", projectId: "project-1", version: 5 },
+      })
+    ).toThrow(BuildSnapshotUnavailableError);
+
+    // payloadVersion > version is rejected
+    const outOfRange = createBuildSnapshotDocument({
+      buildId: "build-1",
+      projectId: "project-1",
+      version: 5,
+      lastTransactionId: "tx-4",
+      payload: COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+      sync: {
+        clientGroupUsers: {},
+        lastMutationIDs: {},
+        clientLastVersions: {},
+        conflicts: {},
+        payloadVersion: 6,
+      },
+    });
+    expect(() =>
+      parseAndVerifyBuildSnapshot({
+        raw: JSON.stringify(outOfRange),
+        snapshotKey: key,
+        expected: { buildId: "build-1", projectId: "project-1", version: 5 },
+      })
+    ).toThrow(BuildSnapshotUnavailableError);
   });
 });

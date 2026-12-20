@@ -143,7 +143,10 @@ describe("createS3JsonObjectStore", () => {
       bucket: "test-bucket",
       fetchImpl: async (input, init) => {
         const url = new URL(input.toString());
-        requests.push({ url: url.toString(), headers: new Headers(init?.headers) });
+        requests.push({
+          url: url.toString(),
+          headers: new Headers(init?.headers),
+        });
         expect(url.pathname).toBe("/test-bucket");
         expect(url.searchParams.get("list-type")).toBe("2");
         const prefix = url.searchParams.get("prefix") ?? "";
@@ -198,7 +201,9 @@ describe("createS3JsonObjectStore", () => {
       "builds/proj-1/build-1/000000000003/c&d.json",
     ]);
     expect(requests).toHaveLength(2);
-    expect(requests[0].headers.get("authorization")).toContain("AWS4-HMAC-SHA256");
+    expect(requests[0].headers.get("authorization")).toContain(
+      "AWS4-HMAC-SHA256"
+    );
   });
 
   test("deletes objects via S3 DeleteObjects with Content-MD5, 1000-key chunking, and XML error checks", async () => {
@@ -251,15 +256,217 @@ describe("createS3JsonObjectStore", () => {
       bucket: "test-bucket",
       fetchImpl: async () =>
         new Response(
-          '<DeleteResult><Error><Key>builds/p/b/000000000001/deadbeef.json</Key><Code>AccessDenied</Code><Message>Denied</Message></Error></DeleteResult>',
+          "<DeleteResult><Error><Key>builds/p/b/000000000001/deadbeef.json</Key><Code>AccessDenied</Code><Message>Denied</Message></Error></DeleteResult>",
           { status: 200 }
         ),
     });
     await expect(
-      failingDeleteStore.deleteMany!([
-        "builds/p/b/000000000001/deadbeef.json",
-      ])
+      failingDeleteStore.deleteMany!(["builds/p/b/000000000001/deadbeef.json"])
     ).rejects.toThrow(ObjectStoreUnavailableError);
+  });
+
+  test("retries transient 503/429/500 and network errors across idempotent operations and preserves putIfAbsent 412 idempotency", async () => {
+    const delays: number[] = [];
+    const sleepImpl = async (ms: number) => {
+      delays.push(ms);
+    };
+    const objects = new Map<string, string>();
+
+    // 1. putIfAbsent: 503 -> 429 (with Retry-After) -> 200
+    let putAttempts = 0;
+    const putStore = createS3JsonObjectStore({
+      endpoint: "https://r2.example.com",
+      region: "auto",
+      accessKeyId: "test-key",
+      secretAccessKey: "test-secret",
+      bucket: "test-bucket",
+      sleepImpl,
+      randomImpl: () => 0,
+      fetchImpl: async (input, init) => {
+        putAttempts += 1;
+        if (putAttempts === 1) {
+          return new Response("SlowDown", { status: 503 });
+        }
+        if (putAttempts === 2) {
+          return new Response("TooManyRequests", {
+            status: 429,
+            headers: { "Retry-After": "1" },
+          });
+        }
+        const key = new URL(input.toString()).pathname.replace(
+          /^\/test-bucket\//,
+          ""
+        );
+        const body =
+          init?.body instanceof Uint8Array
+            ? new TextDecoder().decode(init.body)
+            : String(init?.body ?? "");
+        objects.set(key, body);
+        return new Response("", { status: 200 });
+      },
+    });
+    await putStore.putIfAbsent(
+      "builds/p1/b1/000000000001/a1b2c3d4.json",
+      '{"v":1}'
+    );
+    expect(putAttempts).toBe(3);
+    expect(delays).toEqual([100, 1000]);
+
+    // 2. putIfAbsent: attempt 1 stores object then returns 500 -> retry gets 412 -> get verifies identical body
+    let storedBefore500Attempts = 0;
+    const body = '{"v":2}';
+    const storedKey = "builds/p1/b1/000000000002/b2c3d4e5.json";
+    const storedAfter500Store = createS3JsonObjectStore({
+      endpoint: "https://r2.example.com",
+      region: "auto",
+      accessKeyId: "test-key",
+      secretAccessKey: "test-secret",
+      bucket: "test-bucket",
+      sleepImpl,
+      randomImpl: () => 0,
+      fetchImpl: async (_input, init) => {
+        const method = init?.method ?? "GET";
+        if (method === "PUT") {
+          storedBefore500Attempts += 1;
+          if (storedBefore500Attempts === 1) {
+            objects.set(storedKey, body);
+            return new Response("InternalError", { status: 500 });
+          }
+          return new Response("PreconditionFailed", { status: 412 });
+        }
+        if (method === "GET") {
+          return new Response(objects.get(storedKey) ?? "", { status: 200 });
+        }
+        return new Response("", { status: 405 });
+      },
+    });
+    await expect(
+      storedAfter500Store.putIfAbsent(storedKey, body)
+    ).resolves.toBeUndefined();
+    expect(storedBefore500Attempts).toBe(2);
+
+    // 3. get, delete, list, deleteMany retry transient network/503 errors and succeed
+    let getAttempts = 0;
+    let delAttempts = 0;
+    let listAttempts = 0;
+    let deleteManyAttempts = 0;
+    const opsStore = createS3JsonObjectStore({
+      endpoint: "https://r2.example.com",
+      region: "auto",
+      accessKeyId: "test-key",
+      secretAccessKey: "test-secret",
+      bucket: "test-bucket",
+      sleepImpl,
+      randomImpl: () => 0,
+      fetchImpl: async (input, init) => {
+        const url = new URL(input.toString());
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url.searchParams.get("list-type") === "2") {
+          listAttempts += 1;
+          if (listAttempts === 1) {
+            return new Response("ServiceUnavailable", { status: 503 });
+          }
+          return new Response(
+            "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>",
+            { status: 200 }
+          );
+        }
+        if (method === "GET") {
+          getAttempts += 1;
+          if (getAttempts === 1) {
+            throw new TypeError("socket hang up");
+          }
+          return new Response('{"ok":true}', { status: 200 });
+        }
+        if (method === "DELETE") {
+          delAttempts += 1;
+          if (delAttempts === 1) {
+            return new Response("ServiceUnavailable", { status: 503 });
+          }
+          return new Response(null, { status: 204 });
+        }
+        if (method === "POST" && url.searchParams.has("delete")) {
+          deleteManyAttempts += 1;
+          if (deleteManyAttempts === 1) {
+            return new Response("ServiceUnavailable", { status: 503 });
+          }
+          if (deleteManyAttempts === 2) {
+            return new Response(
+              "<DeleteResult><Error><Key>builds/p1/b1/000000000001/a1b2c3d4.json</Key><Code>SlowDown</Code><Message>Slow down</Message></Error></DeleteResult>",
+              { status: 200 }
+            );
+          }
+          return new Response("<DeleteResult></DeleteResult>", { status: 200 });
+        }
+        return new Response("", { status: 405 });
+      },
+    });
+    expect(await opsStore.get("builds/p1/b1/000000000001/a1b2c3d4.json")).toBe(
+      '{"ok":true}'
+    );
+    await opsStore.delete("builds/p1/b1/000000000001/a1b2c3d4.json");
+    expect((await opsStore.list!({ prefix: "builds/p1/" })).entries).toEqual(
+      []
+    );
+    await opsStore.deleteMany!(["builds/p1/b1/000000000001/a1b2c3d4.json"]);
+    expect(getAttempts).toBe(2);
+    expect(delAttempts).toBe(2);
+    expect(listAttempts).toBe(2);
+    expect(deleteManyAttempts).toBe(3);
+  });
+
+  test("does not retry permanent 4xx errors or mismatched 412 conflicts and caps transient retries", async () => {
+    const delays: number[] = [];
+    const sleepImpl = async (ms: number) => {
+      delays.push(ms);
+    };
+
+    let forbiddenAttempts = 0;
+    const forbiddenStore = createS3JsonObjectStore({
+      endpoint: "https://r2.example.com",
+      region: "auto",
+      accessKeyId: "test-key",
+      secretAccessKey: "test-secret",
+      bucket: "test-bucket",
+      sleepImpl,
+      fetchImpl: async () => {
+        forbiddenAttempts += 1;
+        return new Response("Forbidden", { status: 403 });
+      },
+    });
+    await expect(
+      forbiddenStore.putIfAbsent(
+        "builds/p1/b1/000000000001/a1b2c3d4.json",
+        "{}"
+      )
+    ).rejects.toThrow(ObjectStoreUnavailableError);
+    expect(forbiddenAttempts).toBe(1);
+    expect(delays).toEqual([]);
+
+    let persistent503Attempts = 0;
+    const persistent503Store = createS3JsonObjectStore({
+      endpoint: "https://r2.example.com",
+      region: "auto",
+      accessKeyId: "test-key",
+      secretAccessKey: "test-secret",
+      bucket: "test-bucket",
+      maxAttempts: 4,
+      baseRetryDelayMs: 50,
+      sleepImpl,
+      randomImpl: () => 0,
+      fetchImpl: async () => {
+        persistent503Attempts += 1;
+        return new Response("ServiceUnavailable", { status: 503 });
+      },
+    });
+    await expect(
+      persistent503Store.putIfAbsent(
+        "builds/p1/b1/000000000001/a1b2c3d4.json",
+        "{}"
+      )
+    ).rejects.toThrow(ObjectStoreUnavailableError);
+    expect(persistent503Attempts).toBe(4);
+    expect(delays).toEqual([50, 100, 200]);
   });
 });
 

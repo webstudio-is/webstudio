@@ -186,13 +186,22 @@ export const patchLoadedBuild = async (
       buildId,
       version: result.nextVersion,
     });
+    const syncState: BuildSnapshotSyncState | undefined =
+      nextSyncState !== undefined
+        ? nextSyncState
+        : existingSnapshot?.sync === undefined
+          ? undefined
+          : {
+              ...existingSnapshot.sync,
+              payloadVersion: result.nextVersion,
+            };
     const document = createBuildSnapshotDocument({
       buildId,
       projectId,
       version: result.nextVersion,
       lastTransactionId: buildUpdate.lastTransactionId ?? null,
       payload: extractBuildPayloadColumns(mergedBuildRow),
-      sync: nextSyncState ?? existingSnapshot?.sync,
+      sync: syncState,
     });
     const dbUpdate: Database["public"]["Tables"]["Build"]["Update"] = {
       version: result.nextVersion,

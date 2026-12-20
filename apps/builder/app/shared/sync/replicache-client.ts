@@ -49,6 +49,7 @@ type BuildMetaRecord = {
   buildId: string;
   projectId: string;
   version: number;
+  payloadVersion?: number;
   lastTransactionId: string | null;
 };
 
@@ -149,6 +150,7 @@ export const createReplicacheSyncClient = ({
   let activeSignal = signal;
   let currentBuildId: string | undefined;
   let committedVersion = 0;
+  let committedPayloadVersion = 0;
   let lastSelfPushedVersion = 0;
   let lastConfirmedMutationId = 0;
   let latestConflicts: Record<string, SyncConflictRecord> = {};
@@ -227,6 +229,10 @@ export const createReplicacheSyncClient = ({
         }
         onRemoteDataLoaded(reloaded);
         committedVersion = reloaded.version;
+        committedPayloadVersion = Math.max(
+          committedPayloadVersion,
+          reloaded.version
+        );
         $committedVersion.set(reloaded.version);
       })
       .catch((error) => {
@@ -272,8 +278,16 @@ export const createReplicacheSyncClient = ({
     if (meta.version <= committedVersion) {
       return;
     }
-    if (meta.version <= lastSelfPushedVersion) {
+    const metaPayloadVersion = meta.payloadVersion ?? meta.version;
+    if (
+      metaPayloadVersion <= committedPayloadVersion ||
+      metaPayloadVersion <= lastSelfPushedVersion
+    ) {
       committedVersion = meta.version;
+      committedPayloadVersion = Math.max(
+        committedPayloadVersion,
+        metaPayloadVersion
+      );
       $committedVersion.set(meta.version);
       return;
     }
@@ -285,6 +299,10 @@ export const createReplicacheSyncClient = ({
       return;
     }
     committedVersion = meta.version;
+    committedPayloadVersion = Math.max(
+      committedPayloadVersion,
+      metaPayloadVersion
+    );
     $committedVersion.set(meta.version);
   };
 
@@ -450,6 +468,7 @@ export const createReplicacheSyncClient = ({
       abortRemoteHydration();
       currentBuildId = data.id;
       committedVersion = data.version;
+      committedPayloadVersion = data.version;
       lastSelfPushedVersion = data.version;
       $committedVersion.set(data.version);
 
