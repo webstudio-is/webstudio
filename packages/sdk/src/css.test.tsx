@@ -1500,3 +1500,271 @@ test("keeps non-animation properties on pure reduced-motion breakpoints in compa
     );
   }
 });
+
+test("keeps animation-name active when Global Root defines an unconditional reduced-motion @keyframes override while suppressing non-overridden, mixed, dynamic, and raw shorthand animations", () => {
+  const data = renderData(
+    <Body ws:id="body">
+      <ws.element ws:id="overriddenCard" ws:tag="div" />
+      <ws.element ws:id="multiLayerCard" ws:tag="div" />
+      <ws.element ws:id="plainCard" ws:tag="div" />
+      <ws.element ws:id="mixedCard" ws:tag="div" />
+      <ws.element ws:id="conditionalCard" ws:tag="div" />
+      <ws.element ws:id="varCard" ws:tag="div" />
+      <ws.element ws:id="shorthandCard" ws:tag="div" />
+      <ws.element ws:id="explicitShorthandCard" ws:tag="div" />
+    </Body>
+  );
+
+  const fadeBase = {
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          transform: { type: "unparsed" as const, value: "translateY(24px)" },
+          opacity: { type: "unit" as const, unit: "number" as const, value: 0 },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          transform: { type: "keyword" as const, value: "none" },
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  };
+  const fadeGentle = {
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 0 },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  };
+
+  const decls: StyleDecl[] = [
+    {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes hero-enter",
+      value: fadeBase,
+    },
+    {
+      styleSourceId: "root-local",
+      breakpointId: "reduced",
+      property: "@keyframes hero-enter",
+      value: fadeGentle,
+    },
+    {
+      styleSourceId: "root-local",
+      breakpointId: "reduced",
+      property: "@keyframes gentle-fade",
+      value: fadeGentle,
+    },
+    {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes slide-only",
+      value: fadeBase,
+    },
+    {
+      styleSourceId: "root-local",
+      breakpointId: "reduced-desktop",
+      property: "@keyframes desktop-reduced",
+      value: fadeGentle,
+    },
+    {
+      styleSourceId: "overridden-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "hero-enter" },
+    },
+    {
+      styleSourceId: "multi-layer-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [
+          { type: "unparsed", value: "hero-enter" },
+          { type: "keyword", value: "none" },
+          { type: "unparsed", value: "gentle-fade" },
+        ],
+      },
+    },
+    {
+      styleSourceId: "plain-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "slide-only" },
+    },
+    {
+      styleSourceId: "mixed-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [
+          { type: "unparsed", value: "hero-enter" },
+          { type: "unparsed", value: "slide-only" },
+        ],
+      },
+    },
+    {
+      styleSourceId: "conditional-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "desktop-reduced" },
+    },
+    {
+      styleSourceId: "var-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "var", value: "hero-anim" },
+    },
+    {
+      styleSourceId: "shorthand-local",
+      breakpointId: "base",
+      property: "animation" as StyleDecl["property"],
+      value: { type: "unparsed", value: "300ms ease-out hero-enter both" },
+    },
+    {
+      styleSourceId: "explicit-shorthand-local",
+      breakpointId: "base",
+      property: "animation" as StyleDecl["property"],
+      value: { type: "unparsed", value: "300ms ease-out slide-only both" },
+    },
+    {
+      styleSourceId: "explicit-shorthand-local",
+      breakpointId: "reduced",
+      property: "animation" as StyleDecl["property"],
+      value: { type: "unparsed", value: "200ms linear gentle-fade both" },
+    },
+  ];
+
+  const { cssText, atomicCssText, classes, atomicClasses } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([
+      { id: "base", label: "Base" },
+      {
+        id: "reduced",
+        label: "Reduced",
+        condition: "(prefers-reduced-motion: reduce)",
+      },
+      {
+        id: "reduced-desktop",
+        label: "Reduced Desktop",
+        condition: "(min-width: 768px) and (prefers-reduced-motion: reduce)",
+      },
+    ]),
+    styleSources: new Map([
+      ["root-local", { type: "local", id: "root-local" }],
+      ["overridden-local", { type: "local", id: "overridden-local" }],
+      ["multi-layer-local", { type: "local", id: "multi-layer-local" }],
+      ["plain-local", { type: "local", id: "plain-local" }],
+      ["mixed-local", { type: "local", id: "mixed-local" }],
+      ["conditional-local", { type: "local", id: "conditional-local" }],
+      ["var-local", { type: "local", id: "var-local" }],
+      ["shorthand-local", { type: "local", id: "shorthand-local" }],
+      [
+        "explicit-shorthand-local",
+        { type: "local", id: "explicit-shorthand-local" },
+      ],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      [
+        "overriddenCard",
+        { instanceId: "overriddenCard", values: ["overridden-local"] },
+      ],
+      [
+        "multiLayerCard",
+        { instanceId: "multiLayerCard", values: ["multi-layer-local"] },
+      ],
+      ["plainCard", { instanceId: "plainCard", values: ["plain-local"] }],
+      ["mixedCard", { instanceId: "mixedCard", values: ["mixed-local"] }],
+      [
+        "conditionalCard",
+        { instanceId: "conditionalCard", values: ["conditional-local"] },
+      ],
+      ["varCard", { instanceId: "varCard", values: ["var-local"] }],
+      [
+        "shorthandCard",
+        { instanceId: "shorthandCard", values: ["shorthand-local"] },
+      ],
+      [
+        "explicitShorthandCard",
+        {
+          instanceId: "explicitShorthandCard",
+          values: ["explicit-shorthand-local"],
+        },
+      ],
+    ]),
+    styles: new Map(decls.map((decl) => [getStyleDeclKey(decl), decl])),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  const hasAutoAnimationNone = (
+    outputCss: string,
+    instanceClasses: string[] | undefined
+  ) =>
+    (instanceClasses ?? []).some((cls) =>
+      new RegExp(`\\.${cls}\\s*\\{[^}]*animation-name:\\s*none`).test(outputCss)
+    );
+
+  for (const [outputCss, classMap] of [
+    [cssText, classes],
+    [atomicCssText, atomicClasses],
+  ] as const) {
+    // Explicit reduced-motion @keyframes hero-enter is emitted after base @keyframes hero-enter
+    expect(outputCss).toContain("@media (prefers-reduced-motion: reduce)");
+    const baseKeyframeIndex = outputCss.indexOf("translateY(24px)");
+    const reducedKeyframeIndex = outputCss.lastIndexOf("@keyframes hero-enter");
+    expect(baseKeyframeIndex).toBeGreaterThan(-1);
+    expect(reducedKeyframeIndex).toBeGreaterThan(baseKeyframeIndex);
+
+    // animation-name single & multi-layer lists covered by unconditional reduced-motion @keyframes
+    // are NOT neutralized with automatic `animation-name: none`.
+    expect(
+      hasAutoAnimationNone(outputCss, classMap.get("overriddenCard"))
+    ).toBe(false);
+    expect(
+      hasAutoAnimationNone(outputCss, classMap.get("multiLayerCard"))
+    ).toBe(false);
+    // Explicit reduced-motion shorthand override stays active via userExplicitReducedMotionSheet.
+    expect(
+      hasAutoAnimationNone(outputCss, classMap.get("explicitShorthandCard"))
+    ).toBe(false);
+    expect(outputCss).toContain("200ms linear gentle-fade both");
+
+    // Non-overridden, mixed, conditional, dynamic var(), and raw unexpanded shorthands
+    // retain safe default `animation-name: none` suppression.
+    expect(hasAutoAnimationNone(outputCss, classMap.get("plainCard"))).toBe(
+      true
+    );
+    expect(hasAutoAnimationNone(outputCss, classMap.get("mixedCard"))).toBe(
+      true
+    );
+    expect(
+      hasAutoAnimationNone(outputCss, classMap.get("conditionalCard"))
+    ).toBe(true);
+    expect(hasAutoAnimationNone(outputCss, classMap.get("varCard"))).toBe(true);
+    expect(hasAutoAnimationNone(outputCss, classMap.get("shorthandCard"))).toBe(
+      true
+    );
+  }
+});

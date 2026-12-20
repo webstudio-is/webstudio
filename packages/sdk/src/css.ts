@@ -247,6 +247,7 @@ export const generateCss = ({
     breakpoints: breakpoints.values(),
     styles: styles.values(),
     styleSources: styleSources.values(),
+    styleSourceSelections: styleSourceSelections.values(),
   });
 
   // Add every breakpoint to the main sheets so non-animation properties follow

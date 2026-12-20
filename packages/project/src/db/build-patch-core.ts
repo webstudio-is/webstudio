@@ -32,6 +32,7 @@ import {
   styleSources,
   type StyleSource,
   type Styles,
+  type StyleDecl,
   getHomePage,
 } from "@webstudio-is/sdk";
 import {
@@ -41,6 +42,8 @@ import {
 } from "@webstudio-is/project-build";
 import {
   findCycles,
+  getFragmentExclusiveRootLocalStyleSourceIds,
+  getFragmentKeyframesValidationIssues,
   getPropAssetError,
 } from "@webstudio-is/project-build/runtime";
 import { writableStyles } from "@webstudio-is/project-build/persistence";
@@ -573,6 +576,63 @@ export const createBuildPatchUpdate = async ({
     const stylesData = buildData.styles;
     validateTouchedMap(writableStyles, stylesData, touchedStyles);
     update.styles = serializeStyles(stylesData);
+  }
+
+  if (
+    buildData.styles ||
+    buildData.styleSources ||
+    buildData.styleSourceSelections
+  ) {
+    const previousStyleSources = parseData<StyleSource>(build.styleSources);
+    const previousStyleSourceSelections = parseStyleSourceSelections(
+      build.styleSourceSelections
+    );
+    const nextStyleSources = buildData.styleSources ?? previousStyleSources;
+    const nextStyleSourceSelections =
+      buildData.styleSourceSelections ?? previousStyleSourceSelections;
+    const nextStyles = buildData.styles ?? parseStyles(build.styles);
+
+    const previousExclusiveRootLocalIds =
+      getFragmentExclusiveRootLocalStyleSourceIds({
+        styleSources: previousStyleSources.values(),
+        styleSourceSelections: previousStyleSourceSelections.values(),
+      });
+    const nextExclusiveRootLocalIds =
+      getFragmentExclusiveRootLocalStyleSourceIds({
+        styleSources: nextStyleSources.values(),
+        styleSourceSelections: nextStyleSourceSelections.values(),
+      });
+    const affectedStyleSourceIds = new Set<string>();
+    if (buildData.styleSources || buildData.styleSourceSelections) {
+      for (const id of previousExclusiveRootLocalIds) {
+        if (nextExclusiveRootLocalIds.has(id) === false) {
+          affectedStyleSourceIds.add(id);
+        }
+      }
+      for (const id of touchedStyleSources.keys) {
+        affectedStyleSourceIds.add(id);
+      }
+    }
+    const stylesToValidate: StyleDecl[] = [];
+    for (const [styleKey, style] of nextStyles) {
+      if (
+        touchedStyles.wholeMap ||
+        touchedStyles.keys.has(styleKey) ||
+        touchedStyleSources.wholeMap ||
+        touchedStyleSourceSelections.wholeMap ||
+        affectedStyleSourceIds.has(style.styleSourceId)
+      ) {
+        stylesToValidate.push(style);
+      }
+    }
+    const [keyframesIssue] = getFragmentKeyframesValidationIssues({
+      styleSources: nextStyleSources.values(),
+      styleSourceSelections: nextStyleSourceSelections.values(),
+      styles: stylesToValidate,
+    });
+    if (keyframesIssue !== undefined) {
+      return { status: "error", errors: keyframesIssue.message };
+    }
   }
 
   if (Object.hasOwn(buildData, "marketplaceProduct")) {

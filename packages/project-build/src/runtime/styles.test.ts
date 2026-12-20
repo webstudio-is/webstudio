@@ -6416,4 +6416,110 @@ describe("updateStyleDeclarations CSS-string support", () => {
     expect(unsavedTagDelete.result.styleKeys).toEqual([]);
     expect(unsavedTagDelete.payload).toEqual([]);
   });
+
+  test("rejects attaching a :root local style source to a non-root instance and requires exclusive :root ownership for @keyframes in updateSelectedStyleDeclarations", () => {
+    const breakpoints = new Map<string, Breakpoint>([
+      ["base", { id: "base", label: "Base" }],
+    ]);
+    const instances = new Map<string, Instance>([
+      [
+        ROOT_INSTANCE_ID,
+        {
+          type: "instance",
+          id: ROOT_INSTANCE_ID,
+          component: "ws:root",
+          children: [],
+        },
+      ],
+      [
+        "box",
+        {
+          type: "instance",
+          id: "box",
+          component: "Box",
+          tag: "div",
+          children: [],
+        },
+      ],
+    ]);
+    const fadeKeyframesValue: StyleValue = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    };
+    const exclusiveRootState = {
+      breakpoints,
+      instances,
+      styleSources: new Map<string, StyleSource>([
+        ["root-local", { type: "local", id: "root-local" }],
+        ["box-local", { type: "local", id: "box-local" }],
+      ]),
+      styleSourceSelections: new Map<string, StyleSourceSelection>([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+        ["box", { instanceId: "box", values: ["box-local"] }],
+      ]),
+      styles: new Map<string, StyleDecl>([
+        [
+          "root-local:base:@keyframes fade:",
+          {
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes fade",
+            value: fadeKeyframesValue,
+          },
+        ],
+      ]),
+    };
+
+    // Must not attach :root's local style source to a non-root instance.
+    expect(() =>
+      updateSelectedStyleDeclarations(exclusiveRootState, {
+        updates: [
+          {
+            instanceId: "box",
+            styleSourceId: "root-local",
+            breakpoint: "base",
+            property: "color",
+            value: { type: "keyword", value: "red" },
+          },
+        ],
+      })
+    ).toThrow(/belongs to another instance/i);
+
+    // Must not write @keyframes into a :root local source that is also selected on a non-root instance.
+    const sharedRootState = {
+      ...exclusiveRootState,
+      styleSourceSelections: new Map<string, StyleSourceSelection>([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+        ["box", { instanceId: "box", values: ["box-local", "root-local"] }],
+      ]),
+    };
+    expect(() =>
+      updateSelectedStyleDeclarations(sharedRootState, {
+        updates: [
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            styleSourceId: "root-local",
+            breakpoint: "base",
+            property: "@keyframes spin",
+            value: fadeKeyframesValue,
+          },
+        ],
+      })
+    ).toThrow();
+  });
 });

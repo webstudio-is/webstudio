@@ -1469,11 +1469,13 @@ export const resolveFragmentRootStyleConflicts = ({
   targetData,
   resolution,
   preserveNonKeyframeRootStyles = false,
+  keyframeBaseNames,
 }: {
   fragment: WebstudioFragment;
   targetData: WebstudioData;
   resolution: FragmentRootStyleConflictResolution | undefined;
   preserveNonKeyframeRootStyles?: boolean;
+  keyframeBaseNames?: ReadonlyMap<string, string>;
 }): WebstudioFragment => {
   if (
     resolution !== "ours" &&
@@ -1574,7 +1576,10 @@ export const resolveFragmentRootStyleConflicts = ({
     if (isKeyframesDecl(incomingStyle)) {
       const oldName = getKeyframesName(incomingStyle.property);
       if (keyframeRenameMap.has(oldName) === false) {
-        const newName = getUniqueNameWithSuffix(oldName, usedKeyframeNames);
+        const newName = getUniqueNameWithSuffix(
+          keyframeBaseNames?.get(oldName) ?? oldName,
+          usedKeyframeNames
+        );
         usedKeyframeNames.add(newName);
         keyframeRenameMap.set(oldName, newName);
       }

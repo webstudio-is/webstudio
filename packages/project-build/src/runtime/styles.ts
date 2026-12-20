@@ -62,7 +62,10 @@ import {
   serializeStyleDeclarations,
 } from "./style-utils";
 import { createPropValue } from "./props";
-import { getStyleSourceStylesSignature } from "./style-copy";
+import {
+  getFragmentExclusiveRootLocalStyleSourceIds,
+  getStyleSourceStylesSignature,
+} from "./style-copy";
 import { isBaseWidthBreakpoint } from "./breakpoints";
 
 const createNanoId = () => createId("nano");
@@ -440,6 +443,9 @@ const jsonArrayStringInput = (value: unknown) => {
 const jsonArrayInput = <Item extends z.ZodTypeAny>(item: Item) =>
   z.preprocess(jsonArrayStringInput, z.array(item).min(1));
 
+const cssStyleUpdateDescription =
+  'CSS declarations, @media, or @keyframes rules. @keyframes are global and allowed only on Global Root (":root"); inspect and reuse existing root keyframes first.';
+
 export const cssStyleUpdateInput = z
   .object({
     instanceId: z.string(),
@@ -447,13 +453,10 @@ export const cssStyleUpdateInput = z
       .string()
       .min(1)
       .meta({
-        description:
-          'Standard CSS declarations, @media rules, and/or @keyframes rules for this instance. @keyframes rules are global and allowed only on Global Root (":root"); inspect existing root keyframes first and reuse a suitable definition where possible.',
+        description: cssStyleUpdateDescription,
         examples: ["color: red;"],
       })
-      .describe(
-        'Standard CSS declarations, @media rules, and/or @keyframes rules for this instance. @keyframes rules are global and allowed only on Global Root (":root"); inspect existing root keyframes first and reuse a suitable definition where possible.'
-      ),
+      .describe(cssStyleUpdateDescription),
     breakpoint: z
       .string()
       .optional()
@@ -3997,9 +4000,24 @@ export const updateSelectedStyleDeclarations = (
     styleState.instances,
     input.updates.map((update) => update.instanceId)
   );
-  const rootSelectionValues = new Set(
-    styleState.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
-  );
+  const exclusiveRootLocalIds = getFragmentExclusiveRootLocalStyleSourceIds({
+    styleSources: styleState.styleSources.values(),
+    styleSourceSelections: styleState.styleSourceSelections.values(),
+  });
+  const localSourceOwners = new Map<StyleSource["id"], Set<Instance["id"]>>();
+  for (const selection of styleState.styleSourceSelections.values()) {
+    for (const styleSourceId of selection.values) {
+      if (styleState.styleSources.get(styleSourceId)?.type !== "local") {
+        continue;
+      }
+      let owners = localSourceOwners.get(styleSourceId);
+      if (owners === undefined) {
+        owners = new Set();
+        localSourceOwners.set(styleSourceId, owners);
+      }
+      owners.add(selection.instanceId);
+    }
+  }
   const updates = input.updates.map((update) => {
     const existingSource = styleState.styleSources.get(update.styleSourceId);
     const tag = getTagFromStyleId(update.styleSourceId);
@@ -4024,8 +4042,28 @@ export const updateSelectedStyleDeclarations = (
       isRootTarget:
         update.instanceId === ROOT_INSTANCE_ID &&
         styleSource.type === "local" &&
-        rootSelectionValues.has(update.styleSourceId),
+        exclusiveRootLocalIds.has(update.styleSourceId),
     });
+    if (styleSource.type === "local") {
+      const owners = localSourceOwners.get(update.styleSourceId);
+      if (
+        owners !== undefined &&
+        Array.from(owners).some((ownerId) => ownerId !== update.instanceId)
+      ) {
+        return throwBuilderRuntimeError(
+          "BAD_REQUEST",
+          "Local style source belongs to another instance"
+        );
+      }
+      if (owners === undefined) {
+        localSourceOwners.set(
+          update.styleSourceId,
+          new Set([update.instanceId])
+        );
+      } else {
+        owners.add(update.instanceId);
+      }
+    }
     return {
       ...withValidatedBreakpoint(update, state.breakpoints),
       styleSource,

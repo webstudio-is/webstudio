@@ -2426,3 +2426,680 @@ test("pasting an instance with conflicting :root @keyframes prompts for root sty
     value: "fadeIn-1",
   });
 });
+
+test("paste Keep Both recomputes keyframe names against current project state after async conflict dialog", async () => {
+  setPageRoot("body");
+  $breakpoints.set(toMap([{ id: "base", label: "Base" }]));
+  $instances.set(
+    toMap([
+      createInstance("body", "Body", [{ type: "id", value: "box" }]),
+      createInstance("box", "Box", []),
+    ])
+  );
+  $styleSources.set(
+    toMap([
+      { type: "local", id: "root-local" },
+      { type: "local", id: "box-local" },
+    ])
+  );
+  $styleSourceSelections.set(
+    new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      ["box", { instanceId: "box", values: ["box-local"] }],
+    ])
+  );
+  const sourceFade: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 0 },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 1 },
+          },
+        },
+      ],
+    },
+  };
+  const boxAnim: StyleDecl = {
+    styleSourceId: "box-local",
+    breakpointId: "base",
+    property: "animationName",
+    value: { type: "unparsed", value: "fadeIn" },
+  };
+  $styles.set(
+    new Map<string, StyleDecl>([
+      [getStyleDeclKey(sourceFade), sourceFade],
+      [getStyleDeclKey(boxAnim), boxAnim],
+    ])
+  );
+
+  selectInstance(["box", "body"]);
+  const clipboardData = (await instanceText.onCopy?.()) ?? "";
+  expect(clipboardData).not.toBe("");
+
+  const targetFade: StyleDecl = {
+    ...sourceFade,
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 0.4 },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 1 },
+          },
+        },
+      ],
+    },
+  };
+  const concurrentFade1: StyleDecl = {
+    ...sourceFade,
+    property: "@keyframes fadeIn-1",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 0.8 },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 1 },
+          },
+        },
+      ],
+    },
+  };
+  $styles.set(
+    new Map<string, StyleDecl>([
+      [getStyleDeclKey(targetFade), targetFade],
+      [getStyleDeclKey(boxAnim), boxAnim],
+    ])
+  );
+
+  vi.spyOn(
+    builderApiTesting.api,
+    "showRootStyleConflictDialog"
+  ).mockImplementationOnce(async () => {
+    // Simulate another collaborator adding @keyframes fadeIn-1 while the dialog is open.
+    const nextStyles = new Map($styles.get());
+    nextStyles.set(getStyleDeclKey(concurrentFade1), concurrentFade1);
+    $styles.set(nextStyles);
+    return "keepBoth";
+  });
+
+  selectInstance(["body"]);
+  await instanceText.onPaste?.(clipboardData);
+
+  // Concurrent @keyframes fadeIn-1 must NOT be overwritten; pasted keyframe must become fadeIn-2.
+  expect($styles.get().get(getStyleDeclKey(targetFade))).toEqual(targetFade);
+  expect($styles.get().get(getStyleDeclKey(concurrentFade1))).toEqual(
+    concurrentFade1
+  );
+  expect($styles.get().has("root-local:base:@keyframes fadeIn-2:")).toBe(true);
+  const pastedAnimDecl = Array.from($styles.get().values()).find(
+    (styleDecl) =>
+      styleDecl.property === "animationName" &&
+      styleDecl.styleSourceId !== boxAnim.styleSourceId
+  );
+  expect(pastedAnimDecl?.value).toEqual({
+    type: "unparsed",
+    value: "fadeIn-2",
+  });
+});
+
+test("paste Keep Both re-validates root keyframe conflicts immediately before insertion after a later token conflict dialog", async () => {
+  setPageRoot("body");
+  $breakpoints.set(toMap([{ id: "base", label: "Base" }]));
+  $instances.set(
+    toMap([
+      createInstance("body", "Body", [{ type: "id", value: "box" }]),
+      createInstance("box", "Box", []),
+    ])
+  );
+  $styleSources.set(
+    toMap([
+      { type: "local", id: "root-local" },
+      { type: "local", id: "box-local" },
+      { type: "token", id: "card-token", name: "Card" },
+    ])
+  );
+  $styleSourceSelections.set(
+    new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      ["box", { instanceId: "box", values: ["card-token", "box-local"] }],
+    ])
+  );
+  const sourceFade: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 0 },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 1 },
+          },
+        },
+      ],
+    },
+  };
+  const boxAnim: StyleDecl = {
+    styleSourceId: "box-local",
+    breakpointId: "base",
+    property: "animationName",
+    value: { type: "unparsed", value: "fadeIn" },
+  };
+  const sourceCardColor: StyleDecl = {
+    styleSourceId: "card-token",
+    breakpointId: "base",
+    property: "color",
+    value: { type: "keyword", value: "red" },
+  };
+  $styles.set(
+    new Map<string, StyleDecl>([
+      [getStyleDeclKey(sourceFade), sourceFade],
+      [getStyleDeclKey(boxAnim), boxAnim],
+      [getStyleDeclKey(sourceCardColor), sourceCardColor],
+    ])
+  );
+
+  selectInstance(["box", "body"]);
+  const clipboardData = (await instanceText.onCopy?.()) ?? "";
+  expect(clipboardData).not.toBe("");
+
+  const targetFade: StyleDecl = {
+    ...sourceFade,
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 0.4 },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 1 },
+          },
+        },
+      ],
+    },
+  };
+  const targetCardColor: StyleDecl = {
+    ...sourceCardColor,
+    value: { type: "keyword", value: "blue" },
+  };
+  const concurrentFade1: StyleDecl = {
+    ...sourceFade,
+    property: "@keyframes fadeIn-1",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 0.8 },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 1 },
+          },
+        },
+      ],
+    },
+  };
+  $styles.set(
+    new Map<string, StyleDecl>([
+      [getStyleDeclKey(targetFade), targetFade],
+      [getStyleDeclKey(boxAnim), boxAnim],
+      [getStyleDeclKey(targetCardColor), targetCardColor],
+    ])
+  );
+
+  const rootConflictSpy = vi
+    .spyOn(builderApiTesting.api, "showRootStyleConflictDialog")
+    .mockResolvedValue("keepBoth");
+  vi.spyOn(
+    builderApiTesting.api,
+    "showTokenConflictDialog"
+  ).mockImplementationOnce(async () => {
+    // Simulate another collaborator inserting @keyframes fadeIn-1 during the later token dialog await.
+    const nextStyles = new Map($styles.get());
+    nextStyles.set(getStyleDeclKey(concurrentFade1), concurrentFade1);
+    $styles.set(nextStyles);
+    return "ours";
+  });
+
+  selectInstance(["body"]);
+  await instanceText.onPaste?.(clipboardData);
+
+  // No duplicate root conflict prompt; collaborator's fadeIn-1 is preserved; pasted keyframe becomes fadeIn-2.
+  expect(rootConflictSpy).toHaveBeenCalledTimes(1);
+  expect($styles.get().get(getStyleDeclKey(targetFade))).toEqual(targetFade);
+  expect($styles.get().get(getStyleDeclKey(concurrentFade1))).toEqual(
+    concurrentFade1
+  );
+  expect($styles.get().has("root-local:base:@keyframes fadeIn-2:")).toBe(true);
+  const pastedAnimDecl = Array.from($styles.get().values()).find(
+    (styleDecl) =>
+      styleDecl.property === "animationName" &&
+      styleDecl.styleSourceId !== boxAnim.styleSourceId
+  );
+  expect(pastedAnimDecl?.value).toEqual({
+    type: "unparsed",
+    value: "fadeIn-2",
+  });
+});
+
+test("paste pre-insert re-validation avoids duplicate prompt for unchanged theirs and honors cancel on newly introduced root keyframe conflict", async () => {
+  setPageRoot("body");
+  $breakpoints.set(toMap([{ id: "base", label: "Base" }]));
+  $instances.set(
+    toMap([
+      createInstance("body", "Body", [{ type: "id", value: "box" }]),
+      createInstance("box", "Box", []),
+    ])
+  );
+  $styleSources.set(
+    toMap([
+      { type: "local", id: "root-local" },
+      { type: "local", id: "box-local" },
+      { type: "token", id: "card-token", name: "Card" },
+    ])
+  );
+  $styleSourceSelections.set(
+    new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      ["box", { instanceId: "box", values: ["card-token", "box-local"] }],
+    ])
+  );
+  const sourceFade: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 0 },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 1 },
+          },
+        },
+      ],
+    },
+  };
+  const boxAnim: StyleDecl = {
+    styleSourceId: "box-local",
+    breakpointId: "base",
+    property: "animationName",
+    value: { type: "unparsed", value: "fadeIn" },
+  };
+  const sourceCardColor: StyleDecl = {
+    styleSourceId: "card-token",
+    breakpointId: "base",
+    property: "color",
+    value: { type: "keyword", value: "red" },
+  };
+  $styles.set(
+    new Map<string, StyleDecl>([
+      [getStyleDeclKey(sourceFade), sourceFade],
+      [getStyleDeclKey(boxAnim), boxAnim],
+      [getStyleDeclKey(sourceCardColor), sourceCardColor],
+    ])
+  );
+
+  selectInstance(["box", "body"]);
+  const clipboardData = (await instanceText.onCopy?.()) ?? "";
+  expect(clipboardData).not.toBe("");
+
+  const targetCardColor: StyleDecl = {
+    ...sourceCardColor,
+    value: { type: "keyword", value: "blue" },
+  };
+  const concurrentFade: StyleDecl = {
+    ...sourceFade,
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 0.6 },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit" as const, unit: "number", value: 1 },
+          },
+        },
+      ],
+    },
+  };
+  // Initially NO fadeIn conflict, only a token conflict.
+  $styles.set(
+    new Map<string, StyleDecl>([
+      [getStyleDeclKey(boxAnim), boxAnim],
+      [getStyleDeclKey(targetCardColor), targetCardColor],
+    ])
+  );
+
+  const rootConflictSpy = vi
+    .spyOn(builderApiTesting.api, "showRootStyleConflictDialog")
+    .mockResolvedValue("cancel");
+  vi.spyOn(
+    builderApiTesting.api,
+    "showTokenConflictDialog"
+  ).mockImplementationOnce(async () => {
+    // Collaborator adds a conflicting @keyframes fadeIn while token dialog is open.
+    const nextStyles = new Map($styles.get());
+    nextStyles.set(getStyleDeclKey(concurrentFade), concurrentFade);
+    $styles.set(nextStyles);
+    return "ours";
+  });
+
+  const beforeInstances = $instances.get().size;
+  selectInstance(["body"]);
+  await instanceText.onPaste?.(clipboardData);
+
+  // Re-validation detected the new root keyframe conflict, prompted once, and cancel aborted insertion.
+  expect(rootConflictSpy).toHaveBeenCalledTimes(1);
+  expect($instances.get().size).toBe(beforeInstances);
+  expect($styles.get().get(getStyleDeclKey(concurrentFade))).toEqual(
+    concurrentFade
+  );
+
+  // When user approves "theirs" and nothing drifts during token dialog, no duplicate prompt fires.
+  rootConflictSpy.mockReset();
+  rootConflictSpy.mockResolvedValue("theirs");
+  vi.spyOn(
+    builderApiTesting.api,
+    "showTokenConflictDialog"
+  ).mockResolvedValueOnce("ours");
+  await instanceText.onPaste?.(clipboardData);
+  expect(rootConflictSpy).toHaveBeenCalledTimes(1);
+  expect($instances.get().size).toBe(beforeInstances + 1);
+  expect($styles.get().get(getStyleDeclKey(sourceFade))).toEqual(sourceFade);
+});
+
+test("paste pre-insert re-validation skips second dialog on asset-ID-only rewrite after theirs, while detecting concurrent root changes and Keep Both suffix collisions", async () => {
+  const makeAssetKeyframes = (assetId: string): StyleDecl["value"] => ({
+    type: "keyframes",
+    value: [
+      {
+        offset: 0,
+        styles: {
+          "background-image": {
+            type: "image",
+            value: { type: "asset", value: assetId },
+          },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          "background-image": {
+            type: "image",
+            value: { type: "asset", value: assetId },
+          },
+        },
+      },
+    ],
+  });
+
+  const sourceAsset = {
+    id: "source-kf-asset",
+    projectId: "source-project",
+    name: "kf-bg.png",
+    type: "image",
+    size: 128,
+    format: "png",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: { width: 800, height: 600 },
+  } satisfies Asset;
+  const importedAsset = {
+    ...sourceAsset,
+    id: "imported-kf-asset",
+    projectId: "my-project",
+  } satisfies Asset;
+  const existingTargetKf: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes bgSwap",
+    value: makeAssetKeyframes("existing-kf-asset"),
+  };
+  const concurrentTargetKf: StyleDecl = {
+    ...existingTargetKf,
+    value: makeAssetKeyframes("concurrent-kf-asset"),
+  };
+  const concurrentSuffixedKf: StyleDecl = {
+    ...existingTargetKf,
+    property: "@keyframes bgSwap-1",
+    value: makeAssetKeyframes("collaborator-suffixed-asset"),
+  };
+  const boxAnim: StyleDecl = {
+    styleSourceId: "box-local",
+    breakpointId: "base",
+    property: "animationName",
+    value: { type: "unparsed", value: "bgSwap" },
+  };
+  const targetCardColor: StyleDecl = {
+    styleSourceId: "card-token",
+    breakpointId: "base",
+    property: "color",
+    value: { type: "keyword", value: "blue" },
+  };
+
+  const clipboardData = JSON.stringify({
+    "@webstudio/instance/v0.1": {
+      sourceOrigin: "https://source.example.com",
+      instanceSelector: ["src-box", "src-body"],
+      children: [{ type: "id", value: "src-box" }],
+      instances: [createInstance("src-box", "Box", [])],
+      assets: [sourceAsset],
+      dataSources: [],
+      resources: [],
+      props: [],
+      breakpoints: [{ id: "base", label: "Base" }],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["src-root-local"] },
+        { instanceId: "src-box", values: ["src-card-token", "src-box-local"] },
+      ],
+      styleSources: [
+        { type: "local", id: "src-root-local" },
+        { type: "local", id: "src-box-local" },
+        { type: "token", id: "src-card-token", name: "Card" },
+      ],
+      styles: [
+        {
+          styleSourceId: "src-root-local",
+          breakpointId: "base",
+          property: "@keyframes bgSwap",
+          value: makeAssetKeyframes(sourceAsset.id),
+        },
+        {
+          styleSourceId: "src-box-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: { type: "unparsed", value: "bgSwap" },
+        },
+        {
+          styleSourceId: "src-card-token",
+          breakpointId: "base",
+          property: "color",
+          value: { type: "keyword", value: "red" },
+        },
+      ],
+    },
+  });
+
+  const resetTargetProject = () => {
+    setPageRoot("body");
+    $assets.set(new Map());
+    $breakpoints.set(toMap([{ id: "base", label: "Base" }]));
+    $instances.set(
+      toMap([
+        createInstance("body", "Body", [{ type: "id", value: "box" }]),
+        createInstance("box", "Box", []),
+      ])
+    );
+    $styleSources.set(
+      toMap([
+        { type: "local", id: "root-local" },
+        { type: "local", id: "box-local" },
+        { type: "token", id: "card-token", name: "Card" },
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+        ["box", { instanceId: "box", values: ["card-token", "box-local"] }],
+      ])
+    );
+    $styles.set(
+      new Map<string, StyleDecl>([
+        [getStyleDeclKey(existingTargetKf), existingTargetKf],
+        [getStyleDeclKey(boxAnim), boxAnim],
+        [getStyleDeclKey(targetCardColor), targetCardColor],
+      ])
+    );
+    selectInstance(["body"]);
+  };
+
+  // 1. Asset-ID-only rewrite after approving "theirs" should not show a second style dialog.
+  resetTargetProject();
+  const rootConflictSpy = vi
+    .spyOn(builderApiTesting.api, "showRootStyleConflictDialog")
+    .mockResolvedValue("theirs");
+  const tokenConflictSpy = vi
+    .spyOn(builderApiTesting.api, "showTokenConflictDialog")
+    .mockResolvedValue("ours");
+  const importAssetsSpy = vi
+    .spyOn(builderApiTesting.api, "importAssets")
+    .mockResolvedValue(new Map([[sourceAsset.id, importedAsset]]));
+
+  const beforeCount1 = $instances.get().size;
+  await instanceText.onPaste?.(clipboardData);
+
+  expect(rootConflictSpy).toHaveBeenCalledTimes(1);
+  expect(tokenConflictSpy).toHaveBeenCalledTimes(1);
+  expect(importAssetsSpy).toHaveBeenCalledTimes(1);
+  expect($instances.get().size).toBe(beforeCount1 + 1);
+  expect($styles.get().get(getStyleDeclKey(existingTargetKf))?.value).toEqual(
+    makeAssetKeyframes(importedAsset.id)
+  );
+
+  // 2. Genuine concurrent root keyframe change during asset transfer still re-prompts and honors cancel.
+  resetTargetProject();
+  rootConflictSpy.mockReset();
+  rootConflictSpy
+    .mockResolvedValueOnce("theirs")
+    .mockResolvedValueOnce("cancel");
+  tokenConflictSpy.mockReset();
+  tokenConflictSpy.mockResolvedValue("ours");
+  importAssetsSpy.mockReset();
+  importAssetsSpy.mockImplementationOnce(async () => {
+    const nextStyles = new Map($styles.get());
+    nextStyles.set(getStyleDeclKey(concurrentTargetKf), concurrentTargetKf);
+    $styles.set(nextStyles);
+    return new Map([[sourceAsset.id, importedAsset]]);
+  });
+
+  const beforeCount2 = $instances.get().size;
+  await instanceText.onPaste?.(clipboardData);
+
+  expect(rootConflictSpy).toHaveBeenCalledTimes(2);
+  expect($instances.get().size).toBe(beforeCount2);
+  expect($styles.get().get(getStyleDeclKey(concurrentTargetKf))).toEqual(
+    concurrentTargetKf
+  );
+
+  // 3. Concurrent Keep Both suffix collision during asset transfer safely re-suffixes without a second prompt.
+  resetTargetProject();
+  rootConflictSpy.mockReset();
+  rootConflictSpy.mockResolvedValue("keepBoth");
+  tokenConflictSpy.mockReset();
+  tokenConflictSpy.mockResolvedValue("ours");
+  importAssetsSpy.mockReset();
+  importAssetsSpy.mockImplementationOnce(async () => {
+    const nextStyles = new Map($styles.get());
+    nextStyles.set(getStyleDeclKey(concurrentSuffixedKf), concurrentSuffixedKf);
+    $styles.set(nextStyles);
+    return new Map([[sourceAsset.id, importedAsset]]);
+  });
+
+  const beforeCount3 = $instances.get().size;
+  await instanceText.onPaste?.(clipboardData);
+
+  expect(rootConflictSpy).toHaveBeenCalledTimes(1);
+  expect($instances.get().size).toBe(beforeCount3 + 1);
+  expect($styles.get().get(getStyleDeclKey(existingTargetKf))).toEqual(
+    existingTargetKf
+  );
+  expect($styles.get().get(getStyleDeclKey(concurrentSuffixedKf))).toEqual(
+    concurrentSuffixedKf
+  );
+  expect(
+    $styles.get().get("root-local:base:@keyframes bgSwap-2:")?.value
+  ).toEqual(makeAssetKeyframes(importedAsset.id));
+  const pastedAnimDecl = Array.from($styles.get().values()).find(
+    (styleDecl) =>
+      styleDecl.property === "animationName" &&
+      styleDecl.styleSourceId !== boxAnim.styleSourceId
+  );
+  expect(pastedAnimDecl?.value).toEqual({
+    type: "unparsed",
+    value: "bgSwap-2",
+  });
+});

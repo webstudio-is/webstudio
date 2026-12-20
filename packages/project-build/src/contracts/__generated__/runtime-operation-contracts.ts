@@ -69957,7 +69957,7 @@ export const runtimeOperationContractData = [
                     type: "string",
                     minLength: 1,
                     description:
-                      'Standard CSS declarations, @media rules, and/or @keyframes rules for this instance. @keyframes rules are global and allowed only on Global Root (":root"); inspect existing root keyframes first and reuse a suitable definition where possible.',
+                      'CSS declarations, @media, or @keyframes rules. @keyframes are global and allowed only on Global Root (":root"); inspect and reuse existing root keyframes first.',
                     examples: ["color: red;"],
                   },
                   breakpoint: {

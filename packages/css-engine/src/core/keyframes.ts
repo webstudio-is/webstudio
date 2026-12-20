@@ -32,6 +32,9 @@ export const isStatelessKeyframesState = (state: string | undefined): boolean =>
 
 const OFFSET_MULTIPLIER = 10000;
 
+export const isValidKeyframeOffset = (offset: number): boolean =>
+  Number.isFinite(offset) && offset >= 0 && offset <= 1;
+
 export const calcKeyframeOffsets = (
   keyframes: ReadonlyArray<{ offset?: number | undefined }>
 ): number[] => {
@@ -39,46 +42,66 @@ export const calcKeyframeOffsets = (
     return [];
   }
 
-  const offsets = keyframes.map((keyframe) =>
-    keyframe.offset !== undefined
-      ? keyframe.offset * OFFSET_MULTIPLIER
-      : undefined
-  );
+  const validIndices: number[] = [];
+  const validOffsets: Array<number | undefined> = [];
+  const result = new Array<number>(keyframes.length);
 
-  if (offsets.length === 1 && offsets[0] === undefined) {
-    return [1];
+  for (let index = 0; index < keyframes.length; index += 1) {
+    const offset = keyframes[index].offset;
+    if (offset === undefined) {
+      validIndices.push(index);
+      validOffsets.push(undefined);
+    } else if (isValidKeyframeOffset(offset)) {
+      validIndices.push(index);
+      validOffsets.push(offset * OFFSET_MULTIPLIER);
+    } else {
+      result[index] = offset;
+    }
   }
 
-  if (offsets[0] === undefined) {
-    offsets[0] = 0;
+  if (validOffsets.length === 0) {
+    return result;
   }
 
-  if (offsets.at(-1) === undefined) {
-    offsets[offsets.length - 1] = 1 * OFFSET_MULTIPLIER;
+  if (validOffsets.length === 1 && validOffsets[0] === undefined) {
+    result[validIndices[0]] = 1;
+    return result;
+  }
+
+  if (validOffsets[0] === undefined) {
+    validOffsets[0] = 0;
+  }
+
+  if (validOffsets.at(-1) === undefined) {
+    validOffsets[validOffsets.length - 1] = 1 * OFFSET_MULTIPLIER;
   }
 
   let prev = 0;
 
-  for (let i = 1; i < offsets.length - 1;) {
-    if (offsets[i] !== undefined) {
+  for (let i = 1; i < validOffsets.length - 1;) {
+    if (validOffsets[i] !== undefined) {
       prev = i;
       i++;
       continue;
     }
 
-    const next = offsets.findIndex(
+    const next = validOffsets.findIndex(
       (value, index) => index >= i && value !== undefined
     );
-    const step = (offsets[next]! - offsets[prev]!) / (next - prev);
+    const step = (validOffsets[next]! - validOffsets[prev]!) / (next - prev);
 
     for (let j = prev + 1; j < next; j++) {
-      offsets[j] = offsets[j - 1]! + step;
+      validOffsets[j] = validOffsets[j - 1]! + step;
     }
     prev = next;
     i = next + 1;
   }
 
-  return offsets.map((value) => value! / OFFSET_MULTIPLIER);
+  for (let i = 0; i < validIndices.length; i += 1) {
+    result[validIndices[i]] = validOffsets[i]! / OFFSET_MULTIPLIER;
+  }
+
+  return result;
 };
 
 export const formatKeyframeOffset = (offset: number): string =>

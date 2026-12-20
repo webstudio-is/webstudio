@@ -1793,7 +1793,7 @@ const parseKeyframeSelectorNodeOffset = (
   }
   const [part] = parts;
   if (part.type === "TypeSelector" || part.type === "Identifier") {
-    const keyword = part.name.toLowerCase();
+    const keyword = csstree.ident.decode(part.name).toLowerCase();
     if (keyword === "from") {
       return 0;
     }

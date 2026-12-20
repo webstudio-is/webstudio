@@ -2047,4 +2047,181 @@ describe("patchBuild", () => {
 
     expect(didPatchBuild).toBe(false);
   });
+
+  test("enforces cross-record root-only @keyframes invariant across styles, styleSources, and styleSourceSelections", async () => {
+    const fadeDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const buildWithRootKeyframes = {
+      ...buildRow,
+      styleSources: JSON.stringify([
+        { id: "root-local", type: "local" },
+        { id: "box-local", type: "local" },
+        { id: "token-1", type: "token", name: "Card" },
+      ]),
+      styleSourceSelections: JSON.stringify([
+        { instanceId: ":root", values: ["root-local"] },
+        { instanceId: "body-1", values: ["box-local"] },
+      ]),
+      styles: JSON.stringify([fadeDecl]),
+    };
+    const baseInput = {
+      loadAssets: async () => ({
+        assets: [],
+        changedAssetIds: new Set<string>(),
+      }),
+      build: buildWithRootKeyframes,
+      clientVersion: 3,
+    };
+
+    // 1. Adding @keyframes on a non-root local style source is rejected.
+    const nonRootResult = await createBuildPatchUpdate({
+      ...baseInput,
+      transactions: [
+        transaction({
+          payload: [
+            {
+              namespace: "styles",
+              patches: [
+                {
+                  op: "add",
+                  path: ["box-local:base:@keyframes slide:"],
+                  value: {
+                    ...fadeDecl,
+                    styleSourceId: "box-local",
+                    property: "@keyframes slide",
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(nonRootResult).toEqual({
+      status: "error",
+      errors: "Global keyframes can only be defined on Global Root",
+    });
+
+    // 2. Retyping :root local source containing @keyframes into a token is rejected.
+    const retypeResult = await createBuildPatchUpdate({
+      ...baseInput,
+      transactions: [
+        transaction({
+          payload: [
+            {
+              namespace: "styleSources",
+              patches: [
+                {
+                  op: "replace",
+                  path: ["root-local"],
+                  value: { id: "root-local", type: "token", name: "Promoted" },
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(retypeResult).toEqual({
+      status: "error",
+      errors: "Global keyframes can only be defined on Global Root",
+    });
+
+    // 3. Attaching :root local source containing @keyframes to a non-root instance is rejected.
+    const attachResult = await createBuildPatchUpdate({
+      ...baseInput,
+      transactions: [
+        transaction({
+          payload: [
+            {
+              namespace: "styleSourceSelections",
+              patches: [
+                {
+                  op: "add",
+                  path: ["body-1", "values", 1],
+                  value: "root-local",
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(attachResult).toEqual({
+      status: "error",
+      errors: "Global keyframes can only be defined on Global Root",
+    });
+
+    // 4. Removing :root selection without removing its @keyframes styles is rejected.
+    const detachResult = await createBuildPatchUpdate({
+      ...baseInput,
+      transactions: [
+        transaction({
+          payload: [
+            {
+              namespace: "styleSourceSelections",
+              patches: [
+                {
+                  op: "replace",
+                  path: [":root", "values"],
+                  value: [],
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(detachResult).toEqual({
+      status: "error",
+      errors: "Global keyframes can only be defined on Global Root",
+    });
+
+    // 5. Removing :root local source together with its @keyframes styles succeeds.
+    const validCleanup = await createBuildPatchUpdate({
+      ...baseInput,
+      transactions: [
+        transaction({
+          payload: [
+            {
+              namespace: "styles",
+              patches: [
+                {
+                  op: "remove",
+                  path: ["root-local:base:@keyframes fade:"],
+                },
+              ],
+            },
+            {
+              namespace: "styleSourceSelections",
+              patches: [
+                {
+                  op: "replace",
+                  path: [":root", "values"],
+                  value: [],
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(validCleanup.status).toBe("ok");
+  });
 });

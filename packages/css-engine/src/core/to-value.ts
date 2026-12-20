@@ -1,6 +1,10 @@
 import { DEFAULT_FONT_FALLBACK, SYSTEM_FONTS } from "@webstudio-is/fonts";
 import type { StyleValue } from "../schema";
-import { calcKeyframeOffsets, formatKeyframeOffset } from "./keyframes";
+import {
+  calcKeyframeOffsets,
+  formatKeyframeOffset,
+  isValidKeyframeOffset,
+} from "./keyframes";
 import { hyphenateProperty } from "./to-property";
 
 export type TransformValue = (styleValue: StyleValue) => undefined | StyleValue;
@@ -215,25 +219,33 @@ export const toValue = (
       return "";
     }
     const offsets = calcKeyframeOffsets(value.value);
-    return value.value
-      .map((keyframe, index) => {
-        const offsetLabel = formatKeyframeOffset(offsets[index]);
-        const declarations = Object.entries(keyframe.styles)
-          .map(
-            ([property, styleVal]) =>
-              [hyphenateProperty(property), styleVal] as const
-          )
-          .sort(([left], [right]) => left.localeCompare(right))
-          .map(
-            ([property, styleVal]) =>
-              `${property}: ${toValue(styleVal, transformValue)}`
-          )
-          .join("; ");
-        return declarations === ""
+    const stops: string[] = [];
+    for (let index = 0; index < value.value.length; index += 1) {
+      const keyframe = value.value[index];
+      const offset = offsets[index];
+      if (isValidKeyframeOffset(offset) === false) {
+        continue;
+      }
+      const offsetLabel = formatKeyframeOffset(offset);
+      const declarations = Object.entries(keyframe.styles)
+        .filter(([, styleVal]) => styleVal.type !== "keyframes")
+        .map(
+          ([property, styleVal]) =>
+            [hyphenateProperty(property), styleVal] as const
+        )
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(
+          ([property, styleVal]) =>
+            `${property}: ${toValue(styleVal, transformValue)}`
+        )
+        .join("; ");
+      stops.push(
+        declarations === ""
           ? `${offsetLabel} {}`
-          : `${offsetLabel} { ${declarations} }`;
-      })
-      .join(" ");
+          : `${offsetLabel} { ${declarations} }`
+      );
+    }
+    return stops.join(" ");
   }
 
   // https://www.w3.org/TR/css-variables-1/#guaranteed-invalid

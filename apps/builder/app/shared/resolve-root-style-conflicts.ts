@@ -1,6 +1,13 @@
-import type { WebstudioFragment, WebstudioData } from "@webstudio-is/sdk";
+import { getKeyframesName } from "@webstudio-is/css-engine";
+import {
+  getStyleDeclKey,
+  type WebstudioFragment,
+  type WebstudioData,
+} from "@webstudio-is/sdk";
 import {
   detectFragmentRootStyleConflicts,
+  getRootLocalStyleSourceIds,
+  isKeyframesDecl,
   type RootStyleConflict,
 } from "@webstudio-is/project-build/runtime";
 import { builderApi } from "./builder-api";
@@ -73,6 +80,49 @@ type ResolveRootStyleConflicts = {
     source?: RootStyleConflictDialogSource;
   }): Promise<FragmentRootStyleConflictDialogResult | undefined>;
 };
+
+export const getRootKeyframesSnapshot = (
+  data: Pick<
+    WebstudioData,
+    "styles" | "styleSources" | "styleSourceSelections"
+  >,
+  keyframeNames: ReadonlySet<string>
+) => {
+  const rootLocalIds = getRootLocalStyleSourceIds({
+    styleSources: data.styleSources,
+    styleSourceSelections: data.styleSourceSelections,
+  });
+  const rootLocalOrder = new Map(
+    rootLocalIds.map((id, index) => [id, index] as const)
+  );
+  return Array.from(data.styles.values())
+    .filter(
+      (style) =>
+        rootLocalOrder.has(style.styleSourceId) &&
+        isKeyframesDecl(style) &&
+        keyframeNames.has(getKeyframesName(style.property))
+    )
+    .map(
+      (style) =>
+        [
+          rootLocalOrder.get(style.styleSourceId) ?? -1,
+          getStyleDeclKey(style),
+          style.value,
+        ] as const
+    )
+    .sort((left, right) => left[1].localeCompare(right[1]));
+};
+
+export const getConflictKeyframeNames = (
+  conflicts: readonly RootStyleConflict[]
+) =>
+  new Set(
+    conflicts.flatMap(({ incomingStyle }) =>
+      isKeyframesDecl(incomingStyle)
+        ? [getKeyframesName(incomingStyle.property)]
+        : []
+    )
+  );
 
 export const resolveRootStyleConflicts: ResolveRootStyleConflicts = (async ({
   fragment,

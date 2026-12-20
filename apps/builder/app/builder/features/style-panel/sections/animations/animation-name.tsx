@@ -125,6 +125,7 @@ export const AnimationNameControl = ({
     onItemSelect: (selected) => {
       cancelDraft();
       setError(undefined);
+      setIsEmptyMenuOpen(false);
       const updated = onSelectName(selected) !== false;
       setInputValue(updated ? selected : keyframeName);
     },
@@ -132,7 +133,7 @@ export const AnimationNameControl = ({
       if (nextValue !== undefined) {
         setInputValue(nextValue);
         setError(undefined);
-        setIsEmptyMenuOpen(false);
+        setIsEmptyMenuOpen(disabled !== true);
       }
     },
     stateReducer: (state, { type, changes }) => {
@@ -157,10 +158,7 @@ export const AnimationNameControl = ({
   });
 
   const emptyMenuOpen =
-    isEmptyMenuOpen &&
-    items.length === 0 &&
-    globalKeyframeNames.length === 0 &&
-    disabled !== true;
+    isEmptyMenuOpen && items.length === 0 && disabled !== true;
   const menuOpen = (isOpen && items.length > 0) || emptyMenuOpen;
 
   const highlightedKeyframe =
@@ -260,25 +258,34 @@ export const AnimationNameControl = ({
 
   const toggleButtonProps = disabled
     ? {}
-    : globalKeyframeNames.length > 0
-      ? getToggleButtonProps({
+    : emptyMenuOpen
+      ? {
           ref: toggleButtonRef,
           onClick: () => {
-            if (isOpen === false) {
-              inputRef.current?.focus();
-            }
+            setIsEmptyMenuOpen(false);
           },
-        })
-      : {
-          ref: toggleButtonRef,
-          onClick: () => {
-            const nextOpen = !isEmptyMenuOpen;
-            setIsEmptyMenuOpen(nextOpen);
-            if (nextOpen) {
-              inputRef.current?.focus();
-            }
-          },
-        };
+        }
+      : globalKeyframeNames.length > 0
+        ? getToggleButtonProps({
+            ref: toggleButtonRef,
+            onClick: () => {
+              if (isOpen) {
+                setIsEmptyMenuOpen(false);
+              } else {
+                inputRef.current?.focus();
+              }
+            },
+          })
+        : {
+            ref: toggleButtonRef,
+            onClick: () => {
+              const nextOpen = !isEmptyMenuOpen;
+              setIsEmptyMenuOpen(nextOpen);
+              if (nextOpen) {
+                inputRef.current?.focus();
+              }
+            },
+          };
 
   return (
     <InputErrorsTooltip errors={error ? [error] : undefined}>

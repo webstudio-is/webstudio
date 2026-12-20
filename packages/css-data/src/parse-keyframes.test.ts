@@ -841,4 +841,30 @@ describe("parseCssKeyframes", () => {
       }
     }
   });
+
+  test("decodes CSS escapes in from and to keyframe stop selectors", () => {
+    const css = `@keyframes escapedStops { \\66 rom { opacity: 0; } \\74 o { opacity: 1; } }`;
+    const analysis = analyzeCssKeyframes(css);
+    expect(analysis.errors).toEqual([]);
+    expect(analysis.unextractableNames.size).toBe(0);
+    expect(analysis.keyframes).toEqual([
+      {
+        name: "escapedStops",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
+    ]);
+    expect(parseCssKeyframes(css)).toEqual(analysis.keyframes);
+  });
 });

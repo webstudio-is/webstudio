@@ -162,4 +162,63 @@ describe("keyframes helpers", () => {
     expect(sheet.cssText).not.toContain("color:");
     expect(sheet.cssText).toContain("opacity: 0.5");
   });
+
+  test("does not anchor inferred offsets on invalid or out-of-range explicit offsets and validates consistently in toValue", () => {
+    const withNaN = calcKeyframeOffsets([
+      { offset: Number.NaN },
+      { offset: undefined },
+      { offset: 1 },
+    ]);
+    expect(Number.isNaN(withNaN[0])).toBe(true);
+    expect(withNaN.slice(1)).toEqual([0, 1]);
+
+    const withOutOfRange = calcKeyframeOffsets([
+      { offset: -0.5 },
+      { offset: undefined },
+      { offset: 2 },
+      { offset: 1 },
+    ]);
+    expect(withOutOfRange).toEqual([-0.5, 0, 2, 1]);
+
+    const withMiddleInvalid = calcKeyframeOffsets([
+      { offset: 0 },
+      { offset: Number.POSITIVE_INFINITY },
+      { offset: undefined },
+      { offset: 1 },
+    ]);
+    expect(withMiddleInvalid).toEqual([0, Number.POSITIVE_INFINITY, 0.5, 1]);
+
+    const value: KeyframesValue = {
+      type: "keyframes",
+      value: [
+        {
+          offset: Number.NaN,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          styles: {
+            opacity: { type: "unit", unit: "number", value: 0.5 },
+            color: { type: "keyframes", value: [] },
+          },
+        },
+        {
+          offset: 1.5,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.8 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    };
+
+    expect(toValue(value)).toBe("0% { opacity: 0.5 } 100% { opacity: 1 }");
+
+    const sheet = createRegularStyleSheet({ name: "test-invalid-anchors" });
+    sheet.addMediaRule("base");
+    sheet.setKeyframesRule("k", "anchored", value, "base");
+    expect(sheet.cssText).toBe(
+      `@keyframes anchored {\n  0% {\n    opacity: 0.5\n  }\n  100% {\n    opacity: 1\n  }\n}`
+    );
+  });
 });

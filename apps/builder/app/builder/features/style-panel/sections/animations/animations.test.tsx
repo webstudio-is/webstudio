@@ -4248,4 +4248,84 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(document.body.textContent).toContain("No instances found");
     expect(document.querySelector("[data-floating-panel]")).toBe(unusedPanel);
   });
+
+  test("AnimationNameControl keeps Global Root link visible when filtering yields zero matching keyframes", async () => {
+    setupProject();
+    selectInstance(["childId", "parentId", "bodyId"]);
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        }),
+        {
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: { type: "unparsed", value: "fadeIn" },
+        }
+      )
+    );
+
+    const container = renderSection(<AnimationsSection />);
+    act(() => {
+      getListItemButton(container, "0")!.click();
+    });
+    const panel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(floating).not.toBeNull();
+      return floating!;
+    });
+
+    const nameInput = openAnimationNameDropdown(panel);
+    const toggleButton =
+      nameInput.parentElement?.querySelector<HTMLButtonElement>("button")!;
+    await vi.waitFor(() => {
+      expect(
+        document.querySelectorAll('[role="option"]').length
+      ).toBeGreaterThan(0);
+    });
+
+    // Filtering with a matching query and clicking the toggle button must close the dropdown
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "fade");
+    });
+    await vi.waitFor(() => {
+      expect(
+        document.querySelectorAll('[role="option"]').length
+      ).toBeGreaterThan(0);
+    });
+    act(() => {
+      toggleButton.click();
+    });
+    await vi.waitFor(() => {
+      expect(getDropdownDescription()).toBeNull();
+    });
+
+    // Re-open and type a query that matches none of the existing Global Root keyframes
+    openAnimationNameDropdown(panel);
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "nonExistentKeyframe");
+    });
+
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll('[role="option"]')).toHaveLength(0);
+      const description = getDropdownDescription();
+      expect(description).not.toBeNull();
+      const link = description?.querySelector<HTMLAnchorElement>("a");
+      expect(link?.textContent).toBe("Global Root");
+    });
+
+    const link =
+      getDropdownDescription()!.querySelector<HTMLAnchorElement>("a")!;
+    act(() => {
+      link.click();
+    });
+    expect($selectedInstance.get()?.id).toBe(ROOT_INSTANCE_ID);
+  });
 });

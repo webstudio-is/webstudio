@@ -60,6 +60,8 @@ const {
   simulateConditionBreakpoints,
   shouldRenderInBackgroundTask,
   getReducedMotionMediaRuleOptions,
+  userReducedMotionSheet,
+  userExplicitReducedMotionSheet,
 } = __testing__;
 
 const createTestSheet = () =>
@@ -7044,6 +7046,158 @@ test("direct base-to-mobile ephemeral update for the same source/state/property 
     unsubscribeStyles();
     cardEl.remove();
     otherEl.remove();
+    $selectedStyleState.set(previous.selectedStyleState);
+    $selectedBreakpointId.set(previous.selectedBreakpointId);
+    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
+    $styles.set(previous.styles);
+    $styleSourceSelections.set(previous.styleSourceSelections);
+    $styleSources.set(previous.styleSources);
+    $instances.set(previous.instances);
+    $breakpoints.set(previous.breakpoints);
+    $ephemeralStyles.set(previous.ephemeralStyles);
+  }
+});
+
+test("recognizes first-ever ephemeral :root local @keyframes in reduced-motion preview without affecting non-root ephemeral local sources", () => {
+  const previous = {
+    breakpoints: $breakpoints.get(),
+    instances: $instances.get(),
+    styleSources: $styleSources.get(),
+    styleSourceSelections: $styleSourceSelections.get(),
+    styles: $styles.get(),
+    selectedSelectors: $allSelectedInstanceSelectors.get(),
+    selectedBreakpointId: $selectedBreakpointId.get(),
+    selectedStyleState: $selectedStyleState.get(),
+    ephemeralStyles: $ephemeralStyles.get(),
+  };
+
+  const unsubscribeStyles = subscribeStyles();
+  const unsubscribeEphemeral = subscribeEphemeralStyle();
+
+  try {
+    $breakpoints.set(
+      new Map([
+        ["base", { id: "base", label: "Base" }],
+        [
+          "reduced",
+          {
+            id: "reduced",
+            label: "Reduced",
+            condition: "(prefers-reduced-motion: reduce)",
+          },
+        ],
+      ])
+    );
+    $instances.set(
+      new Map<string, Instance>([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            type: "instance",
+            id: ROOT_INSTANCE_ID,
+            component: "ws:root",
+            children: [],
+          },
+        ],
+        [
+          "rm-ephemeral-card",
+          {
+            type: "instance",
+            id: "rm-ephemeral-card",
+            component: "Box",
+            children: [],
+          },
+        ],
+        [
+          "rm-ephemeral-other",
+          {
+            type: "instance",
+            id: "rm-ephemeral-other",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ])
+    );
+    // Intentionally NO persisted :root local style source in $styleSources or $styleSourceSelections yet
+    $styleSources.set(
+      new Map([
+        ["card-local", { type: "local", id: "card-local" }],
+        ["other-local", { type: "local", id: "other-local" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          "rm-ephemeral-card",
+          { instanceId: "rm-ephemeral-card", values: ["card-local"] },
+        ],
+        [
+          "rm-ephemeral-other",
+          { instanceId: "rm-ephemeral-other", values: ["other-local"] },
+        ],
+      ])
+    );
+    const cardAnim = createStyleDecl({
+      styleSourceId: "card-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "hero-enter" },
+    });
+    const otherAnim = createStyleDecl({
+      styleSourceId: "other-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "slide-only" },
+    });
+    $styles.set(
+      new Map([
+        ["card-local:base:animationName:", cardAnim],
+        ["other-local:base:animationName:", otherAnim],
+      ])
+    );
+    $selectedStyleState.set(undefined);
+    $selectedBreakpointId.set("reduced");
+    $allSelectedInstanceSelectors.set([[ROOT_INSTANCE_ID]]);
+
+    const ephemeralRootKeyframe = createStyleDecl({
+      styleSourceId: "first-root-ephemeral-local",
+      breakpointId: "reduced",
+      property: "@keyframes hero-enter",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    });
+    $ephemeralStyles.set([ephemeralRootKeyframe]);
+
+    expect(userExplicitReducedMotionSheet.cssText).toContain(
+      "@keyframes hero-enter"
+    );
+    const reducedCssWithRoot = userReducedMotionSheet.cssText;
+    expect(reducedCssWithRoot).not.toContain(
+      '[data-ws-id="rm-ephemeral-card"]'
+    );
+    expect(reducedCssWithRoot).toContain('[data-ws-id="rm-ephemeral-other"]');
+
+    // When a non-root instance is selected, an unpersisted ephemeral local source must NOT
+    // be treated as a Global Root source.
+    $allSelectedInstanceSelectors.set([["rm-ephemeral-card"]]);
+    const reducedCssWithNonRoot = userReducedMotionSheet.cssText;
+    expect(reducedCssWithNonRoot).toContain('[data-ws-id="rm-ephemeral-card"]');
+  } finally {
+    $ephemeralStyles.set([]);
+    unsubscribeEphemeral();
+    unsubscribeStyles();
     $selectedStyleState.set(previous.selectedStyleState);
     $selectedBreakpointId.set(previous.selectedBreakpointId);
     $allSelectedInstanceSelectors.set(previous.selectedSelectors);

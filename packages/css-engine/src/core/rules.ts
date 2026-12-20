@@ -6,6 +6,7 @@ import { mergeStyles } from "./merger";
 import {
   calcKeyframeOffsets,
   formatKeyframeOffset,
+  isValidKeyframeOffset,
   isValidKeyframesName,
 } from "./keyframes";
 import { isStandaloneMediaQueryList } from "./reduced-motion";
@@ -485,7 +486,7 @@ export class KeyframesRule {
     for (let index = 0; index < this.#value.value.length; index += 1) {
       const keyframe = this.#value.value[index];
       const offset = offsets[index];
-      if (Number.isFinite(offset) === false || offset < 0 || offset > 1) {
+      if (isValidKeyframeOffset(offset) === false) {
         continue;
       }
       const offsetLabel = formatKeyframeOffset(offset);

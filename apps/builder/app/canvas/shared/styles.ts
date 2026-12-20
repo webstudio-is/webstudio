@@ -186,6 +186,79 @@ const getEffectiveStyleSourcesWithEphemeralTags = (
   return effectiveSources;
 };
 
+const getEffectiveReducedMotionSources = ({
+  styleSources,
+  styleSourceSelections,
+  ephemeralStyles,
+  selectedInstanceId,
+}: {
+  styleSources: ReadonlyMap<string, StyleSource>;
+  styleSourceSelections: ReadonlyMap<string, StyleSourceSelection>;
+  ephemeralStyles: readonly StyleDecl[];
+  selectedInstanceId: Instance["id"] | undefined;
+}): {
+  styleSources: StyleSource[];
+  styleSourceSelections: StyleSourceSelection[];
+} => {
+  const effectiveSources = getEffectiveStyleSourcesWithEphemeralTags(
+    styleSources,
+    ephemeralStyles
+  );
+  const effectiveSelections = Array.from(styleSourceSelections.values());
+  if (selectedInstanceId !== ROOT_INSTANCE_ID) {
+    return {
+      styleSources: effectiveSources,
+      styleSourceSelections: effectiveSelections,
+    };
+  }
+  const ephemeralRootLocalIds: string[] = [];
+  const seen = new Set<string>();
+  for (const styleDecl of ephemeralStyles) {
+    if (
+      isKeyframesProperty(styleDecl.property) === false ||
+      styleSources.has(styleDecl.styleSourceId) ||
+      getTagFromStyleId(styleDecl.styleSourceId) !== undefined ||
+      seen.has(styleDecl.styleSourceId)
+    ) {
+      continue;
+    }
+    seen.add(styleDecl.styleSourceId);
+    ephemeralRootLocalIds.push(styleDecl.styleSourceId);
+    effectiveSources.push({ type: "local", id: styleDecl.styleSourceId });
+  }
+  if (ephemeralRootLocalIds.length === 0) {
+    return {
+      styleSources: effectiveSources,
+      styleSourceSelections: effectiveSelections,
+    };
+  }
+  const existingRootIndex = effectiveSelections.findIndex(
+    (selection) => selection.instanceId === ROOT_INSTANCE_ID
+  );
+  if (existingRootIndex === -1) {
+    effectiveSelections.push({
+      instanceId: ROOT_INSTANCE_ID,
+      values: ephemeralRootLocalIds,
+    });
+  } else {
+    const existingRoot = effectiveSelections[existingRootIndex];
+    const mergedValues = [...existingRoot.values];
+    for (const id of ephemeralRootLocalIds) {
+      if (mergedValues.includes(id) === false) {
+        mergedValues.push(id);
+      }
+    }
+    effectiveSelections[existingRootIndex] = {
+      ...existingRoot,
+      values: mergedValues,
+    };
+  }
+  return {
+    styleSources: effectiveSources,
+    styleSourceSelections: effectiveSelections,
+  };
+};
+
 // Only animation properties on pure reduced-motion breakpoints are deferred to
 // the late explicit sheets (after automatic `animation-name: none`). Non-animation
 // properties stay in the main sheets so they retain established compareMedia
@@ -884,14 +957,20 @@ export const subscribeStyles = () => {
         mediaOptions
       );
 
-      const effectiveStyleSources = getEffectiveStyleSourcesWithEphemeralTags(
+      const {
+        styleSources: effectiveStyleSources,
+        styleSourceSelections: effectiveStyleSourceSelections,
+      } = getEffectiveReducedMotionSources({
         styleSources,
-        ephemeralStyles
-      );
+        styleSourceSelections,
+        ephemeralStyles,
+        selectedInstanceId,
+      });
       const reducedMotionIndex = buildReducedMotionIndex({
         breakpoints: breakpoints.values(),
         styles: [...styles.values(), ...ephemeralStyles],
         styleSources: effectiveStyleSources,
+        styleSourceSelections: effectiveStyleSourceSelections,
       });
 
       const selectedExtraSources = getEphemeralNonTagStyleSourceIds(
@@ -1787,14 +1866,20 @@ const renderStateReducedMotionStyles = ({
   const { instanceId, selectedState, breakpoints } = instanceStyles;
   const styleSources = $styleSources.get();
   const ephemeralStyles = $activeEphemeralStyles.get();
-  const effectiveStyleSources = getEffectiveStyleSourcesWithEphemeralTags(
+  const {
+    styleSources: effectiveStyleSources,
+    styleSourceSelections: effectiveStyleSourceSelections,
+  } = getEffectiveReducedMotionSources({
     styleSources,
-    ephemeralStyles
-  );
+    styleSourceSelections: $styleSourceSelections.get(),
+    ephemeralStyles,
+    selectedInstanceId: $selectedInstance.get()?.id,
+  });
   const reducedMotionIndex = buildReducedMotionIndex({
     breakpoints,
     styles: [...$styles.get().values(), ...ephemeralStyles],
     styleSources: effectiveStyleSources,
+    styleSourceSelections: effectiveStyleSourceSelections,
   });
   const baseSelectionValues =
     $styleSourceSelections.get().get(instanceId)?.values ?? [];

@@ -4,9 +4,7 @@
 // in mutation.ts.
 import equal from "fast-deep-equal";
 import invariant from "tiny-invariant";
-import { getKeyframesName } from "@webstudio-is/css-engine";
 import {
-  getStyleDeclKey,
   type Prop,
   type WebstudioFragment,
   elementComponent,
@@ -17,8 +15,6 @@ import {
   createComponentTemplateFragment,
   detectComponentInsertRootKeyframeConflicts,
   getFragmentContentModelWarnings,
-  getRootLocalStyleSourceIds,
-  isKeyframesDecl,
   type FragmentContentModelWarning,
   type FragmentRootStyleConflictResolution,
   type ConflictResolution,
@@ -37,7 +33,11 @@ import {
 import { $instances, $project, $props } from "../sync/data-stores";
 import { getInstanceLabel } from "~/builder/shared/instance-label";
 import { builderApi } from "../builder-api";
-import { promptRootStyleConflicts } from "../resolve-root-style-conflicts";
+import {
+  getConflictKeyframeNames,
+  getRootKeyframesSnapshot,
+  promptRootStyleConflicts,
+} from "../resolve-root-style-conflicts";
 import {
   canCommitWebstudioData,
   executeRuntimeMutation,
@@ -142,38 +142,6 @@ const getComponentInsertTarget = (component: string, from?: Insertable) => {
     onNoMatch: onNoComponentInsertMatch(component),
   });
 };
-
-const getRootKeyframesSnapshot = (
-  data: ReturnType<typeof getWebstudioData>,
-  keyframeNames: ReadonlySet<string>
-) => {
-  const rootLocalIds = new Set(
-    getRootLocalStyleSourceIds({
-      styleSources: data.styleSources,
-      styleSourceSelections: data.styleSourceSelections,
-    })
-  );
-  return Array.from(data.styles.values())
-    .filter(
-      (style) =>
-        rootLocalIds.has(style.styleSourceId) &&
-        isKeyframesDecl(style) &&
-        keyframeNames.has(getKeyframesName(style.property))
-    )
-    .map((style) => [getStyleDeclKey(style), style.value] as const)
-    .sort(([left], [right]) => left.localeCompare(right));
-};
-
-const getConflictKeyframeNames = (
-  conflicts: ReturnType<typeof detectComponentInsertRootKeyframeConflicts>
-) =>
-  new Set(
-    conflicts.flatMap(({ incomingStyle }) =>
-      isKeyframesDecl(incomingStyle)
-        ? [getKeyframesName(incomingStyle.property)]
-        : []
-    )
-  );
 
 const isValidTargetSelectorChain = ({
   selectorInstanceIds,

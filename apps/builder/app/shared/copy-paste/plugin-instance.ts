@@ -59,7 +59,8 @@ import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
 import { resolveFragmentTokenConflicts } from "../resolve-token-conflicts";
 import {
   reportFragmentContentModelWarnings,
-  resolveFragmentRootStyleConflictsInteractive,
+  resolveFragmentRootStyleConflictsSession,
+  revalidateFragmentRootStyleConflictsBeforeInsert,
 } from "./fragment-utils";
 import { transferFragmentAssets } from "./asset-transfer-utils";
 import { hasNonReusableAssets } from "~/shared/asset-reuse";
@@ -365,11 +366,12 @@ const insertPastedFragment = async ({
       fragment,
       metas: $registeredComponentMetas.get(),
     });
-    const resolvedFragment =
-      await resolveFragmentRootStyleConflictsInteractive(fragment);
-    if (resolvedFragment === undefined) {
+    const rootStyleSession =
+      await resolveFragmentRootStyleConflictsSession(fragment);
+    if (rootStyleSession === undefined) {
       return pasteHandled;
     }
+    const resolvedFragment = rootStyleSession.fragment;
     const conflictResolution =
       await resolveFragmentTokenConflicts(resolvedFragment);
     if (conflictResolution === "cancel") {
@@ -438,11 +440,20 @@ const insertPastedFragment = async ({
       if (transferredFragment === undefined) {
         return pasteHandled;
       }
+      const finalFragment =
+        await revalidateFragmentRootStyleConflictsBeforeInsert({
+          fragment: transferredFragment,
+          session: rootStyleSession,
+          importedAssets: transferred.assets,
+        });
+      if (finalFragment === undefined) {
+        return pasteHandled;
+      }
       const result = await executeRuntimeMutationAsync({
         id: "instances.insertFragment",
         input: {
           parentInstanceId: pasteTarget.parentSelector[0],
-          fragment: transferredFragment,
+          fragment: finalFragment,
           conflictResolution,
           insertIndex:
             typeof pasteTarget.position === "number"

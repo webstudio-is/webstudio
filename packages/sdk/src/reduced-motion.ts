@@ -1,12 +1,20 @@
 import {
   evaluateReducedMotionMediaCondition,
+  getKeyframesName,
   hasActiveAnimationValue,
   hasAnyAnimationValue,
+  hyphenateProperty,
   isAnimationMotionProperty,
+  isKeyframesProperty,
+  isStatelessKeyframesState,
+  isValidKeyframesName,
+  type StyleValue,
 } from "@webstudio-is/css-engine";
+import { ROOT_INSTANCE_ID } from "./instances-utils";
 import type { Breakpoint } from "./schema/breakpoints";
-import type { StyleDecl } from "./schema/styles";
+import { getStyleDeclKey, type StyleDecl } from "./schema/styles";
 import type { StyleSource } from "./schema/style-sources";
+import type { StyleSourceSelection } from "./schema/style-source-selections";
 
 export const REDUCED_MOTION_MEDIA_CONDITION =
   "(prefers-reduced-motion: reduce)" as const;
@@ -15,6 +23,39 @@ const isBaseBreakpoint = (breakpoint: Breakpoint): boolean =>
   breakpoint.minWidth === undefined &&
   breakpoint.maxWidth === undefined &&
   breakpoint.condition === undefined;
+
+const isAnimationNameCoveredByKeyframes = (
+  value: StyleValue,
+  overriddenKeyframeNames: ReadonlySet<string>
+): boolean => {
+  if (overriddenKeyframeNames.size === 0) {
+    return false;
+  }
+  const items =
+    value.type === "layers"
+      ? value.value.filter((item) => item.hidden !== true)
+      : [value];
+  let matched = false;
+  for (const item of items) {
+    if (item.type !== "keyword" && item.type !== "unparsed") {
+      return false;
+    }
+    for (const part of item.value.split(",")) {
+      const name = part.trim();
+      if (name === "" || name.toLowerCase() === "none") {
+        continue;
+      }
+      if (
+        isValidKeyframesName(name) === false ||
+        overriddenKeyframeNames.has(name) === false
+      ) {
+        return false;
+      }
+      matched = true;
+    }
+  }
+  return matched;
+};
 
 const addToSetMap = (
   map: Map<string, Set<string>>,
@@ -40,10 +81,12 @@ export const buildReducedMotionIndex = ({
   breakpoints,
   styles,
   styleSources,
+  styleSourceSelections,
 }: {
   breakpoints: Iterable<Breakpoint>;
   styles: Iterable<StyleDecl>;
   styleSources: Iterable<StyleSource>;
+  styleSourceSelections?: Iterable<StyleSourceSelection>;
 }): ReducedMotionIndex => {
   const unconditionalReducedMotionBreakpointIds = new Set<string>();
   const pureReducedMotionBreakpointIds = new Set<string>();
@@ -65,9 +108,60 @@ export const buildReducedMotionIndex = ({
   }
 
   const tagStyleIdByTag = new Map<string, string>();
+  const localStyleSourceIds = new Set<string>();
   for (const source of styleSources) {
     if (source.type === "tag") {
       tagStyleIdByTag.set(source.tag, source.id);
+    } else if (source.type === "local") {
+      localStyleSourceIds.add(source.id);
+    }
+  }
+
+  const rootLocalStyleSourceIds = new Set<string>();
+  if (styleSourceSelections !== undefined) {
+    for (const selection of styleSourceSelections) {
+      if (selection.instanceId !== ROOT_INSTANCE_ID) {
+        continue;
+      }
+      for (const id of selection.values) {
+        if (localStyleSourceIds.has(id)) {
+          rootLocalStyleSourceIds.add(id);
+        }
+      }
+    }
+  }
+
+  const styleList = Array.from(styles);
+  const unconditionalReducedMotionKeyframeDecls = new Map<string, StyleDecl>();
+  if (
+    rootLocalStyleSourceIds.size > 0 &&
+    unconditionalReducedMotionBreakpointIds.size > 0
+  ) {
+    for (const styleDecl of styleList) {
+      if (
+        rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
+        unconditionalReducedMotionBreakpointIds.has(styleDecl.breakpointId) &&
+        isStatelessKeyframesState(styleDecl.state) &&
+        isKeyframesProperty(styleDecl.property) &&
+        styleDecl.value.type === "keyframes"
+      ) {
+        unconditionalReducedMotionKeyframeDecls.set(
+          getStyleDeclKey(styleDecl),
+          styleDecl
+        );
+      }
+    }
+  }
+  const unconditionalReducedMotionKeyframeNames = new Set<string>();
+  for (const styleDecl of unconditionalReducedMotionKeyframeDecls.values()) {
+    if (
+      isKeyframesProperty(styleDecl.property) &&
+      styleDecl.value.hidden !== true
+    ) {
+      const name = getKeyframesName(styleDecl.property);
+      if (isValidKeyframesName(name)) {
+        unconditionalReducedMotionKeyframeNames.add(name);
+      }
     }
   }
 
@@ -77,7 +171,7 @@ export const buildReducedMotionIndex = ({
     Set<string>
   >();
 
-  for (const styleDecl of styles) {
+  for (const styleDecl of styleList) {
     if (isAnimationMotionProperty(styleDecl.property) === false) {
       continue;
     }
@@ -106,11 +200,19 @@ export const buildReducedMotionIndex = ({
     }
 
     if (hasActiveAnimationValue(styleDecl.value)) {
-      addToSetMap(
-        animatedStatesByStyleSourceId,
-        styleDecl.styleSourceId,
-        state
-      );
+      const isCoveredByRootKeyframe =
+        hyphenateProperty(styleDecl.property) === "animation-name" &&
+        isAnimationNameCoveredByKeyframes(
+          styleDecl.value,
+          unconditionalReducedMotionKeyframeNames
+        );
+      if (isCoveredByRootKeyframe === false) {
+        addToSetMap(
+          animatedStatesByStyleSourceId,
+          styleDecl.styleSourceId,
+          state
+        );
+      }
     }
   }
 
