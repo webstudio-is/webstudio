@@ -2224,4 +2224,110 @@ describe("patchBuild", () => {
     });
     expect(validCleanup.status).toBe("ok");
   });
+
+  test("validates styles-only patches against a partial Build row containing only the style-group columns", async () => {
+    const partialStyleBuild = {
+      projectId: buildRow.projectId,
+      version: buildRow.version,
+      lastTransactionId: buildRow.lastTransactionId,
+      styleSources: JSON.stringify([
+        { id: "root-local", type: "local" },
+        { id: "box-local", type: "local" },
+      ]),
+      styleSourceSelections: JSON.stringify([
+        { instanceId: ":root", values: ["root-local"] },
+        { instanceId: "box-1", values: ["box-local"] },
+      ]),
+      styles: JSON.stringify([
+        {
+          styleSourceId: "box-local",
+          breakpointId: "base",
+          property: "--brand",
+          value: { type: "unparsed", value: "#126bca" },
+        },
+      ]),
+    } as typeof buildRow;
+
+    const validRename = await createBuildPatchUpdate({
+      loadAssets: async () => ({
+        assets: [],
+        changedAssetIds: new Set<string>(),
+      }),
+      build: partialStyleBuild,
+      clientVersion: 3,
+      transactions: [
+        transaction({
+          payload: [
+            {
+              namespace: "styles",
+              patches: [
+                { op: "remove", path: ["box-local:base:--brand:"] },
+                {
+                  op: "add",
+                  path: ["box-local:base:--brand-renamed:"],
+                  value: {
+                    styleSourceId: "box-local",
+                    breakpointId: "base",
+                    property: "--brand-renamed",
+                    value: { type: "unparsed", value: "#126bca" },
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(validRename.status).toBe("ok");
+
+    const invalidNonRootKeyframe = await createBuildPatchUpdate({
+      loadAssets: async () => ({
+        assets: [],
+        changedAssetIds: new Set<string>(),
+      }),
+      build: partialStyleBuild,
+      clientVersion: 3,
+      transactions: [
+        transaction({
+          payload: [
+            {
+              namespace: "styles",
+              patches: [
+                {
+                  op: "add",
+                  path: ["box-local:base:@keyframes pulse:"],
+                  value: {
+                    styleSourceId: "box-local",
+                    breakpointId: "base",
+                    property: "@keyframes pulse",
+                    value: {
+                      type: "keyframes",
+                      value: [
+                        {
+                          offset: 0,
+                          styles: {
+                            opacity: { type: "unit", unit: "number", value: 0 },
+                          },
+                        },
+                        {
+                          offset: 1,
+                          styles: {
+                            opacity: { type: "unit", unit: "number", value: 1 },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(invalidNonRootKeyframe).toEqual({
+      status: "error",
+      errors: "Global keyframes can only be defined on Global Root",
+    });
+  });
 });
