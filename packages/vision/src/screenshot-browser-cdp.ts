@@ -1726,8 +1726,10 @@ const startBrowserRuntimeOnce = async (
   startupDeadline: number,
   reportedStartupTimeout: number,
   signal?: AbortSignal,
-  disableDevShmUsage = false
+  disableDevShmUsage = false,
+  onStageMessage?: (message: string) => void
 ): Promise<BrowserRuntime> => {
+  onStageMessage?.("Browser startup did not finish");
   const userDataDirPromise = dependencies.mkdtemp(
     join(tmpdir(), "vision-browser-")
   );
@@ -1814,6 +1816,7 @@ const startBrowserRuntimeOnce = async (
     });
   });
   try {
+    onStageMessage?.("Browser DevTools endpoint was not created");
     const { port } = await Promise.race([
       waitForDevToolsPort(
         userDataDir,
@@ -1881,7 +1884,8 @@ const startBrowserRuntimeOnce = async (
 const startBrowserRuntime = async (
   options: BrowserScreenshotOptions,
   dependencies: BrowserScreenshotDependencies,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onStageMessage?: (message: string) => void
 ) => {
   const startupBudget = Math.min(
     options.timeout,
@@ -1900,7 +1904,8 @@ const startBrowserRuntime = async (
         startupDeadline,
         reportedStartupTimeout,
         signal,
-        attempt === 1 && dependencies.platform === "linux"
+        attempt === 1 && dependencies.platform === "linux",
+        onStageMessage
       );
     } catch (error) {
       if (signal?.aborted) {
@@ -3206,22 +3211,17 @@ export const createBrowserScreenshotSession = async (
     options.timeout,
     options.startupTimeout ?? options.timeout
   );
-  let restartPromise: Promise<BrowserRuntime> | undefined;
-  let restartFailure:
+  let activeRestart:
     | {
         promise: Promise<BrowserRuntime>;
-        error: unknown;
-        startupTimeout: number;
-        message: string;
+        getMessage: () => string;
       }
     | undefined;
-  let restartMessage = "Browser process cleanup did not finish";
   let closePromise: Promise<void> | undefined;
   let closed = false;
   const restart = async (
     failedRuntime: BrowserRuntime,
     restartOptions: BrowserScreenshotOptions,
-    getRemainingOptions: () => BrowserScreenshotOptions,
     deadline: number
   ) => {
     if (closed) {
@@ -3229,19 +3229,25 @@ export const createBrowserScreenshotSession = async (
         "Browser screenshot session was closed."
       );
     }
-    const currentOptions = getRemainingOptions();
     if (runtime !== failedRuntime) {
       return runtime;
     }
-    let pendingRestart = restartPromise;
-    const requestedRestartStartupTimeout = Math.max(
-      sessionStartupTimeout,
-      restartOptions.startupTimeout ?? restartOptions.timeout
-    );
+    const reportedTimeout =
+      restartOptions.reportedTimeout ?? restartOptions.timeout;
+    if (deadline <= Date.now()) {
+      throw createTimeoutError(
+        "Screenshot capture did not finish",
+        reportedTimeout
+      );
+    }
+    let pendingRestart = activeRestart;
     if (pendingRestart === undefined) {
-      const currentRestartStartupTimeout = requestedRestartStartupTimeout;
-      restartMessage = "Browser process cleanup did not finish";
-      const nextRestart = (async () => {
+      const currentRestartStartupTimeout = Math.max(
+        sessionStartupTimeout,
+        restartOptions.startupTimeout ?? restartOptions.timeout
+      );
+      let restartMessage = "Browser process cleanup did not finish";
+      const nextRestartPromise = (async () => {
         const restartDeadline = Date.now() + currentRestartStartupTimeout;
         const getRestartTimeout = () => {
           const timeout = restartDeadline - Date.now();
@@ -3274,7 +3280,10 @@ export const createBrowserScreenshotSession = async (
             reportedTimeout: currentRestartStartupTimeout,
           },
           dependencies,
-          restartAbortController.signal
+          restartAbortController.signal,
+          (message) => {
+            restartMessage = message;
+          }
         );
         if (closed) {
           await next.close();
@@ -3285,72 +3294,37 @@ export const createBrowserScreenshotSession = async (
         runtime = next;
         return next;
       })();
+      const nextRestart = {
+        promise: nextRestartPromise,
+        getMessage: () => restartMessage,
+      };
       pendingRestart = nextRestart;
-      restartPromise = nextRestart;
-      void nextRestart.then(
-        () => undefined,
-        (error) => {
-          restartFailure = {
-            promise: nextRestart,
-            error,
-            startupTimeout: currentRestartStartupTimeout,
-            message: restartMessage,
-          };
-        }
-      );
-      void nextRestart
+      activeRestart = nextRestart;
+      void nextRestartPromise
         .finally(() => {
-          if (restartPromise === nextRestart) {
-            restartPromise = undefined;
+          if (activeRestart === nextRestart) {
+            activeRestart = undefined;
           }
         })
         .catch(() => undefined);
     }
+    const remainingTimeout = deadline - Date.now();
+    if (remainingTimeout <= 0) {
+      throw createTimeoutError(
+        "Screenshot capture did not finish",
+        reportedTimeout
+      );
+    }
     try {
-      const remainingTimeout = deadline - Date.now();
-      if (remainingTimeout <= 0) {
-        throw createTimeoutError(
-          "Screenshot capture did not finish",
-          currentOptions.reportedTimeout ?? currentOptions.timeout
-        );
-      }
       return await withDeadline(
-        pendingRestart,
-        () => restartMessage,
+        pendingRestart.promise,
+        pendingRestart.getMessage,
         remainingTimeout,
-        currentOptions.reportedTimeout ?? currentOptions.timeout
+        reportedTimeout
       );
     } catch (error) {
-      const failedRestart =
-        restartFailure?.promise === pendingRestart ? restartFailure : undefined;
-      if (
-        failedRestart !== undefined &&
-        failedRestart.error === error &&
-        isScreenshotTimeoutError(error)
-      ) {
-        const deadlineExpired = Date.now() >= deadline;
-        if (
-          deadlineExpired === false &&
-          requestedRestartStartupTimeout > failedRestart.startupTimeout &&
-          runtime === failedRuntime &&
-          closed === false
-        ) {
-          if (restartPromise === pendingRestart) {
-            restartPromise = undefined;
-          }
-          return await restart(
-            failedRuntime,
-            restartOptions,
-            getRemainingOptions,
-            deadline
-          );
-        }
-        if (deadlineExpired) {
-          throw createTimeoutError(
-            failedRestart.message,
-            currentOptions.reportedTimeout ?? currentOptions.timeout
-          );
-        }
+      if (isScreenshotTimeoutError(error) && Date.now() >= deadline) {
+        throw createTimeoutError(pendingRestart.getMessage(), reportedTimeout);
       }
       throw error;
     }
@@ -3394,12 +3368,7 @@ export const createBrowserScreenshotSession = async (
       }
       let activeRuntime = runtime;
       if (activeRuntime.running === false) {
-        activeRuntime = await restart(
-          activeRuntime,
-          restartOptions,
-          getRemainingOptions,
-          deadline
-        );
+        activeRuntime = await restart(activeRuntime, restartOptions, deadline);
       }
       if (closed) {
         throw new BrowserSessionClosedError(
@@ -3420,12 +3389,7 @@ export const createBrowserScreenshotSession = async (
         ) {
           throw error;
         }
-        await restart(
-          activeRuntime,
-          restartOptions,
-          getRemainingOptions,
-          deadline
-        );
+        await restart(activeRuntime, restartOptions, deadline);
       }
     }
     throw new Error("Browser screenshot retry was exhausted.");
@@ -3600,7 +3564,7 @@ export const createBrowserScreenshotSession = async (
       closed = true;
       restartAbortController.abort();
       closePromise ??= (async () => {
-        await restartPromise?.catch(() => undefined);
+        await activeRestart?.promise.catch(() => undefined);
         await runtime.close();
       })();
       await closePromise;

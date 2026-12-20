@@ -1056,7 +1056,6 @@ export const createCliProjectRestorePointStorage = (
         const retained: PersistedIndexedCliProjectRestorePoint[] = [];
         const writtenMigrationFiles: string[] = [];
         let removed: PersistedCliProjectRestorePoint | undefined;
-        let saved = false;
         try {
           await forEachPersistedRestorePoint(path, async (candidate) => {
             if (candidate.id === id && removed === undefined) {
@@ -1067,22 +1066,15 @@ export const createCliProjectRestorePointStorage = (
               await migrateCandidate(candidate, writtenMigrationFiles)
             );
           });
-          if (removed === undefined) {
-            await Promise.all(writtenMigrationFiles.map(removeSnapshotFile));
-            return false;
-          }
           await save(retained);
-          saved = true;
-          if ("snapshotFile" in removed) {
-            await removeSnapshotFile(removed.snapshotFile);
-          }
-          return true;
         } catch (error) {
-          if (saved === false) {
-            await Promise.all(writtenMigrationFiles.map(removeSnapshotFile));
-          }
+          await Promise.all(writtenMigrationFiles.map(removeSnapshotFile));
           throw error;
         }
+        if (removed !== undefined && "snapshotFile" in removed) {
+          await removeSnapshotFile(removed.snapshotFile);
+        }
+        return true;
       });
     },
   };

@@ -2963,7 +2963,7 @@ test("shares one restart across captures with different remaining budgets", asyn
     vi.mocked(dependencies.mkdtemp)
       .mockResolvedValueOnce("/tmp/vision-browser-first")
       .mockImplementation(async () => {
-        await new Promise<void>((resolve) => setTimeout(resolve, 350));
+        await new Promise<void>((resolve) => setTimeout(resolve, 150));
         return "/tmp/vision-browser-second";
       });
     vi.mocked(dependencies.createWebSocket)
@@ -3021,11 +3021,90 @@ test("shares one restart across captures with different remaining budgets", asyn
       code: "SCREENSHOT_TIMEOUT",
       message: "Browser startup did not finish within 100ms.",
     });
-    await vi.advanceTimersByTimeAsync(550);
+    await vi.advanceTimersByTimeAsync(100);
     await expect(longCapture).resolves.toMatchObject({
       viewportWidth: 800,
       viewportHeight: 600,
     });
+    expect(dependencies.mkdtemp).toHaveBeenCalledTimes(2);
+    expect(dependencies.spawnBrowser).toHaveBeenCalledTimes(2);
+  } finally {
+    await session?.close();
+    vi.useRealTimers();
+  }
+});
+
+test("does not retry a failed shared restart for a waiter with a larger startup timeout", async () => {
+  vi.useFakeTimers();
+  let session:
+    | Awaited<ReturnType<typeof createBrowserScreenshotSession>>
+    | undefined;
+  try {
+    const browserProcess = new FakeBrowserProcess();
+    const dependencies = createDependencies({ browserProcess });
+    vi.mocked(dependencies.mkdtemp)
+      .mockResolvedValueOnce("/tmp/vision-browser-first")
+      .mockImplementation(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 350));
+        return "/tmp/vision-browser-second";
+      });
+    vi.mocked(dependencies.createWebSocket)
+      .mockImplementationOnce(
+        () => new CrashingWebSocket(browserProcess, 10) as unknown as WebSocket
+      )
+      .mockImplementation(() => new FakeWebSocket() as unknown as WebSocket);
+    session = await createBrowserScreenshotSession(
+      {
+        url: "https://example.com",
+        output: "/tmp/initial.png",
+        width: 800,
+        height: 600,
+        browserPath: "/usr/bin/chromium",
+        waitUntil: "networkidle",
+        waitForTimeout: 0,
+        timeout: 400,
+        startupTimeout: 200,
+      },
+      dependencies
+    );
+
+    const firstCapture = session.capture({
+      url: "https://example.com/first",
+      output: "/tmp/first.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle",
+      waitForTimeout: 0,
+      timeout: 1_000,
+      startupTimeout: 200,
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(dependencies.mkdtemp).toHaveBeenCalledTimes(2);
+    const waiterCapture = session.capture({
+      url: "https://example.com/waiter",
+      output: "/tmp/waiter.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle",
+      waitForTimeout: 0,
+      timeout: 1_000,
+      startupTimeout: 1_000,
+    });
+    const firstResult = expect(firstCapture).rejects.toMatchObject({
+      code: "SCREENSHOT_TIMEOUT",
+      message: "Browser startup did not finish within 200ms.",
+    });
+    const waiterResult = expect(waiterCapture).rejects.toMatchObject({
+      code: "SCREENSHOT_TIMEOUT",
+      message: "Browser startup did not finish within 200ms.",
+    });
+
+    await vi.advanceTimersByTimeAsync(200);
+    await Promise.all([firstResult, waiterResult]);
+    expect(dependencies.mkdtemp).toHaveBeenCalledTimes(2);
+    expect(dependencies.spawnBrowser).toHaveBeenCalledOnce();
   } finally {
     await session?.close();
     vi.useRealTimers();
@@ -3106,80 +3185,131 @@ test("reports the shared restart startup cap to a late caller", async () => {
   }
 });
 
-test.each([200, 300])(
-  "keeps the active restart timeout when a shared restart and caller deadline coincide (%i ms startup)",
-  async (lateStartupTimeout) => {
-    vi.useFakeTimers();
-    let session:
-      | Awaited<ReturnType<typeof createBrowserScreenshotSession>>
-      | undefined;
-    try {
-      const browserProcess = new FakeBrowserProcess();
-      const dependencies = createDependencies({ browserProcess });
-      vi.mocked(dependencies.mkdtemp)
-        .mockResolvedValueOnce("/tmp/vision-browser-first")
-        .mockImplementationOnce(
-          async () =>
-            await new Promise<string>((resolve) =>
-              setTimeout(() => resolve("/tmp/vision-browser-second"), 300)
-            )
-        );
-      vi.mocked(dependencies.createWebSocket).mockImplementationOnce(
-        () => new CrashingWebSocket(browserProcess, 10) as unknown as WebSocket
+test("reports the caller timeout when a shared restart and caller deadline coincide", async () => {
+  vi.useFakeTimers();
+  let session:
+    | Awaited<ReturnType<typeof createBrowserScreenshotSession>>
+    | undefined;
+  try {
+    const browserProcess = new FakeBrowserProcess();
+    const dependencies = createDependencies({ browserProcess });
+    vi.mocked(dependencies.mkdtemp)
+      .mockResolvedValueOnce("/tmp/vision-browser-first")
+      .mockImplementationOnce(
+        async () =>
+          await new Promise<string>((resolve) =>
+            setTimeout(() => resolve("/tmp/vision-browser-second"), 300)
+          )
       );
-      session = await createBrowserScreenshotSession(
-        {
-          url: "https://example.com",
-          output: "/tmp/initial.png",
-          width: 800,
-          height: 600,
-          browserPath: "/usr/bin/chromium",
-          waitUntil: "networkidle",
-          waitForTimeout: 0,
-          timeout: 500,
-          startupTimeout: 100,
-        },
-        dependencies
-      );
-      const firstCapture = session.capture({
-        url: "https://example.com/first",
-        output: "/tmp/first.png",
+    vi.mocked(dependencies.createWebSocket).mockImplementationOnce(
+      () => new CrashingWebSocket(browserProcess, 10) as unknown as WebSocket
+    );
+    session = await createBrowserScreenshotSession(
+      {
+        url: "https://example.com",
+        output: "/tmp/initial.png",
         width: 800,
         height: 600,
         browserPath: "/usr/bin/chromium",
         waitUntil: "networkidle",
         waitForTimeout: 0,
-        timeout: 1_000,
-        startupTimeout: 200,
-      });
-      await vi.advanceTimersByTimeAsync(110);
-      const lateCapture = session.capture({
-        url: "https://example.com/late",
-        output: "/tmp/late.png",
-        width: 800,
-        height: 600,
-        browserPath: "/usr/bin/chromium",
-        waitUntil: "networkidle",
-        waitForTimeout: 0,
-        timeout: 100,
-        startupTimeout: lateStartupTimeout,
-        reportedTimeout: 1_000,
-      });
-      const firstResult = expect(firstCapture).rejects.toMatchObject({
-        code: "SCREENSHOT_TIMEOUT",
-      });
-      const lateResult = expect(lateCapture).rejects.toMatchObject({
-        code: "SCREENSHOT_TIMEOUT",
-        message: "Browser startup did not finish within 1000ms.",
-      });
-      await vi.advanceTimersByTimeAsync(100);
-      await Promise.all([firstResult, lateResult]);
-    } finally {
-      await session?.close();
-      vi.useRealTimers();
-    }
+        timeout: 500,
+        startupTimeout: 100,
+      },
+      dependencies
+    );
+    const firstCapture = session.capture({
+      url: "https://example.com/first",
+      output: "/tmp/first.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle",
+      waitForTimeout: 0,
+      timeout: 1_000,
+      startupTimeout: 200,
+    });
+    await vi.advanceTimersByTimeAsync(110);
+    const lateCapture = session.capture({
+      url: "https://example.com/late",
+      output: "/tmp/late.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle",
+      waitForTimeout: 0,
+      timeout: 100,
+      startupTimeout: 200,
+      reportedTimeout: 1_000,
+    });
+    const firstResult = expect(firstCapture).rejects.toMatchObject({
+      code: "SCREENSHOT_TIMEOUT",
+      message: "Browser startup did not finish within 200ms.",
+    });
+    const lateResult = expect(lateCapture).rejects.toMatchObject({
+      code: "SCREENSHOT_TIMEOUT",
+      message: "Browser startup did not finish within 1000ms.",
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    await Promise.all([firstResult, lateResult]);
+    expect(dependencies.mkdtemp).toHaveBeenCalledTimes(2);
+  } finally {
+    await session?.close();
+    vi.useRealTimers();
   }
-);
+});
+
+test("aborts all callers waiting on a shared restart when the session closes", async () => {
+  vi.useFakeTimers();
+  let session:
+    | Awaited<ReturnType<typeof createBrowserScreenshotSession>>
+    | undefined;
+  try {
+    const browserProcess = new FakeBrowserProcess();
+    const dependencies = createDependencies({ browserProcess });
+    vi.mocked(dependencies.readFile)
+      .mockImplementationOnce(async () => "9222\n/devtools/browser/1\n")
+      .mockImplementationOnce(async () => await new Promise<string>(() => {}));
+    vi.mocked(dependencies.createWebSocket).mockImplementationOnce(
+      () => new CrashingWebSocket(browserProcess, 10) as unknown as WebSocket
+    );
+    const options = {
+      url: "https://example.com",
+      output: "/tmp/current.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle" as const,
+      waitForTimeout: 0,
+      timeout: 1_000,
+      startupTimeout: 500,
+    };
+    session = await createBrowserScreenshotSession(options, dependencies);
+    const firstCapture = session.capture(options);
+    await vi.advanceTimersByTimeAsync(10);
+    const waiterCapture = session.capture({
+      ...options,
+      url: "https://example.com/waiter",
+      output: "/tmp/waiter.png",
+    });
+    const firstResult = expect(firstCapture).rejects.toMatchObject({
+      code: "BROWSER_SESSION_CLOSED",
+      message: "Browser screenshot session was closed.",
+    });
+    const waiterResult = expect(waiterCapture).rejects.toMatchObject({
+      code: "BROWSER_SESSION_CLOSED",
+      message: "Browser screenshot session was closed.",
+    });
+
+    await vi.advanceTimersByTimeAsync(10);
+    expect(dependencies.readFile).toHaveBeenCalledTimes(2);
+    const close = session.close();
+    await Promise.all([firstResult, waiterResult, close]);
+  } finally {
+    await session?.close();
+    vi.useRealTimers();
+  }
+});
 
 test("restarts the shared browser once after an unexpected exit", async () => {
   const firstProcess = new FakeBrowserProcess();
@@ -3388,16 +3518,30 @@ test("preserves the DevTools timeout detail when a restarted browser fails to st
       dependencies
     );
     firstProcess.emit("exit", 1);
-    const capture = session
-      .capture({ ...options, timeout: 500, startupTimeout: 200 })
+    const firstCapture = session
+      .capture({ ...options, timeout: 200, startupTimeout: 200 })
+      .catch((error: unknown) => error);
+    const waiterCapture = session
+      .capture({
+        ...options,
+        url: "https://example.com/waiter",
+        output: "/tmp/waiter.png",
+        timeout: 500,
+        startupTimeout: 500,
+      })
       .catch((error: unknown) => error);
 
     await vi.advanceTimersByTimeAsync(200);
 
-    await expect(capture).resolves.toMatchObject({
+    await expect(firstCapture).resolves.toMatchObject({
       code: "SCREENSHOT_TIMEOUT",
       message: "Browser DevTools endpoint was not created within 200ms.",
     });
+    await expect(waiterCapture).resolves.toMatchObject({
+      code: "SCREENSHOT_TIMEOUT",
+      message: "Browser DevTools endpoint was not created within 200ms.",
+    });
+    expect(dependencies.spawnBrowser).toHaveBeenCalledTimes(2);
   } finally {
     await session?.close();
     vi.useRealTimers();
