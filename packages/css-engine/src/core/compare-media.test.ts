@@ -365,12 +365,11 @@ describe("Compare media", () => {
 
     const simulatedEntries = entries.map((entry) => ({
       id: entry.id,
-      options:
-        simulateMediaFeatureCondition(
-          entry.condition,
-          "prefers-color-scheme",
-          "dark"
-        ) ?? { condition: entry.condition },
+      options: simulateMediaFeatureCondition(
+        entry.condition,
+        "prefers-color-scheme",
+        "dark"
+      ) ?? { condition: entry.condition },
     }));
 
     const simulatedOrder = [...simulatedEntries]
