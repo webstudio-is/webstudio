@@ -171,6 +171,7 @@
     "playwright": "1.50.1",
     "react-router-dom": "^6.30.0",
     "react-test-renderer": "18.3.0-canary-14898b6a9-20240318",
+    "replicache": "15.2.1",
     "type-fest": "^4.37.0",
     "typescript": "7.0.2",
     "vite": "^6.3.4",
