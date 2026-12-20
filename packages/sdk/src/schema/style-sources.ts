@@ -2,10 +2,19 @@ import { z } from "zod";
 import { tags } from "../__generated__/tags";
 
 const styleSourceId = z.string();
+const states = z
+  .array(
+    z.object({
+      selector: z.string().min(1),
+      label: z.string().optional(),
+    })
+  )
+  .optional();
 
 const styleSourceToken = z.object({
   type: z.literal("token"),
   id: styleSourceId,
+  states,
   name: z.string(),
   locked: z.boolean().optional(),
 });
@@ -28,6 +37,7 @@ const styleSourceTagStyle = z
   .object({
     type: z.literal("tag"),
     id: styleSourceId,
+    states,
     tag: z.string().refine(isTagStyleTag),
   })
   .refine((source) => source.id === getTagStyleId(source.tag));
@@ -37,6 +47,7 @@ export type StyleSourceTagStyle = z.infer<typeof styleSourceTagStyle>;
 const styleSourceLocal = z.object({
   type: z.literal("local"),
   id: styleSourceId,
+  states,
 });
 
 export const styleSource = z.union([

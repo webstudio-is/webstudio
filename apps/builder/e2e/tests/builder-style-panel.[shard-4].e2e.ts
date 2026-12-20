@@ -53,17 +53,22 @@ const resetCssValue = async ({
   await label.click({ modifiers: ["Alt"] });
 };
 
-const selectStyleSourceState = async ({
+const selectStyleCondition = async ({
   page,
   state,
 }: {
   page: Page;
   state: string;
 }) => {
-  await page
-    .getByLabel("Style source menu Local", { exact: true })
-    .click({ force: true });
-  await page.getByRole("menuitem", { name: state, exact: true }).click();
+  await page.getByLabel("Style condition", { exact: true }).click();
+  if (state !== "None") {
+    await page.getByRole("menuitem", { name: "More…", exact: true }).click();
+    await page.getByLabel("Search conditions", { exact: true }).fill(state);
+  }
+  await page.getByRole("menuitem", { name: state, exact: true }).last().click();
+  await expect(page.getByLabel("Style condition", { exact: true })).toHaveText(
+    state
+  );
 };
 
 const selectNavigatorItem = async ({
@@ -234,9 +239,9 @@ test("Builder style properties, grid, tokens, and custom breakpoints persist", a
       property: "width",
       value: "420px",
     });
-    await selectStyleSourceState({ page, state: ":hover" });
+    await selectStyleCondition({ page, state: ":hover" });
     await setCssValue({ page, property: "color", value: "#ca126b" });
-    await selectStyleSourceState({ page, state: ":hover" });
+    await selectStyleCondition({ page, state: "None" });
 
     await expectRepresentativeCanvasStyles();
     await waitForCanvasTextStyle({

@@ -1243,3 +1243,41 @@ describe("simulateConditionBreakpoints", () => {
     expect(result.get("empty")).toEqual(emptyCondition);
   });
 });
+
+test("state preview combines sources in applied order, not declaration insertion order", () => {
+  const first = createStyleDecl({
+    styleSourceId: "first",
+    state: ":hover",
+    value: { type: "keyword", value: "red" },
+  });
+  const last = createStyleDecl({
+    styleSourceId: "last",
+    state: ":hover",
+    value: { type: "keyword", value: "blue" },
+  });
+  const instanceStyles = computeInstanceStyles({
+    selectedInstance: {
+      type: "instance",
+      id: "box",
+      component: "Box",
+      children: [],
+    },
+    selectedStyleState: ":hover",
+    breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+    styleSourceSelections: new Map([["box", { values: ["first", "last"] }]]),
+    styles: new Map([
+      ["last", last],
+      ["first", first],
+    ]),
+  });
+  expect(instanceStyles?.styles).toEqual([first, last]);
+  const sheet = createTestSheet();
+  renderStateStyles({
+    instanceStyles,
+    sheet,
+    transformValue: mockTransformValue,
+    toStyleValue: mockToStyleValue,
+  });
+  expect(sheet.cssText).toContain("color: blue");
+  expect(sheet.cssText).not.toContain("color: red");
+});
