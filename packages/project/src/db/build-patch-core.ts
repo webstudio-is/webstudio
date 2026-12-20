@@ -157,13 +157,20 @@ export const singlePlayerVersionMismatchResult = {
   errors: singlePlayerVersionMismatchError,
 } as const satisfies BuildPatchUpdateResult;
 
+export type PatchableBuildRow = Omit<
+  Database["public"]["Tables"]["Build"]["Row"],
+  "snapshotKey"
+> & {
+  snapshotKey?: string | null;
+};
+
 export const createBuildPatchUpdate = async ({
   build,
   clientVersion,
   transactions,
   loadAssets,
 }: {
-  build: Database["public"]["Tables"]["Build"]["Row"];
+  build: PatchableBuildRow;
   clientVersion: number;
   transactions: BuildPatchTransaction[];
   loadAssets: (

@@ -12,6 +12,7 @@ import {
 } from "@webstudio-is/plans/index.server";
 import { staticEnv } from "~/env/env.static.server";
 import { createClient } from "@webstudio-is/postgrest/index.server";
+import { createBuildStorageContext } from "./build-storage-client.server";
 import { builderAuthenticator } from "~/services/builder-auth.server";
 import { readLoginSessionBloomFilter } from "~/services/session.server";
 import type { BloomFilter } from "~/services/bloom-filter.server";
@@ -256,6 +257,7 @@ export const createContext = async (request: Request): Promise<AppContext> => {
   const { planFeatures, purchases } = await resolvePlanInfo(authorization);
   const trpcCache = createTrpcCache();
   const apiClient = createApiClientContext(request);
+  const buildStorage = createBuildStorageContext();
 
   const getOwnerPlanFeatures = async (userId: string) => {
     const results = await getPlanInfo([userId], { postgrest });
@@ -280,6 +282,7 @@ export const createContext = async (request: Request): Promise<AppContext> => {
       apiClient,
       trpcCache,
       postgrest,
+      ...(buildStorage === undefined ? {} : { buildStorage }),
       signal: request.signal,
       createTokenContext,
       getOwnerPlanFeatures,
@@ -296,6 +299,7 @@ export const createContext = async (request: Request): Promise<AppContext> => {
     apiClient,
     trpcCache,
     postgrest,
+    ...(buildStorage === undefined ? {} : { buildStorage }),
     signal: request.signal,
     createTokenContext,
     getOwnerPlanFeatures,

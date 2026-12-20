@@ -26,8 +26,7 @@ export type Params = {
    * For example
    * /s/uploads/
    * /asset/file/
-   * https://assets-dev.webstudio.is/
-   * https://assets.webstudio.is/
+   * https://assets.example.com/
    */
   assetBaseUrl: string;
   /** Runtime URLs keyed by their root-relative path in the Assets panel. */

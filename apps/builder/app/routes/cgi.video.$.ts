@@ -5,6 +5,7 @@ import type { LoaderFunctionArgs } from "@remix-run/server-runtime";
 import env from "~/env/env.server";
 import { getMimeTypeByFilename, decodePathFragment } from "@webstudio-is/sdk";
 import { fileUploadPath } from "~/shared/asset-client";
+import { assertPublicAssetPathAllowed } from "~/shared/asset-route-guard.server";
 
 // this route used as proxy for videos to cloudflare endpoint or serve local files
 // https://developers.cloudflare.com/fundamentals/get-started/reference/cdn-cgi-endpoint/
@@ -12,7 +13,12 @@ import { fileUploadPath } from "~/shared/asset-client";
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const basePath = `/cgi/video/`;
   const url = new URL(request.url);
-  const name = decodePathFragment(url.pathname.slice(basePath.length));
+  const rawName = url.pathname.slice(basePath.length);
+  assertPublicAssetPathAllowed({
+    rawName,
+    requestHostname: url.hostname,
+  });
+  const name = decodePathFragment(rawName);
 
   if (env.RESIZE_ORIGIN !== undefined) {
     const videoUrl = new URL(env.RESIZE_ORIGIN + url.pathname);

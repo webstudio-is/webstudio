@@ -264,6 +264,19 @@ export class SyncClient {
     });
   }
 
+  replaceState(state: Map<string, unknown>) {
+    if (this.role !== "leader") {
+      return;
+    }
+    this.object.setState(state);
+    this.emitter.emit({
+      clientId: this.clientId,
+      type: "state",
+      state,
+      force: true,
+    });
+  }
+
   connect({ signal, onReady }: { signal: AbortSignal; onReady?: () => void }) {
     if (this.role === "leader") {
       const unsubscribe = onGuardedPageCopyRollback((id) => {
@@ -291,7 +304,7 @@ export class SyncClient {
         });
       }
       if (message.type === "state") {
-        if (this.connection === "connected") {
+        if (this.connection === "connected" && message.force !== true) {
           return;
         }
         this.connection = "connected";

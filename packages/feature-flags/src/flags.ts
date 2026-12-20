@@ -13,3 +13,6 @@ export const multiplayer = false;
 
 // Show deprecated components in a separate Builder Components panel section.
 export const deprecatedComponents = false;
+
+// Staging opt-in: store verified Build snapshots in object storage and use Replicache sync.
+export const buildStorage = false;

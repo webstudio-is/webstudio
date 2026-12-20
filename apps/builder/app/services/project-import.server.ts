@@ -19,7 +19,12 @@ import {
   validateCollectionFolder,
   type AssetObjectReader,
 } from "@webstudio-is/asset-uploader/server";
-import { loadDevBuildByProjectId } from "@webstudio-is/project-build/server";
+import {
+  commitBuildSnapshotWrite,
+  createBuildSnapshotDocument,
+  createUniqueBuildSnapshotKey,
+  loadDevBuildByProjectId,
+} from "@webstudio-is/project-build/server";
 import {
   hasHistoricalFormComponentIdentityVersion,
   migratePages,
@@ -385,10 +390,12 @@ export const importPublishedProjectBundle = async (
 
   const build = await dependencies.loadDevBuildByProjectId(ctx, projectId);
   const nextVersion = build.version + 1;
+  const lastTransactionId = createId();
+  const updatedAt = new Date().toISOString();
   const buildUpdate = createBuildImportUpdate({
     data,
-    lastTransactionId: createId(),
-    updatedAt: new Date().toISOString(),
+    lastTransactionId,
+    updatedAt,
     version: nextVersion,
   });
 
@@ -409,20 +416,82 @@ export const importPublishedProjectBundle = async (
       assetStore: dependencies.assetStore ?? createAssetClient(),
     });
   }
-  const update = await ctx.postgrest.client
-    .from("Build")
-    .update(buildUpdate, { count: "exact" })
-    .match({
-      id: build.id,
-      projectId,
-      version: build.version,
-    });
 
-  if (update.error) {
-    throw update.error;
-  }
-  if (update.count !== 1) {
-    throw new Error("Unable to import project bundle because build changed.");
+  const buildStorage = ctx.buildStorage;
+  if (buildStorage?.writeEnabled) {
+    const snapshotKey = createUniqueBuildSnapshotKey({
+      prefix: buildStorage.keyPrefix,
+      projectId,
+      buildId: build.id,
+      version: nextVersion,
+    });
+    const document = createBuildSnapshotDocument({
+      buildId: build.id,
+      projectId,
+      version: nextVersion,
+      lastTransactionId,
+      payload: {
+        pages: buildUpdate.pages,
+        breakpoints: buildUpdate.breakpoints,
+        styles: buildUpdate.styles,
+        styleSources: buildUpdate.styleSources,
+        styleSourceSelections: buildUpdate.styleSourceSelections,
+        props: buildUpdate.props,
+        dataSources: buildUpdate.dataSources,
+        resources: buildUpdate.resources,
+        instances: buildUpdate.instances,
+        marketplaceProduct: buildUpdate.marketplaceProduct ?? "{}",
+        projectSettings: buildUpdate.projectSettings,
+      },
+    });
+    const dbBuildUpdate = {
+      version: nextVersion,
+      lastTransactionId,
+      updatedAt,
+      snapshotKey,
+      marketplaceProduct: buildUpdate.marketplaceProduct ?? "{}",
+    };
+    const committed = await commitBuildSnapshotWrite({
+      context: ctx,
+      buildStorage,
+      buildId: build.id,
+      snapshotKey,
+      document,
+      commit: async () => {
+        const update = await ctx.postgrest.client
+          .from("Build")
+          .update(dbBuildUpdate, { count: "exact" })
+          .match({
+            id: build.id,
+            projectId,
+            version: build.version,
+          });
+        return { error: update.error, count: update.count };
+      },
+    });
+    if (committed.status === "conflict") {
+      throw new Error("Unable to import project bundle because build changed.");
+    }
+  } else {
+    const dbBuildUpdate =
+      buildStorage !== undefined && buildStorage.writeEnabled === false
+        ? { ...buildUpdate, snapshotKey: null }
+        : buildUpdate;
+    const update = await ctx.postgrest.client
+      .from("Build")
+      .update(dbBuildUpdate, { count: "exact" })
+      .match({
+        id: build.id,
+        projectId,
+        version: build.version,
+      });
+
+    if (update.error) {
+      throw update.error;
+    }
+    if (update.count !== 1) {
+      throw new Error("Unable to import project bundle because build changed.");
+    }
   }
 
   await replaceProjectAssetRows({
@@ -438,11 +507,18 @@ export const importPublishedProjectBundle = async (
     projectId,
   });
 
-  await updateProjectPreviewImage({
-    assetId: getImportedPreviewImageAssetId(data),
-    ctx,
-    projectId,
-  });
+  try {
+    await updateProjectPreviewImage({
+      assetId: getImportedPreviewImageAssetId(data),
+      ctx,
+      projectId,
+    });
+  } catch (error) {
+    console.error(
+      "[project-import] Failed to update project preview image after Build commit:",
+      error
+    );
+  }
 
   return { version: nextVersion };
 };

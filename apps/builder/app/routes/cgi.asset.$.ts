@@ -9,13 +9,19 @@ import {
   decodePathFragment,
 } from "@webstudio-is/sdk";
 import { fileUploadPath } from "~/shared/asset-client";
+import { assertPublicAssetPathAllowed } from "~/shared/asset-route-guard.server";
 
 // This route serves generic assets without processing
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const basePath = `/cgi/asset/`;
 
   const url = new URL(request.url);
-  const name = decodePathFragment(url.pathname.slice(basePath.length));
+  const rawName = url.pathname.slice(basePath.length);
+  assertPublicAssetPathAllowed({
+    rawName,
+    requestHostname: url.hostname,
+  });
+  const name = decodePathFragment(rawName);
 
   // Allow direct asset access, and from the same origin
   const refererRawUrl = request.headers.get("referer");

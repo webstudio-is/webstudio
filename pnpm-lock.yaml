@@ -442,6 +442,9 @@ importers:
       remix-auth-oauth2:
         specifier: ^2.3.0
         version: 2.3.0(@remix-run/cloudflare@2.16.5(@cloudflare/workers-types@4.20240718.0)(typescript@7.0.2))(@remix-run/node@2.16.5(typescript@7.0.2))(remix-auth@3.7.0(@remix-run/react@2.16.5(react-dom@18.3.0-canary-14898b6a9-20240318(react@18.3.0-canary-14898b6a9-20240318))(react@18.3.0-canary-14898b6a9-20240318)(typescript@7.0.2))(@remix-run/server-runtime@2.16.5(typescript@7.0.2)))
+      replicache:
+        specifier: 15.3.0
+        version: 15.3.0
       shallow-equal:
         specifier: ^3.1.0
         version: 3.1.0
@@ -536,9 +539,6 @@ importers:
       react-test-renderer:
         specifier: 18.3.0-canary-14898b6a9-20240318
         version: 18.3.0-canary-14898b6a9-20240318(react@18.3.0-canary-14898b6a9-20240318)
-      replicache:
-        specifier: 15.2.1
-        version: 15.2.1
       type-fest:
         specifier: ^4.37.0
         version: 4.37.0
@@ -11599,8 +11599,8 @@ packages:
   remove-accents@0.5.0:
     resolution: {integrity: sha512-8g3/Otx1eJaVD12e31UbJj1YzdtVvzH85HV7t+9MJYk/u3XmkOUJ5Ys9wQrf9PCPK8+xn4ymzqYCiZl6QWKn+A==}
 
-  replicache@15.2.1:
-    resolution: {integrity: sha512-FhKA6Icjb7tHoKVslkq2OGGk1QbGqn6NotIaVJv+sD/atbeC6KJ9iS6eDQ7fNwISWc1MMPRuP5qJcw1nP0Dayg==}
+  replicache@15.3.0:
+    resolution: {integrity: sha512-XE9NbpG5bVuJNcj61vzbZBwesNx9q51l6/o0J8wT4v1YZhKoqj9GExwc3pLUYSi/AyrQtkX44wOyrSMLHzFIaA==}
     engines: {node: '>=14.8.0'}
     hasBin: true
 
@@ -22748,7 +22748,7 @@ snapshots:
 
   remove-accents@0.5.0: {}
 
-  replicache@15.2.1:
+  replicache@15.3.0:
     dependencies:
       '@badrap/valita': 0.3.16
       '@rocicorp/lock': 1.0.4

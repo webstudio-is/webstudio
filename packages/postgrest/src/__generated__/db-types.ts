@@ -233,6 +233,7 @@ export type Database = {
           props: string;
           publishStatus: Database["public"]["Enums"]["PublishStatus"];
           resources: string;
+          snapshotKey: string | null;
           styles: string;
           styleSources: string;
           styleSourceSelections: string;
@@ -255,6 +256,7 @@ export type Database = {
           props?: string;
           publishStatus?: Database["public"]["Enums"]["PublishStatus"];
           resources?: string;
+          snapshotKey?: string | null;
           styles?: string;
           styleSources?: string;
           styleSourceSelections?: string;
@@ -277,6 +279,7 @@ export type Database = {
           props?: string;
           publishStatus?: Database["public"]["Enums"]["PublishStatus"];
           resources?: string;
+          snapshotKey?: string | null;
           styles?: string;
           styleSources?: string;
           styleSourceSelections?: string;
@@ -621,10 +624,12 @@ export type Database = {
       };
       Project: {
         Row: {
+          buildSnapshotGcCursor: string | null;
           createdAt: string;
           domain: string;
           id: string;
           isDeleted: boolean;
+          lastBuildSnapshotGcAt: string | null;
           marketplaceApprovalStatus: Database["public"]["Enums"]["MarketplaceApprovalStatus"];
           previewImageAssetId: string | null;
           tags: string[] | null;
@@ -633,10 +638,12 @@ export type Database = {
           workspaceId: string | null;
         };
         Insert: {
+          buildSnapshotGcCursor?: string | null;
           createdAt?: string;
           domain: string;
           id: string;
           isDeleted?: boolean;
+          lastBuildSnapshotGcAt?: string | null;
           marketplaceApprovalStatus?: Database["public"]["Enums"]["MarketplaceApprovalStatus"];
           previewImageAssetId?: string | null;
           tags?: string[] | null;
@@ -645,10 +652,12 @@ export type Database = {
           workspaceId?: string | null;
         };
         Update: {
+          buildSnapshotGcCursor?: string | null;
           createdAt?: string;
           domain?: string;
           id?: string;
           isDeleted?: boolean;
+          lastBuildSnapshotGcAt?: string | null;
           marketplaceApprovalStatus?: Database["public"]["Enums"]["MarketplaceApprovalStatus"];
           previewImageAssetId?: string | null;
           tags?: string[] | null;
@@ -1080,18 +1089,37 @@ export type Database = {
       };
     };
     Functions: {
+      claim_build_snapshot_gc_sweep: {
+        Args: {
+          p_full_pass_cooldown_seconds?: number;
+          p_now?: string;
+          p_project_id: string;
+          p_resume_interval_seconds?: number;
+        };
+        Returns: {
+          claimed: boolean;
+          claimed_at: string | null;
+          cursor: string | null;
+        }[];
+      };
       clone_project: {
         Args: {
           domain: string;
           project_id: string;
+          target_build_id?: string;
+          target_payload?: Json;
+          target_project_id?: string;
+          target_snapshot_key?: string;
           title: string;
           user_id: string;
         };
         Returns: {
+          buildSnapshotGcCursor: string | null;
           createdAt: string;
           domain: string;
           id: string;
           isDeleted: boolean;
+          lastBuildSnapshotGcAt: string | null;
           marketplaceApprovalStatus: Database["public"]["Enums"]["MarketplaceApprovalStatus"];
           previewImageAssetId: string | null;
           tags: string[] | null;

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { createId } from "@webstudio-is/sdk";
 import {
@@ -6,7 +7,15 @@ import {
   AuthorizationError,
   getPlanFeaturesByOwnerId,
 } from "@webstudio-is/trpc-interface/index.server";
-import { createBuild } from "@webstudio-is/project-build/server";
+import {
+  commitBuildSnapshotWrite,
+  createBuild,
+  createBuildSnapshotDocument,
+  createUniqueBuildSnapshotKey,
+  extractBuildPayloadColumns,
+  resolveBuildRowPayload,
+  type BuildRow,
+} from "@webstudio-is/project-build/server";
 import { projectTitle } from "../shared/project-schema";
 import type { MarketplaceApprovalStatus } from "../shared/marketplace-schema";
 import { generateDomain, validateProjectDomain } from "./project-domain";
@@ -85,7 +94,12 @@ export const loadById = async (projectId: string, context: AppContext) => {
   if (data.data === null) {
     throw new ProjectNotFoundError();
   }
-  const { latestStaticBuild, ...project } = data.data;
+  const {
+    latestStaticBuild,
+    lastBuildSnapshotGcAt: _lastBuildSnapshotGcAt,
+    buildSnapshotGcCursor: _buildSnapshotGcCursor,
+    ...project
+  } = data.data;
 
   return {
     ...project,
@@ -393,18 +407,128 @@ export const clone = async (
     }
   }
 
-  const clonedProject = await destinationContext.postgrest.client.rpc(
-    "clone_project",
-    {
-      project_id: projectId,
-      user_id: userId,
-      title: title ?? `${project.title} (copy)`,
-      domain: generateDomain(project.title),
+  const activeBuildStorage =
+    sourceContext.buildStorage ?? destinationContext.buildStorage;
+  let resolvedSourceBuild: (BuildRow & { snapshotKey: string | null }) | undefined;
+  if (activeBuildStorage !== undefined) {
+    const sourceBuildResult = await sourceContext.postgrest.client
+      .from("Build")
+      .select("*")
+      .eq("projectId", projectId)
+      .is("deployment", null)
+      .order("createdAt", { ascending: false })
+      .limit(1);
+    if (sourceBuildResult.error) {
+      throw sourceBuildResult.error;
     }
-  );
+    const sourceBuildRow = sourceBuildResult.data[0];
+    if (sourceBuildRow === undefined) {
+      throw new Error("No dev build found");
+    }
+    const resolved = await resolveBuildRowPayload(
+      sourceBuildRow,
+      activeBuildStorage
+    );
+    resolvedSourceBuild = {
+      ...resolved,
+      snapshotKey: sourceBuildRow.snapshotKey ?? null,
+    };
+  }
 
-  if (clonedProject.error) {
-    throw clonedProject.error;
+  const cloneTitle = title ?? `${project.title} (copy)`;
+  const cloneDomain = generateDomain(project.title);
+  const destStorage = destinationContext.buildStorage;
+  let clonedProjectId: string;
+
+  if (resolvedSourceBuild !== undefined && destStorage?.writeEnabled) {
+    // Stage and readback-verify the destination snapshot BEFORE creating the
+    // cloned Project/Build in one atomic clone_project RPC.
+    const targetProjectId = randomUUID();
+    const targetBuildId = randomUUID();
+    const payload = extractBuildPayloadColumns(resolvedSourceBuild);
+    const snapshotKey = createUniqueBuildSnapshotKey({
+      prefix: destStorage.keyPrefix,
+      projectId: targetProjectId,
+      buildId: targetBuildId,
+      version: 0,
+    });
+    const document = createBuildSnapshotDocument({
+      buildId: targetBuildId,
+      projectId: targetProjectId,
+      version: 0,
+      lastTransactionId: null,
+      payload,
+    });
+
+    const committed = await commitBuildSnapshotWrite<{ id: string }>({
+      context: destinationContext,
+      buildStorage: destStorage,
+      buildId: targetBuildId,
+      snapshotKey,
+      document,
+      runPostCommitGc: false,
+      commit: async (key) => {
+        const result = await destinationContext.postgrest.client.rpc(
+          "clone_project",
+          {
+            project_id: projectId,
+            user_id: userId,
+            title: cloneTitle,
+            domain: cloneDomain,
+            target_project_id: targetProjectId,
+            target_build_id: targetBuildId,
+            target_snapshot_key: key,
+            target_payload: {
+              marketplaceProduct: payload.marketplaceProduct,
+            },
+          }
+        );
+        return {
+          error: result.error,
+          committed: result.error === null && result.data !== null,
+          data: result.data ?? undefined,
+        };
+      },
+    });
+    if (committed.status !== "committed") {
+      throw new Error("Failed to commit cloned Build snapshot");
+    }
+    clonedProjectId = committed.data?.id ?? targetProjectId;
+  } else if (
+    resolvedSourceBuild !== undefined &&
+    resolvedSourceBuild.snapshotKey !== null
+  ) {
+    // Read-only rollback mode cloning an already-migrated Build: materialize
+    // verified SQL columns atomically inside clone_project with snapshotKey = NULL.
+    const payload = extractBuildPayloadColumns(resolvedSourceBuild);
+    const clonedProject = await destinationContext.postgrest.client.rpc(
+      "clone_project",
+      {
+        project_id: projectId,
+        user_id: userId,
+        title: cloneTitle,
+        domain: cloneDomain,
+        target_payload: payload,
+      }
+    );
+    if (clonedProject.error) {
+      throw clonedProject.error;
+    }
+    clonedProjectId = clonedProject.data.id;
+  } else {
+    const clonedProject = await destinationContext.postgrest.client.rpc(
+      "clone_project",
+      {
+        project_id: projectId,
+        user_id: userId,
+        title: cloneTitle,
+        domain: cloneDomain,
+      }
+    );
+    if (clonedProject.error) {
+      throw clonedProject.error;
+    }
+    clonedProjectId = clonedProject.data.id;
   }
 
   if (workspaceCloneTarget !== undefined) {
@@ -414,14 +538,14 @@ export const clone = async (
         workspaceId: workspaceCloneTarget.workspaceId,
         userId: workspaceCloneTarget.projectOwnerUserId,
       })
-      .eq("id", clonedProject.data.id);
+      .eq("id", clonedProjectId);
 
     if (assignResult.error) {
       throw assignResult.error;
     }
   }
 
-  return { id: clonedProject.data.id };
+  return { id: clonedProjectId };
 };
 
 export const updateDomain = async (

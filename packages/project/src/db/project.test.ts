@@ -11,7 +11,15 @@ import {
   type AppContext,
 } from "@webstudio-is/trpc-interface/index.server";
 import { defaultPlanFeatures } from "@webstudio-is/plans";
-import { create, loadById, ProjectNotFoundError } from "./project";
+import { createMemoryJsonObjectStore } from "@webstudio-is/asset-uploader/server";
+import {
+  COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+  createBuildSnapshotDocument,
+  resolveBuildRowPayload,
+  writeAndVerifyBuildSnapshot,
+} from "@webstudio-is/project-build/server";
+import { clone, create, loadById, ProjectNotFoundError } from "./project";
+import { projectRouter } from "../trpc/project-router";
 
 const server = createTestServer();
 
@@ -115,5 +123,358 @@ describe("loadById", () => {
     await expect(loadById("project-1", createContext())).rejects.toMatchObject({
       code: "08006",
     });
+  });
+});
+
+describe("clone & restore — atomic Build snapshot adoption and crash-gap protection", () => {
+  beforeEach(() => {
+    vi.spyOn(authorizeProject, "hasProjectPermit").mockResolvedValue(true);
+    vi.spyOn(authorizeProject, "getProjectPermit").mockResolvedValue("build");
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const createMigratedSourceSetup = async () => {
+    const store = createMemoryJsonObjectStore();
+    const sourceKey = "builds/source-build/v4/tx-4.json";
+    const sourcePayload = {
+      ...COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+      pages: '{"homePage":{"id":"home-source"}}',
+      instances: '[{"id":"root","children":[{"type":"text","value":"hi"}]}]',
+      marketplaceProduct: '{"name":"Cloned Template"}',
+    };
+    await writeAndVerifyBuildSnapshot({
+      store,
+      key: sourceKey,
+      document: createBuildSnapshotDocument({
+        buildId: "source-build",
+        projectId: "source-proj",
+        version: 4,
+        lastTransactionId: "tx-4",
+        payload: sourcePayload,
+      }),
+    });
+
+    const sourceBuildRow = {
+      id: "source-build",
+      projectId: "source-proj",
+      version: 4,
+      lastTransactionId: "tx-4" as string | null,
+      snapshotKey: sourceKey,
+      deployment: null,
+      publishStatus: "PENDING",
+      isCleaned: false,
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+      ...COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+      marketplaceProduct: sourcePayload.marketplaceProduct,
+    };
+
+    return { store, sourceKey, sourcePayload, sourceBuildRow };
+  };
+
+  test("clones a migrated SQL-cleaned Build in ONE atomic clone_project RPC after staging verified R2 snapshot", async () => {
+    const { store, sourceKey, sourcePayload, sourceBuildRow } =
+      await createMigratedSourceSetup();
+
+    let clonedBuildRow: typeof sourceBuildRow | undefined;
+    let buildPatchCalls = 0;
+
+    server.use(
+      db.get("Project", () =>
+        json([
+          {
+            id: "source-proj",
+            title: "Source",
+            userId: "owner-1",
+            workspaceId: null,
+            domain: "source",
+            isDeleted: false,
+            latestStaticBuild: [],
+          },
+        ])
+      ),
+      db.get("Build", () => json([sourceBuildRow])),
+      db.post("rpc/clone_project", async ({ request }) => {
+        const body = (await request.json()) as {
+          target_project_id: string;
+          target_build_id: string;
+          target_snapshot_key: string;
+          target_payload?: { marketplaceProduct?: string };
+        };
+        // Snapshot MUST already exist in R2 before clone_project is invoked
+        expect(store.objects.has(body.target_snapshot_key)).toBe(true);
+        clonedBuildRow = {
+          ...sourceBuildRow,
+          id: body.target_build_id,
+          projectId: body.target_project_id,
+          version: 0,
+          lastTransactionId: null,
+          snapshotKey: body.target_snapshot_key,
+          marketplaceProduct:
+            body.target_payload?.marketplaceProduct ?? "{}",
+        };
+        return json({
+          id: body.target_project_id,
+          title: "Source (copy)",
+          userId: "owner-1",
+          workspaceId: null,
+          domain: "source-copy",
+          isDeleted: false,
+        });
+      }),
+      db.patch("Build", () => {
+        buildPatchCalls += 1;
+        return json([]);
+      })
+    );
+
+    const ctx = {
+      ...createContext(),
+      buildStorage: {
+        store,
+        writeEnabled: true,
+        keyPrefix: "builds",
+      },
+    } as unknown as AppContext;
+
+    const result = await clone({ projectId: "source-proj" }, ctx, ctx);
+    expect(buildPatchCalls).toBe(0);
+    expect(clonedBuildRow).toBeDefined();
+    expect(result).toEqual({ id: clonedBuildRow!.projectId });
+    expect(clonedBuildRow!.snapshotKey).toBeTruthy();
+    expect(clonedBuildRow!.snapshotKey).not.toBe(sourceKey);
+    expect(clonedBuildRow!.snapshotKey).toMatch(
+      new RegExp(
+        `^builds/${clonedBuildRow!.projectId}/${clonedBuildRow!.id}/000000000000/[0-9a-f]{8}\\.json$`
+      )
+    );
+    expect(clonedBuildRow!.snapshotKey).not.toContain("source-proj");
+    expect(clonedBuildRow!.marketplaceProduct).toBe(
+      sourcePayload.marketplaceProduct
+    );
+
+    const resolvedCloned = await resolveBuildRowPayload(
+      clonedBuildRow!,
+      ctx.buildStorage
+    );
+    expect(resolvedCloned.pages).toBe(sourcePayload.pages);
+    expect(resolvedCloned.instances).toBe(sourcePayload.instances);
+  });
+
+  test("clone crash-gap protection: R2 staging failure prevents creating broken project; uncertain RPC error recovers without deleting live snapshot", async () => {
+    const { store, sourceBuildRow } = await createMigratedSourceSetup();
+
+    // Case 1: R2 staging failure must fail BEFORE clone_project RPC is called
+    let cloneRpcCalled = false;
+    const failingPutStore = {
+      ...store,
+      putIfAbsent: async () => {
+        throw new Error("R2 outage during clone");
+      },
+    };
+    server.use(
+      db.get("Project", () =>
+        json([
+          {
+            id: "source-proj",
+            title: "Source",
+            userId: "owner-1",
+            workspaceId: null,
+            domain: "source",
+            isDeleted: false,
+            latestStaticBuild: [],
+          },
+        ])
+      ),
+      db.get("Build", () => json([sourceBuildRow])),
+      db.post("rpc/clone_project", () => {
+        cloneRpcCalled = true;
+        return json({ id: "should-not-create" });
+      })
+    );
+    const failCtx = {
+      ...createContext(),
+      buildStorage: {
+        store: failingPutStore,
+        writeEnabled: true,
+        keyPrefix: "builds",
+      },
+    } as unknown as AppContext;
+    await expect(
+      clone({ projectId: "source-proj" }, failCtx, failCtx)
+    ).rejects.toThrow("R2 outage during clone");
+    expect(cloneRpcCalled).toBe(false);
+
+    // Case 2: clone_project actually commits, then returns HTTP 502 (uncertain) -> recovers without deleting snapshot
+    let committedClonedBuild: typeof sourceBuildRow | undefined;
+    server.use(
+      db.get("Build", ({ request }) => {
+        const url = new URL(request.url);
+        const requestedId = url.searchParams.get("id")?.replace("eq.", "");
+        if (
+          committedClonedBuild !== undefined &&
+          requestedId === committedClonedBuild.id
+        ) {
+          return json([committedClonedBuild]);
+        }
+        return json([sourceBuildRow]);
+      }),
+      db.post("rpc/clone_project", async ({ request }) => {
+        const body = (await request.json()) as {
+          target_project_id: string;
+          target_build_id: string;
+          target_snapshot_key: string;
+        };
+        committedClonedBuild = {
+          ...sourceBuildRow,
+          id: body.target_build_id,
+          projectId: body.target_project_id,
+          version: 0,
+          lastTransactionId: null,
+          snapshotKey: body.target_snapshot_key,
+        };
+        return json({ message: "502 after clone commit" }, { status: 502 });
+      })
+    );
+
+    const okCtx = {
+      ...createContext(),
+      buildStorage: {
+        store,
+        writeEnabled: true,
+        keyPrefix: "builds",
+      },
+    } as unknown as AppContext;
+    const recovered = await clone({ projectId: "source-proj" }, okCtx, okCtx);
+    expect(committedClonedBuild).toBeDefined();
+    expect(recovered).toEqual({ id: committedClonedBuild!.projectId });
+    expect(store.objects.has(committedClonedBuild!.snapshotKey!)).toBe(true);
+  });
+
+  test("restoreDevelopmentBuild stages verified snapshot before single atomic CAS with monotonic version and protects against R2 failure and commit uncertainty", async () => {
+    const store = createMemoryJsonObjectStore();
+    const prodKey = "builds/prod-build/v2/tx-2.json";
+    const prodPayload = {
+      ...COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+      pages: '{"homePage":{"id":"restored-home"}}',
+      instances: '[{"id":"restored-root","children":[]}]',
+      marketplaceProduct: '{"name":"Restored Template"}',
+    };
+    await writeAndVerifyBuildSnapshot({
+      store,
+      key: prodKey,
+      document: createBuildSnapshotDocument({
+        buildId: "prod-build",
+        projectId: "proj-1",
+        version: 2,
+        lastTransactionId: "tx-2",
+        payload: prodPayload,
+      }),
+    });
+
+    const prodRow = {
+      id: "prod-build",
+      projectId: "proj-1",
+      version: 2,
+      lastTransactionId: "tx-2",
+      snapshotKey: prodKey,
+      deployment: '{"destination":"saas","domains":["example.com"]}',
+      publishStatus: "PUBLISHED",
+      isCleaned: false,
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+      ...COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+      marketplaceProduct: prodPayload.marketplaceProduct,
+    };
+
+    let devRow = {
+      ...prodRow,
+      id: "dev-build",
+      version: 5,
+      lastTransactionId: "tx-5",
+      snapshotKey: "builds/dev-build/v5/tx-5.json",
+      deployment: null as string | null,
+    };
+
+    let restoreRpcCalled = false;
+    let simulateUncertain502 = false;
+
+    server.use(
+      db.get("Build", ({ request }) => {
+        const url = new URL(request.url);
+        if (url.searchParams.get("id") === "eq.prod-build") {
+          return json([prodRow]);
+        }
+        return json([devRow]);
+      }),
+      db.post("rpc/restore_development_build", () => {
+        restoreRpcCalled = true;
+        return json("OK");
+      }),
+      db.patch("Build", async ({ request }) => {
+        const patch = (await request.json()) as Partial<typeof devRow>;
+        // Candidate snapshot MUST already exist in R2 before Postgres CAS runs
+        expect(patch.snapshotKey).toBeTruthy();
+        expect(store.objects.has(patch.snapshotKey!)).toBe(true);
+        devRow = { ...devRow, ...patch };
+        if (simulateUncertain502) {
+          return json({ message: "502 after restore commit" }, { status: 502 });
+        }
+        return empty({ headers: { "Content-Range": "0-0/1" } });
+      })
+    );
+
+    // 1. R2 failure before DB commit leaves devRow untouched
+    const failingCtx = {
+      ...createContext(),
+      buildStorage: {
+        store: {
+          ...store,
+          putIfAbsent: async () => {
+            throw new Error("R2 down during restore");
+          },
+        },
+        writeEnabled: true,
+        keyPrefix: "builds",
+      },
+    } as unknown as AppContext;
+    const failCaller = projectRouter.createCaller(failingCtx);
+    const failedRestore = await failCaller.restoreDevelopmentBuild({
+      projectId: "proj-1",
+      fromBuildId: "prod-build",
+    });
+    expect(failedRestore).toMatchObject({ success: false });
+    expect(devRow.version).toBe(5);
+    expect(restoreRpcCalled).toBe(false);
+
+    // 2. Successful restore advances version monotonically (5 -> 6, NOT back to 2)
+    //    and recovers cleanly even when Postgres returns uncertain HTTP 502 after commit
+    simulateUncertain502 = true;
+    const okCtx = {
+      ...createContext(),
+      buildStorage: {
+        store,
+        writeEnabled: true,
+        keyPrefix: "builds",
+      },
+    } as unknown as AppContext;
+    const okCaller = projectRouter.createCaller(okCtx);
+    const restored = await okCaller.restoreDevelopmentBuild({
+      projectId: "proj-1",
+      fromBuildId: "prod-build",
+    });
+    expect(restored).toEqual({ success: true });
+    expect(restoreRpcCalled).toBe(false);
+    expect(devRow.version).toBe(6);
+    expect(devRow.snapshotKey).not.toBe(prodKey);
+    expect(devRow.snapshotKey).toMatch(
+      /^builds\/proj-1\/dev-build\/000000000006\/[0-9a-f]{8}\.json$/
+    );
+    expect(store.objects.has(devRow.snapshotKey!)).toBe(true);
+
+    // Restored dev snapshot verifies cleanly against devRow (buildId="dev-build", version=6)
+    const resolvedDev = await resolveBuildRowPayload(devRow, okCtx.buildStorage);
+    expect(resolvedDev.pages).toBe(prodPayload.pages);
+    expect(resolvedDev.instances).toBe(prodPayload.instances);
   });
 });

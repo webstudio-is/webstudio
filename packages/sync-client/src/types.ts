@@ -7,7 +7,7 @@ export type { RevertedTransaction, Transaction };
 
 export type SyncMessage =
   | { type: "connect"; clientId: string }
-  | { type: "state"; clientId: string; state: unknown }
+  | { type: "state"; clientId: string; state: unknown; force?: boolean }
   | {
       type: "apply";
       clientId: string;
