@@ -21,8 +21,7 @@ import {
 } from "@webstudio-is/asset-uploader/server";
 import {
   commitBuildSnapshotWrite,
-  createBuildSnapshotDocument,
-  createUniqueBuildSnapshotKey,
+  extractBuildPayloadColumns,
   loadDevBuildByProjectId,
 } from "@webstudio-is/project-build/server";
 import {
@@ -419,48 +418,31 @@ export const importPublishedProjectBundle = async (
 
   const buildStorage = ctx.buildStorage;
   if (buildStorage?.writeEnabled) {
-    const snapshotKey = createUniqueBuildSnapshotKey({
-      prefix: buildStorage.keyPrefix,
-      projectId,
-      buildId: build.id,
-      version: nextVersion,
-    });
-    const document = createBuildSnapshotDocument({
-      buildId: build.id,
-      projectId,
-      version: nextVersion,
-      lastTransactionId,
-      payload: {
-        pages: buildUpdate.pages,
-        breakpoints: buildUpdate.breakpoints,
-        styles: buildUpdate.styles,
-        styleSources: buildUpdate.styleSources,
-        styleSourceSelections: buildUpdate.styleSourceSelections,
-        props: buildUpdate.props,
-        dataSources: buildUpdate.dataSources,
-        resources: buildUpdate.resources,
-        instances: buildUpdate.instances,
-        marketplaceProduct: buildUpdate.marketplaceProduct ?? "{}",
-        projectSettings: buildUpdate.projectSettings,
-      },
-    });
-    const dbBuildUpdate = {
-      version: nextVersion,
-      lastTransactionId,
-      updatedAt,
-      snapshotKey,
-      marketplaceProduct: buildUpdate.marketplaceProduct ?? "{}",
-    };
+    const marketplaceProduct = buildUpdate.marketplaceProduct ?? "{}";
     const committed = await commitBuildSnapshotWrite({
       context: ctx,
       buildStorage,
       buildId: build.id,
-      snapshotKey,
-      document,
-      commit: async () => {
+      projectId,
+      version: nextVersion,
+      lastTransactionId,
+      payload: extractBuildPayloadColumns({
+        ...buildUpdate,
+        marketplaceProduct,
+      }),
+      commit: async (snapshotKey) => {
         const update = await ctx.postgrest.client
           .from("Build")
-          .update(dbBuildUpdate, { count: "exact" })
+          .update(
+            {
+              version: nextVersion,
+              lastTransactionId,
+              updatedAt,
+              snapshotKey,
+              marketplaceProduct,
+            },
+            { count: "exact" }
+          )
           .match({
             id: build.id,
             projectId,

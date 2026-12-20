@@ -10,8 +10,6 @@ import {
 import {
   commitBuildSnapshotWrite,
   createBuild,
-  createBuildSnapshotDocument,
-  createUniqueBuildSnapshotKey,
   extractBuildPayloadColumns,
   resolveBuildRowPayload,
   type BuildRow,
@@ -539,26 +537,15 @@ export const clone = async (
     const targetProjectId = randomUUID();
     const targetBuildId = randomUUID();
     const payload = extractBuildPayloadColumns(resolvedSourceBuild);
-    const snapshotKey = createUniqueBuildSnapshotKey({
-      prefix: destStorage.keyPrefix,
-      projectId: targetProjectId,
-      buildId: targetBuildId,
-      version: 0,
-    });
-    const document = createBuildSnapshotDocument({
-      buildId: targetBuildId,
-      projectId: targetProjectId,
-      version: 0,
-      lastTransactionId: null,
-      payload,
-    });
 
     const committed = await commitBuildSnapshotWrite<{ id: string }>({
       context: destinationContext,
       buildStorage: destStorage,
       buildId: targetBuildId,
-      snapshotKey,
-      document,
+      projectId: targetProjectId,
+      version: 0,
+      lastTransactionId: null,
+      payload,
       runPostCommitGc: false,
       commit: async (key) => {
         const result = await destinationContext.postgrest.client.rpc(
@@ -587,28 +574,10 @@ export const clone = async (
       throw new Error("Failed to commit cloned Build snapshot");
     }
     clonedProjectId = committed.data?.id ?? targetProjectId;
-  } else if (
-    resolvedSourceBuild !== undefined &&
-    resolvedSourceBuild.snapshotKey !== null
-  ) {
-    // Read-only rollback mode cloning an already-migrated Build: materialize
-    // verified SQL columns atomically inside clone_project with snapshotKey = NULL.
-    const payload = extractBuildPayloadColumns(resolvedSourceBuild);
-    const clonedProject = await destinationContext.postgrest.client.rpc(
-      "clone_project",
-      {
-        project_id: projectId,
-        user_id: userId,
-        title: cloneTitle,
-        domain: cloneDomain,
-        target_payload: payload,
-      }
-    );
-    if (clonedProject.error) {
-      throw clonedProject.error;
-    }
-    clonedProjectId = clonedProject.data.id;
   } else {
+    // When cloning an already-migrated Build in read-only rollback mode,
+    // materialize verified SQL columns atomically inside clone_project with
+    // snapshotKey = NULL; otherwise preserve the standard legacy SQL clone.
     const clonedProject = await destinationContext.postgrest.client.rpc(
       "clone_project",
       {
@@ -616,6 +585,10 @@ export const clone = async (
         user_id: userId,
         title: cloneTitle,
         domain: cloneDomain,
+        ...(resolvedSourceBuild !== undefined &&
+        resolvedSourceBuild.snapshotKey !== null
+          ? { target_payload: extractBuildPayloadColumns(resolvedSourceBuild) }
+          : {}),
       }
     );
     if (clonedProject.error) {

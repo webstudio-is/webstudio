@@ -388,6 +388,41 @@ const applyAuthorizedEntries = async ({
   };
 };
 
+export const loadContentModeCapabilitiesForEntries = async ({
+  build,
+  projectId,
+  entries,
+  context,
+}: {
+  build: Parameters<typeof createContentModeCapabilities>[0];
+  projectId: string;
+  entries: readonly PatchEntry[];
+  context: AppContext;
+}) => {
+  const capabilities = createContentModeCapabilities({
+    pages: build.pages,
+    instances: build.instances,
+    props: build.props,
+    styleSources: build.styleSources,
+    styleSourceSelections: build.styleSourceSelections,
+    styles: build.styles,
+    breakpoints: build.breakpoints,
+  });
+  if (
+    entries.some(({ transaction }) =>
+      transaction.payload.some(({ namespace }) => namespace === "assetFolders")
+    )
+  ) {
+    const folders = await loadAssetFoldersByProject(projectId, context, {
+      skipPermissionsCheck: true,
+    });
+    capabilities.assetFolders = new Map(
+      folders.map((folder) => [folder.id, folder])
+    );
+  }
+  return capabilities;
+};
+
 export const applyPatchRequest = async (
   context: AppContext,
   patch: NormalizedPatchRequest
@@ -399,34 +434,12 @@ export const applyPatchRequest = async (
     patch,
     async () => {
       const build = await loadBuildForContentMode(context, patch.buildId);
-      const capabilities = createContentModeCapabilities({
-        pages: build.pages,
-        instances: build.instances,
-        props: build.props,
-        styleSources: build.styleSources,
-        styleSourceSelections: build.styleSourceSelections,
-        styles: build.styles,
-        breakpoints: build.breakpoints,
+      return await loadContentModeCapabilitiesForEntries({
+        build,
+        projectId: patch.projectId,
+        entries: patch.entries,
+        context,
       });
-      if (
-        patch.entries.some(({ transaction }) =>
-          transaction.payload.some(
-            ({ namespace }) => namespace === "assetFolders"
-          )
-        )
-      ) {
-        const folders = await loadAssetFoldersByProject(
-          patch.projectId,
-          context,
-          {
-            skipPermissionsCheck: true,
-          }
-        );
-        capabilities.assetFolders = new Map(
-          folders.map((folder) => [folder.id, folder])
-        );
-      }
-      return capabilities;
     }
   );
   const build =

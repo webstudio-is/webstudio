@@ -8,28 +8,31 @@ import {
 } from "@webstudio-is/postgrest/testing";
 import type { AppContext } from "@webstudio-is/trpc-interface/index.server";
 import {
+  BuildSnapshotUnavailableError,
+  COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+  __testing__,
+  cleanupMigratedBuildSqlPayload,
+  commitBuildSnapshotWrite,
+  migrateLegacyBuildToSnapshot,
+  resolveBuildRowPayload,
+  runResumableBuildBackfillBatch,
+  type BuildRow,
+} from "./build-snapshot";
+
+const {
   BUILD_SNAPSHOT_GC_FULL_PASS_COOLDOWN_SECONDS,
   BUILD_SNAPSHOT_GC_GRACE_PERIOD_MS,
   BUILD_SNAPSHOT_GC_RESUME_INTERVAL_SECONDS,
-  BuildSnapshotUnavailableError,
-  COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
-  cleanupMigratedBuildSqlPayload,
-  commitBuildSnapshotWrite,
   createBuildSnapshotDocument,
-  createBuildSnapshotKey,
   createBuildSnapshotsPrefix,
   createProjectSnapshotsPrefix,
   createUniqueBuildSnapshotKey,
   formatSnapshotVersion,
   isDefinitivePostgresRejectionError,
-  migrateLegacyBuildToSnapshot,
   parseAndVerifyBuildSnapshot,
-  resolveBuildRowPayload,
   runOpportunisticBuildSnapshotGc,
-  runResumableBuildBackfillBatch,
   writeAndVerifyBuildSnapshot,
-  type BuildRow,
-} from "./build-snapshot";
+} = __testing__;
 
 const server = createTestServer();
 
@@ -82,7 +85,7 @@ describe("build-snapshot", () => {
 
   test("present snapshotKey resolves verified object payload instead of stale SQL columns", async () => {
     const store = createMemoryJsonObjectStore();
-    const key = createBuildSnapshotKey({
+    const key = createUniqueBuildSnapshotKey({
       prefix: "builds",
       projectId: "project-1",
       buildId: "build-1",
@@ -480,13 +483,6 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
   test("never deletes committed R2 object on uncertain PostgREST error after Postgres actually committed, and recovers via probe", async () => {
     const store = createMemoryJsonObjectStore();
     const key = "builds/build-1/v4/tx-4-abc12345.json";
-    const doc = createBuildSnapshotDocument({
-      buildId: "build-1",
-      projectId: "project-1",
-      version: 4,
-      lastTransactionId: "tx-4",
-      payload: COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
-    });
     let row = createLegacyRow({ version: 3, snapshotKey: null });
     let deleteCount = 0;
     const trackedStore = {
@@ -507,8 +503,11 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
       context,
       buildStorage: context.buildStorage!,
       buildId: "build-1",
+      projectId: "project-1",
+      version: 4,
+      lastTransactionId: "tx-4",
+      payload: COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
       snapshotKey: key,
-      document: doc,
       commit: async (candidateKey) => {
         // Simulate Postgres actually committing before HTTP response drops with 502/network error
         row = {
@@ -534,13 +533,6 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
   test("leaves candidate in R2 when uncertain error occurs and probe still sees expectedVersion (slow UPDATE may still be in-flight)", async () => {
     const store = createMemoryJsonObjectStore();
     const key = "builds/build-1/v4/tx-4-inflight.json";
-    const doc = createBuildSnapshotDocument({
-      buildId: "build-1",
-      projectId: "project-1",
-      version: 4,
-      lastTransactionId: "tx-4",
-      payload: COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
-    });
     const row = createLegacyRow({ version: 3, snapshotKey: null });
     const context = createContext(store, true);
 
@@ -551,8 +543,11 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
         context,
         buildStorage: context.buildStorage!,
         buildId: "build-1",
+        projectId: "project-1",
+        version: 4,
+        lastTransactionId: "tx-4",
+        payload: COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
         snapshotKey: key,
-        document: doc,
         commit: async () => ({
           error: { message: "upstream timeout" },
           count: null,
@@ -569,16 +564,10 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
     const candidateKey = "builds/build-1/v4/committed-then-published.json";
     const laterDevKey = "builds/build-1/v5/later-dev.json";
     store.objects.set(laterDevKey, '{"later":true}');
-    const doc = createBuildSnapshotDocument({
-      buildId: "build-1",
-      projectId: "project-1",
-      version: 4,
-      lastTransactionId: "tx-4",
-      payload: {
-        ...COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
-        pages: '{"homePage":{"id":"published-v4"}}',
-      },
-    });
+    const payload = {
+      ...COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+      pages: '{"homePage":{"id":"published-v4"}}',
+    };
     let devRow = createLegacyRow({ version: 3, snapshotKey: null });
     let prodRow: BuildRow | undefined;
     let deleteCount = 0;
@@ -601,8 +590,11 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
         context,
         buildStorage: context.buildStorage!,
         buildId: "build-1",
+        projectId: "project-1",
+        version: 4,
+        lastTransactionId: "tx-4",
+        payload,
         snapshotKey: candidateKey,
-        document: doc,
         commit: async (key) => {
           // 1. Timed-out write commits v4 with candidateKey on dev row.
           // 2. Publish copies candidateKey onto a production Build row.
@@ -640,21 +632,17 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
   test("deletes candidate immediately on definitive CAS loss (count === 0) and definitive PostgreSQL SQLSTATE rejection", async () => {
     const store = createMemoryJsonObjectStore();
     const context = createContext(store, true);
-    const doc = createBuildSnapshotDocument({
-      buildId: "build-1",
-      projectId: "project-1",
-      version: 4,
-      lastTransactionId: "tx-4",
-      payload: COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
-    });
 
     const casKey = "builds/build-1/v4/cas-loser.json";
     const casResult = await commitBuildSnapshotWrite({
       context,
       buildStorage: context.buildStorage!,
       buildId: "build-1",
+      projectId: "project-1",
+      version: 4,
+      lastTransactionId: "tx-4",
+      payload: COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
       snapshotKey: casKey,
-      document: doc,
       commit: async () => ({ error: null, count: 0 }),
     });
     expect(casResult).toEqual({ status: "conflict" });
@@ -666,8 +654,11 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
         context,
         buildStorage: context.buildStorage!,
         buildId: "build-1",
+        projectId: "project-1",
+        version: 4,
+        lastTransactionId: "tx-4",
+        payload: COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
         snapshotKey: rejectKey,
-        document: doc,
         commit: async () => ({
           error: { code: "23505", message: "duplicate key value" },
           count: null,
@@ -680,7 +671,7 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
 
 describe("canonical project-scoped snapshot keys", () => {
   test("formats builds/{projectId}/{buildId}/{version12}/{attemptId}.json with 12-digit numeric sorting and 8-hex attempt suffix", () => {
-    const key = createBuildSnapshotKey({
+    const key = createUniqueBuildSnapshotKey({
       projectId: "project-1",
       buildId: "build-1",
       version: 42,
@@ -724,7 +715,7 @@ describe("canonical project-scoped snapshot keys", () => {
 
   test("strictly validates key segments, version bounds, attemptId format, and 1024-byte max length", () => {
     expect(() =>
-      createBuildSnapshotKey({
+      createUniqueBuildSnapshotKey({
         projectId: "../escape",
         buildId: "build-1",
         version: 1,
@@ -733,7 +724,7 @@ describe("canonical project-scoped snapshot keys", () => {
     ).toThrow(/projectId/);
 
     expect(() =>
-      createBuildSnapshotKey({
+      createUniqueBuildSnapshotKey({
         projectId: "project-1",
         buildId: "build/nested",
         version: 1,
@@ -742,7 +733,7 @@ describe("canonical project-scoped snapshot keys", () => {
     ).toThrow(/buildId/);
 
     expect(() =>
-      createBuildSnapshotKey({
+      createUniqueBuildSnapshotKey({
         prefix: "builds/../other",
         projectId: "project-1",
         buildId: "build-1",
@@ -752,7 +743,7 @@ describe("canonical project-scoped snapshot keys", () => {
     ).toThrow(/prefix/);
 
     expect(() =>
-      createBuildSnapshotKey({
+      createUniqueBuildSnapshotKey({
         projectId: "project-1",
         buildId: "build-1",
         version: -1,
@@ -761,7 +752,7 @@ describe("canonical project-scoped snapshot keys", () => {
     ).toThrow(/version/);
 
     expect(() =>
-      createBuildSnapshotKey({
+      createUniqueBuildSnapshotKey({
         projectId: "project-1",
         buildId: "build-1",
         version: 1_000_000_000_000,
@@ -770,7 +761,7 @@ describe("canonical project-scoped snapshot keys", () => {
     ).toThrow(/version/);
 
     expect(() =>
-      createBuildSnapshotKey({
+      createUniqueBuildSnapshotKey({
         projectId: "project-1",
         buildId: "build-1",
         version: 1,
@@ -783,7 +774,7 @@ describe("canonical project-scoped snapshot keys", () => {
       (_, idx) => `seg${idx}_${"a".repeat(100)}`
     ).join("/");
     expect(() =>
-      createBuildSnapshotKey({
+      createUniqueBuildSnapshotKey({
         prefix: hugePrefix,
         projectId: "project-1",
         buildId: "build-1",
@@ -890,7 +881,7 @@ describe("runOpportunisticBuildSnapshotGc — bounded project-scoped no-schedule
     const oldTime = new Date(
       baseTime.getTime() - BUILD_SNAPSHOT_GC_GRACE_PERIOD_MS - 60_000
     );
-    const orphanKey = createBuildSnapshotKey({
+    const orphanKey = createUniqueBuildSnapshotKey({
       projectId: "project-1",
       buildId: "build-1",
       version: 1,
@@ -959,14 +950,14 @@ describe("runOpportunisticBuildSnapshotGc — bounded project-scoped no-schedule
     );
 
     const keys = [1, 2, 3, 4, 5].map((version) =>
-      createBuildSnapshotKey({
+      createUniqueBuildSnapshotKey({
         projectId: "project-1",
         buildId: "build-1",
         version,
         attemptId: `${version}`.repeat(8),
       })
     );
-    const otherProjectKey = createBuildSnapshotKey({
+    const otherProjectKey = createUniqueBuildSnapshotKey({
       projectId: "project-2",
       buildId: "build-9",
       version: 1,
@@ -1060,7 +1051,7 @@ describe("runOpportunisticBuildSnapshotGc — bounded project-scoped no-schedule
     expect(projects.get("project-1")?.buildSnapshotGcCursor).toBeNull();
 
     // Add a newly aged orphan after wrap to verify 24h full-pass cooldown vs 1h resume
-    const laterOrphan = createBuildSnapshotKey({
+    const laterOrphan = createUniqueBuildSnapshotKey({
       projectId: "project-1",
       buildId: "build-1",
       version: 6,
@@ -1106,32 +1097,32 @@ describe("runOpportunisticBuildSnapshotGc — bounded project-scoped no-schedule
     const hoursAgo = (hours: number) =>
       new Date(now.getTime() - hours * 60 * 60 * 1000);
 
-    const liveDevKey = createBuildSnapshotKey({
+    const liveDevKey = createUniqueBuildSnapshotKey({
       projectId: "project-1",
       buildId: "dev-build",
       version: 10,
       attemptId: "aaaaaaaa",
     });
     // Production build row may share a snapshotKey originally written under dev-build
-    const liveProdSharedKey = createBuildSnapshotKey({
+    const liveProdSharedKey = createUniqueBuildSnapshotKey({
       projectId: "project-1",
       buildId: "dev-build",
       version: 4,
       attemptId: "bbbbbbbb",
     });
-    const youngOrphanKey = createBuildSnapshotKey({
+    const youngOrphanKey = createUniqueBuildSnapshotKey({
       projectId: "project-1",
       buildId: "dev-build",
       version: 9,
       attemptId: "cccccccc",
     });
-    const exact24hOrphanKey = createBuildSnapshotKey({
+    const exact24hOrphanKey = createUniqueBuildSnapshotKey({
       projectId: "project-1",
       buildId: "dev-build",
       version: 3,
       attemptId: "dddddddd",
     });
-    const oldOrphanKey = createBuildSnapshotKey({
+    const oldOrphanKey = createUniqueBuildSnapshotKey({
       projectId: "project-1",
       buildId: "dev-build",
       version: 1,
@@ -1202,13 +1193,13 @@ describe("runOpportunisticBuildSnapshotGc — bounded project-scoped no-schedule
     const oldTime = new Date(
       now.getTime() - BUILD_SNAPSHOT_GC_GRACE_PERIOD_MS - 3_600_000
     );
-    const cursorKey = createBuildSnapshotKey({
+    const cursorKey = createUniqueBuildSnapshotKey({
       projectId: "project-1",
       buildId: "build-1",
       version: 1,
       attemptId: "11111111",
     });
-    const nextOrphanKey = createBuildSnapshotKey({
+    const nextOrphanKey = createUniqueBuildSnapshotKey({
       projectId: "project-1",
       buildId: "build-1",
       version: 2,
@@ -1223,26 +1214,22 @@ describe("runOpportunisticBuildSnapshotGc — bounded project-scoped no-schedule
         json({ message: "GC gate temporarily unavailable" }, { status: 503 })
       )
     );
-    const committedKey = createBuildSnapshotKey({
+    const committedKey = createUniqueBuildSnapshotKey({
       projectId: "project-1",
       buildId: "build-1",
       version: 4,
       attemptId: "44444444",
-    });
-    const doc = createBuildSnapshotDocument({
-      buildId: "build-1",
-      projectId: "project-1",
-      version: 4,
-      lastTransactionId: "tx-4",
-      payload: COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
     });
     const gcContext = createContext(store, true, true);
     const committed = await commitBuildSnapshotWrite({
       context: gcContext,
       buildStorage: gcContext.buildStorage!,
       buildId: "build-1",
+      projectId: "project-1",
+      version: 4,
+      lastTransactionId: "tx-4",
+      payload: COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
       snapshotKey: committedKey,
-      document: doc,
       commit: async () => ({ error: null, count: 1 }),
     });
     expect(committed).toEqual({
@@ -1314,7 +1301,7 @@ describe("runOpportunisticBuildSnapshotGc — bounded project-scoped no-schedule
 
 describe("build-snapshot sync.payloadVersion validation", () => {
   test("validates sync.payloadVersion strictly while keeping legacy snapshots without payloadVersion hash-compatible", () => {
-    const key = createBuildSnapshotKey({
+    const key = createUniqueBuildSnapshotKey({
       projectId: "project-1",
       buildId: "build-1",
       version: 5,

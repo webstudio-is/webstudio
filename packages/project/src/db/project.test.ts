@@ -14,9 +14,8 @@ import { defaultPlanFeatures } from "@webstudio-is/plans";
 import { createMemoryJsonObjectStore } from "@webstudio-is/asset-uploader/server";
 import {
   COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
-  createBuildSnapshotDocument,
+  commitBuildSnapshotWrite,
   resolveBuildRowPayload,
-  writeAndVerifyBuildSnapshot,
 } from "@webstudio-is/project-build/server";
 import { clone, create, loadById, ProjectNotFoundError } from "./project";
 import { projectRouter } from "../trpc/project-router";
@@ -675,16 +674,17 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
       instances: '[{"id":"root","children":[{"type":"text","value":"hi"}]}]',
       marketplaceProduct: '{"name":"Cloned Template"}',
     };
-    await writeAndVerifyBuildSnapshot({
-      store,
-      key: sourceKey,
-      document: createBuildSnapshotDocument({
-        buildId: "source-build",
-        projectId: "source-proj",
-        version: 4,
-        lastTransactionId: "tx-4",
-        payload: sourcePayload,
-      }),
+    await commitBuildSnapshotWrite({
+      context: createContext(),
+      buildStorage: { store, writeEnabled: true, keyPrefix: "builds" },
+      buildId: "source-build",
+      projectId: "source-proj",
+      version: 4,
+      lastTransactionId: "tx-4",
+      payload: sourcePayload,
+      snapshotKey: sourceKey,
+      runPostCommitGc: false,
+      commit: async () => ({ error: null, committed: true }),
     });
 
     const sourceBuildRow = {
@@ -892,16 +892,17 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
       instances: '[{"id":"restored-root","children":[]}]',
       marketplaceProduct: '{"name":"Restored Template"}',
     };
-    await writeAndVerifyBuildSnapshot({
-      store,
-      key: prodKey,
-      document: createBuildSnapshotDocument({
-        buildId: "prod-build",
-        projectId: "proj-1",
-        version: 2,
-        lastTransactionId: "tx-2",
-        payload: prodPayload,
-      }),
+    await commitBuildSnapshotWrite({
+      context: createContext(),
+      buildStorage: { store, writeEnabled: true, keyPrefix: "builds" },
+      buildId: "prod-build",
+      projectId: "proj-1",
+      version: 2,
+      lastTransactionId: "tx-2",
+      payload: prodPayload,
+      snapshotKey: prodKey,
+      runPostCommitGc: false,
+      commit: async () => ({ error: null, committed: true }),
     });
 
     const prodRow = {

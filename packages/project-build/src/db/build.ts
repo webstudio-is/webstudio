@@ -56,8 +56,6 @@ import {
 import {
   COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
   commitBuildSnapshotWrite,
-  createBuildSnapshotDocument,
-  createUniqueBuildSnapshotKey,
   resolveBuildRowPayload,
 } from "./build-snapshot";
 
@@ -354,25 +352,14 @@ export const createBuild = async (
 
   const buildStorage = context.buildStorage;
   if (buildStorage?.writeEnabled) {
-    const document = createBuildSnapshotDocument({
+    await commitBuildSnapshotWrite({
+      context,
+      buildStorage,
       buildId,
       projectId: props.projectId,
       version: 0,
       lastTransactionId: null,
       payload,
-    });
-    const snapshotKey = createUniqueBuildSnapshotKey({
-      prefix: buildStorage.keyPrefix,
-      projectId: props.projectId,
-      buildId,
-      version: 0,
-    });
-    await commitBuildSnapshotWrite({
-      context,
-      buildStorage,
-      buildId,
-      snapshotKey,
-      document,
       beforeCommit: props.beforeCommit,
       runPostCommitGc: false,
       commit: async (key) => {

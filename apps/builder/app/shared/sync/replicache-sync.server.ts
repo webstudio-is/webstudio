@@ -11,12 +11,10 @@ import {
   type BuildPatchTransaction,
 } from "@webstudio-is/project/index.server";
 import {
-  COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
   commitBuildSnapshotWrite,
-  createBuildSnapshotDocument,
   createEmptyBuildSnapshotSyncState,
-  createUniqueBuildSnapshotKey,
   extractBuildPayloadColumns,
+  loadRawDatabaseBuildRow,
   loadVerifiedBuildSnapshotForRow,
   migrateLegacyBuildToSnapshot,
   type BuildRow,
@@ -24,14 +22,11 @@ import {
   type BuildSnapshotSyncState,
   type BuildSyncConflict,
 } from "@webstudio-is/project-build/server";
-import { loadAssetFoldersByProject } from "@webstudio-is/asset-uploader/server";
 import { stripRevisePatchesFromPayload } from "@webstudio-is/sync-client";
 import { createAssetClient } from "~/shared/asset-client";
 import { validatePageCopyGuard } from "./page-copy-guard.server";
-import {
-  authorizePatchEntries,
-  createContentModeCapabilities,
-} from "./patch/patch-auth.server";
+import { authorizePatchEntries } from "./patch/patch-auth.server";
+import { loadContentModeCapabilitiesForEntries } from "./patch/patch-service.server";
 import type { NormalizedPatchRequest } from "./patch/patch-normalize.server";
 
 export const REPLICACHE_BUILD_MUTATOR_NAME = "applyBuildTransaction" as const;
@@ -82,43 +77,6 @@ const applyBuildTransactionArgsSchema = z.object({
   baseVersion: z.number().int().nonnegative(),
 });
 
-// Lightweight in-process poke pubsub (no Durable Object). Multi-instance
-// deployments fall back cleanly to Replicache pull-after-push and pullInterval.
-type BuildPokeListener = (event: { buildId: string; version: number }) => void;
-const buildPokeListeners = new Map<string, Set<BuildPokeListener>>();
-
-export const subscribeBuildPoke = (
-  buildId: string,
-  listener: BuildPokeListener
-) => {
-  let listeners = buildPokeListeners.get(buildId);
-  if (listeners === undefined) {
-    listeners = new Set();
-    buildPokeListeners.set(buildId, listeners);
-  }
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) {
-      buildPokeListeners.delete(buildId);
-    }
-  };
-};
-
-export const notifyBuildPoke = (buildId: string, version: number) => {
-  const listeners = buildPokeListeners.get(buildId);
-  if (listeners === undefined) {
-    return;
-  }
-  for (const listener of listeners) {
-    try {
-      listener({ buildId, version });
-    } catch (error) {
-      console.warn("[replicache-sync] poke listener error:", error);
-    }
-  }
-};
-
 const getActorIdentity = (context: AppContext): string => {
   if (context.authorization.type === "user") {
     return `user:${context.authorization.userId}`;
@@ -131,25 +89,6 @@ const getActorIdentity = (context: AppContext): string => {
     return `token:${tokenHash}`;
   }
   throw new AuthorizationError("Unauthorized Replicache client");
-};
-
-const loadRawDatabaseBuild = async (
-  context: AppContext,
-  buildId: string
-): Promise<BuildRow> => {
-  const result = await context.postgrest.client
-    .from("Build")
-    .select("*")
-    .eq("id", buildId);
-  if (result.error) {
-    throw result.error;
-  }
-  if (result.data.length !== 1) {
-    throw new Error(
-      `Results contain ${result.data.length} row(s) requires 1 row`
-    );
-  }
-  return result.data[0];
 };
 
 const assertBuildBelongsToProject = (row: BuildRow, projectId: string) => {
@@ -204,26 +143,15 @@ const commitSyncMetadataOnly = async ({
   }
 
   const nextVersion = row.version + 1;
-  const snapshotKey = createUniqueBuildSnapshotKey({
-    prefix: buildStorage.keyPrefix,
-    projectId: row.projectId,
-    buildId: row.id,
-    version: nextVersion,
-  });
-  const document = createBuildSnapshotDocument({
+  const result = await commitBuildSnapshotWrite({
+    context,
+    buildStorage,
     buildId: row.id,
     projectId: row.projectId,
     version: nextVersion,
     lastTransactionId: row.lastTransactionId,
     payload,
     sync: nextSync,
-  });
-  const result = await commitBuildSnapshotWrite({
-    context,
-    buildStorage,
-    buildId: row.id,
-    snapshotKey,
-    document,
     commit: async (key) => {
       const update = await context.postgrest.client
         .from("Build")
@@ -304,7 +232,7 @@ export const handleReplicachePush = async ({
     let handled = false;
 
     for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt += 1) {
-      let row = await loadRawDatabaseBuild(context, buildId);
+      let row = await loadRawDatabaseBuildRow(context, buildId);
       assertBuildBelongsToProject(row, projectId);
       latestCommittedVersion = row.version;
 
@@ -318,7 +246,7 @@ export const handleReplicachePush = async ({
         if (migration.status === "conflict") {
           continue;
         }
-        row = await loadRawDatabaseBuild(context, buildId);
+        row = await loadRawDatabaseBuildRow(context, buildId);
       }
 
       const currentSnapshot = await loadVerifiedBuildSnapshotForRow(
@@ -383,7 +311,6 @@ export const handleReplicachePush = async ({
         });
         if (committed.committed) {
           latestCommittedVersion = committed.version;
-          notifyBuildPoke(buildId, committed.version);
         }
         return committed.committed;
       };
@@ -456,7 +383,6 @@ export const handleReplicachePush = async ({
             continue;
           }
           latestCommittedVersion = committed.version;
-          notifyBuildPoke(buildId, committed.version);
           handled = true;
           break;
         }
@@ -494,32 +420,13 @@ export const handleReplicachePush = async ({
       const { authorized, rejected } = await authorizePatchEntries(
         context,
         normalizedPatch,
-        async () => {
-          const capabilities = createContentModeCapabilities({
-            pages: resolvedRow.pages,
-            instances: resolvedRow.instances,
-            props: resolvedRow.props,
-            styleSources: resolvedRow.styleSources,
-            styleSourceSelections: resolvedRow.styleSourceSelections,
-            styles: resolvedRow.styles,
-            breakpoints: resolvedRow.breakpoints,
-          });
-          if (
-            transaction.payload.some(
-              ({ namespace }) => namespace === "assetFolders"
-            )
-          ) {
-            const folders = await loadAssetFoldersByProject(
-              projectId,
-              context,
-              { skipPermissionsCheck: true }
-            );
-            capabilities.assetFolders = new Map(
-              folders.map((folder) => [folder.id, folder])
-            );
-          }
-          return capabilities;
-        }
+        async () =>
+          await loadContentModeCapabilitiesForEntries({
+            build: resolvedRow,
+            projectId,
+            entries: normalizedPatch.entries,
+            context,
+          })
       );
 
       if (rejected.length > 0 || authorized.length === 0) {
@@ -602,7 +509,6 @@ export const handleReplicachePush = async ({
       }
 
       latestCommittedVersion = patchResult.version;
-      notifyBuildPoke(buildId, patchResult.version);
       handled = true;
       break;
     }
@@ -646,7 +552,7 @@ export const handleReplicachePull = async ({
     throw new AuthorizationError("You don't have access to this project");
   }
 
-  let row = await loadRawDatabaseBuild(context, buildId);
+  let row = await loadRawDatabaseBuildRow(context, buildId);
   assertBuildBelongsToProject(row, projectId);
 
   // If writeEnabled is active and the caller can edit, transparently migrate a
@@ -666,7 +572,7 @@ export const handleReplicachePull = async ({
           context,
           buildId,
         });
-        row = await loadRawDatabaseBuild(context, buildId);
+        row = await loadRawDatabaseBuildRow(context, buildId);
         if (
           outcome.status !== "conflict" ||
           (row.snapshotKey !== null && row.snapshotKey !== undefined)
@@ -731,9 +637,4 @@ export const handleReplicachePull = async ({
     lastMutationIDChanges: unchanged ? {} : sync.lastMutationIDs,
     patch,
   };
-};
-
-export const __testing__ = {
-  COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
-  buildConflictKey,
 };

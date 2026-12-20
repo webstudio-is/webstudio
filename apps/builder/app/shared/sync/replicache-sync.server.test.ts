@@ -32,7 +32,6 @@ import {
   REPLICACHE_BUILD_MUTATOR_NAME,
   handleReplicachePull,
   handleReplicachePush,
-  subscribeBuildPoke,
 } from "./replicache-sync.server";
 
 const server = createTestServer();
@@ -367,14 +366,149 @@ describe("Replicache + R2 Build staging flow", () => {
     const store = createMemoryJsonObjectStore();
     const context = createAppContext({ store, writeEnabled: true });
 
-    const pokes: Array<{ buildId: string; version: number }> = [];
-    const unsubscribe = subscribeBuildPoke("build-1", (event) =>
-      pokes.push(event)
+    // 1. First pull migrates legacy Postgres row into confirmed R2 snapshot
+    const firstPull = await handleReplicachePull({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pullVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-1",
+        clientGroupID: "cg-1",
+        cookie: null,
+      },
+    });
+    expect(firstPull.cookie).toEqual({ order: 0, version: 0 });
+    expect(mockDb.getRow().snapshotKey).toMatch(
+      /^builds\/project-1\/build-1\/000000000000\/[0-9a-f]{8}\.json$/
     );
+    expect(store.objects.size).toBe(1);
 
-    try {
-      // 1. First pull migrates legacy Postgres row into confirmed R2 snapshot
-      const firstPull = await handleReplicachePull({
+    // 2. Push two consecutive mutations from same client
+    const pushResult = await handleReplicachePush({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pushVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-1",
+        clientGroupID: "cg-1",
+        mutations: [
+          {
+            id: 1,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-1",
+            timestamp: 1,
+            args: {
+              baseVersion: 0,
+              transaction: {
+                id: "tx-1",
+                payload: [
+                  {
+                    namespace: "props",
+                    patches: [
+                      {
+                        op: "add",
+                        path: ["prop-1"],
+                        value: {
+                          id: "prop-1",
+                          instanceId: "child-a",
+                          name: "title",
+                          type: "string",
+                          value: "First",
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+          {
+            id: 2,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-1",
+            timestamp: 2,
+            args: {
+              baseVersion: 0,
+              transaction: {
+                id: "tx-2",
+                payload: [
+                  {
+                    namespace: "props",
+                    patches: [
+                      {
+                        op: "replace",
+                        path: ["prop-1", "value"],
+                        value: "Second",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+
+    expect(pushResult).toEqual({ status: "ok", version: 2 });
+    expect(mockDb.getRow().version).toBe(2);
+    expect(mockDb.getRow().lastTransactionId).toBe("tx-2");
+
+    // 3. Duplicate retry of already committed push is strictly idempotent
+    const duplicateResult = await handleReplicachePush({
+      context,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pushVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-1",
+        clientGroupID: "cg-1",
+        mutations: [
+          {
+            id: 2,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-1",
+            timestamp: 2,
+            args: {
+              baseVersion: 0,
+              transaction: {
+                id: "tx-2",
+                payload: [],
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(duplicateResult).toEqual({ status: "ok", version: 2 });
+    expect(mockDb.getRow().version).toBe(2);
+
+    // 4. Safe gradual SQL cleanup clears SQL payload columns after verifying R2 snapshot
+    const cleaned = await cleanupMigratedBuildSqlPayload({
+      context,
+      buildId: "build-1",
+    });
+    expect(cleaned.status).toBe("cleaned");
+    expect(mockDb.getRow().props).toBe("[]");
+
+    // 5. Standard Build loader still reads verified R2 payload
+    const loaded = await loadDevBuildByProjectId(context, "project-1");
+    expect(loaded.props.find((p) => p.id === "prop-1")).toMatchObject({
+      value: "Second",
+    });
+
+    // 6. Missing R2 object with present snapshotKey fails visibly instead of returning stale SQL
+    store.objects.delete(mockDb.getRow().snapshotKey!);
+    await expect(loadDevBuildByProjectId(context, "project-1")).rejects.toThrow(
+      BuildSnapshotUnavailableError
+    );
+    await expect(
+      handleReplicachePull({
         context,
         projectId: "project-1",
         buildId: "build-1",
@@ -385,156 +519,8 @@ describe("Replicache + R2 Build staging flow", () => {
           clientGroupID: "cg-1",
           cookie: null,
         },
-      });
-      expect(firstPull.cookie).toEqual({ order: 0, version: 0 });
-      expect(mockDb.getRow().snapshotKey).toMatch(
-        /^builds\/project-1\/build-1\/000000000000\/[0-9a-f]{8}\.json$/
-      );
-      expect(store.objects.size).toBe(1);
-
-      // 2. Push two consecutive mutations from same client
-      const pushResult = await handleReplicachePush({
-        context,
-        projectId: "project-1",
-        buildId: "build-1",
-        request: {
-          pushVersion: 1,
-          schemaVersion: "1",
-          profileID: "p-1",
-          clientGroupID: "cg-1",
-          mutations: [
-            {
-              id: 1,
-              name: REPLICACHE_BUILD_MUTATOR_NAME,
-              clientID: "client-1",
-              timestamp: 1,
-              args: {
-                baseVersion: 0,
-                transaction: {
-                  id: "tx-1",
-                  payload: [
-                    {
-                      namespace: "props",
-                      patches: [
-                        {
-                          op: "add",
-                          path: ["prop-1"],
-                          value: {
-                            id: "prop-1",
-                            instanceId: "child-a",
-                            name: "title",
-                            type: "string",
-                            value: "First",
-                          },
-                        },
-                      ],
-                    },
-                  ],
-                },
-              },
-            },
-            {
-              id: 2,
-              name: REPLICACHE_BUILD_MUTATOR_NAME,
-              clientID: "client-1",
-              timestamp: 2,
-              args: {
-                baseVersion: 0,
-                transaction: {
-                  id: "tx-2",
-                  payload: [
-                    {
-                      namespace: "props",
-                      patches: [
-                        {
-                          op: "replace",
-                          path: ["prop-1", "value"],
-                          value: "Second",
-                        },
-                      ],
-                    },
-                  ],
-                },
-              },
-            },
-          ],
-        },
-      });
-
-      expect(pushResult).toEqual({ status: "ok", version: 2 });
-      expect(mockDb.getRow().version).toBe(2);
-      expect(mockDb.getRow().lastTransactionId).toBe("tx-2");
-      expect(pokes).toEqual([
-        { buildId: "build-1", version: 1 },
-        { buildId: "build-1", version: 2 },
-      ]);
-
-      // 3. Duplicate retry of already committed push is strictly idempotent
-      const duplicateResult = await handleReplicachePush({
-        context,
-        projectId: "project-1",
-        buildId: "build-1",
-        request: {
-          pushVersion: 1,
-          schemaVersion: "1",
-          profileID: "p-1",
-          clientGroupID: "cg-1",
-          mutations: [
-            {
-              id: 2,
-              name: REPLICACHE_BUILD_MUTATOR_NAME,
-              clientID: "client-1",
-              timestamp: 2,
-              args: {
-                baseVersion: 0,
-                transaction: {
-                  id: "tx-2",
-                  payload: [],
-                },
-              },
-            },
-          ],
-        },
-      });
-      expect(duplicateResult).toEqual({ status: "ok", version: 2 });
-      expect(mockDb.getRow().version).toBe(2);
-
-      // 4. Safe gradual SQL cleanup clears SQL payload columns after verifying R2 snapshot
-      const cleaned = await cleanupMigratedBuildSqlPayload({
-        context,
-        buildId: "build-1",
-      });
-      expect(cleaned.status).toBe("cleaned");
-      expect(mockDb.getRow().props).toBe("[]");
-
-      // 5. Standard Build loader still reads verified R2 payload
-      const loaded = await loadDevBuildByProjectId(context, "project-1");
-      expect(loaded.props.find((p) => p.id === "prop-1")).toMatchObject({
-        value: "Second",
-      });
-
-      // 6. Missing R2 object with present snapshotKey fails visibly instead of returning stale SQL
-      store.objects.delete(mockDb.getRow().snapshotKey!);
-      await expect(
-        loadDevBuildByProjectId(context, "project-1")
-      ).rejects.toThrow(BuildSnapshotUnavailableError);
-      await expect(
-        handleReplicachePull({
-          context,
-          projectId: "project-1",
-          buildId: "build-1",
-          request: {
-            pullVersion: 1,
-            schemaVersion: "1",
-            profileID: "p-1",
-            clientGroupID: "cg-1",
-            cookie: null,
-          },
-        })
-      ).rejects.toThrow(BuildSnapshotUnavailableError);
-    } finally {
-      unsubscribe();
-    }
+      })
+    ).rejects.toThrow(BuildSnapshotUnavailableError);
   });
 
   test("rejects stale concurrent array replacement loudly instead of silently clobbering Instance.children[0]", async () => {

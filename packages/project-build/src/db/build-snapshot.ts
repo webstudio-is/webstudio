@@ -27,7 +27,7 @@ export type BuildPayloadColumn =
 
 export type BuildPayloadColumns = Pick<BuildRow, BuildPayloadColumn>;
 
-export const COMPACT_CLEANED_NON_MARKETPLACE_SQL_PAYLOAD: Omit<
+const COMPACT_CLEANED_NON_MARKETPLACE_SQL_PAYLOAD: Omit<
   BuildPayloadColumns,
   "marketplaceProduct"
 > = {
@@ -107,9 +107,7 @@ export const createEmptyBuildSnapshotSyncState =
     conflicts: {},
   });
 
-export const computeBuildPayloadSha256 = (
-  payload: BuildPayloadColumns
-): string => {
+const computeBuildPayloadSha256 = (payload: BuildPayloadColumns): string => {
   const hash = createHash("sha256");
   for (const column of BUILD_SNAPSHOT_PAYLOAD_COLUMNS) {
     hash.update(column);
@@ -123,9 +121,7 @@ export const computeBuildPayloadSha256 = (
 const sortRecordEntries = <T>(record: Record<string, T>) =>
   Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
-export const computeBuildSyncSha256 = (
-  sync: BuildSnapshotSyncState
-): string => {
+const computeBuildSyncSha256 = (sync: BuildSnapshotSyncState): string => {
   const canonical = {
     clientGroupUsers: sortRecordEntries(sync.clientGroupUsers),
     lastMutationIDs: sortRecordEntries(sync.lastMutationIDs),
@@ -162,22 +158,11 @@ export const extractBuildPayloadColumns = (
   projectSettings: row.projectSettings,
 });
 
-const CLEANABLE_BUILD_SQL_COLUMNS = [
-  "pages",
-  "breakpoints",
-  "styles",
-  "styleSources",
-  "styleSourceSelections",
-  "props",
-  "dataSources",
-  "resources",
-  "instances",
-  "projectSettings",
-] as const;
+const CLEANABLE_BUILD_SQL_COLUMNS = Object.keys(
+  COMPACT_CLEANED_NON_MARKETPLACE_SQL_PAYLOAD
+) as Array<keyof typeof COMPACT_CLEANED_NON_MARKETPLACE_SQL_PAYLOAD>;
 
-export const isCompactCleanedBuildSqlPayload = (
-  row: BuildPayloadColumns
-): boolean =>
+const isCompactCleanedBuildSqlPayload = (row: BuildPayloadColumns): boolean =>
   CLEANABLE_BUILD_SQL_COLUMNS.every(
     (column) =>
       row[column] === COMPACT_CLEANED_NON_MARKETPLACE_SQL_PAYLOAD[column]
@@ -185,9 +170,9 @@ export const isCompactCleanedBuildSqlPayload = (
 
 const SNAPSHOT_KEY_SEGMENT_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const SNAPSHOT_ATTEMPT_ID_PATTERN = /^[0-9a-f]{8}$/;
-export const SNAPSHOT_VERSION_DIGITS = 12;
-export const MAX_SNAPSHOT_VERSION = 999_999_999_999;
-export const MAX_SNAPSHOT_KEY_BYTES = 1024;
+const SNAPSHOT_VERSION_DIGITS = 12;
+const MAX_SNAPSHOT_VERSION = 999_999_999_999;
+const MAX_SNAPSHOT_KEY_BYTES = 1024;
 
 const validateSnapshotKeySegment = (value: string, label: string): string => {
   if (!SNAPSHOT_KEY_SEGMENT_PATTERN.test(value)) {
@@ -207,7 +192,7 @@ const normalizeSnapshotKeyPrefix = (prefix = "builds"): string => {
     .join("/");
 };
 
-export const formatSnapshotVersion = (version: number): string => {
+const formatSnapshotVersion = (version: number): string => {
   if (
     !Number.isInteger(version) ||
     !Number.isSafeInteger(version) ||
@@ -221,8 +206,7 @@ export const formatSnapshotVersion = (version: number): string => {
   return String(version).padStart(SNAPSHOT_VERSION_DIGITS, "0");
 };
 
-export const generateSnapshotAttemptId = (): string =>
-  randomBytes(4).toString("hex");
+const generateSnapshotAttemptId = (): string => randomBytes(4).toString("hex");
 
 const validateSnapshotAttemptId = (attemptId: string): string => {
   if (!SNAPSHOT_ATTEMPT_ID_PATTERN.test(attemptId)) {
@@ -233,7 +217,7 @@ const validateSnapshotAttemptId = (attemptId: string): string => {
   return attemptId;
 };
 
-export const createProjectSnapshotsPrefix = ({
+const createProjectSnapshotsPrefix = ({
   prefix = "builds",
   projectId,
 }: {
@@ -245,7 +229,7 @@ export const createProjectSnapshotsPrefix = ({
   return `${basePrefix}/${validProjectId}/`;
 };
 
-export const createBuildSnapshotsPrefix = ({
+const createBuildSnapshotsPrefix = ({
   prefix = "builds",
   projectId,
   buildId,
@@ -259,18 +243,23 @@ export const createBuildSnapshotsPrefix = ({
   return `${projectPrefix}${validBuildId}/`;
 };
 
-export const createBuildSnapshotKey = ({
+/**
+ * Generates an immutable project-scoped key with an 8-hex random attempt
+ * suffix so concurrent writers or retries never share the same object key and
+ * CAS-loser orphan cleanup cannot delete a winning writer's committed snapshot.
+ */
+const createUniqueBuildSnapshotKey = ({
   prefix = "builds",
   projectId,
   buildId,
   version,
-  attemptId,
+  attemptId = generateSnapshotAttemptId(),
 }: {
   prefix?: string;
   projectId: string;
   buildId: string;
   version: number;
-  attemptId: string;
+  attemptId?: string;
 }): string => {
   const buildPrefix = createBuildSnapshotsPrefix({
     prefix,
@@ -288,33 +277,7 @@ export const createBuildSnapshotKey = ({
   return key;
 };
 
-/**
- * Generates an immutable project-scoped key with an 8-hex random attempt
- * suffix so concurrent writers or retries never share the same object key and
- * CAS-loser orphan cleanup cannot delete a winning writer's committed snapshot.
- */
-export const createUniqueBuildSnapshotKey = ({
-  prefix = "builds",
-  projectId,
-  buildId,
-  version,
-  attemptId = generateSnapshotAttemptId(),
-}: {
-  prefix?: string;
-  projectId: string;
-  buildId: string;
-  version: number;
-  attemptId?: string;
-}): string =>
-  createBuildSnapshotKey({
-    prefix,
-    projectId,
-    buildId,
-    version,
-    attemptId,
-  });
-
-export const createBuildSnapshotDocument = ({
+const createBuildSnapshotDocument = ({
   buildId,
   projectId,
   version,
@@ -455,7 +418,7 @@ const parseStrictSyncState = (
   };
 };
 
-export const parseAndVerifyBuildSnapshot = ({
+const parseAndVerifyBuildSnapshot = ({
   raw,
   expected,
   snapshotKey,
@@ -615,7 +578,7 @@ export const parseAndVerifyBuildSnapshot = ({
   };
 };
 
-export const writeAndVerifyBuildSnapshot = async ({
+const writeAndVerifyBuildSnapshot = async ({
   store,
   key,
   document,
@@ -658,7 +621,7 @@ export const writeAndVerifyBuildSnapshot = async ({
   });
 };
 
-export const deleteBuildSnapshotBestEffort = async (
+const deleteBuildSnapshotBestEffort = async (
   store: BuildSnapshotObjectStore | undefined,
   key: string | undefined
 ): Promise<void> => {
@@ -681,7 +644,7 @@ export const deleteBuildSnapshotBestEffort = async (
 // where commit outcome is uncertain.
 const DEFINITIVE_POSTGRES_REJECTION_SQLSTATE = /^(22|23|42|P0)[0-9A-Z]{3}$/;
 
-export const isDefinitivePostgresRejectionError = (error: unknown): boolean => {
+const isDefinitivePostgresRejectionError = (error: unknown): boolean => {
   if (typeof error !== "object" || error === null || !("code" in error)) {
     return false;
   }
@@ -692,7 +655,7 @@ export const isDefinitivePostgresRejectionError = (error: unknown): boolean => {
   );
 };
 
-export type AuthoritativeBuildPointer = {
+type AuthoritativeBuildPointer = {
   id: string;
   projectId: string;
   version: number;
@@ -700,7 +663,7 @@ export type AuthoritativeBuildPointer = {
   snapshotKey: string | null;
 };
 
-export const probeAuthoritativeBuildPointer = async ({
+const probeAuthoritativeBuildPointer = async ({
   context,
   buildId,
 }: {
@@ -770,10 +733,10 @@ export type BuildSnapshotWriteResult<TCommitData = undefined> =
  *    by a production Build row, and then been superseded on the dev row before
  *    the probe ran).
  */
-export const BUILD_SNAPSHOT_GC_RESUME_INTERVAL_SECONDS = 60 * 60;
-export const BUILD_SNAPSHOT_GC_FULL_PASS_COOLDOWN_SECONDS = 24 * 60 * 60;
-export const BUILD_SNAPSHOT_GC_GRACE_PERIOD_MS = 24 * 60 * 60 * 1000;
-export const BUILD_SNAPSHOT_GC_PAGE_SIZE = 1000;
+const BUILD_SNAPSHOT_GC_RESUME_INTERVAL_SECONDS = 60 * 60;
+const BUILD_SNAPSHOT_GC_FULL_PASS_COOLDOWN_SECONDS = 24 * 60 * 60;
+const BUILD_SNAPSHOT_GC_GRACE_PERIOD_MS = 24 * 60 * 60 * 1000;
+const BUILD_SNAPSHOT_GC_PAGE_SIZE = 1000;
 
 const LIVE_SNAPSHOT_KEYS_PAGE_SIZE = 1000;
 const MAX_LIVE_SNAPSHOT_KEY_PAGES = 50;
@@ -875,7 +838,7 @@ const loadLiveProjectSnapshotKeys = async ({
  * - Never throws: cleanup errors are logged and never fail or roll back an
  *   already committed Build write.
  */
-export const runOpportunisticBuildSnapshotGc = async ({
+const runOpportunisticBuildSnapshotGc = async ({
   context,
   buildStorage,
   projectId,
@@ -1058,8 +1021,12 @@ export const commitBuildSnapshotWrite = async <TCommitData = undefined>({
   context,
   buildStorage,
   buildId,
+  projectId,
+  version,
+  lastTransactionId,
+  payload,
+  sync,
   snapshotKey,
-  document,
   beforeCommit,
   commit,
   runPostCommitGc = true,
@@ -1067,17 +1034,38 @@ export const commitBuildSnapshotWrite = async <TCommitData = undefined>({
   context: AppContext;
   buildStorage: BuildStorageContext;
   buildId: string;
-  snapshotKey: string;
-  document: BuildSnapshotDocument;
+  projectId: string;
+  version: number;
+  lastTransactionId: string | null;
+  payload: BuildPayloadColumns;
+  sync?: BuildSnapshotSyncState;
+  snapshotKey?: string;
   beforeCommit?: () => Promise<void>;
   commit: (
     snapshotKey: string
   ) => Promise<BuildSnapshotCommitOutcome<TCommitData>>;
   runPostCommitGc?: boolean;
 }): Promise<BuildSnapshotWriteResult<TCommitData>> => {
+  const resolvedSnapshotKey =
+    snapshotKey ??
+    createUniqueBuildSnapshotKey({
+      prefix: buildStorage.keyPrefix,
+      projectId,
+      buildId,
+      version,
+    });
+  const document = createBuildSnapshotDocument({
+    buildId,
+    projectId,
+    version,
+    lastTransactionId,
+    payload,
+    sync,
+  });
+
   await writeAndVerifyBuildSnapshot({
     store: buildStorage.store,
-    key: snapshotKey,
+    key: resolvedSnapshotKey,
     document,
   });
 
@@ -1087,15 +1075,47 @@ export const commitBuildSnapshotWrite = async <TCommitData = undefined>({
     } catch (error) {
       // Postgres commit has not been issued yet; deleting the uncommitted
       // candidate is strictly safe.
-      await deleteBuildSnapshotBestEffort(buildStorage.store, snapshotKey);
+      await deleteBuildSnapshotBestEffort(
+        buildStorage.store,
+        resolvedSnapshotKey
+      );
       throw error;
     }
   }
 
+  const finalizeCommit = async (
+    result:
+      | { committedVersion: number; recovered: false; data?: TCommitData }
+      | { committedVersion: number; recovered: true }
+  ): Promise<BuildSnapshotWriteResult<TCommitData>> => {
+    if (runPostCommitGc && buildStorage.gcEnabled === true) {
+      await runOpportunisticBuildSnapshotGc({
+        context,
+        buildStorage,
+        projectId,
+        protectedSnapshotKeys: [resolvedSnapshotKey],
+      });
+    }
+    return result.recovered
+      ? {
+          status: "committed",
+          snapshotKey: resolvedSnapshotKey,
+          version: result.committedVersion,
+          recovered: true,
+        }
+      : {
+          status: "committed",
+          snapshotKey: resolvedSnapshotKey,
+          version: result.committedVersion,
+          recovered: false,
+          data: result.data,
+        };
+  };
+
   let outcome: BuildSnapshotCommitOutcome<TCommitData> | undefined;
   let commitError: unknown;
   try {
-    outcome = await commit(snapshotKey);
+    outcome = await commit(resolvedSnapshotKey);
   } catch (error) {
     commitError = error;
   }
@@ -1103,24 +1123,17 @@ export const commitBuildSnapshotWrite = async <TCommitData = undefined>({
   if (commitError === undefined && outcome !== undefined) {
     if (outcome.error === null || outcome.error === undefined) {
       if (outcome.committed === true || outcome.count === 1) {
-        if (runPostCommitGc && buildStorage.gcEnabled === true) {
-          await runOpportunisticBuildSnapshotGc({
-            context,
-            buildStorage,
-            projectId: document.projectId,
-            protectedSnapshotKeys: [snapshotKey],
-          });
-        }
-        return {
-          status: "committed",
-          snapshotKey,
-          version: document.version,
+        return await finalizeCommit({
+          committedVersion: version,
           recovered: false,
           data: outcome.data,
-        };
+        });
       }
       if (outcome.count === 0) {
-        await deleteBuildSnapshotBestEffort(buildStorage.store, snapshotKey);
+        await deleteBuildSnapshotBestEffort(
+          buildStorage.store,
+          resolvedSnapshotKey
+        );
         return { status: "conflict" };
       }
       commitError = new Error("Build commit returned indeterminate row count");
@@ -1130,7 +1143,10 @@ export const commitBuildSnapshotWrite = async <TCommitData = undefined>({
   }
 
   if (isDefinitivePostgresRejectionError(commitError)) {
-    await deleteBuildSnapshotBestEffort(buildStorage.store, snapshotKey);
+    await deleteBuildSnapshotBestEffort(
+      buildStorage.store,
+      resolvedSnapshotKey
+    );
     throw commitError;
   }
 
@@ -1140,21 +1156,11 @@ export const commitBuildSnapshotWrite = async <TCommitData = undefined>({
   // because the timed-out write may have committed, been adopted by a
   // production Build row, and then been superseded on the dev row before probe.
   const probed = await probeAuthoritativeBuildPointer({ context, buildId });
-  if (probed !== undefined && probed.snapshotKey === snapshotKey) {
-    if (runPostCommitGc && buildStorage.gcEnabled === true) {
-      await runOpportunisticBuildSnapshotGc({
-        context,
-        buildStorage,
-        projectId: document.projectId,
-        protectedSnapshotKeys: [snapshotKey],
-      });
-    }
-    return {
-      status: "committed",
-      snapshotKey,
-      version: probed.version,
+  if (probed !== undefined && probed.snapshotKey === resolvedSnapshotKey) {
+    return await finalizeCommit({
+      committedVersion: probed.version,
       recovered: true,
-    };
+    });
   }
   throw commitError;
 };
@@ -1234,7 +1240,7 @@ export const resolveBuildRowPayload = async <
   return next;
 };
 
-const loadRawDatabaseBuildRow = async (
+export const loadRawDatabaseBuildRow = async (
   context: AppContext,
   buildId: string
 ): Promise<BuildRow> => {
@@ -1300,26 +1306,18 @@ export const migrateLegacyBuildToSnapshot = async ({
     };
   }
 
-  const document = createBuildSnapshotDocument({
-    buildId: row.id,
-    projectId: row.projectId,
-    version: row.version,
-    lastTransactionId: row.lastTransactionId,
-    payload: extractBuildPayloadColumns(row),
-  });
-  const snapshotKey = createUniqueBuildSnapshotKey({
-    prefix: buildStorage.keyPrefix,
-    projectId: row.projectId,
-    buildId: row.id,
-    version: row.version,
-  });
-
+  const payload = extractBuildPayloadColumns(row);
   if (dryRun) {
     return {
       status: "would_migrate",
       buildId: row.id,
       version: row.version,
-      snapshotKey,
+      snapshotKey: createUniqueBuildSnapshotKey({
+        prefix: buildStorage.keyPrefix,
+        projectId: row.projectId,
+        buildId: row.id,
+        version: row.version,
+      }),
     };
   }
 
@@ -1327,8 +1325,10 @@ export const migrateLegacyBuildToSnapshot = async ({
     context,
     buildStorage,
     buildId: row.id,
-    snapshotKey,
-    document,
+    projectId: row.projectId,
+    version: row.version,
+    lastTransactionId: row.lastTransactionId,
+    payload,
     commit: async (key) => {
       const update = await context.postgrest.client
         .from("Build")
@@ -1564,4 +1564,29 @@ export const runResumableBuildBackfillBatch = async ({
   }
 
   return result;
+};
+
+export const __testing__ = {
+  BUILD_SNAPSHOT_GC_FULL_PASS_COOLDOWN_SECONDS,
+  BUILD_SNAPSHOT_GC_GRACE_PERIOD_MS,
+  BUILD_SNAPSHOT_GC_PAGE_SIZE,
+  BUILD_SNAPSHOT_GC_RESUME_INTERVAL_SECONDS,
+  MAX_SNAPSHOT_KEY_BYTES,
+  MAX_SNAPSHOT_VERSION,
+  SNAPSHOT_VERSION_DIGITS,
+  computeBuildPayloadSha256,
+  computeBuildSyncSha256,
+  createBuildSnapshotDocument,
+  createBuildSnapshotsPrefix,
+  createProjectSnapshotsPrefix,
+  createUniqueBuildSnapshotKey,
+  deleteBuildSnapshotBestEffort,
+  formatSnapshotVersion,
+  generateSnapshotAttemptId,
+  isCompactCleanedBuildSqlPayload,
+  isDefinitivePostgresRejectionError,
+  parseAndVerifyBuildSnapshot,
+  probeAuthoritativeBuildPointer,
+  runOpportunisticBuildSnapshotGc,
+  writeAndVerifyBuildSnapshot,
 };

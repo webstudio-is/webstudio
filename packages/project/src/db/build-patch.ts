@@ -11,8 +11,6 @@ import { parseConfig } from "@webstudio-is/project-build/persistence";
 import {
   BUILD_SNAPSHOT_PAYLOAD_COLUMNS,
   commitBuildSnapshotWrite,
-  createBuildSnapshotDocument,
-  createUniqueBuildSnapshotKey,
   extractBuildPayloadColumns,
   loadRawBuildById,
   loadVerifiedBuildSnapshotForRow,
@@ -180,12 +178,6 @@ export const patchLoadedBuild = async (
       version: result.nextVersion,
     };
 
-    const snapshotKey = createUniqueBuildSnapshotKey({
-      prefix: buildStorage.keyPrefix,
-      projectId,
-      buildId,
-      version: result.nextVersion,
-    });
     const syncState: BuildSnapshotSyncState | undefined =
       nextSyncState !== undefined
         ? nextSyncState
@@ -195,33 +187,28 @@ export const patchLoadedBuild = async (
               ...existingSnapshot.sync,
               payloadVersion: result.nextVersion,
             };
-    const document = createBuildSnapshotDocument({
+
+    const committed = await commitBuildSnapshotWrite({
+      context,
+      buildStorage,
       buildId,
       projectId,
       version: result.nextVersion,
       lastTransactionId: buildUpdate.lastTransactionId ?? null,
       payload: extractBuildPayloadColumns(mergedBuildRow),
       sync: syncState,
-    });
-    const dbUpdate: Database["public"]["Tables"]["Build"]["Update"] = {
-      version: result.nextVersion,
-      lastTransactionId: buildUpdate.lastTransactionId,
-      updatedAt: buildUpdate.updatedAt,
-      snapshotKey,
-      // Keep marketplaceProduct in Postgres so ApprovedMarketplaceProduct SQL view stays current.
-      ...(buildUpdate.marketplaceProduct !== undefined
-        ? { marketplaceProduct: buildUpdate.marketplaceProduct }
-        : {}),
-    };
-
-    const committed = await commitBuildSnapshotWrite({
-      context,
-      buildStorage,
-      buildId,
-      snapshotKey,
-      document,
       beforeCommit: applyAssetAndFolderMutations,
-      commit: async () => {
+      commit: async (snapshotKey) => {
+        const dbUpdate: Database["public"]["Tables"]["Build"]["Update"] = {
+          version: result.nextVersion,
+          lastTransactionId: buildUpdate.lastTransactionId,
+          updatedAt: buildUpdate.updatedAt,
+          snapshotKey,
+          // Keep marketplaceProduct in Postgres so ApprovedMarketplaceProduct SQL view stays current.
+          ...(buildUpdate.marketplaceProduct !== undefined
+            ? { marketplaceProduct: buildUpdate.marketplaceProduct }
+            : {}),
+        };
         const update = await context.postgrest.client
           .from("Build")
           .update(dbUpdate, { count: "exact" })

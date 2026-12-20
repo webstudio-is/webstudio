@@ -14,8 +14,6 @@ import { getExtraPaidSeats } from "@webstudio-is/plans/index.server";
 import {
   COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
   commitBuildSnapshotWrite,
-  createBuildSnapshotDocument,
-  createUniqueBuildSnapshotKey,
   extractBuildPayloadColumns,
   resolveBuildRowPayload,
 } from "@webstudio-is/project-build/server";
@@ -258,25 +256,14 @@ export const projectRouter = router({
             const updatedAt = new Date().toISOString();
 
             if (buildStorage.writeEnabled) {
-              const snapshotKey = createUniqueBuildSnapshotKey({
-                prefix: buildStorage.keyPrefix,
-                projectId: devBuild.projectId,
-                buildId: devBuild.id,
-                version: nextVersion,
-              });
-              const document = createBuildSnapshotDocument({
+              const committed = await commitBuildSnapshotWrite({
+                context: ctx,
+                buildStorage,
                 buildId: devBuild.id,
                 projectId: devBuild.projectId,
                 version: nextVersion,
                 lastTransactionId: null,
                 payload,
-              });
-              const committed = await commitBuildSnapshotWrite({
-                context: ctx,
-                buildStorage,
-                buildId: devBuild.id,
-                snapshotKey,
-                document,
                 commit: async (key) => {
                   const update = await ctx.postgrest.client
                     .from("Build")
