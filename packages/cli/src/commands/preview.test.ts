@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { promisify } from "node:util";
 import {
   mkdir,
@@ -18,6 +19,7 @@ import { expect, test, vi } from "vitest";
 import { createPublishedProjectBundleFixture } from "@webstudio-is/protocol/fixtures";
 import {
   ensurePreviewDependencies,
+  execSupervisedPreviewInstall,
   buildPreparedPreview,
   createPreviewCleanupError,
   getNodeModulesSearchPaths,
@@ -534,6 +536,18 @@ test("uses junctions for generated preview dependencies on windows", async () =>
   );
 });
 
+const writeFakeNpmPackage = async (directory: string, script: string) => {
+  const bin = join(directory, "bin");
+  const cli = join(bin, "npm-cli.js");
+  await mkdir(bin, { recursive: true });
+  await writeFile(
+    join(directory, "package.json"),
+    JSON.stringify({ name: "npm", bin: { npm: "bin/npm-cli.js" } })
+  );
+  await writeFile(cli, script);
+  return cli;
+};
+
 test.each([
   {
     name: "npm" as const,
@@ -938,7 +952,7 @@ test("reports signal and timeout details when preview dependency install is term
   );
 });
 
-test.each([
+const packageManagerProcessCases = [
   {
     name: "signal",
     nodeExecPath: (_directory: string) => process.execPath,
@@ -951,7 +965,9 @@ test.each([
     script: "process.exit(1);\n",
     diagnostics: "package-manager process error ENOENT.",
   },
-])(
+].filter(({ name }) => process.platform !== "win32" || name !== "signal");
+
+test.each(packageManagerProcessCases)(
   "preserves a real package-manager $name through the preview supervisor",
   async ({ nodeExecPath, script, diagnostics }) => {
     const directory = await mkdtemp(
@@ -960,18 +976,12 @@ test.each([
     try {
       const previewDirectory = join(directory, "preview");
       const npmDirectory = join(directory, "npm");
-      const npmCliPath = join(npmDirectory, "bin", "npm-cli.js");
       await mkdir(previewDirectory, { recursive: true });
-      await mkdir(join(npmDirectory, "bin"), { recursive: true });
       await writeFile(
         join(previewDirectory, "package.json"),
         JSON.stringify({ dependencies: { vite: "1.0.0" } })
       );
-      await writeFile(
-        join(npmDirectory, "package.json"),
-        JSON.stringify({ name: "npm", bin: { npm: "bin/npm-cli.js" } })
-      );
-      await writeFile(npmCliPath, script);
+      const npmCliPath = await writeFakeNpmPackage(npmDirectory, script);
 
       await expect(
         ensurePreviewDependencies(previewDirectory, {
@@ -986,14 +996,164 @@ test.each([
   }
 );
 
+test.skipIf(process.platform === "win32")(
+  "rejects an install when its supervisor is terminated by a signal",
+  async () => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "webstudio-preview-install-owner-signal-")
+    );
+    const fakeNpmDirectory = join(directory, "fake-npm");
+    const supervisorPidFile = join(directory, "supervisor-pid");
+    let install: Promise<unknown> | undefined;
+    try {
+      const fakeNpmCli = await writeFakeNpmPackage(
+        fakeNpmDirectory,
+        [
+          'const { renameSync, writeFileSync } = require("node:fs");',
+          `writeFileSync(${JSON.stringify(`${supervisorPidFile}.tmp`)}, String(process.ppid));`,
+          `renameSync(${JSON.stringify(`${supervisorPidFile}.tmp`)}, ${JSON.stringify(supervisorPidFile)});`,
+          "setInterval(() => {}, 1000);",
+        ].join("\n")
+      );
+      await writeFile(
+        join(directory, "package.json"),
+        JSON.stringify({ dependencies: { vite: "1.0.0" } })
+      );
+
+      install = ensurePreviewDependencies(directory, {
+        npmExecPath: fakeNpmCli,
+        installTimeoutMs: 5_000,
+      });
+      let supervisorPid: number | undefined;
+      const deadline = Date.now() + 3_000;
+      while (supervisorPid === undefined && Date.now() < deadline) {
+        supervisorPid = await readFile(supervisorPidFile, "utf8")
+          .then(Number)
+          .then((pid) =>
+            Number.isSafeInteger(pid) && pid > 0 ? pid : undefined
+          )
+          .catch(() => undefined);
+        if (supervisorPid === undefined) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      }
+      expect(supervisorPid).toBeGreaterThan(1);
+      process.kill(supervisorPid!, "SIGTERM");
+
+      await expect(install).rejects.toThrow(
+        "package-manager process terminated by signal SIGKILL"
+      );
+    } finally {
+      await install?.catch(() => undefined);
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+);
+
+test("does not infer install success from a supervisor zero exit without a child result", async () => {
+  const createFakeSupervisor = () => {
+    const child = new EventEmitter() as EventEmitter & {
+      connected: boolean;
+      stdout: EventEmitter;
+      stderr: EventEmitter;
+      disconnect: () => void;
+      kill: () => boolean;
+    };
+    child.connected = true;
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.disconnect = () => {
+      child.connected = false;
+      child.emit("disconnect");
+    };
+    child.kill = () => true;
+    return child;
+  };
+
+  const silentSupervisor = createFakeSupervisor();
+  const missingResultInstall = execSupervisedPreviewInstall(
+    "npm",
+    ["install"],
+    { cwd: "/tmp/preview", env: {}, timeout: 5_000 },
+    () => silentSupervisor as unknown as ChildProcess
+  );
+  queueMicrotask(() => {
+    silentSupervisor.stdout.emit("close");
+    silentSupervisor.stderr.emit("close");
+    silentSupervisor.disconnect();
+    silentSupervisor.emit("exit", 0, null);
+  });
+  await expect(missingResultInstall).rejects.toMatchObject({
+    code: null,
+    signal: null,
+    killed: false,
+    message: expect.stringContaining(
+      "exited without reporting the package-manager result"
+    ),
+  });
+
+  const completedSupervisor = createFakeSupervisor();
+  const succeededInstall = execSupervisedPreviewInstall(
+    "npm",
+    ["install"],
+    { cwd: "/tmp/preview", env: {}, timeout: 5_000 },
+    () => completedSupervisor as unknown as ChildProcess
+  );
+  queueMicrotask(() => {
+    completedSupervisor.emit("message", {
+      type: "preview-child-exit",
+      code: 0,
+      signal: null,
+    });
+    completedSupervisor.stdout.emit("close");
+    completedSupervisor.stderr.emit("close");
+    completedSupervisor.disconnect();
+    completedSupervisor.emit("exit", 0, null);
+  });
+  await expect(succeededInstall).resolves.toEqual({ stdout: "", stderr: "" });
+});
+
+test("completes a real supervised preview dependency install on zero exit", async () => {
+  const directory = await mkdtemp(
+    join(tmpdir(), "webstudio-preview-install-success-")
+  );
+  try {
+    const fakeNpmCli = await writeFakeNpmPackage(
+      join(directory, "fake-npm"),
+      [
+        'const { mkdirSync, writeFileSync } = require("node:fs");',
+        'const { join } = require("node:path");',
+        'const pkgDir = join(process.cwd(), "node_modules", "vite");',
+        "mkdirSync(pkgDir, { recursive: true });",
+        'writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "vite", version: "1.0.0" }));',
+      ].join("\n")
+    );
+    await writeFile(
+      join(directory, "package.json"),
+      JSON.stringify({ dependencies: { vite: "1.0.0" } })
+    );
+
+    await ensurePreviewDependencies(directory, {
+      npmExecPath: fakeNpmCli,
+      installTimeoutMs: 5_000,
+    });
+    expect(
+      await readFile(
+        join(directory, "node_modules", ".webstudio-preview-dependencies"),
+        "utf8"
+      )
+    ).toMatch(/^[a-f0-9]{64}$/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("terminates supervised preview install descendants on timeout without inventing a signal", async () => {
   const directory = await mkdtemp(
     join(tmpdir(), "webstudio-preview-install-timeout-")
   );
   const pidFile = join(directory, "pids.json");
   const fakeNpmDir = join(directory, "fake-npm");
-  const fakeNpmBin = join(fakeNpmDir, "bin");
-  const fakeNpmCli = join(fakeNpmBin, "npm-cli.js");
   const isRunning = (pid: number) => {
     try {
       process.kill(pid, 0);
@@ -1008,17 +1168,8 @@ test("terminates supervised preview install descendants on timeout without inven
   };
   let pids: { launcher: number; descendant: number } | undefined;
   try {
-    await mkdir(fakeNpmBin, { recursive: true });
-    await writeFile(
-      join(fakeNpmDir, "package.json"),
-      JSON.stringify({
-        name: "npm",
-        version: "10.0.0",
-        bin: { npm: "bin/npm-cli.js" },
-      })
-    );
-    await writeFile(
-      fakeNpmCli,
+    const fakeNpmCli = await writeFakeNpmPackage(
+      fakeNpmDir,
       [
         'const { spawn } = require("node:child_process");',
         'const { writeFileSync } = require("node:fs");',
@@ -1065,7 +1216,7 @@ test("terminates supervised preview install descendants on timeout without inven
     expect(isRunning(pids.descendant)).toBe(false);
   } finally {
     for (const pid of [pids?.descendant, pids?.launcher]) {
-      if (pid !== undefined) {
+      if (pid !== undefined && Number.isSafeInteger(pid) && pid > 0) {
         try {
           process.kill(pid, "SIGKILL");
         } catch {
@@ -1082,20 +1233,9 @@ test("waits for supervised preview install streams to close before rejecting wit
     join(tmpdir(), "webstudio-preview-install-streams-")
   );
   const fakeNpmDir = join(directory, "fake-npm");
-  const fakeNpmBin = join(fakeNpmDir, "bin");
-  const fakeNpmCli = join(fakeNpmBin, "npm-cli.js");
   try {
-    await mkdir(fakeNpmBin, { recursive: true });
-    await writeFile(
-      join(fakeNpmDir, "package.json"),
-      JSON.stringify({
-        name: "npm",
-        version: "10.0.0",
-        bin: { npm: "bin/npm-cli.js" },
-      })
-    );
-    await writeFile(
-      fakeNpmCli,
+    const fakeNpmCli = await writeFakeNpmPackage(
+      fakeNpmDir,
       [
         'const payload = "x".repeat(4000) + "\\nnpm final diagnostic tail\\n";',
         "process.stderr.write(payload, () => process.exit(1));",

@@ -730,6 +730,46 @@ test("captures through DevTools with lifecycle and selector waits", async () => 
   });
 });
 
+test("reports capture timeout when startup consumes the direct capture budget", async () => {
+  let devToolsPortReady = false;
+  let firstCall = true;
+  const dateNow = vi.spyOn(Date, "now").mockImplementation(() => {
+    if (firstCall) {
+      firstCall = false;
+      return 0;
+    }
+    return devToolsPortReady ? 100 : 20;
+  });
+  const dependencies = createDependencies();
+  vi.mocked(dependencies.readFile).mockImplementation(async () => {
+    devToolsPortReady = true;
+    return "9222\n/devtools/browser/1\n";
+  });
+
+  try {
+    await expect(
+      captureBrowserScreenshot(
+        {
+          url: "https://example.com",
+          output: "/tmp/current.png",
+          width: 800,
+          height: 600,
+          browserPath: "/usr/bin/chromium",
+          waitUntil: "load",
+          waitForTimeout: 0,
+          timeout: 100,
+        },
+        dependencies
+      )
+    ).rejects.toMatchObject({
+      code: "SCREENSHOT_TIMEOUT",
+      message: "Screenshot capture did not finish within 100ms.",
+    });
+  } finally {
+    dateNow.mockRestore();
+  }
+});
+
 test("deducts one-shot browser startup from the screenshot timeout", async () => {
   vi.useFakeTimers();
   try {
@@ -3313,6 +3353,51 @@ test("keeps restart and retry capture within one timeout budget", async () => {
       "Browser command Page.enable did not finish within 200ms."
     );
     await capture;
+  } finally {
+    await session?.close();
+    vi.useRealTimers();
+  }
+});
+
+test("preserves the DevTools timeout detail when a restarted browser fails to start", async () => {
+  vi.useFakeTimers();
+  let session:
+    | Awaited<ReturnType<typeof createBrowserScreenshotSession>>
+    | undefined;
+  try {
+    const firstProcess = new FakeBrowserProcess();
+    const secondProcess = new FakeBrowserProcess();
+    const dependencies = createDependencies();
+    vi.mocked(dependencies.spawnBrowser)
+      .mockReturnValueOnce(firstProcess as never)
+      .mockReturnValueOnce(secondProcess as never);
+    vi.mocked(dependencies.readFile)
+      .mockResolvedValueOnce("9222\n/devtools/browser/1\n")
+      .mockRejectedValue(new Error("DevTools port is not ready"));
+    const options = {
+      url: "https://example.com",
+      output: "/tmp/restarted.png",
+      width: 800,
+      height: 600,
+      browserPath: "/usr/bin/chromium",
+      waitUntil: "networkidle" as const,
+      waitForTimeout: 0,
+    };
+    session = await createBrowserScreenshotSession(
+      { ...options, timeout: 1_000, startupTimeout: 100 },
+      dependencies
+    );
+    firstProcess.emit("exit", 1);
+    const capture = session
+      .capture({ ...options, timeout: 500, startupTimeout: 200 })
+      .catch((error: unknown) => error);
+
+    await vi.advanceTimersByTimeAsync(200);
+
+    await expect(capture).resolves.toMatchObject({
+      code: "SCREENSHOT_TIMEOUT",
+      message: "Browser DevTools endpoint was not created within 200ms.",
+    });
   } finally {
     await session?.close();
     vi.useRealTimers();

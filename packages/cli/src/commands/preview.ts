@@ -165,16 +165,17 @@ const developmentCliVersion = "0.0.0-webstudio-version";
 const previewDependencyInstallTimeout = 2 * 60_000;
 const maxInstallOutputChars = 16_384;
 
-const execSupervisedPreviewInstall = async (
+export const execSupervisedPreviewInstall = async (
   file: string,
   args: string[],
   options: {
     cwd: string;
     env: NodeJS.ProcessEnv;
     timeout: number;
-  }
+  },
+  spawnProcess = spawnSupervisedPreviewProcess
 ) => {
-  const child = spawnSupervisedPreviewProcess({
+  const child = spawnProcess({
     command: file,
     args,
     cwd: options.cwd,
@@ -253,29 +254,52 @@ const execSupervisedPreviewInstall = async (
             );
             return;
           }
-          if (code === 0 && signal === null) {
+          if (
+            code === 0 &&
+            signal === null &&
+            previewResult?.type === "preview-child-exit" &&
+            previewResult.code === 0 &&
+            previewResult.signal === null
+          ) {
             resolve({ stdout, stderr });
             return;
           }
+          const failedChildExit =
+            previewResult?.type === "preview-child-exit" &&
+            (previewResult.code !== 0 || previewResult.signal !== null)
+              ? previewResult
+              : undefined;
+          const missingChildResult =
+            previewResult === undefined && code === 0 && signal === null;
+          const supervisorCode = code === 0 ? null : code;
+          const childErrorCode =
+            previewResult?.type === "preview-child-error"
+              ? previewResult.code
+              : undefined;
           reject(
-            Object.assign(new Error(`Command failed: ${file}`), {
-              code:
-                previewResult?.type === "preview-child-exit"
-                  ? previewResult.code
-                  : previewResult?.type === "preview-child-error"
-                    ? (previewResult.code ?? code)
-                    : code,
-              signal:
-                previewResult?.type === "preview-child-exit"
-                  ? previewResult.signal
-                  : signal,
-              killed:
-                previewResult?.type === "preview-child-exit"
-                  ? previewResult.signal !== null
-                  : signal !== null,
-              stdout,
-              stderr,
-            })
+            Object.assign(
+              new Error(
+                missingChildResult
+                  ? `Preview supervisor exited without reporting the package-manager result: ${file}`
+                  : `Command failed: ${file}`
+              ),
+              {
+                code:
+                  failedChildExit !== undefined
+                    ? failedChildExit.code
+                    : (childErrorCode ?? supervisorCode),
+                signal:
+                  failedChildExit !== undefined
+                    ? failedChildExit.signal
+                    : signal,
+                killed:
+                  failedChildExit !== undefined
+                    ? failedChildExit.signal !== null
+                    : signal !== null,
+                stdout,
+                stderr,
+              }
+            )
           );
         });
       });

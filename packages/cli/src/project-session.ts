@@ -953,20 +953,14 @@ export const createCliProjectRestorePointStorage = (
   };
   const migrateCandidate = async (
     candidate: PersistedCliProjectRestorePoint,
-    usedSnapshotFiles: Set<string>,
     writtenMigrationFiles: string[]
   ): Promise<PersistedIndexedCliProjectRestorePoint> => {
     if ("snapshot" in candidate) {
-      let migratedFile: string;
-      do {
-        migratedFile = `${randomUUID()}.json`;
-      } while (usedSnapshotFiles.has(migratedFile));
-      usedSnapshotFiles.add(migratedFile);
+      const migratedFile = `${randomUUID()}.json`;
       await writeSnapshotFile(migratedFile, candidate.snapshot);
       writtenMigrationFiles.push(migratedFile);
       return { ...getSummary(candidate), snapshotFile: migratedFile };
     }
-    usedSnapshotFiles.add(candidate.snapshotFile);
     return candidate;
   };
   const save = async (points: PersistedIndexedCliProjectRestorePoint[]) => {
@@ -996,15 +990,10 @@ export const createCliProjectRestorePointStorage = (
       let saved = false;
       try {
         await withFileLock(path, async () => {
-          const usedSnapshotFiles = new Set([snapshotFile]);
           const existingPoints: PersistedIndexedCliProjectRestorePoint[] = [];
           await forEachPersistedRestorePoint(path, async (candidate) => {
             existingPoints.push(
-              await migrateCandidate(
-                candidate,
-                usedSnapshotFiles,
-                writtenMigrationFiles
-              )
+              await migrateCandidate(candidate, writtenMigrationFiles)
             );
           });
           const allPoints = [...existingPoints, createdPoint];
@@ -1066,7 +1055,6 @@ export const createCliProjectRestorePointStorage = (
         }
         const retained: PersistedIndexedCliProjectRestorePoint[] = [];
         const writtenMigrationFiles: string[] = [];
-        const usedSnapshotFiles = new Set<string>();
         let removed: PersistedCliProjectRestorePoint | undefined;
         let saved = false;
         try {
@@ -1076,11 +1064,7 @@ export const createCliProjectRestorePointStorage = (
               return;
             }
             retained.push(
-              await migrateCandidate(
-                candidate,
-                usedSnapshotFiles,
-                writtenMigrationFiles
-              )
+              await migrateCandidate(candidate, writtenMigrationFiles)
             );
           });
           if (removed === undefined) {

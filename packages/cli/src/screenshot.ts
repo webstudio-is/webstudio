@@ -679,17 +679,14 @@ const withRemainingCaptureTimeout = <
 >(
   options: Options,
   startedAt: number,
-  now: number
+  now: number,
+  message = "Screenshot capture did not finish"
 ) => {
   const timeout = options.timeout ?? defaultScreenshotTimeout;
   const remainingMs = timeout - Math.max(0, now - startedAt);
   if (remainingMs <= 0) {
     throw Object.assign(
-      new Error(
-        `Browser startup did not finish within ${
-          options.reportedTimeout ?? timeout
-        }ms.`
-      ),
+      new Error(`${message} within ${options.reportedTimeout ?? timeout}ms.`),
       { code: "SCREENSHOT_TIMEOUT" }
     );
   }
@@ -968,7 +965,8 @@ export const createScreenshotCaptureSession = (
   const getReadyBrowser = async (
     options: CaptureScreenshotOptions,
     compatibleOptions: readonly CaptureScreenshotOptions[],
-    startedAt: number
+    startedAt: number,
+    timeoutMessage?: string
   ) => {
     const validateBrowser = (browser: BrowserCandidate) => {
       if (
@@ -998,7 +996,8 @@ export const createScreenshotCaptureSession = (
         const remainingOptions = withRemainingCaptureTimeout(
           options,
           startedAt,
-          dependencies.now()
+          dependencies.now(),
+          timeoutMessage
         );
         const session = await getBrowserSession(
           getBrowserScreenshotOptions(
@@ -1020,6 +1019,7 @@ export const createScreenshotCaptureSession = (
         Pick<CaptureScreenshotOptions, "browser" | "browserPath">
     ) {
       const startedAt = dependencies.now();
+      const timeoutMessage = "Preview Form submission did not finish";
       const captureOptions = {
         url: options.url,
         browser: options.browser,
@@ -1032,13 +1032,19 @@ export const createScreenshotCaptureSession = (
       const { session } = await getReadyBrowser(
         captureOptions,
         [captureOptions],
-        startedAt
+        startedAt,
+        timeoutMessage
       );
       if (session.submitForm === undefined) {
         throw new Error("Browser form submission is unavailable.");
       }
       return await session.submitForm(
-        withRemainingCaptureTimeout(options, startedAt, dependencies.now())
+        withRemainingCaptureTimeout(
+          options,
+          startedAt,
+          dependencies.now(),
+          timeoutMessage
+        )
       );
     },
     async capture(options: CaptureScreenshotOptions) {

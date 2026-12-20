@@ -50,8 +50,8 @@ const main = async () => {
     }
   };
   let ownerFileReady = Promise.resolve();
-  let stopping: Promise<void> | undefined;
-  let childExited = false;
+  let stoppedByOwner = false;
+  let childFinished = false;
   const sendResult = (message: object) =>
     new Promise<void>((resolve) => {
       if (process.connected === false || process.send === undefined) {
@@ -65,65 +65,16 @@ const main = async () => {
       }
     });
   const stop = () => {
-    if (childExited) {
-      return Promise.resolve();
+    if (stoppedByOwner || childFinished) {
+      return;
     }
-    stopping ??= (async () => {
-      child.kill("SIGKILL");
-      await child;
-      await ownerFileReady;
-      await clearOwnerFile();
-    })().finally(() => {
-      process.exitCode = 0;
-      if (process.connected) {
-        process.disconnect();
-      }
-    });
-    return stopping;
+    stoppedByOwner = true;
+    child.kill("SIGKILL");
   };
-  process.once("disconnect", () => void stop());
+  process.once("disconnect", stop);
   for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const) {
-    process.once(signal, () => void stop());
+    process.once(signal, stop);
   }
-  child.nodeChildProcess.once("error", (error) => {
-    if (stopping !== undefined || childExited) {
-      return;
-    }
-    childExited = true;
-    const code = "code" in error ? error.code : undefined;
-    console.error(`Could not start the generated preview process: ${error}`);
-    void ownerFileReady
-      .then(async () => {
-        await sendResult({
-          type: "preview-child-error",
-          ...(typeof code === "string" ? { code } : {}),
-        });
-        await clearOwnerFile();
-      })
-      .finally(() => {
-        process.exitCode = 1;
-        if (process.connected) {
-          process.disconnect();
-        }
-      });
-  });
-  child.nodeChildProcess.once("exit", (code, signal) => {
-    if (stopping !== undefined || childExited) {
-      return;
-    }
-    childExited = true;
-    void ownerFileReady
-      .then(async () => {
-        await sendResult({ type: "preview-child-exit", code, signal });
-        await clearOwnerFile();
-      })
-      .finally(() => {
-        process.exitCode = signal === null ? (code ?? 0) : 1;
-        if (process.connected) {
-          process.disconnect();
-        }
-      });
-  });
   if (config.ownerFile !== undefined) {
     ownerFileReady = writeFile(
       config.ownerFile,
@@ -133,6 +84,38 @@ const main = async () => {
         previewDirectory: config.cwd,
       })
     ).catch(() => undefined);
+  }
+  const result = await child;
+  childFinished = true;
+  try {
+    await ownerFileReady;
+    if (result.exitCode !== undefined || result.signal !== undefined) {
+      await sendResult({
+        type: "preview-child-exit",
+        code: result.exitCode ?? null,
+        signal: result.signal ?? null,
+      });
+    } else {
+      if (stoppedByOwner === false) {
+        console.error(
+          `Could not start the generated preview process: ${result.originalMessage ?? result.message}`
+        );
+      }
+      await sendResult({
+        type: "preview-child-error",
+        ...(typeof result.code === "string" ? { code: result.code } : {}),
+      });
+    }
+    await clearOwnerFile();
+  } finally {
+    process.exitCode = stoppedByOwner
+      ? 0
+      : result.signal !== undefined
+        ? 1
+        : (result.exitCode ?? 1);
+    if (process.connected) {
+      process.disconnect();
+    }
   }
 };
 

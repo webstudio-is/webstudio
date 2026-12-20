@@ -192,12 +192,12 @@ const createTimeoutError = (message: string, timeout: number) =>
     code: "SCREENSHOT_TIMEOUT",
   });
 
-const getTimeoutErrorMessage = (error: Error) => {
-  const suffixStart = error.message.lastIndexOf(" within ");
-  return suffixStart === -1
-    ? error.message
-    : error.message.slice(0, suffixStart);
-};
+const isScreenshotTimeoutError = (
+  error: unknown
+): error is Error & { code: "SCREENSHOT_TIMEOUT" } =>
+  error instanceof Error &&
+  "code" in error &&
+  error.code === "SCREENSHOT_TIMEOUT";
 
 const withDeadline = async <Result>(
   promise: Promise<Result>,
@@ -466,12 +466,7 @@ const waitForDevToolsPort = async (
           "Browser screenshot session was closed."
         );
       }
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "SCREENSHOT_TIMEOUT"
-      ) {
+      if (isScreenshotTimeoutError(error)) {
         throw error;
       }
       if (Date.now() >= deadline) {
@@ -810,13 +805,7 @@ const waitForFontsAndFrames = async (
         reportedTimeout
       );
     } catch (error) {
-      if (
-        !waitForFonts ||
-        typeof error !== "object" ||
-        error === null ||
-        !("code" in error) ||
-        error.code !== "SCREENSHOT_TIMEOUT"
-      ) {
+      if (!waitForFonts || !isScreenshotTimeoutError(error)) {
         throw error;
       }
       let loadingFonts: unknown;
@@ -1903,99 +1892,59 @@ const startBrowserRuntime = async (
       ? startupBudget
       : (options.reportedTimeout ?? startupBudget);
   const startupDeadline = Date.now() + startupBudget;
-  try {
-    return await startBrowserRuntimeOnce(
-      options,
-      dependencies,
-      startupDeadline,
-      reportedStartupTimeout,
-      signal
-    );
-  } catch (error) {
-    if (signal?.aborted) {
-      throw error instanceof BrowserSessionClosedError
-        ? error
-        : new BrowserSessionClosedError(
-            "Browser screenshot session was closed."
-          );
-    }
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      error.code === "SCREENSHOT_TIMEOUT"
-    ) {
-      if (startupBudget < options.timeout) {
-        throw new BrowserStartupError(
-          error instanceof Error ? error.message : String(error),
-          { cause: error }
-        );
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await startBrowserRuntimeOnce(
+        options,
+        dependencies,
+        startupDeadline,
+        reportedStartupTimeout,
+        signal,
+        attempt === 1 && dependencies.platform === "linux"
+      );
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error instanceof BrowserSessionClosedError
+          ? error
+          : new BrowserSessionClosedError(
+              "Browser screenshot session was closed."
+            );
       }
-      throw error;
-    }
-    if (error instanceof BrowserSessionClosedError === false) {
+      const failure =
+        attempt === 0 &&
+        error instanceof BrowserSessionClosedError &&
+        Date.now() >= startupDeadline
+          ? createTimeoutError(
+              "Browser startup did not finish",
+              reportedStartupTimeout
+            )
+          : error;
+      if (isScreenshotTimeoutError(failure)) {
+        if (startupBudget < options.timeout) {
+          throw new BrowserStartupError(failure.message, { cause: failure });
+        }
+        throw failure;
+      }
+      if (attempt === 0 && failure instanceof BrowserSessionClosedError) {
+        continue;
+      }
       throw new BrowserStartupError(
-        error instanceof Error ? error.message : String(error),
-        { cause: error }
+        failure instanceof Error ? failure.message : String(failure),
+        {
+          cause: failure,
+          diagnostic:
+            failure instanceof BrowserSessionClosedError
+              ? failure.diagnostic
+              : undefined,
+          processExit:
+            failure instanceof BrowserSessionClosedError
+              ? failure.processExit
+              : undefined,
+        }
       );
     }
   }
-  if (Date.now() >= startupDeadline) {
-    const error = createTimeoutError(
-      "Browser startup did not finish",
-      reportedStartupTimeout
-    );
-    if (startupBudget < options.timeout) {
-      throw new BrowserStartupError(error.message, { cause: error });
-    }
-    throw error;
-  }
-  try {
-    return await startBrowserRuntimeOnce(
-      options,
-      dependencies,
-      startupDeadline,
-      reportedStartupTimeout,
-      signal,
-      dependencies.platform === "linux"
-    );
-  } catch (error) {
-    if (signal?.aborted) {
-      throw error instanceof BrowserSessionClosedError
-        ? error
-        : new BrowserSessionClosedError(
-            "Browser screenshot session was closed."
-          );
-    }
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      error.code === "SCREENSHOT_TIMEOUT"
-    ) {
-      if (startupBudget < options.timeout) {
-        throw new BrowserStartupError(
-          error instanceof Error ? error.message : String(error),
-          { cause: error }
-        );
-      }
-      throw error;
-    }
-    throw new BrowserStartupError(
-      error instanceof Error ? error.message : String(error),
-      {
-        cause: error,
-        diagnostic:
-          error instanceof BrowserSessionClosedError
-            ? error.diagnostic
-            : undefined,
-        processExit:
-          error instanceof BrowserSessionClosedError
-            ? error.processExit
-            : undefined,
-      }
-    );
-  }
+  throw new Error("Browser startup retry loop did not return or throw.");
 };
 
 const capturePageWithBrowserRuntime = async (
@@ -3345,12 +3294,7 @@ export const createBrowserScreenshotSession = async (
             promise: nextRestart,
             error,
             startupTimeout: currentRestartStartupTimeout,
-            message:
-              error instanceof Error &&
-              "code" in error &&
-              error.code === "SCREENSHOT_TIMEOUT"
-                ? getTimeoutErrorMessage(error)
-                : restartMessage,
+            message: restartMessage,
           };
         }
       );
@@ -3377,17 +3321,17 @@ export const createBrowserScreenshotSession = async (
         currentOptions.reportedTimeout ?? currentOptions.timeout
       );
     } catch (error) {
+      const failedRestart =
+        restartFailure?.promise === pendingRestart ? restartFailure : undefined;
       if (
-        restartFailure?.promise === pendingRestart &&
-        restartFailure.error === error &&
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "SCREENSHOT_TIMEOUT"
+        failedRestart !== undefined &&
+        failedRestart.error === error &&
+        isScreenshotTimeoutError(error)
       ) {
         const deadlineExpired = Date.now() >= deadline;
         if (
           deadlineExpired === false &&
-          requestedRestartStartupTimeout > restartFailure.startupTimeout &&
+          requestedRestartStartupTimeout > failedRestart.startupTimeout &&
           runtime === failedRuntime &&
           closed === false
         ) {
@@ -3401,12 +3345,12 @@ export const createBrowserScreenshotSession = async (
             deadline
           );
         }
-        throw createTimeoutError(
-          restartFailure.message,
-          deadlineExpired
-            ? (currentOptions.reportedTimeout ?? currentOptions.timeout)
-            : restartFailure.startupTimeout
-        );
+        if (deadlineExpired) {
+          throw createTimeoutError(
+            failedRestart.message,
+            currentOptions.reportedTimeout ?? currentOptions.timeout
+          );
+        }
       }
       throw error;
     }
@@ -3677,7 +3621,7 @@ export const captureBrowserScreenshot = async (
     );
     if (remainingTimeout <= 0) {
       throw createTimeoutError(
-        "Browser startup did not finish",
+        "Screenshot capture did not finish",
         options.reportedTimeout ?? options.timeout
       );
     }
