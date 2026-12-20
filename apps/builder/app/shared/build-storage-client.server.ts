@@ -159,6 +159,11 @@ export const getBuildStorageStatus = (
   };
 };
 
+export const isBuildStorageSyncEnabled = (serverEnv: ServerEnv = env) => {
+  const status = getBuildStorageStatus(serverEnv);
+  return status.active && status.writeEnabled;
+};
+
 export const createBuildStorageContext = (
   serverEnv: ServerEnv = env
 ): BuildStorageContext | undefined => {

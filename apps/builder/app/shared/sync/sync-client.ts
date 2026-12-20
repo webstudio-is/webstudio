@@ -13,6 +13,7 @@ import {
 import { loadBuilderData, type LoadedBuilderData } from "~/shared/builder-data";
 import { publicStaticEnv } from "~/env/env.static";
 import { isFeatureEnabled } from "@webstudio-is/feature-flags";
+import { isBuildStorageSyncAvailable } from "~/shared/build-storage-capability";
 import { createSingleplayerSyncClient } from "./singleplayer-client";
 import { createReplicacheSyncClient } from "./replicache-client";
 import { createMultiplayerSyncClient } from "./multiplayer-client";
@@ -123,6 +124,16 @@ const applyRemoteBuilderData = (data: LoadedBuilderData) => {
 const getServerSyncState = (data: LoadedBuilderData): ServerSyncState =>
   new Map(serverSyncStoreNames.map((name) => [name, data[name]]));
 
+const shouldUseBuildStorageReplicache = ({
+  useMultiplayer,
+  serverAvailable = isBuildStorageSyncAvailable(),
+  featureEnabled = isFeatureEnabled("buildStorage"),
+}: {
+  useMultiplayer: boolean;
+  serverAvailable?: boolean;
+  featureEnabled?: boolean;
+}) => useMultiplayer === false && serverAvailable && featureEnabled;
+
 /**
  * Initialize the sync infrastructure and load project data.
  * Can be used from both the builder and dashboard contexts.
@@ -197,8 +208,9 @@ export const initializeClientSync = ({
     draftPersistence.reset(projectId);
     registerContainers();
     const object = createObjectPool();
-    const useBuildStorageReplicache =
-      useMultiplayer === false && isFeatureEnabled("buildStorage");
+    const useBuildStorageReplicache = shouldUseBuildStorageReplicache({
+      useMultiplayer,
+    });
     const nextModeClient: SyncModeClient =
       useMultiplayer && resolvedMultiplayerRelayUrl !== undefined
         ? createMultiplayerSyncClient({
@@ -304,4 +316,5 @@ export const __testing__ = {
   applyRemoteBuilderData,
   getServerSyncState,
   resolveMultiplayerRelayUrl,
+  shouldUseBuildStorageReplicache,
 };

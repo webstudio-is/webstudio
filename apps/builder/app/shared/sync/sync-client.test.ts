@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { atom } from "nanostores";
+import { setEnv } from "@webstudio-is/feature-flags";
 import type { SyncEmitter } from "@webstudio-is/sync-client";
+import { setBuildStorageSyncAvailable } from "~/shared/build-storage-capability";
 import { __testing__ } from "./sync-client";
 import type { LoadedBuilderData } from "~/shared/builder-data";
 import { serverSyncStoreNames } from "./sync-stores";
@@ -16,12 +18,18 @@ import {
   SyncClient,
 } from "../sync-client";
 
-const { applyBuilderData, getServerSyncState, resolveMultiplayerRelayUrl } =
-  __testing__;
+const {
+  applyBuilderData,
+  getServerSyncState,
+  resolveMultiplayerRelayUrl,
+  shouldUseBuildStorageReplicache,
+} = __testing__;
 const { observeExternalContentRootMutations } = externalContentMutationsTesting;
 
 afterEach(() => {
   $externalContentRoots.set(new Map());
+  setEnv("");
+  setBuildStorageSyncAvailable(false);
 });
 
 describe("getServerSyncState", () => {
@@ -268,5 +276,51 @@ describe("resolveMultiplayerRelayUrl", () => {
         "https://builder.webstudio.is/builder/project-id"
       )
     ).toBe("https://builder.webstudio.is/collab-relay");
+  });
+});
+
+describe("shouldUseBuildStorageReplicache", () => {
+  test("stays off under wildcard FEATURE_FLAGS=* when server build storage is disabled", () => {
+    setEnv("*");
+    setBuildStorageSyncAvailable(false);
+
+    expect(shouldUseBuildStorageReplicache({ useMultiplayer: false })).toBe(
+      false
+    );
+  });
+
+  test("stays off when client opts in via feature flag but server build storage is disabled", () => {
+    setEnv("buildStorage");
+    setBuildStorageSyncAvailable(false);
+
+    expect(shouldUseBuildStorageReplicache({ useMultiplayer: false })).toBe(
+      false
+    );
+  });
+
+  test("stays off when server build storage is enabled without client opt-in", () => {
+    setEnv("");
+    setBuildStorageSyncAvailable(true);
+
+    expect(shouldUseBuildStorageReplicache({ useMultiplayer: false })).toBe(
+      false
+    );
+  });
+
+  test("enables Replicache sync only when server capability and client opt-in are both active without multiplayer", () => {
+    setEnv("buildStorage");
+    setBuildStorageSyncAvailable(true);
+
+    expect(shouldUseBuildStorageReplicache({ useMultiplayer: false })).toBe(
+      true
+    );
+    expect(shouldUseBuildStorageReplicache({ useMultiplayer: true })).toBe(
+      false
+    );
+
+    setEnv("*");
+    expect(shouldUseBuildStorageReplicache({ useMultiplayer: false })).toBe(
+      true
+    );
   });
 });

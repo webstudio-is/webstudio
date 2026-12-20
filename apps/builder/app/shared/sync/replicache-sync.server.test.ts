@@ -25,6 +25,7 @@ import {
   BuildStorageConfigurationError,
   createBuildStorageContext,
   getBuildStorageStatus,
+  isBuildStorageSyncEnabled,
 } from "~/shared/build-storage-client.server";
 import { patchLoadedBuild } from "@webstudio-is/project/index.server";
 import {
@@ -222,6 +223,7 @@ describe("build-storage staging opt-in configuration", () => {
       keyPrefix: "builds",
       missingEnvVars: [],
     });
+    expect(isBuildStorageSyncEnabled(prodEnv)).toBe(false);
     expect(createBuildStorageContext(prodEnv)).toBeUndefined();
   });
 
@@ -324,6 +326,38 @@ describe("build-storage staging opt-in configuration", () => {
       backend: "s3-dedicated",
       keyPrefix: "staging-builds",
     });
+
+    // Wildcard FEATURE_FLAGS=* (used by apps/builder/.env in local dev and E2E)
+    // does not activate server Build storage unless explicitly opted in.
+    const wildcardDevEnv = {
+      FEATURE_FLAGS: "*",
+      BUILD_S3_KEY_PREFIX: "builds",
+    } as unknown as ServerEnv;
+    expect(getBuildStorageStatus(wildcardDevEnv)).toMatchObject({
+      active: false,
+      writeEnabled: false,
+      backend: "disabled",
+    });
+    expect(isBuildStorageSyncEnabled(wildcardDevEnv)).toBe(false);
+    expect(
+      isBuildStorageSyncEnabled({
+        ...wildcardDevEnv,
+        BUILD_STORAGE_ENABLED: "true",
+      } as unknown as ServerEnv)
+    ).toBe(true);
+
+    // Explicit read-only mode disables Replicache sync writes even when dedicated S3 exists
+    expect(
+      isBuildStorageSyncEnabled({
+        ...baseEnv,
+        BUILD_STORAGE_ENABLED: "false",
+        BUILD_S3_ENDPOINT: "https://r2.example.com",
+        BUILD_S3_REGION: "auto",
+        BUILD_S3_ACCESS_KEY_ID: "id",
+        BUILD_S3_SECRET_ACCESS_KEY: "secret",
+        BUILD_S3_BUCKET: "staging-builds",
+      } as unknown as ServerEnv)
+    ).toBe(false);
   });
 });
 
