@@ -110,7 +110,9 @@ export const getBuildStorageStatus = (
   );
   const explicitEnabled = serverEnv.BUILD_STORAGE_ENABLED === "true";
   const explicitReadOnly = serverEnv.BUILD_STORAGE_ENABLED === "false";
-  const writeEnabled = explicitReadOnly ? false : explicitEnabled || flagEnabled;
+  const writeEnabled = explicitReadOnly
+    ? false
+    : explicitEnabled || flagEnabled;
   const localFsAllowed = isLocalFilesystemFallbackAllowed(serverEnv);
   const active =
     writeEnabled ||

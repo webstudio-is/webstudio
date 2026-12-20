@@ -2236,7 +2236,11 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
                 {
                   namespace: "props",
                   patches: [
-                    { op: "replace", path: ["prop-1", "value"], value: "Loser" },
+                    {
+                      op: "replace",
+                      path: ["prop-1", "value"],
+                      value: "Loser",
+                    },
                   ],
                 },
               ],
@@ -2472,7 +2476,10 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
         return empty({ headers: { "Content-Range": "0-0/1" } });
       }),
       db.patch("Project", () =>
-        json({ message: "Project table temporarily unavailable" }, { status: 503 })
+        json(
+          { message: "Project table temporarily unavailable" },
+          { status: 503 }
+        )
       )
     );
 
@@ -2512,8 +2519,7 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
     const oldDate = new Date(Date.now() - 48 * 60 * 60 * 1000);
     const recentDate = new Date(Date.now() - 2 * 60 * 60 * 1000);
 
-    const oldOrphanKey =
-      "builds/project-1/build-1/000000000001/11111111.json";
+    const oldOrphanKey = "builds/project-1/build-1/000000000001/11111111.json";
     const prodReferencedKey =
       "builds/project-1/build-1/000000000002/22222222.json";
     const recentOrphanKey =
