@@ -1,9 +1,25 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { createWriteStream } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { createBuilderStateFromSnapshot } from "@webstudio-is/project-build/state";
-import { createBuilderStateFreshness } from "@webstudio-is/project-build/state";
+import {
+  createBuilderStateFromSnapshot,
+  createBuilderStateFreshness,
+  createSerializedBuilderStateSnapshotFromState,
+} from "@webstudio-is/project-build/state";
 import { builderNamespaces } from "@webstudio-is/project-build/contracts";
 import { createStructuredAssetQueryResourceBody } from "@webstudio-is/sdk";
 import {
@@ -629,6 +645,459 @@ describe("cli project session storage", () => {
     expect(await storage.list()).toHaveLength(19);
   });
 
+  test("stores restore-point snapshots in per-point files, cleans up evicted files, and reads legacy inline snapshots", async () => {
+    const directory = await createTemporaryDirectory();
+    const restorePath = join(directory, ".webstudio", "restore-points.json");
+    const snapshotsDir = join(directory, ".webstudio", "restore-points");
+    const state = createBuilderStateFromSnapshot({
+      instances: [
+        [
+          "body",
+          { type: "instance", id: "body", component: "Body", children: [] },
+        ],
+      ],
+    });
+    const snapshot = {
+      projectId: "project-1",
+      buildId: "build-1",
+      version: 3,
+      state,
+      freshness: createBuilderStateFreshness({ state, version: 3 }),
+      compatibilityVersion: "test",
+      compatibility: {
+        sessionVersion: "test",
+        runtimeContractVersion: "test-runtime",
+        projectSchemaVersion: "test-schema",
+      },
+    };
+
+    // Seed a legacy inline restore-points.json to verify backwards compatibility.
+    await mkdir(join(directory, ".webstudio"), { recursive: true });
+    await writeFile(
+      restorePath,
+      JSON.stringify({
+        version: 1,
+        points: [
+          {
+            id: "legacy-1",
+            name: "Legacy checkpoint",
+            createdAt: "2026-12-18T00:00:00.000Z",
+            snapshot: {
+              projectId: "project-1",
+              buildId: "build-1",
+              version: 2,
+              state: {
+                instances: [
+                  [
+                    "body",
+                    {
+                      type: "instance",
+                      id: "body",
+                      component: "Body",
+                      children: [],
+                    },
+                  ],
+                ],
+              },
+              freshness: { instances: { version: 2, stale: false } },
+              compatibilityVersion: "test",
+              compatibility: snapshot.compatibility,
+            },
+          },
+        ],
+      })
+    );
+
+    const storage = createCliProjectRestorePointStorage(restorePath, 2);
+    expect(await storage.list()).toEqual([
+      {
+        id: "legacy-1",
+        name: "Legacy checkpoint",
+        createdAt: "2026-12-18T00:00:00.000Z",
+        projectId: "project-1",
+        buildId: "build-1",
+        version: 2,
+      },
+    ]);
+    expect((await storage.get("legacy-1"))?.state.instances).toBeInstanceOf(
+      Map
+    );
+
+    const first = await storage.create("Point 1", snapshot);
+    const indexAfterFirst = JSON.parse(await readFile(restorePath, "utf-8"));
+    const migratedLegacy = indexAfterFirst.points.find(
+      (point: { id: string }) => point.id === "legacy-1"
+    ) as { snapshotFile: string };
+    expect(indexAfterFirst.points).toHaveLength(2);
+    expect(
+      indexAfterFirst.points.every(
+        (point: Record<string, unknown>) =>
+          !("snapshot" in point) && typeof point.snapshotFile === "string"
+      )
+    ).toBe(true);
+    expect((await readdir(snapshotsDir)).sort()).toEqual(
+      [`${first.id}.json`, migratedLegacy.snapshotFile].sort()
+    );
+    expect((await storage.get("legacy-1"))?.version).toBe(2);
+    expect((await storage.get(first.id))?.state.instances).toBeInstanceOf(Map);
+
+    // Creating a 3rd point with maxPoints=2 evicts legacy-1 and deletes its snapshot file.
+    const second = await storage.create("Point 2", snapshot);
+    expect((await storage.list()).map((point) => point.id)).toEqual([
+      first.id,
+      second.id,
+    ]);
+    expect((await readdir(snapshotsDir)).sort()).toEqual(
+      [`${first.id}.json`, `${second.id}.json`].sort()
+    );
+
+    // Deleting a point removes its snapshot file from disk.
+    expect(await storage.delete(first.id)).toBe(true);
+    expect(await readdir(snapshotsDir)).toEqual([`${second.id}.json`]);
+  });
+
+  test("does not migrate legacy snapshots when deleting a missing restore point", async () => {
+    const directory = await createTemporaryDirectory();
+    const restorePath = join(directory, ".webstudio", "restore-points.json");
+    const snapshotsDir = join(directory, ".webstudio", "restore-points");
+    await mkdir(join(directory, ".webstudio"), { recursive: true });
+    await writeFile(
+      restorePath,
+      JSON.stringify({
+        version: 1,
+        points: [
+          {
+            id: "legacy-1",
+            name: "Legacy checkpoint",
+            createdAt: "2026-12-18T00:00:00.000Z",
+            snapshot: { projectId: "project-1" },
+          },
+        ],
+      })
+    );
+    const original = await readFile(restorePath, "utf8");
+
+    const storage = createCliProjectRestorePointStorage(restorePath);
+    expect(await storage.delete("missing")).toBe(false);
+
+    expect(await readFile(restorePath, "utf8")).toBe(original);
+    await expect(readdir(snapshotsDir)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  const createLargeRestorePointSnapshot = (
+    version: number,
+    instanceCount = 2000
+  ) => {
+    const styleProperties = [
+      "paddingTop",
+      "paddingBottom",
+      "marginTop",
+      "marginBottom",
+      "fontSize",
+    ] as const;
+    const instances = Array.from({ length: instanceCount }, (_, index) => {
+      const id = `inst-${index}`;
+      return [
+        id,
+        {
+          type: "instance" as const,
+          id,
+          component: "Box",
+          children: [
+            { type: "text" as const, value: `v${version} item ${index}` },
+          ],
+        },
+      ] as [
+        string,
+        {
+          type: "instance";
+          id: string;
+          component: string;
+          children: { type: "text"; value: string }[];
+        },
+      ];
+    });
+    const styleSources = Array.from({ length: instanceCount }, (_, index) => {
+      const id = `ss-${index}`;
+      return [id, { type: "local" as const, id }] as const;
+    });
+    const styleSourceSelections = Array.from(
+      { length: instanceCount },
+      (_, index): [string, { instanceId: string; values: string[] }] => [
+        `inst-${index}`,
+        { instanceId: `inst-${index}`, values: [`ss-${index}`] },
+      ]
+    );
+    const styles = Array.from({ length: instanceCount }, (_, index) =>
+      styleProperties.map(
+        (property, styleIndex) =>
+          [
+            `bp-0:ss-${index}:${property}:`,
+            {
+              breakpointId: "bp-0",
+              styleSourceId: `ss-${index}`,
+              property,
+              value: {
+                type: "unit" as const,
+                value: 12 + styleIndex,
+                unit: "px",
+              },
+            },
+          ] as const
+      )
+    ).flat();
+    const state = createBuilderStateFromSnapshot({
+      instances,
+      styleSources,
+      styleSourceSelections,
+      styles,
+    });
+    return {
+      projectId: "project-large",
+      buildId: "build-large",
+      version,
+      state,
+      freshness: createBuilderStateFreshness({ state, version }),
+      compatibilityVersion: "test",
+      compatibility: {
+        sessionVersion: "test",
+        runtimeContractVersion: "test-runtime",
+        projectSchemaVersion: "test-schema",
+      },
+    };
+  };
+
+  test("keeps indexed snapshot files when a legacy restore point has a colliding ID", async () => {
+    const directory = await createTemporaryDirectory();
+    const restorePath = join(directory, ".webstudio", "restore-points.json");
+    const snapshotsDir = join(directory, ".webstudio", "restore-points");
+    const legacy = createLargeRestorePointSnapshot(11, 1);
+    const indexed = createLargeRestorePointSnapshot(22, 1);
+    const serialize = (snapshot: typeof legacy) => ({
+      ...snapshot,
+      state: createSerializedBuilderStateSnapshotFromState(snapshot.state),
+    });
+    await mkdir(snapshotsDir, { recursive: true });
+    await writeFile(
+      restorePath,
+      JSON.stringify({
+        version: 2,
+        points: [
+          {
+            id: "collision",
+            name: "Legacy point",
+            createdAt: "2026-12-18T00:00:00.000Z",
+            snapshot: serialize(legacy),
+          },
+          {
+            id: "indexed",
+            name: "Indexed point",
+            createdAt: "2026-12-18T00:00:01.000Z",
+            projectId: indexed.projectId,
+            buildId: indexed.buildId,
+            version: indexed.version,
+            snapshotFile: "collision.json",
+          },
+        ],
+      })
+    );
+    await writeFile(
+      join(snapshotsDir, "collision.json"),
+      JSON.stringify(serialize(indexed))
+    );
+
+    const storage = createCliProjectRestorePointStorage(restorePath);
+    await storage.create("New point", createLargeRestorePointSnapshot(33, 1));
+
+    expect((await storage.get("indexed"))?.version).toBe(22);
+  });
+
+  test("keeps restore-points.json as a small metadata index and round-trips a large snapshot", async () => {
+    const directory = await createTemporaryDirectory();
+    const restorePath = join(directory, ".webstudio", "restore-points.json");
+    const snapshotsDir = join(directory, ".webstudio", "restore-points");
+    const storage = createCliProjectRestorePointStorage(restorePath, 3);
+
+    const created = await storage.create(
+      "Large checkpoint",
+      createLargeRestorePointSnapshot(7)
+    );
+
+    expect(await storage.list()).toEqual([created]);
+    const indexJson = JSON.parse(await readFile(restorePath, "utf-8"));
+    expect(indexJson.version).toBe(2);
+    expect(indexJson.points).toHaveLength(1);
+    expect("snapshot" in indexJson.points[0]).toBe(false);
+    expect(indexJson.points[0].snapshotFile).toBe(`${created.id}.json`);
+
+    const indexStat = await stat(restorePath);
+    const snapshotStat = await stat(join(snapshotsDir, `${created.id}.json`));
+    expect(snapshotStat.size).toBeGreaterThan(1_000_000);
+    expect(indexStat.size).toBeLessThan(4 * 1024);
+
+    const restored = await storage.get(created.id);
+    expect(restored?.version).toBe(7);
+    expect(restored?.state.instances).toBeInstanceOf(Map);
+    expect(restored?.state.instances?.size).toBe(2000);
+    expect(restored?.state.styles?.size).toBe(10000);
+    expect(restored?.state.instances?.get("inst-0")?.children).toEqual([
+      { type: "text", value: "v7 item 0" },
+    ]);
+    expect(restored?.state.instances?.get("inst-1999")?.children).toEqual([
+      { type: "text", value: "v7 item 1999" },
+    ]);
+  });
+
+  test(
+    "streams and migrates a large legacy inline restore-points.json under a constrained heap",
+    { timeout: 60_000 },
+    async () => {
+      const directory = await createTemporaryDirectory();
+      const restorePath = join(directory, ".webstudio", "restore-points.json");
+      await mkdir(join(directory, ".webstudio"), { recursive: true });
+
+      const largeState = createBuilderStateFromSnapshot({
+        instances: [
+          [
+            "body",
+            {
+              type: "instance" as const,
+              id: "body",
+              component: "Body",
+              children: [
+                { type: "text" as const, value: "x".repeat(5_000_000) },
+              ],
+            },
+          ],
+        ],
+      });
+      const sampleSnapshot = {
+        projectId: "project-large",
+        buildId: "build-large",
+        version: 1,
+        state: largeState,
+        freshness: createBuilderStateFreshness({
+          state: largeState,
+          version: 1,
+        }),
+        compatibilityVersion: "test",
+        compatibility: {
+          sessionVersion: "test",
+          runtimeContractVersion: "test-runtime",
+          projectSchemaVersion: "test-schema",
+        },
+      };
+      const serializedPretty = JSON.stringify(
+        {
+          ...sampleSnapshot,
+          state: createSerializedBuilderStateSnapshotFromState(
+            sampleSnapshot.state
+          ),
+        },
+        undefined,
+        2
+      );
+
+      // Stream-write 16 legacy inline points (~80 MB) without inflating the test process heap.
+      const legacyCount = 16;
+      const writer = createWriteStream(restorePath, { encoding: "utf8" });
+      writer.write('{\n  "version": 1,\n  "points": [\n');
+      for (let index = 0; index < legacyCount; index += 1) {
+        if (index > 0) {
+          writer.write(",\n");
+        }
+        writer.write(
+          `    {\n      "id": "legacy-${index}",\n      "name": "Legacy ${index}",\n      "createdAt": "2026-12-18T00:00:${String(index).padStart(2, "0")}.000Z",\n      "snapshot": ${serializedPretty}\n    }`
+        );
+      }
+      writer.write("\n  ]\n}\n");
+      await new Promise<void>((resolveWrite, rejectWrite) => {
+        writer.on("error", rejectWrite);
+        writer.end(resolveWrite);
+      });
+      expect((await stat(restorePath)).size).toBeGreaterThan(70_000_000);
+
+      const currentDir = dirname(fileURLToPath(import.meta.url));
+      const require = createRequire(import.meta.url);
+      const tsxUrl = pathToFileURL(require.resolve("tsx")).href;
+      const reactGlobalUrl = pathToFileURL(
+        resolve(currentDir, "../../../scripts/register-react-global.ts")
+      ).href;
+      const sessionModuleUrl = pathToFileURL(
+        resolve(currentDir, "project-session.ts")
+      ).href;
+
+      const execFileAsync = promisify(execFile);
+      const { stdout } = await execFileAsync(process.execPath, [
+        "--max-old-space-size=160",
+        "--conditions=webstudio",
+        "--import",
+        tsxUrl,
+        "--import",
+        reactGlobalUrl,
+        "--input-type=module",
+        "-e",
+        `
+          import { readdir, readFile, stat } from "node:fs/promises";
+          import { streamArray } from "stream-json/streamers/stream-array.js";
+          import { createCliProjectRestorePointStorage } from ${JSON.stringify(sessionModuleUrl)};
+
+          let streamHighWaterMark;
+          const asStream = streamArray.asStream;
+          streamArray.asStream = (options) => {
+            streamHighWaterMark = options?.readableHighWaterMark ?? "default";
+            return asStream(options);
+          };
+
+          const restorePath = process.argv[1];
+          const snapshotsDir = restorePath.replace(/\\.json$/, "");
+          const storage = createCliProjectRestorePointStorage(restorePath, 3);
+          const listedBefore = await storage.list();
+          const firstLegacy = await storage.get("legacy-0");
+          const created = await storage.create("After upgrade", firstLegacy);
+          streamArray.asStream = asStream;
+          const listedAfter = await storage.list();
+          const retainedLegacy = await storage.get("legacy-15");
+          const indexJson = JSON.parse(await readFile(restorePath, "utf8"));
+          console.log(JSON.stringify({
+            listedBeforeCount: listedBefore.length,
+            firstLegacyInstances: firstLegacy?.state.instances?.size,
+            firstLegacyStyles: firstLegacy?.state.styles?.size ?? 0,
+            firstLegacyTextLength: firstLegacy?.state.instances?.get("body")?.children[0]?.value?.length,
+            listedAfterIds: listedAfter.map((point) => point.id),
+            retainedLegacyInstances: retainedLegacy?.state.instances?.size,
+            indexBytes: (await stat(restorePath)).size,
+            hasInlineSnapshot: indexJson.points.some((point) => "snapshot" in point),
+            streamHighWaterMark,
+            indexedSnapshotFiles: indexJson.points.map((point) => point.snapshotFile).sort(),
+            snapshotFiles: (await readdir(snapshotsDir)).sort(),
+            createdId: created.id,
+          }));
+        `,
+        restorePath,
+      ]);
+
+      const result = JSON.parse(stdout.trim());
+      expect(result.listedBeforeCount).toBe(legacyCount);
+      expect(result.firstLegacyInstances).toBe(1);
+      expect(result.firstLegacyStyles).toBe(0);
+      expect(result.firstLegacyTextLength).toBe(5_000_000);
+      expect(result.listedAfterIds).toEqual([
+        "legacy-14",
+        "legacy-15",
+        result.createdId,
+      ]);
+      expect(result.retainedLegacyInstances).toBe(1);
+      expect(result.indexBytes).toBeLessThan(4 * 1024);
+      expect(result.hasInlineSnapshot).toBe(false);
+      expect(result.streamHighWaterMark).toBe(1);
+      expect(result.snapshotFiles).toEqual(result.indexedSnapshotFiles);
+      expect(result.snapshotFiles).toContain(`${result.createdId}.json`);
+    }
+  );
+
   test("persists session state without the Web Crypto global", async () => {
     vi.stubGlobal("crypto", undefined);
     const directory = await createTemporaryDirectory();
@@ -837,8 +1306,20 @@ describe("cli project session storage", () => {
         )
       );
       const restoreFile = JSON.parse(await readFile(restorePath, "utf8"));
-      makeHistorical(restoreFile.points[0].snapshot);
-      await writeFile(restorePath, JSON.stringify(restoreFile));
+      const restoreSnapshotPath = join(
+        directory,
+        ".webstudio",
+        "restore-points",
+        restoreFile.points[0].snapshotFile
+      );
+      await writeFile(
+        restoreSnapshotPath,
+        JSON.stringify(
+          makeHistorical(
+            JSON.parse(await readFile(restoreSnapshotPath, "utf8"))
+          )
+        )
+      );
 
       const loaded = await sessionStorage.load();
       const restored = await restoreStorage.get(point.id);

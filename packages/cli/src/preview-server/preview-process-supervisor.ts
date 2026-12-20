@@ -28,6 +28,9 @@ const parseConfig = (): PreviewProcessConfig => {
 
 const main = async () => {
   const config = parseConfig();
+  if (process.connected === false) {
+    return;
+  }
   const child = execa(config.command, config.args, {
     cwd: config.cwd,
     env: process.env,
@@ -46,8 +49,34 @@ const main = async () => {
       await rm(config.ownerFile, { force: true }).catch(() => undefined);
     }
   };
+  let ownerFileReady = Promise.resolve();
+  let stoppedByOwner = false;
+  let childFinished = false;
+  const sendResult = (message: object) =>
+    new Promise<void>((resolve) => {
+      if (process.connected === false || process.send === undefined) {
+        resolve();
+        return;
+      }
+      try {
+        process.send(message, () => resolve());
+      } catch {
+        resolve();
+      }
+    });
+  const stop = () => {
+    if (stoppedByOwner || childFinished) {
+      return;
+    }
+    stoppedByOwner = true;
+    child.kill("SIGKILL");
+  };
+  process.once("disconnect", stop);
+  for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const) {
+    process.once(signal, stop);
+  }
   if (config.ownerFile !== undefined) {
-    await writeFile(
+    ownerFileReady = writeFile(
       config.ownerFile,
       JSON.stringify({
         supervisorPid: process.pid,
@@ -56,48 +85,38 @@ const main = async () => {
       })
     ).catch(() => undefined);
   }
-  let stopping: Promise<void> | undefined;
-  const stop = () => {
-    stopping ??= (async () => {
-      child.kill("SIGKILL");
-      await child;
-      await clearOwnerFile();
-    })().finally(() => {
-      process.exitCode = 0;
-      if (process.connected) {
-        process.disconnect();
-      }
-    });
-    return stopping;
-  };
-  process.once("disconnect", () => void stop());
-  for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const) {
-    process.once(signal, () => void stop());
-  }
-  child.nodeChildProcess.once("error", (error) => {
-    console.error(`Could not start the generated preview process: ${error}`);
-    process.exitCode = 1;
-    void clearOwnerFile().finally(() => {
-      if (process.connected) {
-        process.disconnect();
-      }
-    });
-  });
-  child.nodeChildProcess.once("exit", (code, signal) => {
-    if (stopping !== undefined) {
-      return;
-    }
-    if (signal !== null) {
-      process.exitCode = 1;
+  const result = await child;
+  childFinished = true;
+  try {
+    await ownerFileReady;
+    if (result.exitCode !== undefined || result.signal !== undefined) {
+      await sendResult({
+        type: "preview-child-exit",
+        code: result.exitCode ?? null,
+        signal: result.signal ?? null,
+      });
     } else {
-      process.exitCode = code ?? 0;
-    }
-    void clearOwnerFile().finally(() => {
-      if (process.connected) {
-        process.disconnect();
+      if (stoppedByOwner === false) {
+        console.error(
+          `Could not start the generated preview process: ${result.originalMessage ?? result.message}`
+        );
       }
-    });
-  });
+      await sendResult({
+        type: "preview-child-error",
+        ...(typeof result.code === "string" ? { code: result.code } : {}),
+      });
+    }
+    await clearOwnerFile();
+  } finally {
+    process.exitCode = stoppedByOwner
+      ? 0
+      : result.signal !== undefined
+        ? 1
+        : (result.exitCode ?? 1);
+    if (process.connected) {
+      process.disconnect();
+    }
+  }
 };
 
 if (process.argv[1] !== undefined) {

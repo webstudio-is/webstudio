@@ -40,11 +40,44 @@ const isIntersected = (arrayA: string[], arrayB: string[]) => {
   return arrayA.some((item) => arrayB.includes(item));
 };
 
+// WHATWG HTML Living Standard 4.13.1 reserved potential custom element names.
+const reservedCustomElementNames = new Set([
+  "annotation-xml",
+  "color-profile",
+  "font-face",
+  "font-face-src",
+  "font-face-uri",
+  "font-face-format",
+  "font-face-name",
+  "missing-glyph",
+]);
+
+// WHATWG HTML Living Standard 4.13.1 potential custom element name production.
+const potentialCustomElementNamePattern =
+  /^[a-z][-.0-9_a-z\u00B7\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u037D\u037F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}]*-[-.0-9_a-z\u00B7\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u037D\u037F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}]*$/u;
+
+const autonomousCustomElementContentModel: (typeof elementsByTag)[string] = {
+  description: "Autonomous custom element",
+  categories: ["html-element", "flow", "phrasing", "palpable"],
+  children: ["transparent"],
+};
+
 const getElementContentModel = (tag: undefined | string) => {
   if (tag === undefined) {
     return;
   }
-  return elementsByTag[tag] as (typeof elementsByTag)[string] | undefined;
+  const element = elementsByTag[tag] as
+    | (typeof elementsByTag)[string]
+    | undefined;
+  if (element !== undefined) {
+    return element;
+  }
+  if (
+    reservedCustomElementNames.has(tag) === false &&
+    potentialCustomElementNamePattern.test(tag)
+  ) {
+    return autonomousCustomElementContentModel;
+  }
 };
 
 /**

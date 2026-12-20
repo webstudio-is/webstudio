@@ -33,7 +33,7 @@ const isProcessRunning = (pid: number) => {
 };
 
 const stopProcess = (pid: number | undefined) => {
-  if (pid === undefined) {
+  if (pid === undefined || Number.isSafeInteger(pid) === false || pid <= 0) {
     return;
   }
   try {
@@ -71,7 +71,8 @@ const lifecycleCases = (
     },
   ] satisfies LifecycleCase[]
 ).filter(
-  ({ stopMethod }) => process.platform !== "win32" || stopMethod !== "SIGHUP"
+  ({ stopMethod }) =>
+    process.platform !== "win32" || stopMethod === "disconnect"
 );
 
 test.each(lifecycleCases)(
@@ -110,6 +111,10 @@ test.each(lifecycleCases)(
       ],
       { stdio: ["ignore", "ignore", "inherit", "ipc"] }
     );
+    const messages: unknown[] = [];
+    supervisor.on("message", (message) => {
+      messages.push(message);
+    });
     const supervisorExit = new Promise<void>((resolve) => {
       supervisor.once("exit", () => resolve());
     });
@@ -134,6 +139,11 @@ test.each(lifecycleCases)(
       await waitFor(() => isProcessRunning(ownedProcesses!.launcher) === false);
       expect(isProcessRunning(ownedProcesses!.descendant)).toBe(false);
       await expect(access(ownerFile)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(messages).toEqual(
+        stopMethod === "disconnect"
+          ? []
+          : [{ type: "preview-child-exit", code: null, signal: "SIGKILL" }]
+      );
     } finally {
       supervisor.kill("SIGKILL");
       stopProcess(ownedProcesses?.launcher);
@@ -142,3 +152,95 @@ test.each(lifecycleCases)(
     }
   }
 );
+
+test("stops a preview when its owner disconnects during startup", async () => {
+  const directory = await mkdtemp(
+    join(await getLifecycleTestRoot(), "webstudio-preview-early-disconnect-")
+  );
+  const processFile = join(directory, "process.json");
+  const ownerFile = join(directory, "preview-process.json");
+  const childScript = [
+    'const { writeFileSync } = require("node:fs");',
+    `writeFileSync(${JSON.stringify(processFile)}, String(process.pid));`,
+    "setInterval(() => {}, 1000);",
+  ].join("\n");
+  const supervisor = spawn(
+    process.execPath,
+    [
+      "--import=tsx",
+      fileURLToPath(
+        new URL("./preview-process-supervisor.ts", import.meta.url)
+      ),
+      JSON.stringify({
+        command: process.execPath,
+        args: ["-e", childScript],
+        cwd: directory,
+        ownerFile,
+      }),
+    ],
+    { stdio: ["ignore", "ignore", "inherit", "ipc"] }
+  );
+  const supervisorExit = new Promise<void>((resolve) => {
+    supervisor.once("exit", () => resolve());
+  });
+  let previewPid: number | undefined;
+
+  try {
+    supervisor.once("spawn", () => supervisor.disconnect());
+    await supervisorExit;
+    previewPid = await readFile(processFile, "utf8")
+      .then((value) => Number(value))
+      .then((pid) => (Number.isSafeInteger(pid) && pid > 0 ? pid : undefined))
+      .catch(() => undefined);
+    if (previewPid !== undefined) {
+      await waitFor(() => isProcessRunning(previewPid!) === false);
+    }
+  } finally {
+    supervisor.kill("SIGKILL");
+    stopProcess(previewPid);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test.each(
+  [
+    {
+      name: "normal exit",
+      args: ["-e", "process.exit(0)"],
+      result: { type: "preview-child-exit", code: 0, signal: null },
+    },
+    {
+      name: "exit code",
+      args: ["-e", "process.exit(23)"],
+      result: { type: "preview-child-exit", code: 23, signal: null },
+    },
+    {
+      name: "signal",
+      args: ["-e", 'process.kill(process.pid, "SIGTERM")'],
+      result: { type: "preview-child-exit", code: null, signal: "SIGTERM" },
+    },
+  ].filter(({ name }) => process.platform !== "win32" || name !== "signal")
+)("reports the preview child's $name through IPC", async ({ args, result }) => {
+  const supervisor = spawn(
+    process.execPath,
+    [
+      "--import=tsx",
+      fileURLToPath(
+        new URL("./preview-process-supervisor.ts", import.meta.url)
+      ),
+      JSON.stringify({ command: process.execPath, args }),
+    ],
+    { stdio: ["ignore", "ignore", "inherit", "ipc"] }
+  );
+  const supervisorExit = new Promise<void>((resolve) =>
+    supervisor.once("exit", () => resolve())
+  );
+  try {
+    await expect(
+      new Promise<unknown>((resolve) => supervisor.once("message", resolve))
+    ).resolves.toEqual(result);
+    await supervisorExit;
+  } finally {
+    supervisor.kill("SIGKILL");
+  }
+});
