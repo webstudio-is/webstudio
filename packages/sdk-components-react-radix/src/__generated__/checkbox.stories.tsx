@@ -146,6 +146,17 @@ const Story = {
     line-height: 0
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .w-checkbox-indicator-1[data-state="checked"] {
+    animation-name: none
+  }
+  .w-checkbox-indicator-1[data-state="indeterminate"] {
+    animation-name: none
+  }
+  .w-checkbox-indicator-1[data-state="unchecked"] {
+    animation-name: none
+  }
+}
       `}
         </style>
         <Component />

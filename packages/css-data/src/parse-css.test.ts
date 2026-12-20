@@ -9,6 +9,7 @@ import {
   parseCssKeyframes,
   parseSingleCssDeclaration,
   parseMediaQuery,
+  parseTemplateSelector,
 } from "./parse-css";
 import { propertyVarTestFixtures } from "./__generated__/property-var-test-fixtures";
 
@@ -3894,4 +3895,78 @@ describe("parseClassBasedSelector", () => {
   test("rejects attribute selector in ancestor: .card[disabled] .title", () => {
     expect(parseClassBasedSelector(".card[disabled] .title")).toBeUndefined();
   });
+});
+
+test("parse compound nested state selectors and comma lists inside @media", () => {
+  expect(
+    parseCss(
+      `.styles {
+        @media (prefers-reduced-motion: reduce) {
+          &[data-state="open"][data-side="top"],
+          &[data-state="closed"]:hover,
+          &[data-state="closed"]::before {
+            animation-name: none;
+          }
+        }
+      }`,
+      new Map()
+    ).styles
+  ).toEqual([
+    {
+      breakpoint: "(prefers-reduced-motion:reduce)",
+      selector: "",
+      state: '[data-state="open"][data-side="top"]',
+      property: "animation-name",
+      value: { type: "keyword", value: "none" },
+    },
+    {
+      breakpoint: "(prefers-reduced-motion:reduce)",
+      selector: "",
+      state: '[data-state="closed"]:hover',
+      property: "animation-name",
+      value: { type: "keyword", value: "none" },
+    },
+    {
+      breakpoint: "(prefers-reduced-motion:reduce)",
+      selector: "",
+      state: '[data-state="closed"]::before',
+      property: "animation-name",
+      value: { type: "keyword", value: "none" },
+    },
+  ]);
+});
+
+test("parseTemplateSelector preserves state for non-& pseudo-element selectors", () => {
+  expect(
+    parseCss(
+      `::before { content: ""; }
+      .card::backdrop { opacity: 0.5; }
+      :hover::after { color: red; }`,
+      new Map(),
+      undefined,
+      { parseSelector: parseTemplateSelector }
+    ).styles
+  ).toEqual([
+    {
+      breakpoint: undefined,
+      selector: "",
+      state: "::before",
+      property: "content",
+      value: { type: "unparsed", value: '""' },
+    },
+    {
+      breakpoint: undefined,
+      selector: ".card",
+      state: "::backdrop",
+      property: "opacity",
+      value: { type: "unit", unit: "number", value: 0.5 },
+    },
+    {
+      breakpoint: undefined,
+      selector: ":hover",
+      state: "::after",
+      property: "color",
+      value: { type: "keyword", value: "red" },
+    },
+  ]);
 });

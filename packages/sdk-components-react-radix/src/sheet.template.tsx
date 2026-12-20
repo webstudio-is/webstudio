@@ -88,7 +88,7 @@ export const meta: TemplateMeta = {
               position: fixed;
               inset: 0;
               z-index: ${zIndex[50]};
-              background-color: rgb(255 255 255 / 0.8);
+              background-color: rgb(0 0 0 / 0.15);
               backdrop-filter: ${blur.sm};
               /* To allow positioning Content */
               display: flex;
@@ -116,6 +116,8 @@ export const meta: TemplateMeta = {
                * border bg-background p-6 shadow-lg
                **/
               ws:style={[
+                ...fadeInKeyframes,
+                ...fadeOutKeyframes,
                 ...slideInLeftKeyframes,
                 ...slideOutLeftKeyframes,
                 ...css`
@@ -135,10 +137,10 @@ export const meta: TemplateMeta = {
                   flex-grow: 1;
                   animation-duration: var(--radix-sheet-duration, 200ms);
                   &[data-state="open"] {
-                    animation-name: slide-in-left;
+                    animation-name: fade-in, slide-in-left;
                   }
                   &[data-state="closed"] {
-                    animation-name: slide-out-left;
+                    animation-name: fade-out, slide-out-left;
                     animation-fill-mode: forwards;
                   }
                 `,

@@ -964,6 +964,38 @@ const Story = {
     animation-name: fade-in
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .w-menu-content-1[data-motion="from-end"] {
+    animation-name: none
+  }
+  .w-menu-content-1[data-motion="from-start"] {
+    animation-name: none
+  }
+  .w-menu-content-1[data-motion="to-end"] {
+    animation-name: none
+  }
+  .w-menu-content-1[data-motion="to-start"] {
+    animation-name: none
+  }
+  .w-menu-content-2[data-motion="from-end"] {
+    animation-name: none
+  }
+  .w-menu-content-2[data-motion="from-start"] {
+    animation-name: none
+  }
+  .w-menu-content-2[data-motion="to-end"] {
+    animation-name: none
+  }
+  .w-menu-content-2[data-motion="to-start"] {
+    animation-name: none
+  }
+  .w-menu-viewport-1[data-state="closed"] {
+    animation-name: none
+  }
+  .w-menu-viewport-1[data-state="open"] {
+    animation-name: none
+  }
+}
       `}
         </style>
         <Component />

@@ -2,6 +2,7 @@ import {
   parseCss,
   parseCssAst,
   parseCssKeyframes,
+  parseTemplateSelector,
 } from "@webstudio-is/css-data";
 import {
   toKeyframesProperty,
@@ -26,7 +27,10 @@ export const parseTemplateCss = (source: string): TemplateStyleDecl[] => {
   for (const { breakpoint, state, property, value } of parseCss(
     cssString,
     new Map(),
-    ast
+    ast,
+    {
+      parseSelector: parseTemplateSelector,
+    }
   ).styles) {
     styles.push({ breakpoint, state, property: property, value });
   }

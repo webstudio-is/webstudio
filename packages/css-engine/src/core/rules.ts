@@ -8,6 +8,7 @@ import {
   formatKeyframeOffset,
   isValidKeyframesName,
 } from "./keyframes";
+import { isStandaloneMediaQueryList } from "./reduced-motion";
 
 const mapGroupBy = <Item, Key>(
   array: Item[] | Iterable<Item>,
@@ -313,6 +314,11 @@ export type MediaRuleOptions = {
   minWidth?: number;
   maxWidth?: number;
   condition?: string;
+  /**
+   * Original breakpoint condition preserved for cascade ordering when Canvas
+   * simplifies a condition during simulation. Never emitted in generated CSS.
+   */
+  sortCondition?: string;
   mediaType?: "all" | "not all" | "screen" | "print";
 };
 
@@ -385,8 +391,7 @@ export class MediaRule {
     // If condition is set, use it exclusively (minWidth/maxWidth must be undefined)
     if (condition !== undefined) {
       query =
-        mediaType === "all" &&
-        (condition.trimStart().startsWith("(") || condition.startsWith("not ("))
+        mediaType === "all" && isStandaloneMediaQueryList(condition)
           ? condition
           : `${mediaType} and (${condition})`;
     } else {

@@ -202,7 +202,7 @@ const Story = {
     bottom: 0;
     left: 0;
     z-index: 50;
-    background-color: rgb(255 255 255 / 0.8);
+    background-color: rgb(0 0 0 / 0.15);
     -webkit-backdrop-filter: blur(0 1px 2px 0 rgb(0 0 0/0.05));
     backdrop-filter: blur(0 1px 2px 0 rgb(0 0 0/0.05));
     display: flex;
@@ -236,11 +236,11 @@ const Story = {
     padding: 1.5rem
   }
   .w-sheet-content[data-state="closed"] {
-    animation-name: slide-out-left;
+    animation-name: fade-out,slide-out-left;
     animation-fill-mode: forwards
   }
   .w-sheet-content[data-state="open"] {
-    animation-name: slide-in-left
+    animation-name: fade-in,slide-in-left
   }
   .w-sheet-header {
     display: flex;
@@ -289,6 +289,20 @@ const Story = {
     width: 100%;
     height: 100%;
     line-height: 0
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .w-sheet-overlay[data-state="closed"] {
+    animation-name: none
+  }
+  .w-sheet-overlay[data-state="open"] {
+    animation-name: none
+  }
+  .w-sheet-content[data-state="closed"] {
+    animation-name: none
+  }
+  .w-sheet-content[data-state="open"] {
+    animation-name: none
   }
 }
       `}

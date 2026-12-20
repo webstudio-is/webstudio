@@ -2,12 +2,23 @@ import * as csstree from "css-tree";
 import { pseudoElements } from "./__generated__/pseudo-elements";
 import { pseudoClasses } from "./__generated__/pseudo-classes";
 
+const legacySingleColonPseudoElements = new Set([
+  "before",
+  "after",
+  "first-line",
+  "first-letter",
+]);
+
+export const isLegacySingleColonPseudoElement = (name: string): boolean =>
+  legacySingleColonPseudoElements.has(name);
+
 export type SelectorValidationResult =
   | { success: false; error: string }
   | {
       success: true;
       type: "pseudo-class" | "pseudo-element" | "attribute";
       scopedState: string;
+      pseudoElement: string;
       descendant: string;
     }
   | {
@@ -16,6 +27,7 @@ export type SelectorValidationResult =
       tag: string;
       condition: string;
       scopedState: string;
+      pseudoElement: string;
       descendant: string;
     };
 
@@ -63,6 +75,14 @@ export const validateSelector = (
         error: "Selector must be one state scoped to the current element",
       };
     }
+    const isKnownSelector = (name: string, known: readonly string[]) =>
+      known.includes(name) || known.includes(`${name}()`);
+    const isPseudoElementNode = (node: csstree.CssNode): boolean =>
+      node.type === "PseudoElementSelector" ||
+      (node.type === "PseudoClassSelector" &&
+        node.children === null &&
+        isLegacySingleColonPseudoElement(node.name));
+
     const parsedSelector = ast.children.first;
     const selectorNodes =
       parsedSelector?.type === "Selector"
@@ -71,6 +91,13 @@ export const validateSelector = (
     const firstCombinatorIndex = selectorNodes.findIndex(
       (node) => node.type === "Combinator"
     );
+    let lastCombinatorIndex = -1;
+    for (let index = selectorNodes.length - 1; index >= 0; index -= 1) {
+      if (selectorNodes[index]?.type === "Combinator") {
+        lastCombinatorIndex = index;
+        break;
+      }
+    }
     if (
       allowDescendants === false &&
       (isTagSelector || firstCombinatorIndex !== -1)
@@ -111,8 +138,8 @@ export const validateSelector = (
         (node) =>
           node.type === "Combinator" && node.name !== " " && node.name !== ">"
       ) ||
-      (firstCombinatorIndex !== -1 &&
-        stateNodes.some((node) => node.type === "PseudoElementSelector"))
+      (lastCombinatorIndex !== -1 &&
+        selectorNodes.slice(0, lastCombinatorIndex).some(isPseudoElementNode))
     ) {
       return {
         success: false,
@@ -121,24 +148,39 @@ export const validateSelector = (
       };
     }
 
+    const pseudoElementNode = isTagSelector
+      ? undefined
+      : stateNodes.find(isPseudoElementNode);
     const scopedStateEnd =
       stateNodes.at(-1)?.loc?.end.offset ?? selector.length;
+    const pseudoElementStart =
+      pseudoElementNode?.loc?.start.offset ?? scopedStateEnd;
     const parts = {
-      scopedState: selector.slice(0, scopedStateEnd),
+      scopedState: selector.slice(0, pseudoElementStart),
+      pseudoElement: selector.slice(pseudoElementStart, scopedStateEnd),
       descendant: selector.slice(scopedStateEnd),
     };
 
     const pseudoClassNames: string[] = [];
     const pseudoElementNames: string[] = [];
+    let hasDoubleColonPseudoElement = false;
     let foundAttribute = false;
 
     // Walk the AST to find pseudo-class, pseudo-element, or attribute selectors
     csstree.walk(ast, (node) => {
+      if (
+        (node.type === "PseudoElementSelector" ||
+          node.type === "PseudoClassSelector") &&
+        isPseudoElementNode(node)
+      ) {
+        if (node.type === "PseudoElementSelector") {
+          hasDoubleColonPseudoElement = true;
+        }
+        pseudoElementNames.push(node.name);
+        return;
+      }
       if (node.type === "PseudoClassSelector") {
         pseudoClassNames.push(node.name);
-      }
-      if (node.type === "PseudoElementSelector") {
-        pseudoElementNames.push(node.name);
       }
       if (node.type === "AttributeSelector") {
         foundAttribute = true;
@@ -146,8 +188,6 @@ export const validateSelector = (
     });
 
     // Determine the type based on what we found
-    const isKnownSelector = (name: string, known: readonly string[]) =>
-      known.includes(name) || known.includes(`${name}()`);
     if (
       pseudoElementNames.some(
         (name) => isKnownSelector(name, pseudoElements) === false
@@ -156,9 +196,7 @@ export const validateSelector = (
       return { success: false, error: "Invalid pseudo-element" };
     }
     const invalidPseudoClass = pseudoClassNames.find(
-      (name) =>
-        isKnownSelector(name, pseudoClasses) === false &&
-        isKnownSelector(name, pseudoElements) === false
+      (name) => isKnownSelector(name, pseudoClasses) === false
     );
     if (invalidPseudoClass !== undefined) {
       return { success: false, error: "Invalid pseudo-class" };
@@ -167,9 +205,9 @@ export const validateSelector = (
     if (
       isTagSelector &&
       stateNodes[0]?.type === "TypeSelector" &&
-      pseudoElementNames.length === 0 &&
-      pseudoClassNames.length > 0 &&
-      pseudoClassNames.every((name) => isKnownSelector(name, pseudoElements))
+      hasDoubleColonPseudoElement === false &&
+      pseudoClassNames.length === 0 &&
+      pseudoElementNames.length > 0
     ) {
       // Keep the legacy single-colon pseudo-element classification.
       return { success: true, type: "pseudo-element", ...parts };
@@ -192,13 +230,6 @@ export const validateSelector = (
     }
 
     if (pseudoClassNames.length > 0) {
-      // Check if it's actually a legacy pseudo-element (single colon)
-      // Legacy syntax: :before, :after, :first-line, :first-letter
-      if (
-        pseudoClassNames.every((name) => isKnownSelector(name, pseudoElements))
-      ) {
-        return { success: true, type: "pseudo-element", ...parts };
-      }
       return { success: true, type: "pseudo-class", ...parts };
     }
 

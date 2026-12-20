@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   RootStyleConflictDialog,
   showRootStyleConflictDialog,
+  type RootStyleConflictDialogConflict,
 } from "./root-style-conflict-dialog";
 
 (
@@ -114,4 +115,108 @@ test("cancels global style conflict resolution", async () => {
   });
 
   await expect(result).resolves.toBe("cancel");
+});
+
+test("uses component-specific copy and supports Keep both for single and multiple keyframe conflicts", async () => {
+  const fadeInConflict: RootStyleConflictDialogConflict = {
+    existingStyle: {
+      styleSourceId: "existing-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.2 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    },
+    incomingStyle: {
+      styleSourceId: "incoming-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    },
+    breakpointLabel: "Base",
+  };
+  const fadeOutConflict: RootStyleConflictDialogConflict = {
+    ...fadeInConflict,
+    existingStyle: {
+      ...fadeInConflict.existingStyle,
+      property: "@keyframes fade-out",
+    },
+    incomingStyle: {
+      ...fadeInConflict.incomingStyle,
+      property: "@keyframes fade-out",
+    },
+  };
+
+  const singleResult = showRootStyleConflictDialog([fadeInConflict], {
+    allowKeepBoth: true,
+    source: "component",
+  });
+  renderDialog();
+
+  expect(document.body.textContent).toContain(
+    "An inserted component’s global style conflicts with an existing value. Global styles affect every page."
+  );
+  const keepBothRadio = Array.from(
+    document.querySelectorAll('[role="radio"]')
+  ).find((radio) => radio.parentElement?.textContent?.includes("Keep both"));
+  if (keepBothRadio === undefined) {
+    throw new Error("Expected Keep both resolution option");
+  }
+  act(() => {
+    keepBothRadio.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  const continueButton = Array.from(document.querySelectorAll("button")).find(
+    (button) => button.textContent === "Continue"
+  );
+  if (continueButton === undefined) {
+    throw new Error("Expected global style conflict continue button");
+  }
+  act(() => {
+    continueButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await expect(singleResult).resolves.toBe("keepBoth");
+
+  const multiResult = showRootStyleConflictDialog(
+    [fadeInConflict, fadeOutConflict],
+    {
+      allowKeepBoth: true,
+      source: "component",
+    }
+  );
+  act(() => root?.render(createElement(RootStyleConflictDialog)));
+  expect(document.body.textContent).toContain(
+    "2 global styles from the inserted component conflict with existing values. Global styles affect every page."
+  );
+  const cancelButton = Array.from(document.querySelectorAll("button")).find(
+    (button) => button.textContent === "Cancel"
+  );
+  if (cancelButton === undefined) {
+    throw new Error("Expected global style conflict cancel button");
+  }
+  act(() => {
+    cancelButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await expect(multiResult).resolves.toBe("cancel");
 });

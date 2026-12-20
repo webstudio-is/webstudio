@@ -1,3 +1,4 @@
+import { collectAnimationNamesInStyleValue } from "@webstudio-is/css-data";
 import {
   getKeyframesName,
   isKeyframesProperty,
@@ -118,7 +119,11 @@ const getComponentStateKeyframeName = (
     .filter(
       (style) => style.property === "animationName" && style.state === state
     )
-    .map((style) => toValue(style.value));
+    .flatMap((style) =>
+      Array.from(
+        collectAnimationNamesInStyleValue("animation-name", style.value)
+      )
+    );
   const name = animationNames[index];
   expect(
     name,
@@ -279,15 +284,24 @@ describe("Radix template motion", () => {
 
       for (const style of fragment.styles) {
         if (style.property === "animationName") {
-          const referencedName = toValue(style.value);
+          const serializedValue = toValue(style.value);
+          const referencedNames = Array.from(
+            collectAnimationNamesInStyleValue("animation-name", style.value)
+          );
           expect(
-            rootKeyframeNames.has(referencedName),
-            `${templateName}: animation-name ${referencedName} must match a Global Root keyframe`
-          ).toBe(true);
+            referencedNames.length,
+            `${templateName}: animation-name ${serializedValue} must reference at least one keyframe`
+          ).toBeGreaterThan(0);
+          for (const referencedName of referencedNames) {
+            expect(
+              rootKeyframeNames.has(referencedName),
+              `${templateName}: animation-name ${referencedName} must match a Global Root keyframe`
+            ).toBe(true);
+          }
           expect(
             atomicCssText,
-            `${templateName}: atomic CSS must reference animation-name ${referencedName}`
-          ).toContain(`animation-name: ${referencedName}`);
+            `${templateName}: atomic CSS must reference animation-name ${serializedValue}`
+          ).toContain(`animation-name: ${serializedValue}`);
         }
       }
     }
@@ -574,6 +588,51 @@ describe("Radix template motion", () => {
 
   test("Dialog and Sheet animate overlay and content entrance/exit", () => {
     const dialog = renderRadixTemplate("Dialog");
+    const dialogOverlayStyles = getStylesForComponent(
+      dialog.fragment,
+      "DialogOverlay"
+    );
+    expect(
+      toValue(
+        dialogOverlayStyles.find(
+          (style) =>
+            style.property === "backgroundColor" && style.state === undefined
+        )!.value
+      )
+    ).toBe("rgb(0 0 0 / 0.15)");
+    expect(
+      dialogOverlayStyles.some(
+        (style) =>
+          style.property === "backdropFilter" && style.state === undefined
+      )
+    ).toBe(true);
+    expect(
+      toValue(
+        dialogOverlayStyles.find(
+          (style) =>
+            style.property === "animationName" &&
+            style.state === '[data-state="open"]'
+        )!.value
+      )
+    ).toBe("fade-in");
+    expect(
+      toValue(
+        dialogOverlayStyles.find(
+          (style) =>
+            style.property === "animationName" &&
+            style.state === '[data-state="closed"]'
+        )!.value
+      )
+    ).toBe("fade-out");
+    expect(
+      toValue(
+        dialogOverlayStyles.find(
+          (style) =>
+            style.property === "animationFillMode" &&
+            style.state === '[data-state="closed"]'
+        )!.value
+      )
+    ).toBe("forwards");
     expect(dialog.cssText).toContain(
       `@keyframes ${getComponentStateKeyframeName(dialog.fragment, "DialogOverlay", '[data-state="open"]')}`
     );
@@ -586,24 +645,102 @@ describe("Radix template motion", () => {
     expect(dialog.cssText).toContain(
       `@keyframes ${getComponentStateKeyframeName(dialog.fragment, "DialogContent", '[data-state="closed"]')}`
     );
+    expect(dialog.cssText).toContain("background-color: rgb(0 0 0 / 0.15)");
 
     expect(dialog.cssText).toContain(
       "animation-duration: var(--radix-dialog-duration, 200ms)"
     );
 
     const sheet = renderRadixTemplate("Sheet");
-    expect(sheet.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeName(sheet.fragment, "DialogOverlay", '[data-state="open"]')}`
+    const sheetOverlayStyles = getStylesForComponent(
+      sheet.fragment,
+      "DialogOverlay"
     );
-    expect(sheet.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeName(sheet.fragment, "DialogOverlay", '[data-state="closed"]')}`
+    const sheetContentStyles = getStylesForComponent(
+      sheet.fragment,
+      "DialogContent"
     );
-    expect(sheet.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeName(sheet.fragment, "DialogContent", '[data-state="open"]')}`
-    );
-    expect(sheet.cssText).toContain(
-      `@keyframes ${getComponentStateKeyframeName(sheet.fragment, "DialogContent", '[data-state="closed"]')}`
-    );
+    expect(
+      toValue(
+        sheetOverlayStyles.find(
+          (style) =>
+            style.property === "backgroundColor" && style.state === undefined
+        )!.value
+      )
+    ).toBe("rgb(0 0 0 / 0.15)");
+    expect(
+      sheetOverlayStyles.some(
+        (style) =>
+          style.property === "backdropFilter" && style.state === undefined
+      )
+    ).toBe(true);
+    expect(
+      toValue(
+        sheetOverlayStyles.find(
+          (style) =>
+            style.property === "animationName" &&
+            style.state === '[data-state="open"]'
+        )!.value
+      )
+    ).toBe("fade-in");
+    expect(
+      toValue(
+        sheetOverlayStyles.find(
+          (style) =>
+            style.property === "animationName" &&
+            style.state === '[data-state="closed"]'
+        )!.value
+      )
+    ).toBe("fade-out");
+    expect(
+      toValue(
+        sheetOverlayStyles.find(
+          (style) =>
+            style.property === "animationFillMode" &&
+            style.state === '[data-state="closed"]'
+        )!.value
+      )
+    ).toBe("forwards");
+    expect(
+      Array.from(
+        collectAnimationNamesInStyleValue(
+          "animation-name",
+          sheetContentStyles.find(
+            (style) =>
+              style.property === "animationName" &&
+              style.state === '[data-state="open"]'
+          )!.value
+        )
+      )
+    ).toEqual(["fade-in", "slide-in-left"]);
+    expect(
+      Array.from(
+        collectAnimationNamesInStyleValue(
+          "animation-name",
+          sheetContentStyles.find(
+            (style) =>
+              style.property === "animationName" &&
+              style.state === '[data-state="closed"]'
+          )!.value
+        )
+      )
+    ).toEqual(["fade-out", "slide-out-left"]);
+    expect(
+      toValue(
+        sheetContentStyles.find(
+          (style) =>
+            style.property === "animationFillMode" &&
+            style.state === '[data-state="closed"]'
+        )!.value
+      )
+    ).toBe("forwards");
+    expect(sheet.cssText).toContain("@keyframes fade-in");
+    expect(sheet.cssText).toContain("@keyframes fade-out");
+    expect(sheet.cssText).toContain("@keyframes slide-in-left");
+    expect(sheet.cssText).toContain("@keyframes slide-out-left");
+    expect(sheet.cssText).toContain("background-color: rgb(0 0 0 / 0.15)");
+    expect(sheet.cssText).toContain("animation-name: fade-in,slide-in-left");
+    expect(sheet.cssText).toContain("animation-name: fade-out,slide-out-left");
     expect(sheet.cssText).toContain("translate3d(-100%, 0, 0)");
     expect(sheet.cssText).toContain("overflow-x: hidden");
     expect(sheet.cssText).toContain(
@@ -767,5 +904,66 @@ describe("Radix template motion", () => {
     const label = renderRadixTemplate("Label");
     expect(label.cssText).not.toContain("@keyframes");
     expect(label.cssText).not.toContain("animation-");
+  });
+
+  test("all animated Radix templates emit reduced-motion animation-name: none without synthetic project breakpoints", () => {
+    const nonAnimatedTemplates = new Set(["Switch", "Label"]);
+
+    for (const templateName of Object.keys(radixTemplates) as Array<
+      keyof typeof radixTemplates
+    >) {
+      const { fragment, cssText } = renderRadixTemplate(templateName);
+      const { cssText: atomicCssText } = renderRadixTemplate(templateName, {
+        atomic: true,
+      });
+
+      // No synthetic prefers-reduced-motion breakpoints are created in template fragments
+      expect(
+        fragment.breakpoints.some((breakpoint) =>
+          breakpoint.condition?.includes("prefers-reduced-motion")
+        ),
+        `${templateName} must not create synthetic prefers-reduced-motion breakpoints`
+      ).toBe(false);
+
+      if (nonAnimatedTemplates.has(templateName)) {
+        expect(cssText).not.toContain(
+          "@media (prefers-reduced-motion: reduce)"
+        );
+        expect(atomicCssText).not.toContain(
+          "@media (prefers-reduced-motion: reduce)"
+        );
+        continue;
+      }
+
+      const reducedMotionIndex = cssText.indexOf(
+        "@media (prefers-reduced-motion: reduce)"
+      );
+      expect(
+        reducedMotionIndex,
+        `${templateName} CSS must emit @media (prefers-reduced-motion: reduce)`
+      ).toBeGreaterThan(-1);
+      const reducedMotionCss = cssText.slice(reducedMotionIndex);
+      expect(reducedMotionCss).toContain("animation-name: none");
+      expect(atomicCssText).toContain(
+        "@media (prefers-reduced-motion: reduce)"
+      );
+      expect(atomicCssText).toContain("animation-name: none");
+
+      // Every state that defines animation-name (including exit states) must be
+      // matched inside @media (prefers-reduced-motion: reduce)
+      const animatedStates = new Set(
+        fragment.styles
+          .filter((style) => style.property === "animationName")
+          .map((style) => style.state ?? "")
+      );
+      for (const state of animatedStates) {
+        if (state !== "") {
+          expect(
+            reducedMotionCss,
+            `${templateName} reduced-motion CSS must override ${state}`
+          ).toContain(`${state} {\n    animation-name: none`);
+        }
+      }
+    }
   });
 });

@@ -186,6 +186,14 @@ const Story = {
     line-height: 0
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .w-popover-content-1[data-state="closed"] {
+    animation-name: none
+  }
+  .w-popover-content-1[data-state="open"] {
+    animation-name: none
+  }
+}
       `}
         </style>
         <Component />

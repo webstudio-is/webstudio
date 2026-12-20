@@ -1,3 +1,4 @@
+/// <reference types="@vitest/browser/providers/playwright" />
 import {
   act,
   cleanup,
@@ -7,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { hydrateRoot } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { cdp } from "@vitest/browser/context";
 import { Accordion as AccordionStory } from "./__generated__/accordion.stories";
 import { Checkbox as CheckboxStory } from "./__generated__/checkbox.stories";
 import { Collapsible as CollapsibleStory } from "./__generated__/collapsible.stories";
@@ -729,8 +731,12 @@ describe("Radix template motion runtime (browser)", () => {
       );
       const hydrationProbe = render(<HydratableCollapsible />);
       const probeHtml = hydrationProbe.container.innerHTML.replace(
-        /\s*(?:transition-duration:\s*0s|animation-name:\s*none|--radix-collapsible-content-(?:height|width):\s*[^;"]+);?\s*/g,
-        ""
+        /style="([^"]*)"/g,
+        (_match, inlineStyle: string) =>
+          `style="${inlineStyle.replace(
+            /\s*(?:transition-duration:\s*0s|animation-name:\s*none|--radix-collapsible-content-(?:height|width):\s*[^;"]+);?\s*/g,
+            ""
+          )}"`
       );
       hydrationProbe.unmount();
 
@@ -965,6 +971,9 @@ describe("Radix template motion runtime (browser)", () => {
 
     const dialog = await waitFor(() => getByRole("dialog"));
     const overlay = dialog.parentElement!;
+    expect(getComputedStyle(overlay).backgroundColor).toBe(
+      "rgba(0, 0, 0, 0.15)"
+    );
     const overlayOut = getStoryStateAnimationName(
       styleText,
       overlay,
@@ -1065,19 +1074,36 @@ describe("Radix template motion runtime (browser)", () => {
       overlay,
       '[data-state="closed"]'
     );
-    const sheetContentOut = getStoryStateAnimationName(
-      styleText,
-      sheet,
-      '[data-state="closed"]'
+    expect(getComputedStyle(overlay).backgroundColor).toBe(
+      "rgba(0, 0, 0, 0.15)"
     );
+
+    const sheetFadeIn = getCssAnimation(sheet, "fade-in");
+    const sheetSlideIn = getCssAnimation(sheet, "slide-in-left");
+    expect(sheetFadeIn).toBeDefined();
+    expect(sheetSlideIn).toBeDefined();
+    expect(sheetFadeIn!.effect?.getComputedTiming().duration).toBe(180);
+    expect(sheetSlideIn!.effect?.getComputedTiming().duration).toBe(180);
+    sheetFadeIn!.pause();
+    sheetSlideIn!.pause();
+    sheetFadeIn!.currentTime = 90;
+    sheetSlideIn!.currentTime = 90;
+    await nextAnimationFrames(1);
+    const midOpenOpacity = Number.parseFloat(getComputedStyle(sheet).opacity);
+    expect(midOpenOpacity).toBeGreaterThan(0);
+    expect(midOpenOpacity).toBeLessThan(1);
+    expect(getComputedStyle(sheet).transform).not.toBe("none");
 
     // During RTL slide-in, overlay hides horizontal overflow so no horizontal scrollbar appears
     expect(getComputedStyle(overlay).overflowX).toBe("hidden");
     expect(overlay.offsetHeight - overlay.clientHeight).toBe(0);
 
+    sheetFadeIn!.play();
+    sheetSlideIn!.play();
     await waitForAnimationsToFinish(overlay);
     await waitForAnimationsToFinish(sheet);
     expect(getComputedStyle(sheet).transform).toBe("none");
+    expect(getComputedStyle(sheet).opacity).toBe("1");
 
     let overlayExitEnded = false;
     overlay.addEventListener("animationend", (event) => {
@@ -1085,45 +1111,61 @@ describe("Radix template motion runtime (browser)", () => {
         overlayExitEnded = true;
       }
     });
-    let sheetExitEnded = false;
+    const sheetEndedExitAnimations = new Set<string>();
     sheet.addEventListener("animationend", (event) => {
-      if (event.target === sheet && event.animationName === sheetContentOut) {
-        sheetExitEnded = true;
+      if (event.target === sheet) {
+        sheetEndedExitAnimations.add(event.animationName);
       }
     });
 
     const exitAnimationsPromise = waitForDataState(sheet, "closed", () => {
       const overlayExit = getCssAnimation(overlay, overlayOut);
-      const contentExit = getCssAnimation(sheet, sheetContentOut);
+      const contentFadeExit = getCssAnimation(sheet, "fade-out");
+      const contentSlideExit = getCssAnimation(sheet, "slide-out-left");
       overlayExit?.pause();
-      contentExit?.pause();
-      return { overlayExit, contentExit };
+      contentFadeExit?.pause();
+      contentSlideExit?.pause();
+      return { overlayExit, contentFadeExit, contentSlideExit };
     });
 
     const closeButton = sheet.querySelector<HTMLButtonElement>("button")!;
     fireEvent.click(closeButton);
 
-    const { overlayExit, contentExit } = await exitAnimationsPromise;
+    const { overlayExit, contentFadeExit, contentSlideExit } =
+      await exitAnimationsPromise;
     expect(overlayExit).toBeDefined();
-    expect(contentExit).toBeDefined();
+    expect(contentFadeExit).toBeDefined();
+    expect(contentSlideExit).toBeDefined();
     expect(overlayExit!.effect?.getComputedTiming().duration).toBe(180);
-    expect(contentExit!.effect?.getComputedTiming().duration).toBe(180);
+    expect(contentFadeExit!.effect?.getComputedTiming().duration).toBe(180);
+    expect(contentSlideExit!.effect?.getComputedTiming().duration).toBe(180);
 
-    // Hold both exit animations at midpoint (90ms of 180ms) and verify neither unmounts early.
+    // Hold exit animations at midpoint (90ms of 180ms) and verify neither unmounts early.
     overlayExit!.currentTime = 90;
-    contentExit!.currentTime = 90;
+    contentFadeExit!.currentTime = 90;
+    contentSlideExit!.currentTime = 90;
     await nextAnimationFrames(2);
     expect(document.body.contains(overlay)).toBe(true);
     expect(document.body.contains(sheet)).toBe(true);
+    const midExitOpacity = Number.parseFloat(getComputedStyle(sheet).opacity);
+    expect(midExitOpacity).toBeGreaterThan(0);
+    expect(midExitOpacity).toBeLessThan(1);
+    expect(getComputedStyle(sheet).transform).not.toBe("none");
     expect(overlayExitEnded).toBe(false);
-    expect(sheetExitEnded).toBe(false);
+    expect(sheetEndedExitAnimations.size).toBe(0);
 
     overlayExit!.play();
-    contentExit!.play();
-    await Promise.all([overlayExit!.finished, contentExit!.finished]);
+    contentFadeExit!.play();
+    contentSlideExit!.play();
+    await Promise.all([
+      overlayExit!.finished,
+      contentFadeExit!.finished,
+      contentSlideExit!.finished,
+    ]);
     await waitFor(() => {
       expect(overlayExitEnded).toBe(true);
-      expect(sheetExitEnded).toBe(true);
+      expect(sheetEndedExitAnimations.has("fade-out")).toBe(true);
+      expect(sheetEndedExitAnimations.has("slide-out-left")).toBe(true);
       expect(document.body.contains(overlay)).toBe(false);
       expect(document.body.contains(sheet)).toBe(false);
     });
@@ -1522,5 +1564,90 @@ describe("Radix template motion runtime (browser)", () => {
       expect(radioExitEnded).toBe(true);
       expect(radio.container.contains(radioIndicator1)).toBe(false);
     });
+  });
+
+  test("prefers-reduced-motion: reduce resolves Radix enter/exit animation-name to none and unmounts cleanly", async () => {
+    await cdp().send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+    try {
+      expect(
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ).toBe(true);
+
+      // Dialog opens and closes with animation-name: none and unmounts cleanly without waiting for exit animation
+      const dialog = render(DialogStory.render());
+      const openButton = dialog.getByRole("button");
+      fireEvent.click(openButton);
+
+      const overlay = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>(".w-dialog-overlay-1");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      const content = document.querySelector<HTMLElement>(
+        ".w-dialog-content-1"
+      )!;
+      expect(content).not.toBeNull();
+      expect(getComputedStyle(overlay).animationName).toBe("none");
+      expect(getComputedStyle(content).animationName).toBe("none");
+      expect(overlay.getAnimations()).toHaveLength(0);
+      expect(content.getAnimations()).toHaveLength(0);
+
+      // Close dialog: Radix Presence sees animation-name: none and unmounts cleanly
+      const closeButton =
+        content.querySelector<HTMLButtonElement>(".w-close-button-1")!;
+      expect(closeButton).not.toBeNull();
+      fireEvent.click(closeButton);
+      await waitFor(() => {
+        expect(document.querySelector(".w-dialog-content-1")).toBeNull();
+        expect(document.querySelector(".w-dialog-overlay-1")).toBeNull();
+      });
+      cleanup();
+
+      // Sheet (multi-layer animations) also resolves animation-name to none and exits cleanly
+      const sheet = render(SheetStory.render());
+      fireEvent.click(sheet.getByRole("button"));
+      const sheetContent = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>(".w-sheet-content");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      expect(getComputedStyle(sheetContent).animationName).toBe("none");
+      expect(sheetContent.getAnimations()).toHaveLength(0);
+
+      fireEvent.click(
+        sheetContent.querySelector<HTMLButtonElement>(".w-close-button")!
+      );
+      await waitFor(() => {
+        expect(document.querySelector(".w-sheet-content")).toBeNull();
+      });
+      cleanup();
+
+      // Collapsible toggles open/closed with animation-name: none in both states
+      const collapsible = render(CollapsibleStory.render());
+      const collapsibleContent =
+        collapsible.container.querySelector<HTMLElement>(
+          ".w-collapsible-content-1"
+        )!;
+      expect(getComputedStyle(collapsibleContent).animationName).toBe("none");
+      fireEvent.click(collapsible.getByRole("button"));
+      await waitFor(() => {
+        expect(collapsibleContent.getAttribute("data-state")).toBe("open");
+      });
+      expect(getComputedStyle(collapsibleContent).animationName).toBe("none");
+      expect(collapsibleContent.getAnimations()).toHaveLength(0);
+
+      fireEvent.click(collapsible.getByRole("button"));
+      await waitFor(() => {
+        expect(collapsibleContent.getAttribute("data-state")).toBe("closed");
+      });
+      expect(getComputedStyle(collapsibleContent).animationName).toBe("none");
+      expect(collapsibleContent.getAnimations()).toHaveLength(0);
+    } finally {
+      await cdp().send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+      });
+    }
   });
 });

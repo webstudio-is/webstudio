@@ -6362,4 +6362,58 @@ describe("updateStyleDeclarations CSS-string support", () => {
       value: "var(--w) solid var(--c)",
     });
   });
+
+  test("allows deleting declarations from implicit unsaved Tag sources as a clean no-op", () => {
+    const breakpoints = new Map<string, Breakpoint>([
+      ["base", { id: "base", label: "Base" }],
+    ]);
+    const instances = new Map<string, Instance>([
+      [
+        ROOT_INSTANCE_ID,
+        {
+          type: "instance",
+          id: ROOT_INSTANCE_ID,
+          component: "ws:root",
+          children: [],
+        },
+      ],
+      [
+        "box",
+        {
+          type: "instance",
+          id: "box",
+          component: "Box",
+          tag: "div",
+          children: [],
+        },
+      ],
+    ]);
+    const styleSources = new Map<string, StyleSource>([
+      ["box-local", { type: "local", id: "box-local" }],
+    ]);
+    const styleSourceSelections = new Map<string, StyleSourceSelection>([
+      ["box", { instanceId: "box", values: ["box-local"] }],
+    ]);
+    const state = {
+      breakpoints,
+      instances,
+      styleSources,
+      styleSourceSelections,
+      styles: new Map<string, StyleDecl>(),
+      props: new Map<string, Prop>(),
+    };
+
+    const unsavedTagDelete = deleteSelectedStyleDeclarations(state, {
+      deletions: [
+        {
+          instanceId: "box",
+          styleSourceId: getTagStyleId("div"),
+          breakpoint: "base",
+          property: "color",
+        },
+      ],
+    });
+    expect(unsavedTagDelete.result.styleKeys).toEqual([]);
+    expect(unsavedTagDelete.payload).toEqual([]);
+  });
 });

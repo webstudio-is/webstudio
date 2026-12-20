@@ -2795,4 +2795,106 @@ describe("keyframes", () => {
       })
     ).toEqual([]);
   });
+
+  test("preserves existing non-keyframe :root styles when preserveNonKeyframeRootStyles is true", () => {
+    const { targetData, baseBreakpointId } =
+      createTargetDataWithBaseBreakpoint();
+    targetData.styleSources.set("root-local", {
+      type: "local",
+      id: "root-local",
+    });
+    targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    const existingColor: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: baseBreakpointId,
+      property: "color",
+      value: { type: "keyword", value: "navy" },
+    };
+    const existingFadeIn: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: baseBreakpointId,
+      property: "@keyframes fade-in",
+      value: createOpacityKeyframes(0.2, 1),
+    };
+    targetData.styles.set(getStyleDeclKey(existingColor), existingColor);
+    targetData.styles.set(getStyleDeclKey(existingFadeIn), existingFadeIn);
+
+    const incomingFragment: WebstudioFragment = {
+      children: [{ type: "id", value: "box" }],
+      instances: [
+        { type: "instance", id: "box", component: "Box", children: [] },
+      ],
+      props: [],
+      dataSources: [],
+      resources: [],
+      breakpoints: [{ id: "in-base", label: "Base" }],
+      assets: [],
+      styleSources: [
+        { type: "local", id: "in-root" },
+        { type: "local", id: "box-local" },
+      ],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["in-root"] },
+        { instanceId: "box", values: ["box-local"] },
+      ],
+      styles: [
+        {
+          styleSourceId: "in-root",
+          breakpointId: "in-base",
+          property: "color",
+          value: { type: "keyword", value: "crimson" },
+        },
+        {
+          styleSourceId: "in-root",
+          breakpointId: "in-base",
+          property: "@keyframes fade-in",
+          value: createOpacityKeyframes(0, 1),
+        },
+        {
+          styleSourceId: "box-local",
+          breakpointId: "in-base",
+          property: "animationName",
+          value: { type: "unparsed", value: "fade-in" },
+        },
+      ],
+    };
+
+    const resolvedTheirs = resolveFragmentRootStyleConflicts({
+      fragment: incomingFragment,
+      targetData,
+      resolution: "theirs",
+      preserveNonKeyframeRootStyles: true,
+    });
+    expect(
+      resolvedTheirs.styles.some((style) => style.property === "color")
+    ).toBe(false);
+    expect(
+      resolvedTheirs.styles.find(
+        (style) => style.property === "@keyframes fade-in"
+      )?.value
+    ).toEqual(createOpacityKeyframes(0, 1));
+
+    const resolvedKeepBoth = resolveFragmentRootStyleConflicts({
+      fragment: incomingFragment,
+      targetData,
+      resolution: "keepBoth",
+      preserveNonKeyframeRootStyles: true,
+    });
+    expect(
+      resolvedKeepBoth.styles.some((style) => style.property === "color")
+    ).toBe(false);
+    expect(
+      resolvedKeepBoth.styles.some(
+        (style) => style.property === "@keyframes fade-in-1"
+      )
+    ).toBe(true);
+    expect(
+      resolvedKeepBoth.styles.find(
+        (style) => style.property === "animationName"
+      )?.value
+    ).toEqual({ type: "unparsed", value: "fade-in-1" });
+  });
 });

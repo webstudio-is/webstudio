@@ -4062,10 +4062,11 @@ export const deleteSelectedStyleDeclarations = (
   );
   for (const deletion of input.deletions) {
     const styleSource = styleState.styleSources.get(deletion.styleSourceId);
-    if (styleSource === undefined) {
+    const tag = getTagFromStyleId(deletion.styleSourceId);
+    if (styleSource === undefined && tag === undefined) {
       return throwBuilderRuntimeError("NOT_FOUND", "Style source not found");
     }
-    if (isStyleSourceLocked(styleSource)) {
+    if (styleSource && isStyleSourceLocked(styleSource)) {
       return throwBuilderRuntimeError("BAD_REQUEST", "Style source is locked");
     }
   }

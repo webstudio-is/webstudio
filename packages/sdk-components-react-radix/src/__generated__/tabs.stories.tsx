@@ -196,6 +196,14 @@ const Story = {
     animation-name: fade-in
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .w-tab-content-1[data-state="active"] {
+    animation-name: none
+  }
+  .w-tab-content-2[data-state="active"] {
+    animation-name: none
+  }
+}
       `}
         </style>
         <Component />

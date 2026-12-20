@@ -2,9 +2,11 @@
 // should be placed. Put insert target resolution and insertion commands here,
 // while fragment cloning stays in fragment.ts and existing-instance moves stay
 // in mutation.ts.
-import { toast } from "@webstudio-is/design-system";
+import equal from "fast-deep-equal";
 import invariant from "tiny-invariant";
+import { getKeyframesName } from "@webstudio-is/css-engine";
 import {
+  getStyleDeclKey,
   type Prop,
   type WebstudioFragment,
   elementComponent,
@@ -13,8 +15,12 @@ import {
   builderRuntimeContext,
   BuilderRuntimeError,
   createComponentTemplateFragment,
+  detectComponentInsertRootKeyframeConflicts,
   getFragmentContentModelWarnings,
+  getRootLocalStyleSourceIds,
+  isKeyframesDecl,
   type FragmentContentModelWarning,
+  type FragmentRootStyleConflictResolution,
   type ConflictResolution,
   resolveComponentInsertTarget,
   resolveFragmentInsertTarget,
@@ -30,30 +36,37 @@ import {
 } from "../nano-states";
 import { $instances, $project, $props } from "../sync/data-stores";
 import { getInstanceLabel } from "~/builder/shared/instance-label";
-import { executeRuntimeMutation, executeRuntimeMutationSequence } from "./data";
+import { builderApi } from "../builder-api";
+import { promptRootStyleConflicts } from "../resolve-root-style-conflicts";
+import {
+  canCommitWebstudioData,
+  executeRuntimeMutation,
+  executeRuntimeMutationSequence,
+  getWebstudioData,
+} from "./data";
 
 const getRootInstanceId = () => $selectedPage.get()?.rootInstanceId;
 
 const onMissingTarget = () => {
-  toast.error("Cannot insert: the target no longer exists.");
+  builderApi.toast.error("Cannot insert: the target no longer exists.");
 };
 
 const onRootTarget = () => {
-  toast.error(`Cannot insert into Global root`);
+  builderApi.toast.error(`Cannot insert into Global root`);
 };
 
 const onNoInsertMatch = (fragment: Pick<WebstudioFragment, "instances">) => {
   return (message: string) => {
     const component = fragment.instances[0].component;
     const label = getInstanceLabel({ component });
-    toast.warn(message || `"${label}" has no place here`);
+    builderApi.toast.warn(message || `"${label}" has no place here`);
   };
 };
 
 const onNoComponentInsertMatch = (component: string) => {
   return (message: string) => {
     const label = getInstanceLabel({ component });
-    toast.warn(message || `"${label}" has no place here`);
+    builderApi.toast.warn(message || `"${label}" has no place here`);
   };
 };
 
@@ -130,14 +143,209 @@ const getComponentInsertTarget = (component: string, from?: Insertable) => {
   });
 };
 
-export const insertWebstudioComponentAt = (
+const getRootKeyframesSnapshot = (
+  data: ReturnType<typeof getWebstudioData>,
+  keyframeNames: ReadonlySet<string>
+) => {
+  const rootLocalIds = new Set(
+    getRootLocalStyleSourceIds({
+      styleSources: data.styleSources,
+      styleSourceSelections: data.styleSourceSelections,
+    })
+  );
+  return Array.from(data.styles.values())
+    .filter(
+      (style) =>
+        rootLocalIds.has(style.styleSourceId) &&
+        isKeyframesDecl(style) &&
+        keyframeNames.has(getKeyframesName(style.property))
+    )
+    .map((style) => [getStyleDeclKey(style), style.value] as const)
+    .sort(([left], [right]) => left.localeCompare(right));
+};
+
+const getConflictKeyframeNames = (
+  conflicts: ReturnType<typeof detectComponentInsertRootKeyframeConflicts>
+) =>
+  new Set(
+    conflicts.flatMap(({ incomingStyle }) =>
+      isKeyframesDecl(incomingStyle)
+        ? [getKeyframesName(incomingStyle.property)]
+        : []
+    )
+  );
+
+const isValidTargetSelectorChain = ({
+  selectorInstanceIds,
+  parentInstanceId,
+  instances,
+  selectedPageRootInstanceId,
+}: {
+  selectorInstanceIds: readonly string[];
+  parentInstanceId: string;
+  instances: ReturnType<typeof getWebstudioData>["instances"];
+  selectedPageRootInstanceId: string | undefined;
+}): boolean => {
+  if (
+    selectedPageRootInstanceId === undefined ||
+    selectorInstanceIds.length === 0 ||
+    selectorInstanceIds[0] !== parentInstanceId ||
+    selectorInstanceIds.at(-1) !== selectedPageRootInstanceId
+  ) {
+    return false;
+  }
+  for (let index = 0; index < selectorInstanceIds.length; index += 1) {
+    const instanceId = selectorInstanceIds[index];
+    const instance = instances.get(instanceId);
+    if (instance === undefined) {
+      return false;
+    }
+    if (index > 0) {
+      const childId = selectorInstanceIds[index - 1];
+      const hasChild = (instance.children ?? []).some(
+        (child) => child.type === "id" && child.value === childId
+      );
+      if (hasChild === false) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
+const resolveComponentInsertRootKeyframeConflicts = async ({
+  component,
+  target,
+  initialProjectId,
+  initialPageId,
+}: {
+  component: string;
+  target: NonNullable<ReturnType<typeof getComponentInsertTarget>>;
+  initialProjectId: string | undefined;
+  initialPageId: string | undefined;
+}): Promise<
+  | {
+      status: "proceed";
+      resolution: FragmentRootStyleConflictResolution | undefined;
+    }
+  | { status: "abort" }
+> => {
+  const initialData = getWebstudioData();
+  const initialSelectorInstanceIds = target.parentSelector.filter(
+    (instanceId) => initialData.instances.has(instanceId)
+  );
+  let targetData = initialData;
+  let conflicts = detectComponentInsertRootKeyframeConflicts(
+    targetData,
+    {
+      parentInstanceId: target.parentInstanceId,
+      component,
+      tag: target.tag,
+    },
+    builderRuntimeContext
+  );
+
+  while (conflicts.length > 0) {
+    const shownKeyframesSnapshot = getRootKeyframesSnapshot(
+      targetData,
+      getConflictKeyframeNames(conflicts)
+    );
+    const dialogResult = await promptRootStyleConflicts({
+      conflicts,
+      breakpoints: targetData.breakpoints,
+      allowKeepBoth: true,
+      source: "component",
+    });
+    if (dialogResult === "cancel" || dialogResult == null) {
+      return { status: "abort" };
+    }
+    if (
+      canCommitWebstudioData() === false ||
+      $project.get()?.id !== initialProjectId ||
+      $selectedPage.get()?.id !== initialPageId
+    ) {
+      return { status: "abort" };
+    }
+    const latestData = getWebstudioData();
+    if (
+      isValidTargetSelectorChain({
+        selectorInstanceIds: initialSelectorInstanceIds,
+        parentInstanceId: target.parentInstanceId,
+        instances: latestData.instances,
+        selectedPageRootInstanceId: $selectedPage.get()?.rootInstanceId,
+      }) === false
+    ) {
+      onMissingTarget();
+      return { status: "abort" };
+    }
+    const latestConflicts = detectComponentInsertRootKeyframeConflicts(
+      latestData,
+      {
+        parentInstanceId: target.parentInstanceId,
+        component,
+        tag: target.tag,
+      },
+      builderRuntimeContext
+    );
+    if (latestConflicts.length === 0) {
+      return { status: "proceed", resolution: undefined };
+    }
+    const latestKeyframesSnapshot = getRootKeyframesSnapshot(
+      latestData,
+      getConflictKeyframeNames(latestConflicts)
+    );
+    if (
+      equal(conflicts, latestConflicts) &&
+      equal(shownKeyframesSnapshot, latestKeyframesSnapshot)
+    ) {
+      return { status: "proceed", resolution: dialogResult };
+    }
+    targetData = latestData;
+    conflicts = latestConflicts;
+  }
+
+  return { status: "proceed", resolution: undefined };
+};
+
+export const insertWebstudioComponentAt = async (
   component: string,
   insertable?: Insertable
-) => {
+): Promise<boolean> => {
+  if (canCommitWebstudioData() === false) {
+    return false;
+  }
   const target = getComponentInsertTarget(component, insertable);
   if (target === undefined) {
     return false;
   }
+  const initialProjectId = $project.get()?.id;
+  const initialPageId = $selectedPage.get()?.id;
+  let rootStyleConflictResolution:
+    | FragmentRootStyleConflictResolution
+    | undefined;
+  try {
+    const resolved = await resolveComponentInsertRootKeyframeConflicts({
+      component,
+      target,
+      initialProjectId,
+      initialPageId,
+    });
+    if (resolved.status === "abort") {
+      return false;
+    }
+    rootStyleConflictResolution = resolved.resolution;
+  } catch (error) {
+    if (error instanceof BuilderRuntimeError) {
+      builderApi.toast.error(error.message);
+      return false;
+    }
+    throw error;
+  }
+  const currentParent = $instances.get().get(target.parentInstanceId);
+  const insertIndex =
+    target.insertIndex === undefined || currentParent === undefined
+      ? target.insertIndex
+      : Math.min(target.insertIndex, (currentParent.children ?? []).length);
   let result: ReturnType<
     typeof executeRuntimeMutation<"instances.insertComponent">
   >;
@@ -148,12 +356,15 @@ export const insertWebstudioComponentAt = (
         parentInstanceId: target.parentInstanceId,
         component,
         tag: target.tag,
-        insertIndex: target.insertIndex,
+        insertIndex,
+        ...(rootStyleConflictResolution === undefined
+          ? {}
+          : { rootStyleConflictResolution }),
       },
     });
   } catch (error) {
     if (error instanceof BuilderRuntimeError) {
-      toast.error(error.message);
+      builderApi.toast.error(error.message);
       return false;
     }
     throw error;
@@ -167,7 +378,7 @@ export const insertWebstudioComponentAt = (
     selectInstance([newInstanceId, ...parentSelector]);
   }
   if (result?.result.didMergeBreakpointsDueToLimit === true) {
-    toast.info(
+    builderApi.toast.info(
       "Some breakpoints were merged because the project reached the breakpoint limit."
     );
   }

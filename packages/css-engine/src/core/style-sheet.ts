@@ -22,6 +22,7 @@ const isUnconditionalMediaOptions = (options: MediaRuleOptions): boolean =>
   options.minWidth === undefined &&
   options.maxWidth === undefined &&
   options.condition === undefined &&
+  options.sortCondition === undefined &&
   options.mediaType === undefined;
 
 export class StyleSheet {

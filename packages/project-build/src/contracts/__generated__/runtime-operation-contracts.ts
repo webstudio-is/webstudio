@@ -52491,6 +52491,10 @@ export const runtimeOperationContractData = [
           minimum: 0,
           maximum: 9007199254740991,
         },
+        rootStyleConflictResolution: {
+          type: "string",
+          enum: ["ours", "theirs", "keepBoth"],
+        },
         templateNameConfirmation: {
           type: "object",
           properties: {

@@ -8,7 +8,7 @@ import {
 import { insertWebstudioElementAt } from "./insert";
 import { enableMapSet } from "immer";
 import { describe, test, expect, beforeEach, vi } from "vitest";
-import { toast } from "@webstudio-is/design-system";
+import { collectAnimationNamesInStyleValue } from "@webstudio-is/css-data";
 import { lintExpression } from "@webstudio-is/expression";
 import type { Project } from "@webstudio-is/project";
 import { createDefaultPages } from "@webstudio-is/project-build";
@@ -25,7 +25,12 @@ import {
 import * as defaultMetas from "@webstudio-is/sdk-components-react/metas";
 import { coreTemplates } from "@webstudio-is/sdk-components-registry/core-templates";
 import { componentIds } from "@webstudio-is/sdk-components-registry/components";
-import type { Prop, WebstudioData, WebstudioFragment } from "@webstudio-is/sdk";
+import type {
+  Prop,
+  StyleDecl,
+  WebstudioData,
+  WebstudioFragment,
+} from "@webstudio-is/sdk";
 import {
   blockBodyComponent,
   blockComponent,
@@ -33,9 +38,14 @@ import {
   elementComponent,
   encodeDataSourceVariable,
   executeExpression,
+  getStyleDeclKey,
   isFormSubmission,
+  ROOT_INSTANCE_ID,
 } from "@webstudio-is/sdk";
+import { __testing__ as builderApiTesting } from "../builder-api";
 import {
+  $authPermit,
+  $builderMode,
   $registeredComponentMetas,
   $registeredTemplates,
 } from "../nano-states";
@@ -463,23 +473,30 @@ describe("insert webstudio element at", () => {
   });
 
   test("reports unresolved explicit element insert target", async () => {
-    const toastError = vi.spyOn(toast, "error").mockImplementation(() => "");
+    const restoreApi = builderApiTesting.useLocalApi();
+    const toastError = vi
+      .spyOn(builderApiTesting.api.toast, "error")
+      .mockImplementation(() => "");
     $instances.set(renderData(<Body ws:id="bodyId"></Body>).instances);
 
-    expect(
-      await insertWebstudioElementAt({
-        parentSelector: ["missingId"],
-        position: "end",
-      })
-    ).toBe(false);
+    try {
+      expect(
+        await insertWebstudioElementAt({
+          parentSelector: ["missingId"],
+          position: "end",
+        })
+      ).toBe(false);
 
-    expect(toastError).toHaveBeenCalledWith(
-      "Cannot insert: the target no longer exists."
-    );
-    expect($instances.get()).toEqual(
-      renderData(<Body ws:id="bodyId"></Body>).instances
-    );
-    toastError.mockRestore();
+      expect(toastError).toHaveBeenCalledWith(
+        "Cannot insert: the target no longer exists."
+      );
+      expect($instances.get()).toEqual(
+        renderData(<Body ws:id="bodyId"></Body>).instances
+      );
+    } finally {
+      toastError.mockRestore();
+      restoreApi();
+    }
   });
 });
 
@@ -637,26 +654,35 @@ describe("insert webstudio fragment at", () => {
   });
 
   test("reports unresolved explicit insert target", async () => {
-    const toastError = vi.spyOn(toast, "error").mockImplementation(() => "");
+    const restoreApi = builderApiTesting.useLocalApi();
+    const toastError = vi
+      .spyOn(builderApiTesting.api.toast, "error")
+      .mockImplementation(() => "");
     $instances.set(renderData(<Body ws:id="bodyId"></Body>).instances);
 
-    expect(
-      await insertWebstudioFragmentAt(
-        renderTemplate(<ws.element ws:id="headingId" ws:tag="h1"></ws.element>),
-        {
-          parentSelector: ["missingId"],
-          position: "end",
-        }
-      )
-    ).toBe(false);
+    try {
+      expect(
+        await insertWebstudioFragmentAt(
+          renderTemplate(
+            <ws.element ws:id="headingId" ws:tag="h1"></ws.element>
+          ),
+          {
+            parentSelector: ["missingId"],
+            position: "end",
+          }
+        )
+      ).toBe(false);
 
-    expect(toastError).toHaveBeenCalledWith(
-      "Cannot insert: the target no longer exists."
-    );
-    expect($instances.get()).toEqual(
-      renderData(<Body ws:id="bodyId"></Body>).instances
-    );
-    toastError.mockRestore();
+      expect(toastError).toHaveBeenCalledWith(
+        "Cannot insert: the target no longer exists."
+      );
+      expect($instances.get()).toEqual(
+        renderData(<Body ws:id="bodyId"></Body>).instances
+      );
+    } finally {
+      toastError.mockRestore();
+      restoreApi();
+    }
   });
 
   test("insert fragment into shared slot content", async () => {
@@ -1314,7 +1340,10 @@ describe("insert webstudio component at", () => {
       ])
     );
     const original = structuredClone(instances);
-    const notify = vi.spyOn(toast, "error");
+    const restoreApi = builderApiTesting.useLocalApi();
+    const notify = vi
+      .spyOn(builderApiTesting.api.toast, "error")
+      .mockImplementation(() => "");
     try {
       expect(
         await insertWebstudioComponentAt("ResourceForm", {
@@ -1326,6 +1355,967 @@ describe("insert webstudio component at", () => {
       expect($instances.get()).toEqual(original);
     } finally {
       notify.mockRestore();
+      restoreApi();
+    }
+  });
+
+  test("reuses identical Radix Global Root keyframes without opening the conflict dialog", async () => {
+    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+    const restoreApi = builderApiTesting.useLocalApi();
+    const dialogSpy = vi.spyOn(
+      builderApiTesting.api,
+      "showRootStyleConflictDialog"
+    );
+    try {
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(true);
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Sheet",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(true);
+      expect(dialogSpy).not.toHaveBeenCalled();
+
+      const keyframeProps = Array.from($styles.get().values())
+        .filter((decl) => decl.property.startsWith("@keyframes "))
+        .map((decl) => decl.property)
+        .sort();
+      expect(keyframeProps).toEqual([
+        "@keyframes fade-in",
+        "@keyframes fade-out",
+        "@keyframes slide-in-left",
+        "@keyframes slide-out-left",
+      ]);
+    } finally {
+      dialogSpy.mockRestore();
+      restoreApi();
+    }
+  });
+
+  test("prompts on differing Radix Global Root keyframes and applies cancel, ours, theirs, and keepBoth", async () => {
+    const customFadeIn = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in" as const,
+      value: {
+        type: "keyframes" as const,
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 0.25,
+              },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 1,
+              },
+            },
+          },
+        ],
+      },
+    };
+    const setupCustomFadeIn = () => {
+      $instances.set(
+        new Map([
+          [
+            "bodyId",
+            { type: "instance", id: "bodyId", component: "Body", children: [] },
+          ],
+        ])
+      );
+      $props.set(new Map());
+      $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+      $styleSources.set(
+        new Map([["root-local", { type: "local", id: "root-local" }]])
+      );
+      $styleSourceSelections.set(
+        new Map([
+          [
+            ROOT_INSTANCE_ID,
+            { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+          ],
+        ])
+      );
+      $styles.set(new Map([[getStyleDeclKey(customFadeIn), customFadeIn]]));
+      serverSyncStore.transactionManager.currentStack = [];
+      serverSyncStore.transactionManager.undoneStack = [];
+      serverSyncStore.popAll();
+    };
+
+    const restoreApi = builderApiTesting.useLocalApi();
+    const dialogSpy = vi.spyOn(
+      builderApiTesting.api,
+      "showRootStyleConflictDialog"
+    );
+    try {
+      // 1. Cancel aborts insertion without modifying instances or styles
+      setupCustomFadeIn();
+      dialogSpy.mockResolvedValueOnce("cancel");
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(false);
+      expect(dialogSpy).toHaveBeenLastCalledWith(
+        [
+          expect.objectContaining({
+            breakpointLabel: "Base",
+            incomingStyle: expect.objectContaining({
+              property: "@keyframes fade-in",
+            }),
+          }),
+        ],
+        { allowKeepBoth: true, source: "component" }
+      );
+      expect($instances.get().get("bodyId")?.children).toEqual([]);
+      expect($styles.get().size).toBe(1);
+
+      // 2. Keep existing ("ours") preserves customized fade-in and adds fade-out
+      setupCustomFadeIn();
+      dialogSpy.mockResolvedValueOnce("ours");
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(true);
+      expect($instances.get().get("bodyId")?.children).toHaveLength(1);
+      expect($styles.get().get(getStyleDeclKey(customFadeIn))).toEqual(
+        customFadeIn
+      );
+      expect(
+        Array.from($styles.get().values()).some(
+          (decl) => decl.property === "@keyframes fade-out"
+        )
+      ).toBe(true);
+
+      // 3. Use incoming ("theirs") replaces existing fade-in with template definition
+      setupCustomFadeIn();
+      dialogSpy.mockResolvedValueOnce("theirs");
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(true);
+      expect($styles.get().get(getStyleDeclKey(customFadeIn))?.value).toEqual({
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      });
+
+      // 4. Keep both renames incoming fade-in -> fade-in-1, rewrites Sheet references, and undoes atomically
+      setupCustomFadeIn();
+      dialogSpy.mockResolvedValueOnce("keepBoth");
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Sheet",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(true);
+      expect($styles.get().get(getStyleDeclKey(customFadeIn))).toEqual(
+        customFadeIn
+      );
+      expect(
+        Array.from($styles.get().values()).some(
+          (decl) => decl.property === "@keyframes fade-in-1"
+        )
+      ).toBe(true);
+      const openSheetAnimationNameLists = Array.from($styles.get().values())
+        .filter(
+          (decl) =>
+            decl.property === "animationName" &&
+            decl.state === '[data-state="open"]'
+        )
+        .map((decl) =>
+          Array.from(
+            collectAnimationNamesInStyleValue("animation-name", decl.value)
+          )
+        );
+      expect(openSheetAnimationNameLists).toContainEqual(["fade-in-1"]);
+      expect(openSheetAnimationNameLists).toContainEqual([
+        "fade-in-1",
+        "slide-in-left",
+      ]);
+
+      serverSyncStore.undo();
+      expect($instances.get().get("bodyId")?.children).toEqual([]);
+      expect($styles.get()).toEqual(
+        new Map([[getStyleDeclKey(customFadeIn), customFadeIn]])
+      );
+    } finally {
+      dialogSpy.mockRestore();
+      restoreApi();
+    }
+  });
+
+  test("rejects disallowed MDX insertion without opening the keyframe conflict dialog", async () => {
+    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+    $styleSources.set(
+      new Map([["root-local", { type: "local", id: "root-local" }]])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+      ])
+    );
+    const customFadeIn = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in" as const,
+      value: {
+        type: "keyframes" as const,
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 0.25,
+              },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 1,
+              },
+            },
+          },
+        ],
+      },
+    };
+    $styles.set(new Map([[getStyleDeclKey(customFadeIn), customFadeIn]]));
+    const instances = $instances.get();
+    instances.get("bodyId")!.children = [{ type: "id", value: "block" }];
+    instances.set("block", {
+      type: "instance",
+      id: "block",
+      component: blockComponent,
+      children: [{ type: "id", value: "mdx" }],
+    });
+    instances.set("mdx", {
+      type: "instance",
+      id: "mdx",
+      component: blockBodyComponent,
+      children: [],
+    });
+    $props.set(
+      new Map([
+        [
+          "source",
+          {
+            id: "source",
+            instanceId: "block",
+            name: "src",
+            type: "asset",
+            value: "article",
+          },
+        ],
+      ])
+    );
+
+    const restoreApi = builderApiTesting.useLocalApi();
+    const dialogSpy = vi.spyOn(
+      builderApiTesting.api,
+      "showRootStyleConflictDialog"
+    );
+    const notify = vi
+      .spyOn(builderApiTesting.api.toast, "error")
+      .mockImplementation(() => "");
+    try {
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["mdx", "block", "bodyId"], position: "end" }
+        )
+      ).toBe(false);
+      expect(dialogSpy).not.toHaveBeenCalled();
+      expect(notify).toHaveBeenCalledOnce();
+    } finally {
+      dialogSpy.mockRestore();
+      notify.mockRestore();
+      restoreApi();
+    }
+  });
+
+  test("aborts Radix insertion when project, page, or target parent changes while dialog is open", async () => {
+    const customFadeIn = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in" as const,
+      value: {
+        type: "keyframes" as const,
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 0.25,
+              },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 1,
+              },
+            },
+          },
+        ],
+      },
+    };
+    const setupScenario = () => {
+      $project.set({ id: "project-1" } as Project);
+      $pages.set(
+        createDefaultPages({
+          homePageId: "homePageId",
+          rootInstanceId: "bodyId",
+        })
+      );
+      selectPage("homePageId");
+      $instances.set(
+        new Map([
+          [
+            "bodyId",
+            {
+              type: "instance",
+              id: "bodyId",
+              component: "Body",
+              children: [{ type: "id", value: "boxId" }],
+            },
+          ],
+          [
+            "boxId",
+            { type: "instance", id: "boxId", component: "Box", children: [] },
+          ],
+        ])
+      );
+      $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+      $styleSources.set(
+        new Map([["root-local", { type: "local", id: "root-local" }]])
+      );
+      $styleSourceSelections.set(
+        new Map([
+          [
+            ROOT_INSTANCE_ID,
+            { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+          ],
+        ])
+      );
+      $styles.set(new Map([[getStyleDeclKey(customFadeIn), customFadeIn]]));
+    };
+
+    const restoreApi = builderApiTesting.useLocalApi();
+    const dialogSpy = vi.spyOn(
+      builderApiTesting.api,
+      "showRootStyleConflictDialog"
+    );
+    const notify = vi
+      .spyOn(builderApiTesting.api.toast, "error")
+      .mockImplementation(() => "");
+    try {
+      // 1. Project switches while dialog is open
+      setupScenario();
+      dialogSpy.mockImplementationOnce(async () => {
+        $project.set({ id: "project-2" } as Project);
+        return "keepBoth";
+      });
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["boxId", "bodyId"], position: "end" }
+        )
+      ).toBe(false);
+      expect($instances.get().get("boxId")?.children).toEqual([]);
+
+      // 2. Selected page switches while dialog is open
+      setupScenario();
+      dialogSpy.mockImplementationOnce(async () => {
+        $selectedPageId.set("otherPageId");
+        return "keepBoth";
+      });
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["boxId", "bodyId"], position: "end" }
+        )
+      ).toBe(false);
+      expect($instances.get().get("boxId")?.children).toEqual([]);
+
+      // 3. Target parent is deleted while dialog is open
+      setupScenario();
+      dialogSpy.mockImplementationOnce(async () => {
+        const nextInstances = new Map($instances.get());
+        nextInstances.delete("boxId");
+        $instances.set(nextInstances);
+        return "keepBoth";
+      });
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["boxId", "bodyId"], position: "end" }
+        )
+      ).toBe(false);
+      expect(notify).toHaveBeenCalledWith(
+        "Cannot insert: the target no longer exists."
+      );
+
+      // 4. Target parent is reparented under a different ancestor while dialog is open
+      setupScenario();
+      notify.mockClear();
+      dialogSpy.mockImplementationOnce(async () => {
+        const nextInstances = new Map($instances.get());
+        nextInstances.set("otherSectionId", {
+          type: "instance",
+          id: "otherSectionId",
+          component: "Box",
+          children: [{ type: "id", value: "boxId" }],
+        });
+        nextInstances.set("bodyId", {
+          type: "instance",
+          id: "bodyId",
+          component: "Body",
+          children: [{ type: "id", value: "otherSectionId" }],
+        });
+        $instances.set(nextInstances);
+        return "keepBoth";
+      });
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["boxId", "bodyId"], position: "end" }
+        )
+      ).toBe(false);
+      expect(notify).toHaveBeenCalledWith(
+        "Cannot insert: the target no longer exists."
+      );
+      expect($instances.get().get("boxId")?.children).toEqual([]);
+
+      // 5. Selected page root instance changes while dialog is open
+      setupScenario();
+      notify.mockClear();
+      dialogSpy.mockImplementationOnce(async () => {
+        $pages.set(
+          createDefaultPages({
+            homePageId: "homePageId",
+            rootInstanceId: "otherBodyId",
+          })
+        );
+        return "keepBoth";
+      });
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["boxId", "bodyId"], position: "end" }
+        )
+      ).toBe(false);
+      expect(notify).toHaveBeenCalledWith(
+        "Cannot insert: the target no longer exists."
+      );
+      expect($instances.get().get("boxId")?.children).toEqual([]);
+    } finally {
+      dialogSpy.mockRestore();
+      notify.mockRestore();
+      restoreApi();
+    }
+  });
+
+  test("preserves pre-existing component animation references when Keep both renames incoming Radix keyframes", async () => {
+    const customFadeIn = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in" as const,
+      value: {
+        type: "keyframes" as const,
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 0.25,
+              },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 1,
+              },
+            },
+          },
+        ],
+      },
+    };
+    const existingAnimatedDecl = {
+      styleSourceId: "existing-box-local",
+      breakpointId: "base",
+      property: "animationName" as const,
+      value: { type: "unparsed" as const, value: "fade-in" },
+    };
+
+    $instances.set(
+      new Map([
+        [
+          "bodyId",
+          {
+            type: "instance",
+            id: "bodyId",
+            component: "Body",
+            children: [{ type: "id", value: "existingAnimatedBox" }],
+          },
+        ],
+        [
+          "existingAnimatedBox",
+          {
+            type: "instance",
+            id: "existingAnimatedBox",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ])
+    );
+    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+    $styleSources.set(
+      new Map([
+        ["root-local", { type: "local", id: "root-local" }],
+        ["existing-box-local", { type: "local", id: "existing-box-local" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+        [
+          "existingAnimatedBox",
+          {
+            instanceId: "existingAnimatedBox",
+            values: ["existing-box-local"],
+          },
+        ],
+      ])
+    );
+    $styles.set(
+      new Map<string, StyleDecl>([
+        [getStyleDeclKey(customFadeIn), customFadeIn],
+        [getStyleDeclKey(existingAnimatedDecl), existingAnimatedDecl],
+      ])
+    );
+
+    const restoreApi = builderApiTesting.useLocalApi();
+    const dialogSpy = vi
+      .spyOn(builderApiTesting.api, "showRootStyleConflictDialog")
+      .mockResolvedValueOnce("keepBoth");
+    try {
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(true);
+
+      // Existing component continues referencing the original fade-in keyframe
+      expect($styles.get().get(getStyleDeclKey(existingAnimatedDecl))).toEqual(
+        existingAnimatedDecl
+      );
+      expect($styles.get().get(getStyleDeclKey(customFadeIn))).toEqual(
+        customFadeIn
+      );
+      expect(
+        Array.from($styles.get().values()).some(
+          (decl) => decl.property === "@keyframes fade-in-1"
+        )
+      ).toBe(true);
+
+      // Newly inserted component references the renamed fade-in-1 definition
+      const insertedOpenAnimationNames = Array.from($styles.get().values())
+        .filter(
+          (decl) =>
+            decl.styleSourceId !== "existing-box-local" &&
+            decl.property === "animationName" &&
+            decl.state === '[data-state="open"]'
+        )
+        .flatMap((decl) =>
+          Array.from(
+            collectAnimationNamesInStyleValue("animation-name", decl.value)
+          )
+        );
+      expect(insertedOpenAnimationNames.length).toBeGreaterThan(0);
+      expect(
+        insertedOpenAnimationNames.every((name) => name === "fade-in-1")
+      ).toBe(true);
+    } finally {
+      dialogSpy.mockRestore();
+      restoreApi();
+    }
+  });
+
+  test("does not open conflict dialog or commit on read-only page templates", async () => {
+    const previousBuilderMode = $builderMode.get();
+    const previousAuthPermit = $authPermit.get();
+    const customFadeIn = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in" as const,
+      value: {
+        type: "keyframes" as const,
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 0.25,
+              },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 1,
+              },
+            },
+          },
+        ],
+      },
+    };
+    const pages = createDefaultPages({
+      homePageId: "homePageId",
+      rootInstanceId: "homeBodyId",
+    });
+    pages.pageTemplates = new Map([
+      [
+        "templatePageId",
+        {
+          id: "templatePageId",
+          name: "Article Template",
+          title: "Article Template",
+          rootInstanceId: "bodyId",
+          meta: {},
+          pageTemplate: true,
+        },
+      ],
+    ]);
+    $pages.set(pages);
+    selectPage("templatePageId");
+    $instances.set(
+      new Map([
+        [
+          "bodyId",
+          { type: "instance", id: "bodyId", component: "Body", children: [] },
+        ],
+      ])
+    );
+    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+    $styleSources.set(
+      new Map([["root-local", { type: "local", id: "root-local" }]])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+      ])
+    );
+    $styles.set(new Map([[getStyleDeclKey(customFadeIn), customFadeIn]]));
+
+    const restoreApi = builderApiTesting.useLocalApi();
+    const dialogSpy = vi.spyOn(
+      builderApiTesting.api,
+      "showRootStyleConflictDialog"
+    );
+    try {
+      // 1. Read-only page template before prompt: dialog never opens
+      $builderMode.set("design");
+      $authPermit.set("edit");
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(false);
+      expect(dialogSpy).not.toHaveBeenCalled();
+      expect($instances.get().get("bodyId")?.children).toEqual([]);
+
+      // 2. Template becomes read-only while dialog is open: aborts cleanly without committing
+      $authPermit.set("own");
+      dialogSpy.mockImplementationOnce(async () => {
+        $authPermit.set("edit");
+        return "keepBoth";
+      });
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(false);
+      expect(dialogSpy).toHaveBeenCalledTimes(1);
+      expect($instances.get().get("bodyId")?.children).toEqual([]);
+      expect($styles.get().size).toBe(1);
+    } finally {
+      $builderMode.set(previousBuilderMode);
+      $authPermit.set(previousAuthPermit);
+      dialogSpy.mockRestore();
+      restoreApi();
+    }
+  });
+
+  test("re-prompts when conflicting Global Root keyframes change while dialog is open, ignores unrelated keyframes, and aborts when dialog is unavailable", async () => {
+    const createFadeKeyframes = (from: number, to: number) => ({
+      type: "keyframes" as const,
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: from,
+            },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: to,
+            },
+          },
+        },
+      ],
+    });
+    const customFadeIn = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in" as const,
+      value: createFadeKeyframes(0.25, 1),
+    };
+    const customFadeOut = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-out" as const,
+      value: createFadeKeyframes(0.8, 0),
+    };
+    const unrelatedSpin = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes spin" as const,
+      value: createFadeKeyframes(0.1, 0.9),
+    };
+    const setupScenario = () => {
+      $project.set({ id: "project-1" } as Project);
+      $pages.set(
+        createDefaultPages({
+          homePageId: "homePageId",
+          rootInstanceId: "bodyId",
+        })
+      );
+      selectPage("homePageId");
+      $instances.set(
+        new Map([
+          [
+            "bodyId",
+            {
+              type: "instance",
+              id: "bodyId",
+              component: "Body",
+              children: [],
+            },
+          ],
+        ])
+      );
+      $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+      $styleSources.set(
+        new Map([["root-local", { type: "local", id: "root-local" }]])
+      );
+      $styleSourceSelections.set(
+        new Map([
+          [
+            ROOT_INSTANCE_ID,
+            { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+          ],
+        ])
+      );
+      $styles.set(new Map([[getStyleDeclKey(customFadeIn), customFadeIn]]));
+    };
+
+    const restoreApi = builderApiTesting.useLocalApi();
+    const dialogSpy = vi.spyOn(
+      builderApiTesting.api,
+      "showRootStyleConflictDialog"
+    );
+    try {
+      // 1. A newly conflicting keyframe (fade-out) added while dialog is open re-prompts with both conflicts
+      setupScenario();
+      dialogSpy
+        .mockImplementationOnce(async () => {
+          const nextStyles = new Map($styles.get());
+          nextStyles.set(getStyleDeclKey(customFadeOut), customFadeOut);
+          $styles.set(nextStyles);
+          return "theirs";
+        })
+        .mockResolvedValueOnce("ours");
+
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(true);
+      expect(dialogSpy).toHaveBeenCalledTimes(2);
+      expect(
+        dialogSpy.mock.calls[0]?.[0].map((c) => c.incomingStyle.property)
+      ).toEqual(["@keyframes fade-in"]);
+      expect(
+        dialogSpy.mock.calls[1]?.[0].map((c) => c.incomingStyle.property)
+      ).toEqual(["@keyframes fade-in", "@keyframes fade-out"]);
+      // Second prompt chose "ours", so neither fade-in nor fade-out was overwritten by stale first choice ("theirs")
+      expect($styles.get().get(getStyleDeclKey(customFadeIn))).toEqual(
+        customFadeIn
+      );
+      expect($styles.get().get(getStyleDeclKey(customFadeOut))).toEqual(
+        customFadeOut
+      );
+
+      // 2. Conflict resolved remotely while dialog is open proceeds without re-prompting or overwriting
+      setupScenario();
+      dialogSpy.mockClear();
+      dialogSpy.mockImplementationOnce(async () => {
+        const nextStyles = new Map($styles.get());
+        nextStyles.delete(getStyleDeclKey(customFadeIn));
+        $styles.set(nextStyles);
+        return "ours";
+      });
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(true);
+      expect(dialogSpy).toHaveBeenCalledTimes(1);
+      expect($styles.get().get(getStyleDeclKey(customFadeIn))?.value).toEqual(
+        createFadeKeyframes(0, 1)
+      );
+
+      // 3. Unrelated keyframe change while dialog is open does not trigger a re-prompt
+      setupScenario();
+      dialogSpy.mockClear();
+      dialogSpy.mockImplementationOnce(async () => {
+        const nextStyles = new Map($styles.get());
+        nextStyles.set(getStyleDeclKey(unrelatedSpin), unrelatedSpin);
+        $styles.set(nextStyles);
+        return "keepBoth";
+      });
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(true);
+      expect(dialogSpy).toHaveBeenCalledTimes(1);
+      expect($styles.get().get(getStyleDeclKey(unrelatedSpin))).toEqual(
+        unrelatedSpin
+      );
+
+      // 4. Adding a responsive variant to the conflicting keyframe while dialog is open re-prompts
+      setupScenario();
+      dialogSpy.mockClear();
+      $breakpoints.set(
+        new Map([
+          ["base", { id: "base", label: "Base" }],
+          ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+        ])
+      );
+      const mobileFadeIn = {
+        styleSourceId: "root-local",
+        breakpointId: "mobile",
+        property: "@keyframes fade-in" as const,
+        value: createFadeKeyframes(0.6, 1),
+      };
+      dialogSpy
+        .mockImplementationOnce(async () => {
+          const nextStyles = new Map($styles.get());
+          nextStyles.set(getStyleDeclKey(mobileFadeIn), mobileFadeIn);
+          $styles.set(nextStyles);
+          return "theirs";
+        })
+        .mockResolvedValueOnce("cancel");
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(false);
+      expect(dialogSpy).toHaveBeenCalledTimes(2);
+      expect($styles.get().get(getStyleDeclKey(mobileFadeIn))).toEqual(
+        mobileFadeIn
+      );
+
+      // 5. Null result from unavailable builderApi aborts cleanly without mutating state
+      setupScenario();
+      dialogSpy.mockClear();
+      dialogSpy.mockResolvedValueOnce(null as unknown as "cancel");
+      expect(
+        await insertWebstudioComponentAt(
+          "@webstudio-is/sdk-components-react-radix:Dialog",
+          { parentSelector: ["bodyId"], position: "end" }
+        )
+      ).toBe(false);
+      expect($instances.get().get("bodyId")?.children).toEqual([]);
+      expect($styles.get().size).toBe(1);
+    } finally {
+      dialogSpy.mockRestore();
+      restoreApi();
     }
   });
 });

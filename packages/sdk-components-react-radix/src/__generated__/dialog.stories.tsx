@@ -165,7 +165,7 @@ const Story = {
     bottom: 0;
     left: 0;
     z-index: 50;
-    background-color: rgb(255 255 255 / 0.8);
+    background-color: rgb(0 0 0 / 0.15);
     -webkit-backdrop-filter: blur(0 1px 2px 0 rgb(0 0 0/0.05));
     backdrop-filter: blur(0 1px 2px 0 rgb(0 0 0/0.05));
     display: flex;
@@ -250,6 +250,20 @@ const Story = {
     width: 100%;
     height: 100%;
     line-height: 0
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .w-dialog-overlay-1[data-state="closed"] {
+    animation-name: none
+  }
+  .w-dialog-overlay-1[data-state="open"] {
+    animation-name: none
+  }
+  .w-dialog-content-1[data-state="closed"] {
+    animation-name: none
+  }
+  .w-dialog-content-1[data-state="open"] {
+    animation-name: none
   }
 }
       `}

@@ -144,6 +144,14 @@ const Story = {
     overflow-y: hidden
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .w-collapsible-content-1[data-state="closed"] {
+    animation-name: none
+  }
+  .w-collapsible-content-1[data-state="open"] {
+    animation-name: none
+  }
+}
       `}
         </style>
         <Component />

@@ -1001,3 +1001,502 @@ test("skips keyframes style values on non-@keyframes properties and orders multi
     cssText.indexOf("opacity: 0.8")
   );
 });
+
+test("respects reduced motion by default across base, states, tags, root, and responsive breakpoints", () => {
+  const data = renderData(
+    <Body ws:id="body">
+      <ws.element ws:tag="div" ws:id="card" />
+    </Body>
+  );
+  const divTagId = getTagStyleId("div");
+  const decls: StyleDecl[] = [
+    {
+      styleSourceId: divTagId,
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "div-spin" },
+    },
+    {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "root-fade" },
+    },
+    {
+      styleSourceId: "card-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [
+          { type: "unparsed", value: "fade-in" },
+          { type: "unparsed", value: "slide-in" },
+        ],
+      },
+    },
+    {
+      styleSourceId: "card-local",
+      breakpointId: "base",
+      state: '[data-state="closed"]',
+      property: "animationName",
+      value: { type: "unparsed", value: "fade-out" },
+    },
+    {
+      styleSourceId: "card-local",
+      breakpointId: "desktop",
+      state: ":hover",
+      property: "animationName",
+      value: { type: "unparsed", value: "hover-pop" },
+    },
+  ];
+  const { cssText, classes, atomicCssText, atomicClasses } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([
+      { id: "base", label: "Base" },
+      { id: "desktop", label: "Desktop", minWidth: 1024 },
+    ]),
+    styleSources: new Map([
+      [divTagId, { type: "tag", id: divTagId, tag: "div" }],
+      ["root-local", { type: "local", id: "root-local" }],
+      ["card-local", { type: "local", id: "card-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      ["card", { instanceId: "card", values: ["card-local"] }],
+    ]),
+    styles: new Map(decls.map((decl) => [getStyleDeclKey(decl), decl])),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  const cardClass = classes.get("card")![0];
+  // Tag and user reduced-motion blocks suppress authored animations by default
+  expect(cssText).toContain(`div {\n    animation-name: none\n  }`);
+  expect(cssText).toContain(`:root {\n    animation-name: none\n  }`);
+  // User reduced-motion block is emitted AFTER width-based breakpoints
+  const desktopIndex = cssText.indexOf("@media all and (min-width: 1024px)");
+  const userReducedMotionIndex = cssText.indexOf(
+    `.${cardClass} {\n    animation-name: none\n  }`
+  );
+  expect(desktopIndex).toBeGreaterThan(-1);
+  expect(userReducedMotionIndex).toBeGreaterThan(desktopIndex);
+  expect(cssText).toContain(
+    `.${cardClass}[data-state="closed"] {\n    animation-name: none\n  }`
+  );
+  expect(cssText).toContain(
+    `.${cardClass}:hover {\n    animation-name: none\n  }`
+  );
+
+  const atomicDesktopIndex = atomicCssText.indexOf(
+    "@media all and (min-width: 1024px)"
+  );
+  const atomicReducedMotionIndex = atomicCssText.lastIndexOf(
+    "@media (prefers-reduced-motion: reduce)"
+  );
+  expect(atomicDesktopIndex).toBeGreaterThan(-1);
+  expect(atomicReducedMotionIndex).toBeGreaterThan(atomicDesktopIndex);
+  expect(atomicCssText).toContain(`div {\n    animation-name: none\n  }`);
+  expect(atomicCssText).toContain(`:root {\n    animation-name: none\n  }`);
+  expect(atomicCssText).toContain("animation-name: none");
+  expect((atomicClasses.get("card") ?? []).length).toBeGreaterThanOrEqual(6);
+  expect(atomicClasses.get(ROOT_INSTANCE_ID)).toBeUndefined();
+});
+
+test("honors explicit author-authored prefers-reduced-motion animation rules", () => {
+  const data = renderData(<Box ws:id="card" />);
+  const decls: StyleDecl[] = [
+    {
+      styleSourceId: "card-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "big-bounce" },
+    },
+    {
+      styleSourceId: "card-local",
+      breakpointId: "reduced",
+      property: "animationName",
+      value: { type: "unparsed", value: "gentle-fade" },
+    },
+    {
+      styleSourceId: "card-local",
+      breakpointId: "base",
+      state: ":hover",
+      property: "animationName",
+      value: { type: "unparsed", value: "hover-shake" },
+    },
+  ];
+  const { cssText } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([
+      { id: "base", label: "Base" },
+      {
+        id: "reduced",
+        label: "Reduced",
+        condition: "prefers-reduced-motion:reduce",
+      },
+    ]),
+    styleSources: new Map([
+      ["card-local", { type: "local", id: "card-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      ["card", { instanceId: "card", values: ["card-local"] }],
+    ]),
+    styles: new Map(decls.map((decl) => [getStyleDeclKey(decl), decl])),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  // Author's explicit reduced-motion animation rule on base state is preserved (not overridden with none)
+  expect(cssText).toContain("animation-name: gentle-fade");
+  expect(cssText).not.toContain(`.w-box {\n    animation-name: none\n  }`);
+  // Unhandled :hover state still receives automatic reduced motion
+  expect(cssText).toContain(`.w-box:hover {\n    animation-name: none\n  }`);
+});
+
+test("tag explicit reduced-motion declaration does not suppress automatic reduction for local or token animations on the same state", () => {
+  const data = renderData(
+    <Body ws:id="body">
+      <ws.element ws:id="localBox" ws:tag="div" />
+      <ws.element ws:id="tokenBox" ws:tag="div" />
+    </Body>
+  );
+  const divTagId = getTagStyleId("div");
+  const decls: StyleDecl[] = [
+    // Tag div defines explicit reduced-motion override for base state
+    {
+      styleSourceId: divTagId,
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "tag-spin" },
+    },
+    {
+      styleSourceId: divTagId,
+      breakpointId: "reduced",
+      property: "animationName",
+      value: { type: "unparsed", value: "tag-gentle" },
+    },
+    // localBox overrides base animation locally without its own explicit reduced-motion rule
+    {
+      styleSourceId: "local-box",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "local-bounce" },
+    },
+    // tokenBox overrides base animation via token without its own explicit reduced-motion rule
+    {
+      styleSourceId: "motion-token",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "token-bounce" },
+    },
+  ];
+
+  const { cssText, classes, atomicCssText, atomicClasses } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([
+      { id: "base", label: "Base" },
+      {
+        id: "reduced",
+        label: "Reduced",
+        condition: "(prefers-reduced-motion: reduce)",
+      },
+    ]),
+    styleSources: new Map([
+      [divTagId, { type: "tag", id: divTagId, tag: "div" }],
+      ["local-box", { type: "local", id: "local-box" }],
+      [
+        "motion-token",
+        { type: "token", id: "motion-token", name: "MotionToken" },
+      ],
+    ]),
+    styleSourceSelections: new Map([
+      ["localBox", { instanceId: "localBox", values: ["local-box"] }],
+      ["tokenBox", { instanceId: "tokenBox", values: ["motion-token"] }],
+    ]),
+    styles: new Map(decls.map((decl) => [getStyleDeclKey(decl), decl])),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  const localBoxClass = classes.get("localBox")![0];
+  const tokenBoxClass = classes.get("tokenBox")![0];
+
+  // Both local and token instances must still receive automatic animation-name: none
+  expect(cssText).toContain(
+    `.${localBoxClass} {\n    animation-name: none\n  }`
+  );
+  expect(cssText).toContain(
+    `.${tokenBoxClass} {\n    animation-name: none\n  }`
+  );
+  // div Tag's own explicit reduced-motion override prevents automatic div { animation-name: none }
+  expect(cssText).not.toContain(`div {\n    animation-name: none\n  }`);
+  expect(cssText).toContain(`div {\n    animation-name: tag-gentle\n  }`);
+  // Atomic mode also attaches the automatic reduced-motion class to both localBox and tokenBox
+  expect((atomicClasses.get("localBox") ?? []).length).toBe(2);
+  expect((atomicClasses.get("tokenBox") ?? []).length).toBe(2);
+  expect(atomicCssText).toContain("animation-name: none");
+});
+
+test("orders explicit reduced-motion overrides after responsive breakpoints and automatic reduced-motion, and classifies compound, negated, and comma-list queries", () => {
+  const data = renderData(
+    <Body ws:id="body">
+      <ws.element ws:id="responsiveCard" ws:tag="div" />
+      <ws.element ws:id="compoundCard" ws:tag="div" />
+      <ws.element ws:id="mixedCard" ws:tag="div" />
+      <ws.element ws:id="negatedNoPrefCard" ws:tag="div" />
+    </Body>
+  );
+  const decls: StyleDecl[] = [
+    // responsiveCard: mobile responsive animation + explicit reduced-motion override
+    {
+      styleSourceId: "responsive-local",
+      breakpointId: "mobile",
+      property: "animationName",
+      value: { type: "unparsed", value: "mobile-slide" },
+    },
+    {
+      styleSourceId: "responsive-local",
+      breakpointId: "reduced",
+      property: "animationName",
+      value: { type: "unparsed", value: "gentle-fade" },
+    },
+    // compoundCard: base animation + compound desktop reduced-motion override
+    {
+      styleSourceId: "compound-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "base-spin" },
+    },
+    {
+      styleSourceId: "compound-local",
+      breakpointId: "desktop-reduced",
+      property: "animationName",
+      value: { type: "unparsed", value: "desktop-gentle" },
+    },
+    // mixedCard: comma-list with no-preference OR min-width still matches under reduce on >=768px
+    {
+      styleSourceId: "mixed-local",
+      breakpointId: "comma-mixed",
+      property: "animationName",
+      value: { type: "unparsed", value: "mixed-spin" },
+    },
+    // negatedNoPrefCard: `not (prefers-reduced-motion: no-preference)` is an unconditional reduced-motion override
+    {
+      styleSourceId: "negated-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "negated-base" },
+    },
+    {
+      styleSourceId: "negated-local",
+      breakpointId: "not-no-pref",
+      property: "animationName",
+      value: { type: "unparsed", value: "negated-gentle" },
+    },
+  ];
+
+  const { cssText, classes, atomicCssText } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([
+      { id: "base", label: "Base" },
+      { id: "mobile", label: "Mobile", maxWidth: 767 },
+      {
+        id: "reduced",
+        label: "Reduced",
+        condition: "(prefers-reduced-motion: reduce)",
+      },
+      {
+        id: "desktop-reduced",
+        label: "Desktop Reduced",
+        condition: "(min-width: 768px) and (prefers-reduced-motion: reduce)",
+      },
+      {
+        id: "comma-mixed",
+        label: "Comma Mixed",
+        condition:
+          "(prefers-reduced-motion: no-preference), (min-width: 768px)",
+      },
+      {
+        id: "not-no-pref",
+        label: "Not No Preference",
+        condition: "not (prefers-reduced-motion: no-preference)",
+      },
+    ]),
+    styleSources: new Map([
+      ["responsive-local", { type: "local", id: "responsive-local" }],
+      ["compound-local", { type: "local", id: "compound-local" }],
+      ["mixed-local", { type: "local", id: "mixed-local" }],
+      ["negated-local", { type: "local", id: "negated-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        "responsiveCard",
+        { instanceId: "responsiveCard", values: ["responsive-local"] },
+      ],
+      [
+        "compoundCard",
+        { instanceId: "compoundCard", values: ["compound-local"] },
+      ],
+      ["mixedCard", { instanceId: "mixedCard", values: ["mixed-local"] }],
+      [
+        "negatedNoPrefCard",
+        { instanceId: "negatedNoPrefCard", values: ["negated-local"] },
+      ],
+    ]),
+    styles: new Map(decls.map((decl) => [getStyleDeclKey(decl), decl])),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  const responsiveClass = classes.get("responsiveCard")![0];
+  const compoundClass = classes.get("compoundCard")![0];
+  const mixedClass = classes.get("mixedCard")![0];
+  const negatedClass = classes.get("negatedNoPrefCard")![0];
+
+  // Explicit reduced-motion override must appear AFTER responsive max-width rule in both modes
+  expect(cssText.indexOf("mobile-slide")).toBeGreaterThan(-1);
+  expect(cssText.indexOf("gentle-fade")).toBeGreaterThan(
+    cssText.indexOf("mobile-slide")
+  );
+  expect(atomicCssText.indexOf("mobile-slide")).toBeGreaterThan(-1);
+  expect(atomicCssText.indexOf("gentle-fade")).toBeGreaterThan(
+    atomicCssText.indexOf("mobile-slide")
+  );
+  expect(cssText).not.toContain(
+    `.${responsiveClass} {\n    animation-name: none\n  }`
+  );
+
+  // Compound reduced-motion does NOT suppress auto none (for <768px),
+  // AND appears AFTER auto none so desktop-gentle wins on >=768px
+  const autoCompoundRule = `.${compoundClass} {\n    animation-name: none\n  }`;
+  expect(cssText).toContain(autoCompoundRule);
+  expect(cssText.indexOf("desktop-gentle")).toBeGreaterThan(
+    cssText.indexOf(autoCompoundRule)
+  );
+  expect(atomicCssText.indexOf("desktop-gentle")).toBeGreaterThan(
+    atomicCssText.indexOf("animation-name: none")
+  );
+
+  // Comma-list `(prefers-reduced-motion: no-preference), (min-width: 768px)` still gets auto none
+  expect(cssText).toContain(`.${mixedClass} {\n    animation-name: none\n  }`);
+
+  // `not (prefers-reduced-motion: no-preference)` is recognized as unconditional reduced-motion override
+  expect(cssText).toContain("negated-gentle");
+  expect(cssText).not.toContain(
+    `.${negatedClass} {\n    animation-name: none\n  }`
+  );
+});
+
+test("keeps non-animation properties on pure reduced-motion breakpoints in compareMedia order before width breakpoints while deferring animation overrides", () => {
+  // Established compareMedia convention orders base < condition < width-based
+  // (matching Style Panel and Canvas inflator). Only animation properties on
+  // pure reduced-motion breakpoints are deferred after responsive breakpoints
+  // and automatic `animation-name: none`; non-animation properties retain
+  // compareMedia precedence so width breakpoints still override them.
+  const data = renderData(
+    <Body ws:id="body">
+      <ws.element ws:id="card" ws:tag="div" />
+    </Body>
+  );
+  const divTagId = getTagStyleId("div");
+  const decls: StyleDecl[] = [
+    // Instance local styles on reduced and mobile breakpoints
+    {
+      styleSourceId: "card-local",
+      breakpointId: "reduced",
+      property: "color",
+      value: { type: "keyword", value: "gray" },
+    },
+    {
+      styleSourceId: "card-local",
+      breakpointId: "reduced",
+      property: "animationName",
+      value: { type: "unparsed", value: "gentle-fade" },
+    },
+    {
+      styleSourceId: "card-local",
+      breakpointId: "mobile",
+      property: "color",
+      value: { type: "keyword", value: "red" },
+    },
+    {
+      styleSourceId: "card-local",
+      breakpointId: "mobile",
+      property: "animationName",
+      value: { type: "unparsed", value: "mobile-slide" },
+    },
+    // Tag styles on reduced and mobile breakpoints
+    {
+      styleSourceId: divTagId,
+      breakpointId: "reduced",
+      property: "backgroundColor",
+      value: { type: "keyword", value: "silver" },
+    },
+    {
+      styleSourceId: divTagId,
+      breakpointId: "reduced",
+      property: "animationName",
+      value: { type: "unparsed", value: "tag-gentle" },
+    },
+    {
+      styleSourceId: divTagId,
+      breakpointId: "mobile",
+      property: "backgroundColor",
+      value: { type: "keyword", value: "navy" },
+    },
+    {
+      styleSourceId: divTagId,
+      breakpointId: "mobile",
+      property: "animationName",
+      value: { type: "unparsed", value: "tag-mobile-slide" },
+    },
+  ];
+
+  const { cssText, atomicCssText } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([
+      { id: "base", label: "Base" },
+      {
+        id: "reduced",
+        label: "Reduced",
+        condition: "(prefers-reduced-motion: reduce)",
+      },
+      { id: "mobile", label: "Mobile", maxWidth: 767 },
+    ]),
+    styleSources: new Map([
+      [divTagId, { type: "tag", id: divTagId, tag: "div" }],
+      ["card-local", { type: "local", id: "card-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      ["card", { instanceId: "card", values: ["card-local"] }],
+    ]),
+    styles: new Map(decls.map((decl) => [getStyleDeclKey(decl), decl])),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  for (const css of [cssText, atomicCssText]) {
+    // Non-animation properties keep compareMedia order: condition before width-based
+    expect(css.indexOf("color: gray")).toBeGreaterThan(-1);
+    expect(css.indexOf("color: red")).toBeGreaterThan(
+      css.indexOf("color: gray")
+    );
+    expect(css.indexOf("background-color: silver")).toBeGreaterThan(-1);
+    expect(css.indexOf("background-color: navy")).toBeGreaterThan(
+      css.indexOf("background-color: silver")
+    );
+
+    // Animation properties on pure reduced-motion breakpoints still follow width-based animations
+    expect(css.indexOf("mobile-slide")).toBeGreaterThan(-1);
+    expect(css.indexOf("gentle-fade")).toBeGreaterThan(
+      css.indexOf("mobile-slide")
+    );
+    expect(css.indexOf("tag-mobile-slide")).toBeGreaterThan(-1);
+    expect(css.indexOf("tag-gentle")).toBeGreaterThan(
+      css.indexOf("tag-mobile-slide")
+    );
+  }
+});

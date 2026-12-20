@@ -55,13 +55,19 @@ import { findAvailableVariables } from "./data";
 import { addZodValidationIssue, throwBuilderRuntimeError } from "./errors";
 import {
   assertValidFragmentKeyframes,
+  detectFragmentRootStyleConflicts,
   detectFragmentTokenConflicts,
   extractWebstudioFragment,
   insertWebstudioFragmentCopy,
   resolveFragmentRootStyleConflicts,
   webstudioFragmentMutationInput,
 } from "./fragment";
-import { hasFragmentRootStyles, type ConflictResolution } from "./style-copy";
+import {
+  hasFragmentRootStyles,
+  isKeyframesDecl,
+  type ConflictResolution,
+  type RootStyleConflict,
+} from "./style-copy";
 import {
   blockTemplateNameConfirmationInput,
   createInstanceAppendPayload,
@@ -95,6 +101,9 @@ export const insertComponentInput = z.object({
     .describe('Required when component is "ws:element"; omit otherwise.'),
   mode: instanceInsertModeInput.optional(),
   insertIndex: insertIndexInput.optional(),
+  rootStyleConflictResolution: z
+    .enum(["ours", "theirs", "keepBoth"])
+    .optional(),
   templateNameConfirmation: blockTemplateNameConfirmationInput.optional(),
 });
 
@@ -1158,9 +1167,12 @@ const requireFragmentTokenConflictResolution = ({
   }
 };
 
-export const insertComponent = (
+const prepareComponentInsertFragment = (
   state: ComponentInsertState,
-  input: z.infer<typeof insertComponentInput>,
+  input: Pick<
+    z.infer<typeof insertComponentInput>,
+    "parentInstanceId" | "component" | "tag"
+  >,
   context: BuilderRuntimeContext
 ) => {
   const mutationState = getRequiredComponentInsertState(state);
@@ -1281,11 +1293,47 @@ export const insertComponent = (
       }
     }
   }
+  return { mutationState, templates, fragment };
+};
+
+export const detectComponentInsertRootKeyframeConflicts = (
+  state: ComponentInsertState,
+  input: Pick<
+    z.infer<typeof insertComponentInput>,
+    "parentInstanceId" | "component" | "tag"
+  >,
+  context: BuilderRuntimeContext
+): RootStyleConflict[] => {
+  const { mutationState, fragment } = prepareComponentInsertFragment(
+    state,
+    input,
+    context
+  );
+  if (hasFragmentRootStyles(fragment) === false) {
+    return [];
+  }
+  return detectFragmentRootStyleConflicts({
+    fragment,
+    targetData: mutationState,
+  }).filter(({ incomingStyle }) => isKeyframesDecl(incomingStyle));
+};
+
+export const insertComponent = (
+  state: ComponentInsertState,
+  input: z.infer<typeof insertComponentInput>,
+  context: BuilderRuntimeContext
+) => {
+  const { mutationState, templates, fragment } = prepareComponentInsertFragment(
+    state,
+    input,
+    context
+  );
   const resolvedFragment = hasFragmentRootStyles(fragment)
     ? resolveFragmentRootStyleConflicts({
         fragment,
         targetData: mutationState,
-        resolution: "ours",
+        resolution: input.rootStyleConflictResolution ?? "ours",
+        preserveNonKeyframeRootStyles: true,
       })
     : fragment;
   return createInsertFragmentMutation({

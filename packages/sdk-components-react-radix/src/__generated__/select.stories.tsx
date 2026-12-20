@@ -336,6 +336,20 @@ const Story = {
     line-height: 0
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .w-select-content-1[data-state="open"] {
+    animation-name: none
+  }
+  .w-indicator-1 {
+    animation-name: none
+  }
+  .w-indicator-2 {
+    animation-name: none
+  }
+  .w-indicator-3 {
+    animation-name: none
+  }
+}
       `}
         </style>
         <Component />

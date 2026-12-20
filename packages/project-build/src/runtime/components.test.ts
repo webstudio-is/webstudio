@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { collectAnimationNamesInStyleValue } from "@webstudio-is/css-data";
 import {
   blockTemplateComponent,
   blockBodyComponent,
@@ -19,6 +20,7 @@ import {
 } from "@webstudio-is/sdk";
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import {
+  detectComponentInsertRootKeyframeConflicts,
   insertCollection,
   insertComponent,
   insertComponentInput,
@@ -1990,6 +1992,445 @@ test("inserting a Radix component template hoists its @keyframes onto Global Roo
     property: "@keyframes fade-out",
     value: { type: "keyframes" },
   });
+});
+
+test("reuses identical Global Root keyframes automatically when inserting Radix components", () => {
+  const createId = createIdFactory();
+  const parent = createParent();
+  const state = createState(parent);
+  state.breakpoints.clear();
+  state.breakpoints.set("bp-base", { id: "bp-base", label: "Base" });
+
+  // First insert creates fade-in and fade-out on Global Root under bp-base.
+  const firstMutation = insertComponent(
+    state,
+    {
+      parentInstanceId: parent.id,
+      component: "@webstudio-is/sdk-components-react-radix:Dialog",
+    },
+    { createId, projectId: "project-id" }
+  );
+  const afterDialog = applyBuilderPatchTransactions(state, [
+    { id: "first", payload: firstMutation.payload },
+  ]).state as ReturnType<typeof createState>;
+
+  // Inserting Sheet afterwards sees identical fade-in / fade-out -> zero conflicts.
+  expect(
+    detectComponentInsertRootKeyframeConflicts(
+      afterDialog,
+      {
+        parentInstanceId: parent.id,
+        component: "@webstudio-is/sdk-components-react-radix:Sheet",
+      },
+      { createId, projectId: "project-id" }
+    )
+  ).toEqual([]);
+
+  const sheetMutation = insertComponent(
+    afterDialog,
+    {
+      parentInstanceId: parent.id,
+      component: "@webstudio-is/sdk-components-react-radix:Sheet",
+    },
+    { createId, projectId: "project-id" }
+  );
+  const afterSheet = applyBuilderPatchTransactions(afterDialog, [
+    { id: "second", payload: sheetMutation.payload },
+  ]).state as ReturnType<typeof createState>;
+
+  const rootKeyframeNames = Array.from(afterSheet.styles.values())
+    .filter((decl) => decl.property.startsWith("@keyframes "))
+    .map((decl) => decl.property)
+    .sort();
+  expect(rootKeyframeNames).toEqual([
+    "@keyframes fade-in",
+    "@keyframes fade-out",
+    "@keyframes slide-in-left",
+    "@keyframes slide-out-left",
+  ]);
+});
+
+test("resolves differing Global Root keyframe conflicts in insertComponent for theirs, keepBoth, and responsive variants", () => {
+  const createConflictState = () => {
+    const parent = createParent();
+    const state = createState(parent);
+    state.breakpoints.set("mobile", {
+      id: "mobile",
+      label: "Mobile",
+      maxWidth: 767,
+    });
+    state.styleSources.set("root-local", { type: "local", id: "root-local" });
+    state.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    const customFadeInBase: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.25 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const customFadeInMobile: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "mobile",
+      property: "@keyframes fade-in",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const existingFadeIn1: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in-1",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.4 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const unrelatedKeyframe: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes keep-me",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const unrelatedRootStyle: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "rebeccapurple" },
+    };
+    state.styles.set(getStyleDeclKey(customFadeInBase), customFadeInBase);
+    state.styles.set(getStyleDeclKey(customFadeInMobile), customFadeInMobile);
+    state.styles.set(getStyleDeclKey(existingFadeIn1), existingFadeIn1);
+    state.styles.set(getStyleDeclKey(unrelatedKeyframe), unrelatedKeyframe);
+    state.styles.set(getStyleDeclKey(unrelatedRootStyle), unrelatedRootStyle);
+    return {
+      parent,
+      state,
+      customFadeInBase,
+      customFadeInMobile,
+      existingFadeIn1,
+      unrelatedKeyframe,
+      unrelatedRootStyle,
+    };
+  };
+
+  // Detection reports only conflicting fade-in (not missing fade-out / slide-in-left / slide-out-left)
+  {
+    const { parent, state } = createConflictState();
+    const conflicts = detectComponentInsertRootKeyframeConflicts(
+      state,
+      {
+        parentInstanceId: parent.id,
+        component: "@webstudio-is/sdk-components-react-radix:Sheet",
+      },
+      { createId: createIdFactory(), projectId: "project-id" }
+    );
+    expect(
+      conflicts.map((conflict) => conflict.incomingStyle.property)
+    ).toEqual(["@keyframes fade-in"]);
+  }
+
+  // "theirs" replaces fade-in family across breakpoints and removes stale mobile variant while preserving unrelated styles
+  {
+    const {
+      parent,
+      state,
+      customFadeInMobile,
+      unrelatedKeyframe,
+      unrelatedRootStyle,
+    } = createConflictState();
+    const mutation = insertComponent(
+      state,
+      {
+        parentInstanceId: parent.id,
+        component: "@webstudio-is/sdk-components-react-radix:Dialog",
+        rootStyleConflictResolution: "theirs",
+      },
+      { createId: createIdFactory(), projectId: "project-id" }
+    );
+    const next = applyBuilderPatchTransactions(state, [
+      { id: "theirs", payload: mutation.payload },
+    ]).state as ReturnType<typeof createState>;
+
+    expect(
+      next.styles.get(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fade-in",
+        })
+      )?.value
+    ).toEqual({
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    });
+    expect(next.styles.has(getStyleDeclKey(customFadeInMobile))).toBe(false);
+    expect(next.styles.get(getStyleDeclKey(unrelatedKeyframe))).toEqual(
+      unrelatedKeyframe
+    );
+    expect(next.styles.get(getStyleDeclKey(unrelatedRootStyle))).toEqual(
+      unrelatedRootStyle
+    );
+  }
+
+  // "keepBoth" preserves existing fade-in + fade-in-1 + unrelated styles, creates fade-in-2, and rewrites Sheet refs
+  {
+    const {
+      parent,
+      state,
+      customFadeInBase,
+      customFadeInMobile,
+      existingFadeIn1,
+      unrelatedKeyframe,
+      unrelatedRootStyle,
+    } = createConflictState();
+    const mutation = insertComponent(
+      state,
+      {
+        parentInstanceId: parent.id,
+        component: "@webstudio-is/sdk-components-react-radix:Sheet",
+        rootStyleConflictResolution: "keepBoth",
+      },
+      { createId: createIdFactory(), projectId: "project-id" }
+    );
+    const next = applyBuilderPatchTransactions(state, [
+      { id: "keepBoth", payload: mutation.payload },
+    ]).state as ReturnType<typeof createState>;
+
+    expect(next.styles.get(getStyleDeclKey(customFadeInBase))).toEqual(
+      customFadeInBase
+    );
+    expect(next.styles.get(getStyleDeclKey(customFadeInMobile))).toEqual(
+      customFadeInMobile
+    );
+    expect(next.styles.get(getStyleDeclKey(existingFadeIn1))).toEqual(
+      existingFadeIn1
+    );
+    expect(next.styles.get(getStyleDeclKey(unrelatedKeyframe))).toEqual(
+      unrelatedKeyframe
+    );
+    expect(next.styles.get(getStyleDeclKey(unrelatedRootStyle))).toEqual(
+      unrelatedRootStyle
+    );
+    expect(
+      next.styles.get(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fade-in-2",
+        })
+      )
+    ).toMatchObject({
+      property: "@keyframes fade-in-2",
+      value: { type: "keyframes" },
+    });
+
+    const animationNameDecls = Array.from(next.styles.values()).filter(
+      (decl) => decl.property === "animationName"
+    );
+    const openAnimationNameLists = animationNameDecls
+      .filter((decl) => decl.state === '[data-state="open"]')
+      .map((decl) =>
+        Array.from(
+          collectAnimationNamesInStyleValue("animation-name", decl.value)
+        )
+      );
+    expect(openAnimationNameLists).toContainEqual(["fade-in-2"]);
+    expect(openAnimationNameLists).toContainEqual([
+      "fade-in-2",
+      "slide-in-left",
+    ]);
+    expect(
+      animationNameDecls.some((decl) =>
+        collectAnimationNamesInStyleValue("animation-name", decl.value).has(
+          "fade-in"
+        )
+      )
+    ).toBe(false);
+  }
+});
+
+test("keeps non-keyframe :root style conflicts from built-in templates silently ours even under theirs", () => {
+  const templates = getComponentTemplates();
+  const component = "custom:RootStyleTemplate";
+  const previousTemplate = templates.get(component);
+  templates.set(component, {
+    category: "general",
+    template: {
+      ...createEmptyWebstudioFragment(),
+      children: [{ type: "id", value: "root-box" }],
+      instances: [
+        { type: "instance", id: "root-box", component: "Box", children: [] },
+      ],
+      breakpoints: [{ id: "base", label: "" }],
+      styleSources: [{ type: "local", id: ":root:ws:style" }],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: [":root:ws:style"] },
+      ],
+      styles: [
+        {
+          styleSourceId: ":root:ws:style",
+          breakpointId: "base",
+          property: "color",
+          value: { type: "keyword", value: "red" },
+        },
+        {
+          styleSourceId: ":root:ws:style",
+          breakpointId: "base",
+          property: "@keyframes custom-fade",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+              {
+                offset: 1,
+                styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+
+  try {
+    const parent = createParent();
+    const state = createState(parent);
+    state.styleSources.set("root-local", { type: "local", id: "root-local" });
+    state.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    const existingColor: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "blue" },
+    };
+    const existingKeyframe: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes custom-fade",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.3 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    state.styles.set(getStyleDeclKey(existingColor), existingColor);
+    state.styles.set(getStyleDeclKey(existingKeyframe), existingKeyframe);
+
+    // Only the keyframe conflict participates in component conflict detection
+    const conflicts = detectComponentInsertRootKeyframeConflicts(
+      state,
+      { parentInstanceId: parent.id, component },
+      { createId: createIdFactory(), projectId: "project-id" }
+    );
+    expect(
+      conflicts.map((conflict) => conflict.incomingStyle.property)
+    ).toEqual(["@keyframes custom-fade"]);
+
+    // Applying "theirs" replaces @keyframes custom-fade while preserving existing :root color
+    const mutation = insertComponent(
+      state,
+      {
+        parentInstanceId: parent.id,
+        component,
+        rootStyleConflictResolution: "theirs",
+      },
+      { createId: createIdFactory(), projectId: "project-id" }
+    );
+    const next = applyBuilderPatchTransactions(state, [
+      { id: "theirs-non-kf-ours", payload: mutation.payload },
+    ]).state as ReturnType<typeof createState>;
+
+    expect(next.styles.get(getStyleDeclKey(existingColor))).toEqual(
+      existingColor
+    );
+    expect(next.styles.get(getStyleDeclKey(existingKeyframe))?.value).toEqual({
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    });
+  } finally {
+    if (previousTemplate === undefined) {
+      templates.delete(component);
+    } else {
+      templates.set(component, previousTemplate);
+    }
+  }
 });
 
 test("explains unmatched jsx without implying session state", async () => {

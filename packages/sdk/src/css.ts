@@ -3,6 +3,7 @@ import {
   createRegularStyleSheet,
   generateAtomic,
   getKeyframesName,
+  isAnimationProperty,
   isKeyframesProperty,
   isStatelessKeyframesState,
   isValidKeyframesName,
@@ -29,6 +30,15 @@ import {
   ROOT_INSTANCE_ID,
 } from "./instances-utils";
 import { descendantComponent, rootComponent } from "./core-metas";
+import {
+  buildReducedMotionIndex,
+  getInstanceReducedMotionStates,
+  getTagReducedMotionStates,
+  REDUCED_MOTION_MEDIA_CONDITION,
+} from "./reduced-motion";
+
+const REDUCED_MOTION_BREAKPOINT_ID = "__ws_reduced_motion__";
+const ANIMATION_NONE_VALUE = { type: "keyword", value: "none" } as const;
 
 type RenderableKeyframesStyleDecl = StyleDecl & {
   property: KeyframesProperty;
@@ -163,7 +173,22 @@ export const generateCss = ({
   const fontSheet = createRegularStyleSheet({ name: "ssr" });
   const presetSheet = createRegularStyleSheet({ name: "ssr" });
   const tagStyleSheet = createRegularStyleSheet({ name: "ssr" });
+  const tagReducedMotionSheet = createRegularStyleSheet({ name: "ssr" });
+  const tagExplicitReducedMotionSheet = createRegularStyleSheet({
+    name: "ssr",
+  });
   const userSheet = createRegularStyleSheet({ name: "ssr" });
+  const userReducedMotionSheet = createRegularStyleSheet({ name: "ssr" });
+  const userExplicitReducedMotionSheet = createRegularStyleSheet({
+    name: "ssr",
+  });
+
+  tagReducedMotionSheet.addMediaRule(REDUCED_MOTION_BREAKPOINT_ID, {
+    condition: REDUCED_MOTION_MEDIA_CONDITION,
+  });
+  userReducedMotionSheet.addMediaRule(REDUCED_MOTION_BREAKPOINT_ID, {
+    condition: REDUCED_MOTION_MEDIA_CONDITION,
+  });
 
   addFontRules({ sheet: fontSheet, assets, assetBaseUrl });
   presetSheet.addMediaRule("presets");
@@ -218,16 +243,33 @@ export const generateCss = ({
     }
   }
 
+  const reducedMotionIndex = buildReducedMotionIndex({
+    breakpoints: breakpoints.values(),
+    styles: styles.values(),
+    styleSources: styleSources.values(),
+  });
+
+  // Add every breakpoint to the main sheets so non-animation properties follow
+  // established compareMedia precedence (base < condition < width-based),
+  // matching Style Panel and Canvas inflator. Only animation properties and
+  // @keyframes on pure reduced-motion breakpoints are deferred to the late
+  // explicit sheets after automatic `animation-name: none`.
   for (const breakpoint of breakpoints.values()) {
     tagStyleSheet.addMediaRule(breakpoint.id, breakpoint);
     userSheet.addMediaRule(breakpoint.id, breakpoint);
+    if (reducedMotionIndex.pureReducedMotionBreakpointIds.has(breakpoint.id)) {
+      tagExplicitReducedMotionSheet.addMediaRule(breakpoint.id, breakpoint);
+      userExplicitReducedMotionSheet.addMediaRule(breakpoint.id, breakpoint);
+    }
   }
 
   const imageValueTransformer = createImageValueTransformer(assets, {
     assetBaseUrl,
   });
   userSheet.setTransformer(imageValueTransformer);
+  userExplicitReducedMotionSheet.setTransformer(imageValueTransformer);
   tagStyleSheet.setTransformer(imageValueTransformer);
+  tagExplicitReducedMotionSheet.setTransformer(imageValueTransformer);
 
   const rootLocalStyleSourceOrder = (
     styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
@@ -237,10 +279,14 @@ export const generateCss = ({
   const rootLocalStyleSourceIds = new Set(rootLocalStyleSourceOrder);
 
   const rootKeyframes: StyleDecl[] = [];
+  const rootExplicitReducedMotionKeyframes: StyleDecl[] = [];
   for (const styleDecl of styles.values()) {
     const styleSource = styleSources.get(styleDecl.styleSourceId);
     const isTagStyleSource = styleSource?.type === "tag";
-    const sheet = isTagStyleSource ? tagStyleSheet : userSheet;
+    const isPureReducedMotionBreakpoint =
+      reducedMotionIndex.pureReducedMotionBreakpointIds.has(
+        styleDecl.breakpointId
+      );
     if (
       isKeyframesProperty(styleDecl.property) ||
       styleDecl.value.type === "keyframes"
@@ -249,10 +295,23 @@ export const generateCss = ({
         isKeyframesProperty(styleDecl.property) &&
         rootLocalStyleSourceIds.has(styleDecl.styleSourceId)
       ) {
-        rootKeyframes.push(styleDecl);
+        if (isPureReducedMotionBreakpoint) {
+          rootExplicitReducedMotionKeyframes.push(styleDecl);
+        } else {
+          rootKeyframes.push(styleDecl);
+        }
       }
       continue;
     }
+    const isExplicitReducedMotion =
+      isPureReducedMotionBreakpoint && isAnimationProperty(styleDecl.property);
+    const sheet = isTagStyleSource
+      ? isExplicitReducedMotion
+        ? tagExplicitReducedMotionSheet
+        : tagStyleSheet
+      : isExplicitReducedMotion
+        ? userExplicitReducedMotionSheet
+        : userSheet;
     const rule = sheet.addMixinRule(styleDecl.styleSourceId);
     rule.setDeclaration({
       breakpoint: styleDecl.breakpointId,
@@ -266,11 +325,20 @@ export const generateCss = ({
     styles: rootKeyframes,
     rootStyleSourceOrder: rootLocalStyleSourceOrder,
   });
+  addKeyframesRules({
+    sheet: userExplicitReducedMotionSheet,
+    styles: rootExplicitReducedMotionKeyframes,
+    rootStyleSourceOrder: rootLocalStyleSourceOrder,
+  });
 
   for (const source of styleSources.values()) {
     if (source.type === "tag") {
       const rule = tagStyleSheet.addNestingRule(source.tag);
       rule.applyMixins([source.id]);
+      const explicitRule = tagExplicitReducedMotionSheet.addNestingRule(
+        source.tag
+      );
+      explicitRule.applyMixins([source.id]);
     }
   }
 
@@ -296,6 +364,11 @@ export const generateCss = ({
   }
 
   const instanceByRule = new Map<NestingRule, Instance["id"]>();
+  const reducedMotionInstanceByRule = new Map<NestingRule, Instance["id"]>();
+  const explicitReducedMotionInstanceByRule = new Map<
+    NestingRule,
+    Instance["id"]
+  >();
   for (const selection of styleSourceSelections.values()) {
     let { instanceId } = selection;
     const { values } = selection;
@@ -303,6 +376,25 @@ export const generateCss = ({
     if (instanceId === ROOT_INSTANCE_ID) {
       const rule = userSheet.addNestingRule(`:root`);
       rule.applyMixins(values);
+      const explicitRule =
+        userExplicitReducedMotionSheet.addNestingRule(`:root`);
+      explicitRule.applyMixins(values);
+      const rootReducedMotionStates = getInstanceReducedMotionStates({
+        index: reducedMotionIndex,
+        styleSourceIds: values,
+      });
+      if (rootReducedMotionStates.length > 0) {
+        const reducedMotionRule =
+          userReducedMotionSheet.addNestingRule(`:root`);
+        for (const state of rootReducedMotionStates) {
+          reducedMotionRule.setDeclaration({
+            breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
+            selector: state,
+            property: "animation-name",
+            value: ANIMATION_NONE_VALUE,
+          });
+        }
+      }
       // avoid storing in instanceByRule to prevent conversion into atomic styles
       continue;
     }
@@ -335,6 +427,53 @@ export const generateCss = ({
     const rule = userSheet.addNestingRule(`.${className}`, descendantSuffix);
     rule.applyMixins(values);
     instanceByRule.set(rule, instanceId);
+    const explicitRule = userExplicitReducedMotionSheet.addNestingRule(
+      `.${className}`,
+      descendantSuffix
+    );
+    explicitRule.applyMixins(values);
+    explicitReducedMotionInstanceByRule.set(explicitRule, instanceId);
+
+    const reducedMotionStates = getInstanceReducedMotionStates({
+      index: reducedMotionIndex,
+      styleSourceIds: values,
+    });
+    if (reducedMotionStates.length > 0) {
+      const reducedMotionRule = userReducedMotionSheet.addNestingRule(
+        `.${className}`,
+        descendantSuffix
+      );
+      for (const state of reducedMotionStates) {
+        reducedMotionRule.setDeclaration({
+          breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
+          selector: state,
+          property: "animation-name",
+          value: ANIMATION_NONE_VALUE,
+        });
+      }
+      reducedMotionInstanceByRule.set(reducedMotionRule, instanceId);
+    }
+  }
+
+  for (const source of styleSources.values()) {
+    if (source.type !== "tag") {
+      continue;
+    }
+    const reducedMotionStates = getTagReducedMotionStates(
+      reducedMotionIndex,
+      source.id
+    );
+    if (reducedMotionStates.length > 0) {
+      const tagRule = tagReducedMotionSheet.addNestingRule(source.tag);
+      for (const state of reducedMotionStates) {
+        tagRule.setDeclaration({
+          breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
+          selector: state,
+          property: "animation-name",
+          value: ANIMATION_NONE_VALUE,
+        });
+      }
+    }
   }
 
   const fontCss = fontSheet.cssText;
@@ -347,7 +486,18 @@ export const generateCss = ({
     "@layer presets "
   );
   const tagStyleCss = tagStyleSheet.cssText;
-  const tagStyleCssPrefix = tagStyleCss ? `${tagStyleCss}\n` : "";
+  const tagReducedMotionCss = tagReducedMotionSheet.cssText;
+  const tagExplicitReducedMotionCss = tagExplicitReducedMotionSheet.cssText;
+  const combinedTagStyleCss = [
+    tagStyleCss,
+    tagReducedMotionCss,
+    tagExplicitReducedMotionCss,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const tagStyleCssPrefix = combinedTagStyleCss
+    ? `${combinedTagStyleCss}\n`
+    : "";
 
   if (atomic) {
     const { cssText } = generateAtomic(userSheet, {
@@ -355,13 +505,43 @@ export const generateCss = ({
       transformValue: imageValueTransformer,
       classes,
     });
+    const { cssText: userReducedMotionCss } = generateAtomic(
+      userReducedMotionSheet,
+      {
+        getKey: (rule) => reducedMotionInstanceByRule.get(rule),
+        transformValue: imageValueTransformer,
+        classes,
+      }
+    );
+    const { cssText: userExplicitReducedMotionCss } = generateAtomic(
+      userExplicitReducedMotionSheet,
+      {
+        getKey: (rule) => explicitReducedMotionInstanceByRule.get(rule),
+        transformValue: imageValueTransformer,
+        classes,
+      }
+    );
+    const combinedUserCss = [
+      cssText,
+      userReducedMotionCss,
+      userExplicitReducedMotionCss,
+    ]
+      .filter(Boolean)
+      .join("\n");
     return {
-      cssText: `${fontCss}${presetCss}\n${tagStyleCssPrefix}${cssText}`,
+      cssText: `${fontCss}${presetCss}\n${tagStyleCssPrefix}${combinedUserCss}`,
       classes,
     };
   }
+  const combinedUserCss = [
+    userSheet.cssText,
+    userReducedMotionSheet.cssText,
+    userExplicitReducedMotionSheet.cssText,
+  ]
+    .filter(Boolean)
+    .join("\n");
   return {
-    cssText: `${fontCss}${presetCss}\n${tagStyleCssPrefix}${userSheet.cssText}`,
+    cssText: `${fontCss}${presetCss}\n${tagStyleCssPrefix}${combinedUserCss}`,
     classes,
   };
 };

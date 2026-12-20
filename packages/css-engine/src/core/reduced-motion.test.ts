@@ -1,0 +1,410 @@
+import { describe, expect, test } from "vitest";
+import {
+  evaluateReducedMotionMediaCondition,
+  getSimulatedReducedMotionMode,
+  hasActiveAnimationValue,
+  hasAnyAnimationValue,
+  isAnimationMotionProperty,
+  isNoPreferenceReducedMotionMediaCondition,
+  isReducedMotionMediaCondition,
+  isUnconditionalReducedMotionMediaCondition,
+  simulateMediaFeatureCondition,
+  simulateReducedMotionMediaCondition,
+} from "./reduced-motion";
+
+describe("reduced-motion helpers", () => {
+  test("identifies animation motion properties and active/any values", () => {
+    expect(isAnimationMotionProperty("animationName")).toBe(true);
+    expect(isAnimationMotionProperty("animation-name")).toBe(true);
+    expect(isAnimationMotionProperty("animation")).toBe(true);
+    expect(isAnimationMotionProperty("animationDuration")).toBe(false);
+
+    expect(
+      hasActiveAnimationValue({ type: "unparsed", value: "fade-in" })
+    ).toBe(true);
+    expect(
+      hasActiveAnimationValue({
+        type: "layers",
+        value: [
+          { type: "keyword", value: "none" },
+          { type: "unparsed", value: "slide-in" },
+        ],
+      })
+    ).toBe(true);
+    expect(hasActiveAnimationValue({ type: "keyword", value: "none" })).toBe(
+      false
+    );
+    expect(
+      hasActiveAnimationValue({
+        type: "layers",
+        value: [{ type: "unparsed", value: "fade-in", hidden: true }],
+      })
+    ).toBe(false);
+    expect(hasAnyAnimationValue({ type: "keyword", value: "none" })).toBe(true);
+    expect(
+      hasAnyAnimationValue({ type: "keyword", value: "none", hidden: true })
+    ).toBe(false);
+  });
+
+  test("classifies boolean, compound, negated, and comma-list media conditions via CSS AST", () => {
+    // Unconditional reduced-motion conditions
+    for (const condition of [
+      "prefers-reduced-motion:reduce",
+      "(prefers-reduced-motion: reduce)",
+      "(prefers-reduced-motion)",
+      "prefers-reduced-motion",
+      "not (prefers-reduced-motion: no-preference)",
+      "not all and (prefers-reduced-motion: no-preference)",
+      "not (not (prefers-reduced-motion: reduce))",
+      "((prefers-reduced-motion: reduce))",
+      "(prefers-reduced-motion: reduce), (prefers-reduced-motion)",
+      "(prefers-reduced-motion: reduce), (min-width: 768px) and (prefers-reduced-motion: reduce)",
+    ]) {
+      expect(evaluateReducedMotionMediaCondition(condition).kind).toBe(
+        "reduce-unconditional"
+      );
+      expect(isReducedMotionMediaCondition(condition)).toBe(true);
+      expect(isUnconditionalReducedMotionMediaCondition(condition)).toBe(true);
+      expect(isNoPreferenceReducedMotionMediaCondition(condition)).toBe(false);
+    }
+
+    // Conditional pure reduced-motion conditions (never match under no-preference,
+    // but only match under reduce when extra conditions hold)
+    for (const condition of [
+      "(min-width: 768px) and (prefers-reduced-motion: reduce)",
+      "(prefers-reduced-motion: reduce) and (min-width: 768px)",
+      "screen and (prefers-reduced-motion: reduce)",
+      "print and (prefers-reduced-motion: reduce)",
+      "(min-width: 768px) and (prefers-reduced-motion: reduce), (hover: none) and (prefers-reduced-motion: reduce)",
+    ]) {
+      expect(evaluateReducedMotionMediaCondition(condition).kind).toBe(
+        "reduce-conditional"
+      );
+      expect(isReducedMotionMediaCondition(condition)).toBe(true);
+      expect(isUnconditionalReducedMotionMediaCondition(condition)).toBe(false);
+      expect(isNoPreferenceReducedMotionMediaCondition(condition)).toBe(false);
+    }
+
+    // No-preference / never-matches-under-reduce conditions
+    for (const condition of [
+      "prefers-reduced-motion:no-preference",
+      "(prefers-reduced-motion: no-preference)",
+      "not (prefers-reduced-motion: reduce)",
+      "not (prefers-reduced-motion)",
+      "not all and (prefers-reduced-motion: reduce)",
+      "(min-width: 768px) and (prefers-reduced-motion: no-preference)",
+      "(min-width: 768px) and (not (prefers-reduced-motion: reduce))",
+      "(prefers-reduced-motion: reduce) and (prefers-reduced-motion: no-preference)",
+    ]) {
+      expect(evaluateReducedMotionMediaCondition(condition).kind).toBe(
+        "no-preference"
+      );
+      expect(isReducedMotionMediaCondition(condition)).toBe(false);
+      expect(isUnconditionalReducedMotionMediaCondition(condition)).toBe(false);
+      expect(isNoPreferenceReducedMotionMediaCondition(condition)).toBe(true);
+    }
+
+    // Mixed comma-list, `or`, and De-Morgan negated compound conditions:
+    // can match under both reduce and no-preference
+    for (const condition of [
+      "(prefers-reduced-motion: reduce), (min-width: 768px)",
+      "(prefers-reduced-motion: reduce) or (min-width: 768px)",
+      "(prefers-reduced-motion: no-preference), (min-width: 768px)",
+      "not ((prefers-reduced-motion: reduce) and (min-width: 768px))",
+      "not (prefers-reduced-motion: reduce), (min-width: 768px)",
+      "(prefers-reduced-motion: reduce), (prefers-reduced-motion: no-preference)",
+    ]) {
+      expect(evaluateReducedMotionMediaCondition(condition).kind).toBe("mixed");
+      expect(isReducedMotionMediaCondition(condition)).toBe(false);
+      expect(isUnconditionalReducedMotionMediaCondition(condition)).toBe(false);
+      expect(isNoPreferenceReducedMotionMediaCondition(condition)).toBe(false);
+    }
+
+    // Non-reduced-motion conditions
+    for (const condition of [
+      "prefers-color-scheme:dark",
+      "(min-width: 768px)",
+      undefined,
+      "",
+    ]) {
+      expect(evaluateReducedMotionMediaCondition(condition).kind).toBe("none");
+      expect(isReducedMotionMediaCondition(condition)).toBe(false);
+    }
+  });
+
+  test("simulates boolean, negated, compound, and comma-list reduced-motion media conditions", () => {
+    expect(getSimulatedReducedMotionMode("(prefers-reduced-motion)")).toBe(
+      "reduce"
+    );
+    expect(getSimulatedReducedMotionMode("prefers-reduced-motion")).toBe(
+      "reduce"
+    );
+    expect(
+      getSimulatedReducedMotionMode(
+        "not (prefers-reduced-motion: no-preference)"
+      )
+    ).toBe("reduce");
+    expect(
+      getSimulatedReducedMotionMode(
+        "(min-width: 768px) and (prefers-reduced-motion: reduce)"
+      )
+    ).toBe("reduce");
+    expect(
+      getSimulatedReducedMotionMode("not (prefers-reduced-motion: reduce)")
+    ).toBe("no-preference");
+    expect(getSimulatedReducedMotionMode("not (prefers-reduced-motion)")).toBe(
+      "no-preference"
+    );
+    expect(
+      getSimulatedReducedMotionMode(
+        "not all and (prefers-reduced-motion: reduce)"
+      )
+    ).toBe("no-preference");
+    expect(
+      getSimulatedReducedMotionMode(
+        "(prefers-reduced-motion: reduce) and (prefers-reduced-motion: no-preference)"
+      )
+    ).toBeUndefined();
+    expect(
+      getSimulatedReducedMotionMode(
+        "(prefers-reduced-motion: reduce), (min-width: 768px)"
+      )
+    ).toBeUndefined();
+
+    expect(
+      simulateReducedMotionMediaCondition(
+        "(min-width: 768px) and (prefers-reduced-motion: reduce)",
+        "reduce"
+      )
+    ).toEqual({
+      condition: "(min-width:768px)",
+      sortCondition: "(min-width: 768px) and (prefers-reduced-motion: reduce)",
+    });
+    expect(
+      simulateReducedMotionMediaCondition(
+        "(min-width: 768px) and (prefers-reduced-motion: reduce)",
+        "no-preference"
+      )
+    ).toEqual({
+      mediaType: "not all",
+      sortCondition: "(min-width: 768px) and (prefers-reduced-motion: reduce)",
+    });
+    expect(
+      simulateReducedMotionMediaCondition(
+        "not (prefers-reduced-motion: reduce)",
+        "reduce"
+      )
+    ).toEqual({
+      mediaType: "not all",
+      sortCondition: "not (prefers-reduced-motion: reduce)",
+    });
+    expect(
+      simulateReducedMotionMediaCondition(
+        "not (prefers-reduced-motion: reduce)",
+        "no-preference"
+      )
+    ).toEqual({
+      mediaType: "all",
+      sortCondition: "not (prefers-reduced-motion: reduce)",
+    });
+    expect(
+      simulateReducedMotionMediaCondition(
+        "not (prefers-reduced-motion: no-preference)",
+        "reduce"
+      )
+    ).toEqual({
+      mediaType: "all",
+      sortCondition: "not (prefers-reduced-motion: no-preference)",
+    });
+    expect(
+      simulateReducedMotionMediaCondition(
+        "(prefers-reduced-motion: reduce), (min-width: 768px)",
+        "reduce"
+      )
+    ).toEqual({
+      mediaType: "all",
+      sortCondition: "(prefers-reduced-motion: reduce), (min-width: 768px)",
+    });
+    expect(
+      simulateReducedMotionMediaCondition(
+        "(prefers-reduced-motion: reduce), (min-width: 768px)",
+        "no-preference"
+      )
+    ).toEqual({
+      condition: "(min-width:768px)",
+      sortCondition: "(prefers-reduced-motion: reduce), (min-width: 768px)",
+    });
+  });
+
+  test("simulates non-reduced-motion feature conditions without collapsing mixed/compound reduced-motion queries", () => {
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-color-scheme: dark)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      mediaType: "all",
+      sortCondition: "(prefers-color-scheme: dark)",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-color-scheme: light)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      mediaType: "not all",
+      sortCondition: "(prefers-color-scheme: light)",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      condition: "(prefers-reduced-motion:reduce)",
+      sortCondition:
+        "(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      condition: "(prefers-reduced-motion:reduce)",
+      sortCondition:
+        "(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-color-scheme: dark) and (prefers-reduced-motion)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      condition: "(prefers-reduced-motion)",
+      sortCondition:
+        "(prefers-color-scheme: dark) and (prefers-reduced-motion)",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-color-scheme: dark) and (not (prefers-reduced-motion: no-preference))",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      condition: "not (prefers-reduced-motion:no-preference)",
+      sortCondition:
+        "(prefers-color-scheme: dark) and (not (prefers-reduced-motion: no-preference))",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-color-scheme: dark) and (not (prefers-reduced-motion: reduce))",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      condition: "not (prefers-reduced-motion:reduce)",
+      sortCondition:
+        "(prefers-color-scheme: dark) and (not (prefers-reduced-motion: reduce))",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      mediaType: "not all",
+      sortCondition:
+        "(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-reduced-motion: reduce), (prefers-color-scheme: dark)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      mediaType: "all",
+      sortCondition:
+        "(prefers-reduced-motion: reduce), (prefers-color-scheme: dark)",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-reduced-motion: reduce), (prefers-color-scheme: light)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      condition: "(prefers-reduced-motion:reduce)",
+      sortCondition:
+        "(prefers-reduced-motion: reduce), (prefers-color-scheme: light)",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-reduced-motion), (prefers-color-scheme: light)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      condition: "(prefers-reduced-motion)",
+      sortCondition: "(prefers-reduced-motion), (prefers-color-scheme: light)",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "not (prefers-reduced-motion: no-preference), (prefers-color-scheme: light)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      condition: "not (prefers-reduced-motion:no-preference)",
+      sortCondition:
+        "not (prefers-reduced-motion: no-preference), (prefers-color-scheme: light)",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-reduced-motion: reduce) or (prefers-color-scheme: light)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      condition: "(prefers-reduced-motion:reduce)",
+      sortCondition:
+        "(prefers-reduced-motion: reduce) or (prefers-color-scheme: light)",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark), (min-width: 768px) and (prefers-color-scheme: light)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      condition: "(prefers-reduced-motion:reduce)",
+      sortCondition:
+        "(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark), (min-width: 768px) and (prefers-color-scheme: light)",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark), (min-width: 768px)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      condition: "(prefers-reduced-motion:reduce), (min-width:768px)",
+      sortCondition:
+        "(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark), (min-width: 768px)",
+    });
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-reduced-motion: reduce)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toBeUndefined();
+  });
+});

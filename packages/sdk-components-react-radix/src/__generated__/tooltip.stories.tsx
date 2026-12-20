@@ -137,6 +137,17 @@ const Story = {
     animation-name: fade-in
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .w-tooltip-content-1[data-state="closed"] {
+    animation-name: none
+  }
+  .w-tooltip-content-1[data-state="delayed-open"] {
+    animation-name: none
+  }
+  .w-tooltip-content-1[data-state="instant-open"] {
+    animation-name: none
+  }
+}
       `}
         </style>
         <Component />

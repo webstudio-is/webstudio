@@ -279,6 +279,26 @@ const Story = {
     line-height: 0
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .w-radio-group-indicator-1[data-state="checked"] {
+    animation-name: none
+  }
+  .w-radio-group-indicator-1[data-state="unchecked"] {
+    animation-name: none
+  }
+  .w-radio-group-indicator-2[data-state="checked"] {
+    animation-name: none
+  }
+  .w-radio-group-indicator-2[data-state="unchecked"] {
+    animation-name: none
+  }
+  .w-radio-group-indicator-3[data-state="checked"] {
+    animation-name: none
+  }
+  .w-radio-group-indicator-3[data-state="unchecked"] {
+    animation-name: none
+  }
+}
       `}
         </style>
         <Component />

@@ -76,7 +76,7 @@ export const meta: TemplateMeta = {
             position: fixed;
             inset: 0;
             z-index: ${zIndex[50]};
-            background-color: rgb(255 255 255 / 0.8);
+            background-color: rgb(0 0 0 / 0.15);
             backdrop-filter: ${blur.sm};
             /* To allow positioning Content */
             display: flex;

@@ -1291,6 +1291,97 @@ export const extractCssCustomProperties = (
   return map;
 };
 
+const parseDefaultSelector = (node: csstree.Selector): Selector | undefined => {
+  let selector: Selector | undefined = undefined;
+  const children = node.children.toArray();
+  const startsWithNesting = children[0]?.type === "NestingSelector";
+  const isNestedStateSelector =
+    startsWithNesting &&
+    children
+      .slice(1)
+      .every(
+        (child) =>
+          child.type === "AttributeSelector" ||
+          child.type === "PseudoClassSelector" ||
+          child.type === "PseudoElementSelector"
+      );
+  for (let index = 0; index < children.length; index += 1) {
+    const childNode = children[index];
+    let name: string = "";
+    let state: string | undefined;
+    switch (childNode.type) {
+      case "TypeSelector":
+        name = childNode.name;
+        break;
+      case "ClassSelector":
+        name = `.${childNode.name}`;
+        break;
+      case "IdSelector":
+        name = `#${childNode.name}`;
+        break;
+      case "AttributeSelector":
+        // for example &[data-state=active] or &[data-state="open"][data-side="top"]
+        if (isNestedStateSelector) {
+          state = csstree.generate(childNode);
+        } else {
+          name = csstree.generate(childNode);
+        }
+        break;
+      case "PseudoClassSelector": {
+        // First pseudo selector is not a state but an element selector, e.g. :root
+        if (selector) {
+          state = csstree.generate(childNode);
+        } else {
+          name = csstree.generate(childNode);
+        }
+        break;
+      }
+      case "PseudoElementSelector":
+        state = csstree.generate(childNode);
+        break;
+      case "Combinator":
+        // " " vs " > "
+        name = childNode.name === " " ? childNode.name : ` ${childNode.name} `;
+        break;
+    }
+
+    if (selector) {
+      selector.name += name;
+      if (state) {
+        selector.state = `${selector.state ?? ""}${state}`;
+      }
+    } else {
+      selector = { name, state };
+    }
+  }
+  return selector;
+};
+
+export const parseTemplateSelector = (selector: csstree.Selector): Selector => {
+  const children = selector.children.toArray();
+  if (children[0]?.type === "NestingSelector") {
+    let state = "";
+    for (let index = 1; index < children.length; index += 1) {
+      const childNode = children[index];
+      if (childNode.type === "Combinator") {
+        state +=
+          childNode.name === " " ? childNode.name : ` ${childNode.name} `;
+      } else {
+        state += csstree.generate(childNode);
+      }
+    }
+    return {
+      name: ".styles",
+      ...(state ? { state } : {}),
+    };
+  }
+  return (
+    parseDefaultSelector(selector) ?? {
+      name: csstree.generate(selector),
+    }
+  );
+};
+
 export const parseCss = (
   css: string,
   cssVars: Map<string, string>,
@@ -1393,62 +1484,9 @@ export const parseCss = (
           selectors.push(options.parseSelector(node));
           continue;
         }
-        let selector: Selector | undefined = undefined;
-        const children = node.children.toArray();
-        const startsWithNesting = children[0]?.type === "NestingSelector";
-        for (let index = 0; index < children.length; index += 1) {
-          const childNode = children[index];
-          let name: string = "";
-          let state: string | undefined;
-          switch (childNode.type) {
-            case "TypeSelector":
-              name = childNode.name;
-              break;
-            case "ClassSelector":
-              name = `.${childNode.name}`;
-              break;
-            case "IdSelector":
-              name = `#${childNode.name}`;
-              break;
-            case "AttributeSelector":
-              // for example &[data-state=active]
-              if (startsWithNesting && index === 1 && children.length === 2) {
-                state = csstree.generate(childNode);
-              } else {
-                name = csstree.generate(childNode);
-              }
-              break;
-            case "PseudoClassSelector": {
-              // First pseudo selector is not a state but an element selector, e.g. :root
-              if (selector) {
-                state = csstree.generate(childNode);
-              } else {
-                name = csstree.generate(childNode);
-              }
-              break;
-            }
-            case "PseudoElementSelector":
-              state = csstree.generate(childNode);
-              break;
-            case "Combinator":
-              // " " vs " > "
-              name =
-                childNode.name === " " ? childNode.name : ` ${childNode.name} `;
-              break;
-          }
-
-          if (selector) {
-            selector.name += name;
-            if (state) {
-              selector.state = `${selector.state ?? ""}${state}`;
-            }
-          } else {
-            selector = { name, state };
-          }
-        }
+        const selector = parseDefaultSelector(node);
         if (selector) {
           selectors.push(selector);
-          selector = undefined;
         }
       }
 

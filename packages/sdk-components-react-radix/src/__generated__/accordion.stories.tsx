@@ -366,6 +366,26 @@ const Story = {
     overflow-y: hidden
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .w-item-content-1[data-state="closed"] {
+    animation-name: none
+  }
+  .w-item-content-1[data-state="open"] {
+    animation-name: none
+  }
+  .w-item-content-2[data-state="closed"] {
+    animation-name: none
+  }
+  .w-item-content-2[data-state="open"] {
+    animation-name: none
+  }
+  .w-item-content-3[data-state="closed"] {
+    animation-name: none
+  }
+  .w-item-content-3[data-state="open"] {
+    animation-name: none
+  }
+}
       `}
         </style>
         <Component />

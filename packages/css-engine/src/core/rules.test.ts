@@ -15,6 +15,14 @@ describe("MediaRule with custom conditions", () => {
       "(orientation: portrait) and (hover: hover)",
       "@media (orientation: portrait) and (hover: hover)",
     ],
+    [
+      "not all and (prefers-reduced-motion: reduce)",
+      "@media not all and (prefers-reduced-motion: reduce)",
+    ],
+    [
+      "screen and (prefers-reduced-motion: reduce)",
+      "@media screen and (prefers-reduced-motion: reduce)",
+    ],
   ])("groups media condition %s", (condition, expected) => {
     const mediaRule = new MediaRule("breakpoint", { condition });
     mediaRule.insertRule(new PlaintextRule("  .test { color: red; }"));

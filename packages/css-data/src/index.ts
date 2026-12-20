@@ -1,4 +1,3 @@
-/// <reference path="./css-tree.d.ts" />
 import type { KeyframesProperty } from "@webstudio-is/css-engine";
 import { keywordValues as generatedKeywordValues } from "./__generated__/keyword-values";
 import { properties as generatedProperties } from "./__generated__/properties";
@@ -40,6 +39,7 @@ export const propertiesData: typeof generatedProperties &
 
 // Utility functions
 import { pseudoElements } from "./__generated__/pseudo-elements";
+import { isLegacySingleColonPseudoElement } from "./selector-validation";
 
 /**
  * Check if a state string represents a pseudo-element (e.g., "::before", "::after")
@@ -50,10 +50,14 @@ export const isPseudoElement = (state: string): boolean => {
     return false;
   }
 
-  // Pseudo-elements start with :: (or single : for legacy syntax)
-  // Remove the colons and check against the list
-  const normalized = state.replace(/^::?/, "");
-  return (pseudoElements as readonly string[]).includes(normalized);
+  // Pseudo-elements start with :: (or single : for legacy CSS1/2 syntax)
+  if (state.startsWith("::")) {
+    return (pseudoElements as readonly string[]).includes(state.slice(2));
+  }
+  if (state.startsWith(":")) {
+    return isLegacySingleColonPseudoElement(state.slice(1));
+  }
+  return false;
 };
 
 export {

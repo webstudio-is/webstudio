@@ -21,3 +21,5 @@ export * from "./compare-media";
 export * from "./find-applicable-media";
 export * from "./atomic";
 export * from "./keyframes";
+export * from "./media-query";
+export * from "./reduced-motion";

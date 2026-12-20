@@ -1468,12 +1468,18 @@ export const resolveFragmentRootStyleConflicts = ({
   fragment,
   targetData,
   resolution,
+  preserveNonKeyframeRootStyles = false,
 }: {
   fragment: WebstudioFragment;
   targetData: WebstudioData;
   resolution: FragmentRootStyleConflictResolution | undefined;
+  preserveNonKeyframeRootStyles?: boolean;
 }): WebstudioFragment => {
-  if (resolution !== "ours" && resolution !== "keepBoth") {
+  if (
+    resolution !== "ours" &&
+    resolution !== "keepBoth" &&
+    preserveNonKeyframeRootStyles === false
+  ) {
     return fragment;
   }
   const mergedBreakpointIds = buildFragmentInsertionBreakpointIds({
@@ -1491,6 +1497,22 @@ export const resolveFragmentRootStyleConflicts = ({
   });
   if (conflicts.length === 0) {
     return fragment;
+  }
+  if (resolution !== "ours" && resolution !== "keepBoth") {
+    const droppedNonKeyframeStyles = new Set(
+      conflicts
+        .map(({ incomingStyle }) => incomingStyle)
+        .filter((style) => isKeyframesDecl(style) === false)
+    );
+    if (droppedNonKeyframeStyles.size === 0) {
+      return fragment;
+    }
+    return {
+      ...fragment,
+      styles: fragment.styles.filter(
+        (style) => droppedNonKeyframeStyles.has(style) === false
+      ),
+    };
   }
   const incomingRootLocalStyleSourceIds =
     getFragmentRootLocalStyleSourceIds(fragment);

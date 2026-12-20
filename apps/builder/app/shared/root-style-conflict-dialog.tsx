@@ -54,10 +54,13 @@ const keyframeConflictResolutionOptions = [
   description: string;
 }>;
 
+export type RootStyleConflictDialogSource = "paste" | "component";
+
 type DialogState =
   | {
       conflicts: RootStyleConflictDialogConflict[];
       allowKeepBoth: boolean;
+      source: RootStyleConflictDialogSource;
       resolution: FragmentRootStyleConflictResolution;
       resolve: (result: FragmentRootStyleConflictDialogResult) => void;
     }
@@ -71,23 +74,24 @@ type ShowRootStyleConflictDialog = {
   ): Promise<RootStyleConflictDialogResult>;
   (
     conflicts: RootStyleConflictDialogConflict[],
-    options: { allowKeepBoth?: false }
+    options: { allowKeepBoth?: false; source?: RootStyleConflictDialogSource }
   ): Promise<RootStyleConflictDialogResult>;
   (
     conflicts: RootStyleConflictDialogConflict[],
-    options: { allowKeepBoth: true }
+    options: { allowKeepBoth: true; source?: RootStyleConflictDialogSource }
   ): Promise<FragmentRootStyleConflictDialogResult>;
 };
 
 export const showRootStyleConflictDialog: ShowRootStyleConflictDialog = ((
   conflicts: RootStyleConflictDialogConflict[],
-  options?: { allowKeepBoth?: boolean }
+  options?: { allowKeepBoth?: boolean; source?: RootStyleConflictDialogSource }
 ): Promise<FragmentRootStyleConflictDialogResult> =>
   new Promise((resolve) => {
     $dialogState.get()?.resolve("cancel");
     $dialogState.set({
       conflicts,
       allowKeepBoth: options?.allowKeepBoth === true,
+      source: options?.source ?? "paste",
       resolution: "ours",
       resolve,
     });
@@ -99,7 +103,7 @@ export const RootStyleConflictDialog = () => {
     return;
   }
 
-  const { conflicts, allowKeepBoth, resolution, resolve } = dialogState;
+  const { conflicts, allowKeepBoth, source, resolution, resolve } = dialogState;
   const handleClose = () => {
     if ($dialogState.get()?.resolve === resolve) {
       $dialogState.set(undefined);
@@ -121,15 +125,19 @@ export const RootStyleConflictDialog = () => {
   const options = canKeepBoth
     ? keyframeConflictResolutionOptions
     : baseConflictResolutionOptions;
+  const description =
+    source === "component"
+      ? conflicts.length === 1
+        ? "An inserted component’s global style conflicts with an existing value. Global styles affect every page."
+        : `${conflicts.length} global styles from the inserted component conflict with existing values. Global styles affect every page.`
+      : conflicts.length === 1
+        ? "A pasted global style conflicts with an existing value. Global styles affect every page."
+        : `${conflicts.length} pasted global styles conflict with existing values. Global styles affect every page.`;
 
   return (
     <ConflictResolutionDialog
       title="Global style conflict detected"
-      description={
-        conflicts.length === 1
-          ? "A pasted global style conflicts with an existing value. Global styles affect every page."
-          : `${conflicts.length} pasted global styles conflict with existing values. Global styles affect every page.`
-      }
+      description={description}
       detailsLabel="Show conflicting styles"
       details={conflicts
         .map(({ existingStyle, incomingStyle, breakpointLabel }) => {
@@ -146,6 +154,7 @@ export const RootStyleConflictDialog = () => {
           $dialogState.set({
             conflicts,
             allowKeepBoth,
+            source,
             resolution: nextResolution,
             resolve,
           });
