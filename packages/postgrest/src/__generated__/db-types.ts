@@ -20,6 +20,7 @@ export type Database = {
           rolled_back_at: string | null;
           started_at: string;
         };
+        ComputedFields: never;
         Insert: {
           applied_steps_count?: number;
           checksum: string;
@@ -51,6 +52,7 @@ export type Database = {
           name: string;
           projectId: string;
         };
+        ComputedFields: never;
         Insert: {
           description?: string | null;
           filename?: string | null;
@@ -88,15 +90,16 @@ export type Database = {
         Row: {
           assetId: string;
           createdAt: string;
-          document: Json;
+          document: NonNullable<Json>;
           projectId: string;
           revision: string;
           updatedAt: string;
         };
+        ComputedFields: never;
         Insert: {
           assetId: string;
           createdAt?: string;
-          document: Json;
+          document: NonNullable<Json>;
           projectId: string;
           revision: string;
           updatedAt?: string;
@@ -104,7 +107,7 @@ export type Database = {
         Update: {
           assetId?: string;
           createdAt?: string;
-          document?: Json;
+          document?: NonNullable<Json>;
           projectId?: string;
           revision?: string;
           updatedAt?: string;
@@ -127,6 +130,7 @@ export type Database = {
           parentId: string | null;
           projectId: string;
         };
+        ComputedFields: never;
         Insert: {
           createdAt?: string;
           id?: string;
@@ -148,6 +152,13 @@ export type Database = {
             isOneToOne: false;
             referencedRelation: "AssetFolder";
             referencedColumns: ["id", "projectId"];
+          },
+          {
+            foreignKeyName: "AssetFolder_projectId_fkey";
+            columns: ["projectId"];
+            isOneToOne: false;
+            referencedRelation: "ApprovedMarketplaceProduct";
+            referencedColumns: ["projectId"];
           },
           {
             foreignKeyName: "AssetFolder_projectId_fkey";
@@ -177,6 +188,7 @@ export type Database = {
           relation: Database["public"]["Enums"]["AuthorizationRelation"];
           token: string;
         };
+        ComputedFields: never;
         Insert: {
           canClone?: boolean;
           canCopy?: boolean;
@@ -200,6 +212,13 @@ export type Database = {
           token?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: "AuthorizationToken_projectId_fkey";
+            columns: ["projectId"];
+            isOneToOne: false;
+            referencedRelation: "ApprovedMarketplaceProduct";
+            referencedColumns: ["projectId"];
+          },
           {
             foreignKeyName: "AuthorizationToken_projectId_fkey";
             columns: ["projectId"];
@@ -241,6 +260,7 @@ export type Database = {
           updatedAt: string;
           version: number;
         };
+        ComputedFields: never;
         Insert: {
           breakpoints?: string;
           createdAt?: string;
@@ -294,6 +314,13 @@ export type Database = {
             foreignKeyName: "Build_projectId_fkey";
             columns: ["projectId"];
             isOneToOne: false;
+            referencedRelation: "ApprovedMarketplaceProduct";
+            referencedColumns: ["projectId"];
+          },
+          {
+            foreignKeyName: "Build_projectId_fkey";
+            columns: ["projectId"];
+            isOneToOne: false;
             referencedRelation: "DashboardProject";
             referencedColumns: ["id"];
           },
@@ -313,6 +340,7 @@ export type Database = {
           service: string;
           userId: string;
         };
+        ComputedFields: never;
         Insert: {
           createdAt?: string;
           reference?: string;
@@ -341,15 +369,18 @@ export type Database = {
           domain: string;
           error: string | null;
           id: string;
+          lastStatusCheckAttemptAt: string | null;
           status: Database["public"]["Enums"]["DomainStatus"];
           txtRecord: string | null;
           updatedAt: string;
         };
+        ComputedFields: never;
         Insert: {
           createdAt?: string;
           domain: string;
           error?: string | null;
           id: string;
+          lastStatusCheckAttemptAt?: string | null;
           status?: Database["public"]["Enums"]["DomainStatus"];
           txtRecord?: string | null;
           updatedAt?: string;
@@ -359,6 +390,7 @@ export type Database = {
           domain?: string;
           error?: string | null;
           id?: string;
+          lastStatusCheckAttemptAt?: string | null;
           status?: Database["public"]["Enums"]["DomainStatus"];
           txtRecord?: string | null;
           updatedAt?: string;
@@ -379,7 +411,17 @@ export type Database = {
           status: Database["public"]["Enums"]["DomainStatus"];
           updatedAt: string;
           verified: boolean;
+          latestBuildVirtual: {
+            buildId: string;
+            createdAt: string;
+            domain: string;
+            domainsVirtualId: string;
+            projectId: string;
+            publishStatus: Database["public"]["Enums"]["PublishStatus"];
+            updatedAt: string;
+          } | null;
         };
+        ComputedFields: "latestBuildVirtual";
         Insert: {
           cname: string;
           createdAt: string;
@@ -420,6 +462,13 @@ export type Database = {
             foreignKeyName: "domainsVirtual_projectId_fkey";
             columns: ["projectId"];
             isOneToOne: false;
+            referencedRelation: "ApprovedMarketplaceProduct";
+            referencedColumns: ["projectId"];
+          },
+          {
+            foreignKeyName: "domainsVirtual_projectId_fkey";
+            columns: ["projectId"];
+            isOneToOne: false;
             referencedRelation: "DashboardProject";
             referencedColumns: ["id"];
           },
@@ -446,6 +495,7 @@ export type Database = {
           updatedAt: string;
           uploaderProjectId: string | null;
         };
+        ComputedFields: never;
         Insert: {
           contentHash?: string | null;
           createdAt?: string;
@@ -477,6 +527,13 @@ export type Database = {
             foreignKeyName: "File_uploaderProjectId_fkey";
             columns: ["uploaderProjectId"];
             isOneToOne: false;
+            referencedRelation: "ApprovedMarketplaceProduct";
+            referencedColumns: ["projectId"];
+          },
+          {
+            foreignKeyName: "File_uploaderProjectId_fkey";
+            columns: ["uploaderProjectId"];
+            isOneToOne: false;
             referencedRelation: "DashboardProject";
             referencedColumns: ["id"];
           },
@@ -499,6 +556,7 @@ export type Database = {
           publishStatus: Database["public"]["Enums"]["PublishStatus"];
           updatedAt: string;
         };
+        ComputedFields: never;
         Insert: {
           buildId: string;
           createdAt: string;
@@ -550,6 +608,13 @@ export type Database = {
             foreignKeyName: "latestBuildVirtual_projectId_fkey";
             columns: ["projectId"];
             isOneToOne: true;
+            referencedRelation: "ApprovedMarketplaceProduct";
+            referencedColumns: ["projectId"];
+          },
+          {
+            foreignKeyName: "latestBuildVirtual_projectId_fkey";
+            columns: ["projectId"];
+            isOneToOne: true;
             referencedRelation: "DashboardProject";
             referencedColumns: ["id"];
           },
@@ -566,17 +631,18 @@ export type Database = {
         Row: {
           createdAt: string;
           id: string;
-          payload: Json;
+          payload: NonNullable<Json>;
           recipientId: string;
           respondedAt: string | null;
           senderId: string;
           status: string;
           type: string;
         };
+        ComputedFields: never;
         Insert: {
           createdAt?: string;
           id?: string;
-          payload?: Json;
+          payload?: NonNullable<Json>;
           recipientId: string;
           respondedAt?: string | null;
           senderId: string;
@@ -586,7 +652,7 @@ export type Database = {
         Update: {
           createdAt?: string;
           id?: string;
-          payload?: Json;
+          payload?: NonNullable<Json>;
           recipientId?: string;
           respondedAt?: string | null;
           senderId?: string;
@@ -602,16 +668,17 @@ export type Database = {
           features: string[] | null;
           id: string;
           images: string[] | null;
-          meta: Json;
+          meta: NonNullable<Json>;
           name: string;
         };
+        ComputedFields: never;
         Insert: {
           createdAt?: string;
           description?: string | null;
           features?: string[] | null;
           id: string;
           images?: string[] | null;
-          meta: Json;
+          meta: NonNullable<Json>;
           name: string;
         };
         Update: {
@@ -620,7 +687,7 @@ export type Database = {
           features?: string[] | null;
           id?: string;
           images?: string[] | null;
-          meta?: Json;
+          meta?: NonNullable<Json>;
           name?: string;
         };
         Relationships: [];
@@ -634,12 +701,49 @@ export type Database = {
           isDeleted: boolean;
           lastBuildSnapshotGcAt: string | null;
           marketplaceApprovalStatus: Database["public"]["Enums"]["MarketplaceApprovalStatus"];
+          marketplaceProduct: string;
           previewImageAssetId: string | null;
           tags: string[] | null;
           title: string;
           userId: string | null;
           workspaceId: string | null;
+          domainsVirtual: {
+            cname: string;
+            createdAt: string;
+            domain: string;
+            domainId: string;
+            domainTxtRecord: string | null;
+            error: string | null;
+            expectedTxtRecord: string;
+            id: string;
+            projectId: string;
+            status: Database["public"]["Enums"]["DomainStatus"];
+            updatedAt: string;
+            verified: boolean;
+          } | null;
+          latestBuildVirtual: {
+            buildId: string;
+            createdAt: string;
+            domain: string;
+            domainsVirtualId: string;
+            projectId: string;
+            publishStatus: Database["public"]["Enums"]["PublishStatus"];
+            updatedAt: string;
+          } | null;
+          latestProjectDomainBuildVirtual: {
+            buildId: string;
+            createdAt: string;
+            domain: string;
+            domainsVirtualId: string;
+            projectId: string;
+            publishStatus: Database["public"]["Enums"]["PublishStatus"];
+            updatedAt: string;
+          } | null;
         };
+        ComputedFields:
+          | "domainsVirtual"
+          | "latestBuildVirtual"
+          | "latestProjectDomainBuildVirtual";
         Insert: {
           buildSnapshotGcCursor?: string | null;
           createdAt?: string;
@@ -648,6 +752,7 @@ export type Database = {
           isDeleted?: boolean;
           lastBuildSnapshotGcAt?: string | null;
           marketplaceApprovalStatus?: Database["public"]["Enums"]["MarketplaceApprovalStatus"];
+          marketplaceProduct?: string;
           previewImageAssetId?: string | null;
           tags?: string[] | null;
           title: string;
@@ -662,6 +767,7 @@ export type Database = {
           isDeleted?: boolean;
           lastBuildSnapshotGcAt?: string | null;
           marketplaceApprovalStatus?: Database["public"]["Enums"]["MarketplaceApprovalStatus"];
+          marketplaceProduct?: string;
           previewImageAssetId?: string | null;
           tags?: string[] | null;
           title?: string;
@@ -700,6 +806,7 @@ export type Database = {
           projectId: string;
           txtRecord: string;
         };
+        ComputedFields: never;
         Insert: {
           cname: string;
           createdAt?: string;
@@ -721,6 +828,13 @@ export type Database = {
             isOneToOne: false;
             referencedRelation: "Domain";
             referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "ProjectDomain_projectId_fkey";
+            columns: ["projectId"];
+            isOneToOne: false;
+            referencedRelation: "ApprovedMarketplaceProduct";
+            referencedColumns: ["projectId"];
           },
           {
             foreignKeyName: "ProjectDomain_projectId_fkey";
@@ -753,32 +867,33 @@ export type Database = {
           subscriptionId: string | null;
           userId: string | null;
         };
+        ComputedFields: never;
         Insert: {
           createdAt?: string;
-          customerEmail?: string | null;
-          customerId?: string | null;
-          eventCreated?: number | null;
+          customerEmail?: never;
+          customerId?: never;
+          eventCreated?: never;
           eventData?: Json | null;
           eventId: string;
-          eventType?: string | null;
-          paymentIntent?: string | null;
+          eventType?: never;
+          paymentIntent?: never;
           productId?: string | null;
-          status?: string | null;
-          subscriptionId?: string | null;
+          status?: never;
+          subscriptionId?: never;
           userId?: string | null;
         };
         Update: {
           createdAt?: string;
-          customerEmail?: string | null;
-          customerId?: string | null;
-          eventCreated?: number | null;
+          customerEmail?: never;
+          customerId?: never;
+          eventCreated?: never;
           eventData?: Json | null;
           eventId?: string;
-          eventType?: string | null;
-          paymentIntent?: string | null;
+          eventType?: never;
+          paymentIntent?: never;
           productId?: string | null;
-          status?: string | null;
-          subscriptionId?: string | null;
+          status?: never;
+          subscriptionId?: never;
           userId?: string | null;
         };
         Relationships: [
@@ -804,16 +919,17 @@ export type Database = {
           email: string | null;
           id: string;
           image: string | null;
-          projectsTags: Json;
+          projectsTags: NonNullable<Json>;
           provider: string | null;
           username: string | null;
         };
+        ComputedFields: never;
         Insert: {
           createdAt?: string;
           email?: string | null;
           id: string;
           image?: string | null;
-          projectsTags?: Json;
+          projectsTags?: NonNullable<Json>;
           provider?: string | null;
           username?: string | null;
         };
@@ -822,7 +938,7 @@ export type Database = {
           email?: string | null;
           id?: string;
           image?: string | null;
-          projectsTags?: Json;
+          projectsTags?: NonNullable<Json>;
           provider?: string | null;
           username?: string | null;
         };
@@ -837,6 +953,7 @@ export type Database = {
           name: string;
           userId: string;
         };
+        ComputedFields: never;
         Insert: {
           createdAt?: string;
           id?: string;
@@ -871,6 +988,7 @@ export type Database = {
           userId: string;
           workspaceId: string;
         };
+        ComputedFields: never;
         Insert: {
           createdAt?: string;
           relation?: Database["public"]["Enums"]["AuthorizationRelation"];
@@ -907,42 +1025,46 @@ export type Database = {
       ApprovedMarketplaceProduct: {
         Row: {
           authorizationToken: string | null;
-          marketplaceProduct: string | null;
-          projectId: string | null;
+          marketplaceProduct: string;
+          projectId: string;
         };
-        Relationships: [
-          {
-            foreignKeyName: "Build_projectId_fkey";
-            columns: ["projectId"];
-            isOneToOne: false;
-            referencedRelation: "DashboardProject";
-            referencedColumns: ["id"];
-          },
-          {
-            foreignKeyName: "Build_projectId_fkey";
-            columns: ["projectId"];
-            isOneToOne: false;
-            referencedRelation: "Project";
-            referencedColumns: ["id"];
-          },
-        ];
+        ComputedFields: never;
+        Insert: {
+          authorizationToken?: never;
+          marketplaceProduct?: string | null;
+          projectId?: string | null;
+        };
+        Update: {
+          authorizationToken?: never;
+          marketplaceProduct?: string | null;
+          projectId?: string | null;
+        };
+        Relationships: [];
       };
       DashboardProject: {
         Row: {
-          createdAt: string | null;
-          domain: string | null;
-          id: string | null;
-          isDeleted: boolean | null;
+          createdAt: string;
+          domain: string;
+          id: string;
+          isDeleted: boolean;
           isPublished: boolean | null;
-          marketplaceApprovalStatus:
-            | Database["public"]["Enums"]["MarketplaceApprovalStatus"]
-            | null;
+          marketplaceApprovalStatus: Database["public"]["Enums"]["MarketplaceApprovalStatus"];
           previewImageAssetId: string | null;
           tags: string[] | null;
-          title: string | null;
+          title: string;
           userId: string | null;
           workspaceId: string | null;
+          latestBuildVirtual: {
+            buildId: string;
+            createdAt: string;
+            domain: string;
+            domainsVirtualId: string;
+            projectId: string;
+            publishStatus: Database["public"]["Enums"]["PublishStatus"];
+            updatedAt: string;
+          } | null;
         };
+        ComputedFields: "latestBuildVirtual";
         Insert: {
           createdAt?: string | null;
           domain?: string | null;
@@ -999,12 +1121,20 @@ export type Database = {
       };
       LatestStaticBuildPerProject: {
         Row: {
-          buildId: string | null;
-          projectId: string | null;
-          publishStatus: Database["public"]["Enums"]["PublishStatus"] | null;
-          updatedAt: string | null;
+          buildId: string;
+          projectId: string;
+          publishStatus: Database["public"]["Enums"]["PublishStatus"];
+          updatedAt: string;
         };
+        ComputedFields: never;
         Relationships: [
+          {
+            foreignKeyName: "Build_projectId_fkey";
+            columns: ["projectId"];
+            isOneToOne: false;
+            referencedRelation: "ApprovedMarketplaceProduct";
+            referencedColumns: ["projectId"];
+          },
           {
             foreignKeyName: "Build_projectId_fkey";
             columns: ["projectId"];
@@ -1023,11 +1153,12 @@ export type Database = {
       };
       published_builds: {
         Row: {
-          buildId: string | null;
-          createdAt: string | null;
+          buildId: string;
+          createdAt: string;
           domains: string | null;
-          projectId: string | null;
+          projectId: string;
         };
+        ComputedFields: never;
         Insert: {
           buildId?: string | null;
           createdAt?: string | null;
@@ -1041,6 +1172,13 @@ export type Database = {
           projectId?: string | null;
         };
         Relationships: [
+          {
+            foreignKeyName: "Build_projectId_fkey";
+            columns: ["projectId"];
+            isOneToOne: false;
+            referencedRelation: "ApprovedMarketplaceProduct";
+            referencedColumns: ["projectId"];
+          },
           {
             foreignKeyName: "Build_projectId_fkey";
             columns: ["projectId"];
@@ -1059,9 +1197,10 @@ export type Database = {
       };
       user_publish_count: {
         Row: {
-          count: number | null;
+          count: number;
           user_id: string | null;
         };
+        ComputedFields: never;
         Relationships: [
           {
             foreignKeyName: "Project_userId_fkey";
@@ -1080,6 +1219,7 @@ export type Database = {
           subscriptionId: string | null;
           userId: string | null;
         };
+        ComputedFields: never;
         Relationships: [];
       };
       WorkspaceProjectAuthorization: {
@@ -1088,6 +1228,7 @@ export type Database = {
           relation: string | null;
           userId: string | null;
         };
+        ComputedFields: never;
         Relationships: [];
       };
     };
@@ -1101,8 +1242,8 @@ export type Database = {
         };
         Returns: {
           claimed: boolean;
-          claimed_at: string | null;
-          cursor: string | null;
+          claimed_at: string;
+          cursor: string;
         }[];
       };
       clone_project: {
@@ -1125,6 +1266,7 @@ export type Database = {
           isDeleted: boolean;
           lastBuildSnapshotGcAt: string | null;
           marketplaceApprovalStatus: Database["public"]["Enums"]["MarketplaceApprovalStatus"];
+          marketplaceProduct: string;
           previewImageAssetId: string | null;
           tags: string[] | null;
           title: string;
@@ -1140,6 +1282,14 @@ export type Database = {
       };
       create_production_build: {
         Args: { deployment: string; project_id: string };
+        Returns: string;
+      };
+      create_production_build_expected: {
+        Args: {
+          deployment: string;
+          expected_version: number;
+          project_id: string;
+        };
         Returns: string;
       };
       database_cleanup: {
@@ -1162,19 +1312,8 @@ export type Database = {
       domainsVirtual: {
         Args: { "": Database["public"]["Tables"]["Project"]["Row"] };
         Returns: {
-          cname: string;
-          createdAt: string;
-          domain: string;
-          domainId: string;
-          domainTxtRecord: string | null;
-          error: string | null;
-          expectedTxtRecord: string;
-          id: string;
-          projectId: string;
-          status: Database["public"]["Enums"]["DomainStatus"];
-          updatedAt: string;
-          verified: boolean;
-        }[];
+          error: true;
+        } & "the function public.domainsVirtual with parameter or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache";
         SetofOptions: {
           from: '"Project"';
           to: "domainsVirtual";
@@ -1188,14 +1327,8 @@ export type Database = {
               "": Database["public"]["Views"]["DashboardProject"]["Row"];
             };
             Returns: {
-              buildId: string;
-              createdAt: string;
-              domain: string;
-              domainsVirtualId: string;
-              projectId: string;
-              publishStatus: Database["public"]["Enums"]["PublishStatus"];
-              updatedAt: string;
-            };
+              error: true;
+            } & "the function public.latestBuildVirtual with parameter or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache";
             SetofOptions: {
               from: '"DashboardProject"';
               to: "latestBuildVirtual";
@@ -1206,14 +1339,8 @@ export type Database = {
         | {
             Args: { "": Database["public"]["Tables"]["domainsVirtual"]["Row"] };
             Returns: {
-              buildId: string;
-              createdAt: string;
-              domain: string;
-              domainsVirtualId: string;
-              projectId: string;
-              publishStatus: Database["public"]["Enums"]["PublishStatus"];
-              updatedAt: string;
-            };
+              error: true;
+            } & "the function public.latestBuildVirtual with parameter or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache";
             SetofOptions: {
               from: '"domainsVirtual"';
               to: "latestBuildVirtual";
@@ -1224,14 +1351,8 @@ export type Database = {
         | {
             Args: { "": Database["public"]["Tables"]["Project"]["Row"] };
             Returns: {
-              buildId: string;
-              createdAt: string;
-              domain: string;
-              domainsVirtualId: string;
-              projectId: string;
-              publishStatus: Database["public"]["Enums"]["PublishStatus"];
-              updatedAt: string;
-            };
+              error: true;
+            } & "the function public.latestBuildVirtual with parameter or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache";
             SetofOptions: {
               from: '"Project"';
               to: "latestBuildVirtual";
@@ -1242,14 +1363,8 @@ export type Database = {
       latestProjectDomainBuildVirtual: {
         Args: { "": Database["public"]["Tables"]["Project"]["Row"] };
         Returns: {
-          buildId: string;
-          createdAt: string;
-          domain: string;
-          domainsVirtualId: string;
-          projectId: string;
-          publishStatus: Database["public"]["Enums"]["PublishStatus"];
-          updatedAt: string;
-        };
+          error: true;
+        } & "the function public.latestProjectDomainBuildVirtual with parameter or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache";
         SetofOptions: {
           from: '"Project"';
           to: "latestBuildVirtual";
