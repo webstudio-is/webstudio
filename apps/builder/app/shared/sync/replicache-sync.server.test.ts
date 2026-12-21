@@ -1,11 +1,18 @@
 import { describe, expect, test } from "vitest";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import {
   Replicache,
   TEST_LICENSE_KEY,
   type ReadonlyJSONValue,
   type WriteTransaction,
 } from "replicache";
-import { createMemoryJsonObjectStore } from "@webstudio-is/asset-uploader/server";
+import {
+  createFsJsonObjectStore,
+  createMemoryJsonObjectStore,
+  type JsonObjectStore,
+} from "@webstudio-is/asset-uploader/server";
 import {
   createTestServer,
   db,
@@ -201,7 +208,7 @@ const createAppContext = ({
   writeEnabled = true,
   userId = "user-1",
 }: {
-  store: ReturnType<typeof createMemoryJsonObjectStore>;
+  store: JsonObjectStore;
   writeEnabled?: boolean;
   userId?: string;
 }): AppContext =>
@@ -386,6 +393,40 @@ describe("build-storage staging opt-in configuration", () => {
 });
 
 describe("Replicache + R2 Build staging flow", () => {
+  test("runs the pull migration path through the local filesystem object store", async () => {
+    const directory = await fs.mkdtemp(
+      path.join(os.tmpdir(), "webstudio-build-snapshots-")
+    );
+    try {
+      const mockDb = setupMockDb(createBaseBuildRow());
+      const store = createFsJsonObjectStore({ directory });
+      const context = createAppContext({ store, writeEnabled: true });
+
+      const pull = await handleReplicachePull({
+        context,
+        projectId: "project-1",
+        buildId: "build-1",
+        request: {
+          pullVersion: 1,
+          schemaVersion: "1",
+          profileID: "p-1",
+          clientGroupID: "cg-1",
+          cookie: null,
+        },
+      });
+
+      const snapshotId = mockDb.getRow().snapshotId;
+      expect(snapshotId).toMatch(UUID_PATTERN);
+      expect(mockDb.getRow().snapshotKey).toBeNull();
+      const key = `builds/project-1/${snapshotId}.json`;
+      const snapshot = await store.get(key);
+      expect(snapshot).toContain('"buildId":"build-1"');
+      expect(pull.patch).toHaveLength(3);
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  });
+
   test("migrates legacy Build on pull, writes verified immutable snapshots on push, supports cleanup, and fails visibly when R2 object is missing", async () => {
     const mockDb = setupMockDb(createBaseBuildRow());
     const store = createMemoryJsonObjectStore();
