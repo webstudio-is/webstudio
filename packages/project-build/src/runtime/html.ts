@@ -511,28 +511,42 @@ export const generateFragmentFromHtml = (
     | { type: "keep-original" }
     | { type: "leftover"; css: string };
 
+  const nonEmptyStyleTagCount = styleTexts.filter(
+    (text) => text.length > 0 && spaceRegex.test(text) === false
+  ).length;
+
   const styleTagActions: StyleTagAction[] = [];
   for (const text of styleTexts) {
     if (spaceRegex.test(text) || text.length === 0) {
       styleTagActions.push({ type: "skip" });
       continue;
     }
-    const tagAst = parseCssAst(text);
-    const { styles: parsedDecls } = parseCss(text, allCssVars, tagAst);
-    const tagKeyframes = parseCssKeyframes(text, allCssVars, {}, tagAst).filter(
-      (kf) => unextractableKeyframeNames.has(kf.name) === false
-    );
+    const reuseAllCss = nonEmptyStyleTagCount === 1;
+    const tagAst = reuseAllCss ? allCssAst : parseCssAst(text);
     const {
       classRules: tagClassRules,
       nestedClassRules: tagNestedRules,
       rootRules: tagRootRules,
-    } = classifyRules(parsedDecls);
+      hasKeyframes: hasTagKeyframes,
+    } = reuseAllCss
+      ? {
+          classRules,
+          nestedClassRules,
+          rootRules,
+          hasKeyframes: allKeyframes.length > 0,
+        }
+      : {
+          ...classifyRules(parseCss(text, allCssVars, tagAst).styles),
+          hasKeyframes: parseCssKeyframes(text, allCssVars, {}, tagAst).some(
+            (kf) => unextractableKeyframeNames.has(kf.name) === false
+          ),
+        };
 
     if (
       tagClassRules.size === 0 &&
       tagNestedRules.size === 0 &&
       tagRootRules.length === 0 &&
-      tagKeyframes.length === 0
+      hasTagKeyframes === false
     ) {
       // Unparseable or only non-class, non-root, non-keyframes rules — keep original HtmlEmbed
       styleTagActions.push({ type: "keep-original" });

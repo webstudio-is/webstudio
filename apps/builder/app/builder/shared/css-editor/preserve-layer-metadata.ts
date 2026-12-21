@@ -22,15 +22,12 @@ const animationLayerProperties = new Set<CssProperty>([
 const reinsertHiddenLayers = (
   originalLayers: readonly LayerValueItem[],
   layers: LayerValueItem[]
-): boolean => {
-  let inserted = false;
+): void => {
   originalLayers.forEach((layer, index) => {
     if (layer.hidden === true) {
-      inserted = true;
       layers.splice(Math.min(index, layers.length), 0, layer);
     }
   });
-  return inserted;
 };
 
 const preserveAnimationHiddenLayers = (
@@ -63,9 +60,7 @@ const preserveAnimationHiddenLayers = (
     return edited;
   }
   const nextLayers = [...editedLayers];
-  if (reinsertHiddenLayers(originalLayers, nextLayers) === false) {
-    return edited;
-  }
+  reinsertHiddenLayers(originalLayers, nextLayers);
   return {
     type: "layers",
     value: nextLayers,

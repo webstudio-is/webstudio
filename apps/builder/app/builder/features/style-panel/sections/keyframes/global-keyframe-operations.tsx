@@ -294,6 +294,7 @@ export const renameGlobalKeyframeAcrossProject = (
   const renameMap = new Map([[oldName, newName]]);
   const referenceUpdates: Array<{
     styleDecl: StyleDecl;
+    styleSource: StyleSource;
     nextValue: StyleValue;
   }> = [];
 
@@ -322,7 +323,7 @@ export const renameGlobalKeyframeAcrossProject = (
       );
       return false;
     }
-    referenceUpdates.push({ styleDecl, nextValue });
+    referenceUpdates.push({ styleDecl, styleSource, nextValue });
   }
 
   const instanceIdByStyleSourceId = new Map<string, string>();
@@ -387,11 +388,7 @@ export const renameGlobalKeyframeAcrossProject = (
     }>
   >();
 
-  for (const { styleDecl, nextValue } of referenceUpdates) {
-    const styleSource = styleSources.get(styleDecl.styleSourceId);
-    if (styleSource === undefined) {
-      continue;
-    }
+  for (const { styleDecl, styleSource, nextValue } of referenceUpdates) {
     const state = isStatelessKeyframesState(styleDecl.state)
       ? undefined
       : styleDecl.state;
@@ -456,14 +453,10 @@ export const renameGlobalKeyframeAcrossProject = (
   // stay unexpanded (e.g. due to var()) are rewritten rather than deleted after
   // update, while expanded shorthands leave no stale `animation` declaration.
   const operations: RuntimeMutationOperation[] = [
-    ...(selectedDeletions.length > 0
-      ? [
-          {
-            id: "styles.deleteSelectedDeclarations" as const,
-            input: { deletions: selectedDeletions },
-          },
-        ]
-      : []),
+    {
+      id: "styles.deleteSelectedDeclarations",
+      input: { deletions: selectedDeletions },
+    },
     ...Array.from(
       unattachedTokenDeletions,
       ([designTokenId, deletions]): RuntimeMutationOperation => ({
@@ -550,12 +543,10 @@ export const KeyframeRemovalDialog = ({
   onConfirm: () => void;
 }) => {
   const openingUsagesRef = useRef(false);
-  const usageInstanceIds = new Set<Instance["id"]>();
-  for (const reference of pendingRemoval?.references ?? []) {
-    for (const instanceId of reference.instanceIds) {
-      usageInstanceIds.add(instanceId);
-    }
-  }
+  const hasUsageInstances =
+    pendingRemoval?.references.some(
+      (reference) => reference.instanceIds.size > 0
+    ) === true;
 
   return (
     <Dialog
@@ -615,7 +606,7 @@ export const KeyframeRemovalDialog = ({
           </Button>
           <Button
             color="ghost"
-            disabled={usageInstanceIds.size === 0}
+            disabled={hasUsageInstances === false}
             onClick={() => {
               openingUsagesRef.current = true;
               const references = pendingRemoval?.references ?? [];
