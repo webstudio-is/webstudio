@@ -19,13 +19,12 @@ import {
   PlusIcon,
 } from "@webstudio-is/icons";
 import { propertyDescriptions } from "@webstudio-is/css-data";
-import { toValue } from "@webstudio-is/css-engine";
+import { toValue, type LayerValueItem } from "@webstudio-is/css-engine";
 import {
   CollapsibleSectionRoot,
   useOpenState,
 } from "~/builder/shared/collapsible-section";
 import { $selectedInstance } from "~/shared/nano-states";
-import type { ComputedStyleDecl } from "~/shared/style-object-model";
 import { PropertySectionLabel } from "../../property-label";
 import { useComputedStyles } from "../../shared/model";
 import { useReadonly } from "../../shared/readonly";
@@ -48,31 +47,20 @@ export { animationLongHandProperties as properties };
 
 const label = "Animations";
 
-const getAnimationItemSummary = (
-  styles: ComputedStyleDecl[],
-  nameLayer: ReturnType<typeof getAnimationEntryNameLayers>[number] | undefined,
-  primaryCount: number,
-  index: number
+const formatAnimationItemSummary = (
+  nameLayer: LayerValueItem | undefined,
+  durationLayer: LayerValueItem | undefined,
+  timingFunctionLayer: LayerValueItem | undefined,
+  delayLayer: LayerValueItem | undefined
 ) => {
   const displayName = getAnimationItemName(nameLayer);
-  const durationLayer = getAnimationPropertyLayers(
-    styles,
-    "animation-duration",
-    primaryCount
-  )[index];
-  const timingFunctionLayer = getAnimationPropertyLayers(
-    styles,
-    "animation-timing-function",
-    primaryCount
-  )[index];
-  const delayLayer = getAnimationPropertyLayers(
-    styles,
-    "animation-delay",
-    primaryCount
-  )[index];
-  const duration = toValue({ ...durationLayer, hidden: false });
-  const timingFunction = toValue({ ...timingFunctionLayer, hidden: false });
-  const delay = toValue({ ...delayLayer, hidden: false });
+  const duration = durationLayer
+    ? toValue({ ...durationLayer, hidden: false })
+    : "";
+  const timingFunction = timingFunctionLayer
+    ? toValue({ ...timingFunctionLayer, hidden: false })
+    : "";
+  const delay = delayLayer ? toValue({ ...delayLayer, hidden: false }) : "";
   return `${displayName}: ${duration} ${timingFunction} ${delay}`;
 };
 
@@ -108,6 +96,30 @@ export const Section = () => {
   }, [selectedInstance?.id]);
 
   const entryNameLayers = getAnimationEntryNameLayers(styles);
+  const durationLayers =
+    entryNameLayers.length > 0
+      ? getAnimationPropertyLayers(
+          styles,
+          "animation-duration",
+          entryNameLayers.length
+        )
+      : [];
+  const timingFunctionLayers =
+    entryNameLayers.length > 0
+      ? getAnimationPropertyLayers(
+          styles,
+          "animation-timing-function",
+          entryNameLayers.length
+        )
+      : [];
+  const delayLayers =
+    entryNameLayers.length > 0
+      ? getAnimationPropertyLayers(
+          styles,
+          "animation-delay",
+          entryNameLayers.length
+        )
+      : [];
   const dots = getDots(styles);
 
   useEffect(() => {
@@ -189,11 +201,11 @@ export const Section = () => {
             {entryNameLayers.map((nameItem, index) => {
               const id = String(index);
               const isHidden = isAnimationEntryHidden(styles, index);
-              const itemSummary = getAnimationItemSummary(
-                styles,
+              const itemSummary = formatAnimationItemSummary(
                 nameItem,
-                entryNameLayers.length,
-                index
+                durationLayers[index],
+                timingFunctionLayers[index],
+                delayLayers[index]
               );
               return (
                 <FloatingPanel

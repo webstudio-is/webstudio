@@ -2576,4 +2576,194 @@ describe("insert page copy", () => {
         ?.value
     ).toEqual(makeKf(0.2, 1));
   });
+
+  test("strips duplicated root styles from subsequent pages in multi-page folder transfers", () => {
+    const mobileBp = { id: "mobile", label: "Mobile", maxWidth: 767 };
+    const makeKf = (from: number) => ({
+      type: "keyframes" as const,
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: from,
+            },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: 1,
+            },
+          },
+        },
+      ],
+    });
+    const makeFragment = (
+      id: string,
+      component: string,
+      styles: WebstudioFragment["styles"] = [],
+      breakpoints = [{ id: "base", label: "Base" }]
+    ): WebstudioFragment => ({
+      children: [{ type: "id", value: id }],
+      instances: [{ type: "instance", id, component, children: [] }],
+      styleSourceSelections:
+        styles.length > 0
+          ? [{ instanceId: ROOT_INSTANCE_ID, values: ["src-root-local"] }]
+          : [],
+      styleSources:
+        styles.length > 0 ? [{ type: "local", id: "src-root-local" }] : [],
+      breakpoints,
+      styles,
+      dataSources: [],
+      resources: [],
+      props: [],
+      assets: [],
+    });
+    const makePage = (id: string, bodyId: string) => ({
+      id,
+      name: id,
+      path: `/${id}`,
+      title: JSON.stringify(id),
+      meta: {},
+      rootInstanceId: bodyId,
+    });
+    const makeTargetData = () =>
+      getWebstudioDataStub({
+        breakpoints: toMap([{ id: "base", label: "Base" }, mobileBp]),
+        instances: toMap([
+          {
+            type: "instance",
+            id: "targetBody",
+            component: "Body",
+            children: [],
+          },
+        ]),
+        styleSources: toMap([{ type: "local", id: "target-root-local" }]),
+        styleSourceSelections: new Map([
+          [
+            ROOT_INSTANCE_ID,
+            { instanceId: ROOT_INSTANCE_ID, values: ["target-root-local"] },
+          ],
+        ]),
+        styles: new Map([
+          [
+            "target-root-local:base:@keyframes fadeIn:",
+            {
+              styleSourceId: "target-root-local",
+              breakpointId: "base",
+              property: "@keyframes fadeIn",
+              value: makeKf(0),
+            },
+          ],
+        ]),
+        pages: createDefaultPages({
+          homePageId: "targetHome",
+          rootInstanceId: "targetBody",
+        }),
+      });
+
+    // 1. Page 2 bodyFragment cannot silently overwrite target :root when page 1 rootFragment had no conflicts.
+    const emptyRoot = makeFragment(ROOT_INSTANCE_ID, elementComponent);
+    const target1 = makeTargetData();
+    const mutation = insertPageTransferItem(
+      target1,
+      {
+        projectId: "targetProject",
+        targetFolderId: ROOT_FOLDER_ID,
+        item: {
+          type: "folder",
+          folder: { id: "f1", name: "Folder", slug: "folder", children: [] },
+          children: [
+            {
+              type: "page",
+              page: makePage("p1", "b1"),
+              rootFragment: emptyRoot,
+              bodyFragment: makeFragment("b1", "Body"),
+            },
+            {
+              type: "page",
+              page: makePage("p2", "b2"),
+              rootFragment: emptyRoot,
+              bodyFragment: makeFragment("b2", "Body", [
+                {
+                  styleSourceId: "src-root-local",
+                  breakpointId: "base",
+                  property: "@keyframes fadeIn",
+                  value: makeKf(0.5),
+                },
+              ]),
+            },
+          ],
+        },
+      },
+      { createId: createNanoId }
+    );
+    const updated1 = applyBuilderPatchTransactions(target1, [
+      { id: "transfer", payload: mutation.payload },
+    ]).state as WebstudioData;
+    expect(
+      updated1.styles.get("target-root-local:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0));
+
+    // 2. Page 2 bodyFragment subset does not clobber multi-breakpoint :root @keyframes copied by page 1.
+    const multiBpRoot = makeFragment(
+      ROOT_INSTANCE_ID,
+      elementComponent,
+      [
+        {
+          styleSourceId: "src-root-local",
+          breakpointId: "base",
+          property: "@keyframes slideIn",
+          value: makeKf(0),
+        },
+        {
+          styleSourceId: "src-root-local",
+          breakpointId: "mobile",
+          property: "@keyframes slideIn",
+          value: makeKf(0.3),
+        },
+      ],
+      [{ id: "base", label: "Base" }, mobileBp]
+    );
+    const target2 = makeTargetData();
+    insertFolderCopyFromDataMutable({
+      source: {
+        folder: { id: "f2", name: "Folder 2", slug: "folder-2", children: [] },
+        children: [
+          {
+            page: makePage("p1", "b1"),
+            rootFragment: multiBpRoot,
+            bodyFragment: makeFragment("b1", "Body"),
+          },
+          {
+            page: makePage("p2", "b2"),
+            rootFragment: multiBpRoot,
+            bodyFragment: makeFragment("b2", "Body", [
+              {
+                styleSourceId: "src-root-local",
+                breakpointId: "base",
+                property: "@keyframes slideIn",
+                value: makeKf(0),
+              },
+            ]),
+          },
+        ],
+      },
+      target: { data: target2, parentFolderId: ROOT_FOLDER_ID },
+      projectId: "targetProject",
+      createId: createNanoId,
+    });
+    expect(
+      target2.styles.get("target-root-local:base:@keyframes slideIn:")?.value
+    ).toEqual(makeKf(0));
+    expect(
+      target2.styles.get("target-root-local:mobile:@keyframes slideIn:")?.value
+    ).toEqual(makeKf(0.3));
+  });
 });

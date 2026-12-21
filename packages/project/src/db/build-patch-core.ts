@@ -583,27 +583,36 @@ export const createBuildPatchUpdate = async ({
     buildData.styleSources ||
     buildData.styleSourceSelections
   ) {
-    const previousStyleSources = parseData<StyleSource>(build.styleSources);
-    const previousStyleSourceSelections = parseStyleSourceSelections(
-      build.styleSourceSelections
-    );
-    const nextStyleSources = buildData.styleSources ?? previousStyleSources;
-    const nextStyleSourceSelections =
-      buildData.styleSourceSelections ?? previousStyleSourceSelections;
-    const nextStyles = buildData.styles ?? parseStyles(build.styles);
+    const hasStyleSourceChanges =
+      buildData.styleSources !== undefined ||
+      buildData.styleSourceSelections !== undefined;
+    const validateAllStyles =
+      touchedStyles.wholeMap ||
+      touchedStyleSources.wholeMap ||
+      touchedStyleSourceSelections.wholeMap;
 
-    const previousExclusiveRootLocalIds =
-      getFragmentExclusiveRootLocalStyleSourceIds({
-        styleSources: previousStyleSources.values(),
-        styleSourceSelections: previousStyleSourceSelections.values(),
-      });
-    const nextExclusiveRootLocalIds =
-      getFragmentExclusiveRootLocalStyleSourceIds({
-        styleSources: nextStyleSources.values(),
-        styleSourceSelections: nextStyleSourceSelections.values(),
-      });
+    let nextStyleSources: StyleSources | undefined = buildData.styleSources;
+    let nextStyleSourceSelections: StyleSourceSelections | undefined =
+      buildData.styleSourceSelections;
     const affectedStyleSourceIds = new Set<string>();
-    if (buildData.styleSources || buildData.styleSourceSelections) {
+
+    if (hasStyleSourceChanges && validateAllStyles === false) {
+      const previousStyleSources = parseData<StyleSource>(build.styleSources);
+      const previousStyleSourceSelections = parseStyleSourceSelections(
+        build.styleSourceSelections
+      );
+      nextStyleSources ??= previousStyleSources;
+      nextStyleSourceSelections ??= previousStyleSourceSelections;
+      const previousExclusiveRootLocalIds =
+        getFragmentExclusiveRootLocalStyleSourceIds({
+          styleSources: previousStyleSources.values(),
+          styleSourceSelections: previousStyleSourceSelections.values(),
+        });
+      const nextExclusiveRootLocalIds =
+        getFragmentExclusiveRootLocalStyleSourceIds({
+          styleSources: nextStyleSources.values(),
+          styleSourceSelections: nextStyleSourceSelections.values(),
+        });
       for (const id of previousExclusiveRootLocalIds) {
         if (nextExclusiveRootLocalIds.has(id) === false) {
           affectedStyleSourceIds.add(id);
@@ -613,25 +622,45 @@ export const createBuildPatchUpdate = async ({
         affectedStyleSourceIds.add(id);
       }
     }
-    const stylesToValidate: StyleDecl[] = [];
-    for (const [styleKey, style] of nextStyles) {
-      if (
-        touchedStyles.wholeMap ||
-        touchedStyles.keys.has(styleKey) ||
-        touchedStyleSources.wholeMap ||
-        touchedStyleSourceSelections.wholeMap ||
-        affectedStyleSourceIds.has(style.styleSourceId)
-      ) {
-        stylesToValidate.push(style);
+
+    let stylesToValidate: StyleDecl[] = [];
+    if (validateAllStyles) {
+      const nextStyles = buildData.styles ?? parseStyles(build.styles);
+      stylesToValidate = Array.from(nextStyles.values());
+    } else if (affectedStyleSourceIds.size > 0) {
+      const nextStyles = buildData.styles ?? parseStyles(build.styles);
+      for (const [styleKey, style] of nextStyles) {
+        if (
+          touchedStyles.keys.has(styleKey) ||
+          affectedStyleSourceIds.has(style.styleSourceId)
+        ) {
+          stylesToValidate.push(style);
+        }
+      }
+    } else if (buildData.styles !== undefined && touchedStyles.keys.size > 0) {
+      for (const styleKey of touchedStyles.keys) {
+        const style = buildData.styles.get(styleKey);
+        if (style !== undefined) {
+          stylesToValidate.push(style);
+        }
       }
     }
-    const [keyframesIssue] = getFragmentKeyframesValidationIssues({
-      styleSources: nextStyleSources.values(),
-      styleSourceSelections: nextStyleSourceSelections.values(),
-      styles: stylesToValidate,
-    });
-    if (keyframesIssue !== undefined) {
-      return { status: "error", errors: keyframesIssue.message };
+
+    if (stylesToValidate.length > 0) {
+      const [keyframesIssue] = getFragmentKeyframesValidationIssues({
+        styleSources: () =>
+          (nextStyleSources ??= parseData<StyleSource>(
+            build.styleSources
+          )).values(),
+        styleSourceSelections: () =>
+          (nextStyleSourceSelections ??= parseStyleSourceSelections(
+            build.styleSourceSelections
+          )).values(),
+        styles: stylesToValidate,
+      });
+      if (keyframesIssue !== undefined) {
+        return { status: "error", errors: keyframesIssue.message };
+      }
     }
   }
 

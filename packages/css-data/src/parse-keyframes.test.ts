@@ -8,7 +8,7 @@ import {
   parseCss,
   parseCssAst,
   parseCssKeyframes,
-  parseKeyframesAtrule,
+  parseKeyframeStopDeclarations,
   validateKeyframesName,
 } from "./parse-css";
 
@@ -528,17 +528,6 @@ describe("parseCssKeyframes", () => {
     expect(parseCssKeyframes(nestedVarCss)).toEqual(
       nestedVarAnalysis.keyframes
     );
-    const nestedVarAst = parseCssAst(nestedVarCss);
-    const nestedVarNode =
-      nestedVarAst?.type === "StyleSheet"
-        ? nestedVarAst.children.first
-        : undefined;
-    expect(nestedVarNode?.type).toBe("Atrule");
-    if (nestedVarNode?.type === "Atrule") {
-      expect(parseKeyframesAtrule(nestedVarNode)?.value).toEqual(
-        nestedVarAnalysis.keyframes[0]?.value
-      );
-    }
 
     const invalidStopCss = `
       @keyframes broken {
@@ -551,27 +540,7 @@ describe("parseCssKeyframes", () => {
     expect(invalidAnalysis.unextractableNames.has("broken")).toBe(true);
     expect(invalidAnalysis.keyframes).toEqual([]);
     expect(parseCssKeyframes(invalidStopCss)).toEqual([]);
-
-    // Direct parseKeyframesAtrule aligns with analyzeCssKeyframes:
-    // preserves border shorthand var() and rejects rules with invalid stop declarations.
-    const borderAst = parseCssAst(varShorthandCss);
-    expect(borderAst?.type).toBe("StyleSheet");
-    const borderNode =
-      borderAst?.type === "StyleSheet" ? borderAst.children.first : undefined;
-    expect(borderNode?.type).toBe("Atrule");
-    if (borderNode?.type === "Atrule") {
-      expect(parseKeyframesAtrule(borderNode)?.value.value[0]?.styles).toEqual(
-        preserved.keyframes[0]?.value.value[0]?.styles
-      );
-    }
-
-    const brokenAst = parseCssAst(invalidStopCss);
-    const brokenNode =
-      brokenAst?.type === "StyleSheet" ? brokenAst.children.first : undefined;
-    expect(brokenNode?.type).toBe("Atrule");
-    if (brokenNode?.type === "Atrule") {
-      expect(parseKeyframesAtrule(brokenNode)).toBeUndefined();
-    }
+    expect(parseCssKeyframes(varShorthandCss)).toEqual(preserved.keyframes);
   });
 
   test("preserves shorthand var() stops for stop-local, external, gradient, multi-var, and keyword cases", () => {
@@ -647,15 +616,6 @@ describe("parseCssKeyframes", () => {
       });
     }
 
-    const ast = parseCssAst(css);
-    const node = ast?.type === "StyleSheet" ? ast.children.first : undefined;
-    expect(node?.type).toBe("Atrule");
-    if (node?.type === "Atrule") {
-      expect(parseKeyframesAtrule(node)?.value).toEqual(
-        analysis.keyframes[0].value
-      );
-    }
-
     // External unresolved multi-var shorthand keeps the original shorthand safely
     const externalMultiVarCss = `
       @keyframes externalBorder {
@@ -727,15 +687,7 @@ describe("parseCssKeyframes", () => {
       type: "unparsed",
       value: "VAR(--ext-pair) 5px",
     });
-
-    const ast = parseCssAst(css);
-    const node = ast?.type === "StyleSheet" ? ast.children.first : undefined;
-    expect(node?.type).toBe("Atrule");
-    if (node?.type === "Atrule") {
-      expect(parseKeyframesAtrule(node, cssVars)?.value).toEqual(
-        analysis.keyframes[0].value
-      );
-    }
+    expect(parseCssKeyframes(css, cssVars)).toEqual(analysis.keyframes);
   });
 
   test("preserves keyframe stop shorthands when top-level var() aliases partially resolve with unresolved vars while still expanding simple unknown external vars", () => {
@@ -801,18 +753,10 @@ describe("parseCssKeyframes", () => {
         value: "missing",
       });
     }
-
-    const ast = parseCssAst(css);
-    const node = ast?.type === "StyleSheet" ? ast.children.first : undefined;
-    expect(node?.type).toBe("Atrule");
-    if (node?.type === "Atrule") {
-      expect(parseKeyframesAtrule(node)?.value).toEqual(
-        analysis.keyframes[0].value
-      );
-    }
+    expect(parseCssKeyframes(css)).toEqual(analysis.keyframes);
   });
 
-  test("rejects duplicate-token border side and outline shorthands in analyzeCssKeyframes and parseKeyframesAtrule", () => {
+  test("rejects duplicate-token border side and outline shorthands in analyzeCssKeyframes and parseCssKeyframes", () => {
     for (const [property, value] of [
       ["border-top", "1px 2px solid red"],
       ["border-top", "1px solid dashed red"],
@@ -829,16 +773,7 @@ describe("parseCssKeyframes", () => {
       expect(analysis.errors, `${property}: ${value}`).toEqual([
         `Invalid CSS value for property "${property}" in @keyframes`,
       ]);
-
-      const ast = parseCssAst(css);
-      const node = ast?.type === "StyleSheet" ? ast.children.first : undefined;
-      expect(node?.type).toBe("Atrule");
-      if (node?.type === "Atrule") {
-        expect(
-          parseKeyframesAtrule(node),
-          `${property}: ${value}`
-        ).toBeUndefined();
-      }
+      expect(parseCssKeyframes(css), `${property}: ${value}`).toEqual([]);
     }
   });
 
@@ -866,5 +801,155 @@ describe("parseCssKeyframes", () => {
       },
     ]);
     expect(parseCssKeyframes(css)).toEqual(analysis.keyframes);
+  });
+
+  test("parseKeyframeStopDeclarations parses stop declarations with stop-local/external vars and reports per-declaration errors", () => {
+    const css = `
+      @keyframes testStop {
+        from {
+          --c: red;
+          border: 1px solid var(--c);
+          padding: 4px var(--ext-space);
+          opacity: not-a-number;
+          --bad: );
+        }
+      }
+    `;
+    const ast = parseCssAst(css);
+    expect(ast?.type).toBe("StyleSheet");
+    const atrule = ast?.type === "StyleSheet" ? ast.children.first : undefined;
+    expect(atrule?.type).toBe("Atrule");
+    const rule =
+      atrule?.type === "Atrule" ? atrule.block?.children.first : undefined;
+    expect(rule?.type).toBe("Rule");
+    const declarations =
+      rule?.type === "Rule"
+        ? rule.block.children
+            .toArray()
+            .filter((node) => node.type === "Declaration")
+        : [];
+
+    const errors: Array<{
+      node: unknown;
+      property: string;
+      message?: string;
+    }> = [];
+    const styles = parseKeyframeStopDeclarations(
+      declarations,
+      new Map([["--ext-space", "8px"]]),
+      {
+        css,
+        preserveShorthandVariables: true,
+        onError: (error) => errors.push(error),
+      }
+    );
+    expect(styles["border-top-color"]).toEqual({
+      type: "var",
+      value: "c",
+    });
+    expect(styles["padding-top"]).toEqual({
+      type: "unit",
+      value: 4,
+      unit: "px",
+    });
+    expect(styles["padding-right"]).toEqual({
+      type: "var",
+      value: "ext-space",
+    });
+    expect(errors).toEqual([
+      { node: declarations[3], property: "opacity" },
+      {
+        node: declarations[4],
+        property: "--bad",
+        message: '"--bad" was not applied because its value is invalid',
+      },
+    ]);
+  });
+
+  test("rejects keyframe stop declarations that produce an empty shorthand expansion", () => {
+    const css = `
+      @keyframes emptyExpansion {
+        from { border-radius: /; }
+        to { opacity: 1; }
+      }
+    `;
+    const analysis = analyzeCssKeyframes(css);
+    expect(analysis.keyframes).toEqual([]);
+    expect(analysis.unextractableNames.has("emptyExpansion")).toBe(true);
+    expect(analysis.errors).toEqual([
+      'Invalid CSS value for property "border-radius" in @keyframes',
+    ]);
+    expect(parseCssKeyframes(css)).toEqual([]);
+  });
+
+  test("normalizes ASCII case for keyframe stop properties and shorthands while preserving custom property case and rejecting invalid shorthands", () => {
+    const css = `
+      @keyframes mixedCase {
+        from {
+          --MyGap: 8px;
+          OPACITY: 0;
+          PADDING: var(--MyGap) 12px;
+          -WEBKIT-TRANSFORM: translateX(0px);
+        }
+        to {
+          Opacity: 1;
+        }
+      }
+    `;
+    const analysis = analyzeCssKeyframes(css);
+    expect(analysis.errors).toEqual([]);
+    expect(analysis.unextractableNames.size).toBe(0);
+    expect(analysis.keyframes).toEqual([
+      {
+        name: "mixedCase",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                "--MyGap": { type: "unit", value: 8, unit: "px" },
+                opacity: { type: "unit", value: 0, unit: "number" },
+                "padding-top": { type: "var", value: "MyGap" },
+                "padding-right": { type: "unit", value: 12, unit: "px" },
+                "padding-bottom": { type: "var", value: "MyGap" },
+                "padding-left": { type: "unit", value: 12, unit: "px" },
+                transform: {
+                  type: "tuple",
+                  value: [
+                    {
+                      type: "function",
+                      name: "translateX",
+                      args: {
+                        type: "layers",
+                        value: [{ type: "unit", value: 0, unit: "px" }],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+            {
+              offset: 1,
+              styles: {
+                opacity: { type: "unit", value: 1, unit: "number" },
+              },
+            },
+          ],
+        },
+      },
+    ]);
+
+    const invalidShorthand = analyzeCssKeyframes(`
+      @keyframes badShorthand {
+        from { MARGIN: 1px 2px 3px 4px 5px; }
+        to { opacity: 1; }
+      }
+    `);
+    expect(invalidShorthand.keyframes).toEqual([]);
+    expect(invalidShorthand.unextractableNames.has("badShorthand")).toBe(true);
+    expect(invalidShorthand.errors).toEqual([
+      'Invalid CSS value for property "margin" in @keyframes',
+    ]);
   });
 });

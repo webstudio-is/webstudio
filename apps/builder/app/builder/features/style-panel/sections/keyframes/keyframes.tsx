@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useStore } from "@nanostores/react";
 import {
   Button,
@@ -35,7 +35,10 @@ import {
   type KeyframesProperty,
 } from "@webstudio-is/css-engine";
 import { getStyleDeclKey, ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
-import { getUniqueNameWithSuffix } from "@webstudio-is/project-build/runtime";
+import {
+  getRootLocalStyleSourceIds,
+  getUniqueNameWithSuffix,
+} from "@webstudio-is/project-build/runtime";
 import {
   CollapsibleSectionRoot,
   useOpenState,
@@ -65,7 +68,6 @@ import {
   $globalKeyframes,
   $keyframesFocusRequest,
   defaultKeyframesValue,
-  getRootLocalStyleSourceIds,
   type GlobalKeyframe,
 } from "../../shared/model";
 import { useReadonly } from "../../shared/readonly";
@@ -80,10 +82,8 @@ import { $isCommandPanelOpen } from "../../../command-panel/command-state";
 import {
   findGlobalKeyframeUsages,
   getAllRootKeyframeNames,
-  getInstanceIdsByStyleSourceId,
-  getKeyframeReferences,
-  hasOtherApplicableRootKeyframeDefinition,
   KeyframeRemovalDialog,
+  partitionKeyframeRemovalReferences,
   renameGlobalKeyframeAcrossProject,
   type PendingKeyframeRemoval,
 } from "./global-keyframe-operations";
@@ -92,6 +92,7 @@ export const properties = [] satisfies CssProperty[];
 
 const label = "Keyframes";
 const keyframesPageSize = 20;
+const emptyStringSet: ReadonlySet<string> = new Set();
 
 const getClampedVisibleCount = (count: number, totalCount: number): number =>
   Math.min(count, Math.max(keyframesPageSize, totalCount));
@@ -455,21 +456,32 @@ export const Section = () => {
     $keyframesFocusRequest.set(undefined);
   }, [focusRequest, globalKeyframes, selectedInstance?.id, setIsOpen]);
 
-  const rootLocalStyleSourceIds = new Set(
-    getRootLocalStyleSourceIds(styleSourceSelections, styleSources)
+  const rootLocalStyleSourceIds = useMemo(
+    () =>
+      new Set(
+        getRootLocalStyleSourceIds({ styleSources, styleSourceSelections })
+      ),
+    [styleSources, styleSourceSelections]
   );
-  const allRootKeyframeNames = getAllRootKeyframeNames(
-    styles,
-    rootLocalStyleSourceIds,
-    breakpoints
+  const hasOpenDefinition = openDefinitionName !== undefined;
+  const allRootKeyframeNames = useMemo(
+    () =>
+      hasOpenDefinition
+        ? getAllRootKeyframeNames(styles, rootLocalStyleSourceIds, breakpoints)
+        : emptyStringSet,
+    [hasOpenDefinition, styles, rootLocalStyleSourceIds, breakpoints]
   );
 
-  const localKeyframeNames = new Set<string>();
-  if (
-    isRootLocalSource &&
-    selectedBreakpoint !== undefined &&
-    styleSourceSelector !== undefined
-  ) {
+  const localKeyframeNames = useMemo(() => {
+    if (
+      isOpen === false ||
+      isRootLocalSource === false ||
+      selectedBreakpoint === undefined ||
+      styleSourceSelector === undefined
+    ) {
+      return emptyStringSet;
+    }
+    const names = new Set<string>();
     for (const definition of globalKeyframes) {
       const key = getStyleDeclKey({
         styleSourceId: styleSourceSelector.styleSourceId,
@@ -478,26 +490,48 @@ export const Section = () => {
         property: definition.property,
       });
       if (styles.has(key)) {
-        localKeyframeNames.add(definition.name);
+        names.add(definition.name);
       }
     }
-  }
+    return names;
+  }, [
+    isOpen,
+    isRootLocalSource,
+    selectedBreakpoint,
+    styleSourceSelector,
+    globalKeyframes,
+    styles,
+  ]);
 
-  const sectionDecls = globalKeyframes.map(
-    (definition) => definition.declaration
-  );
-  const dots = getDots(sectionDecls);
-  const styleValueSourceColor = getPriorityStyleValueSource(sectionDecls);
-  const hasResettableDeclarations = sectionDecls.some(
-    ({ source }) => source.name === "local" || source.name === "overwritten"
-  );
+  const {
+    sectionDecls,
+    dots,
+    styleValueSourceColor,
+    hasResettableDeclarations,
+  } = useMemo(() => {
+    const decls = globalKeyframes.map((definition) => definition.declaration);
+    return {
+      sectionDecls: decls,
+      dots: getDots(decls),
+      styleValueSourceColor: getPriorityStyleValueSource(decls),
+      hasResettableDeclarations: decls.some(
+        ({ source }) => source.name === "local" || source.name === "overwritten"
+      ),
+    };
+  }, [globalKeyframes]);
 
   const handleAdd = () => {
     if (effectiveReadonly) {
       return;
     }
     setIsOpen(true);
-    const nextName = getNextKeyframeName(allRootKeyframeNames);
+    const nextName = getNextKeyframeName(
+      getAllRootKeyframeNames(
+        $styles.get(),
+        rootLocalStyleSourceIds,
+        $breakpoints.get()
+      )
+    );
     setProperty(toKeyframesProperty(nextName))(defaultKeyframesValue, {
       stateless: true,
     });
@@ -508,39 +542,38 @@ export const Section = () => {
   };
 
   const handleReset = () => {
-    if (effectiveReadonly) {
+    if (
+      effectiveReadonly ||
+      selectedBreakpoint === undefined ||
+      styleSourceSelector === undefined
+    ) {
       return;
     }
+    const currentStyles = $styles.get();
     const ownedProperties = globalKeyframes
-      .filter((definition) => localKeyframeNames.has(definition.name))
+      .filter((definition) =>
+        currentStyles.has(
+          getStyleDeclKey({
+            styleSourceId: styleSourceSelector.styleSourceId,
+            breakpointId: selectedBreakpoint.id,
+            state: undefined,
+            property: definition.property,
+          })
+        )
+      )
       .map((definition) => definition.property);
     if (ownedProperties.length === 0) {
       return;
     }
-    const instanceIdsByStyleSourceId = getInstanceIdsByStyleSourceId();
-    const references = globalKeyframes
-      .filter((definition) => ownedProperties.includes(definition.property))
-      .filter((definition) => {
-        const key = getStyleDeclKey({
-          styleSourceId: styleSourceSelector!.styleSourceId,
-          breakpointId: selectedBreakpoint!.id,
-          state: undefined,
-          property: definition.property,
-        });
-        return (
-          hasOtherApplicableRootDefinition(definition.property, key) === false
-        );
-      })
-      .map((definition) =>
-        getKeyframeReferences(
-          styles,
-          styleSources,
-          breakpoints,
-          definition.name,
-          instanceIdsByStyleSourceId
-        )
-      )
-      .filter((reference) => reference.count > 0);
+    const { references } = partitionKeyframeRemovalReferences({
+      properties: ownedProperties,
+      styles,
+      styleSources,
+      rootLocalStyleSourceIds,
+      breakpoints,
+      styleSourceId: styleSourceSelector.styleSourceId,
+      selectedBreakpointId: selectedBreakpoint.id,
+    });
 
     if (references.length > 0) {
       setPendingRemoval({
@@ -583,46 +616,26 @@ export const Section = () => {
     ) {
       return;
     }
-    const deletedKey = getStyleDeclKey({
-      styleSourceId: styleSourceSelector.styleSourceId,
-      breakpointId: selectedBreakpoint.id,
-      state: undefined,
-      property: definition.property,
-    });
-    const references = getKeyframeReferences(
-      styles,
-      styleSources,
-      breakpoints,
-      definition.name,
-      getInstanceIdsByStyleSourceId()
-    );
-    if (
-      hasOtherApplicableRootDefinition(definition.property, deletedKey) ===
-        false &&
-      references.count > 0
-    ) {
+    const { referencedProperties, references } =
+      partitionKeyframeRemovalReferences({
+        properties: [definition.property],
+        styles,
+        styleSources,
+        rootLocalStyleSourceIds,
+        breakpoints,
+        styleSourceId: styleSourceSelector.styleSourceId,
+        selectedBreakpointId: selectedBreakpoint.id,
+      });
+    if (referencedProperties.length > 0) {
       setPendingRemoval({
         action: "delete",
-        properties: [definition.property],
-        references: [references],
+        properties: referencedProperties,
+        references,
       });
       return;
     }
     removeKeyframes([definition.property]);
   };
-
-  const hasOtherApplicableRootDefinition = (
-    property: KeyframesProperty,
-    excludedKey: string
-  ) =>
-    hasOtherApplicableRootKeyframeDefinition({
-      styles,
-      rootLocalStyleSourceIds,
-      breakpoints,
-      selectedBreakpointId: selectedBreakpoint!.id,
-      property,
-      excludedKey,
-    });
 
   const removeKeyframes = (properties: KeyframesProperty[]) => {
     if (

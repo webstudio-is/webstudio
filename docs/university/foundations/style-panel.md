@@ -187,6 +187,23 @@ Animate style property changes smoothly. Multiple transition layers can be defin
 - **Delay** (`transition-delay`) — how long to wait before starting
 - **Behavior** (`transition-behavior`) — controls whether discrete properties (like `display`) can be transitioned
 
+### Animations
+
+Apply reusable CSS [`@keyframes`](css-keyframes.md) animations defined on **Global Root**. Add multiple entries to stack CSS animation layers, reorder or hide entries, and configure playback fields per entry:
+
+- **Duration** (`animation-duration`)
+- **Delay** (`animation-delay`)
+- **Easing** (`animation-timing-function`)
+- **Iterations** (`animation-iteration-count`)
+- **Direction** (`animation-direction`)
+- **Fill mode** (`animation-fill-mode`)
+- **Composition** (`animation-composition`)
+- **Name** (`animation-name`) — select an existing Global Root keyframe or jump to **Global Root** to define one
+
+### Keyframes
+
+Visible when **Global Root** is selected. Create, edit, rename, search usages for, and delete project-wide CSS `@keyframes` definitions on Global Root's Local style source. See [CSS keyframes](css-keyframes.md).
+
 ### Transforms
 
 Move, rotate, scale, or skew the instance without affecting layout.
@@ -217,6 +234,7 @@ site supports before relying on them.
 
 - Properties not exposed elsewhere: `cursor`, `pointer-events`, `will-change`, `content`, `list-style`, `appearance`, `resize`, `clip-path`, etc.
 - Defining [CSS variables](css-variables.md): add a property like `--my-color` with a value, and it becomes available to all child instances
+- Editing Global Root `@keyframes` in the dedicated **Keyframes** block (or enabling **Show global keyframes** in the section menu to inspect them read-only elsewhere)
 - Setting properties you know by name without searching the panel
 
 ## Related

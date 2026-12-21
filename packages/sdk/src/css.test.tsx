@@ -1768,3 +1768,261 @@ test("keeps animation-name active when Global Root defines an unconditional redu
     );
   }
 });
+
+const hasAutoAnimationNone = (
+  outputCss: string,
+  instanceClasses: string[] | undefined
+) =>
+  (instanceClasses ?? []).some((cls) =>
+    new RegExp(`\\.${cls}\\s*\\{[^}]*animation-name:\\s*none`).test(outputCss)
+  );
+
+const generateReducedMotionCascadeFixture = (
+  selectionValues: string[],
+  decls: StyleDecl[]
+) => {
+  const data = renderData(
+    <ws.root ws:id={ROOT_INSTANCE_ID}>
+      <Body>
+        <Box ws:id="target" />
+      </Body>
+    </ws.root>
+  );
+  const styleSources = new Map<
+    string,
+    { type: "local"; id: string } | { type: "token"; id: string; name: string }
+  >([["root-local", { type: "local", id: "root-local" }]]);
+  for (const id of selectionValues) {
+    styleSources.set(
+      id,
+      id.includes("token")
+        ? { type: "token", id, name: id }
+        : { type: "local", id }
+    );
+  }
+  return generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([
+      { id: "base", label: "Base" },
+      {
+        id: "reduced",
+        label: "Reduced",
+        condition: "(prefers-reduced-motion: reduce)",
+      },
+    ]),
+    styleSources,
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      ["target", { instanceId: "target", values: selectionValues }],
+    ]),
+    styles: new Map(decls.map((decl) => [getStyleDeclKey(decl), decl])),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+};
+
+test("skips automatic reduced-motion suppression when a later style source overrides with a covered keyframe", () => {
+  const { cssText, atomicCssText, classes, atomicClasses } =
+    generateReducedMotionCascadeFixture(
+      ["spin-token", "covered-local"],
+      [
+        {
+          styleSourceId: "root-local",
+          breakpointId: "reduced",
+          property: "@keyframes hero-enter",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+              {
+                offset: 1,
+                styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+              },
+            ],
+          },
+        },
+        {
+          styleSourceId: "spin-token",
+          breakpointId: "base",
+          property: "animationName",
+          value: { type: "unparsed", value: "spin" },
+        },
+        {
+          styleSourceId: "covered-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: { type: "unparsed", value: "hero-enter" },
+        },
+      ]
+    );
+
+  for (const [outputCss, classMap] of [
+    [cssText, classes],
+    [atomicCssText, atomicClasses],
+  ] as const) {
+    expect(hasAutoAnimationNone(outputCss, classMap.get("target"))).toBe(false);
+  }
+});
+
+test("restores automatic reduced-motion suppression when a later style source hides an explicit override", () => {
+  const { cssText, atomicCssText, classes, atomicClasses } =
+    generateReducedMotionCascadeFixture(
+      ["explicit-token", "hiding-local"],
+      [
+        {
+          styleSourceId: "explicit-token",
+          breakpointId: "base",
+          property: "animationName",
+          value: { type: "unparsed", value: "spin" },
+        },
+        {
+          styleSourceId: "explicit-token",
+          breakpointId: "reduced",
+          property: "animationName",
+          value: { type: "keyword", value: "gentle-fade" },
+        },
+        {
+          styleSourceId: "hiding-local",
+          breakpointId: "reduced",
+          property: "animationName",
+          value: { type: "keyword", value: "gentle-fade", hidden: true },
+        },
+      ]
+    );
+
+  for (const [outputCss, classMap] of [
+    [cssText, classes],
+    [atomicCssText, atomicClasses],
+  ] as const) {
+    expect(hasAutoAnimationNone(outputCss, classMap.get("target"))).toBe(true);
+  }
+});
+
+test("preserves descendant reduced-motion selectors and multiple Tag source ordering across base, automatic, and explicit sheets", () => {
+  const data = renderData(
+    <Body ws:id="body">
+      <ws.descendant ws:id="descendant" selector=" a" />
+    </Body>
+  );
+  const divTagId = getTagStyleId("div");
+  const spanTagId = getTagStyleId("span");
+  const decls: StyleDecl[] = [
+    {
+      styleSourceId: divTagId,
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "div-spin" },
+    },
+    {
+      styleSourceId: divTagId,
+      breakpointId: "base",
+      state: ":hover",
+      property: "animationName",
+      value: { type: "unparsed", value: "div-hover-spin" },
+    },
+    {
+      styleSourceId: divTagId,
+      breakpointId: "desktop-reduced",
+      property: "animationName",
+      value: { type: "unparsed", value: "div-desktop-gentle" },
+    },
+    {
+      styleSourceId: spanTagId,
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "span-spin" },
+    },
+    {
+      styleSourceId: "descendant-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "link-spin" },
+    },
+    {
+      styleSourceId: "descendant-local",
+      breakpointId: "base",
+      state: ":hover",
+      property: "animationName",
+      value: { type: "unparsed", value: "link-hover-spin" },
+    },
+  ];
+
+  const { cssText, atomicCssText, classes, atomicClasses } = generateAllCss({
+    ...data,
+    breakpoints: toMap<Breakpoint>([
+      { id: "base", label: "Base" },
+      {
+        id: "desktop-reduced",
+        label: "Desktop Reduced",
+        condition: "(min-width: 768px) and (prefers-reduced-motion: reduce)",
+      },
+    ]),
+    styleSources: new Map([
+      [divTagId, { type: "tag", id: divTagId, tag: "div" }],
+      [spanTagId, { type: "tag", id: spanTagId, tag: "span" }],
+      ["descendant-local", { type: "local", id: "descendant-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        "descendant",
+        { instanceId: "descendant", values: ["descendant-local"] },
+      ],
+    ]),
+    styles: new Map(decls.map((decl) => [getStyleDeclKey(decl), decl])),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  const bodyClass = classes.get("body")![0];
+  for (const outputCss of [cssText, atomicCssText]) {
+    const divBaseIdx = outputCss.indexOf("div-spin");
+    const spanBaseIdx = outputCss.indexOf("span-spin");
+    const divNoneIdx = outputCss.indexOf(
+      "div {\n    animation-name: none\n  }"
+    );
+    const divHoverNoneIdx = outputCss.indexOf(
+      "div:hover {\n    animation-name: none\n  }"
+    );
+    const spanNoneIdx = outputCss.indexOf(
+      "span {\n    animation-name: none\n  }"
+    );
+    const divExplicitIdx = outputCss.indexOf("div-desktop-gentle");
+    const linkBaseIdx = outputCss.indexOf("link-spin");
+
+    expect(divBaseIdx).toBeGreaterThan(-1);
+    expect(spanBaseIdx).toBeGreaterThan(divBaseIdx);
+    expect(divNoneIdx).toBeGreaterThan(spanBaseIdx);
+    expect(divHoverNoneIdx).toBeGreaterThan(divNoneIdx);
+    expect(spanNoneIdx).toBeGreaterThan(divHoverNoneIdx);
+    expect(divExplicitIdx).toBeGreaterThan(spanNoneIdx);
+    expect(linkBaseIdx).toBeGreaterThan(divExplicitIdx);
+  }
+
+  expect(cssText).toContain(
+    `:where(.${bodyClass}) a {\n    animation-name: none\n  }`
+  );
+  expect(cssText).toContain(
+    `:where(.${bodyClass}) a:hover {\n    animation-name: none\n  }`
+  );
+  const atomicBodyClasses = atomicClasses.get("body") ?? [];
+  expect(
+    atomicBodyClasses.some((cls) =>
+      atomicCssText.includes(
+        `:where(.${cls}) a {\n    animation-name: none\n  }`
+      )
+    )
+  ).toBe(true);
+  expect(
+    atomicBodyClasses.some((cls) =>
+      atomicCssText.includes(
+        `:where(.${cls}) a:hover {\n    animation-name: none\n  }`
+      )
+    )
+  ).toBe(true);
+});

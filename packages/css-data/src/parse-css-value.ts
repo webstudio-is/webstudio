@@ -9,6 +9,7 @@ import {
   parse,
   tokenize,
   tokenTypes,
+  type Value,
   walk,
 } from "css-tree";
 import warnOnce from "warn-once";
@@ -60,6 +61,25 @@ export const cssTryParseValue = (input: string): undefined | CssNode => {
   }
 };
 
+export const parseCssValueAst = (
+  input: string,
+  options?: { positions?: boolean }
+): Value | undefined => {
+  let hasParseError = false;
+  try {
+    const ast = parse(input, {
+      context: "value",
+      positions: options?.positions,
+      onParseError: () => {
+        hasParseError = true;
+      },
+    });
+    return hasParseError || ast.type !== "Value" ? undefined : ast;
+  } catch {
+    return undefined;
+  }
+};
+
 const splitRepeated = (nodes: CssNode[]) => {
   const lists: Array<CssNode[]> = [[]];
   for (const node of nodes) {
@@ -72,7 +92,7 @@ const splitRepeated = (nodes: CssNode[]) => {
   return lists;
 };
 
-const cssNumericFunctionNames = new Set([
+export const cssNumericFunctionNames: ReadonlySet<string> = new Set([
   "calc",
   "min",
   "max",

@@ -89,19 +89,17 @@ export const getAnimationEntryCount = (styles: ComputedStyleDecl[]): number => {
 export const getAnimationEntryNameLayers = (
   styles: ComputedStyleDecl[]
 ): LayerValueItem[] => {
+  const nameLayers = getAnimationNameLayers(styles[0]);
+  if (nameLayers.length > 0) {
+    return nameLayers;
+  }
   const entryCount = getAnimationEntryCount(styles);
   if (entryCount === 0) {
     return [];
   }
-  const nameLayers = getAnimationNameLayers(styles[0]);
-  if (nameLayers.length >= entryCount) {
-    return nameLayers;
-  }
   return Array.from(
     { length: entryCount },
-    (_, index) =>
-      nameLayers[index] ??
-      (propertiesData["animation-name"].initial as LayerValueItem)
+    () => propertiesData["animation-name"].initial as LayerValueItem
   );
 };
 
@@ -151,12 +149,9 @@ export const getAlignedPropertyLayers = (
 
 export const getAnimationPropertyLayers = (
   styles: ComputedStyleDecl[],
-  property: AnimationLonghandProperty,
+  property: Exclude<AnimationLonghandProperty, "animation-name">,
   primaryCount?: number
 ): LayerValueItem[] => {
-  if (property === "animation-name") {
-    return getAnimationEntryNameLayers(styles);
-  }
   const count = primaryCount ?? getAnimationEntryCount(styles);
   const styleDecl = styles.find((decl) => decl.property === property);
   if (styleDecl === undefined) {
@@ -518,6 +513,37 @@ export const swapAnimationEntries = (
   batch.publish();
 };
 
+const resetAnimationNameLayerToInitial = (
+  nameLayers: LayerValueItem[],
+  index: number
+): boolean => {
+  const currentItem = nameLayers[index];
+  if (
+    currentItem === undefined ||
+    (currentItem.type === "keyword" && currentItem.value === "none")
+  ) {
+    return false;
+  }
+  const initialName = propertiesData["animation-name"]
+    .initial as LayerValueItem;
+  const nextLayers = [...nameLayers];
+  nextLayers[index] =
+    currentItem.hidden === true
+      ? { ...initialName, hidden: true }
+      : initialName;
+  publishStyleUpdates([
+    {
+      operation: "set",
+      property: "animation-name",
+      value: {
+        type: "layers",
+        value: nextLayers,
+      },
+    },
+  ]);
+  return true;
+};
+
 export const resetAnimationEntryName = (
   animationNameDecl: ComputedStyleDecl,
   index: number
@@ -535,28 +561,7 @@ export const resetAnimationEntryName = (
     ]);
     return;
   }
-  const currentItem = nameLayers[index];
-  if (currentItem === undefined) {
-    return;
-  }
-  if (currentItem.type === "keyword" && currentItem.value === "none") {
-    return;
-  }
-  const initialName = propertiesData["animation-name"]
-    .initial as LayerValueItem;
-  const isHidden = currentItem.hidden === true;
-  const nextLayers = [...nameLayers];
-  nextLayers[index] = isHidden ? { ...initialName, hidden: true } : initialName;
-  publishStyleUpdates([
-    {
-      operation: "set",
-      property: "animation-name",
-      value: {
-        type: "layers",
-        value: nextLayers,
-      },
-    },
-  ]);
+  resetAnimationNameLayerToInitial(nameLayers, index);
 };
 
 const getCurrentAnimationNameDecl = (): ComputedStyleDecl | undefined => {
@@ -688,31 +693,12 @@ export const clearAnimationEntryName = (
     ]);
     return isCleared();
   }
-  if (nameLayers.length === 0) {
-    return true;
-  }
-  const currentItem = nameLayers[index];
   if (
-    currentItem === undefined ||
-    (currentItem.type === "keyword" && currentItem.value === "none")
+    nameLayers.length === 0 ||
+    resetAnimationNameLayerToInitial(nameLayers, index) === false
   ) {
     return true;
   }
-  const initialName = propertiesData["animation-name"]
-    .initial as LayerValueItem;
-  const isHidden = currentItem.hidden === true;
-  const nextLayers = [...nameLayers];
-  nextLayers[index] = isHidden ? { ...initialName, hidden: true } : initialName;
-  publishStyleUpdates([
-    {
-      operation: "set",
-      property: "animation-name",
-      value: {
-        type: "layers",
-        value: nextLayers,
-      },
-    },
-  ]);
   return isCleared();
 };
 

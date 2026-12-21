@@ -1,8 +1,3 @@
-/*
- * Adapted from Animate.css v4.1.1 by Daniel Eden.
- * Keyframe names use kebab case and are shared by the Radix templates.
- * See LICENSES/animate.css-4.1.1.txt.
- */
 import { css } from "@webstudio-is/template";
 
 export const fadeInKeyframes = css`

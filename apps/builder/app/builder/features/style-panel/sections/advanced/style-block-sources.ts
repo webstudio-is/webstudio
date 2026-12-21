@@ -181,10 +181,11 @@ export const getProtectedStyleSourceRanges = (
   });
 
 export const getStyleSourcePropertyRanges = (
-  code: string
+  code: string,
+  groups: readonly StyleSourceGroup[] = getStyleSourceGroups(code)
 ): StyleSourcePropertyRange[] => {
   const ranges: StyleSourcePropertyRange[] = [];
-  for (const group of getStyleSourceGroups(code)) {
+  for (const group of groups) {
     if (group.source === "keyframes" || group.source === "globalKeyframes") {
       continue;
     }
@@ -227,35 +228,19 @@ const offsetKeyframesRuleRange = (
   blockFrom: range.blockFrom + offset,
 });
 
-export type StyleSourceKeyframesRuleRange = KeyframesRuleRange & {
-  source: "keyframes" | "globalKeyframes";
-};
-
-export const getStyleSourceKeyframeRanges = (
+export const getGlobalKeyframeRanges = (
   code: string,
-  options?: {
-    allowGlobalNames?: boolean;
-    sources?: ReadonlyArray<"keyframes" | "globalKeyframes">;
-  }
-): StyleSourceKeyframesRuleRange[] => {
-  const allowedSources = options?.sources ?? ["keyframes"];
-  const ranges: StyleSourceKeyframesRuleRange[] = [];
-  for (const group of getStyleSourceGroups(code)) {
-    if (group.source !== "keyframes" && group.source !== "globalKeyframes") {
+  groups: readonly StyleSourceGroup[] = getStyleSourceGroups(code)
+): KeyframesRuleRange[] => {
+  const ranges: KeyframesRuleRange[] = [];
+  for (const group of groups) {
+    if (group.source !== "globalKeyframes") {
       continue;
     }
-    if (!allowedSources.includes(group.source)) {
-      continue;
-    }
-    const ruleRanges = extractKeyframesRuleRanges(
-      code.slice(group.contentFrom, group.to),
-      group.source === "globalKeyframes" ? { allowGlobalNames: true } : options
-    );
-    for (const range of ruleRanges) {
-      ranges.push({
-        ...offsetKeyframesRuleRange(range, group.contentFrom),
-        source: group.source,
-      });
+    for (const range of extractKeyframesRuleRanges(
+      code.slice(group.contentFrom, group.to)
+    )) {
+      ranges.push(offsetKeyframesRuleRange(range, group.contentFrom));
     }
   }
   return ranges;
@@ -284,11 +269,10 @@ const shiftParsedBlockOffsets = <
 
 export const parseLocalStyleGroup = (
   code: string,
-  cssVars = new Map<string, string>()
+  cssVars = new Map<string, string>(),
+  groups: readonly StyleSourceGroup[] = getStyleSourceGroups(code)
 ) => {
-  const group = getStyleSourceGroups(code).find(
-    (group) => group.source === "local"
-  );
+  const group = groups.find((group) => group.source === "local");
   const parsed = parseBlock(
     group === undefined ? "" : code.slice(group.contentFrom, group.to),
     cssVars
@@ -301,11 +285,11 @@ export const parseKeyframesStyleGroup = (
   options?: {
     cssVars?: Map<string, string>;
     allowGlobalNames?: boolean;
+    groups?: readonly StyleSourceGroup[];
   }
 ) => {
-  const group = getStyleSourceGroups(code).find(
-    (group) => group.source === "keyframes"
-  );
+  const groups = options?.groups ?? getStyleSourceGroups(code);
+  const group = groups.find((group) => group.source === "keyframes");
   if (group === undefined) {
     return {
       hasGroup: false,

@@ -4,6 +4,7 @@ import {
   hyphenateProperty,
   isKeyframesProperty,
   isStatelessKeyframesState,
+  isValidKeyframeOffset,
   isValidKeyframesName,
   toValue,
   type KeyframesValue,
@@ -104,9 +105,7 @@ export const parseGeneratedStyleDeclaration = ({
     for (const keyframe of value.value) {
       if (
         keyframe.offset !== undefined &&
-        (Number.isFinite(keyframe.offset) === false ||
-          keyframe.offset < 0 ||
-          keyframe.offset > 1)
+        isValidKeyframeOffset(keyframe.offset) === false
       ) {
         return { errors: ["Invalid keyframe offset"] };
       }

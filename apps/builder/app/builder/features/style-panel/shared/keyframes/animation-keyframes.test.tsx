@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import type { AnimationKeyframe } from "@webstudio-is/sdk";
+import { CssValueInput } from "../css-value-input";
 import { Keyframes } from "./animation-keyframes";
 import { EasingInput } from "./easing-input";
 import { isValidSingleEasingValue } from "./easing-validator";
@@ -1521,5 +1522,238 @@ describe("Keyframes shared component", () => {
     expect(
       (safeStyle.sheet?.cssRules[0] as CSSKeyframesRule).cssRules
     ).toHaveLength(2);
+  });
+
+  test("blocks disabled CssValueInput and CssValueInputContainer programmatic events without mutating intermediate state or calling callbacks", async () => {
+    const onChange = vi.fn();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <TooltipProvider>
+          <Keyframes
+            value={populatedKeyframes}
+            disabled
+            getCssVars={() => new Map()}
+            getAvailableVariables={() => []}
+            getAvailableUnitVariables={() => [{ type: "var", value: "space" }]}
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    const keyframeTrigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]'
+    );
+    expect(keyframeTrigger).not.toBeNull();
+    await act(async () => {
+      keyframeTrigger!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const inputs = Array.from(
+      document.body.querySelectorAll<HTMLInputElement>("input")
+    );
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value"
+    )?.set;
+    // Test OffsetInput (direct CssValueInput: inputs[0]) and AnimationTransforms (CssValueInputContainer: inputs[1], inputs[6])
+    for (const input of [inputs[0], inputs[1], inputs[6]]) {
+      act(() => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+        );
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })
+        );
+        setter?.call(input, "42");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+        );
+        setter?.call(input, "not-a-valid-value");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+        );
+        setter?.call(input, "");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Backspace", bubbles: true })
+        );
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+        );
+        input.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
+      });
+    }
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[role="listbox"]')).toBeNull();
+
+    // Also verify a direct disabled CssValueInput blocks all callbacks (including highlight and abort)
+    const callbacks = {
+      onChange: vi.fn(),
+      onChangeComplete: vi.fn(),
+      onHighlight: vi.fn(),
+      onAbort: vi.fn(),
+      onReset: vi.fn(),
+    };
+    const directContainer = document.createElement("div");
+    document.body.appendChild(directContainer);
+    const directRoot = createRoot(directContainer);
+    act(() => {
+      directRoot.render(
+        <TooltipProvider>
+          <CssValueInput
+            disabled
+            property="opacity"
+            styleSource="default"
+            value={undefined}
+            intermediateValue={undefined}
+            getOptions={() => [{ type: "var", value: "space" }]}
+            {...callbacks}
+          />
+        </TooltipProvider>
+      );
+    });
+    const directInput =
+      directContainer.querySelector<HTMLInputElement>("input")!;
+    act(() => {
+      directInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+      );
+      setter?.call(directInput, "50%");
+      directInput.dispatchEvent(new Event("input", { bubbles: true }));
+      directInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+      setter?.call(directInput, "");
+      directInput.dispatchEvent(new Event("input", { bubbles: true }));
+      directInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Backspace", bubbles: true })
+      );
+      directInput.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
+    });
+    expect(callbacks.onChange).not.toHaveBeenCalled();
+    expect(callbacks.onChangeComplete).not.toHaveBeenCalled();
+    expect(callbacks.onHighlight).not.toHaveBeenCalled();
+    expect(callbacks.onAbort).not.toHaveBeenCalled();
+    expect(callbacks.onReset).not.toHaveBeenCalled();
+    act(() => directRoot.unmount());
+  });
+
+  test("closes open menu and clears active highlight when CssValueInput transitions to disabled without reopening on re-enable", () => {
+    const callbacks = {
+      onChange: vi.fn(),
+      onChangeComplete: vi.fn(),
+      onHighlight: vi.fn(),
+      onAbort: vi.fn(),
+      onReset: vi.fn(),
+    };
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const renderInput = (disabled: boolean) =>
+      act(() => {
+        root!.render(
+          <TooltipProvider>
+            <CssValueInput
+              disabled={disabled}
+              property="animation-timing-function"
+              styleSource="default"
+              value={{ type: "keyword", value: "ease" }}
+              intermediateValue={undefined}
+              getOptions={() => [
+                { type: "keyword", value: "ease" },
+                { type: "keyword", value: "linear" },
+                { type: "var", value: "brand-ease" },
+              ]}
+              {...callbacks}
+            />
+          </TooltipProvider>
+        );
+      });
+
+    renderInput(false);
+    const input = container.querySelector<HTMLInputElement>("input")!;
+    act(() => {
+      input.focus();
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+      );
+    });
+    expect(document.body.querySelector('[role="listbox"]')).not.toBeNull();
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+      );
+    });
+    expect(callbacks.onHighlight).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "keyword" })
+    );
+
+    callbacks.onHighlight.mockClear();
+    renderInput(true);
+    expect(document.body.querySelector('[role="listbox"]')).toBeNull();
+    expect(callbacks.onHighlight).toHaveBeenCalledTimes(1);
+    expect(callbacks.onHighlight).toHaveBeenCalledWith(undefined);
+
+    callbacks.onHighlight.mockClear();
+    renderInput(false);
+    expect(document.body.querySelector('[role="listbox"]')).toBeNull();
+    expect(callbacks.onHighlight).not.toHaveBeenCalled();
+  });
+
+  test("clears highlighted ephemeral preview when EasingInput transitions to disabled", () => {
+    const onChange = vi.fn();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const renderEasing = (disabled: boolean) =>
+      act(() => {
+        root!.render(
+          <TooltipProvider>
+            <EasingInput
+              disabled={disabled}
+              value="ease"
+              getAvailableUnitVariables={() => []}
+              onChange={onChange}
+            />
+          </TooltipProvider>
+        );
+      });
+
+    renderEasing(false);
+    const input = container.querySelector<HTMLInputElement>("input")!;
+    act(() => {
+      input.focus();
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+      );
+    });
+    expect(document.body.querySelector('[role="listbox"]')).not.toBeNull();
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+      );
+    });
+    expect(onChange).toHaveBeenCalledWith(expect.any(String), true);
+
+    onChange.mockClear();
+    renderEasing(true);
+    expect(document.body.querySelector('[role="listbox"]')).toBeNull();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(undefined, true);
+
+    onChange.mockClear();
+    renderEasing(false);
+    expect(document.body.querySelector('[role="listbox"]')).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

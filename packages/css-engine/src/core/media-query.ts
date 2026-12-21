@@ -245,12 +245,20 @@ const tokenize = (input: string): Token[] | undefined => {
   return tokens;
 };
 
-const trimWhitespaceTokens = (tokens: readonly Token[]): Token[] => {
-  let start = 0;
-  let end = tokens.length;
-  while (start < end && tokens[start].type === "whitespace") {
-    start += 1;
+const skipWhitespaceTokens = (
+  tokens: readonly Token[],
+  startIndex: number
+): number => {
+  let index = startIndex;
+  while (index < tokens.length && tokens[index].type === "whitespace") {
+    index += 1;
   }
+  return index;
+};
+
+const trimWhitespaceTokens = (tokens: readonly Token[]): Token[] => {
+  const start = skipWhitespaceTokens(tokens, 0);
+  let end = tokens.length;
   while (end > start && tokens[end - 1].type === "whitespace") {
     end -= 1;
   }
@@ -403,17 +411,6 @@ const parseMediaFeatureOrRaw = (
   return undefined;
 };
 
-const skipWhitespaceTokens = (
-  tokens: readonly Token[],
-  startIndex: number
-): number => {
-  let index = startIndex;
-  while (index < tokens.length && tokens[index].type === "whitespace") {
-    index += 1;
-  }
-  return index;
-};
-
 const isNotMediaConditionStart = (tokens: readonly Token[]): boolean => {
   if (
     tokens[0]?.type !== "ident" ||
@@ -491,9 +488,7 @@ const parseMediaConditionTokens = (
   let index = first.nextIndex;
 
   while (index < tokens.length) {
-    while (index < tokens.length && tokens[index].type === "whitespace") {
-      index += 1;
-    }
+    index = skipWhitespaceTokens(tokens, index);
     if (index >= tokens.length) {
       break;
     }
@@ -518,9 +513,7 @@ const parseMediaConditionTokens = (
     if (tokens[index]?.type !== "whitespace") {
       return undefined;
     }
-    while (index < tokens.length && tokens[index].type === "whitespace") {
-      index += 1;
-    }
+    index = skipWhitespaceTokens(tokens, index);
     const next = parseMediaInParens(tokens, index);
     if (next === undefined) {
       return undefined;
@@ -570,9 +563,7 @@ const parseSingleMediaQuery = (
       if (tokens[index]?.type !== "whitespace") {
         return undefined;
       }
-      while (index < tokens.length && tokens[index].type === "whitespace") {
-        index += 1;
-      }
+      index = skipWhitespaceTokens(tokens, index);
     }
   }
 
@@ -593,9 +584,7 @@ const parseSingleMediaQuery = (
   if (tokens[index]?.type !== "whitespace") {
     return undefined;
   }
-  while (index < tokens.length && tokens[index].type === "whitespace") {
-    index += 1;
-  }
+  index = skipWhitespaceTokens(tokens, index);
   const andToken = tokens[index];
   if (andToken?.type !== "ident" || andToken.text.toLowerCase() !== "and") {
     return undefined;
@@ -695,4 +684,9 @@ export const parseMediaQueryCondition = (
     return { queries: wrapped, wrappedAsFeature: true };
   }
   return undefined;
+};
+
+export const isStandaloneMediaQueryList = (condition: string): boolean => {
+  const parsed = parseMediaQueryCondition(condition);
+  return parsed !== undefined && parsed.wrappedAsFeature === false;
 };

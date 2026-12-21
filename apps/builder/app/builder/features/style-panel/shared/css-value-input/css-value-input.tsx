@@ -206,7 +206,7 @@ const useScrub = ({
       return value;
     };
 
-    return numericScrubControl(scrubRefCurrent, {
+    const cleanup = numericScrubControl(scrubRefCurrent, {
       distanceThreshold: 2,
       getAcceleration() {
         if (valueRef.current.type === "unit") {
@@ -274,6 +274,10 @@ const useScrub = ({
       },
       shouldHandleEvent,
     });
+    return () => {
+      cleanup();
+      scrubRefCurrent.removeAttribute("tabindex");
+    };
     // value.type and value.unit are intentionally in the dependency array
     // to re-setup scrub when the value type changes (e.g., from keyword to unit)
   }, [
@@ -483,6 +487,9 @@ export const CssValueInput = ({
     unitOptions?.[0]?.type === "unit" ? unitOptions[0].id : undefined;
 
   const onChange = (input: string | undefined) => {
+    if (disabled) {
+      return;
+    }
     if (input === undefined) {
       props.onChange(undefined);
       return;
@@ -503,6 +510,9 @@ export const CssValueInput = ({
       close?: boolean;
     } & Partial<Modifiers>
   ) => {
+    if (disabled) {
+      return false;
+    }
     const { value } = event;
     const defaultProps = { altKey: false, shiftKey: false };
 
@@ -572,6 +582,9 @@ export const CssValueInput = ({
       onChangeComplete({ value, type: "keyword-select" });
     },
     onItemHighlight: (value) => {
+      if (disabled) {
+        return;
+      }
       if (value == null) {
         onHighlight(undefined);
         setHighlighedValue(undefined);
@@ -584,6 +597,26 @@ export const CssValueInput = ({
       }
     },
   });
+
+  const clearHighlightOnDisable = useEffectEvent(() => {
+    setHighlighedValue(undefined);
+    onHighlight(undefined);
+  });
+  const closeMenuOnDisable = useEffectEvent(() => {
+    closeMenu();
+  });
+
+  useEffect(() => {
+    if (!disabled) {
+      return;
+    }
+    if (isOpen) {
+      closeMenuOnDisable();
+    }
+    if (highlightedValue !== undefined) {
+      clearHighlightOnDisable();
+    }
+  }, [disabled, isOpen, highlightedValue]);
 
   const inputProps = getInputProps();
 
@@ -730,6 +763,9 @@ export const CssValueInput = ({
     return inputProps.value;
   };
   const handleOnBlur: KeyboardEventHandler = (event) => {
+    if (disabled) {
+      return;
+    }
     inputProps.onBlur(event);
 
     // Restore the value without var()
@@ -768,7 +804,7 @@ export const CssValueInput = ({
       <NestedInputButton
         {...(disabled ? {} : getToggleButtonProps())}
         disabled={disabled}
-        data-state={isOpen ? "open" : "closed"}
+        data-state={!disabled && isOpen ? "open" : "closed"}
         tabIndex={-1}
       />
     ) : undefined;
@@ -975,7 +1011,7 @@ export const CssValueInput = ({
     valueEditorButtonElement;
 
   return (
-    <ComboboxRoot open={isOpen}>
+    <ComboboxRoot open={!disabled && isOpen}>
       <Box {...getComboboxProps()}>
         <ComboboxAnchor asChild>
           <InputField
@@ -989,7 +1025,16 @@ export const CssValueInput = ({
             {...inputProps}
             {...autoScrollProps}
             value={getInputValue()}
+            onChange={(event) => {
+              if (disabled) {
+                return;
+              }
+              inputProps.onChange?.(event);
+            }}
             onFocus={(event) => {
+              if (disabled) {
+                return;
+              }
               if (event.target instanceof HTMLInputElement) {
                 // Keep the Alt preview or the full var() value when focus changes.
                 event.target.value = getInputValue();
@@ -998,6 +1043,9 @@ export const CssValueInput = ({
             autoFocus={autoFocus}
             onBlur={handleOnBlur}
             onKeyDown={(event) => {
+              if (disabled) {
+                return;
+              }
               if (
                 event.key === "Enter" &&
                 event.shiftKey &&
@@ -1036,11 +1084,7 @@ export const CssValueInput = ({
               }
               inputPropsHandleKeyDown(event);
             }}
-            inputRef={mergeRefs(
-              inputRef,
-              props.inputRef,
-              disabled ? undefined : scrubRef
-            )}
+            inputRef={mergeRefs(inputRef, props.inputRef, scrubRef)}
             name={property}
             color={value.type === "invalid" ? "error" : undefined}
             prefix={finalPrefix}
@@ -1059,7 +1103,7 @@ export const CssValueInput = ({
             text={text}
           />
         </ComboboxAnchor>
-        {isOpen && (
+        {!disabled && isOpen && (
           <ComboboxContent align="start" sideOffset={2} collisionPadding={10}>
             <ComboboxListbox {...menuProps}>
               <ComboboxScrollArea>

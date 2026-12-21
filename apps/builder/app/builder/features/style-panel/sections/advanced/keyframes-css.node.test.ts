@@ -196,7 +196,7 @@ describe("parseKeyframesBlock", () => {
     ).toBe(true);
   });
 
-  test("aligns stop validation with parseKeyframesAtrule for external unresolved shorthand vars and stop-local custom properties", () => {
+  test("aligns stop validation with analyzeCssKeyframes for external unresolved shorthand vars and stop-local custom properties", () => {
     const externalVar = parseKeyframesBlock(`
       @keyframes accentBorder {
         from { border: 1px solid var(--accent-color); }
@@ -402,6 +402,104 @@ describe("parseKeyframesBlock", () => {
       expect.objectContaining({
         severity: "error",
         message: "Invalid value for opacity.",
+      }),
+    ]);
+  });
+
+  test("preserves single-diagnostic shorthand errors, excludes !important custom properties from stop vars, and reports all stop errors", () => {
+    const invalidShorthand = parseKeyframesBlock(`
+      @keyframes badMargin {
+        from { margin: 1px 2px 3px 4px 5px; }
+        to { opacity: 1; }
+      }
+    `);
+    expect(invalidShorthand.canDelete).toBe(false);
+    expect(invalidShorthand.keyframes.size).toBe(0);
+    expect(invalidShorthand.diagnostics).toEqual([
+      expect.objectContaining({
+        severity: "error",
+        message: "Invalid value for margin.",
+      }),
+    ]);
+
+    const importantCustomProp = parseKeyframesBlock(`
+      @keyframes importantVar {
+        from {
+          --pair: 10px 20px !important;
+          padding: var(--pair) 30px;
+        }
+      }
+    `);
+    expect(importantCustomProp.canDelete).toBe(false);
+    expect(importantCustomProp.keyframes.size).toBe(0);
+    expect(importantCustomProp.diagnostics).toEqual([
+      expect.objectContaining({
+        severity: "error",
+        message: "Invalid value for --pair.",
+      }),
+    ]);
+
+    const mixedInvalidStop = parseKeyframesBlock(`
+      @keyframes mixedStop {
+        from {
+          @media (min-width: 1px) { color: red; }
+          opacity: nope;
+        }
+      }
+    `);
+    expect(mixedInvalidStop.canDelete).toBe(false);
+    expect(mixedInvalidStop.diagnostics.map((item) => item.message)).toEqual([
+      "Only property: value declarations are supported in keyframe stops.",
+      "Invalid value for opacity.",
+    ]);
+
+    const uppercaseValid = parseKeyframesBlock(`
+      @keyframes mixedCase {
+        from {
+          --MyGap: 8px;
+          OPACITY: 0;
+          PADDING: var(--MyGap) 12px;
+        }
+        to {
+          Opacity: 1;
+        }
+      }
+    `);
+    expect(uppercaseValid.diagnostics).toEqual([]);
+    expect(uppercaseValid.keyframes.get("@keyframes mixedCase")).toEqual({
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            "--MyGap": { type: "unit", value: 8, unit: "px" },
+            opacity: { type: "unit", value: 0, unit: "number" },
+            "padding-top": { type: "var", value: "MyGap" },
+            "padding-right": { type: "unit", value: 12, unit: "px" },
+            "padding-bottom": { type: "var", value: "MyGap" },
+            "padding-left": { type: "unit", value: 12, unit: "px" },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit", value: 1, unit: "number" },
+          },
+        },
+      ],
+    });
+
+    const uppercaseInvalidShorthand = parseKeyframesBlock(`
+      @keyframes badUpperMargin {
+        from { MARGIN: 1px 2px 3px 4px 5px; }
+      }
+    `);
+    expect(uppercaseInvalidShorthand.canDelete).toBe(false);
+    expect(uppercaseInvalidShorthand.keyframes.size).toBe(0);
+    expect(uppercaseInvalidShorthand.diagnostics).toEqual([
+      expect.objectContaining({
+        severity: "error",
+        message: "Invalid value for MARGIN.",
       }),
     ]);
   });

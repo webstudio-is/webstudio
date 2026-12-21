@@ -3103,3 +3103,213 @@ test("paste pre-insert re-validation skips second dialog on asset-ID-only rewrit
     value: "bgSwap-2",
   });
 });
+
+test("revalidates concurrent non-keyframe root style conflicts during async paste steps", async () => {
+  const incomingColor: StyleDecl = {
+    styleSourceId: "src-root-local",
+    breakpointId: "base",
+    property: "--brand-color",
+    value: { type: "unparsed", value: "red" },
+  };
+  const existingColor: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "--brand-color",
+    value: { type: "unparsed", value: "blue" },
+  };
+  const concurrentColor: StyleDecl = {
+    ...existingColor,
+    value: { type: "unparsed", value: "green" },
+  };
+  const targetTokenColor: StyleDecl = {
+    styleSourceId: "card-token",
+    breakpointId: "base",
+    property: "color",
+    value: { type: "keyword", value: "blue" },
+  };
+  const clipboardData = JSON.stringify({
+    "@webstudio/instance/v0.1": {
+      sourceOrigin: window.location.origin,
+      instanceSelector: ["src-box", "src-body"],
+      children: [{ type: "id", value: "src-box" }],
+      instances: [createInstance("src-box", "Box", [])],
+      assets: [],
+      dataSources: [],
+      resources: [],
+      props: [],
+      breakpoints: [{ id: "base", label: "Base" }],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["src-root-local"] },
+        { instanceId: "src-box", values: ["src-card-token"] },
+      ],
+      styleSources: [
+        { type: "local", id: "src-root-local" },
+        { type: "token", id: "src-card-token", name: "Card" },
+      ],
+      styles: [
+        incomingColor,
+        {
+          styleSourceId: "src-card-token",
+          breakpointId: "base",
+          property: "color",
+          value: { type: "keyword", value: "red" },
+        },
+      ],
+    },
+  });
+  const reset = (rootColor?: StyleDecl) => {
+    setPageRoot("body");
+    $assets.set(new Map());
+    $breakpoints.set(toMap([{ id: "base", label: "Base" }]));
+    $instances.set(
+      toMap([
+        createInstance("body", "Body", [{ type: "id", value: "box" }]),
+        createInstance("box", "Box", []),
+      ])
+    );
+    $styleSources.set(
+      toMap([
+        { type: "local", id: "root-local" },
+        { type: "token", id: "card-token", name: "Card" },
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+        ["box", { instanceId: "box", values: ["card-token"] }],
+      ])
+    );
+    const styles = new Map<string, StyleDecl>([
+      [getStyleDeclKey(targetTokenColor), targetTokenColor],
+    ]);
+    if (rootColor !== undefined) {
+      styles.set(getStyleDeclKey(rootColor), rootColor);
+    }
+    $styles.set(styles);
+    selectInstance(["body"]);
+  };
+
+  // 1. New non-keyframe :root conflict appearing during token dialog must prompt and honor cancel.
+  reset();
+  const rootSpy = vi
+    .spyOn(builderApiTesting.api, "showRootStyleConflictDialog")
+    .mockResolvedValue("cancel");
+  const tokenSpy = vi
+    .spyOn(builderApiTesting.api, "showTokenConflictDialog")
+    .mockImplementationOnce(async () => {
+      $styles.set(
+        new Map($styles.get()).set(
+          getStyleDeclKey(existingColor),
+          existingColor
+        )
+      );
+      return "ours";
+    });
+  const beforeCount1 = $instances.get().size;
+  await instanceText.onPaste?.(clipboardData);
+  expect(rootSpy).toHaveBeenCalledTimes(1);
+  expect($instances.get().size).toBe(beforeCount1);
+  expect($styles.get().get(getStyleDeclKey(existingColor))).toEqual(
+    existingColor
+  );
+
+  // 2. Concurrent mutation to an approved "theirs" non-keyframe :root style re-prompts; unchanged "theirs" does not.
+  reset(existingColor);
+  rootSpy
+    .mockReset()
+    .mockResolvedValueOnce("theirs")
+    .mockResolvedValueOnce("cancel");
+  tokenSpy.mockReset().mockImplementationOnce(async () => {
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey(concurrentColor),
+        concurrentColor
+      )
+    );
+    return "ours";
+  });
+  const beforeCount2 = $instances.get().size;
+  await instanceText.onPaste?.(clipboardData);
+  expect(rootSpy).toHaveBeenCalledTimes(2);
+  expect($instances.get().size).toBe(beforeCount2);
+  expect($styles.get().get(getStyleDeclKey(concurrentColor))).toEqual(
+    concurrentColor
+  );
+
+  reset(existingColor);
+  rootSpy.mockReset().mockResolvedValue("theirs");
+  tokenSpy.mockReset().mockResolvedValue("ours");
+  const beforeCount3 = $instances.get().size;
+  await instanceText.onPaste?.(clipboardData);
+  expect(rootSpy).toHaveBeenCalledTimes(1);
+  expect($instances.get().size).toBe(beforeCount3 + 1);
+  expect($styles.get().get(getStyleDeclKey(existingColor))?.value).toEqual(
+    incomingColor.value
+  );
+
+  // 3. Asset-ID-only remap on an approved "theirs" non-keyframe :root style does not re-prompt.
+  const sourceAsset: Asset = {
+    id: "src-root-bg",
+    projectId: "source-project",
+    name: "root-bg.png",
+    type: "image",
+    size: 128,
+    format: "png",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: { width: 800, height: 600 },
+  };
+  const importedAsset: Asset = {
+    ...sourceAsset,
+    id: "imported-root-bg",
+    projectId: "my-project",
+  };
+  const existingRootBg: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "backgroundImage",
+    value: { type: "image", value: { type: "asset", value: "existing-bg" } },
+  };
+  const assetClipboardData = JSON.stringify({
+    "@webstudio/instance/v0.1": {
+      ...JSON.parse(clipboardData)["@webstudio/instance/v0.1"],
+      sourceOrigin: "https://source.example.com",
+      assets: [sourceAsset],
+      styles: [
+        {
+          styleSourceId: "src-root-local",
+          breakpointId: "base",
+          property: "backgroundImage",
+          value: {
+            type: "image",
+            value: { type: "asset", value: sourceAsset.id },
+          },
+        },
+        {
+          styleSourceId: "src-card-token",
+          breakpointId: "base",
+          property: "color",
+          value: { type: "keyword", value: "red" },
+        },
+      ],
+    },
+  });
+  reset(existingRootBg);
+  rootSpy.mockReset().mockResolvedValue("theirs");
+  tokenSpy.mockReset().mockResolvedValue("ours");
+  const importAssetsSpy = vi
+    .spyOn(builderApiTesting.api, "importAssets")
+    .mockResolvedValue(new Map([[sourceAsset.id, importedAsset]]));
+  const beforeCount4 = $instances.get().size;
+  await instanceText.onPaste?.(assetClipboardData);
+  expect(importAssetsSpy).toHaveBeenCalledTimes(1);
+  expect(rootSpy).toHaveBeenCalledTimes(1);
+  expect($instances.get().size).toBe(beforeCount4 + 1);
+  expect($styles.get().get(getStyleDeclKey(existingRootBg))?.value).toEqual({
+    type: "image",
+    value: { type: "asset", value: importedAsset.id },
+  });
+});

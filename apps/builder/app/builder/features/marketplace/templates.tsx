@@ -1,5 +1,4 @@
 import { findClosestInsertable } from "~/shared/instance-utils/insert";
-import { insertWebstudioFragmentAt } from "~/shared/instance-utils/insert";
 import {
   detectPageTokenConflicts,
   extractWebstudioFragment,
@@ -37,15 +36,9 @@ import { $project } from "~/shared/sync/data-stores";
 import { Card } from "./card";
 import type { MarketplaceOverviewItem } from "~/shared/marketplace/types";
 import { selectPage } from "~/shared/nano-states";
-import {
-  resolveFragmentTokenConflicts,
-  resolveTokenConflicts,
-} from "~/shared/resolve-token-conflicts";
+import { resolveTokenConflicts } from "~/shared/resolve-token-conflicts";
 import { resolveRootStyleConflicts } from "~/shared/resolve-root-style-conflicts";
-import {
-  resolveFragmentRootStyleConflictsSession,
-  revalidateFragmentRootStyleConflictsBeforeInsert,
-} from "~/shared/copy-paste/fragment-utils";
+import { insertFragmentWithConflictResolution } from "~/shared/copy-paste/fragment-utils";
 
 const isBody = (instance: Instance) =>
   instance.component === "Body" ||
@@ -79,30 +72,7 @@ const insertSection = async ({
     if (insertable.position === "end") {
       insertable.position = "after";
     }
-    const rootStyleSession =
-      await resolveFragmentRootStyleConflictsSession(fragment);
-    if (rootStyleSession === undefined) {
-      return;
-    }
-    const conflictResolution = await resolveFragmentTokenConflicts(
-      rootStyleSession.fragment
-    );
-    if (conflictResolution === "cancel") {
-      return;
-    }
-    const finalFragment =
-      await revalidateFragmentRootStyleConflictsBeforeInsert({
-        fragment: rootStyleSession.fragment,
-        session: rootStyleSession,
-      });
-    if (finalFragment === undefined) {
-      return;
-    }
-    await insertWebstudioFragmentAt(
-      finalFragment,
-      insertable,
-      conflictResolution
-    );
+    await insertFragmentWithConflictResolution(fragment, insertable);
   }
 };
 

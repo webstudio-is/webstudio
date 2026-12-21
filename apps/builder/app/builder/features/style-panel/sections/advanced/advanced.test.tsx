@@ -1842,4 +1842,63 @@ describe("Advanced editable authored @keyframes", () => {
     ).toBe(false);
     expect($styles.get().has(getStyleDeclKey(slideUpDecl))).toBe(false);
   });
+
+  test("invalidates cached parsed document when external CSS vars change without doc edits", async () => {
+    setupProject();
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const { view } = renderAdvanced();
+    replaceKeyframesBlockContent(
+      view,
+      "@keyframes fadeIn {\n  0% {\n    padding: var(--pair) 30px;\n  }\n}"
+    );
+
+    // Ephemeral preview reflects the initial expanded parse before --pair exists
+    const previewKeyframe = $ephemeralStyles
+      .get()
+      .find((decl) => decl.property === "@keyframes fadeIn");
+    expect(previewKeyframe?.value.type).toBe("keyframes");
+    if (previewKeyframe?.value.type === "keyframes") {
+      expect(previewKeyframe.value.value[0]?.styles["padding-top"]).toEqual({
+        type: "var",
+        value: "pair",
+      });
+    }
+
+    // Define --pair as a multi-token value externally via $styles without editing the editor document
+    const nextStyles = new Map($styles.get());
+    const pairVarDecl: StyleDecl = {
+      styleSourceId: "root-token",
+      breakpointId: "base",
+      property: "--pair",
+      value: { type: "unparsed", value: "10px 20px" },
+    };
+    nextStyles.set(getStyleDeclKey(pairVarDecl), pairVarDecl);
+    act(() => {
+      $styles.set(nextStyles);
+    });
+
+    // Blurring without further doc edits must invalidate the cached parse,
+    // preserving the multi-token shorthand instead of applying stale expanded longhands.
+    blurEditor(view);
+
+    const savedKeyframe = $styles.get().get(
+      getStyleDeclKey({
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn",
+      })
+    );
+    expect(savedKeyframe?.value).toEqual({
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            padding: { type: "unparsed", value: "var(--pair) 30px" },
+          },
+        },
+      ],
+    });
+  });
 });

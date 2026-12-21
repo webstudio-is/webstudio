@@ -70,11 +70,8 @@ const $dialogState = atom<DialogState>(undefined);
 
 type ShowRootStyleConflictDialog = {
   (
-    conflicts: RootStyleConflictDialogConflict[]
-  ): Promise<RootStyleConflictDialogResult>;
-  (
     conflicts: RootStyleConflictDialogConflict[],
-    options: { allowKeepBoth?: false; source?: RootStyleConflictDialogSource }
+    options?: { allowKeepBoth?: false; source?: RootStyleConflictDialogSource }
   ): Promise<RootStyleConflictDialogResult>;
   (
     conflicts: RootStyleConflictDialogConflict[],

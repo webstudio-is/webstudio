@@ -2330,4 +2330,251 @@ describe("patchBuild", () => {
       errors: "Global keyframes can only be defined on Global Root",
     });
   });
+
+  test("skips unnecessary style/source scans on unaffected patches while preserving keyframe ownership checks", async () => {
+    const fadeDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const boxColorDecl = {
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "red" },
+    };
+    const baseStyleSources = JSON.stringify([
+      { id: "root-local", type: "local" },
+      { id: "box-local", type: "local" },
+      { id: "token-1", type: "token", name: "Card" },
+    ]);
+    const baseStyleSourceSelections = JSON.stringify([
+      { instanceId: ":root", values: ["root-local"] },
+      { instanceId: "body-1", values: ["box-local"] },
+    ]);
+    const baseStyles = JSON.stringify([fadeDecl, boxColorDecl]);
+    const loadAssets = async () => ({
+      assets: [],
+      changedAssetIds: new Set<string>(),
+    });
+
+    const createTrackedBuild = () => {
+      const reads = {
+        styles: 0,
+        styleSources: 0,
+        styleSourceSelections: 0,
+      };
+      const trackedBuild = { ...buildRow };
+      Object.defineProperties(trackedBuild, {
+        styles: {
+          enumerable: true,
+          get() {
+            reads.styles += 1;
+            return baseStyles;
+          },
+        },
+        styleSources: {
+          enumerable: true,
+          get() {
+            reads.styleSources += 1;
+            return baseStyleSources;
+          },
+        },
+        styleSourceSelections: {
+          enumerable: true,
+          get() {
+            reads.styleSourceSelections += 1;
+            return baseStyleSourceSelections;
+          },
+        },
+      });
+      return { build: trackedBuild, reads };
+    };
+
+    // 1. Non-root selection change that keeps root-local ownership unchanged skips reading styles.
+    const selectionCase = createTrackedBuild();
+    const selectionResult = await createBuildPatchUpdate({
+      loadAssets,
+      build: selectionCase.build,
+      clientVersion: 3,
+      transactions: [
+        transaction({
+          payload: [
+            {
+              namespace: "styleSourceSelections",
+              patches: [
+                { op: "add", path: ["body-1", "values", 1], value: "token-1" },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(selectionResult.status).toBe("ok");
+    expect(selectionCase.reads.styles).toBe(0);
+
+    // 2. Style deletion producing an empty validation list skips reading styleSources/styleSourceSelections.
+    const deleteCase = createTrackedBuild();
+    const deleteResult = await createBuildPatchUpdate({
+      loadAssets,
+      build: deleteCase.build,
+      clientVersion: 3,
+      transactions: [
+        transaction({
+          payload: [
+            {
+              namespace: "styles",
+              patches: [{ op: "remove", path: ["box-local:base:color:"] }],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(deleteResult.status).toBe("ok");
+    expect(deleteCase.reads.styleSources).toBe(0);
+    expect(deleteCase.reads.styleSourceSelections).toBe(0);
+
+    // 2b. Ordinary style-only edit skips reading styleSources/styleSourceSelections.
+    const styleEditCase = createTrackedBuild();
+    const styleEditResult = await createBuildPatchUpdate({
+      loadAssets,
+      build: styleEditCase.build,
+      clientVersion: 3,
+      transactions: [
+        transaction({
+          payload: [
+            {
+              namespace: "styles",
+              patches: [
+                {
+                  op: "replace",
+                  path: ["box-local:base:color:", "value"],
+                  value: { type: "keyword", value: "blue" },
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(styleEditResult.status).toBe("ok");
+    expect(styleEditCase.reads.styleSources).toBe(0);
+    expect(styleEditCase.reads.styleSourceSelections).toBe(0);
+
+    // 2c. Keyframes value on a non-keyframes property is rejected without reading styleSources/styleSourceSelections.
+    const badValueCase = createTrackedBuild();
+    await expect(
+      createBuildPatchUpdate({
+        loadAssets,
+        build: badValueCase.build,
+        clientVersion: 3,
+        transactions: [
+          transaction({
+            payload: [
+              {
+                namespace: "styles",
+                patches: [
+                  {
+                    op: "replace",
+                    path: ["box-local:base:color:", "value"],
+                    value: fadeDecl.value,
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
+      })
+    ).rejects.toThrow();
+    expect(badValueCase.reads.styleSources).toBe(0);
+    expect(badValueCase.reads.styleSourceSelections).toBe(0);
+
+    // 3. Whole-map styleSourceSelections replacement detaching :root still rejects orphaned @keyframes.
+    const wholeMapDetach = await createBuildPatchUpdate({
+      loadAssets,
+      build: {
+        ...buildRow,
+        styleSources: baseStyleSources,
+        styleSourceSelections: baseStyleSourceSelections,
+        styles: baseStyles,
+      },
+      clientVersion: 3,
+      transactions: [
+        transaction({
+          payload: [
+            {
+              namespace: "styleSourceSelections",
+              patches: [
+                {
+                  op: "replace",
+                  path: [],
+                  value: new Map([
+                    ["body-1", { instanceId: "body-1", values: ["box-local"] }],
+                  ]),
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(wholeMapDetach).toEqual({
+      status: "error",
+      errors: "Global keyframes can only be defined on Global Root",
+    });
+
+    // 4. Whole-map styles replacement adding a non-root @keyframes is still rejected.
+    const wholeMapStyles = await createBuildPatchUpdate({
+      loadAssets,
+      build: {
+        ...buildRow,
+        styleSources: baseStyleSources,
+        styleSourceSelections: baseStyleSourceSelections,
+        styles: baseStyles,
+      },
+      clientVersion: 3,
+      transactions: [
+        transaction({
+          payload: [
+            {
+              namespace: "styles",
+              patches: [
+                {
+                  op: "replace",
+                  path: [],
+                  value: new Map([
+                    [
+                      "box-local:base:@keyframes slide:",
+                      {
+                        ...fadeDecl,
+                        styleSourceId: "box-local",
+                        property: "@keyframes slide",
+                      },
+                    ],
+                  ]),
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(wholeMapStyles).toEqual({
+      status: "error",
+      errors: "Global keyframes can only be defined on Global Root",
+    });
+  });
 });

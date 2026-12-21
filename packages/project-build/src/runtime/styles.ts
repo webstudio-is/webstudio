@@ -8,8 +8,7 @@ import {
   normalizeSupportedMediaPrelude,
   parseCss,
   parseCssValue,
-  parseMediaQuery,
-  parseValidatedCssAst,
+  parseValidatedCssStylesheet,
   shorthandProperties,
   validateSelector,
 } from "@webstudio-is/css-data";
@@ -49,6 +48,10 @@ import {
 } from "./output";
 import type { BuilderState } from "../state/builder-state";
 import { findSerializedPageByInput, getSerializedPages } from "./pages";
+import {
+  normalizeMediaCondition,
+  parseMediaQueryToBreakpointOptions,
+} from "./breakpoints";
 import { getInstanceDepths } from "./instances";
 import { addZodValidationIssue, throwBuilderRuntimeError } from "./errors";
 import { runtimeGeneratedIdInput } from "./generated-id-input";
@@ -3661,41 +3664,17 @@ const prepareDesignTokenStyleInputs = (
     return withValidatedBreakpoint(declaration, breakpoints);
   });
 
-const normalizeMediaCondition = (condition: string | undefined) =>
-  condition?.trim().replace(/\s*:\s*/g, ":");
-
 const resolveCssMediaBreakpointId = (
   mediaQuery: string,
   breakpoints: Breakpoints | undefined
 ): string => {
-  const parsed = parseMediaQuery(mediaQuery);
-  if (parsed === undefined) {
+  const targetMedia = parseMediaQueryToBreakpointOptions(mediaQuery);
+  if (targetMedia === undefined) {
     return throwBuilderRuntimeError(
       "BAD_REQUEST",
       `Unsupported @media rule "${mediaQuery}"`
     );
   }
-  const hasWidth =
-    parsed.minWidth !== undefined || parsed.maxWidth !== undefined;
-  const targetMedia =
-    parsed.condition !== undefined && hasWidth
-      ? {
-          condition: [
-            ...(parsed.minWidth !== undefined
-              ? [`min-width:${parsed.minWidth}px`]
-              : []),
-            ...(parsed.maxWidth !== undefined
-              ? [`max-width:${parsed.maxWidth}px`]
-              : []),
-            normalizeMediaCondition(parsed.condition),
-          ].join(" and "),
-        }
-      : {
-          ...parsed,
-          ...(parsed.condition !== undefined
-            ? { condition: normalizeMediaCondition(parsed.condition) }
-            : {}),
-        };
   const matched = Array.from(breakpoints?.values() ?? []).find((breakpoint) =>
     equalMedia(
       {
@@ -3732,7 +3711,7 @@ const parseCssStyleUpdate = (
     );
   }
   const wrappedCss = `.styles{ ${update.css} }`;
-  const { ast, error: syntaxError } = parseValidatedCssAst(wrappedCss);
+  const { ast, error: syntaxError } = parseValidatedCssStylesheet(wrappedCss);
   if (syntaxError !== undefined || ast === undefined) {
     return throwBuilderRuntimeError(
       "BAD_REQUEST",

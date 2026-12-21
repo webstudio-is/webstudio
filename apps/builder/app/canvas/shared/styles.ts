@@ -18,8 +18,8 @@ import {
   getTagStyleId,
   buildReducedMotionIndex,
   getInstanceReducedMotionStates,
-  getTagReducedMotionStates,
   REDUCED_MOTION_MEDIA_CONDITION,
+  type ReducedMotionIndex,
 } from "@webstudio-is/sdk";
 import { inflatedAttribute, idAttribute } from "@webstudio-is/react-sdk";
 import { INFLATE_PADDING } from "~/canvas/inflator";
@@ -37,6 +37,7 @@ import {
   createRegularStyleSheet,
   getSimulatedReducedMotionMode,
   hyphenateProperty,
+  isAnimationMotionProperty,
   isAnimationProperty,
   isKeyframesProperty,
   isReducedMotionMediaCondition,
@@ -71,6 +72,7 @@ import {
 } from "~/shared/nano-states";
 import {
   findAllNavigableTextInstanceSelectors,
+  getRootLocalStyleSourceIds,
   type InstanceSelector,
 } from "@webstudio-is/project-build/runtime";
 import { getAllElementsByInstanceSelector } from "~/shared/dom-utils";
@@ -133,6 +135,15 @@ const REDUCED_MOTION_BREAKPOINT_ID = "__ws_reduced_motion__";
 const ANIMATION_NONE_VALUE = { type: "keyword", value: "none" } as const;
 const EMPTY_EPHEMERAL_STYLES: StyleDecl[] = [];
 
+const hasRelevantReducedMotionEphemeralStyle = (
+  ephemeralStyles: readonly StyleDecl[]
+): boolean =>
+  ephemeralStyles.some(
+    (styleDecl) =>
+      isAnimationMotionProperty(styleDecl.property) ||
+      isKeyframesProperty(styleDecl.property)
+  );
+
 let activeStylesSubscriptions = 0;
 const $activeEphemeralStyleSubscriptions = atom(0);
 const $activeEphemeralStyles = computed(
@@ -153,6 +164,44 @@ const getPureReducedMotionBreakpointIds = (
   return ids;
 };
 
+const $pureReducedMotionBreakpointIds = computed($breakpoints, (breakpoints) =>
+  getPureReducedMotionBreakpointIds(breakpoints.values())
+);
+const $selectedBreakpointCondition = computed(
+  $selectedBreakpoint,
+  (breakpoint) => breakpoint?.condition
+);
+const $reducedMotionEphemeralStyles = computed(
+  $activeEphemeralStyles,
+  (ephemeralStyles) =>
+    hasRelevantReducedMotionEphemeralStyle(ephemeralStyles)
+      ? ephemeralStyles
+      : EMPTY_EPHEMERAL_STYLES
+);
+const $reducedMotionEphemeralInstanceId = computed(
+  [$reducedMotionEphemeralStyles, $selectedInstance],
+  (ephemeralStyles, selectedInstance) =>
+    ephemeralStyles.length > 0 ? selectedInstance?.id : undefined
+);
+const $explicitReducedMotionEphemeralStyles = computed(
+  [$pureReducedMotionBreakpointIds, $activeEphemeralStyles],
+  (pureReducedMotionBreakpointIds, ephemeralStyles) =>
+    pureReducedMotionBreakpointIds.size > 0 &&
+    ephemeralStyles.some(
+      (styleDecl) =>
+        pureReducedMotionBreakpointIds.has(styleDecl.breakpointId) &&
+        (isAnimationProperty(styleDecl.property) ||
+          isKeyframesProperty(styleDecl.property))
+    )
+      ? ephemeralStyles
+      : EMPTY_EPHEMERAL_STYLES
+);
+const $explicitReducedMotionEphemeralInstanceId = computed(
+  [$explicitReducedMotionEphemeralStyles, $selectedInstance],
+  (ephemeralStyles, selectedInstance) =>
+    ephemeralStyles.length > 0 ? selectedInstance?.id : undefined
+);
+
 const resolveTagFromStyleSourceId = (
   styleSourceId: string,
   styleSources: ReadonlyMap<string, StyleSource>
@@ -164,99 +213,245 @@ const resolveTagFromStyleSourceId = (
   return getTagFromStyleId(styleSourceId);
 };
 
-const getEffectiveStyleSourcesWithEphemeralTags = (
-  styleSources: ReadonlyMap<string, StyleSource>,
-  ephemeralStyles: readonly StyleDecl[]
-): StyleSource[] => {
-  const effectiveSources = Array.from(styleSources.values());
-  const seenTagIds = new Set<string>();
-  for (const styleDecl of ephemeralStyles) {
+const addReducedMotionNoneRule = (
+  sheet: StyleSheetRegular,
+  selector: string,
+  states: readonly string[]
+) => {
+  if (states.length === 0) {
+    return;
+  }
+  const rule = sheet.addNestingRule(selector);
+  for (const state of states) {
+    rule.setDeclaration({
+      breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
+      selector: state,
+      property: "animation-name",
+      value: ANIMATION_NONE_VALUE,
+    });
+  }
+};
+
+const appendUniqueStyleSourceIds = (
+  baseIds: readonly string[],
+  extraIds: readonly string[]
+): string[] => {
+  const merged = [...baseIds];
+  for (const id of extraIds) {
+    if (merged.includes(id) === false) {
+      merged.push(id);
+    }
+  }
+  return merged;
+};
+
+const forEachInstanceStyleSources = ({
+  styleSourceSelections,
+  selectedInstanceId,
+  selectedExtraSourceIds,
+  onInstance,
+}: {
+  styleSourceSelections: ReadonlyMap<string, StyleSourceSelection>;
+  selectedInstanceId: Instance["id"] | undefined;
+  selectedExtraSourceIds: string[];
+  onInstance: (instanceId: Instance["id"], styleSourceIds: string[]) => void;
+}) => {
+  let processedSelectedInstance = false;
+  for (const { instanceId, values } of styleSourceSelections.values()) {
     if (
-      styleSources.has(styleDecl.styleSourceId) ||
-      seenTagIds.has(styleDecl.styleSourceId)
+      instanceId === selectedInstanceId &&
+      selectedExtraSourceIds.length > 0
+    ) {
+      processedSelectedInstance = true;
+      onInstance(
+        instanceId,
+        appendUniqueStyleSourceIds(values, selectedExtraSourceIds)
+      );
+    } else {
+      onInstance(instanceId, values);
+    }
+  }
+  if (
+    selectedInstanceId !== undefined &&
+    processedSelectedInstance === false &&
+    selectedExtraSourceIds.length > 0
+  ) {
+    onInstance(selectedInstanceId, selectedExtraSourceIds);
+  }
+};
+
+const buildCanvasReducedMotionIndex = ({
+  breakpoints,
+  styles,
+  ephemeralStyles,
+  styleSources,
+  styleSourceSelections,
+  selectedInstanceId,
+}: {
+  breakpoints: Iterable<Breakpoint>;
+  styles: Iterable<StyleDecl>;
+  ephemeralStyles: readonly StyleDecl[];
+  styleSources: ReadonlyMap<string, StyleSource>;
+  styleSourceSelections: ReadonlyMap<string, StyleSourceSelection>;
+  selectedInstanceId: Instance["id"] | undefined;
+}): ReducedMotionIndex => {
+  if (ephemeralStyles.length === 0) {
+    return buildReducedMotionIndex({
+      breakpoints,
+      styles,
+      styleSources: styleSources.values(),
+      styleSourceSelections: styleSourceSelections.values(),
+    });
+  }
+
+  const effectiveStyleSources = Array.from(styleSources.values());
+  const effectiveStyleSourceSelections = Array.from(
+    styleSourceSelections.values()
+  );
+  const ephemeralRootLocalIds: string[] = [];
+  const seenEphemeralSourceIds = new Set<string>();
+
+  for (const styleDecl of ephemeralStyles) {
+    const { styleSourceId } = styleDecl;
+    if (
+      styleSources.has(styleSourceId) ||
+      seenEphemeralSourceIds.has(styleSourceId)
     ) {
       continue;
     }
-    const tag = getTagFromStyleId(styleDecl.styleSourceId);
+    const tag = getTagFromStyleId(styleSourceId);
     if (tag !== undefined) {
-      seenTagIds.add(styleDecl.styleSourceId);
-      effectiveSources.push({ type: "tag", id: styleDecl.styleSourceId, tag });
+      seenEphemeralSourceIds.add(styleSourceId);
+      effectiveStyleSources.push({ type: "tag", id: styleSourceId, tag });
+    } else if (
+      selectedInstanceId === ROOT_INSTANCE_ID &&
+      isKeyframesProperty(styleDecl.property)
+    ) {
+      seenEphemeralSourceIds.add(styleSourceId);
+      ephemeralRootLocalIds.push(styleSourceId);
+      effectiveStyleSources.push({ type: "local", id: styleSourceId });
     }
   }
-  return effectiveSources;
+
+  if (ephemeralRootLocalIds.length > 0) {
+    const existingRootIndex = effectiveStyleSourceSelections.findIndex(
+      (selection) => selection.instanceId === ROOT_INSTANCE_ID
+    );
+    if (existingRootIndex === -1) {
+      effectiveStyleSourceSelections.push({
+        instanceId: ROOT_INSTANCE_ID,
+        values: ephemeralRootLocalIds,
+      });
+    } else {
+      const existingRoot = effectiveStyleSourceSelections[existingRootIndex];
+      effectiveStyleSourceSelections[existingRootIndex] = {
+        ...existingRoot,
+        values: appendUniqueStyleSourceIds(
+          existingRoot.values,
+          ephemeralRootLocalIds
+        ),
+      };
+    }
+  }
+
+  return buildReducedMotionIndex({
+    breakpoints,
+    styles: [...styles, ...ephemeralStyles],
+    styleSources: effectiveStyleSources,
+    styleSourceSelections: effectiveStyleSourceSelections,
+  });
 };
 
-const getEffectiveReducedMotionSources = ({
+const $canvasReducedMotionIndex = computed(
+  [
+    $breakpoints,
+    $styles,
+    $reducedMotionEphemeralStyles,
+    $styleSources,
+    $styleSourceSelections,
+    $reducedMotionEphemeralInstanceId,
+  ],
+  (
+    breakpoints,
+    styles,
+    ephemeralStyles,
+    styleSources,
+    styleSourceSelections,
+    selectedInstanceId
+  ) =>
+    buildCanvasReducedMotionIndex({
+      breakpoints: breakpoints.values(),
+      styles: styles.values(),
+      ephemeralStyles,
+      styleSources,
+      styleSourceSelections,
+      selectedInstanceId,
+    })
+);
+
+const collectRootKeyframes = ({
+  styles,
+  ephemeralStyles,
   styleSources,
   styleSourceSelections,
-  ephemeralStyles,
   selectedInstanceId,
+  includeBreakpoint,
 }: {
+  styles: Iterable<StyleDecl>;
+  ephemeralStyles: readonly StyleDecl[];
   styleSources: ReadonlyMap<string, StyleSource>;
   styleSourceSelections: ReadonlyMap<string, StyleSourceSelection>;
-  ephemeralStyles: readonly StyleDecl[];
   selectedInstanceId: Instance["id"] | undefined;
-}): {
-  styleSources: StyleSource[];
-  styleSourceSelections: StyleSourceSelection[];
-} => {
-  const effectiveSources = getEffectiveStyleSourcesWithEphemeralTags(
+  includeBreakpoint: (breakpointId: Breakpoint["id"]) => boolean;
+}) => {
+  const rootStyleSourceOrder = getRootLocalStyleSourceIds({
     styleSources,
-    ephemeralStyles
-  );
-  const effectiveSelections = Array.from(styleSourceSelections.values());
-  if (selectedInstanceId !== ROOT_INSTANCE_ID) {
-    return {
-      styleSources: effectiveSources,
-      styleSourceSelections: effectiveSelections,
-    };
+    styleSourceSelections,
+  });
+  const rootStyleSourceIds = new Set(rootStyleSourceOrder);
+  const effectiveRootOrder = [...rootStyleSourceOrder];
+  const mergedKeyframes = new Map<string, StyleDecl>();
+
+  for (const styleDecl of styles) {
+    if (
+      rootStyleSourceIds.has(styleDecl.styleSourceId) === false ||
+      isKeyframesProperty(styleDecl.property) === false ||
+      includeBreakpoint(styleDecl.breakpointId) === false
+    ) {
+      continue;
+    }
+    mergedKeyframes.set(getStyleDeclKey(styleDecl), styleDecl);
   }
-  const ephemeralRootLocalIds: string[] = [];
-  const seen = new Set<string>();
+
+  let hasEphemeralKeyframes = false;
   for (const styleDecl of ephemeralStyles) {
     if (
       isKeyframesProperty(styleDecl.property) === false ||
-      styleSources.has(styleDecl.styleSourceId) ||
-      getTagFromStyleId(styleDecl.styleSourceId) !== undefined ||
-      seen.has(styleDecl.styleSourceId)
+      includeBreakpoint(styleDecl.breakpointId) === false ||
+      resolveTagFromStyleSourceId(styleDecl.styleSourceId, styleSources) !==
+        undefined
     ) {
       continue;
     }
-    seen.add(styleDecl.styleSourceId);
-    ephemeralRootLocalIds.push(styleDecl.styleSourceId);
-    effectiveSources.push({ type: "local", id: styleDecl.styleSourceId });
-  }
-  if (ephemeralRootLocalIds.length === 0) {
-    return {
-      styleSources: effectiveSources,
-      styleSourceSelections: effectiveSelections,
-    };
-  }
-  const existingRootIndex = effectiveSelections.findIndex(
-    (selection) => selection.instanceId === ROOT_INSTANCE_ID
-  );
-  if (existingRootIndex === -1) {
-    effectiveSelections.push({
-      instanceId: ROOT_INSTANCE_ID,
-      values: ephemeralRootLocalIds,
-    });
-  } else {
-    const existingRoot = effectiveSelections[existingRootIndex];
-    const mergedValues = [...existingRoot.values];
-    for (const id of ephemeralRootLocalIds) {
-      if (mergedValues.includes(id) === false) {
-        mergedValues.push(id);
-      }
+    const existingSource = styleSources.get(styleDecl.styleSourceId);
+    if (existingSource !== undefined && existingSource.type !== "local") {
+      continue;
     }
-    effectiveSelections[existingRootIndex] = {
-      ...existingRoot,
-      values: mergedValues,
-    };
+    const isRootLocalSource =
+      rootStyleSourceIds.has(styleDecl.styleSourceId) ||
+      (selectedInstanceId === ROOT_INSTANCE_ID && existingSource === undefined);
+    if (isRootLocalSource === false) {
+      continue;
+    }
+    hasEphemeralKeyframes = true;
+    if (rootStyleSourceIds.has(styleDecl.styleSourceId) === false) {
+      rootStyleSourceIds.add(styleDecl.styleSourceId);
+      effectiveRootOrder.push(styleDecl.styleSourceId);
+    }
+    mergedKeyframes.set(getStyleDeclKey(styleDecl), styleDecl);
   }
-  return {
-    styleSources: effectiveSources,
-    styleSourceSelections: effectiveSelections,
-  };
+
+  return { mergedKeyframes, effectiveRootOrder, hasEphemeralKeyframes };
 };
 
 // Only animation properties on pure reduced-motion breakpoints are deferred to
@@ -305,7 +500,7 @@ const getEphemeralNonTagStyleSourceIds = (
 };
 
 const getReducedMotionMediaRuleOptions = (
-  selectedBreakpoint: Breakpoint | undefined
+  selectedBreakpoint: Partial<Breakpoint> | undefined
 ): MediaRuleOptions => {
   const simulatedMode = getSimulatedReducedMotionMode(
     selectedBreakpoint?.condition
@@ -689,7 +884,7 @@ const simulateConditionBreakpoints = ({
   selectedBreakpoint,
 }: {
   breakpoints: Iterable<Breakpoint>;
-  selectedBreakpoint: Breakpoint | undefined;
+  selectedBreakpoint: Partial<Breakpoint> | undefined;
 }): Map<string, MediaRuleOptions> => {
   const result = new Map<string, MediaRuleOptions>();
   const simulatedReducedMotion = getSimulatedReducedMotionMode(
@@ -728,6 +923,18 @@ const simulateConditionBreakpoints = ({
   }
   return result;
 };
+
+const $simulatedBreakpoints = computed(
+  [$breakpoints, $selectedBreakpointCondition],
+  (breakpoints, selectedCondition) =>
+    simulateConditionBreakpoints({
+      breakpoints: breakpoints.values(),
+      selectedBreakpoint:
+        selectedCondition === undefined
+          ? undefined
+          : { condition: selectedCondition },
+    })
+);
 
 const shouldRenderInBackgroundTask = (
   visibilityState: DocumentVisibilityState | "prerender" | undefined
@@ -799,20 +1006,14 @@ export const subscribeStyles = () => {
     };
   };
 
-  const unsubscribeBreakpoints = computed(
-    [$breakpoints, $selectedBreakpoint],
-    (breakpoints, selectedBreakpoint) =>
-      [breakpoints, selectedBreakpoint] as const
-  ).subscribe(([breakpoints, selectedBreakpoint]) => {
-    const mediaRules = simulateConditionBreakpoints({
-      breakpoints: breakpoints.values(),
-      selectedBreakpoint,
-    });
-    for (const [id, options] of mediaRules) {
-      userSheet.addMediaRule(id, options);
+  const unsubscribeBreakpoints = $simulatedBreakpoints.subscribe(
+    (mediaRules) => {
+      for (const [id, options] of mediaRules) {
+        userSheet.addMediaRule(id, options);
+      }
+      renderUserSheetInTheNextFrame();
     }
-    renderUserSheetInTheNextFrame();
-  });
+  );
 
   const unsubscribeTransformValue = $transformValue.subscribe(() => {
     renderUserSheetInTheNextFrame();
@@ -822,23 +1023,23 @@ export const subscribeStyles = () => {
     [
       $styleSources,
       $styles,
-      $breakpoints,
-      $selectedBreakpoint,
+      $pureReducedMotionBreakpointIds,
+      $simulatedBreakpoints,
       $transformValue,
       $activeEphemeralStyles,
     ],
     (
       styleSources,
       styles,
-      breakpoints,
-      selectedBreakpoint,
+      pureReducedMotionBreakpointIds,
+      mediaRules,
       transformValue,
       ephemeralStyles
     ) => ({
       styleSources,
       styles,
-      breakpoints,
-      selectedBreakpoint,
+      pureReducedMotionBreakpointIds,
+      mediaRules,
       transformValue,
       ephemeralStyles,
     })
@@ -846,8 +1047,8 @@ export const subscribeStyles = () => {
     ({
       styleSources,
       styles,
-      breakpoints,
-      selectedBreakpoint,
+      pureReducedMotionBreakpointIds,
+      mediaRules,
       transformValue,
       ephemeralStyles,
     }) => {
@@ -855,33 +1056,23 @@ export const subscribeStyles = () => {
       tagExplicitReducedMotionSheet.clear();
       tagStyleSheet.setTransformer(transformValue);
       tagExplicitReducedMotionSheet.setTransformer(transformValue);
-      const pureReducedMotionBreakpointIds = getPureReducedMotionBreakpointIds(
-        breakpoints.values()
-      );
-      const mediaRules = simulateConditionBreakpoints({
-        breakpoints: breakpoints.values(),
-        selectedBreakpoint,
-      });
       for (const [id, options] of mediaRules) {
         tagStyleSheet.addMediaRule(id, options);
         if (pureReducedMotionBreakpointIds.has(id)) {
           tagExplicitReducedMotionSheet.addMediaRule(id, options);
         }
       }
-      const tagStyles = new Map<string, string>();
       for (const source of styleSources.values()) {
         if (source.type === "tag") {
-          tagStyles.set(source.id, source.tag);
           tagStyleSheet.addNestingRule(source.tag);
           tagExplicitReducedMotionSheet.addNestingRule(source.tag);
         }
       }
       for (const styleDecl of [...styles.values(), ...ephemeralStyles]) {
-        const tag =
-          tagStyles.get(styleDecl.styleSourceId) ??
-          (styleSources.has(styleDecl.styleSourceId)
-            ? undefined
-            : getTagFromStyleId(styleDecl.styleSourceId));
+        const tag = resolveTagFromStyleSourceId(
+          styleDecl.styleSourceId,
+          styleSources
+        );
         if (tag === undefined) {
           continue;
         }
@@ -906,39 +1097,35 @@ export const subscribeStyles = () => {
 
   const unsubscribeReducedMotionStyles = computed(
     [
-      $breakpoints,
-      $selectedBreakpoint,
-      $styles,
-      $activeEphemeralStyles,
+      $canvasReducedMotionIndex,
+      $selectedBreakpointCondition,
+      $reducedMotionEphemeralStyles,
       $styleSources,
       $styleSourceSelections,
       $descendantSelectors,
-      $selectedInstance,
+      $reducedMotionEphemeralInstanceId,
     ],
     (
-      breakpoints,
-      selectedBreakpoint,
-      styles,
+      reducedMotionIndex,
+      selectedCondition,
       ephemeralStyles,
       styleSources,
       styleSourceSelections,
       descendantSelectors,
-      selectedInstance
+      selectedInstanceId
     ) => ({
-      breakpoints,
-      selectedBreakpoint,
-      styles,
+      reducedMotionIndex,
+      selectedCondition,
       ephemeralStyles,
       styleSources,
       styleSourceSelections,
       descendantSelectors,
-      selectedInstanceId: selectedInstance?.id,
+      selectedInstanceId,
     })
   ).subscribe(
     ({
-      breakpoints,
-      selectedBreakpoint,
-      styles,
+      reducedMotionIndex,
+      selectedCondition,
       ephemeralStyles,
       styleSources,
       styleSourceSelections,
@@ -947,7 +1134,11 @@ export const subscribeStyles = () => {
     }) => {
       tagReducedMotionSheet.clear();
       userReducedMotionSheet.clear();
-      const mediaOptions = getReducedMotionMediaRuleOptions(selectedBreakpoint);
+      const mediaOptions = getReducedMotionMediaRuleOptions(
+        selectedCondition === undefined
+          ? undefined
+          : { condition: selectedCondition }
+      );
       tagReducedMotionSheet.addMediaRule(
         REDUCED_MOTION_BREAKPOINT_ID,
         mediaOptions
@@ -957,95 +1148,43 @@ export const subscribeStyles = () => {
         mediaOptions
       );
 
-      const {
-        styleSources: effectiveStyleSources,
-        styleSourceSelections: effectiveStyleSourceSelections,
-      } = getEffectiveReducedMotionSources({
-        styleSources,
-        styleSourceSelections,
-        ephemeralStyles,
-        selectedInstanceId,
-      });
-      const reducedMotionIndex = buildReducedMotionIndex({
-        breakpoints: breakpoints.values(),
-        styles: [...styles.values(), ...ephemeralStyles],
-        styleSources: effectiveStyleSources,
-        styleSourceSelections: effectiveStyleSourceSelections,
-      });
-
       const selectedExtraSources = getEphemeralNonTagStyleSourceIds(
         ephemeralStyles,
         styleSources
       );
 
-      const processInstanceSelection = (
-        instanceId: string,
-        values: readonly string[]
-      ) => {
-        const states = getInstanceReducedMotionStates({
-          index: reducedMotionIndex,
-          styleSourceIds: values,
-        });
-        if (states.length === 0) {
-          return;
-        }
-        const instanceSelector =
-          descendantSelectors.get(instanceId) ??
-          getInstanceSelector(instanceId);
-        const rule = userReducedMotionSheet.addNestingRule(instanceSelector);
-        for (const state of states) {
-          rule.setDeclaration({
-            breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
-            selector: state,
-            property: "animation-name",
-            value: ANIMATION_NONE_VALUE,
+      forEachInstanceStyleSources({
+        styleSourceSelections,
+        selectedInstanceId,
+        selectedExtraSourceIds: selectedExtraSources,
+        onInstance: (instanceId, styleSourceIds) => {
+          const states = getInstanceReducedMotionStates({
+            index: reducedMotionIndex,
+            styleSourceIds,
           });
-        }
-      };
-
-      let processedSelectedInstance = false;
-      for (const { instanceId, values } of styleSourceSelections.values()) {
-        if (
-          instanceId === selectedInstanceId &&
-          selectedExtraSources.length > 0
-        ) {
-          processedSelectedInstance = true;
-          const mergedValues = [...values];
-          for (const extraSourceId of selectedExtraSources) {
-            if (mergedValues.includes(extraSourceId) === false) {
-              mergedValues.push(extraSourceId);
-            }
+          if (states.length === 0) {
+            return;
           }
-          processInstanceSelection(instanceId, mergedValues);
-        } else {
-          processInstanceSelection(instanceId, values);
-        }
-      }
+          const instanceSelector =
+            descendantSelectors.get(instanceId) ??
+            getInstanceSelector(instanceId);
+          addReducedMotionNoneRule(
+            userReducedMotionSheet,
+            instanceSelector,
+            states
+          );
+        },
+      });
 
-      if (
-        selectedInstanceId !== undefined &&
-        processedSelectedInstance === false &&
-        selectedExtraSources.length > 0
-      ) {
-        processInstanceSelection(selectedInstanceId, selectedExtraSources);
-      }
-
-      for (const source of effectiveStyleSources) {
-        if (source.type !== "tag") {
-          continue;
-        }
-        const states = getTagReducedMotionStates(reducedMotionIndex, source.id);
-        if (states.length > 0) {
-          const rule = tagReducedMotionSheet.addNestingRule(source.tag);
-          for (const state of states) {
-            rule.setDeclaration({
-              breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
-              selector: state,
-              property: "animation-name",
-              value: ANIMATION_NONE_VALUE,
-            });
-          }
-        }
+      for (const [tag, styleSourceId] of reducedMotionIndex.tagStyleIdByTag) {
+        addReducedMotionNoneRule(
+          tagReducedMotionSheet,
+          tag,
+          getInstanceReducedMotionStates({
+            index: reducedMotionIndex,
+            styleSourceIds: [styleSourceId],
+          })
+        );
       }
 
       tagReducedMotionSheet.render();
@@ -1056,43 +1195,44 @@ export const subscribeStyles = () => {
   // Render explicit pure reduced-motion breakpoints for non-tag sources after
   // userReducedMotionSheet so author overrides win over responsive breakpoints
   // and automatic reduced-motion rules.
+  let hadPureReducedMotionBreakpoints: boolean | undefined;
   const unsubscribeExplicitReducedMotionUserStyles = computed(
     [
-      $breakpoints,
-      $selectedBreakpoint,
+      $pureReducedMotionBreakpointIds,
+      $simulatedBreakpoints,
       $styles,
-      $activeEphemeralStyles,
+      $explicitReducedMotionEphemeralStyles,
       $styleSources,
       $styleSourceSelections,
       $descendantSelectors,
       $transformValue,
-      $selectedInstance,
+      $explicitReducedMotionEphemeralInstanceId,
     ],
     (
-      breakpoints,
-      selectedBreakpoint,
+      pureReducedMotionBreakpointIds,
+      mediaRules,
       styles,
       ephemeralStyles,
       styleSources,
       styleSourceSelections,
       descendantSelectors,
       transformValue,
-      selectedInstance
+      selectedInstanceId
     ) => ({
-      breakpoints,
-      selectedBreakpoint,
+      pureReducedMotionBreakpointIds,
+      mediaRules,
       styles,
       ephemeralStyles,
       styleSources,
       styleSourceSelections,
       descendantSelectors,
       transformValue,
-      selectedInstanceId: selectedInstance?.id,
+      selectedInstanceId,
     })
   ).subscribe(
     ({
-      breakpoints,
-      selectedBreakpoint,
+      pureReducedMotionBreakpointIds,
+      mediaRules,
       styles,
       ephemeralStyles,
       styleSources,
@@ -1101,50 +1241,35 @@ export const subscribeStyles = () => {
       transformValue,
       selectedInstanceId,
     }) => {
-      userExplicitReducedMotionSheet.clear();
-      userExplicitReducedMotionSheet.setTransformer(transformValue);
-      const pureReducedMotionBreakpointIds = getPureReducedMotionBreakpointIds(
-        breakpoints.values()
-      );
       if (pureReducedMotionBreakpointIds.size === 0) {
+        if (hadPureReducedMotionBreakpoints === false) {
+          return;
+        }
+        hadPureReducedMotionBreakpoints = false;
+        userExplicitReducedMotionSheet.clear();
+        userExplicitReducedMotionSheet.setTransformer(transformValue);
         userExplicitReducedMotionSheet.render();
         return;
       }
-      const mediaRules = simulateConditionBreakpoints({
-        breakpoints: breakpoints.values(),
-        selectedBreakpoint,
-      });
+      hadPureReducedMotionBreakpoints = true;
+
+      userExplicitReducedMotionSheet.clear();
+      userExplicitReducedMotionSheet.setTransformer(transformValue);
       for (const breakpointId of pureReducedMotionBreakpointIds) {
         const options = mediaRules.get(breakpointId);
         if (options !== undefined) {
           userExplicitReducedMotionSheet.addMediaRule(breakpointId, options);
         }
       }
-      const rootStyleSourceOrder = (
-        styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
-      ).filter((id) => styleSources.get(id)?.type === "local");
-      const rootStyleSourceIds = new Set(rootStyleSourceOrder);
-      const effectiveRootOrder = [...rootStyleSourceOrder];
-      const mergedKeyframes = new Map<string, StyleDecl>();
-
-      for (const styleDecl of styles.values()) {
+      for (const styleDecl of [...styles.values(), ...ephemeralStyles]) {
         if (
-          pureReducedMotionBreakpointIds.has(styleDecl.breakpointId) === false
-        ) {
-          continue;
-        }
-        if (styleSources.get(styleDecl.styleSourceId)?.type === "tag") {
-          continue;
-        }
-        if (isKeyframesProperty(styleDecl.property)) {
-          if (rootStyleSourceIds.has(styleDecl.styleSourceId)) {
-            mergedKeyframes.set(getStyleDeclKey(styleDecl), styleDecl);
-          }
-          continue;
-        }
-        if (
+          isExplicitReducedMotionStyleDecl(
+            styleDecl,
+            pureReducedMotionBreakpointIds
+          ) === false ||
           isKeyframesStyleDecl(styleDecl) ||
-          isAnimationProperty(styleDecl.property) === false
+          resolveTagFromStyleSourceId(styleDecl.styleSourceId, styleSources) !==
+            undefined
         ) {
           continue;
         }
@@ -1163,50 +1288,15 @@ export const subscribeStyles = () => {
         pureReducedMotionBreakpointIds
       );
 
-      for (const styleDecl of ephemeralStyles) {
-        if (
-          pureReducedMotionBreakpointIds.has(styleDecl.breakpointId) === false
-        ) {
-          continue;
-        }
-        if (
-          resolveTagFromStyleSourceId(styleDecl.styleSourceId, styleSources) !==
-          undefined
-        ) {
-          continue;
-        }
-        if (isKeyframesProperty(styleDecl.property)) {
-          const existingSource = styleSources.get(styleDecl.styleSourceId);
-          if (existingSource !== undefined && existingSource.type !== "local") {
-            continue;
-          }
-          const isRootLocalSource =
-            rootStyleSourceIds.has(styleDecl.styleSourceId) ||
-            (selectedInstanceId === ROOT_INSTANCE_ID &&
-              existingSource === undefined);
-          if (isRootLocalSource) {
-            if (rootStyleSourceIds.has(styleDecl.styleSourceId) === false) {
-              rootStyleSourceIds.add(styleDecl.styleSourceId);
-              effectiveRootOrder.push(styleDecl.styleSourceId);
-            }
-            mergedKeyframes.set(getStyleDeclKey(styleDecl), styleDecl);
-          }
-          continue;
-        }
-        if (
-          isKeyframesStyleDecl(styleDecl) ||
-          isAnimationProperty(styleDecl.property) === false
-        ) {
-          continue;
-        }
-        const rule = userExplicitReducedMotionSheet.addMixinRule(
-          styleDecl.styleSourceId
-        );
-        rule.setDeclaration({
-          ...toDeclarationParams(styleDecl),
-          value: toVarValue(styleDecl, transformValue),
-        });
-      }
+      const { mergedKeyframes, effectiveRootOrder } = collectRootKeyframes({
+        styles: styles.values(),
+        ephemeralStyles,
+        styleSources,
+        styleSourceSelections,
+        selectedInstanceId,
+        includeBreakpoint: (breakpointId) =>
+          pureReducedMotionBreakpointIds.has(breakpointId),
+      });
 
       addKeyframesRules({
         sheet: userExplicitReducedMotionSheet,
@@ -1214,39 +1304,18 @@ export const subscribeStyles = () => {
         rootStyleSourceOrder: effectiveRootOrder,
       });
 
-      let renderedSelectedInstance = false;
-      for (const { instanceId, values } of styleSourceSelections.values()) {
-        const selector =
-          descendantSelectors.get(instanceId) ??
-          getInstanceSelector(instanceId);
-        const rule = userExplicitReducedMotionSheet.addNestingRule(selector);
-        if (
-          instanceId === selectedInstanceId &&
-          selectedExtraMixins.length > 0
-        ) {
-          renderedSelectedInstance = true;
-          const mixins = [...values];
-          for (const extraMixinId of selectedExtraMixins) {
-            if (mixins.includes(extraMixinId) === false) {
-              mixins.push(extraMixinId);
-            }
-          }
-          rule.applyMixins(mixins);
-        } else {
-          rule.applyMixins(values);
-        }
-      }
-      if (
-        selectedInstanceId !== undefined &&
-        renderedSelectedInstance === false &&
-        selectedExtraMixins.length > 0
-      ) {
-        const selector =
-          descendantSelectors.get(selectedInstanceId) ??
-          getInstanceSelector(selectedInstanceId);
-        const rule = userExplicitReducedMotionSheet.addNestingRule(selector);
-        rule.applyMixins(selectedExtraMixins);
-      }
+      forEachInstanceStyleSources({
+        styleSourceSelections,
+        selectedInstanceId,
+        selectedExtraSourceIds: selectedExtraMixins,
+        onInstance: (instanceId, styleSourceIds) => {
+          const selector =
+            descendantSelectors.get(instanceId) ??
+            getInstanceSelector(instanceId);
+          const rule = userExplicitReducedMotionSheet.addNestingRule(selector);
+          rule.applyMixins(styleSourceIds);
+        },
+      });
       userExplicitReducedMotionSheet.render();
     }
   );
@@ -1258,13 +1327,10 @@ export const subscribeStyles = () => {
   // track value transformer to properly serialize var() fallback as unparsed
   // before it was managed css engine but here toValue is invoked by styles renderer directly
   const unsubscribeStyles = computed(
-    [$styles, $transformValue, $breakpoints],
-    (styles, transformValue, breakpoints) =>
-      [styles, transformValue, breakpoints] as const
-  ).subscribe(([styles, transformValue, breakpoints]) => {
-    const pureReducedMotionBreakpointIds = getPureReducedMotionBreakpointIds(
-      breakpoints.values()
-    );
+    [$styles, $transformValue, $pureReducedMotionBreakpointIds],
+    (styles, transformValue, pureReducedMotionBreakpointIds) =>
+      [styles, transformValue, pureReducedMotionBreakpointIds] as const
+  ).subscribe(([styles, transformValue, pureReducedMotionBreakpointIds]) => {
     const pureRmChanged =
       pureReducedMotionBreakpointIds.size !==
         prevPureReducedMotionBreakpointIds.size ||
@@ -1358,7 +1424,7 @@ export const subscribeStyles = () => {
   let prevHadEphemeralKeyframes = false;
   const unsubscribeUserKeyframes = computed(
     [
-      $breakpoints,
+      $pureReducedMotionBreakpointIds,
       $styles,
       $activeEphemeralStyles,
       $styleSources,
@@ -1366,75 +1432,39 @@ export const subscribeStyles = () => {
       $selectedInstance,
     ],
     (
-      breakpoints,
+      pureReducedMotionBreakpointIds,
       styles,
       ephemeralStyles,
       styleSources,
-      selections,
+      styleSourceSelections,
       selectedInstance
     ) => ({
-      breakpoints,
+      pureReducedMotionBreakpointIds,
       styles,
       ephemeralStyles,
       styleSources,
-      rootStyleSourceOrder: (
-        selections.get(ROOT_INSTANCE_ID)?.values ?? []
-      ).filter((id) => styleSources.get(id)?.type === "local"),
+      styleSourceSelections,
       selectedInstanceId: selectedInstance?.id,
     })
   ).subscribe(
     ({
-      breakpoints,
+      pureReducedMotionBreakpointIds,
       styles,
       ephemeralStyles,
       styleSources,
-      rootStyleSourceOrder,
+      styleSourceSelections,
       selectedInstanceId,
     }) => {
-      const pureReducedMotionBreakpointIds = getPureReducedMotionBreakpointIds(
-        breakpoints.values()
-      );
-      const rootStyleSourceIds = new Set(rootStyleSourceOrder);
-      const effectiveRootOrder = [...rootStyleSourceOrder];
-      const mergedKeyframes = new Map<string, StyleDecl>();
-      for (const styleDecl of styles.values()) {
-        if (
-          rootStyleSourceIds.has(styleDecl.styleSourceId) === false ||
-          isKeyframesProperty(styleDecl.property) === false ||
-          pureReducedMotionBreakpointIds.has(styleDecl.breakpointId)
-        ) {
-          continue;
-        }
-        mergedKeyframes.set(getStyleDeclKey(styleDecl), styleDecl);
-      }
-
-      let hasEphemeralKeyframes = false;
-      for (const styleDecl of ephemeralStyles) {
-        if (
-          getTagFromStyleId(styleDecl.styleSourceId) !== undefined ||
-          isKeyframesProperty(styleDecl.property) === false ||
-          pureReducedMotionBreakpointIds.has(styleDecl.breakpointId)
-        ) {
-          continue;
-        }
-        const existingSource = styleSources.get(styleDecl.styleSourceId);
-        if (existingSource !== undefined && existingSource.type !== "local") {
-          continue;
-        }
-        const isRootLocalSource =
-          rootStyleSourceIds.has(styleDecl.styleSourceId) ||
-          (selectedInstanceId === ROOT_INSTANCE_ID &&
-            existingSource === undefined);
-        if (isRootLocalSource === false) {
-          continue;
-        }
-        hasEphemeralKeyframes = true;
-        if (rootStyleSourceIds.has(styleDecl.styleSourceId) === false) {
-          rootStyleSourceIds.add(styleDecl.styleSourceId);
-          effectiveRootOrder.push(styleDecl.styleSourceId);
-        }
-        mergedKeyframes.set(getStyleDeclKey(styleDecl), styleDecl);
-      }
+      const { mergedKeyframes, effectiveRootOrder, hasEphemeralKeyframes } =
+        collectRootKeyframes({
+          styles: styles.values(),
+          ephemeralStyles,
+          styleSources,
+          styleSourceSelections,
+          selectedInstanceId,
+          includeBreakpoint: (breakpointId) =>
+            pureReducedMotionBreakpointIds.has(breakpointId) === false,
+        });
 
       const orderUnchanged =
         effectiveRootOrder.length === prevRootOrder.length &&
@@ -1847,14 +1877,20 @@ const renderStateStyles = ({
 
 const renderStateReducedMotionStyles = ({
   instanceStyles,
+  reducedMotionIndex,
+  ephemeralStyles,
+  styleSources,
   tagSheet,
   sheet,
-  selectedBreakpoint,
+  selectedCondition,
 }: {
   instanceStyles: ReturnType<typeof $instanceStyles.get>;
+  reducedMotionIndex: ReducedMotionIndex;
+  ephemeralStyles: readonly StyleDecl[];
+  styleSources: ReadonlyMap<string, StyleSource>;
   tagSheet: StyleSheetRegular;
   sheet: StyleSheetRegular;
-  selectedBreakpoint: Breakpoint | undefined;
+  selectedCondition: string | undefined;
 }) => {
   tagSheet.clear();
   sheet.clear();
@@ -1863,35 +1899,13 @@ const renderStateReducedMotionStyles = ({
     sheet.render();
     return;
   }
-  const { instanceId, selectedState, breakpoints } = instanceStyles;
-  const styleSources = $styleSources.get();
-  const ephemeralStyles = $activeEphemeralStyles.get();
-  const {
-    styleSources: effectiveStyleSources,
-    styleSourceSelections: effectiveStyleSourceSelections,
-  } = getEffectiveReducedMotionSources({
-    styleSources,
-    styleSourceSelections: $styleSourceSelections.get(),
-    ephemeralStyles,
-    selectedInstanceId: $selectedInstance.get()?.id,
-  });
-  const reducedMotionIndex = buildReducedMotionIndex({
-    breakpoints,
-    styles: [...$styles.get().values(), ...ephemeralStyles],
-    styleSources: effectiveStyleSources,
-    styleSourceSelections: effectiveStyleSourceSelections,
-  });
+  const { instanceId, selectedState } = instanceStyles;
   const baseSelectionValues =
     $styleSourceSelections.get().get(instanceId)?.values ?? [];
-  const selectionValues = [...baseSelectionValues];
-  for (const extraSourceId of getEphemeralNonTagStyleSourceIds(
-    ephemeralStyles,
-    styleSources
-  )) {
-    if (selectionValues.includes(extraSourceId) === false) {
-      selectionValues.push(extraSourceId);
-    }
-  }
+  const selectionValues = appendUniqueStyleSourceIds(
+    baseSelectionValues,
+    getEphemeralNonTagStyleSourceIds(ephemeralStyles, styleSources)
+  );
   const instanceTag =
     instanceId === ROOT_INSTANCE_ID
       ? "html"
@@ -1907,7 +1921,10 @@ const renderStateReducedMotionStyles = ({
   });
   const tagReducedMotionStates =
     tagStyleSourceId !== undefined
-      ? getTagReducedMotionStates(reducedMotionIndex, tagStyleSourceId)
+      ? getInstanceReducedMotionStates({
+          index: reducedMotionIndex,
+          styleSourceIds: [tagStyleSourceId],
+        })
       : [];
 
   const instanceShouldDisable = instanceStates.includes(selectedState);
@@ -1917,7 +1934,11 @@ const renderStateReducedMotionStyles = ({
     sheet.render();
     return;
   }
-  const mediaOptions = getReducedMotionMediaRuleOptions(selectedBreakpoint);
+  const mediaOptions = getReducedMotionMediaRuleOptions(
+    selectedCondition === undefined
+      ? undefined
+      : { condition: selectedCondition }
+  );
   const selector = getInstanceSelector(instanceId);
   if (tagShouldDisable) {
     const tag =
@@ -1928,25 +1949,15 @@ const renderStateReducedMotionStyles = ({
       ? getTagStatePreviewSelector(selector, tag, selectedState)
       : getInstanceStatePreviewSelector(selector, selectedState);
     tagSheet.addMediaRule(REDUCED_MOTION_BREAKPOINT_ID, mediaOptions);
-    const rule = tagSheet.addNestingRule(tagPreviewSelector);
-    rule.setDeclaration({
-      breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
-      selector: "",
-      property: "animation-name",
-      value: ANIMATION_NONE_VALUE,
-    });
+    addReducedMotionNoneRule(tagSheet, tagPreviewSelector, [""]);
   }
   if (instanceShouldDisable) {
     sheet.addMediaRule(REDUCED_MOTION_BREAKPOINT_ID, mediaOptions);
-    const rule = sheet.addNestingRule(
-      getInstanceStatePreviewSelector(selector, selectedState)
+    addReducedMotionNoneRule(
+      sheet,
+      getInstanceStatePreviewSelector(selector, selectedState),
+      [""]
     );
-    rule.setDeclaration({
-      breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
-      selector: "",
-      property: "animation-name",
-      value: ANIMATION_NONE_VALUE,
-    });
   }
   tagSheet.render();
   sheet.render();
@@ -1979,25 +1990,55 @@ const subscribeStateStyles = () => {
         toVarValue(styleDecl, transformValue),
     });
   });
+  let hadInstanceStyles: boolean | undefined;
   const unsubscribeReducedMotion = computed(
     [
       $instanceStyles,
-      $selectedBreakpoint,
+      $canvasReducedMotionIndex,
+      $selectedBreakpointCondition,
       $styleSources,
-      $activeEphemeralStyles,
+      $reducedMotionEphemeralStyles,
     ],
-    (instanceStyles, selectedBreakpoint) => ({
+    (
       instanceStyles,
-      selectedBreakpoint,
+      reducedMotionIndex,
+      selectedCondition,
+      styleSources,
+      ephemeralStyles
+    ) => ({
+      instanceStyles,
+      reducedMotionIndex,
+      selectedCondition,
+      styleSources,
+      ephemeralStyles,
     })
-  ).subscribe(({ instanceStyles, selectedBreakpoint }) => {
-    renderStateReducedMotionStyles({
+  ).subscribe(
+    ({
       instanceStyles,
-      tagSheet: tagStateReducedMotionSheet,
-      sheet: stateReducedMotionSheet,
-      selectedBreakpoint,
-    });
-  });
+      reducedMotionIndex,
+      selectedCondition,
+      styleSources,
+      ephemeralStyles,
+    }) => {
+      if (instanceStyles === undefined) {
+        if (hadInstanceStyles === false) {
+          return;
+        }
+        hadInstanceStyles = false;
+      } else {
+        hadInstanceStyles = true;
+      }
+      renderStateReducedMotionStyles({
+        instanceStyles,
+        reducedMotionIndex,
+        ephemeralStyles,
+        styleSources,
+        tagSheet: tagStateReducedMotionSheet,
+        sheet: stateReducedMotionSheet,
+        selectedCondition,
+      });
+    }
+  );
   let unsubscribed = false;
   return () => {
     if (unsubscribed) {
@@ -2209,9 +2250,7 @@ const applyEphemeralStyles = (ephemeralStyles: readonly StyleDecl[]) => {
   const instance = $selectedInstance.get();
   const instanceSelector = $selectedInstanceSelector.get();
   const transformValue = $transformValue.get();
-  const pureReducedMotionBreakpointIds = getPureReducedMotionBreakpointIds(
-    $breakpoints.get().values()
-  );
+  const pureReducedMotionBreakpointIds = $pureReducedMotionBreakpointIds.get();
 
   // reset ephemeral styles (even if selection cleared before reset)
   if (ephemeralStyles.length === 0) {
@@ -2506,9 +2545,8 @@ const subscribeEphemeralStyle = () => {
       return;
     }
     const transformValue = $transformValue.get();
-    const pureReducedMotionBreakpointIds = getPureReducedMotionBreakpointIds(
-      $breakpoints.get().values()
-    );
+    const pureReducedMotionBreakpointIds =
+      $pureReducedMotionBreakpointIds.get();
     resetAppliedEphemeralStyles({
       transformValue,
       pureReducedMotionBreakpointIds,

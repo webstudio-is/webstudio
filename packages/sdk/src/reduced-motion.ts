@@ -19,11 +19,6 @@ import type { StyleSourceSelection } from "./schema/style-source-selections";
 export const REDUCED_MOTION_MEDIA_CONDITION =
   "(prefers-reduced-motion: reduce)" as const;
 
-const isBaseBreakpoint = (breakpoint: Breakpoint): boolean =>
-  breakpoint.minWidth === undefined &&
-  breakpoint.maxWidth === undefined &&
-  breakpoint.condition === undefined;
-
 const isAnimationNameCoveredByKeyframes = (
   value: StyleValue,
   overriddenKeyframeNames: ReadonlySet<string>
@@ -57,22 +52,16 @@ const isAnimationNameCoveredByKeyframes = (
   return matched;
 };
 
-const addToSetMap = (
-  map: Map<string, Set<string>>,
-  key: string,
-  item: string
-) => {
-  let set = map.get(key);
-  if (set === undefined) {
-    set = new Set();
-    map.set(key, set);
-  }
-  set.add(item);
+type MotionDeclEntry = {
+  state: string;
+  outcome: "animated" | "explicit" | "none";
 };
 
+const getMotionDeclKey = (styleDecl: StyleDecl): string =>
+  `${styleDecl.breakpointId}\0${styleDecl.state ?? ""}\0${hyphenateProperty(styleDecl.property)}`;
+
 export type ReducedMotionIndex = {
-  animatedStatesByStyleSourceId: Map<string, Set<string>>;
-  explicitReducedMotionStatesByStyleSourceId: Map<string, Set<string>>;
+  motionEntriesByStyleSourceId: Map<string, Map<string, MotionDeclEntry>>;
   pureReducedMotionBreakpointIds: Set<string>;
   tagStyleIdByTag: Map<string, string>;
 };
@@ -93,7 +82,7 @@ export const buildReducedMotionIndex = ({
   const noPreferenceBreakpointIds = new Set<string>();
 
   for (const breakpoint of breakpoints) {
-    if (isBaseBreakpoint(breakpoint)) {
+    if (breakpoint.condition === undefined) {
       continue;
     }
     const { kind } = evaluateReducedMotionMediaCondition(breakpoint.condition);
@@ -131,13 +120,17 @@ export const buildReducedMotionIndex = ({
     }
   }
 
-  const styleList = Array.from(styles);
-  const unconditionalReducedMotionKeyframeDecls = new Map<string, StyleDecl>();
-  if (
+  const unconditionalReducedMotionKeyframeNames = new Set<string>();
+  const needsKeyframePrepass =
     rootLocalStyleSourceIds.size > 0 &&
-    unconditionalReducedMotionBreakpointIds.size > 0
-  ) {
-    for (const styleDecl of styleList) {
+    unconditionalReducedMotionBreakpointIds.size > 0;
+  const iterableStyles = needsKeyframePrepass ? Array.from(styles) : styles;
+  if (needsKeyframePrepass) {
+    const unconditionalReducedMotionKeyframeDecls = new Map<
+      string,
+      { name: string; hidden: boolean }
+    >();
+    for (const styleDecl of iterableStyles) {
       if (
         rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
         unconditionalReducedMotionBreakpointIds.has(styleDecl.breakpointId) &&
@@ -145,104 +138,74 @@ export const buildReducedMotionIndex = ({
         isKeyframesProperty(styleDecl.property) &&
         styleDecl.value.type === "keyframes"
       ) {
-        unconditionalReducedMotionKeyframeDecls.set(
-          getStyleDeclKey(styleDecl),
-          styleDecl
-        );
+        const name = getKeyframesName(styleDecl.property);
+        if (isValidKeyframesName(name)) {
+          unconditionalReducedMotionKeyframeDecls.set(
+            getStyleDeclKey(styleDecl),
+            { name, hidden: styleDecl.value.hidden === true }
+          );
+        }
       }
     }
-  }
-  const unconditionalReducedMotionKeyframeNames = new Set<string>();
-  for (const styleDecl of unconditionalReducedMotionKeyframeDecls.values()) {
-    if (
-      isKeyframesProperty(styleDecl.property) &&
-      styleDecl.value.hidden !== true
-    ) {
-      const name = getKeyframesName(styleDecl.property);
-      if (isValidKeyframesName(name)) {
+    for (const {
+      name,
+      hidden,
+    } of unconditionalReducedMotionKeyframeDecls.values()) {
+      if (hidden === false) {
         unconditionalReducedMotionKeyframeNames.add(name);
       }
     }
   }
 
-  const animatedStatesByStyleSourceId = new Map<string, Set<string>>();
-  const explicitReducedMotionStatesByStyleSourceId = new Map<
+  // Classify and deduplicate motion declarations per style source by
+  // (breakpoint, state, property) so later entries (e.g. Canvas ephemeral
+  // previews) override earlier ones.
+  const motionEntriesByStyleSourceId = new Map<
     string,
-    Set<string>
+    Map<string, MotionDeclEntry>
   >();
-
-  for (const styleDecl of styleList) {
+  for (const styleDecl of iterableStyles) {
     if (isAnimationMotionProperty(styleDecl.property) === false) {
       continue;
     }
-
-    const state = styleDecl.state ?? "";
+    let outcome: MotionDeclEntry["outcome"] = "none";
     if (unconditionalReducedMotionBreakpointIds.has(styleDecl.breakpointId)) {
       if (hasAnyAnimationValue(styleDecl.value)) {
-        addToSetMap(
-          explicitReducedMotionStatesByStyleSourceId,
-          styleDecl.styleSourceId,
-          state
-        );
+        outcome = "explicit";
       }
-      continue;
-    }
-
-    // Conditional pure reduced-motion breakpoints (e.g. min-width + reduce)
-    // only match under reduced motion: they neither trigger automatic reduction
-    // nor suppress automatic reduction for widths where they do not match.
-    if (pureReducedMotionBreakpointIds.has(styleDecl.breakpointId)) {
-      continue;
-    }
-
-    if (noPreferenceBreakpointIds.has(styleDecl.breakpointId)) {
-      continue;
-    }
-
-    if (hasActiveAnimationValue(styleDecl.value)) {
-      const isCoveredByRootKeyframe =
-        hyphenateProperty(styleDecl.property) === "animation-name" &&
+    } else if (
+      // Conditional pure reduced-motion breakpoints (e.g. min-width + reduce)
+      // only match under reduced motion: they neither trigger automatic reduction
+      // nor suppress automatic reduction for widths where they do not match.
+      pureReducedMotionBreakpointIds.has(styleDecl.breakpointId) === false &&
+      noPreferenceBreakpointIds.has(styleDecl.breakpointId) === false &&
+      hasActiveAnimationValue(styleDecl.value) &&
+      (hyphenateProperty(styleDecl.property) === "animation-name" &&
         isAnimationNameCoveredByKeyframes(
           styleDecl.value,
           unconditionalReducedMotionKeyframeNames
-        );
-      if (isCoveredByRootKeyframe === false) {
-        addToSetMap(
-          animatedStatesByStyleSourceId,
-          styleDecl.styleSourceId,
-          state
-        );
-      }
+        )) === false
+    ) {
+      outcome = "animated";
     }
+    let sourceEntries = motionEntriesByStyleSourceId.get(
+      styleDecl.styleSourceId
+    );
+    if (sourceEntries === undefined) {
+      sourceEntries = new Map();
+      motionEntriesByStyleSourceId.set(styleDecl.styleSourceId, sourceEntries);
+    }
+    sourceEntries.set(getMotionDeclKey(styleDecl), {
+      state: styleDecl.state ?? "",
+      outcome,
+    });
   }
 
   return {
-    animatedStatesByStyleSourceId,
-    explicitReducedMotionStatesByStyleSourceId,
+    motionEntriesByStyleSourceId,
     pureReducedMotionBreakpointIds,
     tagStyleIdByTag,
   };
-};
-
-export const getTagReducedMotionStates = (
-  index: ReducedMotionIndex,
-  tagStyleSourceId: string
-): string[] => {
-  const animatedStates =
-    index.animatedStatesByStyleSourceId.get(tagStyleSourceId);
-  if (animatedStates === undefined || animatedStates.size === 0) {
-    return [];
-  }
-  const explicitStates =
-    index.explicitReducedMotionStatesByStyleSourceId.get(tagStyleSourceId);
-  const states: string[] = [];
-  for (const state of animatedStates) {
-    if (explicitStates?.has(state)) {
-      continue;
-    }
-    states.push(state);
-  }
-  return states;
 };
 
 export const getInstanceReducedMotionStates = ({
@@ -252,28 +215,45 @@ export const getInstanceReducedMotionStates = ({
   index: ReducedMotionIndex;
   styleSourceIds: readonly string[];
 }): string[] => {
-  // Only explicit reduced-motion declarations on instance style sources
-  // (tokens/local) can override animations on those sources. Tag rules have
-  // lower selector specificity and cannot override local/token animations.
-  const instanceExplicitStates = new Set<string>();
-  for (const styleSourceId of styleSourceIds) {
-    for (const state of index.explicitReducedMotionStatesByStyleSourceId.get(
-      styleSourceId
-    ) ?? []) {
-      instanceExplicitStates.add(state);
-    }
-  }
-
-  const instanceStates = new Set<string>();
-  for (const styleSourceId of styleSourceIds) {
-    for (const state of index.animatedStatesByStyleSourceId.get(
-      styleSourceId
-    ) ?? []) {
-      if (instanceExplicitStates.has(state) === false) {
-        instanceStates.add(state);
+  // Merge declarations in mixin cascade order (later style source wins for
+  // the same breakpoint, state, and property) matching NestingRule.
+  // Only explicit reduced-motion declarations on the passed style sources can
+  // override animations on those sources; tag rules stay lower specificity.
+  let effectiveEntries: Map<string, MotionDeclEntry> | undefined;
+  if (styleSourceIds.length === 1) {
+    effectiveEntries = index.motionEntriesByStyleSourceId.get(
+      styleSourceIds[0]
+    );
+  } else {
+    for (const styleSourceId of styleSourceIds) {
+      const sourceEntries =
+        index.motionEntriesByStyleSourceId.get(styleSourceId);
+      if (sourceEntries === undefined) {
+        continue;
+      }
+      effectiveEntries ??= new Map();
+      for (const [key, entry] of sourceEntries) {
+        effectiveEntries.set(key, entry);
       }
     }
   }
-
-  return Array.from(instanceStates);
+  if (effectiveEntries === undefined || effectiveEntries.size === 0) {
+    return [];
+  }
+  const animatedStates = new Set<string>();
+  const explicitStates = new Set<string>();
+  for (const { state, outcome } of effectiveEntries.values()) {
+    if (outcome === "explicit") {
+      explicitStates.add(state);
+    } else if (outcome === "animated") {
+      animatedStates.add(state);
+    }
+  }
+  const states: string[] = [];
+  for (const state of animatedStates) {
+    if (explicitStates.has(state) === false) {
+      states.push(state);
+    }
+  }
+  return states;
 };

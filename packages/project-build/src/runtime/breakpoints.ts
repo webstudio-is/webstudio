@@ -1,5 +1,101 @@
-import { compareMedia, equalMedia } from "@webstudio-is/css-engine";
+import { parseMediaQuery } from "@webstudio-is/css-data";
+import {
+  compareMedia,
+  equalMedia,
+  parseMediaQueryCondition,
+  type MediaConditionNode,
+} from "@webstudio-is/css-engine";
 import type { Breakpoint, Breakpoints } from "@webstudio-is/sdk";
+
+const formatNormalizedMediaFeature = (name: string, value: string | null) =>
+  value === null
+    ? name.trim()
+    : `${name.trim()}:${value.trim().replace(/\s*:\s*/g, ":")}`;
+
+const collectAndMediaFeatures = (
+  node: MediaConditionNode
+): Array<{ name: string; value: string | null }> | undefined => {
+  if (node.type === "feature") {
+    return [{ name: node.name, value: node.value }];
+  }
+  if (node.type === "logical" && node.operator === "and") {
+    const features: Array<{ name: string; value: string | null }> = [];
+    for (const operand of node.operands) {
+      const nested = collectAndMediaFeatures(operand);
+      if (nested === undefined) {
+        return undefined;
+      }
+      features.push(...nested);
+    }
+    return features;
+  }
+  return undefined;
+};
+
+export const normalizeMediaCondition = (
+  condition: string | undefined
+): string | undefined => {
+  if (condition === undefined) {
+    return undefined;
+  }
+  const trimmed = condition.trim();
+  if (trimmed === "") {
+    return "";
+  }
+  const parsed = parseMediaQueryCondition(trimmed);
+  if (parsed !== undefined && parsed.queries.length === 1) {
+    const [onlyQuery] = parsed.queries;
+    if (
+      onlyQuery.modifier === null &&
+      onlyQuery.mediaType === null &&
+      onlyQuery.condition !== null
+    ) {
+      const features = collectAndMediaFeatures(onlyQuery.condition);
+      if (features !== undefined && features.length > 0) {
+        const parsedOptions = parseMediaQueryToBreakpointOptions(trimmed);
+        if (parsedOptions?.condition !== undefined) {
+          return parsedOptions.condition;
+        }
+        return features
+          .map(({ name, value }) => formatNormalizedMediaFeature(name, value))
+          .join(" and ");
+      }
+    }
+  }
+  return trimmed.replace(/\s*:\s*/g, ":").replace(/\s+/g, " ");
+};
+
+export const parseMediaQueryToBreakpointOptions = (
+  mediaQuery: string
+): Pick<Breakpoint, "minWidth" | "maxWidth" | "condition"> | undefined => {
+  const parsed = parseMediaQuery(mediaQuery);
+  if (parsed === undefined) {
+    return undefined;
+  }
+  if (parsed.condition !== undefined) {
+    const conditionParts: string[] = [];
+    if (parsed.minWidth !== undefined) {
+      conditionParts.push(`min-width:${parsed.minWidth}px`);
+    }
+    if (parsed.maxWidth !== undefined) {
+      conditionParts.push(`max-width:${parsed.maxWidth}px`);
+    }
+    conditionParts.push(
+      parsed.condition
+        .trim()
+        .replace(/\s*:\s*/g, ":")
+        .replace(/\s+/g, " ")
+    );
+    return { condition: conditionParts.join(" and ") };
+  }
+  if (parsed.minWidth !== undefined || parsed.maxWidth !== undefined) {
+    return {
+      ...(parsed.minWidth !== undefined ? { minWidth: parsed.minWidth } : {}),
+      ...(parsed.maxWidth !== undefined ? { maxWidth: parsed.maxWidth } : {}),
+    };
+  }
+  return undefined;
+};
 
 export const maxBreakpoints = 8;
 

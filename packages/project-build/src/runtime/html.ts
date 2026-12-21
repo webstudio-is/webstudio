@@ -23,11 +23,11 @@ import {
   parseCssKeyframes,
   extractCssCustomProperties,
   parseClassBasedSelector,
-  parseMediaQuery,
   type ParsedStyleDecl,
   type ParsedClassSelector,
 } from "@webstudio-is/css-data";
 import { toKeyframesProperty } from "@webstudio-is/css-engine";
+import { parseMediaQueryToBreakpointOptions } from "./breakpoints";
 import { richTextContentTags } from "./content-model";
 import { setIsSubsetOf } from "./set-utils";
 import {
@@ -494,12 +494,9 @@ export const generateFragmentFromHtml = (
   // Parse all CSS and classify rules
   const { styles: allDecls } = parseCss(allCssText, allCssVars, allCssAst);
   const {
-    keyframes: parsedAllKeyframes,
+    keyframes: allKeyframes,
     unextractableNames: unextractableKeyframeNames,
   } = analyzeCssKeyframes(allCssText, allCssVars, {}, allCssAst);
-  const allKeyframes = parsedAllKeyframes.filter(
-    (kf) => unextractableKeyframeNames.has(kf.name) === false
-  );
   const { classRules, nestedClassRules, rootRules } = classifyRules(allDecls);
 
   // Track which class names are used by elements — IDs will be assigned later
@@ -989,32 +986,8 @@ export const generateFragmentFromHtml = (
     if (breakpoint === undefined) {
       return getBaseBreakpointId();
     }
-    const parsed = parseMediaQuery(breakpoint);
-    if (parsed === undefined) {
-      return undefined;
-    }
-    const hasWidth =
-      parsed.minWidth !== undefined || parsed.maxWidth !== undefined;
-    if (parsed.condition !== undefined) {
-      const conditionParts: string[] = [];
-      if (parsed.minWidth !== undefined) {
-        conditionParts.push(`min-width:${parsed.minWidth}px`);
-      }
-      if (parsed.maxWidth !== undefined) {
-        conditionParts.push(`max-width:${parsed.maxWidth}px`);
-      }
-      conditionParts.push(parsed.condition);
-      return getOrCreateBreakpoint({
-        condition: conditionParts.join(" and "),
-      });
-    }
-    if (hasWidth) {
-      return getOrCreateBreakpoint({
-        ...(parsed.minWidth !== undefined ? { minWidth: parsed.minWidth } : {}),
-        ...(parsed.maxWidth !== undefined ? { maxWidth: parsed.maxWidth } : {}),
-      });
-    }
-    return undefined;
+    const parsed = parseMediaQueryToBreakpointOptions(breakpoint);
+    return parsed === undefined ? undefined : getOrCreateBreakpoint(parsed);
   };
 
   for (const className of usedClassNames) {

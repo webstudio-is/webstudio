@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import {
   PanelContent,
   EnhancedTooltip,
@@ -11,7 +11,6 @@ import {
   type CssProperty,
   type StyleValue,
   type TupleValue,
-  type Unit,
   type VarValue,
 } from "@webstudio-is/css-engine";
 import {
@@ -21,22 +20,16 @@ import {
   YAxisIcon,
   ZAxisRotateIcon,
 } from "@webstudio-is/icons";
-import { CssValueInput } from "../css-value-input";
+import { CssValueInputContainer } from "../css-value-input";
 
 export type KeyframeStyleUpdateOptions = {
   isEphemeral?: boolean;
 };
 
-export type KeyframeIntermediateStyleValue = {
-  type: "intermediate";
-  value: string;
-  unit?: Unit;
-};
-
 const isTupleItem = (value: StyleValue): value is TupleValue["value"][number] =>
   value.type === "unit" || value.type === "var" || value.type === "unparsed";
 
-export const isSupportedTranslateValue = (
+const isSupportedAxisTuple = (
   value: StyleValue | undefined
 ): value is TupleValue =>
   value?.type === "tuple" &&
@@ -44,15 +37,7 @@ export const isSupportedTranslateValue = (
   value.value.length <= 2 &&
   value.value.every(isTupleItem);
 
-export const isSupportedScaleValue = (
-  value: StyleValue | undefined
-): value is TupleValue =>
-  value?.type === "tuple" &&
-  value.value.length >= 1 &&
-  value.value.length <= 2 &&
-  value.value.every(isTupleItem);
-
-export const isSupportedRotateValue = (
+const isSupportedRotateValue = (
   value: StyleValue | undefined
 ): value is TupleValue =>
   value?.type === "tuple" &&
@@ -68,9 +53,8 @@ export const isHandledByAnimationTransforms = (
   }
   switch (property) {
     case "translate":
-      return isSupportedTranslateValue(value);
     case "scale":
-      return isSupportedScaleValue(value);
+      return isSupportedAxisTuple(value);
     case "rotate":
       return isSupportedRotateValue(value);
     case "opacity":
@@ -129,85 +113,6 @@ const areScaleAxesEqual = (left: StyleValue, right: StyleValue) => {
 // gap linked gap
 const CONTROLS_GAP = 4 + 16 + 4;
 
-const TransformValueInput = ({
-  property,
-  styleSource,
-  icon,
-  disabled,
-  getOptions,
-  value,
-  onUpdate,
-  onDelete,
-}: {
-  property: CssProperty;
-  styleSource: "local" | "default";
-  icon?: ReactNode;
-  disabled?: boolean;
-  getOptions: () => Array<VarValue>;
-  value: StyleValue;
-  onUpdate: (style: StyleValue, options?: KeyframeStyleUpdateOptions) => void;
-  onDelete: (options?: KeyframeStyleUpdateOptions) => void;
-}) => {
-  const [intermediateValue, setIntermediateValue] = useState<
-    StyleValue | KeyframeIntermediateStyleValue
-  >();
-
-  return (
-    <CssValueInput
-      property={property}
-      styleSource={styleSource}
-      icon={icon}
-      disabled={disabled}
-      getOptions={getOptions}
-      value={value}
-      intermediateValue={intermediateValue}
-      onChange={(styleValue) => {
-        if (disabled) {
-          return;
-        }
-        setIntermediateValue(styleValue);
-        if (styleValue === undefined) {
-          onDelete({ isEphemeral: true });
-          return;
-        }
-        if (styleValue.type !== "intermediate") {
-          onUpdate(styleValue, { isEphemeral: true });
-        }
-      }}
-      onHighlight={(styleValue) => {
-        if (disabled) {
-          return;
-        }
-        if (styleValue !== undefined) {
-          onUpdate(styleValue, { isEphemeral: true });
-        } else {
-          onDelete({ isEphemeral: true });
-        }
-      }}
-      onChangeComplete={(event) => {
-        if (disabled) {
-          return;
-        }
-        onUpdate(event.value, { isEphemeral: false });
-        setIntermediateValue(undefined);
-      }}
-      onAbort={() => {
-        if (disabled) {
-          return;
-        }
-        onDelete({ isEphemeral: true });
-      }}
-      onReset={() => {
-        if (disabled) {
-          return;
-        }
-        setIntermediateValue(undefined);
-        onDelete();
-      }}
-    />
-  );
-};
-
 export const AnimationTransforms = ({
   styles,
   disabled,
@@ -228,10 +133,10 @@ export const AnimationTransforms = ({
     options?: KeyframeStyleUpdateOptions
   ) => void;
 }) => {
-  const supportedTranslate = isSupportedTranslateValue(styles.translate)
+  const supportedTranslate = isSupportedAxisTuple(styles.translate)
     ? styles.translate
     : undefined;
-  const supportedScale = isSupportedScaleValue(styles.scale)
+  const supportedScale = isSupportedAxisTuple(styles.scale)
     ? styles.scale
     : undefined;
   const supportedRotate = isSupportedRotateValue(styles.rotate)
@@ -263,7 +168,7 @@ export const AnimationTransforms = ({
     rotateZ = supportedRotate.value[0];
   }
   const handleTranslateDelete =
-    (axis: "x" | "y") => (options?: { isEphemeral?: boolean }) => {
+    (axis: "x" | "y") => (options?: KeyframeStyleUpdateOptions) => {
       if (options?.isEphemeral === true) {
         onDelete("translate", options);
         return;
@@ -281,7 +186,7 @@ export const AnimationTransforms = ({
     };
 
   const handleScaleDelete =
-    (axis: "x" | "y") => (options?: { isEphemeral?: boolean }) => {
+    (axis: "x" | "y") => (options?: KeyframeStyleUpdateOptions) => {
       if (options?.isEphemeral === true) {
         onDelete("scale", options);
         return;
@@ -317,7 +222,7 @@ export const AnimationTransforms = ({
           Translate
         </ResettableLabel>
         <Grid columns={2} css={{ gap: CONTROLS_GAP }}>
-          <TransformValueInput
+          <CssValueInputContainer
             property="translate"
             styleSource={supportedTranslate !== undefined ? "local" : "default"}
             icon={<XAxisIcon />}
@@ -336,7 +241,7 @@ export const AnimationTransforms = ({
             }}
             onDelete={handleTranslateDelete("x")}
           />
-          <TransformValueInput
+          <CssValueInputContainer
             property="translate"
             styleSource={supportedTranslate !== undefined ? "local" : "default"}
             icon={<YAxisIcon />}
@@ -375,7 +280,7 @@ export const AnimationTransforms = ({
           align="center"
           css={{ gridTemplateColumns: "1fr 16px 1fr" }}
         >
-          <TransformValueInput
+          <CssValueInputContainer
             property="scale"
             styleSource={supportedScale !== undefined ? "local" : "default"}
             icon={<XAxisIcon />}
@@ -416,7 +321,7 @@ export const AnimationTransforms = ({
               }}
             />
           </EnhancedTooltip>
-          <TransformValueInput
+          <CssValueInputContainer
             property="scale"
             styleSource={supportedScale !== undefined ? "local" : "default"}
             icon={<YAxisIcon />}
@@ -451,7 +356,7 @@ export const AnimationTransforms = ({
           >
             Rotate
           </ResettableLabel>
-          <TransformValueInput
+          <CssValueInputContainer
             property="rotate"
             styleSource={supportedRotate !== undefined ? "local" : "default"}
             icon={<ZAxisRotateIcon />}
@@ -491,7 +396,7 @@ export const AnimationTransforms = ({
           >
             Opacity
           </ResettableLabel>
-          <TransformValueInput
+          <CssValueInputContainer
             property="opacity"
             styleSource={styles.opacity ? "local" : "default"}
             disabled={disabled}

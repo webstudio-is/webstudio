@@ -33,12 +33,32 @@ import { descendantComponent, rootComponent } from "./core-metas";
 import {
   buildReducedMotionIndex,
   getInstanceReducedMotionStates,
-  getTagReducedMotionStates,
   REDUCED_MOTION_MEDIA_CONDITION,
 } from "./reduced-motion";
 
 const REDUCED_MOTION_BREAKPOINT_ID = "__ws_reduced_motion__";
 const ANIMATION_NONE_VALUE = { type: "keyword", value: "none" } as const;
+
+const addReducedMotionNoneRule = (
+  sheet: StyleSheetRegular,
+  selector: string,
+  states: readonly string[],
+  descendantSuffix?: string
+): NestingRule | undefined => {
+  if (states.length === 0) {
+    return undefined;
+  }
+  const rule = sheet.addNestingRule(selector, descendantSuffix);
+  for (const state of states) {
+    rule.setDeclaration({
+      breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
+      selector: state,
+      property: "animation-name",
+      value: ANIMATION_NONE_VALUE,
+    });
+  }
+  return rule;
+};
 
 type RenderableKeyframesStyleDecl = StyleDecl & {
   property: KeyframesProperty;
@@ -333,14 +353,23 @@ export const generateCss = ({
   });
 
   for (const source of styleSources.values()) {
-    if (source.type === "tag") {
-      const rule = tagStyleSheet.addNestingRule(source.tag);
-      rule.applyMixins([source.id]);
-      const explicitRule = tagExplicitReducedMotionSheet.addNestingRule(
-        source.tag
-      );
-      explicitRule.applyMixins([source.id]);
+    if (source.type !== "tag") {
+      continue;
     }
+    const rule = tagStyleSheet.addNestingRule(source.tag);
+    rule.applyMixins([source.id]);
+    const explicitRule = tagExplicitReducedMotionSheet.addNestingRule(
+      source.tag
+    );
+    explicitRule.applyMixins([source.id]);
+    addReducedMotionNoneRule(
+      tagReducedMotionSheet,
+      source.tag,
+      getInstanceReducedMotionStates({
+        index: reducedMotionIndex,
+        styleSourceIds: [source.id],
+      })
+    );
   }
 
   const classes = new Map<Instance["id"], string[]>();
@@ -380,22 +409,14 @@ export const generateCss = ({
       const explicitRule =
         userExplicitReducedMotionSheet.addNestingRule(`:root`);
       explicitRule.applyMixins(values);
-      const rootReducedMotionStates = getInstanceReducedMotionStates({
-        index: reducedMotionIndex,
-        styleSourceIds: values,
-      });
-      if (rootReducedMotionStates.length > 0) {
-        const reducedMotionRule =
-          userReducedMotionSheet.addNestingRule(`:root`);
-        for (const state of rootReducedMotionStates) {
-          reducedMotionRule.setDeclaration({
-            breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
-            selector: state,
-            property: "animation-name",
-            value: ANIMATION_NONE_VALUE,
-          });
-        }
-      }
+      addReducedMotionNoneRule(
+        userReducedMotionSheet,
+        `:root`,
+        getInstanceReducedMotionStates({
+          index: reducedMotionIndex,
+          styleSourceIds: values,
+        })
+      );
       // avoid storing in instanceByRule to prevent conversion into atomic styles
       continue;
     }
@@ -435,45 +456,17 @@ export const generateCss = ({
     explicitRule.applyMixins(values);
     explicitReducedMotionInstanceByRule.set(explicitRule, instanceId);
 
-    const reducedMotionStates = getInstanceReducedMotionStates({
-      index: reducedMotionIndex,
-      styleSourceIds: values,
-    });
-    if (reducedMotionStates.length > 0) {
-      const reducedMotionRule = userReducedMotionSheet.addNestingRule(
-        `.${className}`,
-        descendantSuffix
-      );
-      for (const state of reducedMotionStates) {
-        reducedMotionRule.setDeclaration({
-          breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
-          selector: state,
-          property: "animation-name",
-          value: ANIMATION_NONE_VALUE,
-        });
-      }
-      reducedMotionInstanceByRule.set(reducedMotionRule, instanceId);
-    }
-  }
-
-  for (const source of styleSources.values()) {
-    if (source.type !== "tag") {
-      continue;
-    }
-    const reducedMotionStates = getTagReducedMotionStates(
-      reducedMotionIndex,
-      source.id
+    const reducedMotionRule = addReducedMotionNoneRule(
+      userReducedMotionSheet,
+      `.${className}`,
+      getInstanceReducedMotionStates({
+        index: reducedMotionIndex,
+        styleSourceIds: values,
+      }),
+      descendantSuffix
     );
-    if (reducedMotionStates.length > 0) {
-      const tagRule = tagReducedMotionSheet.addNestingRule(source.tag);
-      for (const state of reducedMotionStates) {
-        tagRule.setDeclaration({
-          breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
-          selector: state,
-          property: "animation-name",
-          value: ANIMATION_NONE_VALUE,
-        });
-      }
+    if (reducedMotionRule !== undefined) {
+      reducedMotionInstanceByRule.set(reducedMotionRule, instanceId);
     }
   }
 

@@ -8,7 +8,7 @@ import {
   type StyleValue,
   type VarValue,
 } from "@webstudio-is/css-engine";
-import { parseCssValue } from "./parse-css-value";
+import { parseCssValue, parseCssValueAst } from "./parse-css-value";
 
 export type AnimationRewritableProperty = "animation" | "animation-name";
 
@@ -69,25 +69,6 @@ export const getAnimationRewritableProperty = (
     return hyphenated;
   }
   return undefined;
-};
-
-const parseValueAst = (input: string): csstree.Value | undefined => {
-  let hasParseError = false;
-  try {
-    const ast = csstree.parse(input, {
-      context: "value",
-      positions: true,
-      onParseError: () => {
-        hasParseError = true;
-      },
-    });
-    if (hasParseError || ast.type !== "Value") {
-      return undefined;
-    }
-    return ast;
-  } catch {
-    return undefined;
-  }
 };
 
 const splitCommaSeparatedSegments = (
@@ -206,7 +187,7 @@ export const parseAnimationNameValue = (input: string): string | undefined => {
   if (input.trim() === "") {
     return undefined;
   }
-  const ast = parseValueAst(input);
+  const ast = parseCssValueAst(input);
   if (ast === undefined) {
     return undefined;
   }
@@ -373,7 +354,7 @@ const findAnimationNameNodes = (
   if (input.trim() === "") {
     return [];
   }
-  const ast = parseValueAst(input);
+  const ast = parseCssValueAst(input, { positions: true });
   if (ast === undefined) {
     return [];
   }
@@ -745,7 +726,7 @@ export const splitAnimationStyleValueLayers = (
     return [value];
   }
   if (value.type === "unparsed") {
-    const ast = parseValueAst(value.value);
+    const ast = parseCssValueAst(value.value, { positions: true });
     if (ast === undefined) {
       return value.value.trim() === "" ? [] : [value];
     }

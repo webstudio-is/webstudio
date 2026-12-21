@@ -2,7 +2,6 @@
 // should be placed. Put insert target resolution and insertion commands here,
 // while fragment cloning stays in fragment.ts and existing-instance moves stay
 // in mutation.ts.
-import equal from "fast-deep-equal";
 import invariant from "tiny-invariant";
 import {
   type Prop,
@@ -33,11 +32,7 @@ import {
 import { $instances, $project, $props } from "../sync/data-stores";
 import { getInstanceLabel } from "~/builder/shared/instance-label";
 import { builderApi } from "../builder-api";
-import {
-  getConflictKeyframeNames,
-  getRootKeyframesSnapshot,
-  promptRootStyleConflicts,
-} from "../resolve-root-style-conflicts";
+import { promptStableRootStyleConflicts } from "../resolve-root-style-conflicts";
 import {
   canCommitWebstudioData,
   executeRuntimeMutation,
@@ -181,7 +176,7 @@ const isValidTargetSelectorChain = ({
   return true;
 };
 
-const resolveComponentInsertRootKeyframeConflicts = async ({
+const resolveComponentInsertRootKeyframeConflicts = ({
   component,
   target,
   initialProjectId,
@@ -191,88 +186,47 @@ const resolveComponentInsertRootKeyframeConflicts = async ({
   target: NonNullable<ReturnType<typeof getComponentInsertTarget>>;
   initialProjectId: string | undefined;
   initialPageId: string | undefined;
-}): Promise<
-  | {
-      status: "proceed";
-      resolution: FragmentRootStyleConflictResolution | undefined;
-    }
-  | { status: "abort" }
-> => {
+}) => {
   const initialData = getWebstudioData();
   const initialSelectorInstanceIds = target.parentSelector.filter(
     (instanceId) => initialData.instances.has(instanceId)
   );
-  let targetData = initialData;
-  let conflicts = detectComponentInsertRootKeyframeConflicts(
-    targetData,
-    {
-      parentInstanceId: target.parentInstanceId,
-      component,
-      tag: target.tag,
+  return promptStableRootStyleConflicts({
+    initialData,
+    source: "component",
+    getLatestData: () => {
+      if (
+        canCommitWebstudioData() === false ||
+        $project.get()?.id !== initialProjectId ||
+        $selectedPage.get()?.id !== initialPageId
+      ) {
+        return undefined;
+      }
+      const latestData = getWebstudioData();
+      if (
+        isValidTargetSelectorChain({
+          selectorInstanceIds: initialSelectorInstanceIds,
+          parentInstanceId: target.parentInstanceId,
+          instances: latestData.instances,
+          selectedPageRootInstanceId: $selectedPage.get()?.rootInstanceId,
+        }) === false
+      ) {
+        onMissingTarget();
+        return undefined;
+      }
+      return latestData;
     },
-    builderRuntimeContext
-  );
-
-  while (conflicts.length > 0) {
-    const shownKeyframesSnapshot = getRootKeyframesSnapshot(
-      targetData,
-      getConflictKeyframeNames(conflicts)
-    );
-    const dialogResult = await promptRootStyleConflicts({
-      conflicts,
-      breakpoints: targetData.breakpoints,
-      allowKeepBoth: true,
-      source: "component",
-    });
-    if (dialogResult === "cancel" || dialogResult == null) {
-      return { status: "abort" };
-    }
-    if (
-      canCommitWebstudioData() === false ||
-      $project.get()?.id !== initialProjectId ||
-      $selectedPage.get()?.id !== initialPageId
-    ) {
-      return { status: "abort" };
-    }
-    const latestData = getWebstudioData();
-    if (
-      isValidTargetSelectorChain({
-        selectorInstanceIds: initialSelectorInstanceIds,
-        parentInstanceId: target.parentInstanceId,
-        instances: latestData.instances,
-        selectedPageRootInstanceId: $selectedPage.get()?.rootInstanceId,
-      }) === false
-    ) {
-      onMissingTarget();
-      return { status: "abort" };
-    }
-    const latestConflicts = detectComponentInsertRootKeyframeConflicts(
-      latestData,
-      {
-        parentInstanceId: target.parentInstanceId,
-        component,
-        tag: target.tag,
-      },
-      builderRuntimeContext
-    );
-    if (latestConflicts.length === 0) {
-      return { status: "proceed", resolution: undefined };
-    }
-    const latestKeyframesSnapshot = getRootKeyframesSnapshot(
-      latestData,
-      getConflictKeyframeNames(latestConflicts)
-    );
-    if (
-      equal(conflicts, latestConflicts) &&
-      equal(shownKeyframesSnapshot, latestKeyframesSnapshot)
-    ) {
-      return { status: "proceed", resolution: dialogResult };
-    }
-    targetData = latestData;
-    conflicts = latestConflicts;
-  }
-
-  return { status: "proceed", resolution: undefined };
+    detectConflicts: (targetData) =>
+      detectComponentInsertRootKeyframeConflicts(
+        targetData,
+        {
+          parentInstanceId: target.parentInstanceId,
+          component,
+          tag: target.tag,
+        },
+        builderRuntimeContext
+      ),
+  });
 };
 
 export const insertWebstudioComponentAt = async (

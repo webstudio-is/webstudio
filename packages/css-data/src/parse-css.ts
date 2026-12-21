@@ -10,6 +10,7 @@ import {
   type KeyframeItem,
 } from "@webstudio-is/css-engine";
 import {
+  isValidDeclaration,
   parseCssValue as parseCssValueLonghand,
   parseCssVar,
   isValidCustomPropertyValue,
@@ -119,7 +120,7 @@ export const extractKeyframesNameToken = (
   return undefined;
 };
 
-const parseValidatedCssStylesheet = (
+export const parseValidatedCssStylesheet = (
   css: string
 ): {
   ast?: csstree.StyleSheet;
@@ -193,13 +194,6 @@ const parseValidatedCssStylesheet = (
       },
     };
   }
-};
-
-export const parseValidatedCssAst = (
-  css: string
-): { ast?: csstree.StyleSheet; error?: CssSyntaxError } => {
-  const { ast, error } = parseValidatedCssStylesheet(css);
-  return { ast, error };
 };
 
 export const getCssSyntaxErrorDetails = (
@@ -296,6 +290,11 @@ const normalizeProperty = (property: string): CssProperty => {
   // remove old or unexpected prefixes
   return property.replace(prefixRegex, "") as CssProperty;
 };
+
+const normalizeDeclarationProperty = (property: string): CssProperty =>
+  normalizeProperty(
+    property.startsWith("--") ? property : property.toLowerCase()
+  );
 
 /**
  * Store prefixed properties without change
@@ -1174,7 +1173,7 @@ const parseDeclarationNode = (
     errors: string[];
   }
 ): Map<CssProperty, StyleValue> | undefined => {
-  const property = normalizeProperty(node.property);
+  const property = normalizeDeclarationProperty(node.property);
   const stringValue = getDeclarationStringValue(property, node, css);
 
   let parsedCss: Map<CssProperty, StyleValue>;
@@ -1267,7 +1266,7 @@ const collectCustomProperties = (
       if (node.type !== "Declaration") {
         return;
       }
-      const prop = normalizeProperty(node.property);
+      const prop = normalizeDeclarationProperty(node.property);
       if (prop.startsWith("--")) {
         const value = getRawDeclarationValue(css, node);
         if (value !== undefined && isValidCustomPropertyValue(value)) {
@@ -1909,6 +1908,80 @@ export const getSupportedKeyframesName = (
   node: csstree.Atrule
 ): string | undefined => validateKeyframesAtruleStructure(node)?.name;
 
+export const parseKeyframeStopDeclarations = (
+  declarations: ReadonlyArray<csstree.Declaration>,
+  cssVars: Map<string, string> = new Map(),
+  options: {
+    css?: string;
+    preserveShorthandVariables?: boolean;
+    onError?: (error: {
+      node: csstree.Declaration;
+      property: CssProperty;
+      message?: string;
+    }) => void;
+  } = {}
+): Record<string, StyleValue> => {
+  const styles: Record<string, StyleValue> = {};
+  if (declarations.length === 0) {
+    return styles;
+  }
+  const { css, preserveShorthandVariables = true, onError } = options;
+
+  // Pre-collect stop-local custom properties for var() resolution in shorthands.
+  const stopCustomProperties = new Map<string, string>();
+  for (const decl of declarations) {
+    const prop = normalizeDeclarationProperty(decl.property);
+    if (prop.startsWith("--")) {
+      const rawValue =
+        getRawDeclarationValue(css, decl) ??
+        csstree.generate(decl.value).trim();
+      if (isValidCustomPropertyValue(rawValue)) {
+        stopCustomProperties.set(prop, normalizeCustomPropertyValue(rawValue));
+      }
+    }
+  }
+
+  for (const decl of declarations) {
+    const declProp = normalizeDeclarationProperty(decl.property);
+    if (shorthandSet.has(declProp)) {
+      const rawValue = csstree.generate(decl.value).trim();
+      if (rawValue !== "" && !isValidDeclaration(declProp, rawValue)) {
+        onError?.({ node: decl, property: declProp });
+        continue;
+      }
+    }
+    const messages: string[] = [];
+    const parsedDecl = parseDeclarationNode(decl, {
+      css,
+      customProperties: stopCustomProperties,
+      cssVars,
+      preserveShorthandVariables,
+      errors: messages,
+    });
+    if (parsedDecl !== undefined) {
+      if (parsedDecl.size === 0 && messages.length === 0) {
+        onError?.({ node: decl, property: declProp });
+      }
+      for (const [prop, value] of parsedDecl) {
+        const normalizedProp = normalizeDeclarationProperty(prop);
+        if (value.type === "invalid" || value.type === "guaranteedInvalid") {
+          onError?.({ node: decl, property: normalizedProp });
+          if (value.type === "guaranteedInvalid") {
+            styles[normalizedProp] = value;
+          }
+        } else {
+          styles[normalizedProp] = value;
+        }
+      }
+    }
+    for (const message of messages) {
+      onError?.({ node: decl, property: declProp, message });
+    }
+  }
+
+  return styles;
+};
+
 const parseKeyframesAtruleWithErrors = (
   node: csstree.Atrule,
   cssVars: Map<string, string>,
@@ -1923,54 +1996,19 @@ const parseKeyframesAtruleWithErrors = (
 
   const stylesByOffset = new Map<number, Record<string, StyleValue>>();
   for (const { offsets, declarations } of structure.stops) {
-    const stopStyles: Record<string, StyleValue> = {};
-    if (declarations.length > 0) {
-      // Pre-collect stop-local custom properties for var() resolution in shorthands.
-      const stopCustomProperties = new Map<string, string>();
-      for (const decl of declarations) {
-        const prop = normalizeProperty(decl.property);
-        if (prop.startsWith("--")) {
-          const rawValue =
-            getRawDeclarationValue(css, decl) ??
-            csstree.generate(decl.value).trim();
-          if (isValidCustomPropertyValue(rawValue)) {
-            stopCustomProperties.set(
-              prop,
-              normalizeCustomPropertyValue(rawValue)
-            );
-          }
-        }
-      }
-      const localErrors: string[] = [];
-      for (const decl of declarations) {
-        const parsedDecl = parseDeclarationNode(decl, {
-          css,
-          customProperties: stopCustomProperties,
-          cssVars,
-          preserveShorthandVariables,
-          errors: localErrors,
-        });
-        if (parsedDecl === undefined) {
-          continue;
-        }
-        for (const [prop, value] of parsedDecl) {
-          const normalizedProp = normalizeProperty(prop);
-          if (value.type === "invalid" || value.type === "guaranteedInvalid") {
-            stopErrors?.push(
-              `Invalid CSS value for property "${normalizedProp}" in @keyframes`
-            );
-            if (value.type === "guaranteedInvalid") {
-              stopStyles[normalizedProp] = value;
-            }
-          } else {
-            stopStyles[normalizedProp] = value;
-          }
-        }
-      }
-      if (stopErrors !== undefined && localErrors.length > 0) {
-        stopErrors.push(...localErrors);
-      }
-    }
+    const stopStyles = parseKeyframeStopDeclarations(declarations, cssVars, {
+      css,
+      preserveShorthandVariables,
+      onError:
+        stopErrors === undefined
+          ? undefined
+          : ({ property, message }) => {
+              stopErrors.push(
+                message ??
+                  `Invalid CSS value for property "${property}" in @keyframes`
+              );
+            },
+    });
 
     for (const offset of offsets) {
       const existing = stylesByOffset.get(offset);
@@ -1992,22 +2030,6 @@ const parseKeyframesAtruleWithErrors = (
       value: keyframes,
     },
   };
-};
-
-export const parseKeyframesAtrule = (
-  node: csstree.Atrule,
-  cssVars: Map<string, string> = new Map(),
-  options: { preserveShorthandVariables?: boolean } = {}
-): { name: string; value: KeyframesValue } | undefined => {
-  const stopErrors: string[] = [];
-  const parsed = parseKeyframesAtruleWithErrors(
-    node,
-    cssVars,
-    undefined,
-    stopErrors,
-    options.preserveShorthandVariables ?? true
-  );
-  return stopErrors.length > 0 ? undefined : parsed;
 };
 
 const isValidStrictMediaBreakpoint = (mediaQuery: string): boolean => {

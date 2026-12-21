@@ -62,7 +62,11 @@ CSS Transitions work best for:
 - Color changes
 - Simple transforms (scale, rotate)
 
-For complex, multi-step animations or scroll-driven effects, use the Animation Group component instead.
+For complex, multi-step animations or scroll-driven effects, use [CSS keyframes](css-keyframes.md) or the Animation Group component instead.
+
+## CSS keyframes and animations
+
+For reusable CSS `@keyframes` animations—such as entrance, exit, and interactive component states—author named definitions in the **Keyframes** section on **Global Root**, then apply them with per-element playback settings in the Style Panel's **Animations** section. See [CSS keyframes](css-keyframes.md).
 
 ---
 
@@ -74,4 +78,5 @@ The Webstudio Animation Engine is designed to make animations accessible yet pow
 - [Text Animation](../core-components/text-animation.md) – Animate text by words or characters
 - [Stagger Animation](../core-components/stagger-animation.md) – Create cascading animation effects
 - [Video Animation](../core-components/video-animation.md) – Control video playback on scroll
+- [CSS keyframes](css-keyframes.md) – Author reusable `@keyframes` on Global Root and apply animation entries
 - [Transforms](transforms.md) – Rotate, scale, skew, and translate elements

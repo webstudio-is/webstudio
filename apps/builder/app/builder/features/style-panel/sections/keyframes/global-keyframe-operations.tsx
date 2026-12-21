@@ -17,7 +17,6 @@ import {
 } from "@webstudio-is/css-data";
 import {
   getKeyframesName,
-  isKeyframesProperty,
   isStatelessKeyframesState,
   toKeyframesProperty,
   type KeyframesProperty,
@@ -25,13 +24,18 @@ import {
 } from "@webstudio-is/css-engine";
 import {
   getHtmlTagFromInstance,
+  getStyleDeclKey,
   ROOT_INSTANCE_ID,
   type Breakpoint,
   type Instance,
   type StyleDecl,
   type StyleSource,
 } from "@webstudio-is/sdk";
-import { isStyleSourceLocked } from "@webstudio-is/project-build/runtime";
+import {
+  getRootLocalStyleSourceIds,
+  isKeyframesDecl,
+  isStyleSourceLocked,
+} from "@webstudio-is/project-build/runtime";
 import { $ephemeralStyles } from "~/canvas/stores";
 import {
   executeRuntimeMutationSequence,
@@ -46,10 +50,7 @@ import {
   $styleSources,
   $styles,
 } from "~/shared/sync/data-stores";
-import {
-  doesBreakpointApplyTo,
-  getRootLocalStyleSourceIds,
-} from "../../shared/model";
+import { doesBreakpointApplyTo } from "../../shared/model";
 import {
   InstanceList,
   showInstance,
@@ -74,10 +75,7 @@ export type PendingKeyframeRemoval = {
   references: KeyframeReferences[];
 };
 
-export const getInstanceIdsByStyleSourceId = (): Map<
-  string,
-  Set<Instance["id"]>
-> => {
+const getInstanceIdsByStyleSourceId = (): Map<string, Set<Instance["id"]>> => {
   const instances = $instances.get();
   const props = $props.get();
   const propsIndex = $propsIndex.get();
@@ -126,7 +124,7 @@ export const getInstanceIdsByStyleSourceId = (): Map<
   return instanceIdsByStyleSourceId;
 };
 
-export const getKeyframeReferences = (
+const getKeyframeReferences = (
   styles: ReadonlyMap<string, StyleDecl>,
   styleSources: ReadonlyMap<string, StyleSource>,
   breakpoints: ReadonlyMap<string, Breakpoint>,
@@ -167,9 +165,7 @@ export const getAllRootKeyframeNames = (
     if (
       rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
       breakpoints.has(styleDecl.breakpointId) &&
-      isKeyframesProperty(styleDecl.property) &&
-      styleDecl.value.type === "keyframes" &&
-      isStatelessKeyframesState(styleDecl.state)
+      isKeyframesDecl(styleDecl)
     ) {
       names.add(getKeyframesName(styleDecl.property));
     }
@@ -177,39 +173,80 @@ export const getAllRootKeyframeNames = (
   return names;
 };
 
-export const hasOtherApplicableRootKeyframeDefinition = ({
+export const partitionKeyframeRemovalReferences = ({
+  properties,
   styles,
+  styleSources,
   rootLocalStyleSourceIds,
   breakpoints,
+  styleSourceId,
   selectedBreakpointId,
-  property,
-  excludedKey,
 }: {
+  properties: readonly KeyframesProperty[];
   styles: ReadonlyMap<string, StyleDecl>;
+  styleSources: ReadonlyMap<string, StyleSource>;
   rootLocalStyleSourceIds: ReadonlySet<string>;
   breakpoints: ReadonlyMap<string, Breakpoint>;
+  styleSourceId: StyleSource["id"];
   selectedBreakpointId: Breakpoint["id"];
-  property: KeyframesProperty;
-  excludedKey: string;
-}): boolean => {
-  for (const [key, styleDecl] of styles) {
-    if (
-      key !== excludedKey &&
-      rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
-      styleDecl.property === property &&
-      styleDecl.value.type === "keyframes" &&
-      styleDecl.value.hidden !== true &&
-      isStatelessKeyframesState(styleDecl.state) &&
-      doesBreakpointApplyTo(
-        styleDecl.breakpointId,
-        selectedBreakpointId,
-        breakpoints
-      )
-    ) {
-      return true;
+}): {
+  referencedProperties: KeyframesProperty[];
+  unreferencedProperties: KeyframesProperty[];
+  references: KeyframeReferences[];
+} => {
+  const hasOtherApplicableDefinition = (
+    property: KeyframesProperty,
+    excludedKey: string
+  ): boolean => {
+    for (const [key, styleDecl] of styles) {
+      if (
+        key !== excludedKey &&
+        rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
+        isKeyframesDecl(styleDecl) &&
+        styleDecl.property === property &&
+        styleDecl.value.hidden !== true &&
+        doesBreakpointApplyTo(
+          styleDecl.breakpointId,
+          selectedBreakpointId,
+          breakpoints
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  let instanceIdsByStyleSourceId: Map<string, Set<Instance["id"]>> | undefined;
+  const referencedProperties: KeyframesProperty[] = [];
+  const unreferencedProperties: KeyframesProperty[] = [];
+  const references: KeyframeReferences[] = [];
+  for (const property of properties) {
+    const excludedKey = getStyleDeclKey({
+      styleSourceId,
+      breakpointId: selectedBreakpointId,
+      state: undefined,
+      property,
+    });
+    if (hasOtherApplicableDefinition(property, excludedKey)) {
+      unreferencedProperties.push(property);
+      continue;
+    }
+    instanceIdsByStyleSourceId ??= getInstanceIdsByStyleSourceId();
+    const keyframeRefs = getKeyframeReferences(
+      styles,
+      styleSources,
+      breakpoints,
+      getKeyframesName(property),
+      instanceIdsByStyleSourceId
+    );
+    if (keyframeRefs.count > 0) {
+      referencedProperties.push(property);
+      references.push(keyframeRefs);
+    } else {
+      unreferencedProperties.push(property);
     }
   }
-  return false;
+  return { referencedProperties, unreferencedProperties, references };
 };
 
 export const renameGlobalKeyframeAcrossProject = (
@@ -222,7 +259,7 @@ export const renameGlobalKeyframeAcrossProject = (
   const styleSourceSelections = $styleSourceSelections.get();
   const instances = $instances.get();
   const rootLocalStyleSourceIds = new Set(
-    getRootLocalStyleSourceIds(styleSourceSelections, styleSources)
+    getRootLocalStyleSourceIds({ styleSources, styleSourceSelections })
   );
   const oldProperty = toKeyframesProperty(oldName);
   const newProperty = toKeyframesProperty(newName);
@@ -233,9 +270,8 @@ export const renameGlobalKeyframeAcrossProject = (
     if (
       rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
       breakpoints.has(styleDecl.breakpointId) &&
-      styleDecl.property === oldProperty &&
-      styleDecl.value.type === "keyframes" &&
-      isStatelessKeyframesState(styleDecl.state)
+      isKeyframesDecl(styleDecl) &&
+      styleDecl.property === oldProperty
     ) {
       const styleSource = styleSources.get(styleDecl.styleSourceId);
       if (styleSource === undefined) {

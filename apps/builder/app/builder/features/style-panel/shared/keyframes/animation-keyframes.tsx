@@ -23,12 +23,11 @@ import {
 import { MinusIcon, PlusIcon } from "@webstudio-is/icons";
 import type { AnimationKeyframe } from "@webstudio-is/sdk";
 import { LocalStyleBlockEditor } from "~/builder/shared/css-editor/local-style-block-editor";
-import { CssValueInput } from "../css-value-input";
+import { CssValueInput, type IntermediateStyleValue } from "../css-value-input";
 import { findInsertionIndex, moveItem } from "./keyframe-helpers";
 import {
   AnimationTransforms,
   isHandledByAnimationTransforms,
-  type KeyframeIntermediateStyleValue,
 } from "./animation-transforms";
 import { EasingInput } from "./easing-input";
 
@@ -56,7 +55,7 @@ const OffsetInput = ({
   onChange: (value: number | undefined) => void;
 }) => {
   const [intermediateValue, setIntermediateValue] = useState<
-    StyleValue | KeyframeIntermediateStyleValue
+    StyleValue | IntermediateStyleValue
   >();
 
   return (

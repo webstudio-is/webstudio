@@ -7,8 +7,7 @@ import {
   compareMedia,
   getKeyframesName,
   hyphenateProperty,
-  isKeyframesProperty,
-  isStatelessKeyframesState,
+  toKeyframesProperty,
   toValue,
   toVarFallback,
   type CssProperty,
@@ -17,7 +16,11 @@ import {
   type StyleValue,
   type VarValue,
 } from "@webstudio-is/css-engine";
-import { isBaseWidthBreakpoint } from "@webstudio-is/project-build/runtime";
+import {
+  getRootLocalStyleSourceIds,
+  isBaseWidthBreakpoint,
+  isKeyframesDecl,
+} from "@webstudio-is/project-build/runtime";
 import {
   getHtmlTagFromInstance,
   ROOT_INSTANCE_ID,
@@ -417,14 +420,6 @@ export type GlobalKeyframe = {
   declaration: ComputedStyleDecl;
 };
 
-export const getRootLocalStyleSourceIds = (
-  styleSourceSelections: ReadonlyMap<string, { values: string[] }>,
-  styleSources: ReadonlyMap<string, { type: string }>
-): string[] =>
-  (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []).filter(
-    (id) => styleSources.get(id)?.type === "local"
-  );
-
 export const $globalKeyframes = computed(
   [
     $styleObjectModel,
@@ -450,10 +445,10 @@ export const $globalKeyframes = computed(
   ): GlobalKeyframe[] => {
     const allRootStyleSourceOrder =
       styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? [];
-    const rootLocalStyleSourceOrder = getRootLocalStyleSourceIds(
+    const rootLocalStyleSourceOrder = getRootLocalStyleSourceIds({
+      styleSources,
       styleSourceSelections,
-      styleSources
-    );
+    });
     if (rootLocalStyleSourceOrder.length === 0) {
       return [];
     }
@@ -475,9 +470,7 @@ export const $globalKeyframes = computed(
       if (
         !rootLocalStyleSourceSet.has(styleDecl.styleSourceId) ||
         !applicableBreakpointSet.has(styleDecl.breakpointId) ||
-        !isKeyframesProperty(styleDecl.property) ||
-        styleDecl.value.type !== "keyframes" ||
-        !isStatelessKeyframesState(styleDecl.state)
+        !isKeyframesDecl(styleDecl)
       ) {
         continue;
       }
@@ -546,20 +539,21 @@ export const $keyframesFocusRequest = atom<KeyframesFocusRequest | undefined>(
 export const jumpToGlobalRootKeyframes = (keyframeName?: string) => {
   const breakpoints = $breakpoints.get();
   const rootLocalStyleSourceIds = new Set(
-    getRootLocalStyleSourceIds(
-      $styleSourceSelections.get(),
-      $styleSources.get()
-    )
+    getRootLocalStyleSourceIds({
+      styleSources: $styleSources.get(),
+      styleSourceSelections: $styleSourceSelections.get(),
+    })
   );
+  const keyframeProperty =
+    keyframeName === undefined ? undefined : toKeyframesProperty(keyframeName);
   const matchingDefinitions =
-    keyframeName === undefined
+    keyframeProperty === undefined
       ? []
       : Array.from($styles.get().values()).filter(
           (styleDecl) =>
-            styleDecl.property === `@keyframes ${keyframeName}` &&
-            styleDecl.value.type === "keyframes" &&
+            isKeyframesDecl(styleDecl) &&
+            styleDecl.property === keyframeProperty &&
             styleDecl.value.hidden !== true &&
-            isStatelessKeyframesState(styleDecl.state) &&
             rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
             breakpoints.has(styleDecl.breakpointId)
         );
@@ -631,17 +625,15 @@ export const $availableKeyframeNames = computed(
   [$breakpoints, $styleSourceSelections, $styleSources, $styles],
   (breakpoints, styleSourceSelections, styleSources, styles): string[] => {
     const rootLocalStyleSourceIds = new Set(
-      getRootLocalStyleSourceIds(styleSourceSelections, styleSources)
+      getRootLocalStyleSourceIds({ styleSources, styleSourceSelections })
     );
     const names = new Set<string>();
     for (const styleDecl of styles.values()) {
       if (
         !rootLocalStyleSourceIds.has(styleDecl.styleSourceId) ||
         !breakpoints.has(styleDecl.breakpointId) ||
-        !isKeyframesProperty(styleDecl.property) ||
-        styleDecl.value.type !== "keyframes" ||
-        styleDecl.value.hidden === true ||
-        !isStatelessKeyframesState(styleDecl.state)
+        !isKeyframesDecl(styleDecl) ||
+        styleDecl.value.hidden === true
       ) {
         continue;
       }

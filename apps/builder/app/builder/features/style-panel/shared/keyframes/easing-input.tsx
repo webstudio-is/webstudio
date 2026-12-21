@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { parseCssValue } from "@webstudio-is/css-data";
 import {
   toValue,
   type StyleValue,
@@ -9,11 +10,7 @@ import {
   type IntermediateStyleValue,
 } from "~/builder/features/style-panel/shared/css-value-input/css-value-input";
 import { $availableUnitVariables } from "~/builder/features/style-panel/shared/model";
-import {
-  easingKeywords,
-  isValidSingleEasingValue,
-  parseBareVarName,
-} from "./easing-validator";
+import { easingKeywords, isValidSingleEasingValue } from "./easing-validator";
 
 type ValidatedCssValueInputProps<T> = Omit<
   React.ComponentProps<typeof CssValueInput>,
@@ -61,17 +58,11 @@ export const ValidatedCssValueInput = <T,>({
       placeholder={placeholder}
       intermediateValue={intermediateValue}
       onChange={(styleValue) => {
-        if (cssValueInputProps.disabled) {
-          return;
-        }
         setIntermediateValue(styleValue);
       }}
       onHighlight={
         onHighlight
           ? (styleValue) => {
-              if (cssValueInputProps.disabled) {
-                return;
-              }
               if (styleValue === undefined) {
                 onHighlight(undefined, true);
                 return;
@@ -89,9 +80,6 @@ export const ValidatedCssValueInput = <T,>({
           : () => {}
       }
       onChangeComplete={(event) => {
-        if (cssValueInputProps.disabled) {
-          return;
-        }
         onChange(undefined, true);
         const rawValue = toValue(event.value);
         const result = onValidate(event.value, rawValue);
@@ -108,15 +96,9 @@ export const ValidatedCssValueInput = <T,>({
         });
       }}
       onAbort={() => {
-        if (cssValueInputProps.disabled) {
-          return;
-        }
         onChange(undefined, true);
       }}
       onReset={() => {
-        if (cssValueInputProps.disabled) {
-          return;
-        }
         setIntermediateValue(undefined);
         onChange(undefined, false);
       }}
@@ -134,9 +116,9 @@ const toEasingStyleValue = (
   if (easingKeywords.has(value)) {
     return { type: "keyword", value };
   }
-  const bareVarName = parseBareVarName(value);
-  if (bareVarName !== undefined) {
-    return { type: "var", value: bareVarName };
+  const parsed = parseCssValue("animation-timing-function", value.trim());
+  if (parsed.type === "var" && parsed.fallback === undefined) {
+    return parsed;
   }
   return { type: "unparsed", value };
 };

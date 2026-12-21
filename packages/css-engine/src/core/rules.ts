@@ -9,7 +9,7 @@ import {
   isValidKeyframeOffset,
   isValidKeyframesName,
 } from "./keyframes";
-import { isStandaloneMediaQueryList } from "./reduced-motion";
+import { isStandaloneMediaQueryList } from "./media-query";
 
 const mapGroupBy = <Item, Key>(
   array: Item[] | Iterable<Item>,

@@ -85,11 +85,6 @@ const triOr = (
   return "unknown";
 };
 
-export const isStandaloneMediaQueryList = (condition: string): boolean => {
-  const parsed = parseMediaQueryCondition(condition);
-  return parsed !== undefined && parsed.wrappedAsFeature === false;
-};
-
 type FeatureEvaluator = (
   name: string,
   value: string | null
@@ -104,15 +99,9 @@ const evaluateReducedMotionFeature =
     if (name.toLowerCase() !== "prefers-reduced-motion") {
       return { value: "unknown", matched: false };
     }
-    if (value === null) {
-      return { value: mode === "reduce", matched: true };
-    }
-    const keyword = value.trim().toLowerCase();
-    if (keyword === "reduce") {
-      return { value: mode === "reduce", matched: true };
-    }
-    if (keyword === "no-preference") {
-      return { value: mode === "no-preference", matched: true };
+    const keyword = value === null ? "reduce" : value.trim().toLowerCase();
+    if (keyword === "reduce" || keyword === "no-preference") {
+      return { value: mode === keyword, matched: true };
     }
     return { value: false, matched: true };
   };
@@ -152,27 +141,19 @@ const evaluateConditionNode = (
 } => {
   if (node.type === "feature") {
     const featureResult = evaluateFeature(node.name, node.value);
-    if (featureResult.matched) {
-      if (featureResult.value === true || featureResult.value === false) {
-        return {
-          value: featureResult.value,
-          mentionsTarget: true,
-          simplified: { kind: "const", value: featureResult.value },
-        };
-      }
+    if (
+      featureResult.matched &&
+      (featureResult.value === true || featureResult.value === false)
+    ) {
       return {
-        value: "unknown",
+        value: featureResult.value,
         mentionsTarget: true,
-        simplified: {
-          kind: "expr",
-          text: serializeMediaFeature(node.name, node.value),
-          needsParens: false,
-        },
+        simplified: { kind: "const", value: featureResult.value },
       };
     }
     return {
       value: "unknown",
-      mentionsTarget: false,
+      mentionsTarget: featureResult.matched,
       simplified: {
         kind: "expr",
         text: serializeMediaFeature(node.name, node.value),
@@ -217,7 +198,8 @@ const evaluateConditionNode = (
   const { operator, operands } = node;
   let mentionsTarget = false;
   let value: ReducedMotionTruth = operator === "and" ? true : false;
-  const remainingExprs: Array<{ text: string; needsParens: boolean }> = [];
+  const remainingExprs: Array<Extract<SimplifiedCondition, { kind: "expr" }>> =
+    [];
 
   for (const operandNode of operands) {
     const operand = evaluateConditionNode(operandNode, evaluateFeature);
@@ -243,11 +225,7 @@ const evaluateConditionNode = (
     return {
       value,
       mentionsTarget,
-      simplified: {
-        kind: "expr",
-        text: remainingExprs[0].text,
-        needsParens: remainingExprs[0].needsParens,
-      },
+      simplified: remainingExprs[0],
     };
   }
 
@@ -294,29 +272,27 @@ const evaluateMediaQueryNode = (
     };
   }
 
-  const parts: string[] = [];
-  if (modifier === "only" && mediaType !== null) {
-    parts.push(`only ${mediaType}`);
-  } else if (modifier === "not") {
-    if (mediaType !== null) {
-      parts.push(`not ${mediaType}`);
-    }
-  } else if (mediaType !== null && mediaType !== "all") {
-    parts.push(mediaType);
-  }
+  const mediaPrefix =
+    modifier === "only" && mediaType !== null
+      ? `only ${mediaType}`
+      : modifier === "not" && mediaType !== null
+        ? `not ${mediaType}`
+        : modifier === null && mediaType !== null && mediaType !== "all"
+          ? mediaType
+          : "";
 
   let queryText = "";
   if (conditionResult.simplified.kind === "expr") {
     const conditionText = wrapParens(conditionResult.simplified);
-    if (parts.length > 0) {
-      queryText = `${parts.join(" ")} and ${conditionText}`;
+    if (mediaPrefix !== "") {
+      queryText = `${mediaPrefix} and ${conditionText}`;
     } else if (modifier === "not") {
       queryText = `not ${conditionText}`;
     } else {
       queryText = conditionResult.simplified.text;
     }
   } else {
-    queryText = parts.join(" ");
+    queryText = mediaPrefix;
   }
 
   return {
@@ -423,17 +399,6 @@ export const isReducedMotionMediaCondition = (
   const { kind } = evaluateReducedMotionMediaCondition(condition);
   return kind === "reduce-unconditional" || kind === "reduce-conditional";
 };
-
-export const isUnconditionalReducedMotionMediaCondition = (
-  condition: string | undefined
-): boolean =>
-  evaluateReducedMotionMediaCondition(condition).kind ===
-  "reduce-unconditional";
-
-export const isNoPreferenceReducedMotionMediaCondition = (
-  condition: string | undefined
-): boolean =>
-  evaluateReducedMotionMediaCondition(condition).kind === "no-preference";
 
 export const getSimulatedReducedMotionMode = (
   condition: string | undefined

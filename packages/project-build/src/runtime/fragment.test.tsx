@@ -2877,12 +2877,17 @@ describe("keyframes", () => {
       )?.value
     ).toEqual(createOpacityKeyframes(0, 1));
 
+    const keyframeRenames: Array<[string, string]> = [];
     const resolvedKeepBoth = resolveFragmentRootStyleConflicts({
       fragment: incomingFragment,
       targetData,
       resolution: "keepBoth",
       preserveNonKeyframeRootStyles: true,
+      onKeyframeRename: (oldName, newName) => {
+        keyframeRenames.push([oldName, newName]);
+      },
     });
+    expect(keyframeRenames).toEqual([["fade-in", "fade-in-1"]]);
     expect(
       resolvedKeepBoth.styles.some((style) => style.property === "color")
     ).toBe(false);

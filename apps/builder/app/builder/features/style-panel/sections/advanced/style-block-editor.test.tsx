@@ -1136,3 +1136,172 @@ test("uses globalKeyframes source status for editable /* Keyframes */ headers in
   expect(container.querySelector(".cm-style-block-overwritten")).toBeNull();
   expect(container.querySelector(".cm-style-block-local")).not.toBeNull();
 });
+
+test("hovering a read-only global @keyframes header uses normalized data without Reset and updates when globalKeyframes changes", async () => {
+  const updatedKeyframesValue: KeyframesValue = {
+    type: "keyframes",
+    value: [
+      {
+        offset: 0,
+        styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+      },
+      {
+        offset: 1,
+        styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+      },
+    ],
+  };
+  const renderGlobalEditor = (kfValue: KeyframesValue) => (
+    <TooltipProvider>
+      <StyleBlockEditor
+        inline
+        allowGlobalKeyframes={false}
+        declarations={[]}
+        globalKeyframes={[
+          {
+            property: "@keyframes slideUp",
+            value: kfValue,
+          },
+        ]}
+        sourceDeclarations={[]}
+        readonly={false}
+        onApplyDocument={() => {}}
+      />
+    </TooltipProvider>
+  );
+
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() => root?.render(renderGlobalEditor(sampleKeyframesValue)));
+
+  const headerMark = await vi.waitFor(() => {
+    const element = container.querySelector<HTMLElement>(
+      ".cm-style-block-remote"
+    );
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  await act(async () => {
+    await userEvent.hover(headerMark);
+  });
+
+  const tooltip = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLElement>(
+      ".cm-style-block-property-tooltip"
+    );
+    expect(element?.textContent).toContain("@keyframes slideUp");
+    return element!;
+  });
+  expect(tooltip.textContent).toContain("opacity: 0;");
+  expect(tooltip.textContent).toContain(
+    "Global @keyframes are read-only here. Edit them on Global Root."
+  );
+  expect(
+    Array.from(tooltip.querySelectorAll("button")).some((button) =>
+      button.textContent?.includes("Reset")
+    )
+  ).toBe(false);
+
+  // Move pointer away, update globalKeyframes prop, and verify hover reflects the new data
+  await act(async () => {
+    await userEvent.unhover(headerMark);
+  });
+  act(() => root?.render(renderGlobalEditor(updatedKeyframesValue)));
+
+  const updatedHeaderMark = await vi.waitFor(() => {
+    const content = container.querySelector(".cm-content")?.textContent;
+    expect(content).toContain("opacity: 0.5;");
+    const element = container.querySelector<HTMLElement>(
+      ".cm-style-block-remote"
+    );
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  await act(async () => {
+    await userEvent.hover(updatedHeaderMark);
+  });
+  await vi.waitFor(() => {
+    const updatedTooltip = document.querySelector<HTMLElement>(
+      ".cm-style-block-property-tooltip"
+    );
+    expect(updatedTooltip?.textContent).toContain("opacity: 0.5;");
+  });
+});
+
+test("hovering an invalid duplicate @keyframes rule does not show the earlier valid rule value", async () => {
+  const container = render(
+    <StyleBlockEditor
+      inline
+      declarations={[]}
+      keyframes={[
+        { property: "@keyframes fadeIn", value: sampleKeyframesValue },
+      ]}
+      sourceDeclarations={[]}
+      readonly={false}
+      onApplyDocument={({ styles, keyframes }) => ({
+        appliedStyles: styles.newStyles,
+        appliedKeyframes: keyframes?.newKeyframes,
+      })}
+    />
+  );
+
+  const view = EditorView.findFromDOM(
+    container.querySelector<HTMLElement>(".cm-content")!
+  )!;
+  const doc = view.state.doc.toString();
+  const groupStart =
+    doc.indexOf("/* Keyframes */\n") + "/* Keyframes */\n".length;
+  act(() => {
+    view.dispatch({
+      changes: {
+        from: groupStart,
+        to: doc.length,
+        insert: [
+          "@keyframes dup {",
+          "  0% { opacity: 0.25; }",
+          "}",
+          "@keyframes dup {",
+          "  0% { opacity: invalid; }",
+          "}",
+        ].join("\n"),
+      },
+    });
+  });
+
+  const headerMarks = await vi.waitFor(() => {
+    const marks = Array.from(
+      container.querySelectorAll<HTMLElement>(".cm-style-block-local")
+    );
+    expect(marks).toHaveLength(2);
+    return marks;
+  });
+
+  // Hovering the earlier valid rule shows its tooltip
+  await act(async () => {
+    await userEvent.hover(headerMarks[0]);
+  });
+  await vi.waitFor(() => {
+    const tooltip = document.querySelector<HTMLElement>(
+      ".cm-style-block-property-tooltip"
+    );
+    expect(tooltip?.textContent).toContain("@keyframes dup");
+    expect(tooltip?.textContent).toContain("opacity: 0.25;");
+  });
+
+  // Unhover, then hover the later invalid duplicate rule
+  await act(async () => {
+    await userEvent.unhover(headerMarks[0]);
+  });
+  await vi.waitFor(() => {
+    expect(
+      document.querySelector(".cm-style-block-property-tooltip")
+    ).toBeNull();
+  });
+
+  await act(async () => {
+    await userEvent.hover(headerMarks[1]);
+    await new Promise((resolve) => setTimeout(resolve, 450));
+  });
+  expect(document.querySelector(".cm-style-block-property-tooltip")).toBeNull();
+});

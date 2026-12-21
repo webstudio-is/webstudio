@@ -4,6 +4,7 @@ import type { Instance, StyleDecl } from "@webstudio-is/sdk";
 import {
   descendantComponent,
   generateCss,
+  getStyleDeclKey,
   getTagStyleId,
   ROOT_INSTANCE_ID,
   rootComponent,
@@ -62,6 +63,9 @@ const {
   getReducedMotionMediaRuleOptions,
   userReducedMotionSheet,
   userExplicitReducedMotionSheet,
+  tagReducedMotionSheet,
+  stateReducedMotionSheet,
+  stateExplicitReducedMotionSheet,
 } = __testing__;
 
 const createTestSheet = () =>
@@ -80,6 +84,49 @@ const createStyleDecl = (overrides: Partial<StyleDecl> = {}): StyleDecl => ({
   value: { type: "keyword", value: "red" },
   ...overrides,
 });
+
+const saveStore = <T>(store: { get(): T; set(value: T): void }) => {
+  const previous = store.get();
+  return () => store.set(previous);
+};
+
+const createStoreRestorer =
+  (...restorers: Array<() => void>) =>
+  () => {
+    for (let index = restorers.length - 1; index >= 0; index -= 1) {
+      restorers[index]();
+    }
+  };
+
+const flushAnimationFrames = async (frames = 2) => {
+  for (let index = 0; index < frames; index += 1) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+};
+
+const getSheetCss = (sheetName: string) =>
+  document.querySelector(`style[data-webstudio="${sheetName}"]`)?.textContent ??
+  "";
+
+const createOpacityKeyframes = (
+  from = 0,
+  to = 1
+): Extract<StyleDecl["value"], { type: "keyframes" }> => ({
+  type: "keyframes",
+  value: [
+    {
+      offset: 0,
+      styles: { opacity: { type: "unit", unit: "number", value: from } },
+    },
+    {
+      offset: 1,
+      styles: { opacity: { type: "unit", unit: "number", value: to } },
+    },
+  ],
+});
+
+const createStylesMap = (decls: readonly StyleDecl[]) =>
+  new Map(decls.map((decl) => [getStyleDeclKey(decl), decl]));
 
 describe("renderStateStyles", () => {
   test("clears sheet when instanceStyles is undefined", () => {
@@ -1023,14 +1070,14 @@ describe("getStatePreviewSelector", () => {
 });
 
 test("ephemeral Tag state edits update and clean up the selected preview", () => {
-  const previous = {
-    instances: $instances.get(),
-    breakpoints: $breakpoints.get(),
-    styles: $styles.get(),
-    temporaryTagStyleId: $temporaryTagStyleId.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    selections: $allSelectedInstanceSelectors.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($breakpoints),
+    saveStore($styles),
+    saveStore($instances),
+    saveStore($temporaryTagStyleId),
+    saveStore($selectedStyleState),
+    saveStore($allSelectedInstanceSelectors)
+  );
   const tagStyleId = getTagStyleId("p");
   const instance: Instance = {
     type: "instance",
@@ -1104,12 +1151,7 @@ test("ephemeral Tag state edits update and clean up the selected preview", () =>
     $ephemeralStyles.set([]);
     unsubscribeEphemeral();
     unsubscribeState();
-    $allSelectedInstanceSelectors.set(previous.selections);
-    $selectedStyleState.set(previous.selectedStyleState);
-    $temporaryTagStyleId.set(previous.temporaryTagStyleId);
-    $instances.set(previous.instances);
-    $styles.set(previous.styles);
-    $breakpoints.set(previous.breakpoints);
+    restoreStores();
   }
 });
 
@@ -1382,28 +1424,17 @@ describe("simulateConditionBreakpoints", () => {
 });
 
 test("canvas styles emit Global Root local @keyframes and ignore token, non-root, tag, and stateful @keyframes", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($breakpoints),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles)
+  );
   mountStyles();
   const unsubscribe = subscribeStyles();
   try {
-    const kfValue: Extract<StyleDecl["value"], { type: "keyframes" }> = {
-      type: "keyframes",
-      value: [
-        {
-          offset: 0,
-          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
-        },
-        {
-          offset: 1,
-          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
-        },
-      ],
-    };
+    const kfValue: Extract<StyleDecl["value"], { type: "keyframes" }> =
+      createOpacityKeyframes();
     const rootGlobalKf = createStyleDecl({
       styleSourceId: "root-local",
       breakpointId: "base",
@@ -1477,26 +1508,21 @@ test("canvas styles emit Global Root local @keyframes and ignore token, non-root
       ])
     );
     $styles.set(
-      new Map([
-        ["root-local:base:@keyframes fadeIn:", rootGlobalKf],
-        ["root-local:mobile:@keyframes mobilePop:", rootMobileKf],
-        ["root-local:base:@keyframes invalidStateful::hover", rootStatefulKf],
-        ["root-token:base:@keyframes tokenAnim:", rootTokenKf],
-        ["box-local:base:@keyframes nonRootAnim:", boxKf],
-        ["tag-div:base:@keyframes tagAnim:", tagKf],
-        ["box-local:base:animationName:", animDecl],
+      createStylesMap([
+        rootGlobalKf,
+        rootMobileKf,
+        rootStatefulKf,
+        rootTokenKf,
+        boxKf,
+        tagKf,
+        animDecl,
       ])
     );
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
-    const userCss =
-      document.querySelector('style[data-webstudio="user-styles"]')
-        ?.textContent ?? "";
-    const tagCss =
-      document.querySelector('style[data-webstudio="tag-style-styles"]')
-        ?.textContent ?? "";
+    const userCss = getSheetCss("user-styles");
+    const tagCss = getSheetCss("tag-style-styles");
 
     expect(userCss).toContain("@keyframes fadeIn {");
     expect(userCss).toContain(
@@ -1512,23 +1538,20 @@ test("canvas styles emit Global Root local @keyframes and ignore token, non-root
     expect(tagCss).not.toContain("tagAnim");
   } finally {
     unsubscribe();
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $breakpoints.set(previous.breakpoints);
+    restoreStores();
   }
 });
 
 test("ephemeral keyframe preview updates Global Root local keyframes and cleans dropped local preview declarations", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors)
+  );
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
   const unsubscribeEphemeral = subscribeEphemeralStyle();
@@ -1578,15 +1601,10 @@ test("ephemeral keyframe preview updates Global Root local keyframes and cleans 
     $styles.set(new Map([["root-local:base:@keyframes shared:", localKf]]));
     $allSelectedInstanceSelectors.set([[ROOT_INSTANCE_ID]]);
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
-    const getUserCss = () =>
-      document.querySelector('style[data-webstudio="user-styles"]')
-        ?.textContent ?? "";
-
-    expect(getUserCss()).toContain("@keyframes shared {");
-    expect(getUserCss()).toContain("opacity: 0.9");
+    expect(getSheetCss("user-styles")).toContain("@keyframes shared {");
+    expect(getSheetCss("user-styles")).toContain("opacity: 0.9");
 
     // Preview updating the root-local @keyframes, then cancel.
     $ephemeralStyles.set([
@@ -1605,12 +1623,12 @@ test("ephemeral keyframe preview updates Global Root local keyframes and cleans 
         },
       },
     ]);
-    expect(getUserCss()).toContain("opacity: 0.25");
-    expect(getUserCss()).not.toContain("opacity: 0.9");
+    expect(getSheetCss("user-styles")).toContain("opacity: 0.25");
+    expect(getSheetCss("user-styles")).not.toContain("opacity: 0.9");
 
     $ephemeralStyles.set([]);
-    expect(getUserCss()).toContain("opacity: 0.9");
-    expect(getUserCss()).not.toContain("opacity: 0.25");
+    expect(getSheetCss("user-styles")).toContain("opacity: 0.9");
+    expect(getSheetCss("user-styles")).not.toContain("opacity: 0.25");
 
     // Preview deleting the root-local @keyframes via hidden: true, then cancel.
     $ephemeralStyles.set([
@@ -1622,9 +1640,9 @@ test("ephemeral keyframe preview updates Global Root local keyframes and cleans 
         },
       },
     ]);
-    expect(getUserCss()).not.toContain("@keyframes shared {");
+    expect(getSheetCss("user-styles")).not.toContain("@keyframes shared {");
     $ephemeralStyles.set([]);
-    expect(getUserCss()).toContain("@keyframes shared {");
+    expect(getSheetCss("user-styles")).toContain("@keyframes shared {");
 
     // Preview two local declarations, then drop one while the other stays active.
     const colorDecl = createStyleDecl({
@@ -1673,23 +1691,17 @@ test("ephemeral keyframe preview updates Global Root local keyframes and cleans 
     $ephemeralStyles.set([]);
     unsubscribeEphemeral();
     unsubscribeStyles();
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
   }
 });
 test("canvas emits reduced-motion media rules for instances and tags and honors explicit reduced-motion breakpoint overrides", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles)
+  );
 
   mountStyles();
   const unsubscribe = subscribeStyles();
@@ -1795,21 +1807,13 @@ test("canvas emits reduced-motion media rules for instances and tags and honors 
       ])
     );
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
-    const userRmCss =
-      document.querySelector(
-        'style[data-webstudio="user-reduced-motion-styles"]'
-      )?.textContent ?? "";
-    const userExplicitRmCss =
-      document.querySelector(
-        'style[data-webstudio="user-explicit-reduced-motion-styles"]'
-      )?.textContent ?? "";
-    const tagRmCss =
-      document.querySelector(
-        'style[data-webstudio="tag-reduced-motion-styles"]'
-      )?.textContent ?? "";
+    const userRmCss = getSheetCss("user-reduced-motion-styles");
+    const userExplicitRmCss = getSheetCss(
+      "user-explicit-reduced-motion-styles"
+    );
+    const tagRmCss = getSheetCss("tag-reduced-motion-styles");
 
     expect(userRmCss).toContain("@media (prefers-reduced-motion: reduce)");
     expect(userRmCss).toContain(
@@ -1821,38 +1825,23 @@ test("canvas emits reduced-motion media rules for instances and tags and honors 
     expect(tagRmCss).toContain("div {\n    animation-name: none\n  }");
   } finally {
     unsubscribe();
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
+    restoreStores();
   }
 });
 
 test("canvas CSS renderer paths skip malformed keyframes values on non-keyframes properties", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
-  const malformedKfValue: Extract<StyleDecl["value"], { type: "keyframes" }> = {
-    type: "keyframes",
-    value: [
-      {
-        offset: 0,
-        styles: { opacity: { type: "unit", unit: "number", value: 0 } },
-      },
-      {
-        offset: 1,
-        styles: { opacity: { type: "unit", unit: "number", value: 1 } },
-      },
-    ],
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($selectedStyleState),
+    saveStore($allSelectedInstanceSelectors)
+  );
+  const malformedKfValue: Extract<StyleDecl["value"], { type: "keyframes" }> =
+    createOpacityKeyframes();
 
   // 1. renderStateStyles skips malformed keyframes values on non-keyframes properties
   const stateSheet = createTestSheet();
@@ -1943,23 +1932,18 @@ test("canvas CSS renderer paths skip malformed keyframes values on non-keyframes
     $allSelectedInstanceSelectors.set([["box-1"]]);
     $selectedStyleState.set(":hover");
     $styles.set(
-      new Map([
-        ["box-local:base:color:", malformedUserDecl],
-        [`${tagStyleId}:base:color:`, malformedTagDecl],
-        ["box-local:base:display:", validUserDecl],
-        [`${tagStyleId}:base:display:`, validTagDecl],
+      createStylesMap([
+        malformedUserDecl,
+        malformedTagDecl,
+        validUserDecl,
+        validTagDecl,
       ])
     );
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
-    const userCss =
-      document.querySelector('style[data-webstudio="user-styles"]')
-        ?.textContent ?? "";
-    const tagCss =
-      document.querySelector('style[data-webstudio="tag-style-styles"]')
-        ?.textContent ?? "";
+    const userCss = getSheetCss("user-styles");
+    const tagCss = getSheetCss("tag-style-styles");
 
     expect(userCss).toContain("display:");
     expect(userCss).not.toContain("--box-local--color");
@@ -1981,9 +1965,7 @@ test("canvas CSS renderer paths skip malformed keyframes values on non-keyframes
         getEphemeralProperty(ephemeralMalformedDecl)
       )
     ).toBe("");
-    const liveStateCss =
-      document.querySelector('style[data-webstudio="state-styles"]')
-        ?.textContent ?? "";
+    const liveStateCss = getSheetCss("state-styles");
     expect(liveStateCss).not.toContain("color:");
     expect(liveStateCss).not.toContain("opacity");
   } finally {
@@ -1991,28 +1973,21 @@ test("canvas CSS renderer paths skip malformed keyframes values on non-keyframes
     unsubscribeEphemeral();
     unsubscribeState();
     unsubscribeStyles();
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $selectedStyleState.set(previous.selectedStyleState);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
   }
 });
 test("canvas simulated reduced-motion handles boolean/negated/compound media conditions, explicit local state overrides, and Tag descendant states", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    temporaryTagStyleId: $temporaryTagStyleId.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState),
+    saveStore($temporaryTagStyleId)
+  );
 
   // 1. Boolean, negated, and compound media condition simulation
   expect(
@@ -2176,21 +2151,15 @@ test("canvas simulated reduced-motion handles boolean/negated/compound media con
     $selectedBreakpointId.set("rm-bool");
     $selectedStyleState.set(":hover");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
-    const stateRmCss =
-      document.querySelector(
-        'style[data-webstudio="state-reduced-motion-styles"]'
-      )?.textContent ?? "";
-    const stateExplicitRmCss =
-      document.querySelector(
-        'style[data-webstudio="state-explicit-reduced-motion-styles"]'
-      )?.textContent ?? "";
-    const userExplicitRmCss =
-      document.querySelector(
-        'style[data-webstudio="user-explicit-reduced-motion-styles"]'
-      )?.textContent ?? "";
+    const stateRmCss = getSheetCss("state-reduced-motion-styles");
+    const stateExplicitRmCss = getSheetCss(
+      "state-explicit-reduced-motion-styles"
+    );
+    const userExplicitRmCss = getSheetCss(
+      "user-explicit-reduced-motion-styles"
+    );
 
     // Explicit local reduced-motion override on :hover must NOT be clobbered by stateReducedMotionSheet
     // even though Tag div also defines a :hover animation, and must simulate as @media all
@@ -2222,12 +2191,9 @@ test("canvas simulated reduced-motion handles boolean/negated/compound media con
     $temporaryTagStyleId.set(divTagId);
     $selectedStyleState.set(" span");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames(1);
 
-    const descendantStateRmCss =
-      document.querySelector(
-        'style[data-webstudio="tag-state-reduced-motion-styles"]'
-      )?.textContent ?? "";
+    const descendantStateRmCss = getSheetCss("tag-state-reduced-motion-styles");
     expect(descendantStateRmCss).toContain("@media all");
     expect(descendantStateRmCss).toContain(
       ':where([data-ws-id="card"]):where(div) span {\n    animation-name: none\n  }'
@@ -2235,40 +2201,28 @@ test("canvas simulated reduced-motion handles boolean/negated/compound media con
   } finally {
     unsubscribeState();
     unsubscribeStyles();
-    $temporaryTagStyleId.set(previous.temporaryTagStyleId);
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
+    restoreStores();
   }
 });
 
 test("canvas ephemeral previews on pure reduced-motion breakpoints work for unstyled/token-only elements and implicit local/temporary Tag sources", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    temporaryTagStyleId: $temporaryTagStyleId.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState),
+    saveStore($temporaryTagStyleId)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
   const unsubscribeState = subscribeStateStyles();
   const unsubscribeEphemeral = subscribeEphemeralStyle();
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   try {
     const divTagId = getTagStyleId("div");
@@ -2522,31 +2476,22 @@ test("canvas ephemeral previews on pure reduced-motion breakpoints work for unst
     unsubscribeEphemeral();
     unsubscribeState();
     unsubscribeStyles();
-    $temporaryTagStyleId.set(previous.temporaryTagStyleId);
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
   }
 });
 
 test("canceled ephemeral animationName preview removes ephemeral-only userSheet declaration and mixin so Tag reduced-motion suppression holds under both OS and simulated reduced motion", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
@@ -2559,10 +2504,6 @@ test("canceled ephemeral animationName preview removes ephemeral-only userSheet 
   unstyledBoxEl.setAttribute("data-ws-id", "tag-anim-unstyled-box");
   document.body.appendChild(localBoxEl);
   document.body.appendChild(unstyledBoxEl);
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   try {
     const divTagId = getTagStyleId("div");
@@ -2645,8 +2586,7 @@ test("canceled ephemeral animationName preview removes ephemeral-only userSheet 
 
     // 1. OS reduced motion mode (base breakpoint selected)
     $selectedBreakpointId.set("base");
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("tag-style-styles")).toContain(
       "div {\n    animation-name: tag-spin\n  }"
@@ -2739,8 +2679,7 @@ test("canceled ephemeral animationName preview removes ephemeral-only userSheet 
 
     // 2. Simulated reduced motion mode (rm breakpoint selected)
     $selectedBreakpointId.set("rm");
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("tag-reduced-motion-styles")).toContain("@media all");
     expect(getSheetCss("tag-reduced-motion-styles")).toContain(
@@ -2793,30 +2732,22 @@ test("canceled ephemeral animationName preview removes ephemeral-only userSheet 
     unsubscribeEphemeral();
     unsubscribeState();
     unsubscribeStyles();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
   }
 });
 
 test("removing one declaration from a multi-declaration ephemeral preview on a pure reduced-motion breakpoint + state rebuilds stateExplicitReducedMotionSheet without stale animation rules while preserving other preview declarations", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
@@ -2826,10 +2757,6 @@ test("removing one declaration from a multi-declaration ephemeral preview on a p
   const cardEl = document.createElement("div");
   cardEl.setAttribute("data-ws-id", "rm-state-multi-card");
   document.body.appendChild(cardEl);
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   try {
     $breakpoints.set(
@@ -2904,8 +2831,7 @@ test("removing one declaration from a multi-declaration ephemeral preview on a p
     $selectedBreakpointId.set("rm");
     $selectedStyleState.set(":hover");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("state-reduced-motion-styles")).toContain(
       "animation-name: none"
@@ -2993,27 +2919,19 @@ test("removing one declaration from a multi-declaration ephemeral preview on a p
     unsubscribeEphemeral();
     unsubscribeState();
     unsubscribeStyles();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
   }
 });
 
 test("canvas preserves published breakpoint cascade order when simulating a normal condition simplifies compound, boolean/negated, and mixed reduced-motion queries", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($selectedBreakpointId)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
@@ -3169,16 +3087,12 @@ test("canvas preserves published breakpoint cascade order when simulating a norm
     $styles.set(stylesMap);
     $selectedBreakpointId.set("dark");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
-    const userCss =
-      document.querySelector('style[data-webstudio="user-styles"]')
-        ?.textContent ?? "";
-    const userExplicitRmCss =
-      document.querySelector(
-        'style[data-webstudio="user-explicit-reduced-motion-styles"]'
-      )?.textContent ?? "";
+    const userCss = getSheetCss("user-styles");
+    const userExplicitRmCss = getSheetCss(
+      "user-explicit-reduced-motion-styles"
+    );
     const simulatedOrder = [
       ...extractMarkers(userCss),
       ...extractMarkers(userExplicitRmCss),
@@ -3225,26 +3139,21 @@ test("canvas preserves published breakpoint cascade order when simulating a norm
     );
   } finally {
     unsubscribeStyles();
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
+    restoreStores();
   }
 });
 
 test("subscribeStateStyles teardown clears and renders stateSheet and reduced-motion state sheets while a state remains selected", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
@@ -3253,10 +3162,6 @@ test("subscribeStateStyles teardown clears and renders stateSheet and reduced-mo
   const cardEl = document.createElement("div");
   cardEl.setAttribute("data-ws-id", "state-teardown-card");
   document.body.appendChild(cardEl);
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   try {
     $breakpoints.set(
@@ -3341,8 +3246,7 @@ test("subscribeStateStyles teardown clears and renders stateSheet and reduced-mo
     $selectedBreakpointId.set("rm");
     $selectedStyleState.set(":hover");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("state-styles")).toContain(
       '[data-ws-id="state-teardown-card"]:is(*, :hover)'
@@ -3368,29 +3272,22 @@ test("subscribeStateStyles teardown clears and renders stateSheet and reduced-mo
     cardEl.remove();
     unsubscribeState();
     unsubscribeStyles();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
+    restoreStores();
   }
 });
 
 test("subscribeEphemeralStyle and manageDesignModeStyles teardown clean up active ephemeral previews while $ephemeralStyles is non-empty without reintroducing state rules", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
@@ -3406,10 +3303,6 @@ test("subscribeEphemeralStyle and manageDesignModeStyles teardown clean up activ
   unstyledEl.setAttribute(selectorIdAttribute, "ephemeral-teardown-unstyled");
   document.body.appendChild(styledEl);
   document.body.appendChild(unstyledEl);
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   try {
     $breakpoints.set(
@@ -3500,8 +3393,7 @@ test("subscribeEphemeralStyle and manageDesignModeStyles teardown clean up activ
     $selectedBreakpointId.set("rm");
     $selectedStyleState.set(":hover");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     const ephemeralUserDecl = createStyleDecl({
       styleSourceId: "ephemeral-teardown-local",
@@ -3664,37 +3556,25 @@ test("subscribeEphemeralStyle and manageDesignModeStyles teardown clean up activ
     styledEl.remove();
     unstyledEl.remove();
     unsubscribeStyles();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
   }
 });
 
 test("canvas handles ROOT_INSTANCE_ID and html tag reduced-motion suppression and explicit overrides", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
   const unsubscribeState = subscribeStateStyles();
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   try {
     const htmlTagId = getTagStyleId("html");
@@ -3787,8 +3667,7 @@ test("canvas handles ROOT_INSTANCE_ID and html tag reduced-motion suppression an
       ])
     );
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("tag-reduced-motion-styles")).toContain(
       "html {\n    animation-name: none\n  }"
@@ -3810,8 +3689,7 @@ test("canvas handles ROOT_INSTANCE_ID and html tag reduced-motion suppression an
     $allSelectedInstanceSelectors.set([[ROOT_INSTANCE_ID]]);
     $selectedStyleState.set(":hover");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("tag-state-styles")).toContain(
       ":where(:root):is(html, html:hover)"
@@ -3849,8 +3727,7 @@ test("canvas handles ROOT_INSTANCE_ID and html tag reduced-motion suppression an
       ])
     );
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("user-reduced-motion-styles")).not.toContain(":root");
     expect(getComputedStyle(document.documentElement).animationName).toBe(
@@ -3859,29 +3736,22 @@ test("canvas handles ROOT_INSTANCE_ID and html tag reduced-motion suppression an
   } finally {
     unsubscribeState();
     unsubscribeStyles();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
+    restoreStores();
   }
 });
 
 test("Design-mode ephemeral teardown immediately reverts all long-lived subscribeStyles sheets to persisted-only output while subscribeStyles remains mounted", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
@@ -3890,10 +3760,6 @@ test("Design-mode ephemeral teardown immediately reverts all long-lived subscrib
   cardEl.setAttribute("data-ws-id", "long-lived-card");
   cardEl.setAttribute(selectorIdAttribute, "long-lived-card");
   document.body.appendChild(cardEl);
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   try {
     const divTagId = getTagStyleId("div");
@@ -4027,8 +3893,7 @@ test("Design-mode ephemeral teardown immediately reverts all long-lived subscrib
     $selectedStyleState.set(undefined);
     $allSelectedInstanceSelectors.set([["long-lived-card"]]);
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     const persistedSnapshots = {
       userStyles: getSheetCss("user-styles"),
@@ -4236,29 +4101,21 @@ test("Design-mode ephemeral teardown immediately reverts all long-lived subscrib
     $ephemeralStyles.set([]);
     cardEl.remove();
     unsubscribeStyles();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
   }
 });
 
 test("renderStateReducedMotionStyles does not let Tag descendant suppression override an explicit reduced-motion instance or root animation on the same descendant state", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
@@ -4269,10 +4126,6 @@ test("renderStateReducedMotionStyles does not let Tag descendant suppression ove
   const spanEl = document.createElement("span");
   cardEl.appendChild(spanEl);
   document.body.appendChild(cardEl);
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   try {
     const divTagId = getTagStyleId("div");
@@ -4376,8 +4229,7 @@ test("renderStateReducedMotionStyles does not let Tag descendant suppression ove
     $allSelectedInstanceSelectors.set([["descendant-optout-card"]]);
     $selectedStyleState.set(" span");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("state-reduced-motion-styles")).toBe("");
     expect(getSheetCss("tag-state-reduced-motion-styles")).toContain(
@@ -4402,8 +4254,7 @@ test("renderStateReducedMotionStyles does not let Tag descendant suppression ove
       ])
     );
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("state-reduced-motion-styles")).toBe("");
     expect(getSheetCss("tag-state-reduced-motion-styles")).toContain(
@@ -4451,8 +4302,7 @@ test("renderStateReducedMotionStyles does not let Tag descendant suppression ove
     $allSelectedInstanceSelectors.set([[ROOT_INSTANCE_ID]]);
     $selectedStyleState.set(" body");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("state-reduced-motion-styles")).toBe("");
     expect(getSheetCss("tag-state-reduced-motion-styles")).toContain(
@@ -4479,8 +4329,7 @@ test("renderStateReducedMotionStyles does not let Tag descendant suppression ove
       ])
     );
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("state-reduced-motion-styles")).toBe("");
     expect(getSheetCss("tag-state-reduced-motion-styles")).toContain(
@@ -4491,14 +4340,7 @@ test("renderStateReducedMotionStyles does not let Tag descendant suppression ove
     cardEl.remove();
     unsubscribeState();
     unsubscribeStyles();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
+    restoreStores();
   }
 });
 
@@ -4527,17 +4369,17 @@ test.each([
     expectedInstanceSelector,
     expectedTagSelector,
   }) => {
-    const previous = {
-      breakpoints: $breakpoints.get(),
-      selectedBreakpointId: $selectedBreakpointId.get(),
-      instances: $instances.get(),
-      styleSources: $styleSources.get(),
-      styleSourceSelections: $styleSourceSelections.get(),
-      styles: $styles.get(),
-      selectedSelectors: $allSelectedInstanceSelectors.get(),
-      selectedStyleState: $selectedStyleState.get(),
-      ephemeralStyles: $ephemeralStyles.get(),
-    };
+    const restoreStores = createStoreRestorer(
+      saveStore($ephemeralStyles),
+      saveStore($breakpoints),
+      saveStore($instances),
+      saveStore($styleSources),
+      saveStore($styleSourceSelections),
+      saveStore($styles),
+      saveStore($allSelectedInstanceSelectors),
+      saveStore($selectedBreakpointId),
+      saveStore($selectedStyleState)
+    );
 
     mountStyles();
     const unsubscribeStyles = subscribeStyles();
@@ -4548,10 +4390,6 @@ test.each([
     boxEl.setAttribute("data-ws-id", "compound-pseudo-box");
     boxEl.setAttribute(selectorIdAttribute, "compound-pseudo-box");
     document.body.appendChild(boxEl);
-
-    const getSheetCss = (name: string) =>
-      document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-      "";
 
     try {
       const divTagId = getTagStyleId("div");
@@ -4686,8 +4524,7 @@ test.each([
       $selectedBreakpointId.set("base");
       $selectedStyleState.set(state);
 
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await flushAnimationFrames();
 
       // Normal state preview targets the pseudo-element, not the host element
       expect(getSheetCss("tag-state-styles")).toContain(expectedTagSelector);
@@ -4706,8 +4543,7 @@ test.each([
 
       // Automatic & explicit reduced-motion state previews emit pseudo-element outside :is(...)
       $selectedBreakpointId.set("rm");
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await flushAnimationFrames();
 
       expect(getSheetCss("tag-state-reduced-motion-styles")).toContain(
         expectedTagSelector
@@ -4771,31 +4607,23 @@ test.each([
       unsubscribeEphemeral();
       unsubscribeState();
       unsubscribeStyles();
-      $selectedStyleState.set(previous.selectedStyleState);
-      $selectedBreakpointId.set(previous.selectedBreakpointId);
-      $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-      $styles.set(previous.styles);
-      $styleSourceSelections.set(previous.styleSourceSelections);
-      $styleSources.set(previous.styleSources);
-      $instances.set(previous.instances);
-      $breakpoints.set(previous.breakpoints);
-      $ephemeralStyles.set(previous.ephemeralStyles);
+      restoreStores();
     }
   }
 );
 
 test("descendant state previews preserve Tag-before-instance cascade order for explicit Tag reduced motion and responsive reduced-motion overrides matching published CSS", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
@@ -4808,10 +4636,6 @@ test("descendant state previews preserve Tag-before-instance cascade order for e
   const spanEl = document.createElement("span");
   cardEl.appendChild(spanEl);
   document.body.appendChild(cardEl);
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   try {
     // 1. Verify full DOM mount sequence places all Tag & Tag-state sheets before user & instance-state sheets
@@ -4938,8 +4762,7 @@ test("descendant state previews preserve Tag-before-instance cascade order for e
     $allSelectedInstanceSelectors.set([["cascade-desc-card"]]);
     $selectedStyleState.set(" span");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("tag-state-explicit-reduced-motion-styles")).toContain(
       ':where([data-ws-id="cascade-desc-card"]):where(div) span'
@@ -5009,8 +4832,7 @@ test("descendant state previews preserve Tag-before-instance cascade order for e
       ])
     );
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getComputedStyle(spanEl).color).toBe("rgb(0, 0, 255)");
 
@@ -5042,8 +4864,7 @@ test("descendant state previews preserve Tag-before-instance cascade order for e
     $allSelectedInstanceSelectors.set([[ROOT_INSTANCE_ID]]);
     $selectedStyleState.set(" body");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getComputedStyle(document.body).letterSpacing).toBe("3px");
 
@@ -5075,8 +4896,7 @@ test("descendant state previews preserve Tag-before-instance cascade order for e
     $allSelectedInstanceSelectors.set([["cascade-desc-card"]]);
     $selectedStyleState.set(" span");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     // Viewport width > 100px: narrow-rm (max-width: 100px) does NOT match, so Tag suppression wins
     expect(getSheetCss("tag-state-reduced-motion-styles")).toContain(
@@ -5134,8 +4954,7 @@ test("descendant state previews preserve Tag-before-instance cascade order for e
       ])
     );
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getComputedStyle(spanEl).animationName).toBe("wide-span-spin");
   } finally {
@@ -5144,30 +4963,22 @@ test("descendant state previews preserve Tag-before-instance cascade order for e
     unsubscribeEphemeral();
     unsubscribeState();
     unsubscribeStyles();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
   }
 });
 
 test("subscribeStyles teardown clears all sheets including tagStyleSheet and userSheet, guards idempotently against parent-before-child unmount, and preserves remount/persisted isolation", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
 
@@ -5175,10 +4986,6 @@ test("subscribeStyles teardown clears all sheets including tagStyleSheet and use
   cardEl.setAttribute("data-ws-id", "teardown-all-card");
   cardEl.setAttribute(selectorIdAttribute, "teardown-all-card");
   document.body.appendChild(cardEl);
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   const ownedSheetNames = [
     "tag-style-styles",
@@ -5352,8 +5159,7 @@ test("subscribeStyles teardown clears all sheets including tagStyleSheet and use
     $selectedBreakpointId.set("rm");
     $selectedStyleState.set(":hover");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     const ephemeralTagBase = createStyleDecl({
       styleSourceId: divTagId,
@@ -5453,8 +5259,7 @@ test("subscribeStyles teardown clears all sheets including tagStyleSheet and use
     // Remount subscribeStyles alone while $ephemeralStyles is still non-empty:
     // must render ONLY persisted styles with zero ephemeral leakage
     unsubscribeRemount = subscribeStyles();
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("tag-style-styles")).toContain(
       "border-top-style: solid"
@@ -5485,34 +5290,22 @@ test("subscribeStyles teardown clears all sheets including tagStyleSheet and use
     unsubscribeStyles2?.();
     unsubscribeRemount?.();
     cardEl.remove();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
   }
 });
 
 test("batched transaction changing pure reduced-motion breakpoints while deleting ordinary declarations still deletes those declarations from userSheet", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($selectedBreakpointId)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   // Helper that updates $breakpoints and $styles within a single nanostores listenerQueue
   // flush so computed([$styles, $transformValue, $breakpoints]) observes both changes in one call.
@@ -5596,8 +5389,7 @@ test("batched transaction changing pure reduced-motion breakpoints while deletin
       ])
     );
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("user-styles")).toContain("color:");
     expect(getSheetCss("user-styles")).toContain("padding-top:");
@@ -5631,8 +5423,7 @@ test("batched transaction changing pure reduced-motion breakpoints while deletin
       );
     });
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("user-styles")).not.toContain("color:");
     expect(getSheetCss("user-styles")).toContain("padding-top:");
@@ -5669,8 +5460,7 @@ test("batched transaction changing pure reduced-motion breakpoints while deletin
       );
     });
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("user-styles")).not.toContain("padding-top:");
     expect(getSheetCss("user-styles")).not.toContain("animation-duration:");
@@ -5702,8 +5492,7 @@ test("batched transaction changing pure reduced-motion breakpoints while deletin
       );
     });
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("user-styles")).not.toContain("margin-top:");
     expect(getSheetCss("user-styles")).toContain("animation-duration:");
@@ -5720,34 +5509,28 @@ test("batched transaction changing pure reduced-motion breakpoints while deletin
       $styles.set(new Map([["toggle", declToggle]]));
     });
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("user-styles")).not.toContain("outline-style:");
     expect(getSheetCss("user-styles")).toContain("animation-duration:");
   } finally {
     unsubscribeStyles();
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
+    restoreStores();
   }
 });
 
 test("subscribeEphemeralStyle gates every state-sheet render and rebuild on activeStateStylesSubscriptions > 0", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
@@ -5756,10 +5539,6 @@ test("subscribeEphemeralStyle gates every state-sheet render and rebuild on acti
   cardEl.setAttribute("data-ws-id", "state-gate-card");
   cardEl.setAttribute(selectorIdAttribute, "state-gate-card");
   document.body.appendChild(cardEl);
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   const stateSheetNames = [
     "tag-state-styles",
@@ -5929,30 +5708,22 @@ test("subscribeEphemeralStyle gates every state-sheet render and rebuild on acti
     unsubscribeState?.();
     unsubscribeStyles();
     cardEl.remove();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
   }
 });
 
 test("overlapping subscribeEphemeralStyle subscriptions preserve shared preview state when one unmounts until the survivor tears down", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
@@ -5965,10 +5736,6 @@ test("overlapping subscribeEphemeralStyle subscriptions preserve shared preview 
   cardEl.setAttribute("data-ws-id", "ephemeral-overlap-card");
   cardEl.setAttribute(selectorIdAttribute, "ephemeral-overlap-card");
   document.body.appendChild(cardEl);
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   let unsubscribeFirst: (() => void) | undefined;
   let unsubscribeSecond: (() => void) | undefined;
@@ -6245,30 +6012,22 @@ test("overlapping subscribeEphemeralStyle subscriptions preserve shared preview 
     vi.advanceTimersByTime(2000);
     vi.useRealTimers();
     cardEl.remove();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
   }
 });
 
 test("shared subscribeEphemeralStyle lifecycle cleans old elements and preview state across diverging overlapping subscriptions, selection switches, and last unsubscription", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
@@ -6289,10 +6048,6 @@ test("shared subscribeEphemeralStyle lifecycle cleans old elements and preview s
   const cardBReplacement = document.createElement("div");
   cardBReplacement.setAttribute("data-ws-id", "diverge-card-b");
   cardBReplacement.setAttribute(selectorIdAttribute, "diverge-card-b");
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   let unsubscribeFirst: (() => void) | undefined;
   let unsubscribeSecond: (() => void) | undefined;
@@ -6539,15 +6294,7 @@ test("shared subscribeEphemeralStyle lifecycle cleans old elements and preview s
     cardA.remove();
     cardB.remove();
     cardBReplacement.remove();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
   }
 });
 
@@ -6558,23 +6305,19 @@ test("Canvas, generated CSS, and Style Panel agree when reduced-motion and width
   // Canvas, generated CSS, Style Panel, and inflator. Only animation properties
   // on pure reduced-motion breakpoints are deferred past responsive rules and
   // automatic `animation-name: none`.
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   try {
     const breakpoints = new Map([
@@ -6655,8 +6398,7 @@ test("Canvas, generated CSS, and Style Panel agree when reduced-motion and width
     $selectedStyleState.set(undefined);
     $selectedBreakpointId.set("mobile");
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     // Style Panel follows compareMedia order: base < reduced < mobile
     expect($matchingBreakpoints.get()).toEqual(["base", "reduced", "mobile"]);
@@ -6709,28 +6451,21 @@ test("Canvas, generated CSS, and Style Panel agree when reduced-motion and width
     );
   } finally {
     unsubscribeStyles();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
+    restoreStores();
   }
 });
 
 test("Canvas emits Tag suppression before conditional Tag reduced-motion overrides for normal elements and root/html", async () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
@@ -6739,10 +6474,6 @@ test("Canvas emits Tag suppression before conditional Tag reduced-motion overrid
   const cardEl = document.createElement("div");
   cardEl.setAttribute("data-ws-id", "cond-tag-card");
   document.body.appendChild(cardEl);
-
-  const getSheetCss = (name: string) =>
-    document.querySelector(`style[data-webstudio="${name}"]`)?.textContent ??
-    "";
 
   try {
     const divTagId = getTagStyleId("div");
@@ -6846,8 +6577,7 @@ test("Canvas emits Tag suppression before conditional Tag reduced-motion overrid
     $selectedBreakpointId.set("cond-rm");
     $selectedStyleState.set(undefined);
 
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("tag-reduced-motion-styles")).toContain(
       "div {\n    animation-name: none\n  }"
@@ -6862,8 +6592,7 @@ test("Canvas emits Tag suppression before conditional Tag reduced-motion overrid
     );
 
     $selectedStyleState.set(":hover");
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushAnimationFrames();
 
     expect(getSheetCss("tag-state-reduced-motion-styles")).toContain(
       ':where([data-ws-id="cond-tag-card"]):is(div, div:hover)'
@@ -6876,29 +6605,22 @@ test("Canvas emits Tag suppression before conditional Tag reduced-motion overrid
     cardEl.remove();
     unsubscribeState();
     unsubscribeStyles();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
+    restoreStores();
   }
 });
 
 test("direct base-to-mobile ephemeral update for the same source/state/property preserves the updated custom property on root and selected element", () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   mountStyles();
   const unsubscribeStyles = subscribeStyles();
@@ -7046,30 +6768,22 @@ test("direct base-to-mobile ephemeral update for the same source/state/property 
     unsubscribeStyles();
     cardEl.remove();
     otherEl.remove();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
   }
 });
 
 test("recognizes first-ever ephemeral :root local @keyframes in reduced-motion preview without affecting non-root ephemeral local sources", () => {
-  const previous = {
-    breakpoints: $breakpoints.get(),
-    instances: $instances.get(),
-    styleSources: $styleSources.get(),
-    styleSourceSelections: $styleSourceSelections.get(),
-    styles: $styles.get(),
-    selectedSelectors: $allSelectedInstanceSelectors.get(),
-    selectedBreakpointId: $selectedBreakpointId.get(),
-    selectedStyleState: $selectedStyleState.get(),
-    ephemeralStyles: $ephemeralStyles.get(),
-  };
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
 
   const unsubscribeStyles = subscribeStyles();
   const unsubscribeEphemeral = subscribeEphemeralStyle();
@@ -7150,12 +6864,7 @@ test("recognizes first-ever ephemeral :root local @keyframes in reduced-motion p
       property: "animationName",
       value: { type: "unparsed", value: "slide-only" },
     });
-    $styles.set(
-      new Map([
-        ["card-local:base:animationName:", cardAnim],
-        ["other-local:base:animationName:", otherAnim],
-      ])
-    );
+    $styles.set(createStylesMap([cardAnim, otherAnim]));
     $selectedStyleState.set(undefined);
     $selectedBreakpointId.set("reduced");
     $allSelectedInstanceSelectors.set([[ROOT_INSTANCE_ID]]);
@@ -7164,19 +6873,7 @@ test("recognizes first-ever ephemeral :root local @keyframes in reduced-motion p
       styleSourceId: "first-root-ephemeral-local",
       breakpointId: "reduced",
       property: "@keyframes hero-enter",
-      value: {
-        type: "keyframes",
-        value: [
-          {
-            offset: 0,
-            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
-          },
-          {
-            offset: 1,
-            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
-          },
-        ],
-      },
+      value: createOpacityKeyframes(),
     });
     $ephemeralStyles.set([ephemeralRootKeyframe]);
 
@@ -7198,14 +6895,741 @@ test("recognizes first-ever ephemeral :root local @keyframes in reduced-motion p
     $ephemeralStyles.set([]);
     unsubscribeEphemeral();
     unsubscribeStyles();
-    $selectedStyleState.set(previous.selectedStyleState);
-    $selectedBreakpointId.set(previous.selectedBreakpointId);
-    $allSelectedInstanceSelectors.set(previous.selectedSelectors);
-    $styles.set(previous.styles);
-    $styleSourceSelections.set(previous.styleSourceSelections);
-    $styleSources.set(previous.styleSources);
-    $instances.set(previous.instances);
-    $breakpoints.set(previous.breakpoints);
-    $ephemeralStyles.set(previous.ephemeralStyles);
+    restoreStores();
+  }
+});
+
+test("applies ephemeral animation overrides over persisted declarations in reduced-motion preview", () => {
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
+
+  const unsubscribeStyles = subscribeStyles();
+  const unsubscribeState = subscribeStateStyles();
+  const unsubscribeEphemeral = subscribeEphemeralStyle();
+
+  try {
+    $breakpoints.set(
+      new Map([
+        ["base", { id: "base", label: "Base" }],
+        [
+          "reduced",
+          {
+            id: "reduced",
+            label: "Reduced",
+            condition: "(prefers-reduced-motion: reduce)",
+          },
+        ],
+      ])
+    );
+    $instances.set(
+      new Map<string, Instance>([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            type: "instance",
+            id: ROOT_INSTANCE_ID,
+            component: "ws:root",
+            children: [],
+          },
+        ],
+        [
+          "ephemeral-card",
+          {
+            type: "instance",
+            id: "ephemeral-card",
+            component: "Box",
+            children: [],
+          },
+        ],
+        [
+          "ephemeral-explicit",
+          {
+            type: "instance",
+            id: "ephemeral-explicit",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ])
+    );
+    $styleSources.set(
+      new Map([
+        ["root-local", { type: "local", id: "root-local" }],
+        ["card-local", { type: "local", id: "card-local" }],
+        ["explicit-local", { type: "local", id: "explicit-local" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+        [
+          "ephemeral-card",
+          { instanceId: "ephemeral-card", values: ["card-local"] },
+        ],
+        [
+          "ephemeral-explicit",
+          { instanceId: "ephemeral-explicit", values: ["explicit-local"] },
+        ],
+      ])
+    );
+    const decls = [
+      createStyleDecl({
+        styleSourceId: "root-local",
+        breakpointId: "reduced",
+        property: "@keyframes hero-enter",
+        value: createOpacityKeyframes(),
+      }),
+      createStyleDecl({
+        styleSourceId: "card-local",
+        breakpointId: "base",
+        property: "animationName",
+        value: { type: "unparsed", value: "spin" },
+      }),
+      createStyleDecl({
+        styleSourceId: "card-local",
+        breakpointId: "base",
+        state: ":hover",
+        property: "animationName",
+        value: { type: "unparsed", value: "spin" },
+      }),
+      createStyleDecl({
+        styleSourceId: "explicit-local",
+        breakpointId: "base",
+        property: "animationName",
+        value: { type: "unparsed", value: "spin" },
+      }),
+      createStyleDecl({
+        styleSourceId: "explicit-local",
+        breakpointId: "reduced",
+        property: "animationName",
+        value: { type: "unparsed", value: "gentle" },
+      }),
+    ];
+    $styles.set(createStylesMap(decls));
+    $selectedBreakpointId.set("reduced");
+    $selectedStyleState.set(undefined);
+    $allSelectedInstanceSelectors.set([["ephemeral-card"]]);
+
+    // Baseline before ephemeral edits: uncovered spin is suppressed; explicit reduced-motion override is not.
+    expect(userReducedMotionSheet.cssText).toContain(
+      '[data-ws-id="ephemeral-card"] {'
+    );
+    expect(userReducedMotionSheet.cssText).not.toContain(
+      '[data-ws-id="ephemeral-explicit"]'
+    );
+
+    // 1. Ephemeral covered animation-name replaces persisted uncovered spin in base & :hover state preview.
+    $ephemeralStyles.set([
+      createStyleDecl({
+        styleSourceId: "card-local",
+        breakpointId: "base",
+        property: "animationName",
+        value: { type: "unparsed", value: "hero-enter" },
+      }),
+    ]);
+    expect(userReducedMotionSheet.cssText).not.toContain(
+      '[data-ws-id="ephemeral-card"] {'
+    );
+
+    $ephemeralStyles.set([]);
+    $selectedStyleState.set(":hover");
+    expect(stateReducedMotionSheet.cssText).toContain(
+      '[data-ws-id="ephemeral-card"]'
+    );
+    $ephemeralStyles.set([
+      createStyleDecl({
+        styleSourceId: "card-local",
+        breakpointId: "base",
+        state: ":hover",
+        property: "animationName",
+        value: { type: "unparsed", value: "hero-enter" },
+      }),
+    ]);
+    expect(stateReducedMotionSheet.cssText).not.toContain(
+      '[data-ws-id="ephemeral-card"]'
+    );
+
+    // 2. Ephemeral hidden explicit reduced-motion override restores automatic suppression.
+    $ephemeralStyles.set([]);
+    $selectedStyleState.set(undefined);
+    $allSelectedInstanceSelectors.set([["ephemeral-explicit"]]);
+    expect(userReducedMotionSheet.cssText).not.toContain(
+      '[data-ws-id="ephemeral-explicit"]'
+    );
+    $ephemeralStyles.set([
+      createStyleDecl({
+        styleSourceId: "explicit-local",
+        breakpointId: "reduced",
+        property: "animationName",
+        value: { type: "keyword", value: "gentle", hidden: true },
+      }),
+    ]);
+    expect(userReducedMotionSheet.cssText).toContain(
+      '[data-ws-id="ephemeral-explicit"]'
+    );
+  } finally {
+    $ephemeralStyles.set([]);
+    unsubscribeEphemeral();
+    unsubscribeState();
+    unsubscribeStyles();
+    restoreStores();
+  }
+});
+
+test("single-pass ephemeral reduced-motion source collection handles mixed non-keyframe/keyframe :root local decls alongside an unpersisted Tag source", () => {
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
+
+  const unsubscribeStyles = subscribeStyles();
+  const unsubscribeEphemeral = subscribeEphemeralStyle();
+
+  try {
+    $breakpoints.set(
+      new Map([
+        ["base", { id: "base", label: "Base" }],
+        [
+          "reduced",
+          {
+            id: "reduced",
+            label: "Reduced",
+            condition: "(prefers-reduced-motion: reduce)",
+          },
+        ],
+      ])
+    );
+    $instances.set(
+      new Map<string, Instance>([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            type: "instance",
+            id: ROOT_INSTANCE_ID,
+            component: "ws:root",
+            children: [],
+          },
+        ],
+        [
+          "single-pass-card",
+          {
+            type: "instance",
+            id: "single-pass-card",
+            component: "Box",
+            children: [],
+          },
+        ],
+        [
+          "single-pass-other",
+          {
+            type: "instance",
+            id: "single-pass-other",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ])
+    );
+    $styleSources.set(
+      new Map([
+        ["card-local", { type: "local", id: "card-local" }],
+        ["other-local", { type: "local", id: "other-local" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          "single-pass-card",
+          { instanceId: "single-pass-card", values: ["card-local"] },
+        ],
+        [
+          "single-pass-other",
+          { instanceId: "single-pass-other", values: ["other-local"] },
+        ],
+      ])
+    );
+    $styles.set(
+      createStylesMap([
+        createStyleDecl({
+          styleSourceId: "card-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: { type: "unparsed", value: "hero-enter" },
+        }),
+        createStyleDecl({
+          styleSourceId: "other-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: { type: "unparsed", value: "slide-only" },
+        }),
+      ])
+    );
+    $selectedStyleState.set(undefined);
+    $selectedBreakpointId.set("reduced");
+    $allSelectedInstanceSelectors.set([[ROOT_INSTANCE_ID]]);
+
+    const spanTagId = getTagStyleId("span");
+    $ephemeralStyles.set([
+      createStyleDecl({
+        styleSourceId: "first-root-ephemeral-local",
+        breakpointId: "base",
+        property: "animationName",
+        value: { type: "unparsed", value: "root-spin" },
+      }),
+      createStyleDecl({
+        styleSourceId: "first-root-ephemeral-local",
+        breakpointId: "reduced",
+        property: "@keyframes hero-enter",
+        value: createOpacityKeyframes(),
+      }),
+      createStyleDecl({
+        styleSourceId: spanTagId,
+        breakpointId: "base",
+        property: "animationName",
+        value: { type: "unparsed", value: "span-spin" },
+      }),
+    ]);
+
+    expect(userReducedMotionSheet.cssText).not.toContain(
+      '[data-ws-id="single-pass-card"]'
+    );
+    expect(userReducedMotionSheet.cssText).toContain(
+      '[data-ws-id="single-pass-other"]'
+    );
+    expect(tagReducedMotionSheet.cssText).toContain(
+      "span {\n    animation-name: none\n  }"
+    );
+  } finally {
+    $ephemeralStyles.set([]);
+    unsubscribeEphemeral();
+    unsubscribeStyles();
+    restoreStores();
+  }
+});
+
+test("skips rebuilding Canvas reduced-motion sheets on unrelated selection and ephemeral style updates while rebuilding on motion/keyframe updates", () => {
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
+
+  mountStyles();
+  const unsubscribeStyles = subscribeStyles();
+  const unsubscribeEphemeral = subscribeEphemeralStyle();
+
+  const cardEl = document.createElement("div");
+  cardEl.setAttribute("data-ws-id", "rm-skip-card");
+  cardEl.setAttribute(selectorIdAttribute, "rm-skip-card");
+  document.body.appendChild(cardEl);
+
+  const otherEl = document.createElement("div");
+  otherEl.setAttribute("data-ws-id", "rm-skip-other");
+  otherEl.setAttribute(selectorIdAttribute, "rm-skip-other");
+  document.body.appendChild(otherEl);
+
+  try {
+    $breakpoints.set(
+      new Map([
+        ["base", { id: "base", label: "Base" }],
+        ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+        [
+          "reduced",
+          {
+            id: "reduced",
+            label: "Reduced",
+            condition: "(prefers-reduced-motion: reduce)",
+          },
+        ],
+      ])
+    );
+    $instances.set(
+      new Map([
+        [
+          "rm-skip-card",
+          {
+            type: "instance",
+            id: "rm-skip-card",
+            component: "Box",
+            tag: "div",
+            children: [],
+          },
+        ],
+        [
+          "rm-skip-other",
+          {
+            type: "instance",
+            id: "rm-skip-other",
+            component: "Box",
+            tag: "div",
+            children: [],
+          },
+        ],
+      ])
+    );
+    $styleSources.set(
+      new Map([
+        ["rm-skip-card-local", { type: "local", id: "rm-skip-card-local" }],
+        ["rm-skip-other-local", { type: "local", id: "rm-skip-other-local" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          "rm-skip-card",
+          { instanceId: "rm-skip-card", values: ["rm-skip-card-local"] },
+        ],
+        [
+          "rm-skip-other",
+          { instanceId: "rm-skip-other", values: ["rm-skip-other-local"] },
+        ],
+      ])
+    );
+    $styles.set(
+      createStylesMap([
+        createStyleDecl({
+          styleSourceId: "rm-skip-card-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: { type: "unparsed", value: "spin" },
+        }),
+      ])
+    );
+    $selectedStyleState.set(undefined);
+    $selectedBreakpointId.set("base");
+    $allSelectedInstanceSelectors.set([["rm-skip-card"]]);
+
+    const userRmRenderSpy = vi.spyOn(userReducedMotionSheet, "render");
+    const tagRmRenderSpy = vi.spyOn(tagReducedMotionSheet, "render");
+    const explicitRmRenderSpy = vi.spyOn(
+      userExplicitReducedMotionSheet,
+      "render"
+    );
+
+    // 1. Unrelated instance selection changes do not rebuild reduced-motion sheets.
+    $allSelectedInstanceSelectors.set([["rm-skip-other"]]);
+    $allSelectedInstanceSelectors.set([["rm-skip-card"]]);
+    expect(userRmRenderSpy).not.toHaveBeenCalled();
+    expect(tagRmRenderSpy).not.toHaveBeenCalled();
+    expect(explicitRmRenderSpy).not.toHaveBeenCalled();
+
+    // 2. Unrelated width-only breakpoint switch does not rebuild reduced-motion sheets.
+    $selectedBreakpointId.set("mobile");
+    $selectedBreakpointId.set("base");
+    expect(userRmRenderSpy).not.toHaveBeenCalled();
+    expect(tagRmRenderSpy).not.toHaveBeenCalled();
+    expect(explicitRmRenderSpy).not.toHaveBeenCalled();
+
+    // 3. Unrelated ephemeral style updates (e.g. color) and reset do not rebuild reduced-motion sheets.
+    $ephemeralStyles.set([
+      createStyleDecl({
+        styleSourceId: "rm-skip-card-local",
+        breakpointId: "base",
+        property: "color",
+        value: { type: "keyword", value: "blue" },
+      }),
+    ]);
+    $ephemeralStyles.set([]);
+    expect(userRmRenderSpy).not.toHaveBeenCalled();
+    expect(tagRmRenderSpy).not.toHaveBeenCalled();
+    expect(explicitRmRenderSpy).not.toHaveBeenCalled();
+
+    // 4. Motion ephemeral style update DOES rebuild reduced-motion sheets, and clearing it rebuilds again.
+    $ephemeralStyles.set([
+      createStyleDecl({
+        styleSourceId: "rm-skip-other-local",
+        breakpointId: "base",
+        property: "animationName",
+        value: { type: "unparsed", value: "pulse" },
+      }),
+    ]);
+    expect(userRmRenderSpy).toHaveBeenCalledTimes(1);
+    expect(tagRmRenderSpy).toHaveBeenCalledTimes(1);
+    expect(explicitRmRenderSpy).not.toHaveBeenCalled();
+    expect(userReducedMotionSheet.cssText).toContain(
+      '[data-ws-id="rm-skip-other"]'
+    );
+
+    $ephemeralStyles.set([]);
+    expect(userRmRenderSpy).toHaveBeenCalledTimes(2);
+    expect(userReducedMotionSheet.cssText).not.toContain(
+      '[data-ws-id="rm-skip-other"]'
+    );
+
+    // 5. Explicit reduced-motion animation ephemeral update DOES rebuild userExplicitReducedMotionSheet.
+    $ephemeralStyles.set([
+      createStyleDecl({
+        styleSourceId: "rm-skip-card-local",
+        breakpointId: "reduced",
+        property: "animationDuration",
+        value: { type: "unit", value: 0.01, unit: "s" },
+      }),
+    ]);
+    expect(explicitRmRenderSpy).toHaveBeenCalledTimes(1);
+    expect(userExplicitReducedMotionSheet.cssText).toContain(
+      "animation-duration"
+    );
+
+    userRmRenderSpy.mockRestore();
+    tagRmRenderSpy.mockRestore();
+    explicitRmRenderSpy.mockRestore();
+  } finally {
+    $ephemeralStyles.set([]);
+    cardEl.remove();
+    otherEl.remove();
+    unsubscribeEphemeral();
+    unsubscribeStyles();
+    restoreStores();
+  }
+});
+
+test("updates reduced-motion preview media rules when switching between non-reduced-motion condition breakpoints", () => {
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
+
+  mountStyles();
+  const unsubscribeStyles = subscribeStyles();
+  const unsubscribeState = subscribeStateStyles();
+  const unsubscribeEphemeral = subscribeEphemeralStyle();
+
+  try {
+    $breakpoints.set(
+      new Map([
+        ["base", { id: "base", label: "Base" }],
+        ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+        ["hover", { id: "hover", label: "Hover", condition: "hover:hover" }],
+        [
+          "hover-none",
+          { id: "hover-none", label: "Hover None", condition: "hover:none" },
+        ],
+        [
+          "pointer",
+          { id: "pointer", label: "Pointer", condition: "pointer:coarse" },
+        ],
+        [
+          "rm-hover",
+          {
+            id: "rm-hover",
+            label: "RM Hover",
+            condition: "(prefers-reduced-motion: reduce) and (hover: hover)",
+          },
+        ],
+        [
+          "rm-pointer",
+          {
+            id: "rm-pointer",
+            label: "RM Pointer",
+            condition: "(prefers-reduced-motion: reduce) and (pointer: coarse)",
+          },
+        ],
+      ])
+    );
+    $instances.set(
+      new Map([
+        [
+          "rm-cond-card",
+          {
+            type: "instance",
+            id: "rm-cond-card",
+            component: "Box",
+            tag: "div",
+            children: [],
+          },
+        ],
+      ])
+    );
+    $styleSources.set(
+      new Map([["rm-cond-local", { type: "local", id: "rm-cond-local" }]])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          "rm-cond-card",
+          { instanceId: "rm-cond-card", values: ["rm-cond-local"] },
+        ],
+      ])
+    );
+    $styles.set(
+      createStylesMap([
+        createStyleDecl({
+          styleSourceId: "rm-cond-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: { type: "unparsed", value: "spin" },
+        }),
+        createStyleDecl({
+          styleSourceId: "rm-cond-local",
+          breakpointId: "base",
+          state: ":hover",
+          property: "animationName",
+          value: { type: "unparsed", value: "spin-hover" },
+        }),
+        createStyleDecl({
+          styleSourceId: "rm-cond-local",
+          breakpointId: "rm-hover",
+          property: "animationDuration",
+          value: { type: "unit", value: 0.1, unit: "s" },
+        }),
+        createStyleDecl({
+          styleSourceId: "rm-cond-local",
+          breakpointId: "rm-pointer",
+          property: "animationDuration",
+          value: { type: "unit", value: 0.2, unit: "s" },
+        }),
+        createStyleDecl({
+          styleSourceId: "rm-cond-local",
+          breakpointId: "rm-hover",
+          state: ":hover",
+          property: "animationDuration",
+          value: { type: "unit", value: 0.3, unit: "s" },
+        }),
+        createStyleDecl({
+          styleSourceId: "rm-cond-local",
+          breakpointId: "rm-pointer",
+          state: ":hover",
+          property: "animationDuration",
+          value: { type: "unit", value: 0.4, unit: "s" },
+        }),
+      ])
+    );
+    $allSelectedInstanceSelectors.set([["rm-cond-card"]]);
+    $selectedStyleState.set(":hover");
+    $selectedBreakpointId.set("hover");
+
+    // When hover:hover is selected, rm-hover simplifies to (prefers-reduced-motion:reduce)
+    // while rm-pointer keeps its pointer:coarse constraint.
+    expect(userExplicitReducedMotionSheet.cssText).toMatch(
+      /@media \(prefers-reduced-motion:reduce\) \{[\s\S]*0\.1s/
+    );
+    expect(userExplicitReducedMotionSheet.cssText).toContain(
+      "@media (prefers-reduced-motion: reduce) and (pointer: coarse)"
+    );
+    expect(stateExplicitReducedMotionSheet.cssText).toMatch(
+      /@media \(prefers-reduced-motion:reduce\) \{[\s\S]*0\.3s/
+    );
+    expect(stateExplicitReducedMotionSheet.cssText).toContain(
+      "@media (prefers-reduced-motion: reduce) and (pointer: coarse)"
+    );
+    expect(userReducedMotionSheet.cssText).toContain(
+      "@media (prefers-reduced-motion: reduce)"
+    );
+    expect(stateReducedMotionSheet.cssText).toContain(
+      "@media (prefers-reduced-motion: reduce)"
+    );
+
+    const userRmRenderSpy = vi.spyOn(userReducedMotionSheet, "render");
+    const explicitRmRenderSpy = vi.spyOn(
+      userExplicitReducedMotionSheet,
+      "render"
+    );
+    const stateRmRenderSpy = vi.spyOn(stateReducedMotionSheet, "render");
+    const stateExplicitRmRenderSpy = vi.spyOn(
+      stateExplicitReducedMotionSheet,
+      "render"
+    );
+
+    // Switching to another non-reduced-motion condition (pointer:coarse) refreshes
+    // automatic and explicit reduced-motion sheets and swaps the simplified media rules.
+    $selectedBreakpointId.set("pointer");
+    expect(userRmRenderSpy).toHaveBeenCalledTimes(1);
+    expect(explicitRmRenderSpy).toHaveBeenCalledTimes(1);
+    expect(stateRmRenderSpy).toHaveBeenCalledTimes(1);
+    expect(stateExplicitRmRenderSpy).toHaveBeenCalledTimes(1);
+    expect(userExplicitReducedMotionSheet.cssText).toContain(
+      "@media (prefers-reduced-motion: reduce) and (hover: hover)"
+    );
+    expect(userExplicitReducedMotionSheet.cssText).toMatch(
+      /@media \(prefers-reduced-motion:reduce\) \{[\s\S]*0\.2s/
+    );
+    expect(stateExplicitReducedMotionSheet.cssText).toContain(
+      "@media (prefers-reduced-motion: reduce) and (hover: hover)"
+    );
+    expect(stateExplicitReducedMotionSheet.cssText).toMatch(
+      /@media \(prefers-reduced-motion:reduce\) \{[\s\S]*0\.4s/
+    );
+    expect(userReducedMotionSheet.cssText).toContain(
+      "@media (prefers-reduced-motion: reduce)"
+    );
+    expect(stateReducedMotionSheet.cssText).toContain(
+      "@media (prefers-reduced-motion: reduce)"
+    );
+
+    // Switching to hover:none disables the rm-hover compound rule via `not all`.
+    $selectedBreakpointId.set("hover-none");
+    expect(userExplicitReducedMotionSheet.cssText).toMatch(
+      /@media not all \{[\s\S]*0\.1s/
+    );
+    expect(stateExplicitReducedMotionSheet.cssText).toMatch(
+      /@media not all \{[\s\S]*0\.3s/
+    );
+
+    // Switching between width-only breakpoints still skips reduced-motion rebuilds.
+    $selectedBreakpointId.set("base");
+    userRmRenderSpy.mockClear();
+    explicitRmRenderSpy.mockClear();
+    stateRmRenderSpy.mockClear();
+    $selectedBreakpointId.set("mobile");
+    $selectedBreakpointId.set("base");
+    expect(userRmRenderSpy).not.toHaveBeenCalled();
+    expect(explicitRmRenderSpy).not.toHaveBeenCalled();
+    expect(stateRmRenderSpy).not.toHaveBeenCalled();
+
+    // Clearing the selected state updates only the state sheet, and subsequent
+    // condition switches while no state is selected do not re-clear it.
+    $selectedStyleState.set(undefined);
+    expect(userRmRenderSpy).not.toHaveBeenCalled();
+    expect(explicitRmRenderSpy).not.toHaveBeenCalled();
+    expect(stateRmRenderSpy).toHaveBeenCalledTimes(1);
+    expect(stateReducedMotionSheet.cssText).toBe("");
+
+    stateRmRenderSpy.mockClear();
+    $selectedBreakpointId.set("hover");
+    $selectedBreakpointId.set("pointer");
+    expect(stateRmRenderSpy).not.toHaveBeenCalled();
+
+    userRmRenderSpy.mockRestore();
+    explicitRmRenderSpy.mockRestore();
+    stateRmRenderSpy.mockRestore();
+    stateExplicitRmRenderSpy.mockRestore();
+  } finally {
+    $ephemeralStyles.set([]);
+    unsubscribeEphemeral();
+    unsubscribeState();
+    unsubscribeStyles();
+    restoreStores();
   }
 });

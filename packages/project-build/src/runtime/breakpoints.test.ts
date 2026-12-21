@@ -10,6 +10,8 @@ import {
   isBaseBreakpoint,
   isBaseWidthBreakpoint,
   maxBreakpoints,
+  normalizeMediaCondition,
+  parseMediaQueryToBreakpointOptions,
 } from "./breakpoints";
 
 const breakpoint = (id: string, value: Partial<Breakpoint> = {}): Breakpoint =>
@@ -138,5 +140,62 @@ describe("breakpoint grouping and matching", () => {
     );
 
     expect(merged.has("incoming")).toBe(false);
+  });
+
+  test("normalizes single, parenthesized, and compound media conditions without mangling non-and queries", () => {
+    expect(normalizeMediaCondition(undefined)).toBeUndefined();
+    expect(normalizeMediaCondition("  prefers-reduced-motion : reduce  ")).toBe(
+      "prefers-reduced-motion:reduce"
+    );
+    expect(normalizeMediaCondition("(prefers-reduced-motion: reduce)")).toBe(
+      "prefers-reduced-motion:reduce"
+    );
+    expect(
+      normalizeMediaCondition(
+        "(min-width: 768px) and (prefers-color-scheme: dark)"
+      )
+    ).toBe("min-width:768px and prefers-color-scheme:dark");
+    expect(
+      normalizeMediaCondition(
+        "(prefers-color-scheme: dark) and (min-width: 768px)"
+      )
+    ).toBe("min-width:768px and prefers-color-scheme:dark");
+    expect(
+      normalizeMediaCondition(
+        "  min-width: 768px   and   prefers-color-scheme : dark  "
+      )
+    ).toBe("min-width:768px and prefers-color-scheme:dark");
+    expect(
+      normalizeMediaCondition("(prefers-color-scheme: dark) and (hover: hover)")
+    ).toBe("prefers-color-scheme:dark and hover:hover");
+    expect(
+      normalizeMediaCondition("not (prefers-reduced-motion: reduce)")
+    ).toBe("not (prefers-reduced-motion:reduce)");
+    expect(
+      normalizeMediaCondition(
+        "(prefers-reduced-motion: reduce), (prefers-color-scheme: dark)"
+      )
+    ).toBe("(prefers-reduced-motion:reduce), (prefers-color-scheme:dark)");
+    expect(
+      normalizeMediaCondition(
+        "(prefers-reduced-motion: reduce) or (prefers-color-scheme: dark)"
+      )
+    ).toBe("(prefers-reduced-motion:reduce) or (prefers-color-scheme:dark)");
+
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(min-width: 768px) and (prefers-color-scheme: dark)"
+      )
+    ).toEqual({
+      condition: "min-width:768px and prefers-color-scheme:dark",
+    });
+    expect(
+      parseMediaQueryToBreakpointOptions("(prefers-reduced-motion: reduce)")
+    ).toEqual({
+      condition: "prefers-reduced-motion:reduce",
+    });
+    expect(parseMediaQueryToBreakpointOptions("(min-width: 768px)")).toEqual({
+      minWidth: 768,
+    });
   });
 });

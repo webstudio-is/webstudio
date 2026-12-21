@@ -1,7 +1,10 @@
 import * as csstree from "css-tree";
 import {
+  cssNumericFunctionNames,
   isValidCustomPropertyValue,
   keywordValues,
+  parseCssValueAst,
+  parseCssVar,
 } from "@webstudio-is/css-data";
 import { cssWideKeywords } from "@webstudio-is/css-engine";
 
@@ -12,29 +15,6 @@ export const easingKeywords = new Set(
 );
 
 const easingFunctions = new Set(["cubic-bezier", "steps", "linear", "var"]);
-const cssMathFunctions = new Set([
-  "calc",
-  "min",
-  "max",
-  "clamp",
-  "round",
-  "mod",
-  "rem",
-  "sin",
-  "cos",
-  "tan",
-  "asin",
-  "acos",
-  "atan",
-  "atan2",
-  "pow",
-  "sqrt",
-  "hypot",
-  "log",
-  "exp",
-  "abs",
-  "sign",
-]);
 const cssMathConstants = new Set(["e", "pi", "infinity", "-infinity", "nan"]);
 const mathFunctionArity = new Map<string, readonly [min: number, max: number]>([
   ["clamp", [3, 3]],
@@ -84,43 +64,6 @@ const isVarFn = (
 ): node is csstree.FunctionNode =>
   node?.type === "Function" && node.name.toLowerCase() === "var";
 
-const isValidCustomPropertyIdent = (node: csstree.CssNode | undefined) =>
-  node?.type === "Identifier" &&
-  node.name.startsWith("--") &&
-  node.name.length > 2;
-
-const parseValueAst = (rawValue: string): csstree.Value | undefined => {
-  if (!isValidCustomPropertyValue(rawValue)) {
-    return;
-  }
-  let hasError = false;
-  try {
-    const ast = csstree.parse(rawValue, {
-      context: "value",
-      onParseError: () => {
-        hasError = true;
-      },
-    });
-    return hasError || ast.type !== "Value" ? undefined : ast;
-  } catch {
-    return;
-  }
-};
-
-const parseSingleValueNode = (rawValue: string) => {
-  const ast = parseValueAst(rawValue);
-  const meaningful = ast ? getMeaningfulNodes(ast.children) : [];
-  return meaningful.length === 1 ? meaningful[0] : undefined;
-};
-
-export const parseBareVarName = (rawValue: string): string | undefined => {
-  const node = parseSingleValueNode(rawValue.trim());
-  const children = isVarFn(node) ? getMeaningfulNodes(node.children) : [];
-  return children.length === 1 && isValidCustomPropertyIdent(children[0])
-    ? (children[0] as csstree.Identifier).name.slice("--".length)
-    : undefined;
-};
-
 const splitFunctionArguments = (node: csstree.FunctionNode) => {
   const args: csstree.CssNode[][] = [[]];
   for (const child of getMeaningfulNodes(node.children)) {
@@ -153,7 +96,7 @@ const inspectVarFunctions = (
         if (
           restrictNonVarFunctions &&
           fn !== node &&
-          !cssMathFunctions.has(fnName)
+          !cssNumericFunctionNames.has(fnName)
         ) {
           valid = false;
           return walkSkip;
@@ -161,28 +104,18 @@ const inspectVarFunctions = (
         return;
       }
       hasVar = true;
-      const [nameNode, commaNode, ...rest] = getMeaningfulNodes(fn.children);
-      if (!isValidCustomPropertyIdent(nameNode)) {
+      const parsedVar = parseCssVar(fn);
+      if (parsedVar === undefined) {
         valid = false;
-      } else if (commaNode !== undefined) {
-        if (commaNode.type !== "Operator" || commaNode.value !== ",") {
-          valid = false;
-        } else {
-          const text = csstree
-            .generate({
-              type: "Value",
-              loc: null,
-              children: new csstree.List<csstree.CssNode>().fromArray(rest),
-            })
-            .trim();
-          if (text !== "") {
-            if (!isValidCustomPropertyValue(text)) {
-              valid = false;
-            } else {
-              const fallbackAst = parseValueAst(text);
-              if (fallbackAst !== undefined) {
-                valid = inspectVarFunctions(fallbackAst).valid;
-              }
+      } else if (parsedVar.fallback?.type === "unparsed") {
+        const text = parsedVar.fallback.value;
+        if (text !== "") {
+          if (!isValidCustomPropertyValue(text)) {
+            valid = false;
+          } else {
+            const fallbackAst = parseCssValueAst(text);
+            if (fallbackAst !== undefined) {
+              valid = inspectVarFunctions(fallbackAst).valid;
             }
           }
         }
@@ -229,7 +162,7 @@ const hasValidMathOperators = (root: csstree.FunctionNode) => {
         if (fnName === "var") {
           return walkSkip;
         }
-        if (!cssMathFunctions.has(fnName)) {
+        if (!cssNumericFunctionNames.has(fnName)) {
           valid = false;
           return walkSkip;
         }
@@ -335,7 +268,11 @@ export const isValidSingleEasingValue = (rawValue: string): boolean => {
   if (trimmed === "" || cssWideKeywords.has(trimmed.toLowerCase())) {
     return false;
   }
-  const node = parseSingleValueNode(trimmed);
+  const ast = isValidCustomPropertyValue(trimmed)
+    ? parseCssValueAst(trimmed)
+    : undefined;
+  const meaningful = ast ? getMeaningfulNodes(ast.children) : [];
+  const node = meaningful.length === 1 ? meaningful[0] : undefined;
   if (node?.type === "Identifier") {
     return easingKeywords.has(node.name.toLowerCase());
   }

@@ -5,9 +5,7 @@ import {
   hasActiveAnimationValue,
   hasAnyAnimationValue,
   isAnimationMotionProperty,
-  isNoPreferenceReducedMotionMediaCondition,
   isReducedMotionMediaCondition,
-  isUnconditionalReducedMotionMediaCondition,
   simulateMediaFeatureCondition,
   simulateReducedMotionMediaCondition,
 } from "./reduced-motion";
@@ -64,8 +62,6 @@ describe("reduced-motion helpers", () => {
         "reduce-unconditional"
       );
       expect(isReducedMotionMediaCondition(condition)).toBe(true);
-      expect(isUnconditionalReducedMotionMediaCondition(condition)).toBe(true);
-      expect(isNoPreferenceReducedMotionMediaCondition(condition)).toBe(false);
     }
 
     // Conditional pure reduced-motion conditions (never match under no-preference,
@@ -81,8 +77,6 @@ describe("reduced-motion helpers", () => {
         "reduce-conditional"
       );
       expect(isReducedMotionMediaCondition(condition)).toBe(true);
-      expect(isUnconditionalReducedMotionMediaCondition(condition)).toBe(false);
-      expect(isNoPreferenceReducedMotionMediaCondition(condition)).toBe(false);
     }
 
     // No-preference / never-matches-under-reduce conditions
@@ -100,8 +94,6 @@ describe("reduced-motion helpers", () => {
         "no-preference"
       );
       expect(isReducedMotionMediaCondition(condition)).toBe(false);
-      expect(isUnconditionalReducedMotionMediaCondition(condition)).toBe(false);
-      expect(isNoPreferenceReducedMotionMediaCondition(condition)).toBe(true);
     }
 
     // Mixed comma-list, `or`, and De-Morgan negated compound conditions:
@@ -116,8 +108,6 @@ describe("reduced-motion helpers", () => {
     ]) {
       expect(evaluateReducedMotionMediaCondition(condition).kind).toBe("mixed");
       expect(isReducedMotionMediaCondition(condition)).toBe(false);
-      expect(isUnconditionalReducedMotionMediaCondition(condition)).toBe(false);
-      expect(isNoPreferenceReducedMotionMediaCondition(condition)).toBe(false);
     }
 
     // Non-reduced-motion conditions
@@ -406,5 +396,33 @@ describe("reduced-motion helpers", () => {
         "dark"
       )
     ).toBeUndefined();
+    expect(
+      simulateMediaFeatureCondition(
+        "(prefers-color-scheme)",
+        "prefers-color-scheme",
+        "dark"
+      )
+    ).toEqual({
+      condition: "(prefers-color-scheme)",
+      sortCondition: "(prefers-color-scheme)",
+    });
+    expect(
+      simulateReducedMotionMediaCondition(
+        "only /* keep */ screen /* and */ and /* ws */ (prefers-reduced-motion: reduce)",
+        "reduce"
+      )
+    ).toEqual({
+      condition: "only screen",
+      sortCondition:
+        "only /* keep */ screen /* and */ and /* ws */ (prefers-reduced-motion: reduce)",
+    });
+    expect(
+      evaluateReducedMotionMediaCondition("(prefers-reduced-motion: custom)")
+    ).toEqual({
+      mentionsReducedMotion: true,
+      whenReduce: false,
+      whenNoPreference: false,
+      kind: "no-preference",
+    });
   });
 });
