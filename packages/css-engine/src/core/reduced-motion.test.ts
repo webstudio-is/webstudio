@@ -425,4 +425,28 @@ describe("reduced-motion helpers", () => {
       kind: "no-preference",
     });
   });
+
+  test("treats initial, unset, and commented or escaped none as inactive animation values", () => {
+    expect(hasActiveAnimationValue({ type: "keyword", value: "initial" })).toBe(
+      false
+    );
+    expect(hasActiveAnimationValue({ type: "keyword", value: "unset" })).toBe(
+      false
+    );
+    expect(
+      hasActiveAnimationValue({ type: "unparsed", value: "none /* off */" })
+    ).toBe(false);
+    expect(
+      hasActiveAnimationValue({ type: "unparsed", value: "\\6e one" })
+    ).toBe(false);
+    expect(
+      hasActiveAnimationValue({
+        type: "unparsed",
+        value: "/* reset */ initial",
+      })
+    ).toBe(false);
+    expect(
+      hasActiveAnimationValue({ type: "unparsed", value: "none, fadeIn" })
+    ).toBe(true);
+  });
 });

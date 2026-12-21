@@ -161,7 +161,8 @@ test("prints compact mcp tool summaries as json by default", () => {
   );
   // Publish validation and execution occupy about 1.5k characters. The copy
   // tool adds its focused cross-project inputs to the overall handshake. The
-  // CSS-string update form adds another input shape for update-styles.
+  // CSS-string update form and insert-fragment rootStyleConflictResolution add
+  // compact schema fields.
   expect(JSON.stringify(handshakePayload).length).toBeLessThan(228_000);
   expect(
     JSON.stringify(
@@ -169,7 +170,7 @@ test("prints compact mcp tool summaries as json by default", () => {
         ({ name }) => name !== "validate-publish" && name !== "get-publish-log"
       )
     ).length
-  ).toBeLessThan(226_000);
+  ).toBeLessThan(226_500);
   const screenshotTool = expectedTools.find(
     ({ name }) => name === "screenshot"
   );
@@ -269,6 +270,7 @@ test("prints full mcp tool input schemas when requested", () => {
     "parentInstanceId",
     "fragment",
     "conflictResolution",
+    "rootStyleConflictResolution",
     "contentMode",
     "mode",
     "insertIndex",

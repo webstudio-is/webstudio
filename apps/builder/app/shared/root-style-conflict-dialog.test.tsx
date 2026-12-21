@@ -84,6 +84,9 @@ test("uses incoming global styles when selected", async () => {
   if (incomingRadio === undefined) {
     throw new Error("Expected use incoming resolution option");
   }
+  expect(incomingRadio.parentElement?.textContent).toContain(
+    "Replace conflicting global style values with incoming values."
+  );
   act(() => {
     incomingRadio.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
@@ -219,4 +222,95 @@ test("uses component-specific copy and supports Keep both for single and multipl
     cancelButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
   await expect(multiResult).resolves.toBe("cancel");
+});
+
+test("resolves immediately to ours when called with an empty conflicts array", async () => {
+  const result = await Promise.race([
+    showRootStyleConflictDialog([]),
+    new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 50)),
+  ]);
+  expect(result).toBe("ours");
+});
+
+test("displays both breakpoint labels for cross-breakpoint keyframe conflicts and asset names for image assets", async () => {
+  const result = showRootStyleConflictDialog([
+    {
+      existingStyle: {
+        styleSourceId: "existing-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
+      incomingStyle: {
+        styleSourceId: "incoming-local",
+        breakpointId: "mobile",
+        property: "@keyframes fadeIn",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
+      breakpointLabel: "Base",
+      incomingBreakpointLabel: "Mobile",
+    },
+    {
+      existingStyle: {
+        styleSourceId: "existing-local",
+        breakpointId: "base",
+        property: "backgroundImage",
+        value: {
+          type: "image",
+          value: { type: "asset", value: "asset-existing" },
+        },
+      },
+      incomingStyle: {
+        styleSourceId: "incoming-local",
+        breakpointId: "base",
+        property: "backgroundImage",
+        value: {
+          type: "image",
+          value: { type: "asset", value: "asset-incoming" },
+        },
+      },
+      breakpointLabel: "Base",
+      incomingAssetNames: new Map([["asset-incoming", "hero-new.png"]]),
+    },
+  ]);
+  renderDialog();
+
+  expect(document.body.textContent).toContain(
+    "@keyframes fadeIn (Base → Mobile):"
+  );
+  expect(document.body.textContent).toContain(
+    "background-image (Base): asset(asset-existing) → asset(hero-new.png)"
+  );
+
+  const cancelButton = Array.from(document.querySelectorAll("button")).find(
+    (button) => button.textContent === "Cancel"
+  );
+  act(() => {
+    cancelButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await expect(result).resolves.toBe("cancel");
 });

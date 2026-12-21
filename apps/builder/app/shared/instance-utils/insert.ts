@@ -65,7 +65,7 @@ const onNoComponentInsertMatch = (component: string) => {
   };
 };
 
-const getFragmentInsertTarget = (
+export const getFragmentInsertTarget = (
   fragment: WebstudioFragment,
   from?: Insertable,
   options?: { allowContentModelWarnings?: boolean }
@@ -317,6 +317,7 @@ export const insertWebstudioFragmentAt = (
     onBreakpointLimitMerge?: () => void;
     allowContentModelWarnings?: boolean;
     onContentModelWarnings?: (warnings: FragmentContentModelWarning[]) => void;
+    rootStyleConflictResolution?: FragmentRootStyleConflictResolution;
   }
 ): boolean => {
   const hasChildren = fragment.children.length > 0;
@@ -324,6 +325,10 @@ export const insertWebstudioFragmentAt = (
   if (!hasChildren && !hasTokens) {
     return false;
   }
+  const rootStyleConflictResolutionOption =
+    options?.rootStyleConflictResolution === undefined
+      ? {}
+      : { rootStyleConflictResolution: options.rootStyleConflictResolution };
   // Tokens-only fragment: insert tokens/breakpoints/styles without instances
   if (!hasChildren && hasTokens) {
     const projectId = $project.get()?.id;
@@ -335,6 +340,7 @@ export const insertWebstudioFragmentAt = (
       input: {
         fragment,
         conflictResolution: conflictResolution ?? "theirs",
+        ...rootStyleConflictResolutionOption,
         contentMode: options?.contentMode,
       },
     });
@@ -353,6 +359,7 @@ export const insertWebstudioFragmentAt = (
       parentInstanceId: target.parentInstanceId,
       fragment,
       conflictResolution: conflictResolution ?? "theirs",
+      ...rootStyleConflictResolutionOption,
       contentMode: options?.contentMode,
       insertIndex: target.insertIndex,
     },

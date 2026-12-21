@@ -1,6 +1,7 @@
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { userEvent } from "@vitest/browser/context";
 import { EditorState } from "@codemirror/state";
 import { CompletionContext } from "@codemirror/autocomplete";
 import { TooltipProvider } from "@webstudio-is/design-system";
@@ -13,7 +14,6 @@ import {
   coreMetas,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
-  rootComponent,
   type StyleDecl,
 } from "@webstudio-is/sdk";
 import * as defaultMetas from "@webstudio-is/sdk-components-react/metas";
@@ -1174,14 +1174,6 @@ describe("Animations and Global Keyframes style panel sections", () => {
 
   test("closes removal confirmation when selecting a Global Root usage from Find usages while Global Root is already selected", async () => {
     setupProject();
-    $instances.set(
-      new Map($instances.get()).set(ROOT_INSTANCE_ID, {
-        type: "instance",
-        id: ROOT_INSTANCE_ID,
-        component: rootComponent,
-        children: [{ type: "id", value: "bodyId" }],
-      })
-    );
     const rootAnimation: StyleDecl = {
       styleSourceId: "root-local",
       breakpointId: "base",
@@ -4327,5 +4319,361 @@ describe("Animations and Global Keyframes style panel sections", () => {
       link.click();
     });
     expect($selectedInstance.get()?.id).toBe(ROOT_INSTANCE_ID);
+  });
+
+  test("clearing animation-name on a single hidden entry with playback styles preserves hidden state", async () => {
+    setupProject();
+    $styles.set(
+      new Map([
+        [
+          "child-local:base:animationName:",
+          {
+            styleSourceId: "child-local",
+            breakpointId: "base",
+            property: "animationName",
+            value: {
+              type: "layers",
+              value: [{ type: "unparsed", value: "fadeIn" }],
+            },
+          },
+        ],
+        [
+          "child-local:base:animationDuration:",
+          {
+            styleSourceId: "child-local",
+            breakpointId: "base",
+            property: "animationDuration",
+            value: {
+              type: "layers",
+              value: [{ type: "unit", value: 500, unit: "ms" }],
+            },
+          },
+        ],
+      ])
+    );
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    const row = getListItemButton(container, "0")!;
+    act(() => {
+      row.click();
+    });
+    const panel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(floating).not.toBeNull();
+      return floating!;
+    });
+
+    // Hide the entry via the eye toggle while the panel is open
+    const [toggleButton] = getListItemActionButtons(row);
+    act(() => {
+      toggleButton.click();
+    });
+    expect(toggleButton.getAttribute("aria-pressed")).toBe("true");
+
+    // Clear the Name field -> must NOT silently unhide the entry
+    const nameInput = openAnimationNameDropdown(panel);
+    act(() => {
+      setInputValue(nameInput, "");
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+
+    expect(toggleButton.getAttribute("aria-pressed")).toBe("true");
+    const updatedName = $styles
+      .get()
+      .get("child-local:base:animationName:")?.value;
+    expect(updatedName).toEqual({
+      type: "layers",
+      value: [{ type: "keyword", value: "none", hidden: true }],
+    });
+  });
+
+  test("AnimationNameControl reopens via toggle button and ArrowDown after closing a zero-match filtered menu, exposes Name accessible label, and closes when disabled", async () => {
+    setupProject();
+    $styles.set(
+      new Map([
+        [
+          "root-local:base:@keyframes fadeIn:",
+          {
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: kfValue,
+          },
+        ],
+        [
+          "child-local:base:animationName:",
+          {
+            styleSourceId: "child-local",
+            breakpointId: "base",
+            property: "animationName",
+            value: {
+              type: "layers",
+              value: [{ type: "unparsed", value: "fadeIn" }],
+            },
+          },
+        ],
+      ])
+    );
+    selectInstance(["childId", "parentId", "bodyId"]);
+
+    const container = renderSection(<AnimationsSection />);
+    act(() => {
+      getListItemButton(container, "0")!.click();
+    });
+    const panel = await vi.waitFor(() => {
+      const floating = document.querySelector<HTMLElement>(
+        "[data-floating-panel]"
+      );
+      expect(floating).not.toBeNull();
+      return floating!;
+    });
+
+    const nameInput = openAnimationNameDropdown(panel);
+    expect(nameInput.getAttribute("aria-label")).toBe("Name");
+    const toggleButton =
+      nameInput.parentElement?.querySelector<HTMLButtonElement>("button")!;
+
+    // Filter to zero matches -> empty menu is open
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "xyzNoMatch");
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll('[role="option"]')).toHaveLength(0);
+      expect(getDropdownDescription()).not.toBeNull();
+    });
+
+    // Click toggle button to close zero-match menu
+    act(() => {
+      toggleButton.click();
+    });
+    await vi.waitFor(() => {
+      expect(getDropdownDescription()).toBeNull();
+    });
+
+    // Click toggle button again -> must reopen zero-match menu on first click
+    act(() => {
+      toggleButton.click();
+    });
+    await vi.waitFor(() => {
+      expect(getDropdownDescription()).not.toBeNull();
+    });
+
+    // Close again, then ArrowDown must reopen zero-match menu without unfiltered options
+    act(() => {
+      toggleButton.click();
+    });
+    await vi.waitFor(() => {
+      expect(getDropdownDescription()).toBeNull();
+    });
+    act(() => {
+      nameInput.focus();
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(getDropdownDescription()).not.toBeNull();
+      expect(document.querySelectorAll('[role="option"]')).toHaveLength(0);
+    });
+
+    // Close again, then ArrowUp must also reopen zero-match menu without unfiltered options
+    act(() => {
+      toggleButton.click();
+    });
+    await vi.waitFor(() => {
+      expect(getDropdownDescription()).toBeNull();
+    });
+    act(() => {
+      nameInput.focus();
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowUp",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    await vi.waitFor(() => {
+      expect(getDropdownDescription()).not.toBeNull();
+      expect(document.querySelectorAll('[role="option"]')).toHaveLength(0);
+    });
+
+    // Now clear filter so options appear, then transition to disabled (readonly)
+    act(() => {
+      setInputValue(nameInput, "");
+    });
+    await vi.waitFor(() => {
+      expect(
+        document.querySelectorAll('[role="option"]').length
+      ).toBeGreaterThan(0);
+    });
+    act(() => {
+      root!.render(
+        <TooltipProvider>
+          <CollapsibleProvider initialOpen="*">
+            <ReadonlyProvider value={true}>
+              <AnimationsSection />
+            </ReadonlyProvider>
+          </CollapsibleProvider>
+        </TooltipProvider>
+      );
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll('[role="option"]')).toHaveLength(0);
+      expect(getDropdownDescription()).toBeNull();
+    });
+  });
+
+  test("KeyframesSection clears pendingRemoval dialog when breakpoint or style source changes", async () => {
+    setupProject();
+    $styles.set(
+      new Map([
+        [
+          "root-local:base:@keyframes fadeIn:",
+          {
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: kfValue,
+          },
+        ],
+        [
+          "child-local:base:animationName:",
+          {
+            styleSourceId: "child-local",
+            breakpointId: "base",
+            property: "animationName",
+            value: {
+              type: "layers",
+              value: [{ type: "unparsed", value: "fadeIn" }],
+            },
+          },
+        ],
+      ])
+    );
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = renderSection(<KeyframesSection />);
+    const row = getListItemButton(container, "fadeIn")!;
+    const [, deleteButton] = getListItemActionButtons(row);
+    act(() => {
+      deleteButton.click();
+    });
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+    });
+
+    // Switching breakpoint while removal dialog is open must dismiss stale pendingRemoval
+    act(() => {
+      $selectedBreakpointId.set("mobile");
+    });
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    });
+
+    // Reopen on base and switch style source to root-token -> must also dismiss
+    act(() => {
+      $selectedBreakpointId.set("base");
+    });
+    const row2 = getListItemButton(container, "fadeIn")!;
+    const [, deleteButton2] = getListItemActionButtons(row2);
+    act(() => {
+      deleteButton2.click();
+    });
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+    });
+    act(() => {
+      $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-token"]]));
+    });
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    });
+  });
+
+  test("selecting a filtered keyframe in AnimationNameControl does not flash the empty-state dropdown", async () => {
+    setupProject();
+    selectInstance(["childId", "parentId", "bodyId"]);
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        }),
+        {
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: {
+            type: "layers",
+            value: [{ type: "keyword", value: "none" }],
+          },
+        }
+      )
+    );
+
+    const container = renderSection(<AnimationsSection />);
+    const row = getListItemButton(container, "0")!;
+    act(() => {
+      row.click();
+    });
+    const nameInput = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        'input[name="animation-name"]'
+      );
+      expect(input).not.toBeNull();
+      return input!;
+    });
+
+    // Type a filter matching fadeIn, then select the matched option while observing DOM mutations
+    await act(async () => {
+      await userEvent.clear(nameInput);
+      await userEvent.type(nameInput, "fade");
+    });
+
+    const option = await vi.waitFor(() => {
+      const item = Array.from(
+        document.body.querySelectorAll<HTMLElement>('[role="option"]')
+      ).find((el) => el.textContent === "fadeIn");
+      expect(item).toBeDefined();
+      return item!;
+    });
+
+    let sawEmptyMenuDuringSelect = false;
+    const observer = new MutationObserver(() => {
+      const listbox = document.body.querySelector('[role="listbox"]');
+      const hasOptions =
+        document.body.querySelectorAll('[role="option"]').length > 0;
+      if (
+        listbox === null &&
+        hasOptions === false &&
+        document.body.textContent?.includes("Defined on Global Root.")
+      ) {
+        sawEmptyMenuDuringSelect = true;
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    try {
+      await act(async () => {
+        await userEvent.click(option);
+      });
+    } finally {
+      observer.disconnect();
+    }
+
+    expect(sawEmptyMenuDuringSelect).toBe(false);
+    expect(nameInput.value).toBe("fadeIn");
   });
 });

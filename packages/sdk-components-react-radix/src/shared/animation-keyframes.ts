@@ -26,10 +26,11 @@ export const zoomInKeyframes = css`
   @keyframes zoom-in {
     from {
       opacity: 0;
-      transform: scale3d(0.3, 0.3, 0.3);
+      transform: scale(0.95);
     }
-    50% {
+    to {
       opacity: 1;
+      transform: scale(1);
     }
   }
 `;
@@ -38,13 +39,11 @@ export const zoomOutKeyframes = css`
   @keyframes zoom-out {
     from {
       opacity: 1;
-    }
-    50% {
-      opacity: 0;
-      transform: scale3d(0.3, 0.3, 0.3);
+      transform: scale(1);
     }
     to {
       opacity: 0;
+      transform: scale(0.95);
     }
   }
 `;
@@ -52,11 +51,10 @@ export const zoomOutKeyframes = css`
 export const slideInLeftKeyframes = css`
   @keyframes slide-in-left {
     from {
-      transform: translate3d(-100%, 0, 0);
-      visibility: visible;
+      transform: translateX(-100%);
     }
     to {
-      transform: translate3d(0, 0, 0);
+      transform: translateX(0);
     }
   }
 `;
@@ -64,11 +62,10 @@ export const slideInLeftKeyframes = css`
 export const slideOutLeftKeyframes = css`
   @keyframes slide-out-left {
     from {
-      transform: translate3d(0, 0, 0);
+      transform: translateX(0);
     }
     to {
-      visibility: hidden;
-      transform: translate3d(-100%, 0, 0);
+      transform: translateX(-100%);
     }
   }
 `;
@@ -76,11 +73,10 @@ export const slideOutLeftKeyframes = css`
 export const slideInRightKeyframes = css`
   @keyframes slide-in-right {
     from {
-      transform: translate3d(100%, 0, 0);
-      visibility: visible;
+      transform: translateX(100%);
     }
     to {
-      transform: translate3d(0, 0, 0);
+      transform: translateX(0);
     }
   }
 `;
@@ -88,11 +84,10 @@ export const slideInRightKeyframes = css`
 export const slideOutRightKeyframes = css`
   @keyframes slide-out-right {
     from {
-      transform: translate3d(0, 0, 0);
+      transform: translateX(0);
     }
     to {
-      visibility: hidden;
-      transform: translate3d(100%, 0, 0);
+      transform: translateX(100%);
     }
   }
 `;

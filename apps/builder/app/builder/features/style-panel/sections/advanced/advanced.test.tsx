@@ -2,6 +2,7 @@ import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { userEvent } from "@vitest/browser/context";
+import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import { renderData, ws } from "@webstudio-is/template";
@@ -16,6 +17,7 @@ import {
 } from "@webstudio-is/sdk";
 import * as defaultMetas from "@webstudio-is/sdk-components-react/metas";
 import { CollapsibleProvider } from "~/builder/shared/collapsible-section";
+import { ReadonlyProvider } from "../../shared/readonly";
 import { $ephemeralStyles } from "~/canvas/stores";
 import { registerContainers } from "~/shared/sync/sync-stores";
 import {
@@ -183,17 +185,19 @@ const setupProject = () => {
   $selectedPageId.set("pageId");
 };
 
-const renderAdvanced = () => {
+const renderAdvanced = (options?: { readonly?: boolean }) => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
   act(() => {
     root!.render(
-      <TooltipProvider>
-        <CollapsibleProvider initialOpen="*">
-          <AdvancedSection />
-        </CollapsibleProvider>
-      </TooltipProvider>
+      <ReadonlyProvider value={options?.readonly === true}>
+        <TooltipProvider>
+          <CollapsibleProvider initialOpen="*">
+            <AdvancedSection />
+          </CollapsibleProvider>
+        </TooltipProvider>
+      </ReadonlyProvider>
     );
   });
   const editor = container.querySelector<HTMLElement>(".cm-content")!;
@@ -1900,5 +1904,13 @@ describe("Advanced editable authored @keyframes", () => {
         },
       ],
     });
+  });
+
+  test("does not commit style edits when wrapped in ReadonlyProvider with an unlocked style source", () => {
+    const { view } = renderAdvanced({ readonly: true });
+    expect(view.state.facet(EditorState.readOnly)).toBe(true);
+    const beforeStyles = new Map($styles.get());
+    blurEditor(view);
+    expect($styles.get()).toEqual(beforeStyles);
   });
 });

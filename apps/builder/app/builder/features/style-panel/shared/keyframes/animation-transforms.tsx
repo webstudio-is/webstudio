@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import equal from "fast-deep-equal";
 import {
   PanelContent,
   EnhancedTooltip,
@@ -147,6 +148,23 @@ export const AnimationTransforms = ({
       supportedScale.value.length === 1 ||
       areScaleAxesEqual(supportedScale.value[0], supportedScale.value[1])
   );
+  const rotateInputId = useId();
+  const opacityInputId = useId();
+  const prevSupportedScaleRef = useRef(supportedScale);
+  useEffect(() => {
+    if (equal(prevSupportedScaleRef.current, supportedScale)) {
+      return;
+    }
+    prevSupportedScaleRef.current = supportedScale;
+    if (supportedScale === undefined || supportedScale.value.length === 1) {
+      setIsScaleLinked(true);
+    } else if (
+      areScaleAxesEqual(supportedScale.value[0], supportedScale.value[1]) ===
+      false
+    ) {
+      setIsScaleLinked(false);
+    }
+  }, [supportedScale]);
   const defaultTranslateAxis: StyleValue = {
     type: "unit",
     value: 0,
@@ -223,6 +241,7 @@ export const AnimationTransforms = ({
         </ResettableLabel>
         <Grid columns={2} css={{ gap: CONTROLS_GAP }}>
           <CssValueInputContainer
+            aria-label="Translate X"
             property="translate"
             styleSource={supportedTranslate !== undefined ? "local" : "default"}
             icon={<XAxisIcon />}
@@ -242,6 +261,7 @@ export const AnimationTransforms = ({
             onDelete={handleTranslateDelete("x")}
           />
           <CssValueInputContainer
+            aria-label="Translate Y"
             property="translate"
             styleSource={supportedTranslate !== undefined ? "local" : "default"}
             icon={<YAxisIcon />}
@@ -281,6 +301,7 @@ export const AnimationTransforms = ({
           css={{ gridTemplateColumns: "1fr 16px 1fr" }}
         >
           <CssValueInputContainer
+            aria-label="Scale X"
             property="scale"
             styleSource={supportedScale !== undefined ? "local" : "default"}
             icon={<XAxisIcon />}
@@ -303,6 +324,9 @@ export const AnimationTransforms = ({
             content={isScaleLinked ? "Unlink scale axes" : "Link scale axes"}
           >
             <SmallToggleButton
+              aria-label={
+                isScaleLinked ? "Unlink scale axes" : "Link scale axes"
+              }
               variant="normal"
               disabled={disabled}
               icon={isScaleLinked ? <Link2Icon /> : <Link2UnlinkedIcon />}
@@ -322,6 +346,7 @@ export const AnimationTransforms = ({
             />
           </EnhancedTooltip>
           <CssValueInputContainer
+            aria-label="Scale Y"
             property="scale"
             styleSource={supportedScale !== undefined ? "local" : "default"}
             icon={<YAxisIcon />}
@@ -346,6 +371,7 @@ export const AnimationTransforms = ({
       <Grid columns={2} css={{ gap: CONTROLS_GAP }}>
         <Grid gap={1}>
           <ResettableLabel
+            htmlFor={rotateInputId}
             color={supportedRotate !== undefined ? "local" : "default"}
             resetDisabled={disabled}
             onReset={
@@ -357,6 +383,7 @@ export const AnimationTransforms = ({
             Rotate
           </ResettableLabel>
           <CssValueInputContainer
+            id={rotateInputId}
             property="rotate"
             styleSource={supportedRotate !== undefined ? "local" : "default"}
             icon={<ZAxisRotateIcon />}
@@ -386,6 +413,7 @@ export const AnimationTransforms = ({
         </Grid>
         <Grid gap={1}>
           <ResettableLabel
+            htmlFor={opacityInputId}
             color={styles.opacity !== undefined ? "local" : "default"}
             resetDisabled={disabled}
             onReset={
@@ -397,6 +425,7 @@ export const AnimationTransforms = ({
             Opacity
           </ResettableLabel>
           <CssValueInputContainer
+            id={opacityInputId}
             property="opacity"
             styleSource={styles.opacity ? "local" : "default"}
             disabled={disabled}

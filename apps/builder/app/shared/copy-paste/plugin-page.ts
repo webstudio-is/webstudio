@@ -23,14 +23,19 @@ import {
   $pages,
   $project,
 } from "~/shared/sync/data-stores";
-import { detectFragmentTokenConflicts } from "@webstudio-is/project-build/runtime";
-import { resolveTokenConflicts } from "../resolve-token-conflicts";
-import { resolveRootStyleConflicts } from "../resolve-root-style-conflicts";
 import {
+  BuilderRuntimeError,
+  breakpointPasteLimitWarning,
   createFolderCopyData,
   createPageCopyData,
   createTemplateCopyData,
+  detectFragmentTokenConflicts,
 } from "@webstudio-is/project-build/runtime";
+import { resolveTokenConflicts } from "../resolve-token-conflicts";
+import {
+  resolveFragmentRootStyleConflictsSession,
+  revalidateFragmentRootStyleConflictsBeforeInsert,
+} from "./fragment-utils";
 import {
   createClipboardAssetPaths,
   createPageTransferItem,
@@ -51,7 +56,6 @@ import {
 import { $selectedPage } from "../nano-states";
 import { getPageActionTarget } from "../page-action-target";
 import { pasteHandled, pasteIgnored, type Plugin } from "./copy-paste";
-import { breakpointPasteLimitWarning } from "@webstudio-is/project-build/runtime";
 import { transferFragmentAssets } from "./asset-transfer-utils";
 import { mapUploadProgress } from "~/shared/upload-progress";
 import { builderApi } from "../builder-api";
@@ -710,18 +714,25 @@ export const handlePastePage = async (
     if (conflictResolution === "cancel") {
       return pasteHandled;
     }
-    const rootStyleTargetData = getWebstudioData();
     const firstPageLikeItem = sourcePageItems[0];
-    const rootStyleConflictResolution =
+    const rootStyleSession =
       firstPageLikeItem === undefined
         ? undefined
-        : await resolveRootStyleConflicts({
-            fragment: firstPageLikeItem.rootFragment,
-            targetData: rootStyleTargetData,
-          });
-    if (rootStyleConflictResolution === "cancel") {
+        : await resolveFragmentRootStyleConflictsSession(
+            firstPageLikeItem.rootFragment,
+            {
+              allowKeepBoth: false,
+              requireSelectedPage: false,
+              applyResolutionToFragment: false,
+            }
+          );
+    if (firstPageLikeItem !== undefined && rootStyleSession === undefined) {
       return pasteHandled;
     }
+    let rootStyleConflictResolution =
+      rootStyleSession?.resolution === "keepBoth"
+        ? "ours"
+        : rootStyleSession?.resolution;
     const hasAssets = sourcePageItems.some(
       (entry) =>
         entry.rootFragment.assets.length > 0 ||
@@ -872,6 +883,25 @@ export const handlePastePage = async (
         transferred.fragments,
         transferred.assetIds
       );
+      const remappedFirstPageLikeItem = collectPageTransferItems(item)[0];
+      if (
+        remappedFirstPageLikeItem !== undefined &&
+        rootStyleSession !== undefined
+      ) {
+        const revalidated =
+          await revalidateFragmentRootStyleConflictsBeforeInsert({
+            fragment: remappedFirstPageLikeItem.rootFragment,
+            session: rootStyleSession,
+            importedAssets: transferred.assets,
+          });
+        if (revalidated === undefined) {
+          return pasteHandled;
+        }
+        rootStyleConflictResolution =
+          revalidated.resolution === "keepBoth"
+            ? "ours"
+            : revalidated.resolution;
+      }
       const result = executeRuntimeMutation({
         id: "pageTransfer.insert",
         input: {
@@ -903,7 +933,13 @@ export const handlePastePage = async (
     } finally {
       progress?.fail();
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof BuilderRuntimeError) {
+      return {
+        success: false,
+        error: error.message,
+      } as const;
+    }
     return pasteHandled;
   }
 };

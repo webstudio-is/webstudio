@@ -139,20 +139,18 @@ const Story = {
 }
 @keyframes slide-in-left {
   0% {
-    transform: translate3d(-100%, 0, 0);
-    visibility: visible
+    transform: translateX(-100%)
   }
   100% {
-    transform: translate3d(0, 0, 0)
+    transform: translateX(0)
   }
 }
 @keyframes slide-out-left {
   0% {
-    transform: translate3d(0, 0, 0)
+    transform: translateX(0)
   }
   100% {
-    visibility: hidden;
-    transform: translate3d(-100%, 0, 0)
+    transform: translateX(-100%)
   }
 }
 @media all {

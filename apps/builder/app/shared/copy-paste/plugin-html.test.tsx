@@ -336,4 +336,10 @@ test("resolves conflicting pasted @keyframes with the existing root style confli
   expect(await html.onPaste?.(thirdIncomingHtml)).toEqual(pasteHandled);
   expect($instances.get().size).toBe(instanceCountBeforeCancel);
   expect($styles.get().size).toBe(stylesCountBeforeCancel);
+
+  // When :root is selected (un-insertable target), pasting HTML with children and conflicting keyframes must not open the conflict dialog
+  selectInstance([ROOT_INSTANCE_ID]);
+  const callsBeforeRootPaste = conflictSpy.mock.calls.length;
+  expect(await html.onPaste?.(thirdIncomingHtml)).toEqual(pasteHandled);
+  expect(conflictSpy).toHaveBeenCalledTimes(callsBeforeRootPaste);
 });

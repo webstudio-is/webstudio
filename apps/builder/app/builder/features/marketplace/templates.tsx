@@ -3,7 +3,11 @@ import {
   detectPageTokenConflicts,
   extractWebstudioFragment,
 } from "@webstudio-is/project-build/runtime";
-import { executeRuntimeMutation } from "~/shared/instance-utils/data";
+import {
+  canCommitWebstudioData,
+  executeRuntimeMutation,
+  getWebstudioData,
+} from "~/shared/instance-utils/data";
 import { useMemo } from "react";
 import {
   PanelContent,
@@ -31,7 +35,6 @@ import type { MarketplaceProduct } from "@webstudio-is/project-build";
 import { mapGroupBy } from "~/shared/shim";
 import { CollapsibleSection } from "~/builder/shared/collapsible-section";
 import { builderUrl } from "~/shared/router-utils";
-import { getWebstudioData } from "~/shared/instance-utils/data";
 import { $project } from "~/shared/sync/data-stores";
 import { Card } from "./card";
 import type { MarketplaceOverviewItem } from "~/shared/marketplace/types";
@@ -83,6 +86,10 @@ const insertPage = async ({
   data: WebstudioData;
   pageId: Page["id"];
 }) => {
+  const initialProjectId = $project.get()?.id;
+  if (initialProjectId === undefined || canCommitWebstudioData() === false) {
+    return;
+  }
   const tokenTargetData = getWebstudioData();
   const conflicts = detectPageTokenConflicts({
     sourceData,
@@ -90,7 +97,11 @@ const insertPage = async ({
     pageId,
   });
   const conflictResolution = await resolveTokenConflicts(conflicts);
-  if (conflictResolution === "cancel") {
+  if (
+    conflictResolution === "cancel" ||
+    $project.get()?.id !== initialProjectId ||
+    canCommitWebstudioData() === false
+  ) {
     return;
   }
   const rootStyleTargetData = getWebstudioData();
@@ -98,12 +109,16 @@ const insertPage = async ({
   const rootStyleConflictResolution = await resolveRootStyleConflicts({
     fragment: rootFragment,
     targetData: rootStyleTargetData,
+    getLatestData: () =>
+      $project.get()?.id === initialProjectId && canCommitWebstudioData()
+        ? getWebstudioData()
+        : undefined,
   });
-  if (rootStyleConflictResolution === "cancel") {
-    return;
-  }
-  const projectId = $project.get()?.id;
-  if (projectId === undefined) {
+  if (
+    rootStyleConflictResolution === "cancel" ||
+    $project.get()?.id !== initialProjectId ||
+    canCommitWebstudioData() === false
+  ) {
     return;
   }
   const result = executeRuntimeMutation({
@@ -112,7 +127,7 @@ const insertPage = async ({
       sourceData,
       pageId,
       parentFolderId: ROOT_FOLDER_ID,
-      projectId,
+      projectId: initialProjectId,
       conflictResolution,
       rootStyleConflictResolution,
     },

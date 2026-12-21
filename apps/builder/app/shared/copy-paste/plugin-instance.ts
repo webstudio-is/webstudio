@@ -440,21 +440,24 @@ const insertPastedFragment = async ({
       if (transferredFragment === undefined) {
         return pasteHandled;
       }
-      const finalFragment =
+      const revalidated =
         await revalidateFragmentRootStyleConflictsBeforeInsert({
           fragment: transferredFragment,
           session: rootStyleSession,
           importedAssets: transferred.assets,
         });
-      if (finalFragment === undefined) {
+      if (revalidated === undefined) {
         return pasteHandled;
       }
       const result = await executeRuntimeMutationAsync({
         id: "instances.insertFragment",
         input: {
           parentInstanceId: pasteTarget.parentSelector[0],
-          fragment: finalFragment,
+          fragment: revalidated.fragment,
           conflictResolution,
+          ...(revalidated.resolution === undefined
+            ? {}
+            : { rootStyleConflictResolution: revalidated.resolution }),
           insertIndex:
             typeof pasteTarget.position === "number"
               ? pasteTarget.position

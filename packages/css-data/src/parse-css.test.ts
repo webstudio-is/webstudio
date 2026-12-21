@@ -1,11 +1,14 @@
 import { describe, expect, test } from "vitest";
+import * as csstree from "css-tree";
 import {
   camelCaseProperty,
   hasUnsupportedCssTemplateRules,
   hasCssSyntaxError,
   isBareCssStylesheet,
+  isExtractableCssRuleMediaPrelude,
   parseClassBasedSelector,
   parseCss,
+  parseCssAst,
   parseCssKeyframes,
   parseSingleCssDeclaration,
   parseMediaQuery,
@@ -3546,8 +3549,41 @@ describe("parseMediaQuery", () => {
     expect(
       parseMediaQuery(`(orientation: portrait) and (hover: hover)`)
     ).toEqual({
-      condition: "orientation:portrait and hover:hover",
+      condition: "(orientation:portrait) and (hover:hover)",
     });
+  });
+
+  test("rejects negated, disjunctive, non-screen/all, and range media queries", () => {
+    expect(
+      parseMediaQuery(`not (prefers-reduced-motion: reduce)`)
+    ).toBeUndefined();
+    expect(
+      parseMediaQuery(`not screen and (min-width: 768px)`)
+    ).toBeUndefined();
+    expect(
+      parseMediaQuery(`(prefers-reduced-motion: reduce) or (hover: hover)`)
+    ).toBeUndefined();
+    expect(parseMediaQuery(`print and (min-width: 768px)`)).toBeUndefined();
+    expect(parseMediaQuery(`speech and (min-width: 768px)`)).toBeUndefined();
+    expect(parseMediaQuery(`(width >= 768px)`)).toBeUndefined();
+  });
+
+  test("isExtractableCssRuleMediaPrelude rejects negated and disjunctive media rules", () => {
+    for (const css of [
+      "@media not (prefers-reduced-motion: reduce) { .box { opacity: 1; } }",
+      "@media not screen and (min-width: 768px) { .box { opacity: 1; } }",
+      "@media (prefers-reduced-motion: reduce) or (hover: hover) { .box { opacity: 1; } }",
+      "@media speech and (min-width: 768px) { .box { opacity: 1; } }",
+    ]) {
+      const ast = parseCssAst(css);
+      let prelude: csstree.Atrule["prelude"] = null;
+      csstree.walk(ast!, (node) => {
+        if (node.type === "Atrule" && node.name === "media") {
+          prelude = node.prelude;
+        }
+      });
+      expect(isExtractableCssRuleMediaPrelude(prelude), css).toBe(false);
+    }
   });
 
   test("prefers-color-scheme dark", () => {
@@ -3647,6 +3683,12 @@ describe("parseMediaQuery", () => {
   test("returns undefined for non-px units", () => {
     expect(parseMediaQuery(`(min-width: 40rem)`)).toBeUndefined();
     expect(parseMediaQuery(`(min-width: 50em)`)).toBeUndefined();
+    expect(
+      parseMediaQuery(`(min-width: 50rem) and (max-width: 768px)`)
+    ).toBeUndefined();
+    expect(
+      parseMediaQuery(`(min-width) and (max-width: 768px)`)
+    ).toBeUndefined();
   });
 
   test("returns undefined for media types without features", () => {

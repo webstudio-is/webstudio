@@ -759,13 +759,18 @@ const useStyleBlockExtensions = ({
                     const local = getStyleSourceGroups(doc.toString()).find(
                       (group) => group.source === "local"
                     );
-                    const isLastLocalDeclaration =
-                      firstLine.from === local?.contentFrom &&
+                    const hitsNextGroupLeadingNewline =
+                      local !== undefined &&
+                      local.to < doc.length &&
                       lastLine.to + 1 === local.to;
-                    to = Math.min(
-                      lastLine.to + (isLastLocalDeclaration ? 0 : 1),
-                      doc.length
-                    );
+                    if (hitsNextGroupLeadingNewline) {
+                      to = lastLine.to;
+                      if (firstLine.from > local.contentFrom) {
+                        from = firstLine.from - 1;
+                      }
+                    } else {
+                      to = Math.min(lastLine.to + 1, doc.length);
+                    }
                   }
                   view.dispatch({
                     changes: { from, to },

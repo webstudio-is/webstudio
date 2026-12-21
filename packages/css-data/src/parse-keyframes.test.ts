@@ -951,5 +951,33 @@ describe("parseCssKeyframes", () => {
     expect(invalidShorthand.errors).toEqual([
       'Invalid CSS value for property "margin" in @keyframes',
     ]);
+
+    const emptyDeclarations = analyzeCssKeyframes(`
+      @keyframes emptyDecls {
+        from { margin: ; opacity: ; }
+        to { opacity: 1; }
+      }
+    `);
+    expect(emptyDeclarations.keyframes).toEqual([]);
+    expect(emptyDeclarations.unextractableNames.has("emptyDecls")).toBe(true);
+    expect(emptyDeclarations.errors).toEqual([
+      'Invalid CSS value for property "margin" in @keyframes',
+      'Invalid CSS value for property "opacity" in @keyframes',
+    ]);
+
+    const emptyCustomProp = analyzeCssKeyframes(`
+      @keyframes customProp {
+        from { --token: ; opacity: 0; }
+        to { opacity: 1; }
+      }
+    `);
+    expect(emptyCustomProp.errors).toEqual([]);
+    expect(emptyCustomProp.keyframes).toHaveLength(1);
+    expect(
+      emptyCustomProp.keyframes[0]?.value.value[0]?.styles["--token"]
+    ).toEqual({
+      type: "unparsed",
+      value: "",
+    });
   });
 });

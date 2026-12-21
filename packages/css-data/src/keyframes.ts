@@ -97,10 +97,21 @@ type KeyframeNameMatch = KeyframeNameNode & {
   end: number;
 };
 
+type ShorthandSlotState = {
+  timeCount: number;
+  hasAutoDuration: boolean;
+  hasEasing: boolean;
+  hasIterationCount: boolean;
+  hasDirection: boolean;
+  hasFillMode: boolean;
+  hasPlayState: boolean;
+  hasTimeline: boolean;
+};
+
 type ShorthandSegmentResult =
   | { kind: "match"; match: KeyframeNameNode }
   | { kind: "none" }
-  | { kind: "unresolved" };
+  | { kind: "unresolved"; slots: ShorthandSlotState };
 
 const toKeyframeNameMatch = (
   match: KeyframeNameNode,
@@ -211,20 +222,21 @@ export const getAnimationLayerKeyframeName = (
 };
 
 const findShorthandNameNodeInSegment = (
-  nodes: csstree.CssNode[]
+  nodes: csstree.CssNode[],
+  initialSlots?: ShorthandSlotState
 ): ShorthandSegmentResult => {
   if (nodes.length === 0) {
     return { kind: "none" };
   }
 
-  let timeCount = 0;
-  let hasAutoDuration = false;
-  let hasEasing = false;
-  let hasIterationCount = false;
-  let hasDirection = false;
-  let hasFillMode = false;
-  let hasPlayState = false;
-  let hasTimeline = false;
+  let timeCount = initialSlots?.timeCount ?? 0;
+  let hasAutoDuration = initialSlots?.hasAutoDuration ?? false;
+  let hasEasing = initialSlots?.hasEasing ?? false;
+  let hasIterationCount = initialSlots?.hasIterationCount ?? false;
+  let hasDirection = initialSlots?.hasDirection ?? false;
+  let hasFillMode = initialSlots?.hasFillMode ?? false;
+  let hasPlayState = initialSlots?.hasPlayState ?? false;
+  let hasTimeline = initialSlots?.hasTimeline ?? false;
 
   // First pass: claim slots from unambiguous non-keyword tokens so keywords
   // appearing earlier in the same item (e.g. `1s ease cubic-bezier(...)`)
@@ -342,14 +354,29 @@ const findShorthandNameNodeInSegment = (
       };
     }
   }
-  return candidates.length === 0 ? { kind: "unresolved" } : { kind: "none" };
+  return candidates.length === 0
+    ? {
+        kind: "unresolved",
+        slots: {
+          timeCount,
+          hasAutoDuration,
+          hasEasing,
+          hasIterationCount,
+          hasDirection,
+          hasFillMode,
+          hasPlayState,
+          hasTimeline,
+        },
+      }
+    : { kind: "none" };
 };
 
 const findAnimationNameNodes = (
   property: AnimationRewritableProperty,
   input: string,
   baseOffset = 0,
-  depth = 0
+  depth = 0,
+  shorthandSlots?: ShorthandSlotState
 ): KeyframeNameMatch[] => {
   if (input.trim() === "") {
     return [];
@@ -385,7 +412,10 @@ const findAnimationNameNodes = (
       continue;
     }
 
-    const shorthandResult = findShorthandNameNodeInSegment(segment);
+    const shorthandResult = findShorthandNameNodeInSegment(
+      segment,
+      shorthandSlots
+    );
     if (shorthandResult.kind === "match") {
       const match = toKeyframeNameMatch(shorthandResult.match, baseOffset);
       if (match !== undefined) {
@@ -405,7 +435,8 @@ const findAnimationNameNodes = (
               "animation",
               fallback.text,
               baseOffset + fallback.start,
-              depth + 1
+              depth + 1,
+              shorthandResult.slots
             )
           );
         }

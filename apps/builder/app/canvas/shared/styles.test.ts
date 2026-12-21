@@ -63,6 +63,7 @@ const {
   getReducedMotionMediaRuleOptions,
   userReducedMotionSheet,
   userExplicitReducedMotionSheet,
+  tagExplicitReducedMotionSheet,
   tagReducedMotionSheet,
   stateReducedMotionSheet,
   stateExplicitReducedMotionSheet,
@@ -7629,6 +7630,158 @@ test("updates reduced-motion preview media rules when switching between non-redu
     $ephemeralStyles.set([]);
     unsubscribeEphemeral();
     unsubscribeState();
+    unsubscribeStyles();
+    restoreStores();
+  }
+});
+
+test("skips tag stylesheet rebuilds and root keyframes scans on unrelated ephemeral edits and canvas clicks", () => {
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
+  mountStyles();
+  const unsubscribeStyles = subscribeStyles();
+  const unsubscribeEphemeral = subscribeEphemeralStyle();
+  try {
+    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+    $selectedBreakpointId.set("base");
+    $instances.set(
+      new Map([
+        [
+          "body",
+          {
+            type: "instance",
+            id: "body",
+            component: "Body",
+            children: [
+              { type: "id", value: "box-1" },
+              { type: "id", value: "box-2" },
+            ],
+          },
+        ],
+        [
+          "box-1",
+          { type: "instance", id: "box-1", component: "Box", children: [] },
+        ],
+        [
+          "box-2",
+          { type: "instance", id: "box-2", component: "Box", children: [] },
+        ],
+      ])
+    );
+    const tagId = getTagStyleId("div");
+    $styleSources.set(
+      new Map([
+        [tagId, { type: "tag", id: tagId, tag: "div" }],
+        ["root-local", { type: "local", id: "root-local" }],
+        ["box-1-local", { type: "local", id: "box-1-local" }],
+        ["box-2-local", { type: "local", id: "box-2-local" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+        ["box-1", { instanceId: "box-1", values: ["box-1-local"] }],
+        ["box-2", { instanceId: "box-2", values: ["box-2-local"] }],
+      ])
+    );
+    const stylesMap = new Map<string, StyleDecl>([
+      [
+        `${tagId}:base:color:`,
+        {
+          styleSourceId: tagId,
+          breakpointId: "base",
+          property: "color",
+          value: { type: "keyword", value: "black" },
+        },
+      ],
+      [
+        "root-local:base:@keyframes fadeIn:",
+        {
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+              {
+                offset: 1,
+                styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    $styles.set(stylesMap);
+    $allSelectedInstanceSelectors.set([["box-1", "body"]]);
+
+    const tagExplicitRenderSpy = vi.spyOn(
+      tagExplicitReducedMotionSheet,
+      "render"
+    );
+    const stylesValuesSpy = vi.spyOn(stylesMap, "values");
+
+    // 1. Scrubbing an unrelated Box style (padding) must not rebuild tag sheets or rescan $styles for keyframes
+    $ephemeralStyles.set([
+      {
+        styleSourceId: "box-1-local",
+        breakpointId: "base",
+        property: "paddingTop",
+        value: { type: "unit", unit: "px", value: 12 },
+      },
+    ]);
+    $ephemeralStyles.set([
+      {
+        styleSourceId: "box-1-local",
+        breakpointId: "base",
+        property: "paddingTop",
+        value: { type: "unit", unit: "px", value: 16 },
+      },
+    ]);
+    expect(tagExplicitRenderSpy).not.toHaveBeenCalled();
+    expect(stylesValuesSpy).not.toHaveBeenCalled();
+
+    $ephemeralStyles.set([]);
+    expect(tagExplicitRenderSpy).not.toHaveBeenCalled();
+
+    // 2. Clicking between instances on the canvas must not rescan $styles for keyframes
+    stylesValuesSpy.mockClear();
+    $allSelectedInstanceSelectors.set([["box-2", "body"]]);
+    $allSelectedInstanceSelectors.set([["box-1", "body"]]);
+    expect(stylesValuesSpy).not.toHaveBeenCalled();
+
+    // 3. Actual ephemeral tag edit still rebuilds tag sheets
+    $ephemeralStyles.set([
+      {
+        styleSourceId: tagId,
+        breakpointId: "base",
+        property: "color",
+        value: { type: "keyword", value: "red" },
+      },
+    ]);
+    expect(tagExplicitRenderSpy).toHaveBeenCalledTimes(1);
+
+    tagExplicitRenderSpy.mockRestore();
+    stylesValuesSpy.mockRestore();
+  } finally {
+    $ephemeralStyles.set([]);
+    unsubscribeEphemeral();
     unsubscribeStyles();
     restoreStores();
   }

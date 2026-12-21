@@ -10,7 +10,6 @@
   "sideEffects": false,
   "files": [
     "lib/*",
-    "LICENSES/*",
     "!*.{test,stories}.*"
   ],
   "exports": {

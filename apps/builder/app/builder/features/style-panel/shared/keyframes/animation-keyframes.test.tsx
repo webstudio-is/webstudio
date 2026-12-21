@@ -5,6 +5,7 @@ import { TooltipProvider } from "@webstudio-is/design-system";
 import type { AnimationKeyframe } from "@webstudio-is/sdk";
 import { CssValueInput } from "../css-value-input";
 import { Keyframes } from "./animation-keyframes";
+import { LocalStyleBlockEditor } from "~/builder/shared/css-editor/local-style-block-editor";
 import { EasingInput } from "./easing-input";
 import { isValidSingleEasingValue } from "./easing-validator";
 
@@ -1755,5 +1756,212 @@ describe("Keyframes shared component", () => {
     renderEasing(false);
     expect(document.body.querySelector('[role="listbox"]')).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  test("LocalStyleBlockEditor still deletes an existing declaration after an intermediate invalid edit", () => {
+    const applied: Array<Map<string, unknown>> = [];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const initial = new Map<
+      "color" | "opacity",
+      | { type: "keyword"; value: string }
+      | { type: "unit"; unit: "number"; value: number }
+    >([
+      ["color", { type: "keyword", value: "red" }],
+      ["opacity", { type: "unit", unit: "number", value: 0.5 }],
+    ]);
+    act(() => {
+      root!.render(
+        <LocalStyleBlockEditor
+          styles={initial}
+          cssVars={new Map()}
+          availableVariables={[]}
+          onApply={(next) => {
+            applied.push(new Map(next));
+          }}
+        />
+      );
+    });
+    const editor = container.querySelector<HTMLElement>(".cm-content")!;
+    const setEditorTextAndBlur = (text: string) => {
+      const view = (
+        editor as HTMLElement & {
+          cmView?: {
+            view?: {
+              dispatch: (spec: unknown) => void;
+              state: { doc: { length: number } };
+            };
+          };
+        }
+      ).cmView?.view;
+      expect(view).toBeDefined();
+      act(() => {
+        editor.focus();
+        view!.dispatch({
+          changes: { from: 0, to: view!.state.doc.length, insert: text },
+        });
+        editor.blur();
+      });
+    };
+
+    // 1. Typo makes `color` invalid on blur
+    setEditorTextAndBlur("color: re;\nopacity: 0.5");
+    expect(applied.at(-1)?.has("color")).toBe(true);
+
+    // 2. Deleting the broken line and blurring must delete `color`
+    setEditorTextAndBlur("opacity: 0.5");
+    expect(applied.at(-1)?.has("color")).toBe(false);
+    expect(applied.at(-1)?.has("opacity")).toBe(true);
+  });
+
+  test("exposes accessible names from visible labels/tooltips and syncs AnimationTransforms scale link on external updates and resets", async () => {
+    const onChange = vi.fn();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const renderKeyframes = (keyframes: AnimationKeyframe[]) =>
+      act(() => {
+        root!.render(
+          <TooltipProvider>
+            <Keyframes
+              value={keyframes}
+              getCssVars={() => new Map()}
+              getAvailableVariables={() => []}
+              getAvailableUnitVariables={() => []}
+              onChange={onChange}
+            />
+          </TooltipProvider>
+        );
+      });
+
+    renderKeyframes([
+      {
+        offset: 0,
+        styles: {
+          scale: {
+            type: "tuple",
+            value: [{ type: "unit", unit: "number", value: 1 }],
+          },
+        },
+      },
+    ]);
+
+    // Remove keyframe button exposes tooltip text as accessible name
+    const removeButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remove keyframe"]'
+    );
+    expect(removeButton).not.toBeNull();
+
+    // Open stop floating panel
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]'
+    )!;
+    await act(async () => {
+      trigger.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    // Offset, Translate X/Y, Scale X/Y, and Scale link toggle expose accessible names
+    expect(
+      document.body.querySelector('input[aria-label="Offset"]')
+    ).not.toBeNull();
+    expect(
+      document.body.querySelector('input[aria-label="Translate X"]')
+    ).not.toBeNull();
+    expect(
+      document.body.querySelector('input[aria-label="Translate Y"]')
+    ).not.toBeNull();
+    const scaleXInput = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Scale X"]'
+    );
+    const scaleYInput = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Scale Y"]'
+    );
+    expect(scaleXInput).not.toBeNull();
+    expect(scaleYInput).not.toBeNull();
+    const linkToggle = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Unlink scale axes"]'
+    );
+    expect(linkToggle).not.toBeNull();
+    expect(linkToggle!.getAttribute("aria-pressed")).toBe("true");
+
+    // External update to asymmetric 2-axis scale (e.g. via CSS editor or undo) must automatically unlink
+    renderKeyframes([
+      {
+        offset: 0,
+        styles: {
+          scale: {
+            type: "tuple",
+            value: [
+              { type: "unit", unit: "number", value: 1 },
+              { type: "unit", unit: "number", value: 2 },
+            ],
+          },
+        },
+      },
+    ]);
+    const unlinkedToggle = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Link scale axes"]'
+    );
+    expect(unlinkedToggle).not.toBeNull();
+    expect(unlinkedToggle!.getAttribute("aria-pressed")).toBe("false");
+
+    // External reset of scale to undefined must automatically re-link
+    renderKeyframes([{ offset: 0, styles: {} }]);
+    const relinkedToggle = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Unlink scale axes"]'
+    );
+    expect(relinkedToggle).not.toBeNull();
+    expect(relinkedToggle!.getAttribute("aria-pressed")).toBe("true");
+
+    // Rotate and Opacity inputs are associated with their visible <label> elements
+    const labels = Array.from(document.body.querySelectorAll("label"));
+    const rotateLabel = labels.find((el) => el.textContent === "Rotate");
+    const opacityLabel = labels.find((el) => el.textContent === "Opacity");
+    expect(rotateLabel?.htmlFor).toBeTruthy();
+    expect(opacityLabel?.htmlFor).toBeTruthy();
+    expect(
+      document.getElementById(rotateLabel!.htmlFor)?.getAttribute("name")
+    ).toBe("rotate");
+    expect(
+      document.getElementById(opacityLabel!.htmlFor)?.getAttribute("name")
+    ).toBe("opacity");
+
+    // Label association persists when rotate and opacity are locally set (resettable)
+    renderKeyframes([
+      {
+        offset: 0,
+        styles: {
+          rotate: {
+            type: "tuple",
+            value: [{ type: "unit", unit: "deg", value: 45 }],
+          },
+          opacity: { type: "unit", unit: "%", value: 50 },
+        },
+      },
+    ]);
+    const resettableLabels = Array.from(
+      document.body.querySelectorAll("label")
+    );
+    const resettableRotateLabel = resettableLabels.find(
+      (el) => el.textContent === "Rotate"
+    );
+    const resettableOpacityLabel = resettableLabels.find(
+      (el) => el.textContent === "Opacity"
+    );
+    expect(resettableRotateLabel?.htmlFor).toBeTruthy();
+    expect(resettableOpacityLabel?.htmlFor).toBeTruthy();
+    expect(
+      document
+        .getElementById(resettableRotateLabel!.htmlFor)
+        ?.getAttribute("name")
+    ).toBe("rotate");
+    expect(
+      document
+        .getElementById(resettableOpacityLabel!.htmlFor)
+        ?.getAttribute("name")
+    ).toBe("opacity");
   });
 });

@@ -1305,3 +1305,126 @@ test("hovering an invalid duplicate @keyframes rule does not show the earlier va
   });
   expect(document.querySelector(".cm-style-block-property-tooltip")).toBeNull();
 });
+
+test("hover Reset deletes the last local declaration when multiple declarations abut a following Keyframes heading", async () => {
+  let appliedStyles: Map<string, unknown> | undefined;
+  const container = render(
+    <StyleBlockEditor
+      inline
+      declarations={[
+        { property: "color", value: { type: "keyword", value: "red" } },
+        {
+          property: "margin-top",
+          value: { type: "unit", value: 0, unit: "px" },
+        },
+      ]}
+      keyframes={[
+        { property: "@keyframes fadeIn", value: sampleKeyframesValue },
+      ]}
+      sourceDeclarations={[
+        {
+          property: "color",
+          source: { name: "local", styleSourceId: "root-local" },
+          cascadedValue: { type: "keyword", value: "red" },
+          computedValue: { type: "keyword", value: "red" },
+          usedValue: { type: "keyword", value: "red" },
+        },
+        {
+          property: "margin-top",
+          source: { name: "local", styleSourceId: "root-local" },
+          cascadedValue: { type: "unit", value: 0, unit: "px" },
+          computedValue: { type: "unit", value: 0, unit: "px" },
+          usedValue: { type: "unit", value: 0, unit: "px" },
+        },
+      ]}
+      readonly={false}
+      onApplyDocument={({ styles, keyframes }) => {
+        appliedStyles = styles.newStyles;
+        return {
+          appliedStyles: styles.newStyles,
+          appliedKeyframes: keyframes?.newKeyframes,
+        };
+      }}
+    />
+  );
+
+  const view = EditorView.findFromDOM(
+    container.querySelector<HTMLElement>(".cm-content")!
+  )!;
+  const currentDoc = view.state.doc.toString();
+  const blankLineIndex = currentDoc.indexOf("\n\n/* Keyframes */");
+  expect(blankLineIndex).toBeGreaterThan(-1);
+  act(() => {
+    view.dispatch({
+      changes: { from: blankLineIndex, to: blankLineIndex + 1 },
+    });
+  });
+
+  const propMarks = await vi.waitFor(() => {
+    const marks = Array.from(
+      container.querySelectorAll<HTMLElement>(".cm-style-block-local")
+    ).filter((el) => el.textContent === "margin-top");
+    expect(marks).toHaveLength(1);
+    return marks;
+  });
+
+  await act(async () => {
+    await userEvent.hover(propMarks[0]);
+  });
+
+  const resetButton = await vi.waitFor(() => {
+    const button = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        ".cm-style-block-property-tooltip button"
+      )
+    ).find((element) => element.textContent?.includes("Reset"));
+    expect(button).toBeDefined();
+    return button!;
+  });
+
+  act(() => {
+    resetButton.click();
+  });
+
+  expect(appliedStyles?.has("color")).toBe(true);
+  expect(appliedStyles?.has("margin-top")).toBe(false);
+  expect(view.state.doc.toString()).toContain("/* Keyframes */");
+});
+
+test("autocomplete replaces leading dash for dash-prefixed keyframes and handles uppercase animation-name", async () => {
+  const { blockCompletionSource, cssBlockLanguage } =
+    await import("~/builder/shared/css-editor/style-block-parse");
+  const { EditorState } = await import("@codemirror/state");
+  const { CompletionContext } = await import("@codemirror/autocomplete");
+
+  const source = blockCompletionSource([], new Map(), [
+    "-custom-slide",
+    "fadeIn",
+  ]);
+
+  const dashDoc = "animation-name: -";
+  const dashState = EditorState.create({
+    doc: dashDoc,
+    extensions: [cssBlockLanguage],
+  });
+  const dashResult = await source(
+    new CompletionContext(dashState, dashDoc.length, true)
+  );
+  expect(dashResult?.from).toBe(dashDoc.length - 1);
+  expect(dashResult?.to).toBe(dashDoc.length);
+  expect(dashResult?.options.map((option) => option.label)).toContain(
+    "-custom-slide"
+  );
+
+  const upperDoc = "ANIMATION-NAME: fad";
+  const upperState = EditorState.create({
+    doc: upperDoc,
+    extensions: [cssBlockLanguage],
+  });
+  const upperResult = await source(
+    new CompletionContext(upperState, upperDoc.length, true)
+  );
+  expect(upperResult?.options.map((option) => option.label)).toContain(
+    "fadeIn"
+  );
+});

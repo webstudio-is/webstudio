@@ -1709,18 +1709,50 @@ export const parseMediaQuery = (
   }
   let minWidth: undefined | number;
   let maxWidth: undefined | number;
-  let currentWidthProperty: undefined | "minWidth" | "maxWidth";
+  let unsupported = false;
   const otherFeatures: string[] = [];
 
   csstree.walk(ast, (node) => {
+    if (node.type === "MediaQuery") {
+      const mediaType = node.mediaType?.toLowerCase() ?? null;
+      if (mediaType !== null && mediaType !== "screen" && mediaType !== "all") {
+        unsupported = true;
+      }
+      const modifier = node.modifier?.toLowerCase() ?? null;
+      if (modifier !== null && modifier !== "only") {
+        unsupported = true;
+      }
+    }
+    if (node.type === "FeatureRange" || node.type === "GeneralEnclosed") {
+      unsupported = true;
+    }
+    if (node.type === "Condition") {
+      for (const child of node.children) {
+        if (child.type === "Identifier" && child.name.toLowerCase() !== "and") {
+          unsupported = true;
+        }
+      }
+    }
     if (node.type === "Feature") {
       const featureName = node.name.toLowerCase();
-      if (featureName === "min-width") {
-        currentWidthProperty = "minWidth";
-      } else if (featureName === "max-width") {
-        currentWidthProperty = "maxWidth";
+      if (featureName === "min-width" || featureName === "max-width") {
+        if (node.value?.type !== "Dimension") {
+          unsupported = true;
+        } else if (node.value.unit.toLowerCase() === "px") {
+          const value = Number(node.value.value);
+          if (featureName === "min-width") {
+            minWidth = value;
+          } else {
+            maxWidth = value;
+          }
+        } else if (options.preserveNonPixelWidth) {
+          otherFeatures.push(
+            `${featureName}:${node.value.value}${node.value.unit}`
+          );
+        } else {
+          unsupported = true;
+        }
       } else {
-        currentWidthProperty = undefined;
         // Capture any other media feature as custom condition
         const generated = csstree.generate(node);
         // Remove outer parentheses if present
@@ -1733,25 +1765,16 @@ export const parseMediaQuery = (
         otherFeatures.push(cleaned);
       }
     }
-    if (node.type === "Dimension" && currentWidthProperty !== undefined) {
-      if (node.unit.toLowerCase() === "px") {
-        const value = Number(node.value);
-        if (currentWidthProperty === "minWidth") {
-          minWidth = value;
-        } else {
-          maxWidth = value;
-        }
-      } else if (options.preserveNonPixelWidth) {
-        const property =
-          currentWidthProperty === "minWidth" ? "min-width" : "max-width";
-        otherFeatures.push(`${property}:${node.value}${node.unit}`);
-      }
-      currentWidthProperty = undefined;
-    }
   });
 
+  if (unsupported) {
+    return;
+  }
+
   const condition =
-    otherFeatures.length > 0 ? otherFeatures.join(" and ") : undefined;
+    otherFeatures.length > 1
+      ? otherFeatures.map((feature) => `(${feature})`).join(" and ")
+      : otherFeatures[0];
 
   const hasWidth = minWidth !== undefined || maxWidth !== undefined;
 
@@ -1943,9 +1966,16 @@ export const parseKeyframeStopDeclarations = (
 
   for (const decl of declarations) {
     const declProp = normalizeDeclarationProperty(decl.property);
-    if (shorthandSet.has(declProp)) {
+    if (!declProp.startsWith("--")) {
       const rawValue = csstree.generate(decl.value).trim();
-      if (rawValue !== "" && !isValidDeclaration(declProp, rawValue)) {
+      if (rawValue === "") {
+        onError?.({ node: decl, property: declProp });
+        continue;
+      }
+      if (
+        shorthandSet.has(declProp) &&
+        !isValidDeclaration(declProp, rawValue)
+      ) {
         onError?.({ node: decl, property: declProp });
         continue;
       }
@@ -2114,16 +2144,19 @@ const normalizeMediaPrelude = (
         unsupported = true;
       }
       if (walkNode.type === "MediaQuery") {
-        const mediaType = walkNode.mediaType?.toLowerCase() ?? null;
-        if (mediaType === "screen" || mediaType === "all") {
-          walkNode.mediaType = null;
-        } else if (mediaType === "print" || (strict && mediaType !== null)) {
-          unsupported = true;
-        }
         const modifier = walkNode.modifier?.toLowerCase() ?? null;
         if (modifier === "only") {
           walkNode.modifier = null;
         } else if (strict && modifier !== null) {
+          unsupported = true;
+        }
+        const mediaType = walkNode.mediaType?.toLowerCase() ?? null;
+        if (
+          (mediaType === "screen" || mediaType === "all") &&
+          walkNode.modifier === null
+        ) {
+          walkNode.mediaType = null;
+        } else if (mediaType === "print" || (strict && mediaType !== null)) {
           unsupported = true;
         }
       }

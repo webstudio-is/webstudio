@@ -86,6 +86,32 @@ describe("keyframes helpers", () => {
     expect(toValue(value)).toBe("0% { opacity: 0 } 100% { opacity: 1 }");
     expect(toValue({ ...value, hidden: true })).toBe("");
 
+    // Nested @keyframes property keys inside a stop must be stripped in both
+    // KeyframesRule.toString() and toValue() even if their value isn't type:"keyframes".
+    const malformedStopValue = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit", unit: "number", value: 0 },
+            "@keyframes nested": { type: "unparsed", value: "bad" },
+          },
+        },
+      ],
+    } as unknown as KeyframesValue;
+    expect(toValue(malformedStopValue)).toBe("0% { opacity: 0 }");
+    const malformedSheet = createRegularStyleSheet({ name: "malformed" });
+    malformedSheet.addMediaRule("base");
+    malformedSheet.setKeyframesRule(
+      "m1",
+      "safeAnim",
+      malformedStopValue,
+      "base"
+    );
+    expect(malformedSheet.cssText).not.toContain("@keyframes nested");
+    expect(malformedSheet.cssText).toContain("opacity: 0");
+
     const sheet = createRegularStyleSheet({ name: "test" });
     sheet.addMediaRule("base");
     sheet.addMediaRule("mobile", { maxWidth: 767 });

@@ -46035,6 +46035,10 @@ export const runtimeOperationContractData = [
                   description:
                     'Token conflicts: "ours" keeps, "theirs" replaces, and "merge" combines styles.',
                 },
+                rootStyleConflictResolution: {
+                  type: "string",
+                  enum: ["ours", "theirs", "keepBoth"],
+                },
                 contentMode: {
                   description:
                     "Apply content-mode copy restrictions to props and styles while reusing existing tokens and breakpoints.",
@@ -49395,6 +49399,10 @@ export const runtimeOperationContractData = [
                   ],
                   description:
                     "One structured repeated-item fragment. Descendant expressions may reference collectionItem and collectionItemKey.",
+                },
+                rootStyleConflictResolution: {
+                  type: "string",
+                  enum: ["ours", "theirs", "keepBoth"],
                 },
                 mode: {
                   type: "string",
@@ -56436,6 +56444,10 @@ export const runtimeOperationContractData = [
           description:
             'Token conflicts: "ours" keeps, "theirs" replaces, and "merge" combines styles.',
         },
+        rootStyleConflictResolution: {
+          type: "string",
+          enum: ["ours", "theirs", "keepBoth"],
+        },
         mode: {
           type: "string",
           enum: ["append", "prepend", "replace"],
@@ -62453,6 +62465,10 @@ export const runtimeOperationContractData = [
           enum: ["ours", "theirs", "merge"],
           description:
             'Token conflicts: "ours" keeps, "theirs" replaces, and "merge" combines styles.',
+        },
+        rootStyleConflictResolution: {
+          type: "string",
+          enum: ["ours", "theirs", "keepBoth"],
         },
         contentMode: {
           description:

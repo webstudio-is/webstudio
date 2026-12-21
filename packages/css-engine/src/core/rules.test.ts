@@ -52,7 +52,7 @@ describe("MediaRule with custom conditions", () => {
     expect(css).toContain("color: red");
   });
 
-  test("generates media query with multiple conditions", () => {
+  test("generates valid media query for legacy bare and-separated conditions", () => {
     const mediaRule = new MediaRule("breakpoint2", {
       condition: "orientation:portrait and hover:hover",
     });
@@ -60,10 +60,20 @@ describe("MediaRule with custom conditions", () => {
     mediaRule.insertRule(plainRule);
 
     const css = mediaRule.cssText;
-    expect(css).toContain(
-      "@media all and (orientation:portrait and hover:hover)"
-    );
+    expect(css).toContain("@media (orientation:portrait) and (hover:hover)");
+    expect(css).not.toContain("(orientation:portrait and hover:hover)");
     expect(css).toContain("color: blue");
+  });
+
+  test("generates valid media query for legacy bare and-separated conditions with mediaType", () => {
+    const mediaRule = new MediaRule("breakpoint2b", {
+      mediaType: "screen",
+      condition: "orientation:portrait and hover:hover",
+    });
+    mediaRule.insertRule(new PlaintextRule("  .test { color: blue; }"));
+    expect(mediaRule.cssText).toContain(
+      "@media screen and (orientation:portrait) and (hover:hover)"
+    );
   });
 
   test("generates media query with hover condition", () => {

@@ -110,6 +110,78 @@ describe("root style conflict helpers", () => {
 
     expect(conflicts).toEqual([]);
   });
+
+  test("resolves incoming non-keyframe :root declarations in cascade order across multiple :root local sources", () => {
+    const matchingConflicts = detectRootStyleConflicts({
+      fragmentStyleSources: [local("in-root-1"), local("in-root-2")],
+      fragmentStyleSourceSelections: [
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          values: ["in-root-1", "in-root-2"],
+        },
+      ],
+      fragmentStyles: [
+        style("in-root-1", "base", "--brand" as StyleProperty, red),
+        style("in-root-2", "base", "--brand" as StyleProperty, blue),
+      ],
+      existingStyleSources: toMap([local("existing-root")]),
+      existingStyleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["existing-root"] },
+        ],
+      ]),
+      existingStyles: styleMap([
+        style("existing-root", "base", "--brand" as StyleProperty, blue),
+      ]),
+      mergedBreakpointIds: new Map(),
+    });
+    expect(matchingConflicts).toEqual([]);
+
+    const singleEffectiveConflict = detectRootStyleConflicts({
+      fragmentStyleSources: [local("in-root-1"), local("in-root-2")],
+      fragmentStyleSourceSelections: [
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          values: ["in-root-1", "in-root-2"],
+        },
+      ],
+      fragmentStyles: [
+        style("in-root-1", "base", "--brand" as StyleProperty, red),
+        style("in-root-2", "base", "--brand" as StyleProperty, blue),
+      ],
+      existingStyleSources: toMap([local("existing-root")]),
+      existingStyleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["existing-root"] },
+        ],
+      ]),
+      existingStyles: styleMap([
+        style("existing-root", "base", "--brand" as StyleProperty, {
+          type: "keyword",
+          value: "green",
+        }),
+      ]),
+      mergedBreakpointIds: new Map(),
+    });
+    expect(singleEffectiveConflict).toEqual([
+      {
+        existingStyle: style(
+          "existing-root",
+          "base",
+          "--brand" as StyleProperty,
+          { type: "keyword", value: "green" }
+        ),
+        incomingStyle: style(
+          "in-root-2",
+          "base",
+          "--brand" as StyleProperty,
+          blue
+        ),
+      },
+    ]);
+  });
 });
 
 describe("token conflict helpers", () => {
@@ -427,6 +499,48 @@ describe("style source insertion", () => {
       breakpointId: "base",
       property: "color",
     });
+  });
+
+  test("preserves root local cascade order when root and non-root styles are interleaved", () => {
+    const styleSources: StyleSources = toMap([local("existing-root-local")]);
+    const styleSourceSelections: StyleSourceSelections = new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["existing-root-local"] },
+      ],
+    ]);
+    const styles: Styles = new Map();
+
+    insertLocalStyleSourcesWithNewIds({
+      fragmentStyleSources: [
+        local("root-first"),
+        local("root-second"),
+        local("box-local"),
+      ],
+      fragmentStyleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-first", "root-second"] },
+        { instanceId: "old-box", values: ["box-local"] },
+      ],
+      // Later root source appears before earlier root source with a non-root entry in between
+      fragmentStyles: [
+        style("root-second", "base", "--brand", blue),
+        style("box-local", "base", "color", red),
+        style("root-first", "base", "--brand", red),
+      ],
+      fragmentInstanceIds: new Set([ROOT_INSTANCE_ID, "old-box"]),
+      newInstanceIds: new Map([["old-box", "new-box"]]),
+      styleSources,
+      styleSourceSelections,
+      styles,
+      styleSourceIdMap: new Map(),
+      mergedBreakpointIds: new Map([["base", "base"]]),
+    });
+
+    expect(
+      styles.get(
+        getStyleDeclKey(style("existing-root-local", "base", "--brand", blue))
+      )?.value
+    ).toEqual(blue);
   });
 });
 

@@ -2026,3 +2026,232 @@ test("preserves descendant reduced-motion selectors and multiple Tag source orde
     )
   ).toBe(true);
 });
+
+test("recognizes quoted, escaped, and commented animation-name values covered by reduced-motion @keyframes", () => {
+  const { cssText } = generateAllCss({
+    instances: new Map([
+      [
+        "body",
+        {
+          type: "instance",
+          id: "body",
+          component: "Body",
+          children: [{ type: "id", value: "box" }],
+        },
+      ],
+      ["box", { type: "instance", id: "box", component: "Box", children: [] }],
+    ]),
+    props: new Map(),
+    assets: new Map(),
+    breakpoints: new Map<string, Breakpoint>([
+      ["base", { id: "base", label: "Base" }],
+      [
+        "reduced",
+        {
+          id: "reduced",
+          label: "Reduced",
+          condition:
+            "prefers-color-scheme:dark and prefers-reduced-motion:reduce",
+        },
+      ],
+      [
+        "reduced-only",
+        {
+          id: "reduced-only",
+          label: "Reduced Only",
+          condition: "(prefers-reduced-motion: reduce)",
+        },
+      ],
+    ]),
+    styleSources: new Map([
+      ["root-local", { type: "local", id: "root-local" }],
+      ["box-local", { type: "local", id: "box-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      [":root", { instanceId: ":root", values: ["root-local"] }],
+      ["box", { instanceId: "box", values: ["box-local"] }],
+    ]),
+    styles: new Map(
+      (
+        [
+          {
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes hero-enter",
+            value: {
+              type: "keyframes",
+              value: [
+                {
+                  offset: 0,
+                  styles: {
+                    opacity: { type: "unit", unit: "number", value: 0 },
+                  },
+                },
+                {
+                  offset: 1,
+                  styles: {
+                    opacity: { type: "unit", unit: "number", value: 1 },
+                  },
+                },
+              ],
+            },
+          },
+          {
+            styleSourceId: "root-local",
+            breakpointId: "reduced-only",
+            property: "@keyframes hero-enter",
+            value: {
+              type: "keyframes",
+              value: [
+                {
+                  offset: 0,
+                  styles: {
+                    opacity: { type: "unit", unit: "number", value: 1 },
+                  },
+                },
+                {
+                  offset: 1,
+                  styles: {
+                    opacity: { type: "unit", unit: "number", value: 1 },
+                  },
+                },
+              ],
+            },
+          },
+          {
+            styleSourceId: "box-local",
+            breakpointId: "base",
+            property: "animationName",
+            value: {
+              type: "unparsed",
+              value: '"hero-enter", \\68 ero-enter, hero-enter /* note */',
+            },
+          },
+          {
+            styleSourceId: "box-local",
+            breakpointId: "reduced",
+            property: "color",
+            value: { type: "keyword", value: "white" },
+          },
+        ] satisfies StyleDecl[]
+      ).map((decl) => [getStyleDeclKey(decl), decl])
+    ),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  // Covered by reduced-motion @keyframes hero-enter -> must NOT suppress with animation-name: none
+  expect(cssText).not.toContain("animation-name: none");
+  // Legacy bare compound condition must serialize with valid parentheses
+  expect(cssText).toContain(
+    "@media (prefers-color-scheme:dark) and (prefers-reduced-motion:reduce)"
+  );
+});
+
+test("does not emit reduced-motion animation-name: none for initial/unset resets or when local animation-name overrides token animation shorthand", () => {
+  const data = renderData(
+    <Body ws:id="body">
+      <ws.element ws:id="box" ws:tag="div" />
+    </Body>
+  );
+
+  const cssWithInitialReset = generateCss({
+    atomic: false,
+    assets: new Map(),
+    props: data.props,
+    breakpoints: toMap<Breakpoint>([
+      { id: "base", label: "Base" },
+      { id: "mobile", label: "Mobile", maxWidth: 767 },
+      {
+        id: "reduced",
+        label: "Reduced",
+        condition: "(prefers-reduced-motion: reduce)",
+      },
+    ]),
+    instances: data.instances,
+    styleSources: toMap([
+      { type: "local", id: "root-local" },
+      { type: "token", id: "tok", name: "Spin" },
+      { type: "local", id: "box-local" },
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      ["box", { instanceId: "box", values: ["tok", "box-local"] }],
+    ]),
+    styles: new Map(
+      (
+        [
+          {
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes hero-enter",
+            value: {
+              type: "keyframes",
+              value: [
+                {
+                  offset: 0,
+                  styles: {
+                    opacity: { type: "unit", unit: "number", value: 0 },
+                  },
+                },
+                {
+                  offset: 1,
+                  styles: {
+                    opacity: { type: "unit", unit: "number", value: 1 },
+                  },
+                },
+              ],
+            },
+          },
+          {
+            styleSourceId: "root-local",
+            breakpointId: "reduced",
+            property: "@keyframes hero-enter",
+            value: {
+              type: "keyframes",
+              value: [
+                {
+                  offset: 0,
+                  styles: {
+                    opacity: { type: "unit", unit: "number", value: 1 },
+                  },
+                },
+                {
+                  offset: 1,
+                  styles: {
+                    opacity: { type: "unit", unit: "number", value: 1 },
+                  },
+                },
+              ],
+            },
+          },
+          {
+            styleSourceId: "tok",
+            breakpointId: "base",
+            property: "animation" as StyleDecl["property"],
+            value: { type: "unparsed", value: "var(--d) spin" },
+          },
+          {
+            styleSourceId: "box-local",
+            breakpointId: "base",
+            property: "animationName",
+            value: { type: "unparsed", value: "hero-enter" },
+          },
+          {
+            styleSourceId: "box-local",
+            breakpointId: "mobile",
+            property: "animationName",
+            value: { type: "keyword", value: "initial" },
+          },
+        ] satisfies StyleDecl[]
+      ).map((decl) => [getStyleDeclKey(decl), decl])
+    ),
+    componentMetas: new Map(),
+    assetBaseUrl: "/",
+  });
+
+  expect(cssWithInitialReset).not.toContain("animation-name: none");
+});

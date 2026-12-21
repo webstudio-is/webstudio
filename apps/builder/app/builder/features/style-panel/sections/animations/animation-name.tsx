@@ -107,6 +107,12 @@ export const AnimationNameControl = ({
     setIsEmptyMenuOpen(false);
   }, [keyframeName, targetKey]);
 
+  const hasMatchingItems =
+    globalKeyframeNames.length > 0 &&
+    (inputValue === "" ||
+      inputValue === keyframeName ||
+      matchSorter(globalKeyframeNames, inputValue).length > 0);
+
   const {
     items,
     isOpen,
@@ -123,6 +129,9 @@ export const AnimationNameControl = ({
     selectedItem: undefined,
     itemToString: (item) => item ?? "",
     onItemSelect: (selected) => {
+      if (disabled) {
+        return;
+      }
       cancelDraft();
       setError(undefined);
       setIsEmptyMenuOpen(false);
@@ -145,6 +154,13 @@ export const AnimationNameControl = ({
       ) {
         return state;
       }
+      if (
+        (type === comboboxStateChangeTypes.InputKeyDownArrowDown ||
+          type === comboboxStateChangeTypes.InputKeyDownArrowUp) &&
+        hasMatchingItems === false
+      ) {
+        return { ...state, isOpen: false, highlightedIndex: -1 };
+      }
       return changes;
     },
     match: (search, itemsToFilter, itemToString) => {
@@ -157,9 +173,22 @@ export const AnimationNameControl = ({
     },
   });
 
+  useEffect(() => {
+    if (disabled) {
+      setIsEmptyMenuOpen(false);
+      if (isOpen) {
+        closeMenu();
+      }
+    }
+  }, [disabled, isOpen, closeMenu]);
+
   const emptyMenuOpen =
-    isEmptyMenuOpen && items.length === 0 && disabled !== true;
-  const menuOpen = (isOpen && items.length > 0) || emptyMenuOpen;
+    isEmptyMenuOpen &&
+    hasMatchingItems === false &&
+    items.length === 0 &&
+    disabled !== true;
+  const menuOpen =
+    disabled !== true && ((isOpen && items.length > 0) || emptyMenuOpen);
 
   const highlightedKeyframe =
     highlightedIndex >= 0 ? items[highlightedIndex] : undefined;
@@ -226,10 +255,15 @@ export const AnimationNameControl = ({
       }
       if (
         (event.key === "ArrowDown" || event.key === "ArrowUp") &&
-        globalKeyframeNames.length === 0 &&
+        hasMatchingItems === false &&
         disabled !== true
       ) {
         event.preventDefault();
+        (
+          event.nativeEvent as KeyboardEvent & {
+            preventDownshiftDefault?: boolean;
+          }
+        ).preventDownshiftDefault = true;
         setIsEmptyMenuOpen(true);
         return;
       }
@@ -263,9 +297,12 @@ export const AnimationNameControl = ({
           ref: toggleButtonRef,
           onClick: () => {
             setIsEmptyMenuOpen(false);
+            if (isOpen) {
+              closeMenu();
+            }
           },
         }
-      : globalKeyframeNames.length > 0
+      : hasMatchingItems
         ? getToggleButtonProps({
             ref: toggleButtonRef,
             onClick: () => {
@@ -283,6 +320,8 @@ export const AnimationNameControl = ({
               setIsEmptyMenuOpen(nextOpen);
               if (nextOpen) {
                 inputRef.current?.focus();
+              } else if (isOpen) {
+                closeMenu();
               }
             },
           };
@@ -304,6 +343,7 @@ export const AnimationNameControl = ({
               {...inputProps}
               inputRef={inputRef}
               containerRef={inputContainerRef}
+              aria-label="Name"
               name="animation-name"
               color={error ? "error" : undefined}
               disabled={disabled}

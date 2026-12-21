@@ -1159,6 +1159,7 @@ describe("project session mcp adapter", () => {
       "parentInstanceId",
       "fragment",
       "conflictResolution",
+      "rootStyleConflictResolution",
       "contentMode",
       "mode",
       "insertIndex",

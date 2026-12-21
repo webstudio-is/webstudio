@@ -1513,7 +1513,7 @@ export const getLocalStyleSourceId = ({
   styleSources: Pick<StyleSources, "get">;
   styleSourceSelection: StyleSourceSelection | undefined;
 }) =>
-  styleSourceSelection?.values.find(
+  styleSourceSelection?.values.findLast(
     (styleSourceId) => styleSources.get(styleSourceId)?.type === "local"
   );
 
@@ -2094,7 +2094,7 @@ const getExistingStyleDeletionKeys = <
 }: {
   deletions: readonly Deletion[];
   styles: Iterable<StyleDecl>;
-  getStyleKey: (deletion: Deletion) => string | undefined;
+  getStyleKey: (deletion: Deletion) => string | readonly string[] | undefined;
 }) => {
   const existingStyleKeys = new Set(
     Array.from(styles, (styleDecl) => getStyleDeclKey(styleDecl))
@@ -2102,9 +2102,17 @@ const getExistingStyleDeletionKeys = <
   const matchedStyleKeys = new Set<string>();
 
   for (const deletion of deletions) {
-    const styleKey = getStyleKey(deletion);
-    const exists =
-      styleKey !== undefined && existingStyleKeys.has(styleKey) === true;
+    const resolved = getStyleKey(deletion);
+    const candidateKeys =
+      resolved === undefined
+        ? []
+        : typeof resolved === "string"
+          ? [resolved]
+          : resolved;
+    const existingKeys = candidateKeys.filter((styleKey) =>
+      existingStyleKeys.has(styleKey)
+    );
+    const exists = existingKeys.length > 0;
     if (
       deletion.state !== undefined &&
       validateSelector(deletion.state).success === false &&
@@ -2115,7 +2123,7 @@ const getExistingStyleDeletionKeys = <
         "An invalid state selector can only delete an existing declaration. Use the exact target, state selector, breakpoint, and property reported by the style audit."
       );
     }
-    if (exists) {
+    for (const styleKey of existingKeys) {
       matchedStyleKeys.add(styleKey);
     }
   }
@@ -2732,12 +2740,19 @@ export const convertLocalStyleSourceToToken = (
   const rootSelection = styleState.styleSourceSelections.get(ROOT_INSTANCE_ID);
   const rootSelectionValues = rootSelection?.values ?? [];
   const sourceRootIndex = rootSelectionValues.lastIndexOf(styleSourceId);
+  const exclusiveRootLocalIds =
+    isAttachedToRoot && sourceKeyframeDecls.length > 0
+      ? getFragmentExclusiveRootLocalStyleSourceIds({
+          styleSources: Array.from(styleState.styleSources.values()),
+          styleSourceSelections: Array.from(
+            styleState.styleSourceSelections.values()
+          ),
+        })
+      : new Set<StyleSource["id"]>();
   const remainingRootLocalIds =
     isAttachedToRoot && sourceKeyframeDecls.length > 0
       ? rootSelectionValues.filter(
-          (id) =>
-            id !== styleSourceId &&
-            styleState.styleSources.get(id)?.type === "local"
+          (id) => id !== styleSourceId && exclusiveRootLocalIds.has(id)
         )
       : [];
   const existingRemainingRootLocalId = remainingRootLocalIds.at(-1);
@@ -3334,23 +3349,26 @@ export const createStyleDeclarationDeletePayload = ({
     deletions,
     styles: styleList,
     getStyleKey: (deletion) => {
-      const styleSourceId = getLocalStyleSourceIdWithCreated({
-        createdLocalSourceIds: new Map(),
-        instanceId: deletion.instanceId,
-        styleSources,
-        styleSourceSelection: styleSourceSelectionByInstanceId.get(
-          deletion.instanceId
-        ),
-      });
-      if (styleSourceId === undefined) {
+      const selection = styleSourceSelectionByInstanceId.get(
+        deletion.instanceId
+      );
+      if (selection === undefined) {
         return;
       }
-      return getStyleDeclKeyFromInput({
-        styleSourceId,
-        breakpoint: deletion.breakpoint,
-        state: deletion.state,
-        property: deletion.property,
-      });
+      const localStyleSourceIds = selection.values.filter(
+        (styleSourceId) => styleSources.get(styleSourceId)?.type === "local"
+      );
+      if (localStyleSourceIds.length === 0) {
+        return;
+      }
+      return localStyleSourceIds.map((styleSourceId) =>
+        getStyleDeclKeyFromInput({
+          styleSourceId,
+          breakpoint: deletion.breakpoint,
+          state: deletion.state,
+          property: deletion.property,
+        })
+      );
     },
   });
   return {
@@ -3528,12 +3546,20 @@ export const createStyleValueReplacementPayload = ({
   toValue: unknown;
 }) => {
   const normalizedProperty = normalizeStyleProperty(property);
+  const styleSourceList = Array.from(styleSources);
+  const styleSourceSelectionList = Array.from(styleSourceSelections);
   const styleSourceById = new Map(
-    Array.from(styleSources, (styleSource) => [styleSource.id, styleSource])
+    styleSourceList.map((styleSource) => [styleSource.id, styleSource])
   );
   const isKeyframes = isKeyframesProperty(normalizedProperty);
+  const exclusiveRootLocalIds = isKeyframes
+    ? getFragmentExclusiveRootLocalStyleSourceIds({
+        styleSources: styleSourceList,
+        styleSourceSelections: styleSourceSelectionList,
+      })
+    : undefined;
   const selectedLocalSources = new Set(
-    Array.from(styleSourceSelections)
+    styleSourceSelectionList
       .filter(
         (selection) =>
           (isKeyframes === false ||
@@ -3542,7 +3568,10 @@ export const createStyleValueReplacementPayload = ({
       )
       .flatMap((selection) => selection.values)
       .filter(
-        (styleSourceId) => styleSourceById.get(styleSourceId)?.type === "local"
+        (styleSourceId) =>
+          styleSourceById.get(styleSourceId)?.type === "local" &&
+          (exclusiveRootLocalIds === undefined ||
+            exclusiveRootLocalIds.has(styleSourceId))
       )
   );
   const patches = Array.from(styles).flatMap((declaration) => {
@@ -3725,12 +3754,20 @@ const parseCssStyleUpdate = (
     );
   }
   let hasMediaAtrule = false;
+  let mediaDepth = 0;
   csstree.walk(ast, {
     enter(node) {
       if (node.type !== "Atrule") {
         return;
       }
       if (node.name.toLowerCase() === "media") {
+        if (mediaDepth > 0) {
+          throwBuilderRuntimeError(
+            "BAD_REQUEST",
+            "Nested @media rules are not supported"
+          );
+        }
+        mediaDepth += 1;
         hasMediaAtrule = true;
         if (normalizeSupportedMediaPrelude(node.prelude).valid === false) {
           const prelude = node.prelude
@@ -3741,6 +3778,11 @@ const parseCssStyleUpdate = (
             `Unsupported @media rule "${prelude}"`
           );
         }
+      }
+    },
+    leave(node) {
+      if (node.type === "Atrule" && node.name.toLowerCase() === "media") {
+        mediaDepth -= 1;
       }
     },
   });
@@ -3838,23 +3880,20 @@ export const updateStyleDeclarations = (
       selection,
     ])
   );
+  const exclusiveRootLocalIds = getFragmentExclusiveRootLocalStyleSourceIds({
+    styleSources: Array.from(styleState.styleSources.values()),
+    styleSourceSelections: Array.from(
+      styleState.styleSourceSelections.values()
+    ),
+  });
   const preCreatedSourcePayload: BuilderPatchChange[] = [];
   const normalizedUpdates: Array<z.infer<typeof styleUpdateInput>> = [];
 
   // Resolve target local style sources in strict update order so
   // createLocalIfMissing: false behaves identically across mixed updates.
   for (const update of input.updates) {
-    const isRootTarget = update.instanceId === ROOT_INSTANCE_ID;
     const declarations =
       "css" in update ? parseCssStyleUpdate(update) : undefined;
-    if ("css" in update === false) {
-      assertValidKeyframesUpdate({
-        property: update.property,
-        value: update.value,
-        state: update.state,
-        isRootTarget,
-      });
-    }
     const sourcePlan = createLocalStyleSourcePatchPlan({
       createdLocalSourceIds,
       instanceId: update.instanceId,
@@ -3870,6 +3909,19 @@ export const updateStyleDeclarations = (
         "NOT_FOUND",
         "Local style source not found for instance"
       );
+    }
+    const isRootTarget =
+      update.instanceId === ROOT_INSTANCE_ID &&
+      (createdLocalSourceIds.get(ROOT_INSTANCE_ID) ===
+        sourcePlan.styleSourceId ||
+        exclusiveRootLocalIds.has(sourcePlan.styleSourceId));
+    if ("css" in update === false) {
+      assertValidKeyframesUpdate({
+        property: update.property,
+        value: update.value,
+        state: update.state,
+        isRootTarget,
+      });
     }
     preCreatedSourcePayload.push(...sourcePlan.payload);
     if (declarations === undefined || "css" in update === false) {

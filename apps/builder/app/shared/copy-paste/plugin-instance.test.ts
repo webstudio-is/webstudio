@@ -3313,3 +3313,176 @@ test("revalidates concurrent non-keyframe root style conflicts during async past
     value: { type: "asset", value: importedAsset.id },
   });
 });
+
+test("re-suffixes keepBoth keyframes before re-prompting on mixed concurrent root conflicts", async () => {
+  const makeKf = (from: number) => ({
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: {
+            type: "unit" as const,
+            unit: "number" as const,
+            value: from,
+          },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  });
+
+  const existingFadeIn: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fadeIn",
+    value: makeKf(0),
+  };
+  const collaboratorFadeIn1: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes fadeIn-1",
+    value: makeKf(0.4),
+  };
+  const collaboratorPulse: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes pulse",
+    value: makeKf(0.3),
+  };
+  const targetTokenStyle: StyleDecl = {
+    styleSourceId: "target-card-token",
+    breakpointId: "base",
+    property: "color",
+    value: { type: "keyword", value: "blue" },
+  };
+
+  setPageRoot("body");
+  $assets.set(new Map());
+  $breakpoints.set(toMap([{ id: "base", label: "Base" }]));
+  $instances.set(
+    toMap([
+      createInstance("body", "Body", [{ type: "id", value: "box" }]),
+      createInstance("box", "Box", []),
+    ])
+  );
+  $styleSources.set(
+    toMap([
+      { type: "local", id: "root-local" },
+      { type: "token", id: "target-card-token", name: "card" },
+    ])
+  );
+  $styleSourceSelections.set(
+    new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      ["box", { instanceId: "box", values: ["target-card-token"] }],
+    ])
+  );
+  $styles.set(
+    new Map([
+      [getStyleDeclKey(existingFadeIn), existingFadeIn],
+      [getStyleDeclKey(targetTokenStyle), targetTokenStyle],
+    ])
+  );
+  selectInstance(["body"]);
+
+  const clipboardData = JSON.stringify({
+    "@webstudio/instance/v0.1": {
+      sourceOrigin: window.location.origin,
+      instanceSelector: ["src-box", "src-body"],
+      children: [{ type: "id", value: "src-box" }],
+      instances: [createInstance("src-box", "Box", [])],
+      props: [],
+      dataSources: [],
+      resources: [],
+      assets: [],
+      breakpoints: [{ id: "base", label: "Base" }],
+      styleSources: [
+        { type: "local", id: "src-root-local" },
+        { type: "local", id: "src-box-local" },
+        { type: "token", id: "src-card-token", name: "card" },
+      ],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["src-root-local"] },
+        { instanceId: "src-box", values: ["src-box-local", "src-card-token"] },
+      ],
+      styles: [
+        {
+          styleSourceId: "src-root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+          value: makeKf(0.8),
+        },
+        {
+          styleSourceId: "src-root-local",
+          breakpointId: "base",
+          property: "@keyframes pulse",
+          value: makeKf(0.7),
+        },
+        {
+          styleSourceId: "src-box-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: { type: "unparsed", value: "fadeIn" },
+        },
+        {
+          styleSourceId: "src-card-token",
+          breakpointId: "base",
+          property: "color",
+          value: { type: "keyword", value: "red" },
+        },
+      ],
+    },
+  });
+
+  // 1st prompt: fadeIn -> user picks keepBoth (becomes fadeIn-1)
+  // During token dialog: collaborator concurrently adds BOTH fadeIn-1 and pulse
+  // 2nd prompt: must ONLY ask about pulse (fadeIn-1 already re-suffixed to fadeIn-2),
+  // and picking "ours" for pulse must keep collaborator's fadeIn-1 intact and bind box to fadeIn-2!
+  const rootSpy = vi
+    .spyOn(builderApiTesting.api, "showRootStyleConflictDialog")
+    .mockResolvedValueOnce("keepBoth")
+    .mockResolvedValueOnce("ours");
+  vi.spyOn(
+    builderApiTesting.api,
+    "showTokenConflictDialog"
+  ).mockImplementationOnce(async () => {
+    const nextStyles = new Map($styles.get());
+    nextStyles.set(getStyleDeclKey(collaboratorFadeIn1), collaboratorFadeIn1);
+    nextStyles.set(getStyleDeclKey(collaboratorPulse), collaboratorPulse);
+    $styles.set(nextStyles);
+    return "ours";
+  });
+
+  await instanceText.onPaste?.(clipboardData);
+
+  expect(rootSpy).toHaveBeenCalledTimes(2);
+  const secondPromptProps =
+    rootSpy.mock.calls[1]?.[0].map((c) => c.incomingStyle.property) ?? [];
+  expect(secondPromptProps).toEqual(["@keyframes pulse"]);
+  expect(
+    $styles.get().get("root-local:base:@keyframes fadeIn-1:")?.value
+  ).toEqual(collaboratorFadeIn1.value);
+  expect(
+    $styles.get().get("root-local:base:@keyframes fadeIn-2:")?.value
+  ).toEqual(makeKf(0.8));
+  expect($styles.get().get("root-local:base:@keyframes pulse:")?.value).toEqual(
+    collaboratorPulse.value
+  );
+  expect(
+    Array.from($styles.get().values()).some(
+      (decl) =>
+        decl.property === "animationName" &&
+        decl.value.type === "unparsed" &&
+        decl.value.value === "fadeIn-2"
+    )
+  ).toBe(true);
+});

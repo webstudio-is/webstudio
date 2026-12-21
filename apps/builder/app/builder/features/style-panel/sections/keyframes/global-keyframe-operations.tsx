@@ -93,7 +93,10 @@ const getInstanceIdsByStyleSourceId = (): Map<string, Set<Instance["id"]>> => {
     instanceIdsByStyleSourceId.set(styleSourceId, instanceIds);
   };
   for (const selection of styleSourceSelections.values()) {
-    if (instances.has(selection.instanceId) === false) {
+    if (
+      selection.instanceId !== ROOT_INSTANCE_ID &&
+      instances.has(selection.instanceId) === false
+    ) {
       continue;
     }
     for (const styleSourceId of selection.values) {

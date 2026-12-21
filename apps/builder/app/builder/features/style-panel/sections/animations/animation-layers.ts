@@ -667,7 +667,12 @@ export const clearAnimationEntryName = (
     );
   };
   if (entryCount <= 1) {
-    if (hasPlaybackStyles && hasCascadedAnimationNameAfterDelete() === false) {
+    const isHidden = nameLayers[index]?.hidden === true;
+    if (
+      isHidden === false &&
+      hasPlaybackStyles &&
+      hasCascadedAnimationNameAfterDelete() === false
+    ) {
       if (animationNameDecl.source.name !== "default") {
         publishStyleUpdates([
           {
@@ -678,7 +683,6 @@ export const clearAnimationEntryName = (
       }
       return isCleared();
     }
-    const isHidden = nameLayers[index]?.hidden === true;
     const initialName = propertiesData["animation-name"]
       .initial as LayerValueItem;
     publishStyleUpdates([

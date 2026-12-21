@@ -265,38 +265,34 @@ const Story = {
 }
 @keyframes slide-in-left {
   0% {
-    transform: translate3d(-100%, 0, 0);
-    visibility: visible
+    transform: translateX(-100%)
   }
   100% {
-    transform: translate3d(0, 0, 0)
+    transform: translateX(0)
   }
 }
 @keyframes slide-in-right {
   0% {
-    transform: translate3d(100%, 0, 0);
-    visibility: visible
+    transform: translateX(100%)
   }
   100% {
-    transform: translate3d(0, 0, 0)
+    transform: translateX(0)
   }
 }
 @keyframes slide-out-left {
   0% {
-    transform: translate3d(0, 0, 0)
+    transform: translateX(0)
   }
   100% {
-    visibility: hidden;
-    transform: translate3d(-100%, 0, 0)
+    transform: translateX(-100%)
   }
 }
 @keyframes slide-out-right {
   0% {
-    transform: translate3d(0, 0, 0)
+    transform: translateX(0)
   }
   100% {
-    visibility: hidden;
-    transform: translate3d(100%, 0, 0)
+    transform: translateX(100%)
   }
 }
 @keyframes fade-in {
@@ -950,9 +946,6 @@ const Story = {
     box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
     height: var(--radix-navigation-menu-viewport-height);
     width: var(--radix-navigation-menu-viewport-width);
-    transition-property: width, height;
-    transition-duration: var(--radix-navigation-menu-duration, 200ms);
-    transition-timing-function: ease-out;
     animation-duration: var(--radix-navigation-menu-duration, 200ms);
     border: 1px solid rgb(226 232 240 / 1)
   }

@@ -2831,4 +2831,109 @@ describe("insertWebstudioFragmentAt with conflictResolution", () => {
     );
     expect(newToken).toBeUndefined();
   });
+
+  test("does not hardcode rootStyleConflictResolution to 'theirs' for fragments with conflicting root styles", () => {
+    const data = renderData(<Body ws:id="body" />);
+    data.styleSources.set("root-local", { type: "local", id: "root-local" });
+    data.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    const existingBrand = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "--brand" as const,
+      value: { type: "keyword" as const, value: "blue" },
+    };
+    data.styles.set("root-local:base:--brand:", existingBrand);
+    setDataStores(data);
+    const pages = createDefaultPages({ rootInstanceId: "body" });
+    $pages.set(pages);
+    $selectedPageId.set(pages.homePageId);
+    selectInstance(["body"]);
+
+    const fragment: WebstudioFragment = {
+      children: [{ type: "id", value: "box" }],
+      instances: [
+        {
+          type: "instance",
+          id: "box",
+          component: elementComponent,
+          tag: "div",
+          children: [],
+        },
+      ],
+      props: [],
+      assets: [],
+      dataSources: [],
+      resources: [],
+      breakpoints: [{ id: "base", label: "Base" }],
+      styleSources: [{ type: "local", id: "incoming-root" }],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["incoming-root"] },
+      ],
+      styles: [
+        {
+          styleSourceId: "incoming-root",
+          breakpointId: "base",
+          property: "--brand",
+          value: { type: "keyword", value: "red" },
+        },
+      ],
+    };
+
+    // Without explicit rootStyleConflictResolution, conflicting :root styles must not silently overwrite target
+    expect(() =>
+      insertWebstudioFragmentAt(fragment, {
+        parentSelector: ["body"],
+        position: "end",
+      })
+    ).toThrow(/rootStyleConflictResolution/);
+    expect($styles.get().get("root-local:base:--brand:")?.value).toEqual({
+      type: "keyword",
+      value: "blue",
+    });
+
+    // Tokens-only fragment with conflicting :root styles must also require explicit resolution
+    const tokensOnlyFragment: WebstudioFragment = {
+      ...fragment,
+      children: [],
+      instances: [],
+    };
+    expect(() => insertWebstudioFragmentAt(tokensOnlyFragment)).toThrow(
+      /rootStyleConflictResolution/
+    );
+    expect($styles.get().get("root-local:base:--brand:")?.value).toEqual({
+      type: "keyword",
+      value: "blue",
+    });
+
+    // Explicit rootStyleConflictResolution: "ours" preserves existing :root value
+    expect(
+      insertWebstudioFragmentAt(
+        fragment,
+        { parentSelector: ["body"], position: "end" },
+        undefined,
+        { rootStyleConflictResolution: "ours" }
+      )
+    ).toBe(true);
+    expect($styles.get().get("root-local:base:--brand:")?.value).toEqual({
+      type: "keyword",
+      value: "blue",
+    });
+
+    // Explicit rootStyleConflictResolution: "theirs" applies incoming :root value
+    expect(
+      insertWebstudioFragmentAt(
+        fragment,
+        { parentSelector: ["body"], position: "end" },
+        undefined,
+        { rootStyleConflictResolution: "theirs" }
+      )
+    ).toBe(true);
+    expect($styles.get().get("root-local:base:--brand:")?.value).toEqual({
+      type: "keyword",
+      value: "red",
+    });
+  });
 });

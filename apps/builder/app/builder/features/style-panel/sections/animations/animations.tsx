@@ -213,7 +213,9 @@ export const Section = () => {
                   title={label}
                   open={openIndex === index}
                   onOpenChange={(open) => {
-                    setOpenIndex(open ? index : undefined);
+                    setOpenIndex((current) =>
+                      open ? index : current === index ? undefined : current
+                    );
                   }}
                   onInteractOutside={(event) => {
                     const target = event.detail.originalEvent.target;

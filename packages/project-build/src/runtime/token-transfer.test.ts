@@ -1689,3 +1689,118 @@ test("copies font assets used by a root CSS variable", () => {
     });
   }
 });
+
+test("copies referenced Global Root @keyframes with Design Tokens and reuses or renames on cross-project paste", () => {
+  const pulseKf = (fromOpacity: number) => ({
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: {
+            type: "unit" as const,
+            unit: "number" as const,
+            value: fromOpacity,
+          },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  });
+  const copied = copyDesignToken(
+    {
+      assets: new Map(),
+      breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+      styleSources: new Map([
+        ["token", { type: "token", id: "token", name: "Pulse" }],
+        ["root", { type: "local", id: "root" }],
+      ]),
+      styleSourceSelections: new Map([
+        [ROOT_INSTANCE_ID, { instanceId: ROOT_INSTANCE_ID, values: ["root"] }],
+      ]),
+      styles: styleMap([
+        style("token", "base", "animationName", "pulse"),
+        {
+          styleSourceId: "root",
+          breakpointId: "base",
+          property: "@keyframes pulse",
+          value: pulseKf(0.2),
+        },
+      ]),
+    },
+    { tokenId: "token" }
+  );
+
+  expect(copied.data).toContain("@keyframes pulse");
+  const parsed = parseTokenTransferData(copied.data);
+  expect(parsed.valid).toBe(true);
+
+  // Paste into empty target creates :root local source with @keyframes pulse
+  const emptyTarget = {
+    assets: new Map(),
+    breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+    styleSources: new Map(),
+    styleSourceSelections: new Map(),
+    styles: new Map<string, StyleDecl>(),
+  };
+  let nextId = 0;
+  const freshMutation = pasteDesignToken(
+    emptyTarget,
+    { data: copied.data },
+    { createId: () => `id-${nextId++}` }
+  );
+  const afterFresh = applyBuilderPatchTransactions(emptyTarget, [
+    { id: "paste-fresh", payload: freshMutation.payload },
+  ]).state;
+  const freshRootId =
+    afterFresh.styleSourceSelections?.get(ROOT_INSTANCE_ID)?.values[0];
+  expect(freshRootId).toBeDefined();
+  expect(
+    afterFresh.styles?.get(`${freshRootId}:base:@keyframes pulse:`)?.value
+  ).toEqual(pulseKf(0.2));
+
+  // Paste into target with conflicting @keyframes pulse renames incoming definition & token reference
+  const conflictTarget = {
+    assets: new Map(),
+    breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+    styleSources: new Map([
+      ["target-root", { type: "local" as const, id: "target-root" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["target-root"] },
+      ],
+    ]),
+    styles: styleMap([
+      {
+        styleSourceId: "target-root",
+        breakpointId: "base",
+        property: "@keyframes pulse",
+        value: pulseKf(0.8),
+      },
+    ]),
+  };
+  const conflictMutation = pasteDesignToken(
+    conflictTarget,
+    { data: copied.data },
+    { createId: () => "pasted-token" }
+  );
+  const afterConflict = applyBuilderPatchTransactions(conflictTarget, [
+    { id: "paste-conflict", payload: conflictMutation.payload },
+  ]).state;
+  expect(
+    afterConflict.styles?.get("target-root:base:@keyframes pulse:")?.value
+  ).toEqual(pulseKf(0.8));
+  expect(
+    afterConflict.styles?.get("target-root:base:@keyframes pulse-1:")?.value
+  ).toEqual(pulseKf(0.2));
+  expect(
+    afterConflict.styles?.get("pasted-token:base:animationName:")?.value
+  ).toEqual({ type: "unparsed", value: "pulse-1" });
+});

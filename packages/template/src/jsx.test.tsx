@@ -926,6 +926,37 @@ test("keeps condition-only media queries and the base breakpoint distinct", () =
   ]);
 });
 
+test("parenthesizes compound @media conditions and does not invert negated @media rules", () => {
+  const { breakpoints, styles } = renderTemplate(
+    <Body
+      ws:style={css`
+        @media (prefers-color-scheme: dark) and (prefers-reduced-motion: reduce) {
+          color: gray;
+        }
+        @media not (prefers-reduced-motion: reduce) {
+          color: blue;
+        }
+        color: black;
+      `}
+    />
+  );
+
+  expect(breakpoints).toEqual([
+    {
+      id: "0",
+      label: "(prefers-color-scheme:dark) and (prefers-reduced-motion:reduce)",
+      condition:
+        "(prefers-color-scheme:dark) and (prefers-reduced-motion:reduce)",
+    },
+    { id: "base", label: "" },
+  ]);
+  expect(
+    styles.some(
+      (style) => style.value.type === "keyword" && style.value.value === "blue"
+    )
+  ).toBe(false);
+});
+
 test("render variable used in prop expression", () => {
   const count = new Variable("count", 1);
   const { props, dataSources } = renderTemplate(
@@ -1632,4 +1663,35 @@ test("hoists @keyframes with precedence token < instance local < :root local and
       (sel) => sel.instanceId === ":root"
     )
   ).toBe(false);
+});
+
+test("reuses initial condition breakpoints with parenthesized or spaced syntax", () => {
+  const fragment = renderTemplate(
+    <ws.element
+      ws:tag="div"
+      ws:style={css`
+        @media (prefers-reduced-motion: reduce) {
+          animation-name: none;
+        }
+      `}
+    />,
+    undefined,
+    [
+      { id: "base", label: "Base" },
+      {
+        id: "rm",
+        label: "Reduced",
+        condition: "(prefers-reduced-motion: reduce)",
+      },
+    ]
+  );
+  expect(fragment.breakpoints).toEqual([
+    { id: "base", label: "Base" },
+    {
+      id: "rm",
+      label: "Reduced",
+      condition: "(prefers-reduced-motion: reduce)",
+    },
+  ]);
+  expect(fragment.styles[0]?.breakpointId).toBe("rm");
 });

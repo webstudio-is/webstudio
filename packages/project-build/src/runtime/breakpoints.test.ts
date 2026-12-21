@@ -154,20 +154,20 @@ describe("breakpoint grouping and matching", () => {
       normalizeMediaCondition(
         "(min-width: 768px) and (prefers-color-scheme: dark)"
       )
-    ).toBe("min-width:768px and prefers-color-scheme:dark");
+    ).toBe("(min-width:768px) and (prefers-color-scheme:dark)");
     expect(
       normalizeMediaCondition(
         "(prefers-color-scheme: dark) and (min-width: 768px)"
       )
-    ).toBe("min-width:768px and prefers-color-scheme:dark");
+    ).toBe("(min-width:768px) and (prefers-color-scheme:dark)");
     expect(
       normalizeMediaCondition(
         "  min-width: 768px   and   prefers-color-scheme : dark  "
       )
-    ).toBe("min-width:768px and prefers-color-scheme:dark");
+    ).toBe("(min-width:768px) and (prefers-color-scheme:dark)");
     expect(
       normalizeMediaCondition("(prefers-color-scheme: dark) and (hover: hover)")
-    ).toBe("prefers-color-scheme:dark and hover:hover");
+    ).toBe("(prefers-color-scheme:dark) and (hover:hover)");
     expect(
       normalizeMediaCondition("not (prefers-reduced-motion: reduce)")
     ).toBe("not (prefers-reduced-motion:reduce)");
@@ -187,7 +187,7 @@ describe("breakpoint grouping and matching", () => {
         "(min-width: 768px) and (prefers-color-scheme: dark)"
       )
     ).toEqual({
-      condition: "min-width:768px and prefers-color-scheme:dark",
+      condition: "(min-width:768px) and (prefers-color-scheme:dark)",
     });
     expect(
       parseMediaQueryToBreakpointOptions("(prefers-reduced-motion: reduce)")
@@ -197,5 +197,30 @@ describe("breakpoint grouping and matching", () => {
     expect(parseMediaQueryToBreakpointOptions("(min-width: 768px)")).toEqual({
       minWidth: 768,
     });
+  });
+
+  test("merges equivalent custom-condition breakpoints regardless of outer parentheses or spacing", () => {
+    const existing = new Map([
+      ["base", { id: "base", label: "Base" }],
+      [
+        "rm",
+        {
+          id: "rm",
+          label: "Reduced Motion",
+          condition: "(prefers-reduced-motion: reduce)",
+        },
+      ],
+    ]);
+    const merged = buildMergedBreakpointIds(
+      [
+        {
+          id: "incoming-rm",
+          label: "prefers-reduced-motion:reduce",
+          condition: "prefers-reduced-motion:reduce",
+        },
+      ],
+      existing
+    );
+    expect(merged.get("incoming-rm")).toBe("rm");
   });
 });

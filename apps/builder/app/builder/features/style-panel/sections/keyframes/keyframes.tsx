@@ -412,6 +412,14 @@ export const Section = () => {
 
   useEffect(() => {
     setPendingRemoval(undefined);
+  }, [
+    project?.id,
+    selectedInstance?.id,
+    selectedBreakpoint?.id,
+    selectedStyleSource?.id,
+  ]);
+
+  useEffect(() => {
     if ($keyframesFocusRequest.get() === undefined) {
       setOpenDefinitionName(undefined);
     }
@@ -718,7 +726,13 @@ export const Section = () => {
                     isOpen={openDefinitionName === definition.name}
                     readonly={effectiveReadonly}
                     onOpenChange={(open) => {
-                      setOpenDefinitionName(open ? definition.name : undefined);
+                      setOpenDefinitionName((current) =>
+                        open
+                          ? definition.name
+                          : current === definition.name
+                            ? undefined
+                            : current
+                      );
                     }}
                     onRename={handleRename}
                     onDelete={handleDelete}

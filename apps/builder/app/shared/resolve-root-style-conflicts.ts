@@ -1,17 +1,20 @@
 import equal from "fast-deep-equal";
 import { getKeyframesName } from "@webstudio-is/css-engine";
 import {
-  getStyleDeclKey,
-  type WebstudioFragment,
-  type WebstudioData,
-} from "@webstudio-is/sdk";
-import {
+  buildMergedBreakpointIds,
   detectFragmentRootStyleConflicts,
   getRootLocalStyleSourceIds,
   isKeyframesDecl,
   type FragmentRootStyleConflictResolution,
   type RootStyleConflict,
 } from "@webstudio-is/project-build/runtime";
+import {
+  getStyleDeclKey,
+  type Asset,
+  type Breakpoint,
+  type WebstudioFragment,
+  type WebstudioData,
+} from "@webstudio-is/sdk";
 import { builderApi } from "./builder-api";
 import type {
   RootStyleConflictDialogResult,
@@ -20,14 +23,45 @@ import type {
 
 const toDialogConflicts = (
   conflicts: readonly RootStyleConflict[],
-  breakpoints: WebstudioData["breakpoints"]
-) =>
-  conflicts.map((conflict) => ({
-    ...conflict,
-    breakpointLabel:
+  breakpoints: WebstudioData["breakpoints"],
+  incomingBreakpoints?: readonly Breakpoint[],
+  incomingAssets?: readonly Asset[]
+) => {
+  const incomingBreakpointsById = new Map(
+    incomingBreakpoints?.map((breakpoint) => [breakpoint.id, breakpoint]) ?? []
+  );
+  const mergedBreakpointIds =
+    incomingBreakpoints === undefined
+      ? undefined
+      : buildMergedBreakpointIds([...incomingBreakpoints], breakpoints);
+  const incomingAssetNames =
+    incomingAssets && incomingAssets.length > 0
+      ? new Map(incomingAssets.map((asset) => [asset.id, asset.name]))
+      : undefined;
+  return conflicts.map((conflict) => {
+    const breakpointLabel =
       breakpoints.get(conflict.existingStyle.breakpointId)?.label ??
-      conflict.existingStyle.breakpointId,
-  }));
+      conflict.existingStyle.breakpointId;
+    const mappedIncomingBreakpointId =
+      mergedBreakpointIds?.get(conflict.incomingStyle.breakpointId) ??
+      conflict.incomingStyle.breakpointId;
+    const incomingBreakpointLabel =
+      mappedIncomingBreakpointId !== conflict.existingStyle.breakpointId
+        ? (breakpoints.get(mappedIncomingBreakpointId)?.label ??
+          incomingBreakpointsById.get(conflict.incomingStyle.breakpointId)
+            ?.label ??
+          conflict.incomingStyle.breakpointId)
+        : undefined;
+    return {
+      ...conflict,
+      breakpointLabel,
+      ...(incomingBreakpointLabel === undefined
+        ? {}
+        : { incomingBreakpointLabel }),
+      ...(incomingAssetNames === undefined ? {} : { incomingAssetNames }),
+    };
+  });
+};
 
 export const getRootKeyframesSnapshot = (
   data: Pick<
@@ -75,29 +109,46 @@ export const getConflictKeyframeNames = (
 export const resolveRootStyleConflicts = async ({
   fragment,
   targetData,
+  getLatestData = () => targetData,
+  source,
 }: {
   fragment: WebstudioFragment;
   targetData: WebstudioData;
+  getLatestData?: () => WebstudioData | undefined;
+  source?: RootStyleConflictDialogSource;
 }): Promise<RootStyleConflictDialogResult | undefined> => {
-  const conflicts = detectFragmentRootStyleConflicts({ fragment, targetData });
-  if (conflicts.length === 0) {
-    return;
+  const stable = await promptStableRootStyleConflicts({
+    initialData: targetData,
+    getLatestData,
+    detectConflicts: (data) =>
+      detectFragmentRootStyleConflicts({ fragment, targetData: data }),
+    allowKeepBoth: false,
+    source,
+    incomingBreakpoints: fragment.breakpoints,
+    incomingAssets: fragment.assets,
+  });
+  if (stable.status === "abort") {
+    return "cancel";
   }
-  return builderApi.showRootStyleConflictDialog(
-    toDialogConflicts(conflicts, targetData.breakpoints)
-  );
+  return stable.resolution === "keepBoth" ? "ours" : stable.resolution;
 };
 
 export const promptStableRootStyleConflicts = async ({
   initialData,
   getLatestData,
   detectConflicts,
+  allowKeepBoth = true,
   source,
+  incomingBreakpoints,
+  incomingAssets,
 }: {
   initialData: WebstudioData;
   getLatestData: () => WebstudioData | undefined;
   detectConflicts: (targetData: WebstudioData) => RootStyleConflict[];
+  allowKeepBoth?: boolean;
   source?: RootStyleConflictDialogSource;
+  incomingBreakpoints?: readonly Breakpoint[];
+  incomingAssets?: readonly Asset[];
 }): Promise<
   | {
       status: "proceed";
@@ -115,12 +166,25 @@ export const promptStableRootStyleConflicts = async ({
       targetData,
       getConflictKeyframeNames(conflicts)
     );
-    const resolution = await builderApi.showRootStyleConflictDialog(
-      toDialogConflicts(conflicts, targetData.breakpoints),
-      source === undefined
-        ? { allowKeepBoth: true }
-        : { allowKeepBoth: true, source }
+    const dialogConflicts = toDialogConflicts(
+      conflicts,
+      targetData.breakpoints,
+      incomingBreakpoints,
+      incomingAssets
     );
+    const resolution = allowKeepBoth
+      ? await builderApi.showRootStyleConflictDialog(
+          dialogConflicts,
+          source === undefined
+            ? { allowKeepBoth: true }
+            : { allowKeepBoth: true, source }
+        )
+      : source === undefined
+        ? await builderApi.showRootStyleConflictDialog(dialogConflicts)
+        : await builderApi.showRootStyleConflictDialog(dialogConflicts, {
+            allowKeepBoth: false,
+            source,
+          });
     if (resolution === "cancel" || resolution == null) {
       return { status: "abort" };
     }

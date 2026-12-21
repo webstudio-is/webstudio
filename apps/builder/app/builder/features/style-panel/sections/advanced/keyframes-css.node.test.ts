@@ -566,4 +566,32 @@ describe("getOwnedEditableKeyframes", () => {
       })
     ).toEqual([]);
   });
+
+  test("formatKeyframesRule skips invalid offsets and nested @keyframes stop declarations", () => {
+    const malformed = {
+      type: "keyframes",
+      value: [
+        {
+          offset: Number.NaN,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          offset: 1.5,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit", unit: "number", value: 1 },
+            "@keyframes nested": { type: "unparsed", value: "bad" },
+            nestedVal: { type: "keyframes", value: [] },
+          },
+        },
+      ],
+    } as unknown as KeyframesValue;
+
+    expect(formatKeyframesRule("@keyframes safeAnim", malformed)).toBe(
+      `@keyframes safeAnim {\n  100% {\n    opacity: 1;\n  }\n}`
+    );
+  });
 });

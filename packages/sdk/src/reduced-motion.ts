@@ -8,6 +8,7 @@ import {
   isKeyframesProperty,
   isStatelessKeyframesState,
   isValidKeyframesName,
+  parseAnimationNameList,
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import { ROOT_INSTANCE_ID } from "./instances-utils";
@@ -35,15 +36,12 @@ const isAnimationNameCoveredByKeyframes = (
     if (item.type !== "keyword" && item.type !== "unparsed") {
       return false;
     }
-    for (const part of item.value.split(",")) {
-      const name = part.trim();
-      if (name === "" || name.toLowerCase() === "none") {
-        continue;
-      }
-      if (
-        isValidKeyframesName(name) === false ||
-        overriddenKeyframeNames.has(name) === false
-      ) {
+    const parsedNames = parseAnimationNameList(item.value);
+    if (parsedNames === undefined) {
+      return false;
+    }
+    for (const name of parsedNames) {
+      if (overriddenKeyframeNames.has(name) === false) {
         return false;
       }
       matched = true;
@@ -53,9 +51,14 @@ const isAnimationNameCoveredByKeyframes = (
 };
 
 type MotionDeclEntry = {
+  breakpointId: string;
   state: string;
+  hidden: boolean;
   outcome: "animated" | "explicit" | "none";
 };
+
+const getMotionScopeKey = (breakpointId: string, state: string): string =>
+  `${breakpointId}\0${state}`;
 
 const getMotionDeclKey = (styleDecl: StyleDecl): string =>
   `${styleDecl.breakpointId}\0${styleDecl.state ?? ""}\0${hyphenateProperty(styleDecl.property)}`;
@@ -196,7 +199,9 @@ export const buildReducedMotionIndex = ({
       motionEntriesByStyleSourceId.set(styleDecl.styleSourceId, sourceEntries);
     }
     sourceEntries.set(getMotionDeclKey(styleDecl), {
+      breakpointId: styleDecl.breakpointId,
       state: styleDecl.state ?? "",
+      hidden: styleDecl.value.hidden === true,
       outcome,
     });
   }
@@ -232,6 +237,28 @@ export const getInstanceReducedMotionStates = ({
         continue;
       }
       effectiveEntries ??= new Map();
+      // A later style source's non-hidden `animation` or `animation-name`
+      // overrides an earlier style source's motion declaration on the same
+      // (breakpoint, state) even when one uses shorthand and the other longhand.
+      const overriddenScopes = new Set<string>();
+      for (const entry of sourceEntries.values()) {
+        if (entry.hidden === false) {
+          overriddenScopes.add(
+            getMotionScopeKey(entry.breakpointId, entry.state)
+          );
+        }
+      }
+      if (overriddenScopes.size > 0) {
+        for (const [existingKey, existingEntry] of effectiveEntries) {
+          if (
+            overriddenScopes.has(
+              getMotionScopeKey(existingEntry.breakpointId, existingEntry.state)
+            )
+          ) {
+            effectiveEntries.delete(existingKey);
+          }
+        }
+      }
       for (const [key, entry] of sourceEntries) {
         effectiveEntries.set(key, entry);
       }

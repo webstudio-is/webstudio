@@ -1932,4 +1932,38 @@ describe("parseCssVar and easing function lossless parsing", () => {
       expect(toValue(parsed), input).toBe(input);
     }
   });
+
+  test("parses case-insensitive VAR() inside steps() and cubic-bezier()", () => {
+    expect(
+      parseCssValue("animation-timing-function", "steps(4, VAR(--pos))")
+    ).toEqual({
+      type: "function",
+      name: "steps",
+      args: {
+        type: "layers",
+        value: [
+          { type: "unit", unit: "number", value: 4 },
+          { type: "var", value: "pos" },
+        ],
+      },
+    });
+    expect(
+      parseCssValue(
+        "animation-timing-function",
+        "cubic-bezier(0.2, 0, VAR(--x), 1)"
+      )
+    ).toEqual({
+      type: "function",
+      name: "cubic-bezier",
+      args: {
+        type: "layers",
+        value: [
+          { type: "unit", unit: "number", value: 0.2 },
+          { type: "unit", unit: "number", value: 0 },
+          { type: "var", value: "x" },
+          { type: "unit", unit: "number", value: 1 },
+        ],
+      },
+    });
+  });
 });

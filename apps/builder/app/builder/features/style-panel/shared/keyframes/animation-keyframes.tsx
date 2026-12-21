@@ -61,6 +61,7 @@ const OffsetInput = ({
   return (
     <CssValueInput
       id={id}
+      aria-label="Offset"
       disabled={disabled}
       placeholder={
         value === undefined ? `auto (${roundOffset(placeholder)}%)` : "auto"
@@ -288,6 +289,7 @@ const Keyframe = ({
         buttons={
           <Tooltip content="Remove keyframe">
             <SmallIconButton
+              aria-label="Remove keyframe"
               variant="destructive"
               disabled={disabled}
               tabIndex={-1}

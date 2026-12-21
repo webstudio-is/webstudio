@@ -45,6 +45,9 @@ export const insertCollectionInput = z.object({
     "One structured repeated-item fragment. Descendant expressions may reference collectionItem and collectionItemKey."
   ),
   conflictResolution: conflictResolutionInput.optional(),
+  rootStyleConflictResolution: z
+    .enum(["ours", "theirs", "keepBoth"])
+    .optional(),
   mode: instanceInsertModeInput.optional(),
   insertIndex: insertIndexInput.optional(),
 });

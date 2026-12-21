@@ -39,7 +39,7 @@ import {
 } from "@webstudio-is/sdk";
 
 import {
-  getFragmentRootLocalStyleSourceIds,
+  stripFragmentRootLocalStyles,
   type ConflictResolution,
   type RootStyleConflictResolution,
 } from "./style-copy";
@@ -312,15 +312,20 @@ const copyPageRootAndBodyMutable = ({
     unsetVariables.add(systemDataSourceId);
   }
 
+  const isSameProject = source === target;
+  const bodyFragment = extractWebstudioFragment(source, sourceRootInstanceId, {
+    unsetVariables,
+  });
+
   return copyPageFragmentsMutable({
     target,
     rootFragment:
-      contentMode === false
+      contentMode === false && isSameProject === false
         ? extractWebstudioFragment(source, ROOT_INSTANCE_ID)
         : undefined,
-    bodyFragment: extractWebstudioFragment(source, sourceRootInstanceId, {
-      unsetVariables,
-    }),
+    bodyFragment: isSameProject
+      ? stripFragmentRootLocalStyles(bodyFragment)
+      : bodyFragment,
     projectId,
     metas,
     conflictResolution,
@@ -330,27 +335,6 @@ const copyPageRootAndBodyMutable = ({
     createId,
     contentMode,
   });
-};
-
-const stripFragmentRootLocalStyles = (
-  fragment: WebstudioFragment
-): WebstudioFragment => {
-  const rootLocalIds = getFragmentRootLocalStyleSourceIds(fragment);
-  if (rootLocalIds.size === 0) {
-    return fragment;
-  }
-  return {
-    ...fragment,
-    styleSourceSelections: fragment.styleSourceSelections.filter(
-      (selection) => selection.instanceId !== ROOT_INSTANCE_ID
-    ),
-    styleSources: fragment.styleSources.filter(
-      (styleSource) => rootLocalIds.has(styleSource.id) === false
-    ),
-    styles: fragment.styles.filter(
-      (style) => rootLocalIds.has(style.styleSourceId) === false
-    ),
-  };
 };
 
 const copyPageFragmentsMutable = ({
@@ -1050,6 +1034,7 @@ export const duplicateFolder = (
       target: { data: draft, parentFolderId },
       projectId: input.projectId,
       forceFolderCopySuffix: true,
+      skipRootStyles: true,
       createId: context.createId,
     });
   });
@@ -1213,7 +1198,7 @@ export const duplicatePageTemplate = (
     templateId = insertTemplateCopyFromFragmentsMutable({
       source: {
         template: copyData.template,
-        bodyFragment: copyData.bodyFragment,
+        bodyFragment: stripFragmentRootLocalStyles(copyData.bodyFragment),
       },
       target: { data: draft },
       projectId: input.projectId,
@@ -1634,6 +1619,7 @@ export const insertFolderCopyFromDataMutable = ({
   contentModeCopyableProp,
   onBreakpointLimitMerge,
   forceFolderCopySuffix = false,
+  skipRootStyles = false,
   createId = createNanoId,
   createFolderId = createId,
 }: {
@@ -1645,6 +1631,7 @@ export const insertFolderCopyFromDataMutable = ({
   contentModeCopyableProp?: ContentModeCopyableProp;
   onBreakpointLimitMerge?: () => void;
   forceFolderCopySuffix?: boolean;
+  skipRootStyles?: boolean;
   createId?: CreateId;
   createFolderId?: CreateId;
 }) => {
@@ -1660,7 +1647,7 @@ export const insertFolderCopyFromDataMutable = ({
   };
   assertFolderFragments(source);
   const copyContext = {
-    didCopyRootFragment: false,
+    didCopyRootFragment: skipRootStyles,
   };
 
   return insertFolderCopyFromDataWithContextMutable({

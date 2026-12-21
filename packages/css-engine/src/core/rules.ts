@@ -6,10 +6,11 @@ import { mergeStyles } from "./merger";
 import {
   calcKeyframeOffsets,
   formatKeyframeOffset,
+  isKeyframesProperty,
   isValidKeyframeOffset,
   isValidKeyframesName,
 } from "./keyframes";
-import { isStandaloneMediaQueryList } from "./media-query";
+import { formatMediaRuleQuery } from "./media-query";
 
 const mapGroupBy = <Item, Key>(
   array: Item[] | Iterable<Item>,
@@ -391,10 +392,7 @@ export class MediaRule {
     // condition and minWidth/maxWidth are mutually exclusive
     // If condition is set, use it exclusively (minWidth/maxWidth must be undefined)
     if (condition !== undefined) {
-      query =
-        mediaType === "all" && isStandaloneMediaQueryList(condition)
-          ? condition
-          : `${mediaType} and (${condition})`;
+      query = formatMediaRuleQuery(condition, mediaType);
     } else {
       // Otherwise use width-based conditions (condition must be undefined)
       query = mediaType;
@@ -492,7 +490,11 @@ export class KeyframesRule {
       const offsetLabel = formatKeyframeOffset(offset);
       const styleMap: StyleMap = new Map(
         Object.entries(keyframe.styles)
-          .filter(([, value]) => value.type !== "keyframes")
+          .filter(
+            ([property, value]) =>
+              isKeyframesProperty(property) === false &&
+              value.type !== "keyframes"
+          )
           .map(([property, value]) => [hyphenateProperty(property), value])
       );
       const content = generateStyleMap(prefixStyles(mergeStyles(styleMap)), {

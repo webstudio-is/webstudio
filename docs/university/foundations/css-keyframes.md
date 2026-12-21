@@ -31,7 +31,7 @@ When a project has more than 20 global keyframes, the **Keyframes** list shows 2
 - **Delete or reset** — deleting the last definition of a referenced keyframe (or resetting the **Keyframes** section when definitions are referenced) opens a confirmation dialog listing affected keyframe names and usage counts, with a **Find usages** action to inspect them.
 
 {% hint style="info" %}
-Renaming or deleting a keyframe updates Webstudio style declarations only. References inside HTML Embed `<style>` blocks, external stylesheets, or JavaScript are not rewritten.
+Renaming a keyframe updates matching Webstudio style declarations. Deleting a keyframe does not change `animation-name` declarations, so those references stop resolving. References inside HTML Embed `<style>` blocks, external stylesheets, or JavaScript are not rewritten when a keyframe is renamed.
 {% endhint %}
 
 ### Breakpoint and reduced-motion definitions

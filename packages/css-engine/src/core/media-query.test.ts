@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { parseMediaQueryCondition, serializeMediaFeature } from "./media-query";
+import {
+  formatMediaRuleQuery,
+  parseMediaQueryCondition,
+  serializeMediaFeature,
+} from "./media-query";
 
 describe("parseMediaQueryCondition", () => {
   test("parses parenthesized and bare single features", () => {
@@ -192,5 +196,64 @@ describe("parseMediaQueryCondition", () => {
     expect(serializeMediaFeature("min-width", "768px")).toBe(
       "(min-width:768px)"
     );
+  });
+
+  test("parses legacy bare and-separated media features for backward compatibility", () => {
+    expect(
+      parseMediaQueryCondition(
+        "prefers-color-scheme:dark and prefers-reduced-motion:reduce"
+      )
+    ).toEqual({
+      wrappedAsFeature: true,
+      queries: [
+        {
+          modifier: null,
+          mediaType: null,
+          condition: {
+            type: "logical",
+            operator: "and",
+            operands: [
+              {
+                type: "feature",
+                name: "prefers-color-scheme",
+                value: "dark",
+              },
+              {
+                type: "feature",
+                name: "prefers-reduced-motion",
+                value: "reduce",
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(parseMediaQueryCondition("not and hover:hover")).toBeUndefined();
+    expect(parseMediaQueryCondition("and hover:hover")).toBeUndefined();
+    expect(
+      parseMediaQueryCondition("orientation:portrait and hover:hover and")
+    ).toBeUndefined();
+  });
+
+  test("formats non-all mediaType with standalone and comma-list conditions into valid CSS", () => {
+    expect(formatMediaRuleQuery("(a: 1), (b: 2)", "screen")).toBe(
+      "screen and (a:1), screen and (b:2)"
+    );
+    expect(
+      formatMediaRuleQuery("screen and (min-width: 768px)", "screen")
+    ).toBe("screen and (min-width: 768px)");
+    expect(
+      formatMediaRuleQuery("(prefers-reduced-motion: reduce)", "screen")
+    ).toBe("screen and (prefers-reduced-motion: reduce)");
+    expect(
+      formatMediaRuleQuery("(prefers-reduced-motion: reduce)", "not all")
+    ).toBe("not all");
+    expect(
+      formatMediaRuleQuery("not (prefers-reduced-motion: reduce)", "screen")
+    ).toBe("screen and (not (prefers-reduced-motion: reduce))");
+    expect(formatMediaRuleQuery("(a: 1) or (b: 2)", "screen")).toBe(
+      "screen and ((a:1) or (b:2))"
+    );
+    expect(formatMediaRuleQuery("print", "screen")).toBe("not all");
   });
 });

@@ -2766,4 +2766,223 @@ describe("insert page copy", () => {
       target2.styles.get("target-root-local:mobile:@keyframes slideIn:")?.value
     ).toEqual(makeKf(0.3));
   });
+
+  test("preserves winning :root cascade order across multi-local copy and does not mutate :root on same-project duplicatePage or duplicatePageTemplate", () => {
+    const makeKf = (from: number) => ({
+      type: "keyframes" as const,
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: from,
+            },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: 1,
+            },
+          },
+        },
+      ],
+    });
+    const baseBreakpoints = toMap([{ id: "base", label: "Base" }]);
+    const makeMultiRootLocalData = (): WebstudioData =>
+      getWebstudioDataStub({
+        breakpoints: new Map(baseBreakpoints),
+        instances: toMap([
+          { type: "instance", id: "body", component: "Body", children: [] },
+        ]),
+        pages: {
+          ...migratePages({
+            homePageId: "home",
+            rootFolderId: ROOT_FOLDER_ID,
+            pages: [
+              {
+                id: "home",
+                name: "Home",
+                path: "",
+                title: '"Home"',
+                meta: {},
+                rootInstanceId: "body",
+              },
+            ],
+            folders: [createRootFolder(["home"])],
+          }),
+          pageTemplates: new Map([
+            [
+              "tpl-1",
+              {
+                id: "tpl-1",
+                name: "Template 1",
+                title: '"Template 1"',
+                rootInstanceId: "body",
+                meta: {},
+              },
+            ],
+          ]),
+        },
+        styleSources: toMap([
+          { type: "local", id: "root-local-1" },
+          { type: "local", id: "root-local-2" },
+          { type: "local", id: "body-local" },
+        ]),
+        styleSourceSelections: new Map([
+          [
+            ROOT_INSTANCE_ID,
+            {
+              instanceId: ROOT_INSTANCE_ID,
+              values: ["root-local-1", "root-local-2"],
+            },
+          ],
+          ["body", { instanceId: "body", values: ["body-local"] }],
+        ]),
+        // Note: root-local-2 (winning in cascade order) appears BEFORE root-local-1 in Map order!
+        styles: new Map([
+          [
+            "root-local-2:base:@keyframes fadeIn:",
+            {
+              styleSourceId: "root-local-2",
+              breakpointId: "base",
+              property: "@keyframes fadeIn",
+              value: makeKf(0.9),
+            },
+          ],
+          [
+            "root-local-1:base:@keyframes fadeIn:",
+            {
+              styleSourceId: "root-local-1",
+              breakpointId: "base",
+              property: "@keyframes fadeIn",
+              value: makeKf(0.1),
+            },
+          ],
+          [
+            "body-local:base:animationName:",
+            {
+              styleSourceId: "body-local",
+              breakpointId: "base",
+              property: "animationName",
+              value: { type: "unparsed", value: "fadeIn" },
+            },
+          ],
+        ]),
+      });
+
+    // 1. Cross-project page copy collapses multi-local :root sources in cascade order (root-local-2 wins!)
+    const sourceData = makeMultiRootLocalData();
+    const targetData = getWebstudioDataStub({
+      breakpoints: new Map(baseBreakpoints),
+      instances: toMap([
+        {
+          type: "instance",
+          id: "targetBody",
+          component: "Body",
+          children: [],
+        },
+      ]),
+      pages: migratePages({
+        homePageId: "targetHome",
+        rootFolderId: ROOT_FOLDER_ID,
+        pages: [
+          {
+            id: "targetHome",
+            name: "Target",
+            path: "",
+            title: '"Target"',
+            meta: {},
+            rootInstanceId: "targetBody",
+          },
+        ],
+        folders: [createRootFolder(["targetHome"])],
+      }),
+      styleSources: toMap([{ type: "local", id: "target-root-local" }]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["target-root-local"] },
+        ],
+      ]),
+    });
+    insertPageCopyMutable({
+      source: { data: sourceData, pageId: "home" },
+      target: { data: targetData, folderId: ROOT_FOLDER_ID },
+      projectId: "targetProject",
+    });
+    expect(
+      targetData.styles.get("target-root-local:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.9));
+
+    // 2. Same-project duplicatePage does not touch :root styles or invert winning keyframes
+    const dupSource = makeMultiRootLocalData();
+    const duplicated = createPageDuplicatePayload({
+      build: dupSource,
+      projectId: "sameProject",
+      pageId: "home",
+      parentFolderId: ROOT_FOLDER_ID,
+    });
+    expect(duplicated).toBeDefined();
+    const afterDupPage = applyBuilderPatchTransactions(dupSource, [
+      { id: "dup-page", payload: duplicated!.payload },
+    ]).state as WebstudioData;
+    expect(
+      afterDupPage.styles.get("root-local-2:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.9));
+    expect(
+      afterDupPage.styles.get("root-local-1:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.1));
+
+    // 3. Same-project duplicatePageTemplate does not touch :root styles or invert winning keyframes
+    const dupTemplateSource = makeMultiRootLocalData();
+    const dupTemplateMutation = duplicatePageTemplate(
+      dupTemplateSource,
+      { projectId: "sameProject", templateId: "tpl-1" },
+      { createId: createNanoId }
+    );
+    const afterDupTemplate = applyBuilderPatchTransactions(dupTemplateSource, [
+      { id: "dup-tpl", payload: dupTemplateMutation.payload },
+    ]).state as WebstudioData;
+    expect(
+      afterDupTemplate.styles.get("root-local-2:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.9));
+    expect(
+      afterDupTemplate.styles.get("root-local-1:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.1));
+
+    // 4. Same-project duplicateFolder does not touch :root styles or invert winning keyframes
+    const dupFolderSource = makeMultiRootLocalData();
+    dupFolderSource.pages.folders.set("sub-folder", {
+      id: "sub-folder",
+      name: "Section",
+      slug: "section",
+      children: ["home"],
+    });
+    dupFolderSource.pages.folders.set(ROOT_FOLDER_ID, {
+      id: ROOT_FOLDER_ID,
+      name: "Root",
+      slug: "",
+      children: ["sub-folder"],
+    });
+    const dupFolderMutation = duplicateFolder(
+      dupFolderSource,
+      { projectId: "sameProject", folderId: "sub-folder" },
+      { createId: createNanoId }
+    );
+    const afterDupFolder = applyBuilderPatchTransactions(dupFolderSource, [
+      { id: "dup-folder", payload: dupFolderMutation.payload },
+    ]).state as WebstudioData;
+    expect(
+      afterDupFolder.styles.get("root-local-2:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.9));
+    expect(
+      afterDupFolder.styles.get("root-local-1:base:@keyframes fadeIn:")?.value
+    ).toEqual(makeKf(0.1));
+  });
 });

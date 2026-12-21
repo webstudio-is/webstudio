@@ -94,7 +94,7 @@ export const LocalStyleBlockEditor = ({
         result.set(property, value);
       }
     }
-    return result;
+    return { styles: result, parsed };
   };
 
   const applyChanges = () => {
@@ -102,11 +102,13 @@ export const LocalStyleBlockEditor = ({
     if (codeRef.current === appliedCodeRef.current) {
       return;
     }
-    const nextStyles = mergeStyles(codeRef.current);
+    const { styles: nextStyles, parsed } = mergeStyles(codeRef.current);
     onApplyRef.current(nextStyles);
     savedStylesRef.current = nextStyles;
     previewStylesRef.current = undefined;
-    parsedSavedRef.current = parseBlock(codeRef.current, cssVars).styleMap;
+    parsedSavedRef.current = parsed.canDelete
+      ? parsed.styleMap
+      : new Map([...parsedSavedRef.current, ...parsed.styleMap]);
     appliedCodeRef.current = codeRef.current;
   };
   const applyRef = useRef(applyChanges);
@@ -178,7 +180,7 @@ export const LocalStyleBlockEditor = ({
         onChange={(nextCode) => {
           codeRef.current = nextCode;
           setCode(nextCode);
-          const previewStyles = mergeStyles(nextCode);
+          const { styles: previewStyles } = mergeStyles(nextCode);
           previewStylesRef.current = previewStyles;
           onPreview?.(previewStyles);
         }}

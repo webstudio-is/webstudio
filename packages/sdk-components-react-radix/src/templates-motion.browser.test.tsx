@@ -1644,6 +1644,22 @@ describe("Radix template motion runtime (browser)", () => {
       });
       expect(getComputedStyle(collapsibleContent).animationName).toBe("none");
       expect(collapsibleContent.getAnimations()).toHaveLength(0);
+      cleanup();
+
+      // NavigationMenu viewport has neither animations nor dimension transitions under reduced motion
+      const nav = render(NavigationMenuStory.render());
+      const navTriggers = nav.getAllByRole("button");
+      fireEvent.click(navTriggers[0]);
+      const navViewport = await waitFor(() => {
+        const el = nav.container.querySelector<HTMLElement>(".w-menu-viewport");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      expect(getComputedStyle(navViewport).animationName).toBe("none");
+      expect(getComputedStyle(navViewport).transitionProperty).toBe("all");
+      expect(getComputedStyle(navViewport).transitionDuration).toBe("0s");
+      fireEvent.click(navTriggers[1]);
+      expect(navViewport.getAnimations()).toHaveLength(0);
     } finally {
       await cdp().send("Emulation.setEmulatedMedia", {
         features: [{ name: "prefers-reduced-motion", value: "no-preference" }],

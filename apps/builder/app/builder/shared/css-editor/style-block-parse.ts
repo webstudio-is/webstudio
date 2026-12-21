@@ -115,23 +115,31 @@ export const blockCompletionSource =
       const property = propertyNode
         ? state.doc.sliceString(propertyNode.from, propertyNode.to)
         : "";
-      const keywords = keywordValues[property as CssProperty] ?? [];
+      const normalizedProperty = property.startsWith("--")
+        ? property
+        : property.toLowerCase();
+      const keywords = keywordValues[normalizedProperty as CssProperty] ?? [];
       const animationOptions =
-        property === "animation-name" || property === "animation"
+        normalizedProperty === "animation-name" ||
+        normalizedProperty === "animation"
           ? availableAnimations.map((name) => ({
               label: name,
               type: "keyword",
             }))
           : [];
+      const isLeadingDashError =
+        node.type.isError && state.doc.sliceString(node.from, node.to) === "-";
       return {
         from:
-          node.name === "VariableName"
+          node.name === "VariableName" || isLeadingDashError
             ? node.from
             : firstType === "keyword"
               ? (completion?.from ?? pos)
               : pos,
         to:
-          node.name === "VariableName" || node.name === "ValueName"
+          node.name === "VariableName" ||
+          node.name === "ValueName" ||
+          isLeadingDashError
             ? node.to
             : undefined,
         options: [

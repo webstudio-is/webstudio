@@ -114,6 +114,9 @@ export const insertFragmentInput = z
       "Structured Webstudio fragment produced by Webstudio JSX/template helpers. Runtime remaps fragment ids to generated project ids."
     ),
     conflictResolution: conflictResolutionInput.optional(),
+    rootStyleConflictResolution: z
+      .enum(["ours", "theirs", "keepBoth"])
+      .optional(),
     contentMode: z
       .boolean()
       .optional()
@@ -1354,6 +1357,7 @@ export const insertCollection = (
   input: z.infer<typeof insertCollectionInput>,
   context: BuilderRuntimeContext
 ) => {
+  assertValidFragmentKeyframes(input.itemFragment);
   const mutationState = getRequiredComponentInsertState(state);
   if (mutationState.instances.has(input.parentInstanceId) === false) {
     return throwBuilderRuntimeError("NOT_FOUND", "Instance not found");
@@ -1364,8 +1368,31 @@ export const insertCollection = (
     input,
     templates,
   });
+  let fragment: WebstudioFragment = collection.fragment;
+  if (hasFragmentRootStyles(fragment)) {
+    const rootStyleConflicts = detectFragmentRootStyleConflicts({
+      fragment,
+      targetData: mutationState,
+    });
+    if (
+      rootStyleConflicts.length > 0 &&
+      input.rootStyleConflictResolution === undefined
+    ) {
+      return throwBuilderRuntimeError(
+        "CONFLICT",
+        "Global root style conflicts require an explicit rootStyleConflictResolution (ours keeps target values; theirs uses incoming values; keepBoth renames conflicting incoming @keyframes)"
+      );
+    }
+    if (rootStyleConflicts.length > 0) {
+      fragment = resolveFragmentRootStyleConflicts({
+        fragment,
+        targetData: mutationState,
+        resolution: input.rootStyleConflictResolution,
+      });
+    }
+  }
   requireFragmentTokenConflictResolution({
-    fragment: collection.fragment,
+    fragment,
     targetData: mutationState,
     conflictResolution: input.conflictResolution,
   });
@@ -1384,7 +1411,7 @@ export const insertCollection = (
   >({
     state,
     parentInstanceId: input.parentInstanceId,
-    fragment: collection.fragment,
+    fragment,
     templates,
     mode: input.mode,
     insertIndex: input.insertIndex,
@@ -1460,15 +1487,39 @@ export const insertFragment = (
   if (htmlEmbedError !== undefined) {
     return throwBuilderRuntimeError("BAD_REQUEST", htmlEmbedError.message);
   }
+  const targetData = getRequiredComponentInsertState(state);
+  let fragment = input.fragment;
+  if (input.contentMode !== true && hasFragmentRootStyles(fragment)) {
+    const rootStyleConflicts = detectFragmentRootStyleConflicts({
+      fragment,
+      targetData,
+    });
+    if (
+      rootStyleConflicts.length > 0 &&
+      input.rootStyleConflictResolution === undefined
+    ) {
+      return throwBuilderRuntimeError(
+        "CONFLICT",
+        "Global root style conflicts require an explicit rootStyleConflictResolution (ours keeps target values; theirs uses incoming values; keepBoth renames conflicting incoming @keyframes)"
+      );
+    }
+    if (rootStyleConflicts.length > 0) {
+      fragment = resolveFragmentRootStyleConflicts({
+        fragment,
+        targetData,
+        resolution: input.rootStyleConflictResolution,
+      });
+    }
+  }
   requireFragmentTokenConflictResolution({
-    fragment: input.fragment,
-    targetData: getRequiredComponentInsertState(state),
+    fragment,
+    targetData,
     conflictResolution: input.conflictResolution,
   });
-  if (input.fragment.children.length === 0) {
+  if (fragment.children.length === 0) {
     return createInsertTokenFragmentMutation({
       state,
-      fragment: input.fragment,
+      fragment,
       conflictResolution: input.conflictResolution,
       context,
     });
@@ -1483,7 +1534,7 @@ export const insertFragment = (
   return createInsertFragmentMutation({
     state,
     parentInstanceId: input.parentInstanceId,
-    fragment: input.fragment,
+    fragment,
     templates,
     mode: input.mode,
     insertIndex: input.insertIndex,

@@ -741,7 +741,7 @@ describe("Radix template motion", () => {
     expect(sheet.cssText).toContain("background-color: rgb(0 0 0 / 0.15)");
     expect(sheet.cssText).toContain("animation-name: fade-in,slide-in-left");
     expect(sheet.cssText).toContain("animation-name: fade-out,slide-out-left");
-    expect(sheet.cssText).toContain("translate3d(-100%, 0, 0)");
+    expect(sheet.cssText).toContain("translateX(-100%)");
     expect(sheet.cssText).toContain("overflow-x: hidden");
     expect(sheet.cssText).toContain(
       "animation-duration: var(--radix-sheet-duration, 200ms)"
@@ -804,7 +804,7 @@ describe("Radix template motion", () => {
     );
   });
 
-  test("NavigationMenu animates directional data-motion states and keeps dimension and chevron transitions", () => {
+  test("NavigationMenu animates directional data-motion states without unsuppressed viewport transitions", () => {
     const { fragment, cssText } = renderRadixTemplate("NavigationMenu");
     expect(cssText).toContain(
       `@keyframes ${getComponentStateKeyframeName(fragment, "NavigationMenuViewport", '[data-state="open"]')}`
@@ -812,10 +812,7 @@ describe("Radix template motion", () => {
     expect(cssText).toContain(
       `@keyframes ${getComponentStateKeyframeName(fragment, "NavigationMenuViewport", '[data-state="closed"]')}`
     );
-    expect(cssText).toContain("transition-property: width, height");
-    expect(cssText).toContain(
-      "transition-duration: var(--radix-navigation-menu-duration, 200ms)"
-    );
+    expect(cssText).not.toContain("transition-property: width, height");
     expect(cssText).not.toContain("--navigation-menu-viewport-duration");
     expect(cssText).not.toContain("--navigation-menu-viewport-easing");
     expect(cssText).toContain(
@@ -965,5 +962,21 @@ describe("Radix template motion", () => {
         }
       }
     }
+  });
+
+  test("NavigationMenuContent metadata exposes all data-motion states used by the template", () => {
+    const selectors = (radixMetas.NavigationMenuContent.states ?? []).map(
+      (state) => state.selector
+    );
+    expect(selectors).toEqual(
+      expect.arrayContaining([
+        '[data-state="open"]',
+        '[data-state="closed"]',
+        '[data-motion="from-start"]',
+        '[data-motion="from-end"]',
+        '[data-motion="to-start"]',
+        '[data-motion="to-end"]',
+      ])
+    );
   });
 });

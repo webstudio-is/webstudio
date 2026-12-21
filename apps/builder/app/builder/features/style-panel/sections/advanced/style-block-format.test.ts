@@ -155,4 +155,70 @@ describe("formatStyleBlock", () => {
   test("leaves an empty style block empty", () => {
     expect(formatStyleBlock(new Map())).toBe("");
   });
+
+  test("omits all-hidden layered properties whose serialized value is invalid CSS", () => {
+    const styles = new Map([
+      ["color" as const, { type: "keyword" as const, value: "red" }],
+      [
+        "animation-duration" as const,
+        {
+          type: "layers" as const,
+          value: [
+            {
+              type: "unit" as const,
+              value: 500,
+              unit: "ms" as const,
+              hidden: true,
+            },
+          ],
+        },
+      ],
+      [
+        "animation-name" as const,
+        {
+          type: "layers" as const,
+          value: [{ type: "unparsed" as const, value: "fadeIn", hidden: true }],
+        },
+      ],
+    ]);
+    const formatted = formatStyleBlock(styles);
+    expect(formatted).not.toContain("animation-duration");
+    expect(formatted).toContain("color: red");
+    expect(formatted).toContain("animation-name: none");
+  });
+
+  test("omits hidden tuple and hidden var declarations that serialize to invalid empty CSS", () => {
+    const styles = new Map([
+      ["color" as const, { type: "keyword" as const, value: "red" }],
+      [
+        "filter" as const,
+        {
+          type: "tuple" as const,
+          value: [
+            {
+              type: "function" as const,
+              name: "blur",
+              args: {
+                type: "layers" as const,
+                value: [
+                  { type: "unit" as const, value: 4, unit: "px" as const },
+                ],
+              },
+              hidden: true,
+            },
+          ],
+        },
+      ],
+      [
+        "box-shadow" as const,
+        {
+          type: "var" as const,
+          value: "shadow",
+          hidden: true,
+        },
+      ],
+    ]);
+    const formatted = formatStyleBlock(styles);
+    expect(formatted).toBe("color: red");
+  });
 });

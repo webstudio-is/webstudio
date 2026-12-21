@@ -14,7 +14,11 @@ import {
   useSelectedAction,
   useCommandState,
 } from "@webstudio-is/design-system";
-import { getPageById, type Instance } from "@webstudio-is/sdk";
+import {
+  getPageById,
+  ROOT_INSTANCE_ID,
+  type Instance,
+} from "@webstudio-is/sdk";
 import { $instances, $pages } from "~/shared/sync/data-stores";
 import { getInstanceLabel } from "~/builder/shared/instance-label";
 import { buildInstancePath } from "~/shared/instance-utils/lookup";
@@ -24,7 +28,11 @@ import {
 } from "~/builder/features/command-panel/command-state";
 import { findPageAndSelectorByInstanceId } from "@webstudio-is/project-build/runtime";
 import { $activeInspectorPanel } from "~/builder/shared/nano-states";
-import { $selectedPageId, selectInstance } from "~/shared/nano-states";
+import {
+  $selectedPageId,
+  $virtualInstances,
+  selectInstance,
+} from "~/shared/nano-states";
 import { useAutoSelectFirstItem } from "./auto-select";
 import { InstancePathFooter } from "./instance-path-footer";
 import { getPageDisplayName } from "~/builder/features/pages/page-utils";
@@ -55,14 +63,27 @@ export const InstanceList = ({
   searchTermsByInstanceId,
 }: InstanceListProps) => {
   const instances = $instances.get();
+  const virtualInstances = $virtualInstances.get();
   const pages = $pages.get();
   const action = useSelectedAction();
   const highlightedValue = useCommandState((state) => state.value);
   const commandSearch = useStore($commandSearch);
   const usedInInstances: InstanceOption[] = [];
   for (const instanceId of instanceIds) {
-    const instance = instances.get(instanceId);
+    const instance =
+      instances.get(instanceId) ?? virtualInstances.get(instanceId);
     if (!instance || !pages) {
+      continue;
+    }
+    if (instance.id === ROOT_INSTANCE_ID) {
+      const label = getInstanceLabel(instance);
+      usedInInstances.push({
+        label,
+        id: instance.id,
+        path: [label],
+        pageName: "",
+        terms: [...(searchTermsByInstanceId?.get(instance.id) ?? [])],
+      });
       continue;
     }
     const path = buildInstancePath(instanceId, pages, instances);
@@ -188,6 +209,13 @@ export const showInstance = (
   instanceId: Instance["id"],
   panel?: "style" | "settings"
 ) => {
+  if (instanceId === ROOT_INSTANCE_ID) {
+    selectInstance([ROOT_INSTANCE_ID]);
+    if (panel !== undefined) {
+      $activeInspectorPanel.set(panel);
+    }
+    return;
+  }
   const instances = $instances.get();
   const pagesData = $pages.get();
   if (pagesData === undefined) {

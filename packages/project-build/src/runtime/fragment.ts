@@ -1467,6 +1467,7 @@ export const resolveFragmentRootStyleConflicts = ({
   resolution,
   preserveNonKeyframeRootStyles = false,
   keyframeBaseNames,
+  onlyKeyframeNames,
   onKeyframeRename,
 }: {
   fragment: WebstudioFragment;
@@ -1474,6 +1475,7 @@ export const resolveFragmentRootStyleConflicts = ({
   resolution: FragmentRootStyleConflictResolution | undefined;
   preserveNonKeyframeRootStyles?: boolean;
   keyframeBaseNames?: ReadonlyMap<string, string>;
+  onlyKeyframeNames?: ReadonlySet<string>;
   onKeyframeRename?: (oldName: string, newName: string) => void;
 }): WebstudioFragment => {
   if (
@@ -1483,7 +1485,18 @@ export const resolveFragmentRootStyleConflicts = ({
   ) {
     return fragment;
   }
-  const conflicts = detectFragmentRootStyleConflicts({ fragment, targetData });
+  const allConflicts = detectFragmentRootStyleConflicts({
+    fragment,
+    targetData,
+  });
+  const conflicts =
+    onlyKeyframeNames === undefined
+      ? allConflicts
+      : allConflicts.filter(
+          ({ incomingStyle }) =>
+            isKeyframesDecl(incomingStyle) &&
+            onlyKeyframeNames.has(getKeyframesName(incomingStyle.property))
+        );
   if (conflicts.length === 0) {
     return fragment;
   }

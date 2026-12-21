@@ -2355,6 +2355,20 @@ describe("getLocalStyleSourceId", () => {
       })
     ).toBeUndefined();
   });
+
+  test("returns the last local style source id in cascade order when multiple locals exist", () => {
+    const styleSources = sources([local("local-1"), local("local-2")]);
+
+    expect(
+      getLocalStyleSourceId({
+        styleSources,
+        styleSourceSelection: {
+          instanceId: ROOT_INSTANCE_ID,
+          values: ["local-1", "local-2"],
+        },
+      })
+    ).toBe("local-2");
+  });
 });
 
 describe("style declaration helpers", () => {
@@ -5327,6 +5341,22 @@ describe("updateStyleDeclarations CSS-string support", () => {
       "Cannot combine @media rules in css with an explicit breakpoint id"
     );
 
+    // Nested @media rules must be rejected instead of silently collapsing to the inner breakpoint
+    expect(() =>
+      updateStyleDeclarations(
+        state,
+        styleUpdateDeclarationsInput.parse({
+          updates: [
+            {
+              instanceId: "box",
+              css: "@media (min-width: 1024px) { @media (min-width: 768px) { color: red; } }",
+            },
+          ],
+        }),
+        { createId: () => "unused" }
+      )
+    ).toThrow("Nested @media rules are not supported");
+
     // Unsupported @media and stateful @keyframes must fail loudly
     expect(() =>
       updateStyleDeclarations(
@@ -6521,5 +6551,211 @@ describe("updateStyleDeclarations CSS-string support", () => {
         ],
       })
     ).toThrow();
+
+    // updateStyleDeclarations (structured and CSS-string) must also reject @keyframes on a shared :root local source
+    expect(() =>
+      updateStyleDeclarations(
+        sharedRootState,
+        styleUpdateDeclarationsInput.parse({
+          updates: [
+            {
+              instanceId: ROOT_INSTANCE_ID,
+              breakpoint: "base",
+              property: "@keyframes spin",
+              value: fadeKeyframesValue,
+            },
+          ],
+        }),
+        { createId: () => "unused" }
+      )
+    ).toThrow(/Global keyframes can only be defined on Global Root/);
+
+    expect(() =>
+      updateStyleDeclarations(
+        sharedRootState,
+        styleUpdateDeclarationsInput.parse({
+          updates: [
+            {
+              instanceId: ROOT_INSTANCE_ID,
+              css: "@keyframes spin { from { opacity: 0; } to { opacity: 1; } }",
+            },
+          ],
+        }),
+        { createId: () => "unused" }
+      )
+    ).toThrow(/Global keyframes can only be defined on Global Root/);
+
+    // replaceStyleValues must not modify @keyframes on a :root local source shared with a non-root instance
+    const replaced = replaceStyleValues(sharedRootState, {
+      property: "@keyframes fade",
+      fromValue: fadeKeyframesValue,
+      toValue: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    });
+    expect(replaced.result.styleKeys).toEqual([]);
+
+    // convertLocalStyleSourceToToken must create a fresh exclusive :root local source when the only remaining :root local source is shared with a non-root instance
+    const sharedRemainingState = {
+      ...exclusiveRootState,
+      styleSources: new Map<string, StyleSource>([
+        ["shared-local", { type: "local", id: "shared-local" }],
+        ["root-local", { type: "local", id: "root-local" }],
+        ["box-local", { type: "local", id: "box-local" }],
+      ]),
+      styleSourceSelections: new Map<string, StyleSourceSelection>([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["shared-local", "root-local"],
+          },
+        ],
+        ["box", { instanceId: "box", values: ["box-local", "shared-local"] }],
+      ]),
+    };
+    const converted = convertLocalStyleSourceToToken(
+      sharedRemainingState,
+      {
+        instanceId: ROOT_INSTANCE_ID,
+        styleSourceId: "root-local",
+        name: "Converted Root",
+      },
+      { createId: () => "fresh-root-local" }
+    );
+    const afterConvert = applyBuilderPatchTransactions(sharedRemainingState, [
+      { id: "convert", payload: converted.payload },
+    ]).state as typeof sharedRemainingState;
+    expect(afterConvert.styles.has("shared-local:base:@keyframes fade:")).toBe(
+      false
+    );
+    expect(
+      afterConvert.styles.get("fresh-root-local:base:@keyframes fade:")?.value
+    ).toEqual(fadeKeyframesValue);
+  });
+
+  test("updateStyleDeclarations targets winning last local source and deleteStyleDeclarations removes declarations across all local sources on :root", () => {
+    const kf1: StyleDecl["value"] = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.1 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    };
+    const kf2: StyleDecl["value"] = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.2 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    };
+    const kf3: StyleDecl["value"] = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.3 } },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    };
+    const state = {
+      ...createStyleState(),
+      styleSources: new Map<string, StyleSource>([
+        ["root-local-1", { type: "local", id: "root-local-1" }],
+        ["root-local-2", { type: "local", id: "root-local-2" }],
+      ]),
+      styleSourceSelections: new Map<string, StyleSourceSelection>([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-local-1", "root-local-2"],
+          },
+        ],
+      ]),
+      styles: new Map<string, StyleDecl>([
+        [
+          "root-local-1:base:@keyframes fadeIn:",
+          {
+            styleSourceId: "root-local-1",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: kf1,
+          },
+        ],
+        [
+          "root-local-2:base:@keyframes fadeIn:",
+          {
+            styleSourceId: "root-local-2",
+            breakpointId: "base",
+            property: "@keyframes fadeIn",
+            value: kf2,
+          },
+        ],
+      ]),
+    };
+
+    // Updating writes to root-local-2 (last/winning local source)
+    const updatedMutation = updateStyleDeclarations(
+      state,
+      styleUpdateDeclarationsInput.parse({
+        updates: [
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            breakpoint: "base",
+            property: "@keyframes fadeIn",
+            value: kf3,
+          },
+        ],
+      }),
+      { createId: () => "unused" }
+    );
+    expect(updatedMutation.result.styleKeys).toEqual([
+      "root-local-2:base:@keyframes fadeIn:",
+    ]);
+
+    // Deleting removes @keyframes fadeIn from BOTH root-local-1 and root-local-2 so nothing resurfaces
+    const deletedMutation = deleteStyleDeclarations(state, {
+      deletions: [
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          breakpoint: "base",
+          property: "@keyframes fadeIn",
+        },
+      ],
+    });
+    expect(deletedMutation.result.styleKeys).toEqual(
+      expect.arrayContaining([
+        "root-local-1:base:@keyframes fadeIn:",
+        "root-local-2:base:@keyframes fadeIn:",
+      ])
+    );
+    expect(deletedMutation.result.styleKeys).toHaveLength(2);
   });
 });

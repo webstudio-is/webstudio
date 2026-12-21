@@ -3,6 +3,7 @@ import type { StyleValue } from "../schema";
 import {
   calcKeyframeOffsets,
   formatKeyframeOffset,
+  isKeyframesProperty,
   isValidKeyframeOffset,
 } from "./keyframes";
 import { hyphenateProperty } from "./to-property";
@@ -228,7 +229,11 @@ export const toValue = (
       }
       const offsetLabel = formatKeyframeOffset(offset);
       const declarations = Object.entries(keyframe.styles)
-        .filter(([, styleVal]) => styleVal.type !== "keyframes")
+        .filter(
+          ([property, styleVal]) =>
+            isKeyframesProperty(property) === false &&
+            styleVal.type !== "keyframes"
+        )
         .map(
           ([property, styleVal]) =>
             [hyphenateProperty(property), styleVal] as const

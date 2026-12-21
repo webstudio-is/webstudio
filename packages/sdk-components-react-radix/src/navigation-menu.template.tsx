@@ -371,12 +371,6 @@ export const meta: TemplateMeta = {
                 box-shadow: ${boxShadow.lg};
                 height: var(--radix-navigation-menu-viewport-height);
                 width: var(--radix-navigation-menu-viewport-width);
-                transition-property: width, height;
-                transition-duration: var(
-                  --radix-navigation-menu-duration,
-                  200ms
-                );
-                transition-timing-function: ease-out;
                 animation-duration: var(
                   --radix-navigation-menu-duration,
                   200ms

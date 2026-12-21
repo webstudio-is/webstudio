@@ -106,3 +106,197 @@ export const calcKeyframeOffsets = (
 
 export const formatKeyframeOffset = (offset: number): string =>
   `${Number((offset * 100).toPrecision(12))}%`;
+
+const isCssWhitespace = (char: string): boolean =>
+  char === " " ||
+  char === "\t" ||
+  char === "\n" ||
+  char === "\r" ||
+  char === "\f";
+
+const decodeCssEscape = (
+  input: string,
+  backslashIndex: number
+): { char: string; nextIndex: number } | undefined => {
+  if (backslashIndex + 1 >= input.length) {
+    return undefined;
+  }
+  const next = input[backslashIndex + 1];
+  if (next === "\n" || next === "\r" || next === "\f") {
+    return undefined;
+  }
+  if (/^[0-9a-fA-F]$/.test(next)) {
+    let index = backslashIndex + 2;
+    let hexCount = 1;
+    while (
+      index < input.length &&
+      hexCount < 6 &&
+      /^[0-9a-fA-F]$/.test(input[index])
+    ) {
+      index += 1;
+      hexCount += 1;
+    }
+    const codePoint = Number.parseInt(
+      input.slice(backslashIndex + 1, index),
+      16
+    );
+    if (index < input.length && isCssWhitespace(input[index])) {
+      if (input[index] === "\r" && input[index + 1] === "\n") {
+        index += 2;
+      } else {
+        index += 1;
+      }
+    }
+    const char =
+      codePoint === 0 ||
+      codePoint > 0x10ffff ||
+      (codePoint >= 0xd800 && codePoint <= 0xdfff)
+        ? "\uFFFD"
+        : String.fromCodePoint(codePoint);
+    return { char, nextIndex: index };
+  }
+  return { char: next, nextIndex: backslashIndex + 2 };
+};
+
+const skipCssWhitespaceAndComments = (
+  input: string,
+  startIndex: number
+): number | undefined => {
+  let index = startIndex;
+  while (index < input.length) {
+    if (isCssWhitespace(input[index])) {
+      index += 1;
+      continue;
+    }
+    if (input[index] === "/" && input[index + 1] === "*") {
+      const end = input.indexOf("*/", index + 2);
+      if (end === -1) {
+        return undefined;
+      }
+      index = end + 2;
+      continue;
+    }
+    break;
+  }
+  return index;
+};
+
+/**
+ * Parses a raw CSS `animation-name` list into decoded keyframe names (`none`
+ * entries are omitted). Supports quoted `<string>` names, CSS escapes, and
+ * CSS comments. Returns `undefined` when the syntax is invalid or contains an
+ * unrepresentable non-`none` token.
+ */
+export const parseAnimationNameList = (input: string): string[] | undefined => {
+  const names: string[] = [];
+  let index = skipCssWhitespaceAndComments(input, 0);
+  if (index === undefined) {
+    return undefined;
+  }
+  if (index >= input.length) {
+    return names;
+  }
+
+  while (index < input.length) {
+    const char = input[index];
+    if (char === '"' || char === "'") {
+      const quote = char;
+      index += 1;
+      let value = "";
+      let closed = false;
+      while (index < input.length) {
+        const current = input[index];
+        if (current === "\\") {
+          const next = input[index + 1];
+          if (next === "\r" && input[index + 2] === "\n") {
+            index += 3;
+            continue;
+          }
+          if (next === "\n" || next === "\r" || next === "\f") {
+            index += 2;
+            continue;
+          }
+          const decoded = decodeCssEscape(input, index);
+          if (decoded === undefined) {
+            return undefined;
+          }
+          value += decoded.char;
+          index = decoded.nextIndex;
+          continue;
+        }
+        if (current === quote) {
+          index += 1;
+          closed = true;
+          break;
+        }
+        if (current === "\n" || current === "\r" || current === "\f") {
+          return undefined;
+        }
+        value += current;
+        index += 1;
+      }
+      if (!closed) {
+        return undefined;
+      }
+      if (isValidKeyframesName(value) === false) {
+        return undefined;
+      }
+      names.push(value);
+    } else {
+      let value = "";
+      while (index < input.length) {
+        const current = input[index];
+        if (
+          current === "," ||
+          isCssWhitespace(current) ||
+          (current === "/" && input[index + 1] === "*")
+        ) {
+          break;
+        }
+        if (current === "\\") {
+          const decoded = decodeCssEscape(input, index);
+          if (decoded === undefined) {
+            return undefined;
+          }
+          value += decoded.char;
+          index = decoded.nextIndex;
+          continue;
+        }
+        if (current === '"' || current === "'") {
+          return undefined;
+        }
+        value += current;
+        index += 1;
+      }
+      if (value === "") {
+        return undefined;
+      }
+      if (value.toLowerCase() !== "none") {
+        if (isValidKeyframesName(value) === false) {
+          return undefined;
+        }
+        names.push(value);
+      }
+    }
+
+    const afterToken = skipCssWhitespaceAndComments(input, index);
+    if (afterToken === undefined) {
+      return undefined;
+    }
+    index = afterToken;
+    if (index >= input.length) {
+      break;
+    }
+    if (input[index] !== ",") {
+      return undefined;
+    }
+    index += 1;
+    const afterComma = skipCssWhitespaceAndComments(input, index);
+    if (afterComma === undefined || afterComma >= input.length) {
+      return undefined;
+    }
+    index = afterComma;
+  }
+
+  return names;
+};

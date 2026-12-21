@@ -138,10 +138,11 @@ const Story = {
 @keyframes zoom-in {
   0% {
     opacity: 0;
-    transform: scale3d(0.3, 0.3, 0.3)
+    transform: scale(0.95)
   }
-  50% {
-    opacity: 1
+  100% {
+    opacity: 1;
+    transform: scale(1)
   }
 }
 @media all {

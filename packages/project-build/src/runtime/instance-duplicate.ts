@@ -12,6 +12,7 @@ import {
   extractWebstudioFragment,
   insertWebstudioFragmentCopy,
 } from "./fragment";
+import { stripFragmentRootLocalStyles } from "./style-copy";
 import {
   findChildReferenceIndex,
   findParentInstanceReference,
@@ -79,7 +80,9 @@ const copyInstanceSubtreeMutable = ({
 }) =>
   insertWebstudioFragmentCopy({
     data,
-    fragment: extractWebstudioFragment(data, sourceInstanceId),
+    fragment: stripFragmentRootLocalStyles(
+      extractWebstudioFragment(data, sourceInstanceId)
+    ),
     availableVariables: findAvailableVariables({
       ...data,
       startingInstanceId: targetParentInstanceId,

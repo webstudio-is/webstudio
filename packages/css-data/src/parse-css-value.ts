@@ -819,7 +819,10 @@ const parseLiteral = (
           });
         } else if (arg.type === "Identifier") {
           args.value.push({ type: "keyword", value: arg.name });
-        } else if (arg.type === "Function" && arg.name === "var") {
+        } else if (
+          arg.type === "Function" &&
+          arg.name.toLowerCase() === "var"
+        ) {
           const varValue = parseCssVar(arg);
           if (varValue === undefined) {
             return;

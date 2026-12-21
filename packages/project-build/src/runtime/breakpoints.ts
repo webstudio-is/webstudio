@@ -52,13 +52,19 @@ export const normalizeMediaCondition = (
     ) {
       const features = collectAndMediaFeatures(onlyQuery.condition);
       if (features !== undefined && features.length > 0) {
-        const parsedOptions = parseMediaQueryToBreakpointOptions(trimmed);
+        const parenthesized = features
+          .map(
+            ({ name, value }) =>
+              `(${formatNormalizedMediaFeature(name, value)})`
+          )
+          .join(" and ");
+        const parsedOptions = parseMediaQueryToBreakpointOptions(parenthesized);
         if (parsedOptions?.condition !== undefined) {
           return parsedOptions.condition;
         }
-        return features
-          .map(({ name, value }) => formatNormalizedMediaFeature(name, value))
-          .join(" and ");
+        return features.length === 1
+          ? formatNormalizedMediaFeature(features[0].name, features[0].value)
+          : parenthesized;
       }
     }
   }
@@ -80,13 +86,18 @@ export const parseMediaQueryToBreakpointOptions = (
     if (parsed.maxWidth !== undefined) {
       conditionParts.push(`max-width:${parsed.maxWidth}px`);
     }
-    conditionParts.push(
-      parsed.condition
-        .trim()
-        .replace(/\s*:\s*/g, ":")
-        .replace(/\s+/g, " ")
-    );
-    return { condition: conditionParts.join(" and ") };
+    const normalizedCondition = parsed.condition
+      .trim()
+      .replace(/\s*:\s*/g, ":")
+      .replace(/\s+/g, " ");
+    if (conditionParts.length === 0) {
+      return { condition: normalizedCondition };
+    }
+    const widthParts = conditionParts.map((part) => `(${part})`);
+    const formattedCondition = normalizedCondition.startsWith("(")
+      ? normalizedCondition
+      : `(${normalizedCondition})`;
+    return { condition: [...widthParts, formattedCondition].join(" and ") };
   }
   if (parsed.minWidth !== undefined || parsed.maxWidth !== undefined) {
     return {
@@ -203,6 +214,14 @@ export const findClosestBreakpoint = (
  * @param options.maxBreakpointCount - When provided, overflow fragment breakpoints are merged into the closest existing breakpoint.
  * @returns Map of fragment breakpoint IDs to existing breakpoint IDs
  */
+const normalizeBreakpointForMerge = (breakpoint: Breakpoint): Breakpoint =>
+  breakpoint.condition === undefined
+    ? breakpoint
+    : {
+        ...breakpoint,
+        condition: normalizeMediaCondition(breakpoint.condition),
+      };
+
 export const buildMergedBreakpointIds = (
   fragmentBreakpoints: Breakpoint[],
   existingBreakpoints: Breakpoints,
@@ -213,11 +232,18 @@ export const buildMergedBreakpointIds = (
 ): Map<Breakpoint["id"], Breakpoint["id"]> => {
   const mergedBreakpointIds = new Map<Breakpoint["id"], Breakpoint["id"]>();
   const acceptedBreakpoints = Array.from(existingBreakpoints.values());
+  const normalizedAccepted = acceptedBreakpoints.map(
+    normalizeBreakpointForMerge
+  );
 
   for (const newBreakpoint of fragmentBreakpoints) {
-    for (const breakpoint of acceptedBreakpoints) {
-      if (equalMedia(breakpoint, newBreakpoint)) {
-        mergedBreakpointIds.set(newBreakpoint.id, breakpoint.id);
+    const normalizedNew = normalizeBreakpointForMerge(newBreakpoint);
+    for (let index = 0; index < acceptedBreakpoints.length; index += 1) {
+      if (equalMedia(normalizedAccepted[index], normalizedNew)) {
+        mergedBreakpointIds.set(
+          newBreakpoint.id,
+          acceptedBreakpoints[index].id
+        );
         break;
       }
     }
@@ -241,6 +267,7 @@ export const buildMergedBreakpointIds = (
     }
 
     acceptedBreakpoints.push(newBreakpoint);
+    normalizedAccepted.push(normalizedNew);
   }
   return mergedBreakpointIds;
 };

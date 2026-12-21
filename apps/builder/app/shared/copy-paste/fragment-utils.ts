@@ -19,10 +19,14 @@ import {
   type RootStyleConflict,
 } from "@webstudio-is/project-build/runtime";
 import {
+  getFragmentInsertTarget,
   insertWebstudioFragmentAt,
   type Insertable,
 } from "../instance-utils/insert";
-import { getWebstudioData } from "../instance-utils/data";
+import {
+  canCommitWebstudioData,
+  getWebstudioData,
+} from "../instance-utils/data";
 import { builderApi } from "../builder-api";
 import { $selectedPage } from "../nano-states";
 import { $project } from "../sync/data-stores";
@@ -154,6 +158,9 @@ export type RootStyleConflictResolutionSession = {
   fragment: WebstudioFragment;
   initialProjectId: string | undefined;
   initialPageId: string | undefined;
+  allowKeepBoth: boolean;
+  requireSelectedPage: boolean;
+  applyResolutionToFragment: boolean;
   resolution: FragmentRootStyleConflictResolution | undefined;
   approvedRootTargets: ReadonlyMap<
     string,
@@ -164,14 +171,25 @@ export type RootStyleConflictResolutionSession = {
 
 export const resolveFragmentRootStyleConflictsSession = async (
   fragment: WebstudioFragment,
-  options?: { keyframeBaseNames?: ReadonlyMap<string, string> }
+  options?: {
+    keyframeBaseNames?: ReadonlyMap<string, string>;
+    allowKeepBoth?: boolean;
+    requireSelectedPage?: boolean;
+    applyResolutionToFragment?: boolean;
+  }
 ): Promise<RootStyleConflictResolutionSession | undefined> => {
   const initialProjectId = $project.get()?.id;
   const initialPageId = $selectedPage.get()?.id;
+  const allowKeepBoth = options?.allowKeepBoth ?? true;
+  const requireSelectedPage = options?.requireSelectedPage ?? true;
+  const applyResolutionToFragment = options?.applyResolutionToFragment ?? true;
   const emptySession = (): RootStyleConflictResolutionSession => ({
     fragment,
     initialProjectId,
     initialPageId,
+    allowKeepBoth,
+    requireSelectedPage,
+    applyResolutionToFragment,
     resolution: undefined,
     approvedRootTargets: new Map(),
     keepBothBaseNameBySuffixedName: new Map(),
@@ -179,15 +197,23 @@ export const resolveFragmentRootStyleConflictsSession = async (
   if (hasFragmentRootStyles(fragment) === false) {
     return emptySession();
   }
+  if (canCommitWebstudioData() === false) {
+    return undefined;
+  }
   const stable = await promptStableRootStyleConflicts({
     initialData: getWebstudioData(),
     getLatestData: () =>
+      canCommitWebstudioData() &&
       $project.get()?.id === initialProjectId &&
-      $selectedPage.get()?.id === initialPageId
+      (requireSelectedPage === false ||
+        $selectedPage.get()?.id === initialPageId)
         ? getWebstudioData()
         : undefined,
     detectConflicts: (targetData) =>
       detectFragmentRootStyleConflicts({ fragment, targetData }),
+    allowKeepBoth,
+    incomingBreakpoints: fragment.breakpoints,
+    incomingAssets: fragment.assets,
   });
   if (stable.status === "abort") {
     return undefined;
@@ -195,26 +221,35 @@ export const resolveFragmentRootStyleConflictsSession = async (
   if (stable.resolution === undefined) {
     return emptySession();
   }
+  const normalizedResolution =
+    allowKeepBoth === false && stable.resolution === "keepBoth"
+      ? "ours"
+      : stable.resolution;
   const keepBothBaseNameBySuffixedName = new Map<string, string>();
-  const resolvedFragment = resolveFragmentRootStyleConflicts({
-    fragment,
-    targetData: stable.targetData,
-    resolution: stable.resolution,
-    keyframeBaseNames: options?.keyframeBaseNames,
-    onKeyframeRename: (oldName, newName) => {
-      keepBothBaseNameBySuffixedName.set(
-        newName,
-        options?.keyframeBaseNames?.get(oldName) ?? oldName
-      );
-    },
-  });
+  const resolvedFragment = applyResolutionToFragment
+    ? resolveFragmentRootStyleConflicts({
+        fragment,
+        targetData: stable.targetData,
+        resolution: normalizedResolution,
+        keyframeBaseNames: options?.keyframeBaseNames,
+        onKeyframeRename: (oldName, newName) => {
+          keepBothBaseNameBySuffixedName.set(
+            newName,
+            options?.keyframeBaseNames?.get(oldName) ?? oldName
+          );
+        },
+      })
+    : fragment;
   return {
     fragment: resolvedFragment,
     initialProjectId,
     initialPageId,
-    resolution: stable.resolution,
+    allowKeepBoth,
+    requireSelectedPage,
+    applyResolutionToFragment,
+    resolution: normalizedResolution,
     approvedRootTargets:
-      stable.resolution === "theirs"
+      normalizedResolution === "theirs" || applyResolutionToFragment === false
         ? getRootConflictTargetSnapshots(stable.targetData, stable.conflicts)
         : new Map(),
     keepBothBaseNameBySuffixedName,
@@ -229,13 +264,21 @@ export const revalidateFragmentRootStyleConflictsBeforeInsert = async ({
   fragment: WebstudioFragment;
   session: RootStyleConflictResolutionSession;
   importedAssets?: ReadonlyMap<Asset["id"], Asset>;
-}): Promise<WebstudioFragment | undefined> => {
+}): Promise<
+  | {
+      fragment: WebstudioFragment;
+      resolution: FragmentRootStyleConflictResolution | undefined;
+    }
+  | undefined
+> => {
   if (hasFragmentRootStyles(fragment) === false) {
-    return fragment;
+    return { fragment, resolution: undefined };
   }
   if (
+    canCommitWebstudioData() === false ||
     $project.get()?.id !== session.initialProjectId ||
-    $selectedPage.get()?.id !== session.initialPageId
+    (session.requireSelectedPage &&
+      $selectedPage.get()?.id !== session.initialPageId)
   ) {
     return undefined;
   }
@@ -245,10 +288,12 @@ export const revalidateFragmentRootStyleConflictsBeforeInsert = async ({
     targetData: latestData,
   });
   if (latestConflicts.length === 0) {
-    return fragment;
+    return { fragment, resolution: undefined };
   }
   if (
-    session.resolution === "theirs" &&
+    (session.resolution === "theirs" ||
+      (session.applyResolutionToFragment === false &&
+        session.resolution === "ours")) &&
     latestConflicts.every((conflict) => {
       const approvedTarget = session.approvedRootTargets.get(
         getRootConflictTargetKey(conflict)
@@ -268,34 +313,70 @@ export const revalidateFragmentRootStyleConflictsBeforeInsert = async ({
       importedAssets,
     })
   ) {
-    return fragment;
+    return { fragment, resolution: session.resolution };
   }
 
-  // If the user already chose Keep Both and only a generated suffixed keyframe
-  // name collided during a later async step, re-suffix against current state
-  // without showing a duplicate prompt.
+  // If the user already chose Keep Both and any previously generated suffixed
+  // keyframe names collided during a later async step, re-suffix those
+  // keyframes against current state first so we neither drop them nor prompt
+  // about them again; only re-prompt if genuinely new conflicts remain.
+  let candidateFragment = fragment;
+  const keepBothBaseNameBySuffixedName = new Map(
+    session.keepBothBaseNameBySuffixedName
+  );
   if (
     session.resolution === "keepBoth" &&
-    latestConflicts.every(
-      ({ incomingStyle }) =>
-        isKeyframesDecl(incomingStyle) &&
-        session.keepBothBaseNameBySuffixedName.has(
-          getKeyframesName(incomingStyle.property)
-        )
-    )
+    keepBothBaseNameBySuffixedName.size > 0
   ) {
-    return resolveFragmentRootStyleConflicts({
-      fragment,
-      targetData: latestData,
-      resolution: "keepBoth",
-      keyframeBaseNames: session.keepBothBaseNameBySuffixedName,
-    });
+    const collidingSuffixedNames = new Set(
+      latestConflicts
+        .flatMap(({ incomingStyle }) =>
+          isKeyframesDecl(incomingStyle)
+            ? [getKeyframesName(incomingStyle.property)]
+            : []
+        )
+        .filter((name) => keepBothBaseNameBySuffixedName.has(name))
+    );
+    if (collidingSuffixedNames.size > 0) {
+      candidateFragment = resolveFragmentRootStyleConflicts({
+        fragment: candidateFragment,
+        targetData: latestData,
+        resolution: "keepBoth",
+        onlyKeyframeNames: collidingSuffixedNames,
+        keyframeBaseNames: keepBothBaseNameBySuffixedName,
+        onKeyframeRename: (oldName, newName) => {
+          const baseName =
+            keepBothBaseNameBySuffixedName.get(oldName) ?? oldName;
+          keepBothBaseNameBySuffixedName.delete(oldName);
+          keepBothBaseNameBySuffixedName.set(newName, baseName);
+        },
+      });
+      const remainingConflicts = detectFragmentRootStyleConflicts({
+        fragment: candidateFragment,
+        targetData: latestData,
+      });
+      if (remainingConflicts.length === 0) {
+        return { fragment: candidateFragment, resolution: undefined };
+      }
+    }
   }
 
-  const nextSession = await resolveFragmentRootStyleConflictsSession(fragment, {
-    keyframeBaseNames: session.keepBothBaseNameBySuffixedName,
-  });
-  return nextSession?.fragment;
+  const nextSession = await resolveFragmentRootStyleConflictsSession(
+    candidateFragment,
+    {
+      keyframeBaseNames: keepBothBaseNameBySuffixedName,
+      allowKeepBoth: session.allowKeepBoth,
+      requireSelectedPage: session.requireSelectedPage,
+      applyResolutionToFragment: session.applyResolutionToFragment,
+    }
+  );
+  if (nextSession === undefined) {
+    return undefined;
+  }
+  return {
+    fragment: nextSession.fragment,
+    resolution: nextSession.resolution,
+  };
 };
 
 export const insertFragmentWithConflictResolution = async (
@@ -303,6 +384,18 @@ export const insertFragmentWithConflictResolution = async (
   insertable?: Insertable,
   options?: Parameters<typeof insertWebstudioFragmentAt>[3]
 ) => {
+  if (
+    canCommitWebstudioData() === false ||
+    hasFragmentData(fragment) === false
+  ) {
+    return false;
+  }
+  if (
+    fragment.children.length > 0 &&
+    getFragmentInsertTarget(fragment, insertable, options) === undefined
+  ) {
+    return false;
+  }
   const rootStyleSession =
     await resolveFragmentRootStyleConflictsSession(fragment);
   if (rootStyleSession === undefined) {
@@ -314,18 +407,23 @@ export const insertFragmentWithConflictResolution = async (
   if (conflictResolution === "cancel") {
     return false;
   }
-  const finalFragment = await revalidateFragmentRootStyleConflictsBeforeInsert({
+  const revalidated = await revalidateFragmentRootStyleConflictsBeforeInsert({
     fragment: rootStyleSession.fragment,
     session: rootStyleSession,
   });
-  if (finalFragment === undefined) {
+  if (revalidated === undefined) {
     return false;
   }
   return insertWebstudioFragmentAt(
-    finalFragment,
+    revalidated.fragment,
     insertable,
     conflictResolution,
-    options
+    {
+      ...options,
+      ...(revalidated.resolution === undefined
+        ? {}
+        : { rootStyleConflictResolution: revalidated.resolution }),
+    }
   );
 };
 

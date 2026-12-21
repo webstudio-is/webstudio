@@ -12,6 +12,8 @@ import {
   formatKeyframeOffset,
   getKeyframesName,
   hyphenateProperty,
+  isKeyframesProperty,
+  isValidKeyframeOffset,
   isValidKeyframesName,
   toKeyframesProperty,
   toValue,
@@ -96,18 +98,31 @@ export const formatKeyframesRule = (
   }
   const header = toKeyframesProperty(getKeyframesName(property));
   const offsets = calcKeyframeOffsets(value.value);
-  const frames = value.value.map((keyframe, index) => {
+  const frames: string[] = [];
+  for (let index = 0; index < value.value.length; index += 1) {
+    const keyframe = value.value[index]!;
+    const offset = offsets[index]!;
+    if (isValidKeyframeOffset(offset) === false) {
+      continue;
+    }
     const styles = Object.entries(keyframe.styles)
+      .filter(
+        ([styleProperty, styleValue]) =>
+          isKeyframesProperty(styleProperty) === false &&
+          styleValue.type !== "keyframes"
+      )
       .map(
         ([styleProperty, styleValue]) =>
           `    ${hyphenateProperty(styleProperty as CssProperty)}: ${toValue(styleValue)};`
       )
       .join("\n");
-    const offsetLabel = formatKeyframeOffset(offsets[index]!);
-    return styles === ""
-      ? `  ${offsetLabel} {}`
-      : `  ${offsetLabel} {\n${styles}\n  }`;
-  });
+    const offsetLabel = formatKeyframeOffset(offset);
+    frames.push(
+      styles === ""
+        ? `  ${offsetLabel} {}`
+        : `  ${offsetLabel} {\n${styles}\n  }`
+    );
+  }
   if (frames.length === 0) {
     return `${header} {}`;
   }

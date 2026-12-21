@@ -20,6 +20,7 @@ import {
   getRootLocalStyleSourceIds,
   isBaseWidthBreakpoint,
   isKeyframesDecl,
+  normalizeMediaCondition,
 } from "@webstudio-is/project-build/runtime";
 import {
   getHtmlTagFromInstance,
@@ -392,7 +393,8 @@ export const doesBreakpointApplyTo = (
   if (defBp.condition !== undefined) {
     return (
       targetBp.condition !== undefined &&
-      defBp.condition.trim() === targetBp.condition.trim()
+      normalizeMediaCondition(defBp.condition) ===
+        normalizeMediaCondition(targetBp.condition)
     );
   }
   if (targetBp.condition !== undefined) {

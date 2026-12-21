@@ -19,6 +19,7 @@ import {
   type StyleSourceSelections,
   type StyleSources,
   type Styles,
+  type WebstudioFragment,
 } from "@webstudio-is/sdk";
 import {
   getUniqueNameWithSuffix,
@@ -201,7 +202,31 @@ const assetIdentityTransformValue: TransformValue = (value) => {
 const toComparableRootStyleValue = (value: StyleDecl["value"]) =>
   toValue(value, assetIdentityTransformValue);
 
-const areKeyframeValuesEqual = (left: KeyframesValue, right: KeyframesValue) =>
+export const stripFragmentRootLocalStyles = (
+  fragment: WebstudioFragment
+): WebstudioFragment => {
+  const rootLocalIds = getFragmentRootLocalStyleSourceIds(fragment);
+  if (rootLocalIds.size === 0) {
+    return fragment;
+  }
+  return {
+    ...fragment,
+    styleSourceSelections: fragment.styleSourceSelections.filter(
+      (selection) => selection.instanceId !== ROOT_INSTANCE_ID
+    ),
+    styleSources: fragment.styleSources.filter(
+      (styleSource) => rootLocalIds.has(styleSource.id) === false
+    ),
+    styles: fragment.styles.filter(
+      (styleDecl) => rootLocalIds.has(styleDecl.styleSourceId) === false
+    ),
+  };
+};
+
+export const areKeyframeValuesEqual = (
+  left: KeyframesValue,
+  right: KeyframesValue
+) =>
   Boolean(left.hidden) === Boolean(right.hidden) &&
   toComparableRootStyleValue({ ...left, hidden: false }) ===
     toComparableRootStyleValue({ ...right, hidden: false });
@@ -211,7 +236,7 @@ type KeyframesStyleDecl = StyleDecl & {
   value: KeyframesValue;
 };
 
-const indexRootKeyframesByName = (
+export const indexRootKeyframesByName = (
   styles: Iterable<StyleDecl>,
   sourceOrder: readonly StyleSource["id"][] | ReadonlySet<StyleSource["id"]>,
   mapBreakpointId: (breakpointId: Breakpoint["id"]) => Breakpoint["id"] = (
@@ -273,6 +298,9 @@ export const detectRootStyleConflicts = ({
   }
 
   const conflicts: RootStyleConflict[] = [];
+  // Resolve incoming non-keyframe :root declarations in selection order (last wins)
+  // matching indexRootKeyframesByName and insertLocalStyleSourcesWithNewIds.
+  const incomingRootStylesBySource = new Map<StyleSource["id"], StyleDecl[]>();
   for (const incomingStyle of fragmentStyles) {
     if (
       incomingRootLocalIds.has(incomingStyle.styleSourceId) === false ||
@@ -280,9 +308,32 @@ export const detectRootStyleConflicts = ({
     ) {
       continue;
     }
-    const targetBreakpointId =
-      mergedBreakpointIds.get(incomingStyle.breakpointId) ??
-      incomingStyle.breakpointId;
+    const list =
+      incomingRootStylesBySource.get(incomingStyle.styleSourceId) ?? [];
+    list.push(incomingStyle);
+    incomingRootStylesBySource.set(incomingStyle.styleSourceId, list);
+  }
+  const effectiveIncomingRootStyles = new Map<
+    string,
+    { targetBreakpointId: Breakpoint["id"]; styleDecl: StyleDecl }
+  >();
+  for (const sourceId of incomingRootLocalIds) {
+    for (const incomingStyle of incomingRootStylesBySource.get(sourceId) ??
+      []) {
+      const targetBreakpointId =
+        mergedBreakpointIds.get(incomingStyle.breakpointId) ??
+        incomingStyle.breakpointId;
+      const declKey = `${targetBreakpointId}\0${incomingStyle.state ?? ""}\0${incomingStyle.property}`;
+      effectiveIncomingRootStyles.set(declKey, {
+        targetBreakpointId,
+        styleDecl: incomingStyle,
+      });
+    }
+  }
+  for (const {
+    targetBreakpointId,
+    styleDecl: incomingStyle,
+  } of effectiveIncomingRootStyles.values()) {
     // Resolve across all existing :root local sources in cascade order (last wins).
     let existingStyle: StyleDecl | undefined;
     for (const existingStyleSourceId of existingRootLocalIds) {
@@ -1027,7 +1078,31 @@ export const insertLocalStyleSourcesWithNewIds = ({
     }
   }
 
-  for (const styleDecl of fragmentStyles) {
+  const fragmentRootLocalOrder = new Map<StyleSource["id"], number>();
+  if (contentMode === false && fragmentInstanceIds.has(ROOT_INSTANCE_ID)) {
+    const rootSelection = fragmentStyleSourceSelections.find(
+      (selection) => selection.instanceId === ROOT_INSTANCE_ID
+    );
+    if (rootSelection !== undefined) {
+      for (let index = 0; index < rootSelection.values.length; index += 1) {
+        const styleSourceId = rootSelection.values[index]!;
+        if (newLocalStyleSources.has(styleSourceId)) {
+          fragmentRootLocalOrder.set(styleSourceId, index);
+        }
+      }
+    }
+  }
+
+  const orderedFragmentStyles =
+    fragmentRootLocalOrder.size > 1
+      ? [...fragmentStyles].sort(
+          (left, right) =>
+            (fragmentRootLocalOrder.get(left.styleSourceId) ?? -1) -
+            (fragmentRootLocalOrder.get(right.styleSourceId) ?? -1)
+        )
+      : fragmentStyles;
+
+  for (const styleDecl of orderedFragmentStyles) {
     const { breakpointId, styleSourceId } = styleDecl;
     if (newLocalStyleSourceIds.has(styleSourceId)) {
       const targetStyleSourceId =

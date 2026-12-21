@@ -213,6 +213,34 @@ const resolveTagFromStyleSourceId = (
   return getTagFromStyleId(styleSourceId);
 };
 
+const $tagEphemeralStyles = computed(
+  [$activeEphemeralStyles, $styleSources],
+  (ephemeralStyles, styleSources) =>
+    ephemeralStyles.some(
+      (styleDecl) =>
+        isKeyframesProperty(styleDecl.property) === false &&
+        styleDecl.value.type !== "keyframes" &&
+        resolveTagFromStyleSourceId(styleDecl.styleSourceId, styleSources) !==
+          undefined
+    )
+      ? ephemeralStyles
+      : EMPTY_EPHEMERAL_STYLES
+);
+
+const $keyframesEphemeralStyles = computed(
+  $activeEphemeralStyles,
+  (ephemeralStyles) =>
+    ephemeralStyles.some((styleDecl) => isKeyframesProperty(styleDecl.property))
+      ? ephemeralStyles
+      : EMPTY_EPHEMERAL_STYLES
+);
+
+const $keyframesEphemeralInstanceId = computed(
+  [$keyframesEphemeralStyles, $selectedInstance],
+  (ephemeralStyles, selectedInstance) =>
+    ephemeralStyles.length > 0 ? selectedInstance?.id : undefined
+);
+
 const addReducedMotionNoneRule = (
   sheet: StyleSheetRegular,
   selector: string,
@@ -1026,7 +1054,7 @@ export const subscribeStyles = () => {
       $pureReducedMotionBreakpointIds,
       $simulatedBreakpoints,
       $transformValue,
-      $activeEphemeralStyles,
+      $tagEphemeralStyles,
     ],
     (
       styleSources,
@@ -1426,10 +1454,10 @@ export const subscribeStyles = () => {
     [
       $pureReducedMotionBreakpointIds,
       $styles,
-      $activeEphemeralStyles,
+      $keyframesEphemeralStyles,
       $styleSources,
       $styleSourceSelections,
-      $selectedInstance,
+      $keyframesEphemeralInstanceId,
     ],
     (
       pureReducedMotionBreakpointIds,
@@ -1437,14 +1465,14 @@ export const subscribeStyles = () => {
       ephemeralStyles,
       styleSources,
       styleSourceSelections,
-      selectedInstance
+      selectedInstanceId
     ) => ({
       pureReducedMotionBreakpointIds,
       styles,
       ephemeralStyles,
       styleSources,
       styleSourceSelections,
-      selectedInstanceId: selectedInstance?.id,
+      selectedInstanceId,
     })
   ).subscribe(
     ({

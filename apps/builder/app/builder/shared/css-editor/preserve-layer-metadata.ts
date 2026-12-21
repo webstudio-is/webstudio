@@ -30,6 +30,27 @@ const reinsertHiddenLayers = (
   });
 };
 
+const isCssWideKeywordValue = (value: StyleValue): boolean =>
+  (value.type === "keyword" || value.type === "unparsed") &&
+  cssWideKeywords.has(value.value.trim().toLowerCase());
+
+const singleNoneLayerProperties = new Set<CssProperty>([
+  "box-shadow",
+  "text-shadow",
+  "transition-property",
+]);
+
+const isNoneValueItem = (value: StyleValue | undefined): boolean =>
+  value !== undefined &&
+  (value.type === "keyword" || value.type === "unparsed") &&
+  value.value.trim().toLowerCase() === "none";
+
+const isSingleNoneValue = (value: StyleValue | undefined): boolean =>
+  isNoneValueItem(value) ||
+  (value?.type === "layers" &&
+    value.value.length === 1 &&
+    isNoneValueItem(value.value[0]));
+
 const preserveAnimationHiddenLayers = (
   property: CssProperty,
   original: StyleValue | undefined,
@@ -38,10 +59,7 @@ const preserveAnimationHiddenLayers = (
   if (original === undefined) {
     return edited;
   }
-  if (
-    edited.type === "keyword" &&
-    cssWideKeywords.has(edited.value.toLowerCase())
-  ) {
+  if (isCssWideKeywordValue(edited)) {
     return edited;
   }
   const originalLayers = splitAnimationStyleValueLayers(property, original);
@@ -86,15 +104,46 @@ export const preserveLayerMetadata = (
       }
       continue;
     }
-    const initial = initiallyParsed.get(property);
-    if (
-      original?.type !== "layers" ||
-      initial?.type !== "layers" ||
-      value.type !== "layers"
-    ) {
+    if (original?.type !== "layers" || isCssWideKeywordValue(value)) {
       continue;
     }
+    const initial = initiallyParsed.get(property);
     const visible = original.value.filter((layer) => layer.hidden !== true);
+    if (visible.length === 0) {
+      if (initial !== undefined && isSingleNoneValue(initial) === false) {
+        continue;
+      }
+      if (original.value.every((layer) => layer.hidden !== true)) {
+        continue;
+      }
+      const layers: LayerValueItem[] = isSingleNoneValue(value)
+        ? []
+        : value.type === "layers"
+          ? [...value.value]
+          : [value as LayerValueItem];
+      reinsertHiddenLayers(original.value, layers);
+      result.set(property, {
+        type: "layers",
+        value: layers,
+      });
+      continue;
+    }
+    if (
+      singleNoneLayerProperties.has(property) &&
+      isSingleNoneValue(value) &&
+      original.value.some((layer) => layer.hidden === true)
+    ) {
+      const layers: LayerValueItem[] = [];
+      reinsertHiddenLayers(original.value, layers);
+      result.set(property, {
+        type: "layers",
+        value: layers,
+      });
+      continue;
+    }
+    if (initial?.type !== "layers" || value.type !== "layers") {
+      continue;
+    }
     if (visible.length !== initial.value.length) {
       continue;
     }

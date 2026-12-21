@@ -4,12 +4,14 @@ import {
   hyphenateProperty,
   isKeyframesProperty,
   toValue,
+  type TransformValue,
 } from "@webstudio-is/css-engine";
 import type {
   FragmentRootStyleConflictResolution,
   RootStyleConflict,
   RootStyleConflictResolution,
 } from "@webstudio-is/project-build/runtime";
+import { $assets } from "./sync/data-stores";
 import { ConflictResolutionDialog } from "./conflict-resolution-dialog";
 
 export type RootStyleConflictDialogResult =
@@ -21,7 +23,22 @@ export type FragmentRootStyleConflictDialogResult =
 export type RootStyleConflictDialogConflict = Pick<
   RootStyleConflict,
   "existingStyle" | "incomingStyle"
-> & { breakpointLabel: string };
+> & {
+  breakpointLabel: string;
+  incomingBreakpointLabel?: string;
+  incomingAssetNames?: ReadonlyMap<string, string>;
+};
+
+const createAssetDisplayTransformer =
+  (assetNames?: ReadonlyMap<string, string>): TransformValue =>
+  (value) => {
+    if (value.type === "image" && value.value.type === "asset") {
+      const assetId = value.value.value;
+      const assetName = assetNames?.get(assetId) ?? assetId;
+      return { type: "unparsed", value: `asset(${assetName})` };
+    }
+    return undefined;
+  };
 
 const baseConflictResolutionOptions = [
   {
@@ -32,7 +49,8 @@ const baseConflictResolutionOptions = [
   {
     value: "theirs",
     label: "Use incoming",
-    description: "Replace conflicting global style values with pasted values",
+    description:
+      "Replace conflicting global style values with incoming values.",
   },
 ] as const satisfies ReadonlyArray<{
   value: RootStyleConflictResolution;
@@ -82,8 +100,11 @@ type ShowRootStyleConflictDialog = {
 export const showRootStyleConflictDialog: ShowRootStyleConflictDialog = ((
   conflicts: RootStyleConflictDialogConflict[],
   options?: { allowKeepBoth?: boolean; source?: RootStyleConflictDialogSource }
-): Promise<FragmentRootStyleConflictDialogResult> =>
-  new Promise((resolve) => {
+): Promise<FragmentRootStyleConflictDialogResult> => {
+  if (conflicts.length === 0) {
+    return Promise.resolve("ours");
+  }
+  return new Promise((resolve) => {
     $dialogState.get()?.resolve("cancel");
     $dialogState.set({
       conflicts,
@@ -92,10 +113,12 @@ export const showRootStyleConflictDialog: ShowRootStyleConflictDialog = ((
       resolution: "ours",
       resolve,
     });
-  })) as ShowRootStyleConflictDialog;
+  });
+}) as ShowRootStyleConflictDialog;
 
 export const RootStyleConflictDialog = () => {
   const dialogState = useStore($dialogState);
+  const assets = useStore($assets);
   if (dialogState === undefined) {
     return;
   }
@@ -131,18 +154,42 @@ export const RootStyleConflictDialog = () => {
         ? "A pasted global style conflicts with an existing value. Global styles affect every page."
         : `${conflicts.length} pasted global styles conflict with existing values. Global styles affect every page.`;
 
+  const existingAssetNames = new Map(
+    Array.from(assets.values(), (asset) => [asset.id, asset.name] as const)
+  );
+  const existingTransformValue =
+    createAssetDisplayTransformer(existingAssetNames);
+
   return (
     <ConflictResolutionDialog
       title="Global style conflict detected"
       description={description}
       detailsLabel="Show conflicting styles"
       details={conflicts
-        .map(({ existingStyle, incomingStyle, breakpointLabel }) => {
-          const property = hyphenateProperty(incomingStyle.property);
-          const state =
-            incomingStyle.state === undefined ? "" : `, ${incomingStyle.state}`;
-          return `${property} (${breakpointLabel}${state}): ${toValue(existingStyle.value)} → ${toValue(incomingStyle.value)}`;
-        })
+        .map(
+          ({
+            existingStyle,
+            incomingStyle,
+            breakpointLabel,
+            incomingBreakpointLabel,
+            incomingAssetNames,
+          }) => {
+            const property = hyphenateProperty(incomingStyle.property);
+            const state =
+              incomingStyle.state === undefined
+                ? ""
+                : `, ${incomingStyle.state}`;
+            const breakpointSummary =
+              incomingBreakpointLabel !== undefined &&
+              incomingBreakpointLabel !== breakpointLabel
+                ? `${breakpointLabel} → ${incomingBreakpointLabel}`
+                : breakpointLabel;
+            const incomingTransformValue = createAssetDisplayTransformer(
+              incomingAssetNames ?? existingAssetNames
+            );
+            return `${property} (${breakpointSummary}${state}): ${toValue(existingStyle.value, existingTransformValue)} → ${toValue(incomingStyle.value, incomingTransformValue)}`;
+          }
+        )
         .join("; ")}
       resolution={resolution}
       options={options}

@@ -1,4 +1,5 @@
 import type { StyleValue } from "../schema";
+import { parseAnimationNameList } from "./keyframes";
 import {
   parseMediaQueryCondition,
   serializeMediaFeature,
@@ -26,6 +27,17 @@ export const hasActiveAnimationValue = (value: StyleValue): boolean => {
   const serialized = toValue(value).trim();
   if (serialized === "") {
     return false;
+  }
+  const uncommentedLower = serialized
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .trim()
+    .toLowerCase();
+  if (uncommentedLower === "initial" || uncommentedLower === "unset") {
+    return false;
+  }
+  const parsedNames = parseAnimationNameList(serialized);
+  if (parsedNames !== undefined) {
+    return parsedNames.length > 0;
   }
   return serialized
     .split(",")

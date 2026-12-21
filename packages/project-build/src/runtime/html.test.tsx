@@ -3659,7 +3659,7 @@ describe("style tag to tokens", () => {
       expect(
         pureExtracted.breakpoints.some(
           (bp) =>
-            bp.condition === "min-width:768px and prefers-color-scheme:dark"
+            bp.condition === "(min-width:768px) and (prefers-color-scheme:dark)"
         )
       ).toBe(true);
       expect(

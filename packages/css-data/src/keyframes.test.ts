@@ -594,4 +594,27 @@ describe("animation keyframes helpers", () => {
       getAnimationLayerKeyframeName({ type: "keyword", value: "none" })
     ).toBeUndefined();
   });
+
+  test("preserves outer shorthand slots when resolving var() fallbacks", () => {
+    expect(
+      Array.from(
+        collectAnimationNamesInCssText(
+          "animation",
+          "1s alternate var(--a, reverse)"
+        )
+      )
+    ).toEqual(["reverse"]);
+    expect(
+      Array.from(
+        collectAnimationNamesInCssText("animation", "1s ease var(--a, ease-in)")
+      )
+    ).toEqual(["ease-in"]);
+    expect(
+      renameAnimationNamesInCssText(
+        "animation",
+        "1s alternate var(--a, reverse)",
+        new Map([["reverse", "reverse-2"]])
+      )
+    ).toBe("1s alternate var(--a, reverse-2)");
+  });
 });

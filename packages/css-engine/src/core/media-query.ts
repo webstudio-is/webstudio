@@ -646,6 +646,100 @@ const tryParseMediaQueryList = (
   return queries;
 };
 
+const tryParseBareAndFeatures = (
+  condition: string
+): { queries: MediaQueryNode[]; formatted: string } | undefined => {
+  const tokens = tokenize(condition);
+  if (tokens === undefined || tokens.length === 0) {
+    return undefined;
+  }
+
+  const segments: Token[][] = [];
+  let current: Token[] = [];
+  let depth = 0;
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (token.type === "lparen") {
+      depth += 1;
+      current.push(token);
+      continue;
+    }
+    if (token.type === "rparen") {
+      depth -= 1;
+      if (depth < 0) {
+        return undefined;
+      }
+      current.push(token);
+      continue;
+    }
+    if (
+      depth === 0 &&
+      token.type === "ident" &&
+      token.text.toLowerCase() === "and" &&
+      tokens[index - 1]?.type === "whitespace" &&
+      (tokens[index + 1] === undefined ||
+        tokens[index + 1].type === "whitespace")
+    ) {
+      segments.push(current);
+      current = [];
+      continue;
+    }
+    current.push(token);
+  }
+
+  if (depth !== 0 || segments.length === 0) {
+    return undefined;
+  }
+  segments.push(current);
+
+  const operands: MediaConditionNode[] = [];
+  const formattedParts: string[] = [];
+
+  for (const rawSegment of segments) {
+    const trimmed = trimWhitespaceTokens(rawSegment);
+    if (trimmed.length === 0) {
+      return undefined;
+    }
+    if (trimmed[0].type === "lparen") {
+      const parsed = parseMediaInParens(trimmed, 0);
+      if (parsed === undefined || parsed.nextIndex !== trimmed.length) {
+        return undefined;
+      }
+      operands.push(parsed.node);
+      formattedParts.push(serializeTokenSlice(trimmed));
+      continue;
+    }
+    const feature = parseMediaFeatureOrRaw(trimmed);
+    if (feature === undefined || feature.type !== "feature") {
+      return undefined;
+    }
+    if (
+      feature.value === null &&
+      RESERVED_MEDIA_TYPES.has(feature.name.toLowerCase())
+    ) {
+      return undefined;
+    }
+    operands.push(feature);
+    formattedParts.push(serializeMediaFeature(feature.name, feature.value));
+  }
+
+  return {
+    queries: [
+      {
+        modifier: null,
+        mediaType: null,
+        condition: {
+          type: "logical",
+          operator: "and",
+          operands,
+        },
+      },
+    ],
+    formatted: formattedParts.join(" and "),
+  };
+};
+
 export const serializeMediaFeature = (
   name: string,
   value: string | null
@@ -683,10 +777,133 @@ export const parseMediaQueryCondition = (
   if (wrapped !== undefined) {
     return { queries: wrapped, wrappedAsFeature: true };
   }
+  const bareAnd = tryParseBareAndFeatures(normalized);
+  if (bareAnd !== undefined) {
+    return { queries: bareAnd.queries, wrappedAsFeature: true };
+  }
   return undefined;
 };
 
 export const isStandaloneMediaQueryList = (condition: string): boolean => {
   const parsed = parseMediaQueryCondition(condition);
   return parsed !== undefined && parsed.wrappedAsFeature === false;
+};
+
+const serializeMediaCondition = (
+  node: MediaConditionNode,
+  wrapLogicalForAnd = false
+): string => {
+  if (node.type === "feature") {
+    return serializeMediaFeature(node.name, node.value);
+  }
+  if (node.type === "raw") {
+    return node.text;
+  }
+  if (node.type === "not") {
+    const inner = serializeMediaCondition(node.operand, true);
+    const expr = `not ${inner}`;
+    return wrapLogicalForAnd ? `(${expr})` : expr;
+  }
+  const serialized = node.operands
+    .map((operand) => serializeMediaCondition(operand, true))
+    .join(` ${node.operator} `);
+  return wrapLogicalForAnd && node.operator !== "and"
+    ? `(${serialized})`
+    : serialized;
+};
+
+const formatStandaloneQueryWithMediaType = (
+  query: MediaQueryNode,
+  mediaType: string
+): string => {
+  const normalizedTarget = mediaType.toLowerCase();
+  if (query.mediaType === null) {
+    if (query.condition === null) {
+      return mediaType;
+    }
+    if (query.modifier === "not") {
+      return `${mediaType} and (not ${serializeMediaCondition(query.condition, true)})`;
+    }
+    return `${mediaType} and ${serializeMediaCondition(query.condition, true)}`;
+  }
+  const normalizedQueryType = query.mediaType.toLowerCase();
+  if (query.modifier === "not") {
+    if (normalizedQueryType === "all") {
+      return "not all";
+    }
+    if (normalizedQueryType === normalizedTarget) {
+      // Intersecting `mediaType` with `not mediaType and C` is only true when
+      // `mediaType` matches and `C` does not match.
+      return query.condition === null
+        ? "not all"
+        : `${mediaType} and (not ${serializeMediaCondition(query.condition, true)})`;
+    }
+    // `not otherType` is always true for `mediaType` (e.g. `screen` + `not print`).
+    return mediaType;
+  }
+  if (
+    normalizedQueryType !== "all" &&
+    normalizedQueryType !== normalizedTarget
+  ) {
+    return "not all";
+  }
+  const prefix = query.modifier === "only" ? `only ${mediaType}` : mediaType;
+  if (query.condition === null) {
+    return prefix;
+  }
+  return `${prefix} and ${serializeMediaCondition(query.condition, true)}`;
+};
+
+export const formatMediaRuleQuery = (
+  condition: string,
+  mediaType = "all"
+): string => {
+  if (mediaType.toLowerCase() === "not all") {
+    return "not all";
+  }
+  if (mediaType === "all" && isStandaloneMediaQueryList(condition)) {
+    return condition;
+  }
+  const normalized = condition.trim();
+  const parsed = parseMediaQueryCondition(condition);
+  if (mediaType !== "all" && parsed !== undefined && !parsed.wrappedAsFeature) {
+    if (parsed.queries.length === 1) {
+      const [onlyQuery] = parsed.queries;
+      if (onlyQuery.mediaType === null) {
+        if (
+          onlyQuery.modifier === "not" ||
+          onlyQuery.condition?.type === "not"
+        ) {
+          return `${mediaType} and (${normalized})`;
+        }
+        if (
+          onlyQuery.condition?.type === "feature" ||
+          (onlyQuery.condition?.type === "logical" &&
+            onlyQuery.condition.operator === "and")
+        ) {
+          return `${mediaType} and ${normalized}`;
+        }
+      } else if (
+        onlyQuery.modifier !== "not" &&
+        onlyQuery.mediaType.toLowerCase() === mediaType.toLowerCase()
+      ) {
+        return normalized;
+      }
+    }
+    return parsed.queries
+      .map((query) => formatStandaloneQueryWithMediaType(query, mediaType))
+      .join(", ");
+  }
+  if (
+    tryParseMediaQueryList(normalized) === undefined &&
+    tryParseMediaQueryList(`(${normalized})`) === undefined
+  ) {
+    const bareAnd = tryParseBareAndFeatures(normalized);
+    if (bareAnd !== undefined) {
+      return mediaType === "all"
+        ? bareAnd.formatted
+        : `${mediaType} and ${bareAnd.formatted}`;
+    }
+  }
+  return `${mediaType} and (${condition})`;
 };

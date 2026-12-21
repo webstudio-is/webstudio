@@ -615,11 +615,21 @@ export const renderTemplate = (
     ) {
       return;
     }
+    const normalizeCondition = (condition: string | undefined) => {
+      if (condition === undefined) {
+        return undefined;
+      }
+      return (
+        parseMediaQuery(condition)?.condition ??
+        parseMediaQuery(`(${condition})`)?.condition ??
+        condition
+      );
+    };
     let breakpoint = breakpoints.find(
       (item) =>
         item.minWidth === parsedMediaQuery.minWidth &&
         item.maxWidth === parsedMediaQuery.maxWidth &&
-        item.condition === parsedMediaQuery.condition
+        normalizeCondition(item.condition) === parsedMediaQuery.condition
     );
     if (breakpoint === undefined) {
       const id = getIdForList(breakpoints);

@@ -424,7 +424,7 @@ export const Section = () => {
     styles: ApplyChanges;
     keyframes?: ApplyKeyframesChanges;
   }) => {
-    if (!isCurrentSelection() || isStyleSourceLocked(selectedStyleSource)) {
+    if (!isCurrentSelection() || isReadonly) {
       return;
     }
     const batch = createBatchUpdate();
@@ -484,7 +484,7 @@ export const Section = () => {
       selectedBreakpoint === undefined ||
       selectedStyleSource === undefined ||
       styleSourceSelector === undefined ||
-      isStyleSourceLocked(selectedStyleSource)
+      isReadonly
     ) {
       clearEphemeralPreview();
       return;

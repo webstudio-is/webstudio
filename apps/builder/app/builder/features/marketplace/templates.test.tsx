@@ -312,4 +312,100 @@ describe("Marketplace section root keyframe conflict resolution", () => {
       false
     );
   });
+
+  test("page insertion revalidates concurrent root conflicts and aborts on null builderApi response or project switch", async () => {
+    const clickMarketplacePage = (data: WebstudioData) => {
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      root = createRoot(container);
+      act(() => {
+        root!.render(
+          <TooltipProvider>
+            <CollapsibleProvider initialOpen="*">
+              <Templates
+                name="Pages"
+                projectId="marketplace-project"
+                productCategory="pageTemplates"
+                authorizationToken={undefined}
+                data={data}
+                onOpenChange={() => {}}
+              />
+            </CollapsibleProvider>
+          </TooltipProvider>
+        );
+      });
+      const option = container.querySelector<HTMLElement>('[role="option"]');
+      expect(option).not.toBeNull();
+      act(() => {
+        option!.click();
+      });
+    };
+
+    // 1. Concurrent root keyframe edit during dialog re-prompts instead of overwriting
+    setupTargetProject();
+    const concurrentKf = createOpacityKeyframes(0.9, 1);
+    const conflictSpy = vi
+      .spyOn(builderApi, "showRootStyleConflictDialog")
+      .mockImplementationOnce(async () => {
+        const nextStyles = new Map($styles.get());
+        nextStyles.set("target-root:base:@keyframes fadeIn:", {
+          styleSourceId: "target-root",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+          value: concurrentKf,
+        });
+        $styles.set(nextStyles);
+        return "theirs";
+      })
+      .mockResolvedValueOnce("cancel");
+
+    clickMarketplacePage(createMarketplaceSectionData());
+
+    await vi.waitFor(() => {
+      expect(conflictSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(
+      $styles.get().get("target-root:base:@keyframes fadeIn:")?.value
+    ).toEqual(concurrentKf);
+
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+
+    // 2. Project switch mid-dialog aborts page copy
+    setupTargetProject();
+    const pageCountBefore = $pages.get()?.pages.size ?? 0;
+    const switchSpy = vi
+      .spyOn(builderApi, "showRootStyleConflictDialog")
+      .mockImplementationOnce(async () => {
+        $project.set({ id: "other-project" } as Project);
+        return "theirs";
+      });
+
+    clickMarketplacePage(createMarketplaceSectionData());
+
+    await vi.waitFor(() => {
+      expect(switchSpy).toHaveBeenCalledTimes(1);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect($pages.get()?.pages.size).toBe(pageCountBefore);
+
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+
+    // 3. null response from builderApi aborts cleanly without copying
+    setupTargetProject();
+    const nullSpy = vi
+      .spyOn(builderApi, "showRootStyleConflictDialog")
+      .mockResolvedValueOnce(null as never);
+
+    clickMarketplacePage(createMarketplaceSectionData());
+
+    await vi.waitFor(() => {
+      expect(nullSpy).toHaveBeenCalledTimes(1);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect($pages.get()?.pages.size).toBe(pageCountBefore);
+  });
 });
