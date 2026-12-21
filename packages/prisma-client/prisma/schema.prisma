@@ -190,6 +190,9 @@ model Project {
   previewImageAsset         Asset?                       @relation(fields: [previewImageAssetId, id], references: [id, projectId])
   previewImageAssetId       String?
   marketplaceApprovalStatus MarketplaceApprovalStatus    @default(UNLISTED)
+  marketplaceProduct        String                       @default("{}")
+  lastBuildSnapshotGcAt     DateTime?                    @db.Timestamptz(3)
+  buildSnapshotGcCursor     String?
   latestStaticBuild         LatestStaticBuildPerProject?
 
   @@unique([id, isDeleted])
@@ -216,6 +219,8 @@ model Build {
   id                String   @unique @default(uuid())
   version           Int      @default(0)
   lastTransactionId String?
+  snapshotId        String?
+  snapshotKey       String?
   createdAt         DateTime @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime @default(now()) @updatedAt @db.Timestamptz(3)
 
@@ -241,7 +246,7 @@ model Build {
   latestStaticBuildPerProject LatestStaticBuildPerProject?
 
   @@id([id, projectId])
-  // ApprovedMarketplaceProduct view performance index
+  // Latest Build lookup by project and creation time
   @@index([projectId, createdAt(sort: Desc)])
 }
 

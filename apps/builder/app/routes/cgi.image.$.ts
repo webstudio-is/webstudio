@@ -8,6 +8,7 @@ import { decodePathFragment } from "@webstudio-is/sdk";
 import env from "~/env/env.server";
 import { getImageNameAndType } from "~/builder/shared/assets/asset-utils";
 import { fileUploadPath } from "~/shared/asset-client";
+import { assertPublicAssetPathAllowed } from "~/shared/asset-route-guard.server";
 
 const imageParams = z.object({
   width: z.string().transform((value) => Math.round(parseFloat(value))),
@@ -37,7 +38,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const basePath = `/cgi/image/`;
 
   const url = new URL(request.url);
-  const name = decodePathFragment(url.pathname.slice(basePath.length));
+  const rawName = url.pathname.slice(basePath.length);
+  assertPublicAssetPathAllowed({
+    rawName,
+    requestHostname: url.hostname,
+  });
+  const name = decodePathFragment(rawName);
 
   // The code should be +- same as here https://github.com/webstudio-is/webstudio-saas/blob/6c9a3bfb67cf5a221c20666de34bd20dc14bd558/packages/assets-proxy/src/image-transform.ts#L68
   const rawParameters: Record<string, string> = {

@@ -17,10 +17,21 @@ import {
   loadAuthorizedPatchState,
   toPatchResult,
 } from "~/shared/sync/patch/patch-service.server";
+import {
+  handleReplicachePull,
+  handleReplicachePush,
+  replicachePullRequestSchema,
+  replicachePushRequestSchema,
+} from "~/shared/sync/replicache-sync.server";
 import { normalizePatchRequest } from "~/shared/sync/patch/patch-normalize.server";
 import { loadById } from "@webstudio-is/project/index.server";
 import type { BuildPatchTransaction } from "@webstudio-is/project/index.server";
-import { loadDevBuildByProjectId } from "@webstudio-is/project-build/server";
+import {
+  cleanupMigratedBuildSqlPayload,
+  loadDevBuildByProjectId,
+  migrateLegacyBuildToSnapshot,
+  runResumableBuildBackfillBatch,
+} from "@webstudio-is/project-build/server";
 import { parseWebstudioJsxFragment } from "@webstudio-is/project-build/transfer/server";
 import { serializePages } from "@webstudio-is/project-migrations/pages";
 import { loadAssetDataByProject } from "@webstudio-is/asset-uploader/server";
@@ -529,6 +540,127 @@ export const buildRouter = router({
       } catch (error) {
         return await toPatchResult(error);
       }
+    }),
+
+  replicachePush: procedure
+    .input(
+      z.object({
+        appVersion: z.string(),
+        authToken: z.string().optional(),
+        buildId: z.string(),
+        projectId: z.string(),
+        request: replicachePushRequestSchema,
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const pushContext =
+        input.authToken === undefined
+          ? ctx
+          : await ctx.createTokenContext(input.authToken);
+      const versionResult = assertBrowserPatchContext({
+        appVersion: input.appVersion,
+        authorization: pushContext.authorization,
+      });
+      if (versionResult !== undefined) {
+        return versionResult;
+      }
+      return await handleReplicachePush({
+        context: pushContext,
+        projectId: input.projectId,
+        buildId: input.buildId,
+        request: input.request,
+      });
+    }),
+
+  replicachePull: procedure
+    .input(
+      z.object({
+        authToken: z.string().optional(),
+        buildId: z.string(),
+        projectId: z.string(),
+        request: replicachePullRequestSchema,
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const pullContext =
+        input.authToken === undefined
+          ? ctx
+          : await ctx.createTokenContext(input.authToken);
+      return await handleReplicachePull({
+        context: pullContext,
+        projectId: input.projectId,
+        buildId: input.buildId,
+        request: input.request,
+      });
+    }),
+
+  migrateBuildStorage: procedure
+    .input(
+      z.discriminatedUnion("action", [
+        z.object({
+          action: z.literal("migrateBuild"),
+          projectId: z.string(),
+          buildId: z.string(),
+          dryRun: z.boolean().optional(),
+        }),
+        z.object({
+          action: z.literal("cleanupBuild"),
+          projectId: z.string(),
+          buildId: z.string(),
+          dryRun: z.boolean().optional(),
+        }),
+        z.object({
+          action: z.literal("batch"),
+          mode: z.enum(["migrate", "cleanup"]),
+          limit: z.number().int().min(1).max(100).optional(),
+          afterId: z.string().optional(),
+          dryRun: z.boolean().optional(),
+        }),
+      ])
+    )
+    .mutation(async ({ ctx, input }) => {
+      if (input.action === "batch") {
+        if (ctx.authorization.type !== "service") {
+          throw new AuthorizationError(
+            "Batch Build storage backfill requires service authorization"
+          );
+        }
+        return await runResumableBuildBackfillBatch({
+          context: ctx,
+          mode: input.mode,
+          limit: input.limit,
+          afterId: input.afterId,
+          dryRun: input.dryRun,
+        });
+      }
+
+      if (ctx.authorization.type !== "service") {
+        const canEdit = await authorizeProject.hasProjectPermit(
+          { projectId: input.projectId, permit: "edit" },
+          ctx
+        );
+        if (canEdit === false) {
+          throw new AuthorizationError(
+            "You don't have permission to migrate this Build."
+          );
+        }
+      }
+      const buildProjectId = await loadBuildProjectId(ctx, input.buildId);
+      if (buildProjectId !== input.projectId) {
+        throw new Error("Build does not belong to project");
+      }
+      if (input.action === "migrateBuild") {
+        return await migrateLegacyBuildToSnapshot({
+          context: ctx,
+          buildId: input.buildId,
+          dryRun: input.dryRun,
+        });
+      }
+      return await cleanupMigratedBuildSqlPayload({
+        context: ctx,
+        buildId: input.buildId,
+        dryRun: input.dryRun,
+      });
     }),
 });
 

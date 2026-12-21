@@ -7,17 +7,22 @@ import {
 } from "@remix-run/react";
 import { setEnv } from "@webstudio-is/feature-flags";
 import env from "./env/env.server";
+import { isBuildStorageSyncEnabled } from "./shared/build-storage-client.server";
+import { setBuildStorageSyncAvailable } from "./shared/build-storage-capability";
 import { useSetFeatures } from "./shared/use-set-features";
 
 export const loader = () => {
   return json({
     featureFlags: env.FEATURE_FLAGS,
+    buildStorageSyncAvailable: isBuildStorageSyncEnabled(env),
   });
 };
 
 export default function App() {
-  const { featureFlags } = useLoaderData<typeof loader>();
+  const { featureFlags, buildStorageSyncAvailable } =
+    useLoaderData<typeof loader>();
   setEnv(featureFlags);
+  setBuildStorageSyncAvailable(buildStorageSyncAvailable);
   useSetFeatures();
 
   return <Outlet />;

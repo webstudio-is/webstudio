@@ -40,6 +40,9 @@ const environment = z.object({
   S3_BUCKET: z.string().optional(),
   S3_ACL: z.string().optional(),
 
+  // Build snapshot rollout switch. `false` keeps reads active without writes.
+  BUILD_STORAGE_ENABLED: z.enum(["true", "false"]).optional(),
+
   // Origin for /cdn-cgi/image/ cloudflare endpoint (without ending slash)
   RESIZE_ORIGIN: z.string().url().optional(),
 
@@ -106,6 +109,7 @@ const rawEnv = {
   S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY,
   S3_BUCKET: process.env.S3_BUCKET,
   S3_ACL: process.env.S3_ACL,
+  BUILD_STORAGE_ENABLED: process.env.BUILD_STORAGE_ENABLED,
   RESIZE_ORIGIN: process.env.RESIZE_ORIGIN,
   ENTRI_APPLICATION_ID: process.env.ENTRI_APPLICATION_ID,
   ENTRI_SECRET: process.env.ENTRI_SECRET,

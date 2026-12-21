@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vitest";
+import { createMemoryJsonObjectStore } from "@webstudio-is/asset-uploader/server";
+import { resolveBuildRowPayload } from "@webstudio-is/project-build/server";
 import type { Asset, Prop, Instance } from "@webstudio-is/sdk";
 import { migrateCodeTextContentMutable } from "@webstudio-is/project-migrations";
 import type { Database } from "@webstudio-is/postgrest/index.server";
@@ -49,6 +51,8 @@ const buildRow = {
   projectId: "project-1",
   version: 3,
   lastTransactionId: "previous-tx",
+  snapshotId: null,
+  snapshotKey: null,
   isCleaned: null,
   publishStatus: "PUBLISHED" as const,
   createdAt: new Date().toISOString(),
@@ -2046,5 +2050,708 @@ describe("patchBuild", () => {
     ).rejects.toThrow();
 
     expect(didPatchBuild).toBe(false);
+  });
+});
+
+describe("patchLoadedBuild — Build snapshot write-protocol fault injection", () => {
+  const createBuildStorageContext = (
+    store = createMemoryJsonObjectStore(),
+    writeEnabled = true,
+    gcEnabled?: boolean
+  ): AppContext =>
+    ({
+      ...createContext(),
+      buildStorage: {
+        store,
+        writeEnabled,
+        ...(gcEnabled === undefined ? {} : { gcEnabled }),
+      },
+    }) as unknown as AppContext;
+
+  const uuidPattern =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+  test("recovers without deleting live R2 snapshot when PostgREST fails with uncertain error after Postgres committed", async () => {
+    const store = createMemoryJsonObjectStore();
+    let currentRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
+      snapshotKey: string | null;
+    } = {
+      ...buildRow,
+      snapshotId: null,
+      snapshotKey: null,
+    };
+    const context = createBuildStorageContext(store, true);
+
+    server.use(
+      ownershipHandler,
+      db.get("Build", () => json([currentRow])),
+      db.patch("Build", async ({ request }) => {
+        const patch = (await request.json()) as Partial<typeof currentRow>;
+        // Postgres actually commits before the response fails with HTTP 502
+        currentRow = { ...currentRow, ...patch };
+        return json({ message: "Bad Gateway" }, { status: 502 });
+      })
+    );
+
+    const result = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 3,
+        transactions: [transaction({ id: "tx-uncertain-1" })],
+      },
+      context
+    );
+
+    expect(result).toEqual({ status: "ok", version: 4 });
+    expect(currentRow.snapshotId).toMatch(uuidPattern);
+    expect(currentRow.snapshotKey).toBeNull();
+    expect(
+      store.objects.has(`builds/project-1/${currentRow.snapshotId}.json`)
+    ).toBe(true);
+
+    const resolved = await resolveBuildRowPayload(
+      currentRow,
+      context.buildStorage
+    );
+    expect(parseData<Prop>(resolved.props).get("prop-1")?.value).toBe(
+      "New title"
+    );
+  });
+
+  test("preserves live production Build snapshot when uncertain PATCH error races with publish + later dev edit", async () => {
+    const store = createMemoryJsonObjectStore();
+    let devRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
+      snapshotKey: string | null;
+    } = {
+      ...buildRow,
+      snapshotId: null,
+      snapshotKey: null,
+    };
+    let prodRow:
+      | (Omit<typeof buildRow, "deployment" | "snapshotId" | "snapshotKey"> & {
+          snapshotId: string | null;
+          snapshotKey: string | null;
+          deployment: string;
+        })
+      | undefined;
+    let deleteCalls = 0;
+    const trackedStore = {
+      ...store,
+      delete: async (key: string) => {
+        deleteCalls += 1;
+        await store.delete(key);
+      },
+    };
+    const context = createBuildStorageContext(
+      trackedStore as ReturnType<typeof createMemoryJsonObjectStore>,
+      true
+    );
+
+    server.use(
+      ownershipHandler,
+      db.get("Build", () => json([devRow])),
+      db.patch("Build", async ({ request }) => {
+        const patch = (await request.json()) as Partial<typeof devRow>;
+        // 1. Timed-out write commits v4 with snapshotId on devRow.
+        const committedSnapshotId = patch.snapshotId!;
+        // 2. Concurrent publish copies committedSnapshotId onto a production Build row.
+        prodRow = {
+          ...buildRow,
+          id: "build-prod-1",
+          version: 4,
+          lastTransactionId: "tx-published-4",
+          snapshotId: committedSnapshotId,
+          snapshotKey: null,
+          deployment: '{"destination":"saas","domains":["example.com"]}',
+          props: "[]",
+        };
+        // 3. A later dev edit advances devRow to v5 before the uncertain writer probes.
+        devRow = {
+          ...devRow,
+          version: 5,
+          lastTransactionId: "tx-later-5",
+          snapshotId: "00000000-0000-4000-8000-000000000005",
+          snapshotKey: null,
+        };
+        return json({ message: "Bad Gateway" }, { status: 502 });
+      })
+    );
+
+    await expect(
+      patchBuild(
+        {
+          buildId: "build-1",
+          projectId: "project-1",
+          clientVersion: 3,
+          transactions: [transaction({ id: "tx-published-4" })],
+        },
+        context
+      )
+    ).rejects.toMatchObject({ message: "Bad Gateway" });
+
+    expect(deleteCalls).toBe(0);
+    expect(prodRow).toBeDefined();
+    expect(
+      store.objects.has(`builds/project-1/${prodRow!.snapshotId}.json`)
+    ).toBe(true);
+
+    // Production Build row still reads the committed v4 snapshot cleanly
+    const resolvedProd = await resolveBuildRowPayload(
+      prodRow!,
+      context.buildStorage
+    );
+    expect(parseData<Prop>(resolvedProd.props).get("prop-1")?.value).toBe(
+      "New title"
+    );
+  });
+
+  test("deletes only definitive CAS loser candidate and preserves winner snapshot", async () => {
+    const store = createMemoryJsonObjectStore();
+    const context = createBuildStorageContext(store, true);
+    let currentRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
+      snapshotKey: string | null;
+    } = {
+      ...buildRow,
+      snapshotId: null,
+      snapshotKey: null,
+    };
+
+    server.use(
+      ownershipHandler,
+      db.get("Build", () => json([currentRow])),
+      db.patch("Build", async ({ request }) => {
+        const patch = (await request.json()) as Partial<typeof currentRow>;
+        if (patch.lastTransactionId === "tx-winner") {
+          currentRow = { ...currentRow, ...patch };
+          return empty({ headers: { "Content-Range": "0-0/1" } });
+        }
+        return empty({ headers: { "Content-Range": "*/0" } });
+      })
+    );
+
+    const [winner, loser] = await Promise.all([
+      patchLoadedBuild(
+        {
+          build: currentRow,
+          buildId: "build-1",
+          projectId: "project-1",
+          clientVersion: 3,
+          transactions: [transaction({ id: "tx-winner" })],
+        },
+        context
+      ),
+      patchLoadedBuild(
+        {
+          build: currentRow,
+          buildId: "build-1",
+          projectId: "project-1",
+          clientVersion: 3,
+          transactions: [
+            transaction({
+              id: "tx-loser",
+              payload: [
+                {
+                  namespace: "props",
+                  patches: [
+                    {
+                      op: "replace",
+                      path: ["prop-1", "value"],
+                      value: "Loser",
+                    },
+                  ],
+                },
+              ],
+            }),
+          ],
+        },
+        context
+      ),
+    ]);
+
+    expect(winner.status).toBe("ok");
+    expect(loser).toEqual(singlePlayerVersionMismatchResult);
+    expect(currentRow.snapshotId).toMatch(uuidPattern);
+    expect(currentRow.snapshotKey).toBeNull();
+    // Only the winner's snapshot remains in R2; loser's candidate was cleaned up
+    expect(store.objects.size).toBe(1);
+    expect(
+      store.objects.has(`builds/project-1/${currentRow.snapshotId}.json`)
+    ).toBe(true);
+  });
+
+  test("stages and verifies R2 candidate BEFORE asset and asset-folder mutations so R2 failure creates zero side effects", async () => {
+    const baseStore = createMemoryJsonObjectStore();
+    const failingStore = {
+      ...baseStore,
+      putIfAbsent: async () => {
+        throw new Error("R2 unavailable");
+      },
+    };
+    const context = createBuildStorageContext(
+      failingStore as ReturnType<typeof createMemoryJsonObjectStore>,
+      true
+    );
+
+    let assetMutationCount = 0;
+    let folderMutationCount = 0;
+    let buildPatchCount = 0;
+
+    server.use(
+      ownershipHandler,
+      db.get("Build", () => json([buildRow])),
+      db.get("Asset", () => json([])),
+      db.get("AssetFolder", () => json([])),
+      db.post("Asset", () => {
+        assetMutationCount += 1;
+        return json([]);
+      }),
+      db.patch("Asset", () => {
+        assetMutationCount += 1;
+        return json([]);
+      }),
+      db.delete("Asset", () => {
+        assetMutationCount += 1;
+        return json([]);
+      }),
+      db.post("AssetFolder", () => {
+        folderMutationCount += 1;
+        return json([]);
+      }),
+      db.patch("AssetFolder", () => {
+        folderMutationCount += 1;
+        return json([]);
+      }),
+      db.delete("AssetFolder", () => {
+        folderMutationCount += 1;
+        return json([]);
+      }),
+      db.patch("Build", () => {
+        buildPatchCount += 1;
+        return empty({ headers: { "Content-Range": "0-0/1" } });
+      })
+    );
+
+    await expect(
+      patchBuild(
+        {
+          buildId: "build-1",
+          projectId: "project-1",
+          clientVersion: 3,
+          assetStore: {
+            readFile: async () => ({
+              data: (async function* () {})(),
+            }),
+          },
+          transactions: [
+            transaction({
+              id: "tx-with-folder",
+              payload: [
+                {
+                  namespace: "assetFolders",
+                  patches: [
+                    {
+                      op: "add",
+                      path: ["folder-1"],
+                      value: {
+                        id: "folder-1",
+                        projectId: "project-1",
+                        name: "Images",
+                        createdAt: "2026-12-20T00:00:00.000Z",
+                      },
+                    },
+                  ],
+                },
+                {
+                  namespace: "props",
+                  patches: [
+                    {
+                      op: "replace",
+                      path: ["prop-1", "value"],
+                      value: "Should fail in R2",
+                    },
+                  ],
+                },
+              ],
+            }),
+          ],
+        },
+        context
+      )
+    ).rejects.toThrow("R2 unavailable");
+
+    expect(assetMutationCount).toBe(0);
+    expect(folderMutationCount).toBe(0);
+    expect(buildPatchCount).toBe(0);
+  });
+
+  test("preserves one-slot lastTransactionId dedupe on immediate retry and returns version_mismatched after a newer transaction", async () => {
+    const store = createMemoryJsonObjectStore();
+    const context = createBuildStorageContext(store, true);
+    let currentRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
+      snapshotKey: string | null;
+    } = {
+      ...buildRow,
+      snapshotId: null,
+      snapshotKey: null,
+    };
+
+    server.use(
+      ownershipHandler,
+      db.get("Build", () => json([currentRow])),
+      db.patch("Build", async ({ request }) => {
+        const patch = (await request.json()) as Partial<typeof currentRow>;
+        const url = new URL(request.url);
+        const expectedVersion = Number(
+          url.searchParams.get("version")?.replace("eq.", "")
+        );
+        if (currentRow.version !== expectedVersion) {
+          return empty({ headers: { "Content-Range": "*/0" } });
+        }
+        currentRow = { ...currentRow, ...patch };
+        return empty({ headers: { "Content-Range": "0-0/1" } });
+      })
+    );
+
+    // 1. Commit tx-1 (v3 -> v4)
+    const tx1 = transaction({ id: "tx-1" });
+    const first = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 3,
+        transactions: [tx1],
+      },
+      context
+    );
+    expect(first).toEqual({ status: "ok", version: 4 });
+    const snapshotCountAfterTx1 = store.objects.size;
+
+    // 2. Immediate lost-response retry of tx-1 at v3 dedupes cleanly without extra R2 write
+    const immediateRetry = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 3,
+        transactions: [tx1],
+      },
+      context
+    );
+    expect(immediateRetry).toEqual({ status: "ok", version: 4 });
+    expect(store.objects.size).toBe(snapshotCountAfterTx1);
+
+    // 3. Newer transaction tx-2 commits (v4 -> v5)
+    const tx2 = transaction({
+      id: "tx-2",
+      payload: [
+        {
+          namespace: "props",
+          patches: [
+            { op: "replace", path: ["prop-1", "value"], value: "Newer title" },
+          ],
+        },
+      ],
+    });
+    const second = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 4,
+        transactions: [tx2],
+      },
+      context
+    );
+    expect(second).toEqual({ status: "ok", version: 5 });
+
+    // 4. Late retry of tx-1 at v3 AFTER tx-2 committed returns version_mismatched (main parity)
+    const lateRetry = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 3,
+        transactions: [tx1],
+      },
+      context
+    );
+    expect(lateRetry).toEqual(singlePlayerVersionMismatchResult);
+    const resolved = await resolveBuildRowPayload(
+      currentRow,
+      context.buildStorage
+    );
+    expect(parseData<Prop>(resolved.props).get("prop-1")?.value).toBe(
+      "Newer title"
+    );
+  });
+
+  test("does not report a committed Build save as failed if post-commit updatePreviewImage fails", async () => {
+    const store = createMemoryJsonObjectStore();
+    const context = createBuildStorageContext(store, true);
+    let currentRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
+      snapshotKey: string | null;
+    } = {
+      ...buildRow,
+      snapshotId: null,
+      snapshotKey: null,
+    };
+
+    server.use(
+      ownershipHandler,
+      db.get("Build", () => json([currentRow])),
+      db.patch("Build", async ({ request }) => {
+        const patch = (await request.json()) as Partial<typeof currentRow>;
+        currentRow = { ...currentRow, ...patch };
+        return empty({ headers: { "Content-Range": "0-0/1" } });
+      }),
+      db.patch("Project", () =>
+        json(
+          { message: "Project table temporarily unavailable" },
+          { status: 503 }
+        )
+      )
+    );
+
+    const result = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 3,
+        transactions: [
+          transaction({
+            id: "tx-social-img",
+            payload: [
+              {
+                namespace: "pages",
+                patches: [
+                  {
+                    op: "add",
+                    path: ["pages", "page-1", "meta", "socialImageAssetId"],
+                    value: "asset-social-1",
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
+      },
+      context
+    );
+
+    expect(result).toEqual({ status: "ok", version: 4 });
+    expect(currentRow.snapshotId).toMatch(uuidPattern);
+    expect(currentRow.snapshotKey).toBeNull();
+    expect(
+      store.objects.has(`builds/project-1/${currentRow.snapshotId}.json`)
+    ).toBe(true);
+  });
+
+  test("commits minimal snapshotId with project-scoped key, runs bounded post-commit GC preserving dev+prod references and 24h grace window, and never fails save on GC error", async () => {
+    const store = createMemoryJsonObjectStore();
+    const oldDate = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    const recentDate = new Date(Date.now() - 2 * 60 * 60 * 1000);
+
+    const oldOrphanKey = "builds/project-1/build-1/000000000001/11111111.json";
+    const prodReferencedId = "00000000-0000-4000-8000-222222222222";
+    const prodReferencedKey = `builds/project-1/${prodReferencedId}.json`;
+    const legacyProdReferencedKey =
+      "builds/project-1/build-1/000000000002/22222222.json";
+    const recentOrphanKey =
+      "builds/project-1/00000000-0000-4000-8000-333333333333.json";
+
+    await store.putIfAbsent(oldOrphanKey, "{}");
+    store.lastModified.set(oldOrphanKey, oldDate);
+    await store.putIfAbsent(prodReferencedKey, "{}");
+    store.lastModified.set(prodReferencedKey, oldDate);
+    await store.putIfAbsent(legacyProdReferencedKey, "{}");
+    store.lastModified.set(legacyProdReferencedKey, oldDate);
+    await store.putIfAbsent(recentOrphanKey, "{}");
+    store.lastModified.set(recentOrphanKey, recentDate);
+
+    let currentRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
+      snapshotKey: string | null;
+    } = {
+      ...buildRow,
+      snapshotId: null,
+      snapshotKey: null,
+    };
+    let failGcGate = false;
+
+    server.use(
+      ownershipHandler,
+      db.get("Build", ({ request }) => {
+        const url = new URL(request.url);
+        if (url.searchParams.get("select") === "id,snapshotId,snapshotKey") {
+          return json([
+            {
+              id: "build-1",
+              snapshotId: currentRow.snapshotId,
+              snapshotKey: currentRow.snapshotKey,
+            },
+            {
+              id: "prod-build-1",
+              snapshotId: prodReferencedId,
+              snapshotKey: null,
+            },
+            {
+              id: "prod-build-legacy",
+              snapshotId: null,
+              snapshotKey: legacyProdReferencedKey,
+            },
+          ]);
+        }
+        return json([currentRow]);
+      }),
+      db.patch("Build", async ({ request }) => {
+        const patch = (await request.json()) as Partial<typeof currentRow>;
+        currentRow = { ...currentRow, ...patch };
+        return empty({ headers: { "Content-Range": "0-0/1" } });
+      }),
+      db.post("rpc/claim_build_snapshot_gc_sweep", async ({ request }) => {
+        if (failGcGate) {
+          return json({ message: "GC gate 503" }, { status: 503 });
+        }
+        const body = (await request.json()) as { p_now?: string };
+        return json([
+          {
+            claimed: true,
+            cursor: null,
+            claimed_at: body.p_now ?? new Date().toISOString(),
+          },
+        ]);
+      })
+    );
+
+    const context = createBuildStorageContext(store, true, true);
+    const first = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 3,
+        transactions: [transaction({ id: "tx-gc-1" })],
+      },
+      context
+    );
+
+    expect(first).toEqual({ status: "ok", version: 4 });
+    expect(currentRow.snapshotId).toMatch(uuidPattern);
+    expect(currentRow.snapshotKey).toBeNull();
+    expect(
+      store.objects.has(`builds/project-1/${currentRow.snapshotId}.json`)
+    ).toBe(true);
+    expect(store.objects.has(prodReferencedKey)).toBe(true);
+    expect(store.objects.has(legacyProdReferencedKey)).toBe(true);
+    expect(store.objects.has(recentOrphanKey)).toBe(true);
+    expect(store.objects.has(oldOrphanKey)).toBe(false);
+
+    // Even when post-commit GC fails with 503, patchBuild still succeeds
+    failGcGate = true;
+    const second = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 4,
+        transactions: [transaction({ id: "tx-gc-2" })],
+      },
+      context
+    );
+    expect(second).toEqual({ status: "ok", version: 5 });
+    expect(currentRow.snapshotId).toMatch(uuidPattern);
+    expect(currentRow.snapshotKey).toBeNull();
+    expect(
+      store.objects.has(`builds/project-1/${currentRow.snapshotId}.json`)
+    ).toBe(true);
+  });
+
+  test("editing a legacy full-key snapshotKey row upgrades it atomically to snapshotId + snapshotKey:null while preserving the old object", async () => {
+    const store = createMemoryJsonObjectStore();
+    const legacyKey = "builds/project-1/build-1/000000000003/abcdef01.json";
+    let currentRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
+      snapshotKey: string | null;
+    } = {
+      ...buildRow,
+      snapshotId: null,
+      snapshotKey: null,
+    };
+
+    const writeCtx = createBuildStorageContext(store, true);
+    server.use(
+      ownershipHandler,
+      db.get("Build", () => json([currentRow])),
+      db.patch("Build", async ({ request }) => {
+        const patch = (await request.json()) as Partial<typeof currentRow>;
+        currentRow = { ...currentRow, ...patch };
+        return empty({ headers: { "Content-Range": "0-0/1" } });
+      })
+    );
+
+    // Seed a valid snapshot document at the legacy full key
+    const seeded = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 3,
+        transactions: [transaction({ id: "tx-seed" })],
+      },
+      writeCtx
+    );
+    expect(seeded).toEqual({ status: "ok", version: 4 });
+    const seededId = currentRow.snapshotId!;
+    const seededRaw = store.objects.get(`builds/project-1/${seededId}.json`)!;
+    store.objects.clear();
+    store.objects.set(legacyKey, seededRaw);
+    currentRow = {
+      ...currentRow,
+      snapshotId: null,
+      snapshotKey: legacyKey,
+      props: "[]",
+    };
+
+    // Next edit reads from legacyKey, writes new snapshotId, and atomically clears snapshotKey
+    const upgraded = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 4,
+        transactions: [
+          transaction({
+            id: "tx-upgrade",
+            payload: [
+              {
+                namespace: "props",
+                patches: [
+                  {
+                    op: "replace",
+                    path: ["prop-1", "value"],
+                    value: "Upgraded from legacy key",
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
+      },
+      writeCtx
+    );
+    expect(upgraded).toEqual({ status: "ok", version: 5 });
+    expect(currentRow.snapshotId).toMatch(uuidPattern);
+    expect(currentRow.snapshotKey).toBeNull();
+    expect(
+      store.objects.has(`builds/project-1/${currentRow.snapshotId}.json`)
+    ).toBe(true);
+    expect(store.objects.has(legacyKey)).toBe(true);
+
+    const resolved = await resolveBuildRowPayload(
+      currentRow,
+      writeCtx.buildStorage
+    );
+    expect(parseData<Prop>(resolved.props).get("prop-1")?.value).toBe(
+      "Upgraded from legacy key"
+    );
   });
 });

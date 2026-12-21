@@ -6,13 +6,16 @@ import { SyncClient, type SyncStorage } from "~/shared/sync-client";
 import {
   createObjectPool,
   registerContainers,
+  serverSyncStore,
   serverSyncStoreNames,
   type ServerSyncState,
 } from "./sync-stores";
 import { loadBuilderData, type LoadedBuilderData } from "~/shared/builder-data";
 import { publicStaticEnv } from "~/env/env.static";
 import { isFeatureEnabled } from "@webstudio-is/feature-flags";
+import { isBuildStorageSyncAvailable } from "~/shared/build-storage-capability";
 import { createSingleplayerSyncClient } from "./singleplayer-client";
+import { createReplicacheSyncClient } from "./replicache-client";
 import { createMultiplayerSyncClient } from "./multiplayer-client";
 import {
   $project,
@@ -100,8 +103,36 @@ const applyBuilderMetadata = (data: LoadedBuilderData) => {
   $project.set(data.project);
 };
 
+const applyRemoteBuilderData = (data: LoadedBuilderData) => {
+  // Remote state replaces the Build underneath local Immer patches; clear
+  // local undo/redo stacks so obsolete inverse patches cannot corrupt state.
+  serverSyncStore.transactionManager.currentStack = [];
+  serverSyncStore.transactionManager.undoneStack = [];
+  applyBuilderMetadata(data);
+  if (client !== undefined) {
+    client.replaceState(new Map([["server", getServerSyncState(data)]]));
+  } else {
+    applyBuilderData(data);
+  }
+  publishExternalContentTemplateMutation(
+    Array.from(getExternalContentRoots())
+      .filter(([, root]) => root.projectId === data.project.id)
+      .map(([key]) => key)
+  );
+};
+
 const getServerSyncState = (data: LoadedBuilderData): ServerSyncState =>
   new Map(serverSyncStoreNames.map((name) => [name, data[name]]));
+
+const shouldUseBuildStorageReplicache = ({
+  useMultiplayer,
+  serverAvailable = isBuildStorageSyncAvailable(),
+  featureEnabled = isFeatureEnabled("buildStorage"),
+}: {
+  useMultiplayer: boolean;
+  serverAvailable?: boolean;
+  featureEnabled?: boolean;
+}) => useMultiplayer === false && serverAvailable && featureEnabled;
 
 /**
  * Initialize the sync infrastructure and load project data.
@@ -177,6 +208,9 @@ export const initializeClientSync = ({
     draftPersistence.reset(projectId);
     registerContainers();
     const object = createObjectPool();
+    const useBuildStorageReplicache = shouldUseBuildStorageReplicache({
+      useMultiplayer,
+    });
     const nextModeClient: SyncModeClient =
       useMultiplayer && resolvedMultiplayerRelayUrl !== undefined
         ? createMultiplayerSyncClient({
@@ -187,15 +221,33 @@ export const initializeClientSync = ({
             relayUrl: resolvedMultiplayerRelayUrl,
             signal,
           })
-        : createSingleplayerSyncClient({
-            authPermit,
-            authToken,
-            initialServerState:
-              initialData === undefined
-                ? undefined
-                : getServerSyncState(initialData),
-            projectId,
-          });
+        : useBuildStorageReplicache
+          ? createReplicacheSyncClient({
+              authPermit,
+              authToken,
+              initialServerState:
+                initialData === undefined
+                  ? undefined
+                  : getServerSyncState(initialData),
+              loadRemoteBuilderData: (reloadSignal) =>
+                loadBuilderData({
+                  projectId,
+                  signal: reloadSignal,
+                  silent: true,
+                }),
+              onRemoteDataLoaded: applyRemoteBuilderData,
+              projectId,
+              signal,
+            })
+          : createSingleplayerSyncClient({
+              authPermit,
+              authToken,
+              initialServerState:
+                initialData === undefined
+                  ? undefined
+                  : getServerSyncState(initialData),
+              projectId,
+            });
     modeClient = nextModeClient;
     client = new SyncClient({
       role: "leader",
@@ -261,6 +313,8 @@ export const getSyncClient = () => client;
 
 export const __testing__ = {
   applyBuilderData,
+  applyRemoteBuilderData,
   getServerSyncState,
   resolveMultiplayerRelayUrl,
+  shouldUseBuildStorageReplicache,
 };

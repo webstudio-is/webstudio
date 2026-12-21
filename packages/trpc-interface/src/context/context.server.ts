@@ -75,6 +75,35 @@ type PostgrestContext = {
   client: Client;
 };
 
+export type BuildSnapshotListEntry = {
+  key: string;
+  lastModified: Date;
+};
+
+export type BuildSnapshotListResult = {
+  entries: BuildSnapshotListEntry[];
+  isTruncated: boolean;
+  lastKey: string | undefined;
+};
+
+export type BuildSnapshotObjectStore = {
+  get: (key: string) => Promise<string | undefined>;
+  putIfAbsent: (key: string, body: string) => Promise<void>;
+  delete: (key: string) => Promise<void>;
+  list?: (options: {
+    prefix: string;
+    maxKeys?: number;
+    startAfter?: string;
+  }) => Promise<BuildSnapshotListResult>;
+  deleteMany?: (keys: readonly string[]) => Promise<void>;
+};
+
+export type BuildStorageContext = {
+  store: BuildSnapshotObjectStore;
+  writeEnabled: boolean;
+  gcEnabled?: boolean;
+};
+
 type ApiClientContext =
   | {
       type: ApiClient;
@@ -102,6 +131,7 @@ export type AppContext = {
   apiClient: ApiClientContext;
   trpcCache: TrpcCache;
   postgrest: PostgrestContext;
+  buildStorage?: BuildStorageContext;
   signal?: AbortSignal;
   createTokenContext: (token: string) => Promise<AppContext>;
   /**

@@ -2,7 +2,14 @@ import {
   AuthorizationError,
   type AppContext,
 } from "@webstudio-is/trpc-interface/index.server";
-import { patchLoadedBuild } from "@webstudio-is/project/index.server";
+import {
+  patchLoadedBuild,
+  type PatchableBuildRow,
+} from "@webstudio-is/project/index.server";
+import {
+  BUILD_SNAPSHOT_PAYLOAD_COLUMNS,
+  resolveBuildRowPayload,
+} from "@webstudio-is/project-build/server";
 import type { Database } from "@webstudio-is/postgrest/index.server";
 import type { AssetObjectReader } from "@webstudio-is/asset-uploader/server";
 import { loadAssetFoldersByProject } from "@webstudio-is/asset-uploader/server";
@@ -69,8 +76,17 @@ const getNamespaceBuildColumns = (namespace: string) => {
   return [];
 };
 
-const getBuildPatchColumns = (authorized: AuthorizedPatchEntry[]) => {
+const getBuildPatchColumns = (
+  authorized: AuthorizedPatchEntry[],
+  context: AppContext
+) => {
   const columns = new Set<BuildColumn>(baseBuildPatchColumns);
+  if (context.buildStorage?.writeEnabled) {
+    for (const column of BUILD_SNAPSHOT_PAYLOAD_COLUMNS) {
+      columns.add(column);
+    }
+    return Array.from(columns);
+  }
   for (const { entry } of authorized) {
     for (const change of entry.transaction.payload) {
       for (const column of getNamespaceBuildColumns(change.namespace)) {
@@ -86,9 +102,23 @@ const selectBuildColumns = async (
   buildId: string,
   columns: readonly BuildColumn[]
 ) => {
+  const selectedColumns =
+    context.buildStorage === undefined
+      ? columns
+      : Array.from(
+          new Set<BuildColumn>([
+            "id",
+            "projectId",
+            "version",
+            "deployment",
+            "snapshotId",
+            "snapshotKey",
+            ...columns,
+          ])
+        );
   const build = await context.postgrest.client
     .from("Build")
-    .select(columns.join(", "))
+    .select(selectedColumns.join(", "))
     .eq("id", buildId);
 
   if (build.error) {
@@ -101,8 +131,19 @@ const selectBuildColumns = async (
     );
   }
 
-  return build.data[0] as unknown as Partial<BuildRow> &
+  const row = build.data[0] as unknown as Partial<BuildRow> &
     Pick<BuildRow, (typeof columns)[number]>;
+  if (
+    context.buildStorage === undefined &&
+    row.snapshotId == null &&
+    row.snapshotKey == null
+  ) {
+    return row;
+  }
+  return (await resolveBuildRowPayload(
+    { ...row, id: row.id ?? buildId },
+    context.buildStorage
+  )) as unknown as Partial<BuildRow> & Pick<BuildRow, (typeof columns)[number]>;
 };
 
 type PatchEntryResult =
@@ -187,7 +228,7 @@ const loadBuildForPatch = async ({
   const build = await selectBuildColumns(
     context,
     buildId,
-    getBuildPatchColumns(authorized)
+    getBuildPatchColumns(authorized, context)
   );
 
   return {
@@ -197,7 +238,7 @@ const loadBuildForPatch = async ({
   } as BuildRow;
 };
 
-const assertBuildProject = (
+export const assertBuildProject = (
   state: { projectId: string },
   patch: Pick<NormalizedPatchRequest, "buildId" | "projectId">
 ) => {
@@ -255,7 +296,7 @@ const applyAuthorizedEntries = async ({
   if (build === undefined) {
     throw new Error("Build data is required to apply patch entries.");
   }
-  let currentBuild = build;
+  let currentBuild: PatchableBuildRow = build;
 
   const applyContext = authorized[0].context;
   const hasSharedContext = authorized.every(
@@ -352,6 +393,41 @@ const applyAuthorizedEntries = async ({
   };
 };
 
+export const loadContentModeCapabilitiesForEntries = async ({
+  build,
+  projectId,
+  entries,
+  context,
+}: {
+  build: Parameters<typeof createContentModeCapabilities>[0];
+  projectId: string;
+  entries: readonly PatchEntry[];
+  context: AppContext;
+}) => {
+  const capabilities = createContentModeCapabilities({
+    pages: build.pages,
+    instances: build.instances,
+    props: build.props,
+    styleSources: build.styleSources,
+    styleSourceSelections: build.styleSourceSelections,
+    styles: build.styles,
+    breakpoints: build.breakpoints,
+  });
+  if (
+    entries.some(({ transaction }) =>
+      transaction.payload.some(({ namespace }) => namespace === "assetFolders")
+    )
+  ) {
+    const folders = await loadAssetFoldersByProject(projectId, context, {
+      skipPermissionsCheck: true,
+    });
+    capabilities.assetFolders = new Map(
+      folders.map((folder) => [folder.id, folder])
+    );
+  }
+  return capabilities;
+};
+
 export const applyPatchRequest = async (
   context: AppContext,
   patch: NormalizedPatchRequest
@@ -363,34 +439,12 @@ export const applyPatchRequest = async (
     patch,
     async () => {
       const build = await loadBuildForContentMode(context, patch.buildId);
-      const capabilities = createContentModeCapabilities({
-        pages: build.pages,
-        instances: build.instances,
-        props: build.props,
-        styleSources: build.styleSources,
-        styleSourceSelections: build.styleSourceSelections,
-        styles: build.styles,
-        breakpoints: build.breakpoints,
+      return await loadContentModeCapabilitiesForEntries({
+        build,
+        projectId: patch.projectId,
+        entries: patch.entries,
+        context,
       });
-      if (
-        patch.entries.some(({ transaction }) =>
-          transaction.payload.some(
-            ({ namespace }) => namespace === "assetFolders"
-          )
-        )
-      ) {
-        const folders = await loadAssetFoldersByProject(
-          patch.projectId,
-          context,
-          {
-            skipPermissionsCheck: true,
-          }
-        );
-        capabilities.assetFolders = new Map(
-          folders.map((folder) => [folder.id, folder])
-        );
-      }
-      return capabilities;
     }
   );
   const build =

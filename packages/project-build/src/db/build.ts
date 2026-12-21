@@ -53,6 +53,11 @@ import {
   PrePublishAuditError,
   runPrePublishAudit,
 } from "../runtime/pre-publish-audit";
+import {
+  COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+  commitBuildSnapshotWrite,
+  resolveBuildRowPayload,
+} from "./build-snapshot";
 
 export {
   parseConfig,
@@ -180,7 +185,7 @@ export const loadRawBuildById = async (
     );
   }
 
-  return build.data[0];
+  return await resolveBuildRowPayload(build.data[0], context.buildStorage);
 };
 
 export const loadBuildById = async (context: AppContext, id: Build["id"]) => {
@@ -215,7 +220,12 @@ export const loadDevBuildByProjectId = async (
   }
 
   signal?.throwIfAborted();
-  return parseCompactBuild(build.data[0]);
+  const resolved = await resolveBuildRowPayload(
+    build.data[0],
+    context.buildStorage
+  );
+  signal?.throwIfAborted();
+  return parseCompactBuild(resolved);
 };
 
 export const loadDevBuildContentEngineDataByProjectId = async (
@@ -223,9 +233,13 @@ export const loadDevBuildContentEngineDataByProjectId = async (
   projectId: Build["projectId"],
   signal?: AbortSignal
 ) => {
+  const selectColumns =
+    context.buildStorage === undefined
+      ? "props,dataSources,resources"
+      : "id,projectId,version,deployment,snapshotId,snapshotKey,props,dataSources,resources";
   const query = context.postgrest.client
     .from("Build")
-    .select("props,dataSources,resources")
+    .select(selectColumns)
     .eq("projectId", projectId)
     .is("deployment", null)
     .order("createdAt", { ascending: false })
@@ -240,7 +254,23 @@ export const loadDevBuildContentEngineDataByProjectId = async (
     throw new Error("No dev build found");
   }
   signal?.throwIfAborted();
-  return parseCompactContentEngineData(build.data[0]);
+  const row = build.data[0] as unknown as ContentEngineBuildRow & {
+    id?: string;
+    projectId?: string;
+    version?: number;
+    deployment?: string | null;
+    snapshotId?: string | null;
+    snapshotKey?: string | null;
+  };
+  const resolved =
+    row.id === undefined
+      ? row
+      : await resolveBuildRowPayload(
+          { ...row, id: row.id },
+          context.buildStorage
+        );
+  signal?.throwIfAborted();
+  return parseCompactContentEngineData(resolved);
 };
 
 export const loadApprovedProdBuildByProjectId = async (
@@ -282,7 +312,11 @@ export const loadApprovedProdBuildByProjectId = async (
     );
   }
 
-  return parseCompactBuild(build.data[0]);
+  const resolved = await resolveBuildRowPayload(
+    build.data[0],
+    context.buildStorage
+  );
+  return parseCompactBuild(resolved);
 };
 
 /*
@@ -294,14 +328,14 @@ export const loadApprovedProdBuildByProjectId = async (
 export const createBuild = async (
   props: {
     projectId: Build["projectId"];
+    beforeCommit?: () => Promise<void>;
   },
   context: AppContext
 ): Promise<void> => {
   const data = createPages();
   const pages = removeLegacyProjectSettingsFromPages(data.pages);
-  const newBuild = await context.postgrest.client.from("Build").insert({
-    id: createId(),
-    projectId: props.projectId,
+  const buildId = createId();
+  const payload = {
     pages: JSON.stringify(serializePages(pages)),
     projectSettings: JSON.stringify({ meta: {}, compiler: {} }),
     breakpoints: serializeData<Breakpoint>(data.breakpoints),
@@ -314,6 +348,41 @@ export const createBuild = async (
     dataSources: serializeData<DataSource>(data.dataSources),
     resources: serializeData<Resource>(data.resources),
     instances: serializeData<Instance>(data.instances),
+    marketplaceProduct: "{}",
+  };
+
+  const buildStorage = context.buildStorage;
+  if (buildStorage?.writeEnabled) {
+    await commitBuildSnapshotWrite({
+      context,
+      buildStorage,
+      buildId,
+      projectId: props.projectId,
+      version: 0,
+      lastTransactionId: null,
+      payload,
+      beforeCommit: props.beforeCommit,
+      runPostCommitGc: false,
+      commit: async (snapshotId) => {
+        const newBuild = await context.postgrest.client.from("Build").insert({
+          id: buildId,
+          projectId: props.projectId,
+          snapshotId,
+          snapshotKey: null,
+          ...COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+        });
+        return { error: newBuild.error, committed: newBuild.error === null };
+      },
+    });
+    return;
+  }
+
+  await props.beforeCommit?.();
+
+  const newBuild = await context.postgrest.client.from("Build").insert({
+    id: buildId,
+    projectId: props.projectId,
+    ...payload,
   });
   if (newBuild.error) {
     throw newBuild.error;
@@ -481,9 +550,13 @@ export const createProductionBuild = async (
       try {
         // Check the saved snapshot so concurrent development edits cannot bypass
         // the Pro requirement. The caller publishes only after this check passes.
+        const snapshotColumns =
+          context.buildStorage === undefined
+            ? "projectSettings,pages"
+            : "id,projectId,version,deployment,snapshotId,snapshotKey,projectSettings,pages";
         const snapshot = await context.postgrest.client
           .from("Build")
-          .select("projectSettings,pages")
+          .select(snapshotColumns)
           .eq("id", savedBuildId);
         if (snapshot.error) {
           throw snapshot.error;
@@ -491,12 +564,37 @@ export const createProductionBuild = async (
         if (snapshot.data.length !== 1) {
           throw new Error("Cannot verify published response headers");
         }
-        const savedBuild = snapshot.data[0];
+        const rawSavedBuild = snapshot.data[0] as unknown as {
+          id?: string;
+          projectId?: string;
+          version?: number;
+          deployment?: string | null;
+          snapshotId?: string | null;
+          snapshotKey?: string | null;
+          projectSettings: string | null | undefined;
+          pages: string;
+        };
+        const savedBuild =
+          rawSavedBuild.id === undefined
+            ? rawSavedBuild
+            : await resolveBuildRowPayload(
+                {
+                  id: rawSavedBuild.id,
+                  projectId: rawSavedBuild.projectId,
+                  version: rawSavedBuild.version,
+                  deployment: rawSavedBuild.deployment,
+                  snapshotId: rawSavedBuild.snapshotId,
+                  snapshotKey: rawSavedBuild.snapshotKey,
+                  pages: rawSavedBuild.pages,
+                  projectSettings: rawSavedBuild.projectSettings ?? undefined,
+                },
+                context.buildStorage
+              );
         const settings =
           savedBuild.projectSettings === undefined ||
           savedBuild.projectSettings === null
             ? createProjectSettingsFromPages(
-                migratePages(parseConfig<unknown>(savedBuild.pages))
+                migratePages(parseConfig<unknown>(savedBuild.pages ?? "{}"))
               )
             : parseProjectSettings(
                 parseConfig<unknown>(savedBuild.projectSettings)

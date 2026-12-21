@@ -8,7 +8,16 @@ import {
 } from "@webstudio-is/asset-uploader/server";
 import type { Build, ProjectSettings } from "@webstudio-is/project-build";
 import { parseConfig } from "@webstudio-is/project-build/persistence";
-import { loadRawBuildById } from "@webstudio-is/project-build/server";
+import {
+  BUILD_SNAPSHOT_PAYLOAD_COLUMNS,
+  commitBuildSnapshotWrite,
+  extractBuildPayloadColumns,
+  hasBuildSnapshotPointer,
+  loadRawBuildById,
+  loadVerifiedBuildSnapshotForRow,
+  resolveBuildSnapshotKey,
+  type BuildSnapshotSyncState,
+} from "@webstudio-is/project-build/server";
 import type { Database } from "@webstudio-is/postgrest/index.server";
 import type { AppContext } from "@webstudio-is/trpc-interface/index.server";
 import type { Project } from "./project";
@@ -19,6 +28,7 @@ import {
   singlePlayerVersionMismatchResult,
   type BuildPatchChange,
   type BuildPatchTransaction,
+  type PatchableBuildRow,
 } from "./build-patch-core";
 
 export type { BuildPatchChange, BuildPatchTransaction };
@@ -32,7 +42,7 @@ type PatchLoadedBuildResult =
   | {
       status: "ok";
       version: number;
-      build: Database["public"]["Tables"]["Build"]["Row"];
+      build: PatchableBuildRow;
     }
   | { status: "version_mismatched"; errors: string }
   | { status: "error"; errors: string };
@@ -45,13 +55,15 @@ export const patchLoadedBuild = async (
     transactions,
     clientVersion,
     assetStore,
+    nextSyncState,
   }: {
-    build: Database["public"]["Tables"]["Build"]["Row"];
+    build: PatchableBuildRow;
     buildId: Build["id"];
     projectId: Project["id"];
     transactions: BuildPatchTransaction[];
     clientVersion: number;
     assetStore?: AssetObjectReader;
+    nextSyncState?: BuildSnapshotSyncState;
   },
   context: AppContext
 ): Promise<PatchLoadedBuildResult> => {
@@ -116,60 +128,194 @@ export const patchLoadedBuild = async (
   // build.patch does not have the worker's atomic Build+asset commit path.
   // Apply app-side asset mutations before marking the Build with
   // lastTransactionId so a failed asset mutation is not later treated as an
-  // already-saved retry.
-  const deletedAssetFolderIds =
-    result.assetFolderPatches.length === 0
-      ? []
-      : await patchAssetFoldersWithClient(
-          { projectId, client: context.postgrest.client },
-          result.assetFolderPatches.flat(),
-          { deferDeletes: true }
-        );
-  if (result.assetPatches.length > 0) {
-    await patchAssets(
-      { projectId, assetStore: assetStore! },
-      result.assetPatches.flat(),
-      context
+  // already-saved retry. When object storage writes are enabled, stage and
+  // readback-verify the R2 candidate BEFORE running asset/folder mutations so
+  // R2 failures cannot leave partial asset/folder side effects.
+  const applyAssetAndFolderMutations = async () => {
+    const deletedAssetFolderIds =
+      result.assetFolderPatches.length === 0
+        ? []
+        : await patchAssetFoldersWithClient(
+            { projectId, client: context.postgrest.client },
+            result.assetFolderPatches.flat(),
+            { deferDeletes: true }
+          );
+    if (result.assetPatches.length > 0) {
+      await patchAssets(
+        { projectId, assetStore: assetStore! },
+        result.assetPatches.flat(),
+        context
+      );
+    }
+    await deleteAssetFoldersWithClient(
+      { projectId, ids: deletedAssetFolderIds },
+      context.postgrest.client
     );
-  }
-  await deleteAssetFoldersWithClient(
-    { projectId, ids: deletedAssetFolderIds },
-    context.postgrest.client
-  );
+  };
 
-  const update = await context.postgrest.client
-    .from("Build")
-    .update(buildUpdate, { count: "exact" })
-    .match({
-      id: buildId,
+  let mergedBuildRow: PatchableBuildRow = {
+    ...build,
+    ...buildUpdate,
+    version: result.nextVersion,
+  };
+
+  const buildStorage = context.buildStorage;
+  if (buildStorage?.writeEnabled) {
+    const hasPointer = hasBuildSnapshotPointer(build);
+    const existingSnapshot = hasPointer
+      ? await loadVerifiedBuildSnapshotForRow(build, buildStorage)
+      : undefined;
+    const previousSnapshotKey = hasPointer
+      ? resolveBuildSnapshotKey(build, buildStorage)
+      : undefined;
+    const hasAllPayloadColumns = BUILD_SNAPSHOT_PAYLOAD_COLUMNS.every(
+      (column) => typeof mergedBuildRow[column] === "string"
+    );
+    const completeBaseRow: PatchableBuildRow =
+      existingSnapshot !== undefined
+        ? { ...build, ...existingSnapshot.payload }
+        : hasAllPayloadColumns
+          ? build
+          : await loadRawBuildById(context, buildId);
+    mergedBuildRow = {
+      ...completeBaseRow,
+      ...buildUpdate,
+      version: result.nextVersion,
+    };
+
+    const syncState: BuildSnapshotSyncState | undefined =
+      nextSyncState !== undefined
+        ? nextSyncState
+        : existingSnapshot?.sync === undefined
+          ? undefined
+          : {
+              ...existingSnapshot.sync,
+              payloadVersion: result.nextVersion,
+            };
+
+    const committed = await commitBuildSnapshotWrite({
+      context,
+      buildStorage,
+      buildId,
       projectId,
-      version: clientVersion,
+      version: result.nextVersion,
+      lastTransactionId: buildUpdate.lastTransactionId ?? null,
+      payload: extractBuildPayloadColumns(mergedBuildRow),
+      sync: syncState,
+      previousSnapshotKey,
+      beforeCommit: applyAssetAndFolderMutations,
+      commit: async (snapshotId) => {
+        const dbUpdate: Database["public"]["Tables"]["Build"]["Update"] = {
+          version: result.nextVersion,
+          lastTransactionId: buildUpdate.lastTransactionId,
+          updatedAt: buildUpdate.updatedAt,
+          snapshotId,
+          snapshotKey: null,
+          // Keep marketplaceProduct in Postgres so ApprovedMarketplaceProduct SQL view stays current.
+          ...(buildUpdate.marketplaceProduct !== undefined
+            ? { marketplaceProduct: buildUpdate.marketplaceProduct }
+            : {}),
+        };
+        const update = await context.postgrest.client
+          .from("Build")
+          .update(dbUpdate, { count: "exact" })
+          .match({
+            id: buildId,
+            projectId,
+            version: clientVersion,
+          });
+        return { error: update.error, count: update.count };
+      },
     });
 
-  if (update.error) {
-    console.error(update.error);
-    throw update.error;
-  }
-  if (update.count == null) {
-    console.error("Update count is null");
-    throw new Error("Update count is null");
-  }
+    if (committed.status === "conflict") {
+      return singlePlayerVersionMismatchResult;
+    }
 
-  if (update.count === 0) {
-    return singlePlayerVersionMismatchResult;
+    mergedBuildRow = {
+      ...mergedBuildRow,
+      version: committed.version,
+      snapshotId: committed.snapshotId,
+      snapshotKey: null,
+    };
+  } else {
+    let dbUpdate: Database["public"]["Tables"]["Build"]["Update"] = buildUpdate;
+    if (hasBuildSnapshotPointer(build)) {
+      // Safe rollback when Build object-storage writes are disabled while editing
+      // an already-migrated row: always reload the verified full R2 snapshot so
+      // compacted SQL columns on a partial row can never overwrite live data,
+      // then materialize all 11 updated payload columns back into Postgres and
+      // atomically clear snapshotId and legacy snapshotKey in the same CAS write.
+      const existingSnapshot = await loadVerifiedBuildSnapshotForRow(
+        build,
+        buildStorage
+      );
+      const completeBaseRow: PatchableBuildRow =
+        existingSnapshot !== undefined
+          ? { ...build, ...existingSnapshot.payload }
+          : await loadRawBuildById(context, buildId);
+      mergedBuildRow = {
+        ...completeBaseRow,
+        ...buildUpdate,
+        version: result.nextVersion,
+        snapshotId: null,
+        snapshotKey: null,
+      };
+      dbUpdate = {
+        ...extractBuildPayloadColumns(mergedBuildRow),
+        version: result.nextVersion,
+        lastTransactionId: buildUpdate.lastTransactionId,
+        updatedAt: buildUpdate.updatedAt,
+        snapshotId: null,
+        snapshotKey: null,
+      };
+    }
+
+    await applyAssetAndFolderMutations();
+
+    const update = await context.postgrest.client
+      .from("Build")
+      .update(dbUpdate, { count: "exact" })
+      .match({
+        id: buildId,
+        projectId,
+        version: clientVersion,
+      });
+
+    if (update.error) {
+      console.error(update.error);
+      throw update.error;
+    }
+    if (update.count == null) {
+      console.error("Update count is null");
+      throw new Error("Update count is null");
+    }
+
+    if (update.count === 0) {
+      return singlePlayerVersionMismatchResult;
+    }
   }
 
   if (result.previewImageAssetId !== undefined) {
-    await updatePreviewImage(
-      { assetId: result.previewImageAssetId, projectId },
-      context
-    );
+    // Build commit already succeeded; do not report a committed save as failed
+    // if updating the derived project preview pointer encounters an error.
+    try {
+      await updatePreviewImage(
+        { assetId: result.previewImageAssetId, projectId },
+        context
+      );
+    } catch (error) {
+      console.error(
+        "[build-patch] Failed to update project preview image after Build commit:",
+        error
+      );
+    }
   }
 
   return {
     status: "ok",
-    version: result.nextVersion,
-    build: { ...build, ...buildUpdate, version: result.nextVersion },
+    version: mergedBuildRow.version,
+    build: mergedBuildRow,
   };
 };
 

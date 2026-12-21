@@ -48,11 +48,13 @@ const loadedProject = {
   createdAt: "2024-01-01T00:00:00.000Z",
   isDeleted: false,
   marketplaceApprovalStatus: "UNLISTED" as const,
+  marketplaceProduct: "{}",
   previewImageAssetId: null,
   tags: [],
   workspaceId: null,
   previewImageAsset: null,
   latestBuildVirtual: null,
+  latestProjectDomainBuildVirtual: null,
   latestStaticBuild: null,
   domainsVirtual: [
     {
@@ -71,7 +73,7 @@ const loadedProject = {
       latestBuildVirtual: null,
     },
   ],
-};
+} as unknown as Parameters<typeof publishProject>[0]["project"];
 
 const projectResponse = {
   ...loadedProject,

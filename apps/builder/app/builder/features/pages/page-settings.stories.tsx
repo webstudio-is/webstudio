@@ -67,6 +67,7 @@ $project.set({
   tags: [],
 
   marketplaceApprovalStatus: "UNLISTED",
+  marketplaceProduct: "{}",
   workspaceId: null,
 
   latestStaticBuild: null,

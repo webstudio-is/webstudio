@@ -1,5 +1,6 @@
 import { json } from "@remix-run/server-runtime";
 import { parsePages } from "@webstudio-is/project-build/persistence";
+import { resolveBuildRowPayload } from "@webstudio-is/project-build/server";
 import { getStaticSiteMapXml } from "@webstudio-is/sdk";
 import { parseBuilderUrl } from "@webstudio-is/protocol";
 import { isBuilder } from "../router-utils";
@@ -24,9 +25,14 @@ export const loader = async ({ request }: { request: Request }) => {
 
   const context = await createContext(request);
 
+  const selectColumns =
+    context.buildStorage === undefined
+      ? "pages, updatedAt"
+      : "id, projectId, version, deployment, snapshotId, snapshotKey, pages, updatedAt";
+
   const buildResult = await context.postgrest.client
     .from("Build")
-    .select("pages, updatedAt")
+    .select(selectColumns)
     .eq("projectId", projectId)
     .is("deployment", null)
     .single();
@@ -35,7 +41,23 @@ export const loader = async ({ request }: { request: Request }) => {
     throw json({ message: buildResult.error.message }, { status: 404 });
   }
 
-  const build = buildResult.data;
+  const rawBuild = buildResult.data as unknown as {
+    id?: string;
+    projectId?: string;
+    version?: number;
+    deployment?: string | null;
+    snapshotId?: string | null;
+    snapshotKey?: string | null;
+    pages: string;
+    updatedAt: string;
+  };
+  const build =
+    rawBuild.id === undefined
+      ? rawBuild
+      : await resolveBuildRowPayload(
+          { ...rawBuild, id: rawBuild.id },
+          context.buildStorage
+        );
 
   const pages = parsePages(build.pages);
 

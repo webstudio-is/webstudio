@@ -9,19 +9,16 @@ import {
 } from "@webstudio-is/protocol";
 import env from "~/env/env.server";
 import { createContext } from "~/shared/context.server";
+import {
+  resolveS3StorageConfig,
+  type S3StorageEnvironment,
+} from "~/shared/asset-client";
 import { assertProjectBuildPermit as defaultAssertProjectBuildPermit } from "./project-import.server";
 
 const stagedUploadExpiration = 60 * 60 * 1000;
 const authTokenHeader = "x-auth-token";
 const localUploadDirectory = path.join(process.cwd(), ".webstudio", "uploads");
-const s3Env = [
-  "S3_ENDPOINT",
-  "S3_REGION",
-  "S3_ACCESS_KEY_ID",
-  "S3_SECRET_ACCESS_KEY",
-  "S3_BUCKET",
-] as const;
-type StagedUploadStorageEnv = Pick<typeof env, (typeof s3Env)[number]>;
+type StagedUploadStorageEnv = S3StorageEnvironment;
 
 type ReadableDataStore = DataStore & {
   read(
@@ -38,43 +35,25 @@ type StagedUploadServerDependencies = {
 const createStagedUploadStore = (
   environment: StagedUploadStorageEnv = env
 ): DataStore => {
-  const getEnvValue = (name: (typeof s3Env)[number]) => {
-    const value = environment[name]?.trim();
-    return value === "" ? undefined : value;
-  };
-  const isS3Configured = s3Env.some((name) => getEnvValue(name) !== undefined);
-  if (isS3Configured) {
-    const missingEnv = s3Env.filter((name) => getEnvValue(name) === undefined);
-    if (missingEnv.length > 0) {
+  const { config, missingEnvVars, hasAnyConfiguredValue } =
+    resolveS3StorageConfig(environment);
+  if (hasAnyConfiguredValue) {
+    if (config === undefined) {
       throw new Error(
-        `Staged upload storage is missing required environment variables: ${missingEnv.join(", ")}`
+        `Staged upload storage is missing required environment variables: ${missingEnvVars.join(", ")}`
       );
-    }
-    const endpoint = getEnvValue("S3_ENDPOINT");
-    const region = getEnvValue("S3_REGION");
-    const accessKeyId = getEnvValue("S3_ACCESS_KEY_ID");
-    const secretAccessKey = getEnvValue("S3_SECRET_ACCESS_KEY");
-    const bucket = getEnvValue("S3_BUCKET");
-    if (
-      endpoint === undefined ||
-      region === undefined ||
-      accessKeyId === undefined ||
-      secretAccessKey === undefined ||
-      bucket === undefined
-    ) {
-      throw new Error("Staged upload storage is not configured.");
     }
     return new S3Store({
       expirationPeriodInMilliseconds: stagedUploadExpiration,
       partSize: 8 * 1024 * 1024,
       useTags: false,
       s3ClientConfig: {
-        endpoint,
-        region,
-        bucket,
+        endpoint: config.endpoint,
+        region: config.region,
+        bucket: config.bucket,
         credentials: {
-          accessKeyId,
-          secretAccessKey,
+          accessKeyId: config.accessKeyId,
+          secretAccessKey: config.secretAccessKey,
         },
       },
     });

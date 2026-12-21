@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { createId } from "@webstudio-is/sdk";
 import {
@@ -6,7 +7,15 @@ import {
   AuthorizationError,
   getPlanFeaturesByOwnerId,
 } from "@webstudio-is/trpc-interface/index.server";
-import { createBuild } from "@webstudio-is/project-build/server";
+import {
+  commitBuildSnapshotWrite,
+  createBuild,
+  extractBuildPayloadColumns,
+  hasBuildSnapshotPointer,
+  resolveBuildRowPayload,
+  resolveBuildSnapshotKey,
+  type BuildRow,
+} from "@webstudio-is/project-build/server";
 import { projectTitle } from "../shared/project-schema";
 import type { MarketplaceApprovalStatus } from "../shared/marketplace-schema";
 import { generateDomain, validateProjectDomain } from "./project-domain";
@@ -68,7 +77,19 @@ export const loadById = async (projectId: string, context: AppContext) => {
     .from("Project")
     .select(
       `
-        *,
+        id,
+        createdAt,
+        title,
+        tags,
+        domain,
+        userId,
+        workspaceId,
+        isDeleted,
+        previewImageAssetId,
+        marketplaceApprovalStatus,
+        marketplaceProduct,
+        lastBuildSnapshotGcAt,
+        buildSnapshotGcCursor,
         previewImageAsset:Asset (*),
         latestBuildVirtual(*),
         latestStaticBuild:LatestStaticBuildPerProject (*),
@@ -85,7 +106,12 @@ export const loadById = async (projectId: string, context: AppContext) => {
   if (data.data === null) {
     throw new ProjectNotFoundError();
   }
-  const { latestStaticBuild, ...project } = data.data;
+  const {
+    latestStaticBuild,
+    lastBuildSnapshotGcAt: _lastBuildSnapshotGcAt,
+    buildSnapshotGcCursor: _buildSnapshotGcCursor,
+    ...project
+  } = data.data;
 
   return {
     ...project,
@@ -182,31 +208,125 @@ export const create = async (
     );
   }
 
-  // create project without user first
-  // and set user only after build is successfully created
-  // this way to make project creation transactional
-  // for user
-  const newProject = await context.postgrest.client.from("Project").insert({
-    id: projectId,
-    title,
-    domain: generateDomain(title),
-  });
-  if (newProject.error) {
-    throw newProject.error;
-  }
+  // Stage and verify the initial Build snapshot (when object storage is
+  // enabled) before inserting the unowned Project row, then assign userId only
+  // after Build creation succeeds. Roll back the unowned Project on any
+  // post-insert failure so failed creates never leave userId=null orphans.
+  let projectInserted = false;
+  let ownershipUpdateAttempted = false;
+  const insertUnownedProject = async () => {
+    const newProject = await context.postgrest.client.from("Project").insert({
+      id: projectId,
+      title,
+      domain: generateDomain(title),
+    });
+    if (newProject.error) {
+      throw newProject.error;
+    }
+    projectInserted = true;
+  };
 
-  await createBuild({ projectId }, context);
+  try {
+    await createBuild(
+      { projectId, beforeCommit: insertUnownedProject },
+      context
+    );
 
-  const updatedProject = await context.postgrest.client
-    .from("Project")
-    .update({ userId: projectOwnerUserId, workspaceId: workspaceId ?? null })
-    .eq("id", projectId)
-    .select("*")
-    .single();
-  if (updatedProject.error) {
-    throw updatedProject.error;
+    ownershipUpdateAttempted = true;
+    const updatedProject = await context.postgrest.client
+      .from("Project")
+      .update({ userId: projectOwnerUserId, workspaceId: workspaceId ?? null })
+      .eq("id", projectId)
+      .select("*")
+      .single();
+    if (updatedProject.error) {
+      throw updatedProject.error;
+    }
+    return updatedProject.data;
+  } catch (error) {
+    if (projectInserted) {
+      await cleanupUnownedProjectBestEffort({
+        projectId,
+        ownershipUpdateAttempted,
+        context,
+      });
+    }
+    throw error;
   }
-  return updatedProject.data;
+};
+
+const cleanupUnownedProjectBestEffort = async ({
+  projectId,
+  ownershipUpdateAttempted,
+  context,
+}: {
+  projectId: string;
+  ownershipUpdateAttempted: boolean;
+  context: AppContext;
+}) => {
+  try {
+    if (ownershipUpdateAttempted) {
+      // Never delete a project whose ownership update may have committed
+      // before a transport/gateway timeout.
+      const check = await context.postgrest.client
+        .from("Project")
+        .select("id, userId")
+        .eq("id", projectId)
+        .maybeSingle();
+      if (check.error || check.data === null || check.data.userId !== null) {
+        return;
+      }
+    }
+
+    if (context.buildStorage !== undefined) {
+      // Always inspect Build snapshot pointers before deleting Build/Project
+      // rows (including when Build insert returned an uncertain error). If the
+      // lookup or R2 delete fails, abort cleanup so the only discoverable
+      // snapshot pointer is preserved in Postgres.
+      const buildRows = await context.postgrest.client
+        .from("Build")
+        .select("id, projectId, snapshotId, snapshotKey")
+        .eq("projectId", projectId);
+      if (buildRows.error) {
+        throw buildRows.error;
+      }
+      const snapshotKeys = new Set<string>();
+      for (const row of Array.isArray(buildRows.data) ? buildRows.data : []) {
+        const resolvedKey = resolveBuildSnapshotKey(row, context.buildStorage);
+        if (resolvedKey !== undefined) {
+          snapshotKeys.add(resolvedKey);
+        }
+        if (typeof row.snapshotKey === "string" && row.snapshotKey.length > 0) {
+          snapshotKeys.add(row.snapshotKey);
+        }
+      }
+      for (const key of snapshotKeys) {
+        await context.buildStorage.store.delete(key);
+      }
+    }
+
+    const deletedBuilds = await context.postgrest.client
+      .from("Build")
+      .delete({ count: "exact" })
+      .eq("projectId", projectId);
+    if (deletedBuilds.error) {
+      throw deletedBuilds.error;
+    }
+
+    const deletedProject = await context.postgrest.client
+      .from("Project")
+      .delete({ count: "exact" })
+      .eq("id", projectId)
+      .is("userId", null);
+    if (deletedProject.error) {
+      throw deletedProject.error;
+    }
+  } catch (cleanupError) {
+    console.warn(
+      `[project.create] Failed to clean up unowned project "${projectId}":`,
+      cleanupError
+    );
+  }
 };
 
 export const markAsDeleted = async (
@@ -393,18 +513,107 @@ export const clone = async (
     }
   }
 
-  const clonedProject = await destinationContext.postgrest.client.rpc(
-    "clone_project",
-    {
-      project_id: projectId,
-      user_id: userId,
-      title: title ?? `${project.title} (copy)`,
-      domain: generateDomain(project.title),
+  const activeBuildStorage =
+    sourceContext.buildStorage ?? destinationContext.buildStorage;
+  let resolvedSourceBuild:
+    | (BuildRow & { snapshotId: string | null; snapshotKey: string | null })
+    | undefined;
+  if (activeBuildStorage !== undefined) {
+    const sourceBuildResult = await sourceContext.postgrest.client
+      .from("Build")
+      .select("*")
+      .eq("projectId", projectId)
+      .is("deployment", null)
+      .order("createdAt", { ascending: false })
+      .limit(1);
+    if (sourceBuildResult.error) {
+      throw sourceBuildResult.error;
     }
-  );
+    const sourceBuildRow = sourceBuildResult.data[0];
+    if (sourceBuildRow === undefined) {
+      throw new Error("No dev build found");
+    }
+    const resolved = await resolveBuildRowPayload(
+      sourceBuildRow,
+      activeBuildStorage
+    );
+    resolvedSourceBuild = {
+      ...resolved,
+      snapshotId: sourceBuildRow.snapshotId ?? null,
+      snapshotKey: sourceBuildRow.snapshotKey ?? null,
+    };
+  }
 
-  if (clonedProject.error) {
-    throw clonedProject.error;
+  const cloneTitle = title ?? `${project.title} (copy)`;
+  const cloneDomain = generateDomain(project.title);
+  const destStorage = destinationContext.buildStorage;
+  let clonedProjectId: string;
+
+  if (resolvedSourceBuild !== undefined && destStorage?.writeEnabled) {
+    // Stage and readback-verify the destination snapshot BEFORE creating the
+    // cloned Project/Build in one atomic clone_project RPC.
+    const targetProjectId = randomUUID();
+    const targetBuildId = randomUUID();
+    const payload = extractBuildPayloadColumns(resolvedSourceBuild);
+
+    const committed = await commitBuildSnapshotWrite<{ id: string }>({
+      context: destinationContext,
+      buildStorage: destStorage,
+      buildId: targetBuildId,
+      projectId: targetProjectId,
+      version: 0,
+      lastTransactionId: null,
+      payload,
+      runPostCommitGc: false,
+      commit: async (snapshotId) => {
+        const result = await destinationContext.postgrest.client.rpc(
+          "clone_project",
+          {
+            project_id: projectId,
+            user_id: userId,
+            title: cloneTitle,
+            domain: cloneDomain,
+            target_project_id: targetProjectId,
+            target_build_id: targetBuildId,
+            target_snapshot_id: snapshotId,
+            target_payload: {
+              marketplaceProduct: payload.marketplaceProduct,
+            },
+          }
+        );
+        return {
+          error: result.error,
+          committed: result.error === null && result.data !== null,
+          data: result.data ?? undefined,
+        };
+      },
+    });
+    if (committed.status !== "committed") {
+      throw new Error("Failed to commit cloned Build snapshot");
+    }
+    clonedProjectId = committed.data?.id ?? targetProjectId;
+  } else {
+    // When cloning an already-migrated Build in read-only rollback mode,
+    // materialize verified SQL columns atomically inside clone_project with
+    // snapshotId = NULL and snapshotKey = NULL; otherwise preserve the
+    // standard legacy SQL clone.
+    const clonedProject = await destinationContext.postgrest.client.rpc(
+      "clone_project",
+      {
+        project_id: projectId,
+        user_id: userId,
+        title: cloneTitle,
+        domain: cloneDomain,
+        ...(resolvedSourceBuild !== undefined &&
+        hasBuildSnapshotPointer(resolvedSourceBuild)
+          ? { target_payload: extractBuildPayloadColumns(resolvedSourceBuild) }
+          : {}),
+      }
+    );
+    if (clonedProject.error) {
+      throw clonedProject.error;
+    }
+    clonedProjectId = clonedProject.data.id;
   }
 
   if (workspaceCloneTarget !== undefined) {
@@ -414,14 +623,14 @@ export const clone = async (
         workspaceId: workspaceCloneTarget.workspaceId,
         userId: workspaceCloneTarget.projectOwnerUserId,
       })
-      .eq("id", clonedProject.data.id);
+      .eq("id", clonedProjectId);
 
     if (assignResult.error) {
       throw assignResult.error;
     }
   }
 
-  return { id: clonedProject.data.id };
+  return { id: clonedProjectId };
 };
 
 export const updateDomain = async (

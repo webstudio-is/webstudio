@@ -11,6 +11,14 @@ import {
 } from "@webstudio-is/trpc-interface/index.server";
 import { defaultPlanFeatures } from "@webstudio-is/plans";
 import { getExtraPaidSeats } from "@webstudio-is/plans/index.server";
+import {
+  COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+  commitBuildSnapshotWrite,
+  extractBuildPayloadColumns,
+  hasBuildSnapshotPointer,
+  resolveBuildRowPayload,
+  resolveBuildSnapshotKey,
+} from "@webstudio-is/project-build/server";
 import { projectTitle } from "../shared/project-schema";
 import { marketplaceApprovalStatus } from "../shared/marketplace-schema";
 
@@ -208,6 +216,122 @@ export const projectRouter = router({
           if (!permit) {
             throw new AuthorizationError("Not authorized");
           }
+          const buildStorage = ctx.buildStorage;
+          if (buildStorage !== undefined) {
+            const [sourceBuildResult, devBuildResult] = await Promise.all([
+              ctx.postgrest.client
+                .from("Build")
+                .select("*")
+                .eq("projectId", input.projectId)
+                .eq("id", input.fromBuildId),
+              ctx.postgrest.client
+                .from("Build")
+                .select("id, projectId, version, snapshotId, snapshotKey")
+                .eq("projectId", input.projectId)
+                .is("deployment", null)
+                .order("createdAt", { ascending: false })
+                .limit(1),
+            ]);
+            if (sourceBuildResult.error) {
+              throw sourceBuildResult.error;
+            }
+            if (devBuildResult.error) {
+              throw devBuildResult.error;
+            }
+            const sourceBuild = sourceBuildResult.data[0];
+            if (sourceBuild === undefined) {
+              throw new Error(`Build "${input.fromBuildId}" not found`);
+            }
+            const devBuild = devBuildResult.data[0];
+            if (devBuild === undefined) {
+              throw new Error("No dev build found");
+            }
+            const resolvedSourceBuild = await resolveBuildRowPayload(
+              sourceBuild,
+              buildStorage
+            );
+            const payload = extractBuildPayloadColumns(resolvedSourceBuild);
+            // Always advance dev Build version monotonically on restore so
+            // open clients, cookies, and versioned snapshot keys never collide.
+            const nextVersion =
+              Math.max(devBuild.version, sourceBuild.version) + 1;
+            const updatedAt = new Date().toISOString();
+
+            if (buildStorage.writeEnabled) {
+              const previousSnapshotKey = hasBuildSnapshotPointer(devBuild)
+                ? resolveBuildSnapshotKey(devBuild, buildStorage)
+                : undefined;
+              const committed = await commitBuildSnapshotWrite({
+                context: ctx,
+                buildStorage,
+                buildId: devBuild.id,
+                projectId: devBuild.projectId,
+                version: nextVersion,
+                lastTransactionId: null,
+                payload,
+                previousSnapshotKey,
+                commit: async (snapshotId) => {
+                  const update = await ctx.postgrest.client
+                    .from("Build")
+                    .update(
+                      {
+                        version: nextVersion,
+                        lastTransactionId: null,
+                        updatedAt,
+                        ...COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
+                        marketplaceProduct: payload.marketplaceProduct,
+                        snapshotId,
+                        snapshotKey: null,
+                      },
+                      { count: "exact" }
+                    )
+                    .match({
+                      id: devBuild.id,
+                      projectId: devBuild.projectId,
+                      version: devBuild.version,
+                    });
+                  return { error: update.error, count: update.count };
+                },
+              });
+              if (committed.status === "conflict") {
+                throw new Error(
+                  "Development build changed during restore. Please try again."
+                );
+              }
+            } else {
+              const update = await ctx.postgrest.client
+                .from("Build")
+                .update(
+                  {
+                    version: nextVersion,
+                    lastTransactionId: null,
+                    updatedAt,
+                    ...payload,
+                    snapshotId: null,
+                    snapshotKey: null,
+                  },
+                  { count: "exact" }
+                )
+                .match({
+                  id: devBuild.id,
+                  projectId: devBuild.projectId,
+                  version: devBuild.version,
+                });
+              if (update.error) {
+                throw update.error;
+              }
+              if (update.count !== 1) {
+                throw new Error(
+                  "Development build changed during restore. Please try again."
+                );
+              }
+            }
+
+            return {
+              success: true,
+            };
+          }
+
           const build = await ctx.postgrest.client.rpc(
             "restore_development_build",
             {
@@ -218,6 +342,7 @@ export const projectRouter = router({
           if (build.error) {
             throw build.error;
           }
+
           return {
             success: true,
           };
