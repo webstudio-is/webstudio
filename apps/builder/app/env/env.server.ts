@@ -40,20 +40,8 @@ const environment = z.object({
   S3_BUCKET: z.string().optional(),
   S3_ACL: z.string().optional(),
 
-  // Opt-in staging Build snapshot object storage (never enabled in production).
-  // BUILD_S3_KEY_PREFIX is configurable per environment (default "builds"), but
-  // must remain immutable for an environment once any Build.snapshotId rows
-  // exist because snapshotId keys are derived as
-  // `{BUILD_S3_KEY_PREFIX}/{projectId}/{snapshotId}.json`.
+  // Build snapshot rollout switch. `false` keeps reads active without writes.
   BUILD_STORAGE_ENABLED: z.enum(["true", "false"]).optional(),
-  BUILD_S3_ENDPOINT: z.string().optional(),
-  BUILD_S3_REGION: z.string().optional(),
-  BUILD_S3_ACCESS_KEY_ID: z.string().optional(),
-  BUILD_S3_SECRET_ACCESS_KEY: z.string().optional(),
-  BUILD_S3_BUCKET: z.string().optional(),
-  BUILD_S3_ACL: z.string().optional(),
-  BUILD_S3_KEY_PREFIX: z.string().default("builds"),
-  BUILD_STORAGE_LOCAL_DIR: z.string().optional(),
 
   // Origin for /cdn-cgi/image/ cloudflare endpoint (without ending slash)
   RESIZE_ORIGIN: z.string().url().optional(),
@@ -122,14 +110,6 @@ const rawEnv = {
   S3_BUCKET: process.env.S3_BUCKET,
   S3_ACL: process.env.S3_ACL,
   BUILD_STORAGE_ENABLED: process.env.BUILD_STORAGE_ENABLED,
-  BUILD_S3_ENDPOINT: process.env.BUILD_S3_ENDPOINT,
-  BUILD_S3_REGION: process.env.BUILD_S3_REGION,
-  BUILD_S3_ACCESS_KEY_ID: process.env.BUILD_S3_ACCESS_KEY_ID,
-  BUILD_S3_SECRET_ACCESS_KEY: process.env.BUILD_S3_SECRET_ACCESS_KEY,
-  BUILD_S3_BUCKET: process.env.BUILD_S3_BUCKET,
-  BUILD_S3_ACL: process.env.BUILD_S3_ACL,
-  BUILD_S3_KEY_PREFIX: process.env.BUILD_S3_KEY_PREFIX,
-  BUILD_STORAGE_LOCAL_DIR: process.env.BUILD_STORAGE_LOCAL_DIR,
   RESIZE_ORIGIN: process.env.RESIZE_ORIGIN,
   ENTRI_APPLICATION_ID: process.env.ENTRI_APPLICATION_ID,
   ENTRI_SECRET: process.env.ENTRI_SECRET,

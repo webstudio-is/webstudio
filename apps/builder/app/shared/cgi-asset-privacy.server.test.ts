@@ -81,27 +81,12 @@ describe("Build snapshot public asset privacy guard", () => {
         isBlockedBuildSnapshotAssetRequest({
           rawName,
           requestHostname: "sync.staging.webstudio.is",
-          keyPrefix: "builds",
           protectedOrigins: ["https://r2.example.com"],
           protectedBuckets: ["assets-dev"],
         }),
         `expected blocked: ${rawName}`
       ).toBe(true);
     }
-
-    // Custom BUILD_S3_KEY_PREFIX is also blocked alongside default "builds"
-    expect(
-      isBlockedBuildSnapshotAssetRequest({
-        rawName: "staging-builds/project-1/build-1/000000000001/a1b2c3d4.json",
-        keyPrefix: "staging-builds",
-      })
-    ).toBe(true);
-    expect(
-      isBlockedBuildSnapshotAssetRequest({
-        rawName: "builds/project-1/build-1/000000000001/a1b2c3d4.json",
-        keyPrefix: "staging-builds",
-      })
-    ).toBe(true);
 
     const allowedCases = [
       "logo_abc123.svg",
@@ -122,7 +107,6 @@ describe("Build snapshot public asset privacy guard", () => {
         isBlockedBuildSnapshotAssetRequest({
           rawName,
           requestHostname: "sync.staging.webstudio.is",
-          keyPrefix: "builds",
           protectedOrigins: ["https://r2.example.com"],
           protectedBuckets: ["assets-dev"],
         }),

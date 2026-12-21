@@ -1,4 +1,5 @@
 import env from "~/env/env.server";
+import { BUILD_SNAPSHOT_KEY_PREFIX } from "@webstudio-is/project-build/server";
 
 const PROTECTED_HOST =
   /^(?:assets(?:-dev)?\.webstudio\.is|(?:.+\.)?(?:(?:staging|development)\.webstudio\.is|wstd\.(?:work|io)))$/;
@@ -39,7 +40,6 @@ const matchesPrefix = (segments: string[], prefixes: string[][]) =>
 export type PublicAssetGuardOptions = {
   rawName: string;
   requestHostname?: string;
-  keyPrefix?: string;
   protectedOrigins?: ReadonlyArray<string | undefined>;
   protectedBuckets?: ReadonlyArray<string | undefined>;
 };
@@ -51,8 +51,7 @@ export const isBlockedBuildSnapshotAssetRequest = (
   if (decoded === undefined) {
     return true;
   }
-  const custom = toSegments(options.keyPrefix ?? env.BUILD_S3_KEY_PREFIX) ?? [];
-  const prefixes = custom.length > 0 ? [["builds"], custom] : [["builds"]];
+  const prefixes = [[BUILD_SNAPSHOT_KEY_PREFIX]];
 
   if (!URL.canParse(decoded)) {
     const segments =
@@ -67,7 +66,6 @@ export const isBlockedBuildSnapshotAssetRequest = (
   const origins = options.protectedOrigins ?? [
     env.RESIZE_ORIGIN,
     env.S3_ENDPOINT,
-    env.BUILD_S3_ENDPOINT,
   ];
   const isProtected =
     PROTECTED_HOST.test(host) ||
@@ -90,10 +88,7 @@ export const isBlockedBuildSnapshotAssetRequest = (
   if (segments === undefined || matchesPrefix(segments, prefixes)) {
     return true;
   }
-  const buckets = options.protectedBuckets ?? [
-    env.S3_BUCKET,
-    env.BUILD_S3_BUCKET,
-  ];
+  const buckets = options.protectedBuckets ?? [env.S3_BUCKET];
   return (
     segments.length >= 2 &&
     buckets.some((b) => b?.toLowerCase() === segments[0]) &&

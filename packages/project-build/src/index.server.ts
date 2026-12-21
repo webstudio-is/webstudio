@@ -1,5 +1,6 @@
 export * from "./db/build";
 export {
+  BUILD_SNAPSHOT_KEY_PREFIX,
   BUILD_SNAPSHOT_PAYLOAD_COLUMNS,
   COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
   BuildSnapshotUnavailableError,

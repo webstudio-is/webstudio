@@ -223,14 +223,12 @@ const createAppContext = ({
     buildStorage: {
       store,
       writeEnabled,
-      keyPrefix: "builds",
     },
   }) as unknown as AppContext;
 
 describe("build-storage staging opt-in configuration", () => {
   const baseEnv = {
     FEATURE_FLAGS: "",
-    BUILD_S3_KEY_PREFIX: "builds",
     DEPLOYMENT_ENVIRONMENT: "preview",
   } as unknown as ServerEnv;
 
@@ -251,40 +249,57 @@ describe("build-storage staging opt-in configuration", () => {
       active: false,
       writeEnabled: false,
       backend: "disabled",
-      keyPrefix: "builds",
       missingEnvVars: [],
     });
     expect(isBuildStorageSyncEnabled(prodEnv)).toBe(false);
     expect(createBuildStorageContext(prodEnv)).toBeUndefined();
   });
 
-  test("refuses generic asset S3_* and ephemeral local filesystem fallback on Vercel preview without dedicated BUILD_S3_*", async () => {
-    const previewWithoutBuildS3 = {
+  test("uses the existing asset bucket for Build snapshot files", () => {
+    const previewWithS3 = {
       ...baseEnv,
       DEPLOYMENT_ENVIRONMENT: "preview",
       VERCEL: "1",
       VERCEL_ENV: "preview",
-      FEATURE_FLAGS: "buildStorage",
+      BUILD_STORAGE_ENABLED: "true",
       S3_ENDPOINT: "https://r2.example.com",
       S3_REGION: "auto",
-      S3_ACCESS_KEY_ID: "asset-id",
-      S3_SECRET_ACCESS_KEY: "asset-secret",
-      S3_BUCKET: "possibly-prod-assets",
+      S3_ACCESS_KEY_ID: "id",
+      S3_SECRET_ACCESS_KEY: "secret",
+      S3_BUCKET: "asset-bucket",
     } as unknown as ServerEnv;
 
-    const status = getBuildStorageStatus(previewWithoutBuildS3);
-    expect(status.active).toBe(true);
-    expect(status.writeEnabled).toBe(true);
-    expect(status.backend).toBe("misconfigured");
-    expect(status.missingEnvVars).toEqual([
-      "BUILD_S3_ENDPOINT",
-      "BUILD_S3_REGION",
-      "BUILD_S3_ACCESS_KEY_ID",
-      "BUILD_S3_SECRET_ACCESS_KEY",
-      "BUILD_S3_BUCKET",
-    ]);
+    expect(getBuildStorageStatus(previewWithS3)).toEqual({
+      active: true,
+      writeEnabled: true,
+      backend: "s3",
+      missingEnvVars: [],
+    });
+  });
 
-    const storageContext = createBuildStorageContext(previewWithoutBuildS3);
+  test("fails closed if the existing S3 settings are missing outside local development", async () => {
+    const previewWithoutS3 = {
+      ...baseEnv,
+      VERCEL: "1",
+      VERCEL_ENV: "preview",
+      BUILD_STORAGE_ENABLED: "true",
+    } as unknown as ServerEnv;
+
+    const status = getBuildStorageStatus(previewWithoutS3);
+    expect(status).toEqual({
+      active: true,
+      writeEnabled: true,
+      backend: "misconfigured",
+      missingEnvVars: [
+        "S3_ENDPOINT",
+        "S3_REGION",
+        "S3_ACCESS_KEY_ID",
+        "S3_SECRET_ACCESS_KEY",
+        "S3_BUCKET",
+      ],
+    });
+
+    const storageContext = createBuildStorageContext(previewWithoutS3);
     expect(storageContext).toBeDefined();
     expect(storageContext!.gcEnabled).toBe(false);
     await expect(
@@ -301,94 +316,67 @@ describe("build-storage staging opt-in configuration", () => {
     ).rejects.toThrow(BuildStorageConfigurationError);
   });
 
-  test("selects dedicated BUILD_S3_* or local-only FS when opted in on non-production", () => {
+  test("keeps snapshot reads available in read-only rollback mode", () => {
+    const readOnlyEnv = {
+      ...baseEnv,
+      VERCEL: "1",
+      VERCEL_ENV: "preview",
+      FEATURE_FLAGS: "buildStorage",
+      BUILD_STORAGE_ENABLED: "false",
+      S3_ENDPOINT: "https://r2.example.com",
+      S3_REGION: "auto",
+      S3_ACCESS_KEY_ID: "id",
+      S3_SECRET_ACCESS_KEY: "secret",
+      S3_BUCKET: "asset-bucket",
+    } as unknown as ServerEnv;
+
+    expect(getBuildStorageStatus(readOnlyEnv)).toMatchObject({
+      active: true,
+      writeEnabled: false,
+      backend: "s3",
+    });
+    expect(isBuildStorageSyncEnabled(readOnlyEnv)).toBe(false);
+    expect(createBuildStorageContext(readOnlyEnv)?.writeEnabled).toBe(false);
+  });
+
+  test("uses local files only in local development and requires the existing feature flag", () => {
     expect(getBuildStorageStatus(baseEnv).active).toBe(false);
 
-    // Local development (no VERCEL / not preview) allows fs-local fallback even if generic S3_* exists
     expect(
       getBuildStorageStatus({
         FEATURE_FLAGS: "buildStorage",
-        BUILD_S3_KEY_PREFIX: "builds",
         DEPLOYMENT_ENVIRONMENT: "development",
         S3_ENDPOINT: "https://r2.example.com",
         S3_REGION: "auto",
         S3_ACCESS_KEY_ID: "id",
         S3_SECRET_ACCESS_KEY: "secret",
-        S3_BUCKET: "assets-only",
+        S3_BUCKET: "asset-bucket",
+      } as unknown as ServerEnv)
+    ).toMatchObject({
+      active: true,
+      writeEnabled: true,
+      backend: "s3",
+      missingEnvVars: [],
+    });
+
+    expect(
+      getBuildStorageStatus({
+        FEATURE_FLAGS: "buildStorage",
+        DEPLOYMENT_ENVIRONMENT: "development",
       } as unknown as ServerEnv)
     ).toMatchObject({
       active: true,
       writeEnabled: true,
       backend: "fs-local",
-      missingEnvVars: [],
     });
 
-    // Explicit read-only mode on preview stays disabled without dedicated BUILD_S3_*
-    expect(
-      getBuildStorageStatus({
-        ...baseEnv,
-        BUILD_STORAGE_ENABLED: "false",
-        S3_ENDPOINT: "https://r2.example.com",
-        S3_REGION: "auto",
-        S3_ACCESS_KEY_ID: "id",
-        S3_SECRET_ACCESS_KEY: "secret",
-        S3_BUCKET: "assets-only",
-      } as unknown as ServerEnv)
-    ).toMatchObject({
-      active: false,
-      writeEnabled: false,
-      backend: "disabled",
-    });
-
-    expect(
-      getBuildStorageStatus({
-        ...baseEnv,
-        BUILD_STORAGE_ENABLED: "true",
-        BUILD_S3_ENDPOINT: "https://r2.example.com",
-        BUILD_S3_REGION: "auto",
-        BUILD_S3_ACCESS_KEY_ID: "id",
-        BUILD_S3_SECRET_ACCESS_KEY: "secret",
-        BUILD_S3_BUCKET: "staging-builds",
-        BUILD_S3_KEY_PREFIX: "staging-builds",
-      } as unknown as ServerEnv)
-    ).toMatchObject({
-      active: true,
-      writeEnabled: true,
-      backend: "s3-dedicated",
-      keyPrefix: "staging-builds",
-    });
-
-    // Wildcard FEATURE_FLAGS=* (used by apps/builder/.env in local dev and E2E)
-    // does not activate server Build storage unless explicitly opted in.
-    const wildcardDevEnv = {
-      FEATURE_FLAGS: "*",
-      BUILD_S3_KEY_PREFIX: "builds",
-    } as unknown as ServerEnv;
+    const wildcardDevEnv = { FEATURE_FLAGS: "*" } as unknown as ServerEnv;
     expect(getBuildStorageStatus(wildcardDevEnv)).toMatchObject({
       active: false,
       writeEnabled: false,
       backend: "disabled",
     });
     expect(isBuildStorageSyncEnabled(wildcardDevEnv)).toBe(false);
-    expect(
-      isBuildStorageSyncEnabled({
-        ...wildcardDevEnv,
-        BUILD_STORAGE_ENABLED: "true",
-      } as unknown as ServerEnv)
-    ).toBe(true);
-
-    // Explicit read-only mode disables Replicache sync writes even when dedicated S3 exists
-    expect(
-      isBuildStorageSyncEnabled({
-        ...baseEnv,
-        BUILD_STORAGE_ENABLED: "false",
-        BUILD_S3_ENDPOINT: "https://r2.example.com",
-        BUILD_S3_REGION: "auto",
-        BUILD_S3_ACCESS_KEY_ID: "id",
-        BUILD_S3_SECRET_ACCESS_KEY: "secret",
-        BUILD_S3_BUCKET: "staging-builds",
-      } as unknown as ServerEnv)
-    ).toBe(false);
   });
 });
 

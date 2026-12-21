@@ -8,6 +8,8 @@ import type {
 
 export type BuildRow = Database["public"]["Tables"]["Build"]["Row"];
 
+export const BUILD_SNAPSHOT_KEY_PREFIX = "builds";
+
 export const BUILD_SNAPSHOT_PAYLOAD_COLUMNS = [
   "pages",
   "breakpoints",
@@ -178,7 +180,6 @@ const isCompactCleanedBuildSqlPayload = (row: BuildPayloadColumns): boolean =>
   );
 
 const SNAPSHOT_KEY_SEGMENT_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-const MAX_SNAPSHOT_KEY_BYTES = 1024;
 
 const validateSnapshotKeySegment = (value: string, label: string): string => {
   if (!SNAPSHOT_KEY_SEGMENT_PATTERN.test(value)) {
@@ -187,29 +188,11 @@ const validateSnapshotKeySegment = (value: string, label: string): string => {
   return value;
 };
 
-const normalizeSnapshotKeyPrefix = (prefix = "builds"): string => {
-  const trimmed = prefix.trim().replace(/^\/+|\/+$/g, "");
-  if (trimmed.length === 0) {
-    return "builds";
-  }
-  return trimmed
-    .split("/")
-    .map((segment) => validateSnapshotKeySegment(segment, "prefix"))
-    .join("/");
-};
-
 const generateBuildSnapshotId = (): string => randomUUID();
 
-const createProjectSnapshotsPrefix = ({
-  prefix = "builds",
-  projectId,
-}: {
-  prefix?: string;
-  projectId: string;
-}): string => {
-  const basePrefix = normalizeSnapshotKeyPrefix(prefix);
+const createProjectSnapshotsPrefix = ({ projectId }: { projectId: string }) => {
   const validProjectId = validateSnapshotKeySegment(projectId, "projectId");
-  return `${basePrefix}/${validProjectId}/`;
+  return `${BUILD_SNAPSHOT_KEY_PREFIX}/${validProjectId}/`;
 };
 
 /**
@@ -218,29 +201,18 @@ const createProjectSnapshotsPrefix = ({
  * opaque `snapshotId` (UUID).
  *
  * Because `Build.snapshotId` stores only the minimal opaque identifier and not
- * the object path, `BUILD_S3_KEY_PREFIX` (`prefix`) must remain immutable for
- * an environment once any `Build.snapshotId` rows exist. Changing the prefix
- * later breaks dereferencing and GC live-key calculation for existing
- * `snapshotId` rows (failing visibly with `BuildSnapshotUnavailableError`).
+ * the object path, the fixed `builds` prefix is part of the storage contract.
  */
 const createBuildSnapshotKeyFromId = ({
-  prefix = "builds",
   projectId,
   snapshotId,
 }: {
-  prefix?: string;
   projectId: string;
   snapshotId: string;
 }): string => {
-  const projectPrefix = createProjectSnapshotsPrefix({ prefix, projectId });
+  const projectPrefix = createProjectSnapshotsPrefix({ projectId });
   const validSnapshotId = validateSnapshotKeySegment(snapshotId, "snapshotId");
-  const key = `${projectPrefix}${validSnapshotId}.json`;
-  if (Buffer.byteLength(key, "utf8") > MAX_SNAPSHOT_KEY_BYTES) {
-    throw new Error(
-      `Snapshot key exceeds maximum length of ${MAX_SNAPSHOT_KEY_BYTES} UTF-8 bytes`
-    );
-  }
-  return key;
+  return `${projectPrefix}${validSnapshotId}.json`;
 };
 
 const createBuildSnapshotDocument = ({
@@ -727,11 +699,9 @@ export type BuildSnapshotGcResult = {
 const loadLiveProjectSnapshotKeys = async ({
   context,
   projectId,
-  keyPrefix,
 }: {
   context: AppContext;
   projectId: string;
-  keyPrefix: string;
 }): Promise<Set<string>> => {
   const liveKeys = new Set<string>();
   let afterId: string | undefined;
@@ -762,7 +732,6 @@ const loadLiveProjectSnapshotKeys = async ({
       if (typeof row.snapshotId === "string" && row.snapshotId.length > 0) {
         liveKeys.add(
           createBuildSnapshotKeyFromId({
-            prefix: keyPrefix,
             projectId,
             snapshotId: row.snapshotId,
           })
@@ -903,10 +872,7 @@ const runOpportunisticBuildSnapshotGc = async ({
       ? Math.min(nowDate.getTime(), parsedClaimedAt)
       : nowDate.getTime();
 
-    const projectPrefix = createProjectSnapshotsPrefix({
-      prefix: buildStorage.keyPrefix,
-      projectId,
-    });
+    const projectPrefix = createProjectSnapshotsPrefix({ projectId });
     const page = await buildStorage.store.list({
       prefix: projectPrefix,
       maxKeys,
@@ -918,7 +884,6 @@ const runOpportunisticBuildSnapshotGc = async ({
         ? await loadLiveProjectSnapshotKeys({
             context,
             projectId,
-            keyPrefix: buildStorage.keyPrefix,
           })
         : new Set<string>();
     const protectedSet = new Set(protectedSnapshotKeys ?? []);
@@ -1036,7 +1001,6 @@ export const commitBuildSnapshotWrite = async <TCommitData = undefined>({
 }): Promise<BuildSnapshotWriteResult<TCommitData>> => {
   const resolvedSnapshotId = snapshotId ?? generateBuildSnapshotId();
   const resolvedSnapshotKey = createBuildSnapshotKeyFromId({
-    prefix: buildStorage.keyPrefix,
     projectId,
     snapshotId: resolvedSnapshotId,
   });
@@ -1173,7 +1137,7 @@ export const hasBuildSnapshotPointer = (
 
 /**
  * Resolves the authoritative R2 object key for a Build row:
- * - Prefers `snapshotId` (deriving `{keyPrefix}/{projectId}/{snapshotId}.json`)
+ * - Prefers `snapshotId` (deriving `builds/{projectId}/{snapshotId}.json`)
  * - Falls back to legacy full-path `snapshotKey` during the transition period
  * - Returns `undefined` when neither pointer is set (legacy SQL-backed Build)
  * - Fails visibly with `BuildSnapshotUnavailableError` when a pointer is set
@@ -1199,7 +1163,6 @@ export const resolveBuildSnapshotKey = (
     }
     try {
       return createBuildSnapshotKeyFromId({
-        prefix: buildStorage.keyPrefix,
         projectId: row.projectId,
         snapshotId,
       });
@@ -1404,7 +1367,6 @@ export const migrateLegacyBuildToSnapshot = async ({
       version: row.version,
       snapshotId: previewSnapshotId,
       snapshotKey: createBuildSnapshotKeyFromId({
-        prefix: buildStorage.keyPrefix,
         projectId: row.projectId,
         snapshotId: previewSnapshotId,
       }),
@@ -1693,7 +1655,6 @@ export const __testing__ = {
   BUILD_SNAPSHOT_GC_GRACE_PERIOD_MS,
   BUILD_SNAPSHOT_GC_PAGE_SIZE,
   BUILD_SNAPSHOT_GC_RESUME_INTERVAL_SECONDS,
-  MAX_SNAPSHOT_KEY_BYTES,
   computeBuildPayloadSha256,
   computeBuildSyncSha256,
   createBuildSnapshotDocument,

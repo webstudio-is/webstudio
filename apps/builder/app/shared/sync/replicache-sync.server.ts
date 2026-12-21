@@ -27,8 +27,14 @@ import {
 import { stripRevisePatchesFromPayload } from "@webstudio-is/sync-client";
 import { createAssetClient } from "~/shared/asset-client";
 import { validatePageCopyGuard } from "./page-copy-guard.server";
-import { authorizePatchEntries } from "./patch/patch-auth.server";
-import { loadContentModeCapabilitiesForEntries } from "./patch/patch-service.server";
+import {
+  assertProjectPermit,
+  authorizePatchEntries,
+} from "./patch/patch-auth.server";
+import {
+  assertBuildProject,
+  loadContentModeCapabilitiesForEntries,
+} from "./patch/patch-service.server";
 import type { NormalizedPatchRequest } from "./patch/patch-normalize.server";
 
 export const REPLICACHE_BUILD_MUTATOR_NAME = "applyBuildTransaction" as const;
@@ -91,12 +97,6 @@ const getActorIdentity = (context: AppContext): string => {
     return `token:${tokenHash}`;
   }
   throw new AuthorizationError("Unauthorized Replicache client");
-};
-
-const assertBuildBelongsToProject = (row: BuildRow, projectId: string) => {
-  if (row.projectId !== projectId) {
-    throw new Error("Build does not belong to project");
-  }
 };
 
 const assertClientGroupOwnership = (
@@ -229,15 +229,7 @@ export const handleReplicachePush = async ({
   }
 
   const actorIdentity = getActorIdentity(context);
-  const canEdit = await authorizeProject.hasProjectPermit(
-    { projectId, permit: "edit" },
-    context
-  );
-  if (canEdit === false) {
-    throw new AuthorizationError(
-      "You don't have permission to edit this project."
-    );
-  }
+  await assertProjectPermit({ context, projectId, permit: "edit" });
 
   let latestCommittedVersion = 0;
 
@@ -246,7 +238,7 @@ export const handleReplicachePush = async ({
 
     for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt += 1) {
       let row = await loadRawDatabaseBuildRow(context, buildId);
-      assertBuildBelongsToProject(row, projectId);
+      assertBuildProject(row, { buildId, projectId });
       latestCommittedVersion = row.version;
 
       // Gradual migration: convert legacy SQL rows or legacy full-key
@@ -571,7 +563,7 @@ export const handleReplicachePull = async ({
   }
 
   let row = await loadRawDatabaseBuildRow(context, buildId);
-  assertBuildBelongsToProject(row, projectId);
+  assertBuildProject(row, { buildId, projectId });
 
   // If writeEnabled is active and the caller can edit, transparently migrate a
   // legacy SQL row or legacy full-key snapshotKey row into an opaque

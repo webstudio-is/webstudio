@@ -109,7 +109,6 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
           },
         },
         writeEnabled: true,
-        keyPrefix: "builds",
       },
     } as unknown as AppContext;
 
@@ -134,7 +133,6 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
       buildStorage: {
         store: store1,
         writeEnabled: true,
-        keyPrefix: "builds",
       },
     } as unknown as AppContext;
     await expect(create({ title: "Dup Domain" }, ctx1)).rejects.toMatchObject({
@@ -180,7 +178,6 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
       buildStorage: {
         store: store2,
         writeEnabled: true,
-        keyPrefix: "builds",
       },
     } as unknown as AppContext;
     await expect(create({ title: "Build Fails" }, ctx2)).rejects.toMatchObject({
@@ -282,7 +279,6 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
       buildStorage: {
         store: store3,
         writeEnabled: true,
-        keyPrefix: "builds",
       },
     } as unknown as AppContext;
     await expect(
@@ -353,7 +349,6 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
       buildStorage: {
         store,
         writeEnabled: true,
-        keyPrefix: "builds",
       },
     } as unknown as AppContext;
     await expect(
@@ -468,7 +463,6 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
       buildStorage: {
         store,
         writeEnabled: true,
-        keyPrefix: "builds",
       },
     } as unknown as AppContext;
 
@@ -544,7 +538,6 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
       buildStorage: {
         store: store1,
         writeEnabled: true,
-        keyPrefix: "builds",
       },
     } as unknown as AppContext;
 
@@ -636,7 +629,6 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
           },
         },
         writeEnabled: true,
-        keyPrefix: "builds",
       },
     } as unknown as AppContext;
 
@@ -714,7 +706,7 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
     };
     await commitBuildSnapshotWrite({
       context: createContext(),
-      buildStorage: { store, writeEnabled: true, keyPrefix: "builds" },
+      buildStorage: { store, writeEnabled: true },
       buildId: "source-build",
       projectId: "source-proj",
       version: 4,
@@ -812,7 +804,6 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
       buildStorage: {
         store,
         writeEnabled: true,
-        keyPrefix: "builds",
       },
     } as unknown as AppContext;
 
@@ -876,7 +867,6 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
       buildStorage: {
         store: failingPutStore,
         writeEnabled: true,
-        keyPrefix: "builds",
       },
     } as unknown as AppContext;
     await expect(
@@ -922,7 +912,6 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
       buildStorage: {
         store,
         writeEnabled: true,
-        keyPrefix: "builds",
       },
     } as unknown as AppContext;
     const recovered = await clone({ projectId: "source-proj" }, okCtx, okCtx);
@@ -946,7 +935,7 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
     };
     await commitBuildSnapshotWrite({
       context: createContext(),
-      buildStorage: { store, writeEnabled: true, keyPrefix: "builds" },
+      buildStorage: { store, writeEnabled: true },
       buildId: "prod-build",
       projectId: "proj-1",
       version: 2,
@@ -1027,7 +1016,6 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
           },
         },
         writeEnabled: true,
-        keyPrefix: "builds",
       },
     } as unknown as AppContext;
     const failCaller = projectRouter.createCaller(failingCtx);
@@ -1048,7 +1036,6 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
       buildStorage: {
         store,
         writeEnabled: true,
-        keyPrefix: "builds",
       },
     } as unknown as AppContext;
     const okCaller = projectRouter.createCaller(okCtx);
@@ -1126,7 +1113,7 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
     // 1. Write-enabled destination stages new snapshotId under cloned project
     const writeCtx = {
       ...createContext(),
-      buildStorage: { store, writeEnabled: true, keyPrefix: "builds" },
+      buildStorage: { store, writeEnabled: true },
     } as unknown as AppContext;
     await clone({ projectId: "source-proj" }, writeCtx, writeCtx);
     expect(rpcPayloads[0]?.target_snapshot_id).toMatch(uuidPattern);
@@ -1140,7 +1127,7 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
     // 2. Read-only rollback mode materializes verified SQL payload via target_payload
     const readOnlyCtx = {
       ...createContext(),
-      buildStorage: { store, writeEnabled: false, keyPrefix: "builds" },
+      buildStorage: { store, writeEnabled: false },
     } as unknown as AppContext;
     await clone({ projectId: "source-proj" }, readOnlyCtx, readOnlyCtx);
     expect(rpcPayloads[1]?.target_snapshot_id).toBeUndefined();

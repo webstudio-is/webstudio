@@ -4,7 +4,7 @@ import type { AssetObjectStore } from "../../client";
 import { uploadToS3 } from "./upload";
 import { readFromS3 } from "./read";
 
-type S3StorageOptions = {
+export type S3StorageOptions = {
   endpoint: string;
   region: string;
   accessKeyId: string;
@@ -17,7 +17,7 @@ export type S3ClientOptions = S3StorageOptions & {
   maxUploadSize: number;
 };
 
-const createS3Signer = (options: S3StorageOptions) =>
+export const createS3Signer = (options: S3StorageOptions) =>
   new SignatureV4({
     credentials: {
       accessKeyId: options.accessKeyId,

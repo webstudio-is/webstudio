@@ -68,15 +68,13 @@ const createLegacyRow = (overrides: Partial<BuildRow> = {}): BuildRow => ({
 const createContext = (
   store = createMemoryJsonObjectStore(),
   writeEnabled = true,
-  gcEnabled?: boolean,
-  keyPrefix = "builds"
+  gcEnabled?: boolean
 ): AppContext =>
   ({
     ...testContext,
     buildStorage: {
       store,
       writeEnabled,
-      keyPrefix,
       ...(gcEnabled === undefined ? {} : { gcEnabled }),
     },
   }) as unknown as AppContext;
@@ -92,7 +90,6 @@ describe("build-snapshot", () => {
     const store = createMemoryJsonObjectStore();
     const snapshotId = generateBuildSnapshotId();
     const key = createBuildSnapshotKeyFromId({
-      prefix: "builds",
       projectId: "project-1",
       snapshotId,
     });
@@ -109,7 +106,7 @@ describe("build-snapshot", () => {
     });
     await writeAndVerifyBuildSnapshot({ store, key, document: doc });
 
-    const storage = { store, writeEnabled: false, keyPrefix: "builds" };
+    const storage = { store, writeEnabled: false };
 
     // Dev row with stale SQL resolves verified R2 payload
     const staleDevRow = createLegacyRow({
@@ -153,7 +150,7 @@ describe("build-snapshot", () => {
       document: legacyDoc,
     });
 
-    const storage = { store, writeEnabled: false, keyPrefix: "builds" };
+    const storage = { store, writeEnabled: false };
     const legacyRow = createLegacyRow({
       snapshotId: null,
       snapshotKey: legacyKey,
@@ -165,7 +162,6 @@ describe("build-snapshot", () => {
     // When both snapshotId and legacy snapshotKey exist, snapshotId is authoritative
     const modernId = generateBuildSnapshotId();
     const modernKey = createBuildSnapshotKeyFromId({
-      prefix: "builds",
       projectId: "project-1",
       snapshotId: modernId,
     });
@@ -208,7 +204,6 @@ describe("build-snapshot", () => {
       resolveBuildRowPayload(rowWithMissingId, {
         store,
         writeEnabled: false,
-        keyPrefix: "builds",
       })
     ).rejects.toThrow(BuildSnapshotUnavailableError);
 
@@ -220,7 +215,7 @@ describe("build-snapshot", () => {
     await expect(
       resolveBuildRowPayload(
         { id: "build-1", snapshotId: missingId, pages: '{"stale":true}' },
-        { store, writeEnabled: false, keyPrefix: "builds" }
+        { store, writeEnabled: false }
       )
     ).rejects.toThrow(BuildSnapshotUnavailableError);
 
@@ -228,7 +223,7 @@ describe("build-snapshot", () => {
     await expect(
       resolveBuildRowPayload(
         createLegacyRow({ snapshotId: "../escape", snapshotKey: null }),
-        { store, writeEnabled: false, keyPrefix: "builds" }
+        { store, writeEnabled: false }
       )
     ).rejects.toThrow(BuildSnapshotUnavailableError);
 
@@ -236,7 +231,6 @@ describe("build-snapshot", () => {
       resolveBuildRowPayload(rowWithMissingLegacyKey, {
         store,
         writeEnabled: false,
-        keyPrefix: "builds",
       })
     ).rejects.toThrow(BuildSnapshotUnavailableError);
 
@@ -244,46 +238,9 @@ describe("build-snapshot", () => {
       resolveBuildRowPayload(rowWithMissingLegacyKey, undefined)
     ).rejects.toThrow(BuildSnapshotUnavailableError);
 
-    // Changing BUILD_S3_KEY_PREFIX after snapshotId writes fails visibly (prefix must remain immutable)
-    const customId = generateBuildSnapshotId();
-    const customKey = createBuildSnapshotKeyFromId({
-      prefix: "staging-builds",
-      projectId: "project-1",
-      snapshotId: customId,
-    });
-    await writeAndVerifyBuildSnapshot({
-      store,
-      key: customKey,
-      document: createBuildSnapshotDocument({
-        buildId: "build-1",
-        projectId: "project-1",
-        version: 3,
-        lastTransactionId: "tx-3",
-        payload: {
-          ...COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
-          pages: '{"homePage":{"id":"custom-prefix"}}',
-        },
-      }),
-    });
-    const customRow = createLegacyRow({ snapshotId: customId });
-    const resolvedCustom = await resolveBuildRowPayload(customRow, {
-      store,
-      writeEnabled: false,
-      keyPrefix: "staging-builds",
-    });
-    expect(resolvedCustom.pages).toBe('{"homePage":{"id":"custom-prefix"}}');
-    await expect(
-      resolveBuildRowPayload(customRow, {
-        store,
-        writeEnabled: false,
-        keyPrefix: "different-prefix",
-      })
-    ).rejects.toThrow(BuildSnapshotUnavailableError);
-
     // Corrupted checksum fails visibly
     const corruptId = generateBuildSnapshotId();
     const corruptKey = createBuildSnapshotKeyFromId({
-      prefix: "builds",
       projectId: "project-1",
       snapshotId: corruptId,
     });
@@ -304,7 +261,6 @@ describe("build-snapshot", () => {
       resolveBuildRowPayload(createLegacyRow({ snapshotId: corruptId }), {
         store,
         writeEnabled: false,
-        keyPrefix: "builds",
       })
     ).rejects.toThrow(BuildSnapshotUnavailableError);
   });
@@ -730,7 +686,6 @@ describe("build-snapshot", () => {
         resolveBuildRowPayload(createLegacyRow({ snapshotKey: key }), {
           store,
           writeEnabled: false,
-          keyPrefix: "builds",
         })
       ).rejects.toThrow(BuildSnapshotUnavailableError);
     }
@@ -748,7 +703,6 @@ describe("build-snapshot", () => {
       resolveBuildRowPayload(createLegacyRow({ snapshotKey: protoKey }), {
         store,
         writeEnabled: false,
-        keyPrefix: "builds",
       })
     ).rejects.toThrow(BuildSnapshotUnavailableError);
   });
@@ -867,7 +821,6 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
     const store = createMemoryJsonObjectStore();
     const snapshotId = "00000000-0000-4000-8000-000000000001";
     const key = createBuildSnapshotKeyFromId({
-      prefix: "builds",
       projectId: "project-1",
       snapshotId,
     });
@@ -928,7 +881,6 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
     const store = createMemoryJsonObjectStore();
     const snapshotId = "00000000-0000-4000-8000-000000000002";
     const key = createBuildSnapshotKeyFromId({
-      prefix: "builds",
       projectId: "project-1",
       snapshotId,
     });
@@ -966,13 +918,11 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
     const store = createMemoryJsonObjectStore();
     const candidateId = "00000000-0000-4000-8000-000000000003";
     const candidateKey = createBuildSnapshotKeyFromId({
-      prefix: "builds",
       projectId: "project-1",
       snapshotId: candidateId,
     });
     const laterDevId = "00000000-0000-4000-8000-000000000004";
     const laterDevKey = createBuildSnapshotKeyFromId({
-      prefix: "builds",
       projectId: "project-1",
       snapshotId: laterDevId,
     });
@@ -1054,7 +1004,6 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
 
     const casId = "00000000-0000-4000-8000-000000000005";
     const casKey = createBuildSnapshotKeyFromId({
-      prefix: "builds",
       projectId: "project-1",
       snapshotId: casId,
     });
@@ -1074,7 +1023,6 @@ describe("commitBuildSnapshotWrite — commit-uncertainty and outcome classifica
 
     const rejectId = "00000000-0000-4000-8000-000000000006";
     const rejectKey = createBuildSnapshotKeyFromId({
-      prefix: "builds",
       projectId: "project-1",
       snapshotId: rejectId,
     });
@@ -1113,20 +1061,12 @@ describe("canonical project-scoped snapshotId keys", () => {
       })
     ).toBe(`builds/project-1/${id1}.json`);
 
-    expect(
-      createBuildSnapshotKeyFromId({
-        prefix: "staging-builds",
-        projectId: "project-1",
-        snapshotId: id1,
-      })
-    ).toBe(`staging-builds/project-1/${id1}.json`);
-
     expect(createProjectSnapshotsPrefix({ projectId: "project-1" })).toBe(
       "builds/project-1/"
     );
   });
 
-  test("strictly validates key segments and 1024-byte max length", () => {
+  test("strictly validates project and snapshot ID segments", () => {
     const validId = generateBuildSnapshotId();
     expect(() =>
       createBuildSnapshotKeyFromId({
@@ -1141,26 +1081,6 @@ describe("canonical project-scoped snapshotId keys", () => {
         snapshotId: "nested/id",
       })
     ).toThrow(/snapshotId/);
-
-    expect(() =>
-      createBuildSnapshotKeyFromId({
-        prefix: "builds/../other",
-        projectId: "project-1",
-        snapshotId: validId,
-      })
-    ).toThrow(/prefix/);
-
-    const hugePrefix = Array.from(
-      { length: 10 },
-      (_, idx) => `seg${idx}_${"a".repeat(100)}`
-    ).join("/");
-    expect(() =>
-      createBuildSnapshotKeyFromId({
-        prefix: hugePrefix,
-        projectId: "project-1",
-        snapshotId: validId,
-      })
-    ).toThrow(/1024 UTF-8 bytes/);
   });
 });
 

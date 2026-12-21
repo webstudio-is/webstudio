@@ -2064,7 +2064,6 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
       buildStorage: {
         store,
         writeEnabled,
-        keyPrefix: "builds",
         ...(gcEnabled === undefined ? {} : { gcEnabled }),
       },
     }) as unknown as AppContext;

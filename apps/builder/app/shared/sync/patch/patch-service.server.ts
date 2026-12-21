@@ -238,7 +238,7 @@ const loadBuildForPatch = async ({
   } as BuildRow;
 };
 
-const assertBuildProject = (
+export const assertBuildProject = (
   state: { projectId: string },
   patch: Pick<NormalizedPatchRequest, "buildId" | "projectId">
 ) => {

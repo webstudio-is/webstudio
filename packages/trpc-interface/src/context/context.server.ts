@@ -101,7 +101,6 @@ export type BuildSnapshotObjectStore = {
 export type BuildStorageContext = {
   store: BuildSnapshotObjectStore;
   writeEnabled: boolean;
-  keyPrefix: string;
   gcEnabled?: boolean;
 };
 

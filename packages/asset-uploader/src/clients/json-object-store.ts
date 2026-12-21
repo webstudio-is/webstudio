@@ -1,14 +1,13 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { Sha256 } from "@aws-crypto/sha256-js";
-import { SignatureV4 } from "@smithy/signature-v4";
 import type {
   BuildSnapshotListEntry,
   BuildSnapshotListResult,
   BuildSnapshotObjectStore,
 } from "@webstudio-is/trpc-interface/index.server";
 import { extendedEncodeURIComponent } from "../utils/sanitize-s3-key";
+import { createS3Signer } from "./s3/s3";
 import { createS3FetchHeaders, signS3Request } from "./s3/request-headers";
 
 export type JsonObjectStore = BuildSnapshotObjectStore;
@@ -296,16 +295,7 @@ export const createS3JsonObjectStore = (
   );
   const sleepImpl = options.sleepImpl ?? defaultSleep;
   const randomImpl = options.randomImpl ?? Math.random;
-  const signer = new SignatureV4({
-    credentials: {
-      accessKeyId: options.accessKeyId,
-      secretAccessKey: options.secretAccessKey,
-    },
-    region: options.region,
-    service: "s3",
-    sha256: Sha256,
-    uriEscapePath: false,
-  });
+  const signer = createS3Signer(options);
 
   const computeRetryDelayMs = (
     attempt: number,
