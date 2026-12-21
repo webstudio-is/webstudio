@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vitest";
 import {
   blockTemplateComponent,
+  getStyleDeclKey,
+  ROOT_INSTANCE_ID,
   type Instance,
+  type StyleDecl,
   type WebstudioData,
 } from "@webstudio-is/sdk";
 import { applyBuilderPatchTransactions } from "../state/patch";
@@ -266,6 +269,118 @@ describe("runtime slot utilities", () => {
         value: "<div><span></div>",
       })
     );
+  });
+
+  test("does not copy or overwrite existing Global Root keyframes when detaching shared slot content", () => {
+    const firstRootKeyframe: StyleDecl = {
+      styleSourceId: "root-local-1",
+      breakpointId: "base",
+      property: "@keyframes pulse",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.2 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const secondRootKeyframe: StyleDecl = {
+      styleSourceId: "root-local-2",
+      breakpointId: "mobile",
+      property: "@keyframes pulse",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const boxAnim: StyleDecl = {
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: { type: "unparsed", value: "pulse" },
+    };
+    const data: Omit<WebstudioData, "pages"> = {
+      instances: new Map([
+        [
+          "first-slot",
+          instance("first-slot", "Slot", [{ type: "id", value: "fragment" }]),
+        ],
+        [
+          "second-slot",
+          instance("second-slot", "Slot", [{ type: "id", value: "fragment" }]),
+        ],
+        [
+          "fragment",
+          instance("fragment", "Fragment", [{ type: "id", value: "box" }]),
+        ],
+        ["box", instance("box", "Box")],
+      ]),
+      props: new Map(),
+      assets: new Map(),
+      breakpoints: new Map([
+        ["base", { id: "base", label: "Base" }],
+        ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+      ]),
+      dataSources: new Map(),
+      resources: new Map(),
+      styleSources: new Map([
+        ["root-local-1", { type: "local", id: "root-local-1" }],
+        ["root-local-2", { type: "local", id: "root-local-2" }],
+        ["box-local", { type: "local", id: "box-local" }],
+      ]),
+      styleSourceSelections: new Map([
+        [
+          ROOT_INSTANCE_ID,
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-local-1", "root-local-2"],
+          },
+        ],
+        ["box", { instanceId: "box", values: ["box-local"] }],
+      ]),
+      styles: new Map([
+        [getStyleDeclKey(firstRootKeyframe), firstRootKeyframe],
+        [getStyleDeclKey(secondRootKeyframe), secondRootKeyframe],
+        [getStyleDeclKey(boxAnim), boxAnim],
+      ]),
+    };
+    const ids = ["fragment-copy", "box-copy", "box-local-copy"];
+
+    detachSharedSlotChildrenMutable({
+      data,
+      slotId: "first-slot",
+      projectId: "project-id",
+      createId: () => ids.shift() ?? "unexpected",
+    });
+
+    expect(data.styleSourceSelections.get(ROOT_INSTANCE_ID)?.values).toEqual([
+      "root-local-1",
+      "root-local-2",
+    ]);
+    expect(data.styles.get(getStyleDeclKey(firstRootKeyframe))).toEqual(
+      firstRootKeyframe
+    );
+    expect(data.styles.get(getStyleDeclKey(secondRootKeyframe))).toEqual(
+      secondRootKeyframe
+    );
+    expect(
+      data.styles.get("box-local-copy:base:animationName:")?.value
+    ).toEqual({ type: "unparsed", value: "pulse" });
   });
 
   test("explains the required selector order when the parent is invalid", () => {

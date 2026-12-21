@@ -448,6 +448,54 @@ describe("parseCssKeyframes", () => {
     }
   });
 
+  test("preserves single non-pixel width @media queries only when preserveNonPixelWidth is enabled", () => {
+    const emCss = `@media (min-width: 40em) { @keyframes pulse { from { opacity: 0; } to { opacity: 1; } } }`;
+    const remCss = `@media screen and (max-width: 60rem) { @keyframes fade { from { opacity: 1; } to { opacity: 0; } } }`;
+
+    const defaultAnalysis = analyzeCssKeyframes(emCss);
+    expect(defaultAnalysis.keyframes).toEqual([]);
+    expect(defaultAnalysis.unextractableNames.has("pulse")).toBe(true);
+
+    const preservedEm = analyzeCssKeyframes(emCss, new Map(), {
+      preserveNonPixelWidth: true,
+    });
+    expect(preservedEm.errors).toEqual([]);
+    expect(preservedEm.unextractableNames.size).toBe(0);
+    expect(preservedEm.keyframes).toEqual([
+      expect.objectContaining({
+        breakpoint: "(min-width:40em)",
+        name: "pulse",
+      }),
+    ]);
+
+    const preservedRem = analyzeCssKeyframes(remCss, new Map(), {
+      preserveNonPixelWidth: true,
+    });
+    expect(preservedRem.errors).toEqual([]);
+    expect(preservedRem.unextractableNames.size).toBe(0);
+    expect(preservedRem.keyframes).toEqual([
+      expect.objectContaining({
+        breakpoint: "(max-width:60rem)",
+        name: "fade",
+      }),
+    ]);
+
+    for (const unsupportedCss of [
+      `@media (min-width: 40em) and (prefers-reduced-motion: reduce) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } }`,
+      `@media (min-width: 40em) and (max-width: 60em) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } }`,
+      `@media (min-width: 40em) and (max-width: 768px) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } }`,
+      `@media (width >= 40em) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } }`,
+      `@media not (min-width: 40em) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } }`,
+      `@media (min-width: 40em) or (max-width: 20em) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } }`,
+    ]) {
+      const analysis = analyzeCssKeyframes(unsupportedCss, new Map(), {
+        preserveNonPixelWidth: true,
+      });
+      expect(analysis.keyframes, unsupportedCss).toEqual([]);
+      expect(analysis.unextractableNames.has("a"), unsupportedCss).toBe(true);
+    }
+  });
+
   test("extractCssCustomProperties skips custom properties inside @keyframes stops", () => {
     const css = `
       :root { --accent: blue; }

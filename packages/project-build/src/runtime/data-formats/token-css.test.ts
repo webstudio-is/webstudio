@@ -208,6 +208,56 @@ test("keeps token styles at non-pixel width breakpoints", () => {
   }
 });
 
+test("keeps referenced keyframes at non-pixel width breakpoints without widening unsupported compound or range media", () => {
+  const parsed = parseTokenTransferData(`/* @webstudio/token-css/v1 "Button" */
+@media (min-width: 40em) {
+  .ws-token { animation-name: pulse; }
+  @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
+}
+`);
+  expect(parsed.valid).toBe(true);
+  if (parsed.valid) {
+    const breakpoint = parsed.data.fragment.breakpoints.find(
+      (item) => item.condition === "min-width:40em"
+    );
+    expect(breakpoint).toBeDefined();
+    expect(parsed.data.fragment.styles).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          breakpointId: breakpoint?.id,
+          property: "animationName",
+        }),
+        expect.objectContaining({
+          breakpointId: breakpoint?.id,
+          property: "@keyframes pulse",
+        }),
+      ])
+    );
+    const reserialized = serializeTokenCss(parsed.data);
+    expect(reserialized).toContain("@media all and (min-width:40em)");
+    expect(reserialized).toContain("@keyframes pulse");
+    expect(parseTokenTransferData(reserialized).valid).toBe(true);
+  }
+
+  for (const unsupported of [
+    `/* @webstudio/token-css/v1 "Button" */
+@media (min-width: 40em) and (prefers-reduced-motion: reduce) {
+  .ws-token { animation-name: pulse; }
+  @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
+}`,
+    `/* @webstudio/token-css/v1 "Button" */
+@media (width >= 40em) {
+  .ws-token { animation-name: pulse; }
+  @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
+}`,
+  ]) {
+    expect(parseTokenTransferData(unsupported), unsupported).toEqual({
+      owned: true,
+      valid: false,
+    });
+  }
+});
+
 test("keeps range-syntax custom media conditions", () => {
   const parsed = parseTokenTransferData(`/* @webstudio/token-css/v1 "Button" */
 @media (width >= 600px) { .ws-token { color: red; } }

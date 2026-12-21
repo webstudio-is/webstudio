@@ -2062,8 +2062,11 @@ const parseKeyframesAtruleWithErrors = (
   };
 };
 
-const isValidStrictMediaBreakpoint = (mediaQuery: string): boolean => {
-  const parsed = parseMediaQuery(mediaQuery);
+const isValidStrictMediaBreakpoint = (
+  mediaQuery: string,
+  { preserveNonPixelWidth = false }: { preserveNonPixelWidth?: boolean } = {}
+): boolean => {
+  const parsed = parseMediaQuery(mediaQuery, { preserveNonPixelWidth });
   if (parsed === undefined) {
     return false;
   }
@@ -2081,6 +2084,7 @@ const isValidStrictMediaBreakpoint = (mediaQuery: string): boolean => {
   }
   let minWidthCount = 0;
   let maxWidthCount = 0;
+  let nonPixelWidthCount = 0;
   let nonWidthCount = 0;
   try {
     const ast = csstree.parse(mediaQuery, {
@@ -2092,10 +2096,18 @@ const isValidStrictMediaBreakpoint = (mediaQuery: string): boolean => {
         return;
       }
       const name = node.name.toLowerCase();
-      if (name === "min-width") {
-        minWidthCount += 1;
-      } else if (name === "max-width") {
-        maxWidthCount += 1;
+      if (name === "min-width" || name === "max-width") {
+        if (name === "min-width") {
+          minWidthCount += 1;
+        } else {
+          maxWidthCount += 1;
+        }
+        if (
+          node.value?.type === "Dimension" &&
+          node.value.unit.toLowerCase() !== "px"
+        ) {
+          nonPixelWidthCount += 1;
+        }
       } else {
         nonWidthCount += 1;
       }
@@ -2104,6 +2116,14 @@ const isValidStrictMediaBreakpoint = (mediaQuery: string): boolean => {
     return false;
   }
   if (minWidthCount > 1 || maxWidthCount > 1 || nonWidthCount > 1) {
+    return false;
+  }
+  if (
+    nonPixelWidthCount > 0 &&
+    (nonPixelWidthCount > 1 ||
+      minWidthCount + maxWidthCount > 1 ||
+      nonWidthCount > 0)
+  ) {
     return false;
   }
   return true;
@@ -2184,13 +2204,12 @@ const normalizeMediaPrelude = (
         currentFeatureName = featureName;
         if (strict) {
           if (featureName === "min-width" || featureName === "max-width") {
-            if (
-              walkNode.value?.type !== "Dimension" ||
-              walkNode.value.unit.toLowerCase() !== "px"
-            ) {
+            if (walkNode.value?.type !== "Dimension") {
               unsupported = true;
-            } else {
+            } else if (walkNode.value.unit.toLowerCase() === "px") {
               walkNode.value.unit = "px";
+            } else if (preserveNonPixelWidth !== true) {
+              unsupported = true;
             }
           } else if (walkNode.value?.type === "Identifier") {
             walkNode.value.name = walkNode.value.name.toLowerCase();
@@ -2223,7 +2242,10 @@ const normalizeMediaPrelude = (
   if (generated === "") {
     return { valid: true };
   }
-  if (strict && !isValidStrictMediaBreakpoint(generated)) {
+  if (
+    strict &&
+    !isValidStrictMediaBreakpoint(generated, { preserveNonPixelWidth })
+  ) {
     return { valid: false };
   }
   return { valid: true, breakpoint: generated };
@@ -2289,7 +2311,10 @@ const getMediaBreakpointFromStack = (
     };
   }
   const combined = parts.join(" and ");
-  if (strict && !isValidStrictMediaBreakpoint(combined)) {
+  if (
+    strict &&
+    !isValidStrictMediaBreakpoint(combined, { preserveNonPixelWidth })
+  ) {
     return { valid: false };
   }
   return {
@@ -2304,6 +2329,7 @@ export const analyzeCssKeyframes = (
   options: {
     includeNestedRules?: boolean;
     preserveShorthandVariables?: boolean;
+    preserveNonPixelWidth?: boolean;
   } = {},
   // Callers may reuse a css-tree AST parsed with positions: true.
   parsedAst?: csstree.CssNode
@@ -2352,6 +2378,7 @@ export const analyzeCssKeyframes = (
           ? { valid: false as const }
           : getMediaBreakpointFromStack(mediaStack, {
               strict: true,
+              preserveNonPixelWidth: options.preserveNonPixelWidth,
               cache: mediaPreludeCache,
             });
         const ruleErrors: string[] = [];
@@ -2407,6 +2434,7 @@ export const parseCssKeyframes = (
   options: {
     includeNestedRules?: boolean;
     preserveShorthandVariables?: boolean;
+    preserveNonPixelWidth?: boolean;
   } = {},
   parsedAst?: csstree.CssNode
 ): ParsedKeyframesRule[] =>

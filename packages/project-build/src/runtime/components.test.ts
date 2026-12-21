@@ -2024,7 +2024,7 @@ test("reuses identical Global Root keyframes automatically when inserting Radix 
         component: "@webstudio-is/sdk-components-react-radix:Sheet",
       },
       { createId, projectId: "project-id" }
-    )
+    ).conflicts
   ).toEqual([]);
 
   const sheetMutation = insertComponent(
@@ -2162,7 +2162,7 @@ test("resolves differing Global Root keyframe conflicts in insertComponent for t
   // Detection reports only conflicting fade-in (not missing fade-out / slide-in-left / slide-out-left)
   {
     const { parent, state } = createConflictState();
-    const conflicts = detectComponentInsertRootKeyframeConflicts(
+    const detected = detectComponentInsertRootKeyframeConflicts(
       state,
       {
         parentInstanceId: parent.id,
@@ -2171,8 +2171,11 @@ test("resolves differing Global Root keyframe conflicts in insertComponent for t
       { createId: createIdFactory(), projectId: "project-id" }
     );
     expect(
-      conflicts.map((conflict) => conflict.incomingStyle.property)
+      detected.conflicts.map((conflict) => conflict.incomingStyle.property)
     ).toEqual(["@keyframes fade-in"]);
+    expect(detected.incomingBreakpoints).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "base" })])
+    );
   }
 
   // "theirs" replaces fade-in family across breakpoints and removes stale mobile variant while preserving unrelated styles
@@ -2386,7 +2389,7 @@ test("keeps non-keyframe :root style conflicts from built-in templates silently 
     state.styles.set(getStyleDeclKey(existingKeyframe), existingKeyframe);
 
     // Only the keyframe conflict participates in component conflict detection
-    const conflicts = detectComponentInsertRootKeyframeConflicts(
+    const { conflicts } = detectComponentInsertRootKeyframeConflicts(
       state,
       { parentInstanceId: parent.id, component },
       { createId: createIdFactory(), projectId: "project-id" }

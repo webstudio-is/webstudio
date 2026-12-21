@@ -256,4 +256,64 @@ describe("parseMediaQueryCondition", () => {
     );
     expect(formatMediaRuleQuery("print", "screen")).toBe("not all");
   });
+
+  test("preserves negation and nested logical semantics for non-default mediaType", () => {
+    const cases: Array<[string, string, string]> = [
+      [
+        "not all and (prefers-reduced-motion: reduce)",
+        "screen",
+        "screen and (not (prefers-reduced-motion:reduce))",
+      ],
+      ["not all", "screen", "not all"],
+      ["not screen", "screen", "not all"],
+      ["not print and (color)", "screen", "screen"],
+      [
+        "not screen and ((hover: hover) and (pointer: fine))",
+        "screen",
+        "screen and (not ((hover:hover) and (pointer:fine)))",
+      ],
+      [
+        "not screen and (hover: hover) and (pointer: fine)",
+        "screen",
+        "screen and (not ((hover:hover) and (pointer:fine)))",
+      ],
+      [
+        "not all and ((hover: hover) and (pointer: fine))",
+        "screen",
+        "screen and (not ((hover:hover) and (pointer:fine)))",
+      ],
+      [
+        "((hover: hover) and (pointer: fine)) or (min-width: 768px)",
+        "screen",
+        "screen and (((hover:hover) and (pointer:fine)) or (min-width:768px))",
+      ],
+      [
+        "all and ((hover: hover) or (pointer: fine))",
+        "screen",
+        "screen and ((hover:hover) or (pointer:fine))",
+      ],
+      [
+        "not screen and ((hover: hover) and (pointer: fine))",
+        "  screen  ",
+        "screen and (not ((hover:hover) and (pointer:fine)))",
+      ],
+      [
+        "not (prefers-reduced-motion: reduce)",
+        "  screen  ",
+        "screen and (not (prefers-reduced-motion: reduce))",
+      ],
+      ["(a: 1), (b: 2)", "  screen  ", "screen and (a:1), screen and (b:2)"],
+      [
+        "not screen and (color), (b: 2)",
+        "  screen  ",
+        "screen and (not (color)), screen and (b:2)",
+      ],
+    ];
+
+    for (const [condition, mediaType, expected] of cases) {
+      const formatted = formatMediaRuleQuery(condition, mediaType);
+      expect(formatted, `${mediaType} + ${condition}`).toBe(expected);
+      expect(parseMediaQueryCondition(formatted), formatted).toBeDefined();
+    }
+  });
 });

@@ -21,6 +21,24 @@ import type {
   RootStyleConflictDialogSource,
 } from "./root-style-conflict-dialog";
 
+const getBreakpointLabel = (
+  breakpoint: Breakpoint | undefined,
+  fallbackId: string
+) => {
+  if (breakpoint?.label) {
+    return breakpoint.label;
+  }
+  if (
+    breakpoint !== undefined &&
+    breakpoint.minWidth === undefined &&
+    breakpoint.maxWidth === undefined &&
+    breakpoint.condition === undefined
+  ) {
+    return "Base";
+  }
+  return fallbackId;
+};
+
 const toDialogConflicts = (
   conflicts: readonly RootStyleConflict[],
   breakpoints: WebstudioData["breakpoints"],
@@ -39,18 +57,20 @@ const toDialogConflicts = (
       ? new Map(incomingAssets.map((asset) => [asset.id, asset.name]))
       : undefined;
   return conflicts.map((conflict) => {
-    const breakpointLabel =
-      breakpoints.get(conflict.existingStyle.breakpointId)?.label ??
-      conflict.existingStyle.breakpointId;
+    const breakpointLabel = getBreakpointLabel(
+      breakpoints.get(conflict.existingStyle.breakpointId),
+      conflict.existingStyle.breakpointId
+    );
     const mappedIncomingBreakpointId =
       mergedBreakpointIds?.get(conflict.incomingStyle.breakpointId) ??
       conflict.incomingStyle.breakpointId;
     const incomingBreakpointLabel =
       mappedIncomingBreakpointId !== conflict.existingStyle.breakpointId
-        ? (breakpoints.get(mappedIncomingBreakpointId)?.label ??
-          incomingBreakpointsById.get(conflict.incomingStyle.breakpointId)
-            ?.label ??
-          conflict.incomingStyle.breakpointId)
+        ? getBreakpointLabel(
+            breakpoints.get(mappedIncomingBreakpointId) ??
+              incomingBreakpointsById.get(conflict.incomingStyle.breakpointId),
+            conflict.incomingStyle.breakpointId
+          )
         : undefined;
     return {
       ...conflict,
@@ -133,6 +153,32 @@ export const resolveRootStyleConflicts = async ({
   return stable.resolution === "keepBoth" ? "ours" : stable.resolution;
 };
 
+type DetectedRootStyleConflicts =
+  | RootStyleConflict[]
+  | {
+      conflicts: RootStyleConflict[];
+      incomingBreakpoints?: readonly Breakpoint[];
+      incomingAssets?: readonly Asset[];
+    };
+
+const unpackDetectedConflicts = (
+  detected: DetectedRootStyleConflicts,
+  fallbackBreakpoints?: readonly Breakpoint[],
+  fallbackAssets?: readonly Asset[]
+) =>
+  Array.isArray(detected)
+    ? {
+        conflicts: detected,
+        incomingBreakpoints: fallbackBreakpoints,
+        incomingAssets: fallbackAssets,
+      }
+    : {
+        conflicts: detected.conflicts,
+        incomingBreakpoints:
+          detected.incomingBreakpoints ?? fallbackBreakpoints,
+        incomingAssets: detected.incomingAssets ?? fallbackAssets,
+      };
+
 export const promptStableRootStyleConflicts = async ({
   initialData,
   getLatestData,
@@ -144,7 +190,7 @@ export const promptStableRootStyleConflicts = async ({
 }: {
   initialData: WebstudioData;
   getLatestData: () => WebstudioData | undefined;
-  detectConflicts: (targetData: WebstudioData) => RootStyleConflict[];
+  detectConflicts: (targetData: WebstudioData) => DetectedRootStyleConflicts;
   allowKeepBoth?: boolean;
   source?: RootStyleConflictDialogSource;
   incomingBreakpoints?: readonly Breakpoint[];
@@ -159,18 +205,22 @@ export const promptStableRootStyleConflicts = async ({
   | { status: "abort" }
 > => {
   let targetData = initialData;
-  let conflicts = detectConflicts(targetData);
+  let detected = unpackDetectedConflicts(
+    detectConflicts(targetData),
+    incomingBreakpoints,
+    incomingAssets
+  );
 
-  while (conflicts.length > 0) {
+  while (detected.conflicts.length > 0) {
     const shownKeyframesSnapshot = getRootKeyframesSnapshot(
       targetData,
-      getConflictKeyframeNames(conflicts)
+      getConflictKeyframeNames(detected.conflicts)
     );
     const dialogConflicts = toDialogConflicts(
-      conflicts,
+      detected.conflicts,
       targetData.breakpoints,
-      incomingBreakpoints,
-      incomingAssets
+      detected.incomingBreakpoints,
+      detected.incomingAssets
     );
     const resolution = allowKeepBoth
       ? await builderApi.showRootStyleConflictDialog(
@@ -192,38 +242,42 @@ export const promptStableRootStyleConflicts = async ({
     if (latestData === undefined) {
       return { status: "abort" };
     }
-    const latestConflicts = detectConflicts(latestData);
-    if (latestConflicts.length === 0) {
+    const latestDetected = unpackDetectedConflicts(
+      detectConflicts(latestData),
+      incomingBreakpoints,
+      incomingAssets
+    );
+    if (latestDetected.conflicts.length === 0) {
       return {
         status: "proceed",
         resolution: undefined,
         targetData: latestData,
-        conflicts: latestConflicts,
+        conflicts: latestDetected.conflicts,
       };
     }
     const latestKeyframesSnapshot = getRootKeyframesSnapshot(
       latestData,
-      getConflictKeyframeNames(latestConflicts)
+      getConflictKeyframeNames(latestDetected.conflicts)
     );
     if (
-      equal(conflicts, latestConflicts) &&
+      equal(detected.conflicts, latestDetected.conflicts) &&
       equal(shownKeyframesSnapshot, latestKeyframesSnapshot)
     ) {
       return {
         status: "proceed",
         resolution,
         targetData: latestData,
-        conflicts: latestConflicts,
+        conflicts: latestDetected.conflicts,
       };
     }
     targetData = latestData;
-    conflicts = latestConflicts;
+    detected = latestDetected;
   }
 
   return {
     status: "proceed",
     resolution: undefined,
     targetData,
-    conflicts,
+    conflicts: detected.conflicts,
   };
 };

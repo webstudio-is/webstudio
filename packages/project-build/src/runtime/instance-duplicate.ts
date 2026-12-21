@@ -81,7 +81,9 @@ const copyInstanceSubtreeMutable = ({
   insertWebstudioFragmentCopy({
     data,
     fragment: stripFragmentRootLocalStyles(
-      extractWebstudioFragment(data, sourceInstanceId)
+      extractWebstudioFragment(data, sourceInstanceId, {
+        includeRootKeyframes: false,
+      })
     ),
     availableVariables: findAvailableVariables({
       ...data,

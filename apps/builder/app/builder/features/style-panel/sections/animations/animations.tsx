@@ -177,6 +177,7 @@ export const Section = () => {
           dots={dots}
           suffix={
             <SectionTitleButton
+              aria-label="Add animation"
               disabled={readonly}
               prefix={<PlusIcon />}
               onClick={handleAdd}
@@ -238,6 +239,9 @@ export const Section = () => {
                     buttons={
                       <>
                         <SmallToggleButton
+                          aria-label={
+                            isHidden ? "Show animation" : "Hide animation"
+                          }
                           variant="normal"
                           pressed={isHidden}
                           disabled={readonly}
@@ -248,6 +252,7 @@ export const Section = () => {
                           }
                         />
                         <SmallIconButton
+                          aria-label="Delete animation"
                           variant="destructive"
                           disabled={readonly}
                           tabIndex={-1}

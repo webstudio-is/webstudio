@@ -9,6 +9,8 @@ import {
   elementComponent,
   instanceComponent,
   ROOT_INSTANCE_ID,
+  type Asset,
+  type Breakpoint,
   type Breakpoints,
   type DataSource,
   type DataSources,
@@ -1306,19 +1308,31 @@ export const detectComponentInsertRootKeyframeConflicts = (
     "parentInstanceId" | "component" | "tag"
   >,
   context: BuilderRuntimeContext
-): RootStyleConflict[] => {
+): {
+  conflicts: RootStyleConflict[];
+  incomingBreakpoints: readonly Breakpoint[];
+  incomingAssets: readonly Asset[];
+} => {
   const { mutationState, fragment } = prepareComponentInsertFragment(
     state,
     input,
     context
   );
   if (hasFragmentRootStyles(fragment) === false) {
-    return [];
+    return {
+      conflicts: [],
+      incomingBreakpoints: fragment.breakpoints,
+      incomingAssets: fragment.assets,
+    };
   }
-  return detectFragmentRootStyleConflicts({
-    fragment,
-    targetData: mutationState,
-  }).filter(({ incomingStyle }) => isKeyframesDecl(incomingStyle));
+  return {
+    conflicts: detectFragmentRootStyleConflicts({
+      fragment,
+      targetData: mutationState,
+    }).filter(({ incomingStyle }) => isKeyframesDecl(incomingStyle)),
+    incomingBreakpoints: fragment.breakpoints,
+    incomingAssets: fragment.assets,
+  };
 };
 
 export const insertComponent = (

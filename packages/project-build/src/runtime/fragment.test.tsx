@@ -2089,6 +2089,67 @@ describe("keyframes", () => {
     ).toHaveLength(1);
   });
 
+  test("extractWebstudioFragment omits referenced :root @keyframes when includeRootKeyframes is false", () => {
+    const { targetData, baseBreakpointId } =
+      createTargetDataWithBaseBreakpoint();
+    targetData.instances.set("box", {
+      type: "instance",
+      id: "box",
+      component: "Box",
+      children: [],
+    });
+    targetData.styleSources.set("root-local", {
+      type: "local",
+      id: "root-local",
+    });
+    targetData.styleSources.set("box-local", {
+      type: "local",
+      id: "box-local",
+    });
+    targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    targetData.styleSourceSelections.set("box", {
+      instanceId: "box",
+      values: ["box-local"],
+    });
+    const rootKf: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: baseBreakpointId,
+      property: "@keyframes fadeIn",
+      value: createOpacityKeyframes(0, 1),
+    };
+    const boxAnim: StyleDecl = {
+      styleSourceId: "box-local",
+      breakpointId: baseBreakpointId,
+      property: "animationName",
+      value: { type: "unparsed", value: "fadeIn" },
+    };
+    targetData.styles.set(getStyleDeclKey(rootKf), rootKf);
+    targetData.styles.set(getStyleDeclKey(boxAnim), boxAnim);
+
+    const withRoot = extractWebstudioFragment(targetData, "box");
+    expect(
+      withRoot.styles.some((style) => style.property === "@keyframes fadeIn")
+    ).toBe(true);
+
+    const withoutRoot = extractWebstudioFragment(targetData, "box", {
+      includeRootKeyframes: false,
+    });
+    expect(
+      withoutRoot.styleSourceSelections.some(
+        (selection) => selection.instanceId === ROOT_INSTANCE_ID
+      )
+    ).toBe(false);
+    expect(
+      withoutRoot.styles.some((style) => style.property === "@keyframes fadeIn")
+    ).toBe(false);
+    expect(
+      withoutRoot.styles.some((style) => style.property === "animationName")
+    ).toBe(true);
+  });
+
   test("extractWebstudioFragment copies and keepBoth renames :root @keyframes referenced via var() fallbacks in HtmlEmbed style tags", () => {
     const { targetData, baseBreakpointId } =
       createTargetDataWithBaseBreakpoint();

@@ -345,6 +345,7 @@ export const Keyframes = ({
         collapsible={false}
         suffix={
           <SectionTitleButton
+            aria-label="Add keyframe stop"
             disabled={disabled}
             tabIndex={0}
             prefix={<PlusIcon />}

@@ -1848,7 +1848,11 @@ describe("Keyframes shared component", () => {
       },
     ]);
 
-    // Remove keyframe button exposes tooltip text as accessible name
+    // Add keyframe stop and Remove keyframe buttons expose accessible names
+    const addButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Add keyframe stop"]'
+    );
+    expect(addButton).not.toBeNull();
     const removeButton = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Remove keyframe"]'
     );

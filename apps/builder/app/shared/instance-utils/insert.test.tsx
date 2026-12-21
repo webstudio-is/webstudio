@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { act } from "react-dom/test-utils";
 import {
   findClosestInsertable,
   getComponentTemplateData,
@@ -43,6 +46,7 @@ import {
   ROOT_INSTANCE_ID,
 } from "@webstudio-is/sdk";
 import { __testing__ as builderApiTesting } from "../builder-api";
+import { RootStyleConflictDialog } from "../root-style-conflict-dialog";
 import {
   $authPermit,
   $builderMode,
@@ -1665,6 +1669,128 @@ describe("insert webstudio component at", () => {
     } finally {
       dialogSpy.mockRestore();
       notify.mockRestore();
+      restoreApi();
+    }
+  });
+
+  test("renders incoming Base breakpoint label instead of raw base in component insertion conflict dialog", async () => {
+    const customFadeInValue: StyleDecl["value"] = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit", unit: "number", value: 0.25 },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit", unit: "number", value: 1 },
+          },
+        },
+      ],
+    };
+    const restoreApi = builderApiTesting.useLocalApi();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root: Root = createRoot(container);
+    (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+    const renderAndCancelConflict = async ({
+      breakpoints,
+      existingBreakpointId,
+    }: {
+      breakpoints: WebstudioData["breakpoints"];
+      existingBreakpointId: string;
+    }) => {
+      const existingStyle: StyleDecl = {
+        styleSourceId: "root-local",
+        breakpointId: existingBreakpointId,
+        property: "@keyframes fade-in",
+        value: customFadeInValue,
+      };
+      $instances.set(
+        new Map([
+          [
+            "bodyId",
+            { type: "instance", id: "bodyId", component: "Body", children: [] },
+          ],
+        ])
+      );
+      $props.set(new Map());
+      $breakpoints.set(breakpoints);
+      $styleSources.set(
+        new Map([["root-local", { type: "local", id: "root-local" }]])
+      );
+      $styleSourceSelections.set(
+        new Map([
+          [
+            ROOT_INSTANCE_ID,
+            { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+          ],
+        ])
+      );
+      $styles.set(new Map([[getStyleDeclKey(existingStyle), existingStyle]]));
+      act(() => {
+        root.render(createElement(RootStyleConflictDialog));
+      });
+      const insertion = insertWebstudioComponentAt(
+        "@webstudio-is/sdk-components-react-radix:Dialog",
+        { parentSelector: ["bodyId"], position: "end" }
+      );
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("@keyframes fade-in");
+      });
+      const dialogText = document.body.textContent ?? "";
+      const cancelButton = Array.from(document.querySelectorAll("button")).find(
+        (button) => button.textContent === "Cancel"
+      );
+      expect(cancelButton).toBeDefined();
+      act(() => {
+        cancelButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      await expect(insertion).resolves.toBe(false);
+      return dialogText;
+    };
+
+    try {
+      // 1. Project Base breakpoint has a generated ID (not "base"): matches existing Base without showing "Base → base"
+      const sameBaseText = await renderAndCancelConflict({
+        breakpoints: new Map([
+          ["project-base", { id: "project-base", label: "Base" }],
+        ]),
+        existingBreakpointId: "project-base",
+      });
+      expect(sameBaseText).toContain("@keyframes fade-in (Base):");
+      expect(sameBaseText).not.toContain("(Base → base)");
+
+      // 2. Existing conflict is on Mobile while project has generated Base ID: renders "Mobile → Base"
+      const crossBreakpointText = await renderAndCancelConflict({
+        breakpoints: new Map([
+          ["project-base", { id: "project-base", label: "Base" }],
+          ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+        ]),
+        existingBreakpointId: "mobile",
+      });
+      expect(crossBreakpointText).toContain(
+        "@keyframes fade-in (Mobile → Base):"
+      );
+      expect(crossBreakpointText).not.toContain("Mobile → base");
+
+      // 3. Project has no Base breakpoint yet (only Mobile): incoming template's empty-label Base renders as "Base"
+      const missingBaseText = await renderAndCancelConflict({
+        breakpoints: new Map([
+          ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+        ]),
+        existingBreakpointId: "mobile",
+      });
+      expect(missingBaseText).toContain("@keyframes fade-in (Mobile → Base):");
+      expect(missingBaseText).not.toContain("Mobile → base");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
       restoreApi();
     }
   });

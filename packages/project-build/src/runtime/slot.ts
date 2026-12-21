@@ -18,6 +18,7 @@ import {
   extractWebstudioFragment,
   insertWebstudioFragmentCopy,
 } from "./fragment";
+import { stripFragmentRootLocalStyles } from "./style-copy";
 import type {
   InstancePath,
   InstancePathItem,
@@ -564,7 +565,11 @@ const cloneSharedSlotFragmentMutable = ({
   if (countInstanceChildReferences(data.instances, fragmentId) < 2) {
     return;
   }
-  const fragment = extractWebstudioFragment(data, fragmentId);
+  const fragment = stripFragmentRootLocalStyles(
+    extractWebstudioFragment(data, fragmentId, {
+      includeRootKeyframes: false,
+    })
+  );
   const { newInstanceIds } = insertWebstudioFragmentCopy({
     data,
     fragment,

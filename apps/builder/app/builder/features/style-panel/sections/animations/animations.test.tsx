@@ -4676,4 +4676,78 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(sawEmptyMenuDuringSelect).toBe(false);
     expect(nameInput.value).toBe("fadeIn");
   });
+
+  test("exposes accessible names on icon-only controls in Animations and Global Keyframes lists", () => {
+    setupProject();
+    selectInstance(["childId", "parentId", "bodyId"]);
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        }),
+        {
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: {
+            type: "layers",
+            value: [{ type: "unparsed", value: "fadeIn" }],
+          },
+        }
+      )
+    );
+
+    const animationsContainer = renderSection(<AnimationsSection />);
+    expect(
+      animationsContainer.querySelector('button[aria-label="Add animation"]')
+    ).not.toBeNull();
+    const hideAnimationButton =
+      animationsContainer.querySelector<HTMLButtonElement>(
+        'button[aria-label="Hide animation"]'
+      );
+    expect(hideAnimationButton).not.toBeNull();
+    expect(
+      animationsContainer.querySelector('button[aria-label="Delete animation"]')
+    ).not.toBeNull();
+
+    act(() => {
+      hideAnimationButton!.click();
+    });
+    const showAnimationButton =
+      animationsContainer.querySelector<HTMLButtonElement>(
+        'button[aria-label="Show animation"]'
+      );
+    expect(showAnimationButton).not.toBeNull();
+    expect(showAnimationButton!.getAttribute("aria-pressed")).toBe("true");
+
+    act(() => root?.unmount());
+    root = undefined;
+    document.body.innerHTML = "";
+
+    selectInstance([ROOT_INSTANCE_ID]);
+    const keyframesContainer = renderSection(<KeyframesSection />);
+    expect(
+      keyframesContainer.querySelector('button[aria-label="Add keyframe"]')
+    ).not.toBeNull();
+    const hideKeyframeButton =
+      keyframesContainer.querySelector<HTMLButtonElement>(
+        'button[aria-label="Hide keyframe"]'
+      );
+    expect(hideKeyframeButton).not.toBeNull();
+    expect(
+      keyframesContainer.querySelector('button[aria-label="Delete keyframe"]')
+    ).not.toBeNull();
+
+    act(() => {
+      hideKeyframeButton!.click();
+    });
+    const showKeyframeButton =
+      keyframesContainer.querySelector<HTMLButtonElement>(
+        'button[aria-label="Show keyframe"]'
+      );
+    expect(showKeyframeButton).not.toBeNull();
+    expect(showKeyframeButton!.getAttribute("aria-pressed")).toBe("true");
+  });
 });

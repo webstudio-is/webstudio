@@ -372,7 +372,7 @@ const parseStyleSourceTransferData = (
   const analyzedKeyframes = analyzeCssKeyframes(
     body,
     customProperties,
-    { preserveShorthandVariables: true },
+    { preserveShorthandVariables: true, preserveNonPixelWidth: true },
     ast
   );
   if (

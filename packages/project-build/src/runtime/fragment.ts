@@ -594,7 +594,10 @@ const setUnion = <Item>(current: Set<Item>, other: Set<Item>) => {
 export const extractWebstudioFragment = (
   data: Omit<WebstudioData, "pages">,
   rootInstanceId: string,
-  options: { unsetVariables?: Set<DataSource["id"]> } = {}
+  options: {
+    unsetVariables?: Set<DataSource["id"]>;
+    includeRootKeyframes?: boolean;
+  } = {}
 ): WebstudioFragment => {
   const {
     assets,
@@ -714,7 +717,10 @@ export const extractWebstudioFragment = (
 
   // Root keyframes live outside an instance subtree. Copy only definitions
   // referenced by the subtree's styles or embedded CSS.
-  if (fragmentInstanceIds.has(ROOT_INSTANCE_ID) === false) {
+  if (
+    options.includeRootKeyframes !== false &&
+    fragmentInstanceIds.has(ROOT_INSTANCE_ID) === false
+  ) {
     const referencedKeyframeNames = new Set<string>();
     for (const styleDecl of fragmentStyles) {
       for (const name of collectAnimationNamesInStyleValue(

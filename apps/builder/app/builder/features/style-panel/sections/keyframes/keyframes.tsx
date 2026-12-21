@@ -314,6 +314,7 @@ const GlobalKeyframeItem = ({
         buttons={
           <>
             <SmallToggleButton
+              aria-label={isHidden ? "Show keyframe" : "Hide keyframe"}
               variant="normal"
               pressed={isHidden}
               disabled={readonly || isLocal === false}
@@ -330,6 +331,7 @@ const GlobalKeyframeItem = ({
               }}
             />
             <SmallIconButton
+              aria-label="Delete keyframe"
               variant="destructive"
               disabled={readonly || isLocal === false}
               tabIndex={-1}
@@ -685,6 +687,7 @@ export const Section = () => {
             suffix={
               <SectionTitleButton
                 ref={addButtonRef}
+                aria-label="Add keyframe"
                 disabled={effectiveReadonly}
                 prefix={<PlusIcon />}
                 onClick={handleAdd}

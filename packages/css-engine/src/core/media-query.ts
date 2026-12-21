@@ -789,10 +789,7 @@ export const isStandaloneMediaQueryList = (condition: string): boolean => {
   return parsed !== undefined && parsed.wrappedAsFeature === false;
 };
 
-const serializeMediaCondition = (
-  node: MediaConditionNode,
-  wrapLogicalForAnd = false
-): string => {
+const serializeMediaInParens = (node: MediaConditionNode): string => {
   if (node.type === "feature") {
     return serializeMediaFeature(node.name, node.value);
   }
@@ -800,46 +797,50 @@ const serializeMediaCondition = (
     return node.text;
   }
   if (node.type === "not") {
-    const inner = serializeMediaCondition(node.operand, true);
-    const expr = `not ${inner}`;
-    return wrapLogicalForAnd ? `(${expr})` : expr;
+    return `(not ${serializeMediaInParens(node.operand)})`;
   }
   const serialized = node.operands
-    .map((operand) => serializeMediaCondition(operand, true))
+    .map((operand) => serializeMediaInParens(operand))
     .join(` ${node.operator} `);
-  return wrapLogicalForAnd && node.operator !== "and"
-    ? `(${serialized})`
-    : serialized;
+  return `(${serialized})`;
+};
+
+const serializeMediaConditionAfterAnd = (node: MediaConditionNode): string => {
+  if (node.type === "logical" && node.operator === "and") {
+    return node.operands
+      .map((operand) => serializeMediaInParens(operand))
+      .join(" and ");
+  }
+  return serializeMediaInParens(node);
 };
 
 const formatStandaloneQueryWithMediaType = (
   query: MediaQueryNode,
-  mediaType: string
+  normalizedTarget: string
 ): string => {
-  const normalizedTarget = mediaType.toLowerCase();
   if (query.mediaType === null) {
     if (query.condition === null) {
-      return mediaType;
+      return normalizedTarget;
     }
     if (query.modifier === "not") {
-      return `${mediaType} and (not ${serializeMediaCondition(query.condition, true)})`;
+      return `${normalizedTarget} and (not ${serializeMediaInParens(query.condition)})`;
     }
-    return `${mediaType} and ${serializeMediaCondition(query.condition, true)}`;
+    return `${normalizedTarget} and ${serializeMediaConditionAfterAnd(query.condition)}`;
   }
   const normalizedQueryType = query.mediaType.toLowerCase();
   if (query.modifier === "not") {
-    if (normalizedQueryType === "all") {
-      return "not all";
-    }
-    if (normalizedQueryType === normalizedTarget) {
-      // Intersecting `mediaType` with `not mediaType and C` is only true when
-      // `mediaType` matches and `C` does not match.
+    if (
+      normalizedQueryType === "all" ||
+      normalizedQueryType === normalizedTarget
+    ) {
+      // Intersecting `mediaType` with `not all and C` or `not mediaType and C`
+      // is only true when `mediaType` matches and `C` does not match.
       return query.condition === null
         ? "not all"
-        : `${mediaType} and (not ${serializeMediaCondition(query.condition, true)})`;
+        : `${normalizedTarget} and (not ${serializeMediaInParens(query.condition)})`;
     }
     // `not otherType` is always true for `mediaType` (e.g. `screen` + `not print`).
-    return mediaType;
+    return normalizedTarget;
   }
   if (
     normalizedQueryType !== "all" &&
@@ -847,26 +848,32 @@ const formatStandaloneQueryWithMediaType = (
   ) {
     return "not all";
   }
-  const prefix = query.modifier === "only" ? `only ${mediaType}` : mediaType;
+  const prefix =
+    query.modifier === "only" ? `only ${normalizedTarget}` : normalizedTarget;
   if (query.condition === null) {
     return prefix;
   }
-  return `${prefix} and ${serializeMediaCondition(query.condition, true)}`;
+  return `${prefix} and ${serializeMediaConditionAfterAnd(query.condition)}`;
 };
 
 export const formatMediaRuleQuery = (
   condition: string,
   mediaType = "all"
 ): string => {
-  if (mediaType.toLowerCase() === "not all") {
+  const normalizedMediaType = mediaType.trim().toLowerCase();
+  if (normalizedMediaType === "not all") {
     return "not all";
   }
-  if (mediaType === "all" && isStandaloneMediaQueryList(condition)) {
+  if (normalizedMediaType === "all" && isStandaloneMediaQueryList(condition)) {
     return condition;
   }
   const normalized = condition.trim();
   const parsed = parseMediaQueryCondition(condition);
-  if (mediaType !== "all" && parsed !== undefined && !parsed.wrappedAsFeature) {
+  if (
+    normalizedMediaType !== "all" &&
+    parsed !== undefined &&
+    !parsed.wrappedAsFeature
+  ) {
     if (parsed.queries.length === 1) {
       const [onlyQuery] = parsed.queries;
       if (onlyQuery.mediaType === null) {
@@ -874,24 +881,26 @@ export const formatMediaRuleQuery = (
           onlyQuery.modifier === "not" ||
           onlyQuery.condition?.type === "not"
         ) {
-          return `${mediaType} and (${normalized})`;
+          return `${normalizedMediaType} and (${normalized})`;
         }
         if (
           onlyQuery.condition?.type === "feature" ||
           (onlyQuery.condition?.type === "logical" &&
             onlyQuery.condition.operator === "and")
         ) {
-          return `${mediaType} and ${normalized}`;
+          return `${normalizedMediaType} and ${normalized}`;
         }
       } else if (
         onlyQuery.modifier !== "not" &&
-        onlyQuery.mediaType.toLowerCase() === mediaType.toLowerCase()
+        onlyQuery.mediaType.toLowerCase() === normalizedMediaType
       ) {
         return normalized;
       }
     }
     return parsed.queries
-      .map((query) => formatStandaloneQueryWithMediaType(query, mediaType))
+      .map((query) =>
+        formatStandaloneQueryWithMediaType(query, normalizedMediaType)
+      )
       .join(", ");
   }
   if (
@@ -900,10 +909,10 @@ export const formatMediaRuleQuery = (
   ) {
     const bareAnd = tryParseBareAndFeatures(normalized);
     if (bareAnd !== undefined) {
-      return mediaType === "all"
+      return normalizedMediaType === "all"
         ? bareAnd.formatted
-        : `${mediaType} and ${bareAnd.formatted}`;
+        : `${normalizedMediaType} and ${bareAnd.formatted}`;
     }
   }
-  return `${mediaType} and (${condition})`;
+  return `${normalizedMediaType} and (${condition})`;
 };
