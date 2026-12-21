@@ -77,7 +77,19 @@ export const loadById = async (projectId: string, context: AppContext) => {
     .from("Project")
     .select(
       `
-        *,
+        id,
+        createdAt,
+        title,
+        tags,
+        domain,
+        userId,
+        workspaceId,
+        isDeleted,
+        previewImageAssetId,
+        marketplaceApprovalStatus,
+        marketplaceProduct,
+        lastBuildSnapshotGcAt,
+        buildSnapshotGcCursor,
         previewImageAsset:Asset (*),
         latestBuildVirtual(*),
         latestStaticBuild:LatestStaticBuildPerProject (*),

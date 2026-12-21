@@ -123,6 +123,7 @@ beforeEach(() => {
     isDeleted: false,
     previewImageAsset: null,
     marketplaceApprovalStatus: "PENDING",
+    marketplaceProduct: "{}",
     latestStaticBuild: null,
     domainsVirtual: [],
     latestBuildVirtual: null,
