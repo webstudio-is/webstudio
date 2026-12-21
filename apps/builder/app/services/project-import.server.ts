@@ -430,7 +430,7 @@ export const importPublishedProjectBundle = async (
         ...buildUpdate,
         marketplaceProduct,
       }),
-      commit: async (snapshotKey) => {
+      commit: async (snapshotId) => {
         const update = await ctx.postgrest.client
           .from("Build")
           .update(
@@ -438,7 +438,8 @@ export const importPublishedProjectBundle = async (
               version: nextVersion,
               lastTransactionId,
               updatedAt,
-              snapshotKey,
+              snapshotId,
+              snapshotKey: null,
               marketplaceProduct,
             },
             { count: "exact" }
@@ -457,7 +458,7 @@ export const importPublishedProjectBundle = async (
   } else {
     const dbBuildUpdate =
       buildStorage !== undefined && buildStorage.writeEnabled === false
-        ? { ...buildUpdate, snapshotKey: null }
+        ? { ...buildUpdate, snapshotId: null, snapshotKey: null }
         : buildUpdate;
     const update = await ctx.postgrest.client
       .from("Build")

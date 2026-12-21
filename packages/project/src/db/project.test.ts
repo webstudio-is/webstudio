@@ -194,7 +194,12 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
     const projects3 = new Map<string, { id: string; userId: string | null }>();
     const builds3 = new Map<
       string,
-      { id: string; projectId: string; snapshotKey: string | null }
+      {
+        id: string;
+        projectId: string;
+        snapshotId: string | null;
+        snapshotKey: string | null;
+      }
     >();
     server.use(
       db.head("Project", () => empty({ headers: { "Content-Range": "*/0" } })),
@@ -207,11 +212,13 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
         const body = (await request.json()) as {
           id: string;
           projectId: string;
+          snapshotId?: string | null;
           snapshotKey?: string | null;
         };
         builds3.set(body.id, {
           id: body.id,
           projectId: body.projectId,
+          snapshotId: body.snapshotId ?? null,
           snapshotKey: body.snapshotKey ?? null,
         });
         return empty({ status: 201 });
@@ -293,7 +300,12 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
     const projects = new Map<string, { id: string; userId: string | null }>();
     const builds = new Map<
       string,
-      { id: string; projectId: string; snapshotKey: string | null }
+      {
+        id: string;
+        projectId: string;
+        snapshotId: string | null;
+        snapshotKey: string | null;
+      }
     >();
     server.use(
       db.head("Project", () => empty({ headers: { "Content-Range": "*/0" } })),
@@ -306,11 +318,13 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
         const body = (await request.json()) as {
           id: string;
           projectId: string;
+          snapshotId?: string | null;
           snapshotKey?: string | null;
         };
         builds.set(body.id, {
           id: body.id,
           projectId: body.projectId,
+          snapshotId: body.snapshotId ?? null,
           snapshotKey: body.snapshotKey ?? null,
         });
         return empty({ status: 201 });
@@ -366,7 +380,12 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
     const projects = new Map<string, { id: string; userId: string | null }>();
     const builds = new Map<
       string,
-      { id: string; projectId: string; snapshotKey: string | null }
+      {
+        id: string;
+        projectId: string;
+        snapshotId: string | null;
+        snapshotKey: string | null;
+      }
     >();
     let buildProbeCalls = 0;
 
@@ -382,11 +401,13 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
         const body = (await request.json()) as {
           id: string;
           projectId: string;
+          snapshotId?: string | null;
           snapshotKey?: string | null;
         };
         builds.set(body.id, {
           id: body.id,
           projectId: body.projectId,
+          snapshotId: body.snapshotId ?? null,
           snapshotKey: body.snapshotKey ?? null,
         });
         return json({ message: "Gateway Timeout" }, { status: 504 });
@@ -473,7 +494,12 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
     const projects1 = new Map<string, { id: string; userId: string | null }>();
     const builds1 = new Map<
       string,
-      { id: string; projectId: string; snapshotKey: string | null }
+      {
+        id: string;
+        projectId: string;
+        snapshotId: string | null;
+        snapshotKey: string | null;
+      }
     >();
     let buildDeletes1 = 0;
     let projectDeletes1 = 0;
@@ -489,11 +515,13 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
         const body = (await request.json()) as {
           id: string;
           projectId: string;
+          snapshotId?: string | null;
           snapshotKey?: string | null;
         };
         builds1.set(body.id, {
           id: body.id,
           projectId: body.projectId,
+          snapshotId: body.snapshotId ?? null,
           snapshotKey: body.snapshotKey ?? null,
         });
         return json({ message: "Gateway Timeout" }, { status: 504 });
@@ -535,7 +563,12 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
     const projects2 = new Map<string, { id: string; userId: string | null }>();
     const builds2 = new Map<
       string,
-      { id: string; projectId: string; snapshotKey: string | null }
+      {
+        id: string;
+        projectId: string;
+        snapshotId: string | null;
+        snapshotKey: string | null;
+      }
     >();
     let buildDeletes2 = 0;
     let projectDeletes2 = 0;
@@ -551,11 +584,13 @@ describe("create — maxProjectsAllowedPerUser guard", () => {
         const body = (await request.json()) as {
           id: string;
           projectId: string;
+          snapshotId?: string | null;
           snapshotKey?: string | null;
         };
         builds2.set(body.id, {
           id: body.id,
           projectId: body.projectId,
+          snapshotId: body.snapshotId ?? null,
           snapshotKey: body.snapshotKey ?? null,
         });
         return empty({ status: 201 });
@@ -665,9 +700,12 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
   });
   afterEach(() => vi.restoreAllMocks());
 
+  const uuidPattern =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
   const createMigratedSourceSetup = async () => {
     const store = createMemoryJsonObjectStore();
-    const sourceKey = "builds/source-build/v4/tx-4.json";
+    const sourceSnapshotId = "00000000-0000-4000-8000-111111111111";
     const sourcePayload = {
       ...COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
       pages: '{"homePage":{"id":"home-source"}}',
@@ -682,7 +720,7 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
       version: 4,
       lastTransactionId: "tx-4",
       payload: sourcePayload,
-      snapshotKey: sourceKey,
+      snapshotId: sourceSnapshotId,
       runPostCommitGc: false,
       commit: async () => ({ error: null, committed: true }),
     });
@@ -692,7 +730,8 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
       projectId: "source-proj",
       version: 4,
       lastTransactionId: "tx-4" as string | null,
-      snapshotKey: sourceKey,
+      snapshotId: sourceSnapshotId as string | null,
+      snapshotKey: null as string | null,
       deployment: null,
       publishStatus: "PENDING",
       isCleaned: false,
@@ -702,11 +741,11 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
       marketplaceProduct: sourcePayload.marketplaceProduct,
     };
 
-    return { store, sourceKey, sourcePayload, sourceBuildRow };
+    return { store, sourceSnapshotId, sourcePayload, sourceBuildRow };
   };
 
-  test("clones a migrated SQL-cleaned Build in ONE atomic clone_project RPC after staging verified R2 snapshot", async () => {
-    const { store, sourceKey, sourcePayload, sourceBuildRow } =
+  test("clones a migrated SQL-cleaned Build in ONE atomic clone_project RPC after staging verified R2 snapshotId", async () => {
+    const { store, sourceSnapshotId, sourcePayload, sourceBuildRow } =
       await createMigratedSourceSetup();
 
     let clonedBuildRow: typeof sourceBuildRow | undefined;
@@ -731,18 +770,26 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
         const body = (await request.json()) as {
           target_project_id: string;
           target_build_id: string;
-          target_snapshot_key: string;
+          target_snapshot_id: string;
+          target_snapshot_key?: string;
           target_payload?: { marketplaceProduct?: string };
         };
-        // Snapshot MUST already exist in R2 before clone_project is invoked
-        expect(store.objects.has(body.target_snapshot_key)).toBe(true);
+        expect(body.target_snapshot_id).toMatch(uuidPattern);
+        expect(body.target_snapshot_key).toBeUndefined();
+        // Snapshot MUST already exist in R2 under target project prefix before clone_project is invoked
+        expect(
+          store.objects.has(
+            `builds/${body.target_project_id}/${body.target_snapshot_id}.json`
+          )
+        ).toBe(true);
         clonedBuildRow = {
           ...sourceBuildRow,
           id: body.target_build_id,
           projectId: body.target_project_id,
           version: 0,
           lastTransactionId: null,
-          snapshotKey: body.target_snapshot_key,
+          snapshotId: body.target_snapshot_id,
+          snapshotKey: null,
           marketplaceProduct: body.target_payload?.marketplaceProduct ?? "{}",
         };
         return json({
@@ -773,14 +820,14 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
     expect(buildPatchCalls).toBe(0);
     expect(clonedBuildRow).toBeDefined();
     expect(result).toEqual({ id: clonedBuildRow!.projectId });
-    expect(clonedBuildRow!.snapshotKey).toBeTruthy();
-    expect(clonedBuildRow!.snapshotKey).not.toBe(sourceKey);
-    expect(clonedBuildRow!.snapshotKey).toMatch(
-      new RegExp(
-        `^builds/${clonedBuildRow!.projectId}/${clonedBuildRow!.id}/000000000000/[0-9a-f]{8}\\.json$`
+    expect(clonedBuildRow!.snapshotId).toMatch(uuidPattern);
+    expect(clonedBuildRow!.snapshotId).not.toBe(sourceSnapshotId);
+    expect(clonedBuildRow!.snapshotKey).toBeNull();
+    expect(
+      store.objects.has(
+        `builds/${clonedBuildRow!.projectId}/${clonedBuildRow!.snapshotId}.json`
       )
-    );
-    expect(clonedBuildRow!.snapshotKey).not.toContain("source-proj");
+    ).toBe(true);
     expect(clonedBuildRow!.marketplaceProduct).toBe(
       sourcePayload.marketplaceProduct
     );
@@ -855,7 +902,7 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
         const body = (await request.json()) as {
           target_project_id: string;
           target_build_id: string;
-          target_snapshot_key: string;
+          target_snapshot_id: string;
         };
         committedClonedBuild = {
           ...sourceBuildRow,
@@ -863,7 +910,8 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
           projectId: body.target_project_id,
           version: 0,
           lastTransactionId: null,
-          snapshotKey: body.target_snapshot_key,
+          snapshotId: body.target_snapshot_id,
+          snapshotKey: null,
         };
         return json({ message: "502 after clone commit" }, { status: 502 });
       })
@@ -880,12 +928,16 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
     const recovered = await clone({ projectId: "source-proj" }, okCtx, okCtx);
     expect(committedClonedBuild).toBeDefined();
     expect(recovered).toEqual({ id: committedClonedBuild!.projectId });
-    expect(store.objects.has(committedClonedBuild!.snapshotKey!)).toBe(true);
+    expect(
+      store.objects.has(
+        `builds/${committedClonedBuild!.projectId}/${committedClonedBuild!.snapshotId}.json`
+      )
+    ).toBe(true);
   });
 
-  test("restoreDevelopmentBuild stages verified snapshot before single atomic CAS with monotonic version and protects against R2 failure and commit uncertainty", async () => {
+  test("restoreDevelopmentBuild stages verified snapshotId before single atomic CAS with monotonic version and protects against R2 failure and commit uncertainty", async () => {
     const store = createMemoryJsonObjectStore();
-    const prodKey = "builds/prod-build/v2/tx-2.json";
+    const prodSnapshotId = "00000000-0000-4000-8000-222222222222";
     const prodPayload = {
       ...COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
       pages: '{"homePage":{"id":"restored-home"}}',
@@ -900,7 +952,7 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
       version: 2,
       lastTransactionId: "tx-2",
       payload: prodPayload,
-      snapshotKey: prodKey,
+      snapshotId: prodSnapshotId,
       runPostCommitGc: false,
       commit: async () => ({ error: null, committed: true }),
     });
@@ -910,7 +962,8 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
       projectId: "proj-1",
       version: 2,
       lastTransactionId: "tx-2",
-      snapshotKey: prodKey,
+      snapshotId: prodSnapshotId as string | null,
+      snapshotKey: null as string | null,
       deployment: '{"destination":"saas","domains":["example.com"]}',
       publishStatus: "PUBLISHED",
       isCleaned: false,
@@ -925,7 +978,10 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
       id: "dev-build",
       version: 5,
       lastTransactionId: "tx-5",
-      snapshotKey: "builds/dev-build/v5/tx-5.json",
+      snapshotId: null as string | null,
+      snapshotKey: "builds/proj-1/dev-build/000000000005/abcd1234.json" as
+        | string
+        | null,
       deployment: null as string | null,
     };
 
@@ -947,8 +1003,11 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
       db.patch("Build", async ({ request }) => {
         const patch = (await request.json()) as Partial<typeof devRow>;
         // Candidate snapshot MUST already exist in R2 before Postgres CAS runs
-        expect(patch.snapshotKey).toBeTruthy();
-        expect(store.objects.has(patch.snapshotKey!)).toBe(true);
+        expect(patch.snapshotId).toMatch(uuidPattern);
+        expect(patch.snapshotKey).toBeNull();
+        expect(
+          store.objects.has(`builds/proj-1/${patch.snapshotId}.json`)
+        ).toBe(true);
         devRow = { ...devRow, ...patch };
         if (simulateUncertain502) {
           return json({ message: "502 after restore commit" }, { status: 502 });
@@ -980,8 +1039,9 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
     expect(devRow.version).toBe(5);
     expect(restoreRpcCalled).toBe(false);
 
-    // 2. Successful restore advances version monotonically (5 -> 6, NOT back to 2)
-    //    and recovers cleanly even when Postgres returns uncertain HTTP 502 after commit
+    // 2. Successful restore advances version monotonically (5 -> 6, NOT back to 2),
+    //    replaces legacy dev snapshotKey with opaque snapshotId, and recovers cleanly
+    //    even when Postgres returns uncertain HTTP 502 after commit
     simulateUncertain502 = true;
     const okCtx = {
       ...createContext(),
@@ -999,11 +1059,12 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
     expect(restored).toEqual({ success: true });
     expect(restoreRpcCalled).toBe(false);
     expect(devRow.version).toBe(6);
-    expect(devRow.snapshotKey).not.toBe(prodKey);
-    expect(devRow.snapshotKey).toMatch(
-      /^builds\/proj-1\/dev-build\/000000000006\/[0-9a-f]{8}\.json$/
+    expect(devRow.snapshotId).toMatch(uuidPattern);
+    expect(devRow.snapshotId).not.toBe(prodSnapshotId);
+    expect(devRow.snapshotKey).toBeNull();
+    expect(store.objects.has(`builds/proj-1/${devRow.snapshotId}.json`)).toBe(
+      true
     );
-    expect(store.objects.has(devRow.snapshotKey!)).toBe(true);
 
     // Restored dev snapshot verifies cleanly against devRow (buildId="dev-build", version=6)
     const resolvedDev = await resolveBuildRowPayload(
@@ -1012,5 +1073,81 @@ describe("clone & restore — atomic Build snapshot adoption and crash-gap prote
     );
     expect(resolvedDev.pages).toBe(prodPayload.pages);
     expect(resolvedDev.instances).toBe(prodPayload.instances);
+  });
+
+  test("clones a legacy full-key snapshotKey source Build into a minimal snapshotId (and materializes SQL in read-only rollback mode)", async () => {
+    const { store, sourceSnapshotId, sourcePayload, sourceBuildRow } =
+      await createMigratedSourceSetup();
+    const legacyKey =
+      "builds/source-proj/source-build/000000000004/1234abcd.json";
+    const raw = store.objects.get(
+      `builds/source-proj/${sourceSnapshotId}.json`
+    )!;
+    store.objects.clear();
+    store.objects.set(legacyKey, raw);
+
+    const legacySourceRow = {
+      ...sourceBuildRow,
+      snapshotId: null,
+      snapshotKey: legacyKey,
+    };
+
+    const rpcPayloads: Array<Record<string, unknown>> = [];
+    server.use(
+      db.get("Project", () =>
+        json([
+          {
+            id: "source-proj",
+            title: "Source",
+            userId: "owner-1",
+            workspaceId: null,
+            domain: "source",
+            isDeleted: false,
+            latestStaticBuild: [],
+          },
+        ])
+      ),
+      db.get("Build", () => json([legacySourceRow])),
+      db.post("rpc/clone_project", async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        rpcPayloads.push(body);
+        return json({
+          id:
+            (body.target_project_id as string | undefined) ?? "cloned-ro-proj",
+          title: "Source (copy)",
+          userId: "owner-1",
+          workspaceId: null,
+          domain: "source-copy",
+          isDeleted: false,
+        });
+      })
+    );
+
+    // 1. Write-enabled destination stages new snapshotId under cloned project
+    const writeCtx = {
+      ...createContext(),
+      buildStorage: { store, writeEnabled: true, keyPrefix: "builds" },
+    } as unknown as AppContext;
+    await clone({ projectId: "source-proj" }, writeCtx, writeCtx);
+    expect(rpcPayloads[0]?.target_snapshot_id).toMatch(uuidPattern);
+    expect(rpcPayloads[0]?.target_snapshot_key).toBeUndefined();
+    expect(
+      store.objects.has(
+        `builds/${rpcPayloads[0]?.target_project_id}/${rpcPayloads[0]?.target_snapshot_id}.json`
+      )
+    ).toBe(true);
+
+    // 2. Read-only rollback mode materializes verified SQL payload via target_payload
+    const readOnlyCtx = {
+      ...createContext(),
+      buildStorage: { store, writeEnabled: false, keyPrefix: "builds" },
+    } as unknown as AppContext;
+    await clone({ projectId: "source-proj" }, readOnlyCtx, readOnlyCtx);
+    expect(rpcPayloads[1]?.target_snapshot_id).toBeUndefined();
+    expect(rpcPayloads[1]?.target_snapshot_key).toBeUndefined();
+    expect(rpcPayloads[1]?.target_payload).toMatchObject({
+      pages: sourcePayload.pages,
+      instances: sourcePayload.instances,
+    });
   });
 });

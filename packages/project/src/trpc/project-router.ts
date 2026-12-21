@@ -15,7 +15,9 @@ import {
   COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
   commitBuildSnapshotWrite,
   extractBuildPayloadColumns,
+  hasBuildSnapshotPointer,
   resolveBuildRowPayload,
+  resolveBuildSnapshotKey,
 } from "@webstudio-is/project-build/server";
 import { projectTitle } from "../shared/project-schema";
 import { marketplaceApprovalStatus } from "../shared/marketplace-schema";
@@ -224,7 +226,7 @@ export const projectRouter = router({
                 .eq("id", input.fromBuildId),
               ctx.postgrest.client
                 .from("Build")
-                .select("id, projectId, version, snapshotKey")
+                .select("id, projectId, version, snapshotId, snapshotKey")
                 .eq("projectId", input.projectId)
                 .is("deployment", null)
                 .order("createdAt", { ascending: false })
@@ -256,6 +258,9 @@ export const projectRouter = router({
             const updatedAt = new Date().toISOString();
 
             if (buildStorage.writeEnabled) {
+              const previousSnapshotKey = hasBuildSnapshotPointer(devBuild)
+                ? resolveBuildSnapshotKey(devBuild, buildStorage)
+                : undefined;
               const committed = await commitBuildSnapshotWrite({
                 context: ctx,
                 buildStorage,
@@ -264,7 +269,8 @@ export const projectRouter = router({
                 version: nextVersion,
                 lastTransactionId: null,
                 payload,
-                commit: async (key) => {
+                previousSnapshotKey,
+                commit: async (snapshotId) => {
                   const update = await ctx.postgrest.client
                     .from("Build")
                     .update(
@@ -274,7 +280,8 @@ export const projectRouter = router({
                         updatedAt,
                         ...COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
                         marketplaceProduct: payload.marketplaceProduct,
-                        snapshotKey: key,
+                        snapshotId,
+                        snapshotKey: null,
                       },
                       { count: "exact" }
                     )
@@ -300,6 +307,7 @@ export const projectRouter = router({
                     lastTransactionId: null,
                     updatedAt,
                     ...payload,
+                    snapshotId: null,
                     snapshotKey: null,
                   },
                   { count: "exact" }

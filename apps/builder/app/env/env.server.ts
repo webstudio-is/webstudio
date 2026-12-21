@@ -40,7 +40,11 @@ const environment = z.object({
   S3_BUCKET: z.string().optional(),
   S3_ACL: z.string().optional(),
 
-  // Opt-in staging Build snapshot object storage (never enabled in production)
+  // Opt-in staging Build snapshot object storage (never enabled in production).
+  // BUILD_S3_KEY_PREFIX is configurable per environment (default "builds"), but
+  // must remain immutable for an environment once any Build.snapshotId rows
+  // exist because snapshotId keys are derived as
+  // `{BUILD_S3_KEY_PREFIX}/{projectId}/{snapshotId}.json`.
   BUILD_STORAGE_ENABLED: z.enum(["true", "false"]).optional(),
   BUILD_S3_ENDPOINT: z.string().optional(),
   BUILD_S3_REGION: z.string().optional(),

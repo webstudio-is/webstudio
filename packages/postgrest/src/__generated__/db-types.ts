@@ -233,6 +233,7 @@ export type Database = {
           props: string;
           publishStatus: Database["public"]["Enums"]["PublishStatus"];
           resources: string;
+          snapshotId: string | null;
           snapshotKey: string | null;
           styles: string;
           styleSources: string;
@@ -256,6 +257,7 @@ export type Database = {
           props?: string;
           publishStatus?: Database["public"]["Enums"]["PublishStatus"];
           resources?: string;
+          snapshotId?: string | null;
           snapshotKey?: string | null;
           styles?: string;
           styleSources?: string;
@@ -279,6 +281,7 @@ export type Database = {
           props?: string;
           publishStatus?: Database["public"]["Enums"]["PublishStatus"];
           resources?: string;
+          snapshotId?: string | null;
           snapshotKey?: string | null;
           styles?: string;
           styleSources?: string;
@@ -1109,6 +1112,7 @@ export type Database = {
           target_build_id?: string;
           target_payload?: Json;
           target_project_id?: string;
+          target_snapshot_id?: string;
           target_snapshot_key?: string;
           title: string;
           user_id: string;

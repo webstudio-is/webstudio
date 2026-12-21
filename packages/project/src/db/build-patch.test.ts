@@ -51,6 +51,7 @@ const buildRow = {
   projectId: "project-1",
   version: 3,
   lastTransactionId: "previous-tx",
+  snapshotId: null,
   snapshotKey: null,
   isCleaned: null,
   publishStatus: "PUBLISHED" as const,
@@ -2068,10 +2069,17 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
       },
     }) as unknown as AppContext;
 
+  const uuidPattern =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
   test("recovers without deleting live R2 snapshot when PostgREST fails with uncertain error after Postgres committed", async () => {
     const store = createMemoryJsonObjectStore();
-    let currentRow: typeof buildRow & { snapshotKey: string | null } = {
+    let currentRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
+      snapshotKey: string | null;
+    } = {
       ...buildRow,
+      snapshotId: null,
       snapshotKey: null,
     };
     const context = createBuildStorageContext(store, true);
@@ -2098,8 +2106,11 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
     );
 
     expect(result).toEqual({ status: "ok", version: 4 });
-    expect(currentRow.snapshotKey).toBeTruthy();
-    expect(store.objects.has(currentRow.snapshotKey!)).toBe(true);
+    expect(currentRow.snapshotId).toMatch(uuidPattern);
+    expect(currentRow.snapshotKey).toBeNull();
+    expect(
+      store.objects.has(`builds/project-1/${currentRow.snapshotId}.json`)
+    ).toBe(true);
 
     const resolved = await resolveBuildRowPayload(
       currentRow,
@@ -2112,14 +2123,17 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
 
   test("preserves live production Build snapshot when uncertain PATCH error races with publish + later dev edit", async () => {
     const store = createMemoryJsonObjectStore();
-    let devRow: Omit<typeof buildRow, "snapshotKey"> & {
+    let devRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
       snapshotKey: string | null;
     } = {
       ...buildRow,
+      snapshotId: null,
       snapshotKey: null,
     };
     let prodRow:
-      | (Omit<typeof buildRow, "deployment" | "snapshotKey"> & {
+      | (Omit<typeof buildRow, "deployment" | "snapshotId" | "snapshotKey"> & {
+          snapshotId: string | null;
           snapshotKey: string | null;
           deployment: string;
         })
@@ -2142,15 +2156,16 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
       db.get("Build", () => json([devRow])),
       db.patch("Build", async ({ request }) => {
         const patch = (await request.json()) as Partial<typeof devRow>;
-        // 1. Timed-out write commits v4 with snapshotKey on devRow.
-        const committedKey = patch.snapshotKey!;
-        // 2. Concurrent publish copies committedKey onto a production Build row.
+        // 1. Timed-out write commits v4 with snapshotId on devRow.
+        const committedSnapshotId = patch.snapshotId!;
+        // 2. Concurrent publish copies committedSnapshotId onto a production Build row.
         prodRow = {
           ...buildRow,
           id: "build-prod-1",
           version: 4,
           lastTransactionId: "tx-published-4",
-          snapshotKey: committedKey,
+          snapshotId: committedSnapshotId,
+          snapshotKey: null,
           deployment: '{"destination":"saas","domains":["example.com"]}',
           props: "[]",
         };
@@ -2159,7 +2174,8 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
           ...devRow,
           version: 5,
           lastTransactionId: "tx-later-5",
-          snapshotKey: "builds/build-1/v5/later.json",
+          snapshotId: "00000000-0000-4000-8000-000000000005",
+          snapshotKey: null,
         };
         return json({ message: "Bad Gateway" }, { status: 502 });
       })
@@ -2179,7 +2195,9 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
 
     expect(deleteCalls).toBe(0);
     expect(prodRow).toBeDefined();
-    expect(store.objects.has(prodRow!.snapshotKey!)).toBe(true);
+    expect(
+      store.objects.has(`builds/project-1/${prodRow!.snapshotId}.json`)
+    ).toBe(true);
 
     // Production Build row still reads the committed v4 snapshot cleanly
     const resolvedProd = await resolveBuildRowPayload(
@@ -2194,8 +2212,12 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
   test("deletes only definitive CAS loser candidate and preserves winner snapshot", async () => {
     const store = createMemoryJsonObjectStore();
     const context = createBuildStorageContext(store, true);
-    let currentRow: typeof buildRow & { snapshotKey: string | null } = {
+    let currentRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
+      snapshotKey: string | null;
+    } = {
       ...buildRow,
+      snapshotId: null,
       snapshotKey: null,
     };
 
@@ -2253,10 +2275,13 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
 
     expect(winner.status).toBe("ok");
     expect(loser).toEqual(singlePlayerVersionMismatchResult);
-    expect(currentRow.snapshotKey).toBeTruthy();
+    expect(currentRow.snapshotId).toMatch(uuidPattern);
+    expect(currentRow.snapshotKey).toBeNull();
     // Only the winner's snapshot remains in R2; loser's candidate was cleaned up
     expect(store.objects.size).toBe(1);
-    expect(store.objects.has(currentRow.snapshotKey!)).toBe(true);
+    expect(
+      store.objects.has(`builds/project-1/${currentRow.snapshotId}.json`)
+    ).toBe(true);
   });
 
   test("stages and verifies R2 candidate BEFORE asset and asset-folder mutations so R2 failure creates zero side effects", async () => {
@@ -2367,8 +2392,12 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
   test("preserves one-slot lastTransactionId dedupe on immediate retry and returns version_mismatched after a newer transaction", async () => {
     const store = createMemoryJsonObjectStore();
     const context = createBuildStorageContext(store, true);
-    let currentRow: typeof buildRow & { snapshotKey: string | null } = {
+    let currentRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
+      snapshotKey: string | null;
+    } = {
       ...buildRow,
+      snapshotId: null,
       snapshotKey: null,
     };
 
@@ -2462,8 +2491,12 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
   test("does not report a committed Build save as failed if post-commit updatePreviewImage fails", async () => {
     const store = createMemoryJsonObjectStore();
     const context = createBuildStorageContext(store, true);
-    let currentRow: typeof buildRow & { snapshotKey: string | null } = {
+    let currentRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
+      snapshotKey: string | null;
+    } = {
       ...buildRow,
+      snapshotId: null,
       snapshotKey: null,
     };
 
@@ -2510,30 +2543,41 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
     );
 
     expect(result).toEqual({ status: "ok", version: 4 });
-    expect(currentRow.snapshotKey).toBeTruthy();
-    expect(store.objects.has(currentRow.snapshotKey!)).toBe(true);
+    expect(currentRow.snapshotId).toMatch(uuidPattern);
+    expect(currentRow.snapshotKey).toBeNull();
+    expect(
+      store.objects.has(`builds/project-1/${currentRow.snapshotId}.json`)
+    ).toBe(true);
   });
 
-  test("commits project-scoped key, runs bounded post-commit GC preserving dev+prod references and 24h grace window, and never fails save on GC error", async () => {
+  test("commits minimal snapshotId with project-scoped key, runs bounded post-commit GC preserving dev+prod references and 24h grace window, and never fails save on GC error", async () => {
     const store = createMemoryJsonObjectStore();
     const oldDate = new Date(Date.now() - 48 * 60 * 60 * 1000);
     const recentDate = new Date(Date.now() - 2 * 60 * 60 * 1000);
 
     const oldOrphanKey = "builds/project-1/build-1/000000000001/11111111.json";
-    const prodReferencedKey =
+    const prodReferencedId = "00000000-0000-4000-8000-222222222222";
+    const prodReferencedKey = `builds/project-1/${prodReferencedId}.json`;
+    const legacyProdReferencedKey =
       "builds/project-1/build-1/000000000002/22222222.json";
     const recentOrphanKey =
-      "builds/project-1/build-1/000000000003/33333333.json";
+      "builds/project-1/00000000-0000-4000-8000-333333333333.json";
 
     await store.putIfAbsent(oldOrphanKey, "{}");
     store.lastModified.set(oldOrphanKey, oldDate);
     await store.putIfAbsent(prodReferencedKey, "{}");
     store.lastModified.set(prodReferencedKey, oldDate);
+    await store.putIfAbsent(legacyProdReferencedKey, "{}");
+    store.lastModified.set(legacyProdReferencedKey, oldDate);
     await store.putIfAbsent(recentOrphanKey, "{}");
     store.lastModified.set(recentOrphanKey, recentDate);
 
-    let currentRow: typeof buildRow & { snapshotKey: string | null } = {
+    let currentRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
+      snapshotKey: string | null;
+    } = {
       ...buildRow,
+      snapshotId: null,
       snapshotKey: null,
     };
     let failGcGate = false;
@@ -2542,10 +2586,23 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
       ownershipHandler,
       db.get("Build", ({ request }) => {
         const url = new URL(request.url);
-        if (url.searchParams.get("select") === "id,snapshotKey") {
+        if (url.searchParams.get("select") === "id,snapshotId,snapshotKey") {
           return json([
-            { id: "build-1", snapshotKey: currentRow.snapshotKey },
-            { id: "prod-build-1", snapshotKey: prodReferencedKey },
+            {
+              id: "build-1",
+              snapshotId: currentRow.snapshotId,
+              snapshotKey: currentRow.snapshotKey,
+            },
+            {
+              id: "prod-build-1",
+              snapshotId: prodReferencedId,
+              snapshotKey: null,
+            },
+            {
+              id: "prod-build-legacy",
+              snapshotId: null,
+              snapshotKey: legacyProdReferencedKey,
+            },
           ]);
         }
         return json([currentRow]);
@@ -2582,11 +2639,13 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
     );
 
     expect(first).toEqual({ status: "ok", version: 4 });
-    expect(currentRow.snapshotKey).toMatch(
-      /^builds\/project-1\/build-1\/000000000004\/[0-9a-f]{8}\.json$/
-    );
-    expect(store.objects.has(currentRow.snapshotKey!)).toBe(true);
+    expect(currentRow.snapshotId).toMatch(uuidPattern);
+    expect(currentRow.snapshotKey).toBeNull();
+    expect(
+      store.objects.has(`builds/project-1/${currentRow.snapshotId}.json`)
+    ).toBe(true);
     expect(store.objects.has(prodReferencedKey)).toBe(true);
+    expect(store.objects.has(legacyProdReferencedKey)).toBe(true);
     expect(store.objects.has(recentOrphanKey)).toBe(true);
     expect(store.objects.has(oldOrphanKey)).toBe(false);
 
@@ -2602,9 +2661,98 @@ describe("patchLoadedBuild — Build snapshot write-protocol fault injection", (
       context
     );
     expect(second).toEqual({ status: "ok", version: 5 });
-    expect(currentRow.snapshotKey).toMatch(
-      /^builds\/project-1\/build-1\/000000000005\/[0-9a-f]{8}\.json$/
+    expect(currentRow.snapshotId).toMatch(uuidPattern);
+    expect(currentRow.snapshotKey).toBeNull();
+    expect(
+      store.objects.has(`builds/project-1/${currentRow.snapshotId}.json`)
+    ).toBe(true);
+  });
+
+  test("editing a legacy full-key snapshotKey row upgrades it atomically to snapshotId + snapshotKey:null while preserving the old object", async () => {
+    const store = createMemoryJsonObjectStore();
+    const legacyKey = "builds/project-1/build-1/000000000003/abcdef01.json";
+    let currentRow: Omit<typeof buildRow, "snapshotId" | "snapshotKey"> & {
+      snapshotId: string | null;
+      snapshotKey: string | null;
+    } = {
+      ...buildRow,
+      snapshotId: null,
+      snapshotKey: null,
+    };
+
+    const writeCtx = createBuildStorageContext(store, true);
+    server.use(
+      ownershipHandler,
+      db.get("Build", () => json([currentRow])),
+      db.patch("Build", async ({ request }) => {
+        const patch = (await request.json()) as Partial<typeof currentRow>;
+        currentRow = { ...currentRow, ...patch };
+        return empty({ headers: { "Content-Range": "0-0/1" } });
+      })
     );
-    expect(store.objects.has(currentRow.snapshotKey!)).toBe(true);
+
+    // Seed a valid snapshot document at the legacy full key
+    const seeded = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 3,
+        transactions: [transaction({ id: "tx-seed" })],
+      },
+      writeCtx
+    );
+    expect(seeded).toEqual({ status: "ok", version: 4 });
+    const seededId = currentRow.snapshotId!;
+    const seededRaw = store.objects.get(`builds/project-1/${seededId}.json`)!;
+    store.objects.clear();
+    store.objects.set(legacyKey, seededRaw);
+    currentRow = {
+      ...currentRow,
+      snapshotId: null,
+      snapshotKey: legacyKey,
+      props: "[]",
+    };
+
+    // Next edit reads from legacyKey, writes new snapshotId, and atomically clears snapshotKey
+    const upgraded = await patchBuild(
+      {
+        buildId: "build-1",
+        projectId: "project-1",
+        clientVersion: 4,
+        transactions: [
+          transaction({
+            id: "tx-upgrade",
+            payload: [
+              {
+                namespace: "props",
+                patches: [
+                  {
+                    op: "replace",
+                    path: ["prop-1", "value"],
+                    value: "Upgraded from legacy key",
+                  },
+                ],
+              },
+            ],
+          }),
+        ],
+      },
+      writeCtx
+    );
+    expect(upgraded).toEqual({ status: "ok", version: 5 });
+    expect(currentRow.snapshotId).toMatch(uuidPattern);
+    expect(currentRow.snapshotKey).toBeNull();
+    expect(
+      store.objects.has(`builds/project-1/${currentRow.snapshotId}.json`)
+    ).toBe(true);
+    expect(store.objects.has(legacyKey)).toBe(true);
+
+    const resolved = await resolveBuildRowPayload(
+      currentRow,
+      writeCtx.buildStorage
+    );
+    expect(parseData<Prop>(resolved.props).get("prop-1")?.value).toBe(
+      "Upgraded from legacy key"
+    );
   });
 });

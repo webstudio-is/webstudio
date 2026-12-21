@@ -159,8 +159,9 @@ export const singlePlayerVersionMismatchResult = {
 
 export type PatchableBuildRow = Omit<
   Database["public"]["Tables"]["Build"]["Row"],
-  "snapshotKey"
+  "snapshotId" | "snapshotKey"
 > & {
+  snapshotId?: string | null;
   snapshotKey?: string | null;
 };
 

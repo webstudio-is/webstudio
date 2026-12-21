@@ -28,7 +28,7 @@ export const loader = async ({ request }: { request: Request }) => {
   const selectColumns =
     context.buildStorage === undefined
       ? "pages, updatedAt"
-      : "id, projectId, version, deployment, snapshotKey, pages, updatedAt";
+      : "id, projectId, version, deployment, snapshotId, snapshotKey, pages, updatedAt";
 
   const buildResult = await context.postgrest.client
     .from("Build")
@@ -46,6 +46,7 @@ export const loader = async ({ request }: { request: Request }) => {
     projectId?: string;
     version?: number;
     deployment?: string | null;
+    snapshotId?: string | null;
     snapshotKey?: string | null;
     pages: string;
     updatedAt: string;

@@ -236,7 +236,7 @@ export const loadDevBuildContentEngineDataByProjectId = async (
   const selectColumns =
     context.buildStorage === undefined
       ? "props,dataSources,resources"
-      : "id,projectId,version,deployment,snapshotKey,props,dataSources,resources";
+      : "id,projectId,version,deployment,snapshotId,snapshotKey,props,dataSources,resources";
   const query = context.postgrest.client
     .from("Build")
     .select(selectColumns)
@@ -259,6 +259,7 @@ export const loadDevBuildContentEngineDataByProjectId = async (
     projectId?: string;
     version?: number;
     deployment?: string | null;
+    snapshotId?: string | null;
     snapshotKey?: string | null;
   };
   const resolved =
@@ -362,11 +363,12 @@ export const createBuild = async (
       payload,
       beforeCommit: props.beforeCommit,
       runPostCommitGc: false,
-      commit: async (key) => {
+      commit: async (snapshotId) => {
         const newBuild = await context.postgrest.client.from("Build").insert({
           id: buildId,
           projectId: props.projectId,
-          snapshotKey: key,
+          snapshotId,
+          snapshotKey: null,
           ...COMPACT_CLEANED_BUILD_SQL_PAYLOAD,
         });
         return { error: newBuild.error, committed: newBuild.error === null };
@@ -551,7 +553,7 @@ export const createProductionBuild = async (
         const snapshotColumns =
           context.buildStorage === undefined
             ? "projectSettings,pages"
-            : "id,projectId,version,deployment,snapshotKey,projectSettings,pages";
+            : "id,projectId,version,deployment,snapshotId,snapshotKey,projectSettings,pages";
         const snapshot = await context.postgrest.client
           .from("Build")
           .select(snapshotColumns)
@@ -567,6 +569,7 @@ export const createProductionBuild = async (
           projectId?: string;
           version?: number;
           deployment?: string | null;
+          snapshotId?: string | null;
           snapshotKey?: string | null;
           projectSettings: string | null | undefined;
           pages: string;
@@ -580,6 +583,7 @@ export const createProductionBuild = async (
                   projectId: rawSavedBuild.projectId,
                   version: rawSavedBuild.version,
                   deployment: rawSavedBuild.deployment,
+                  snapshotId: rawSavedBuild.snapshotId,
                   snapshotKey: rawSavedBuild.snapshotKey,
                   pages: rawSavedBuild.pages,
                   projectSettings: rawSavedBuild.projectSettings ?? undefined,

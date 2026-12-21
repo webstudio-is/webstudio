@@ -14,9 +14,11 @@ import {
   commitBuildSnapshotWrite,
   createEmptyBuildSnapshotSyncState,
   extractBuildPayloadColumns,
+  hasBuildSnapshotPointer,
   loadRawDatabaseBuildRow,
   loadVerifiedBuildSnapshotForRow,
   migrateLegacyBuildToSnapshot,
+  resolveBuildSnapshotKey,
   type BuildRow,
   type BuildSnapshotDocument,
   type BuildSnapshotSyncState,
@@ -136,13 +138,21 @@ const commitSyncMetadataOnly = async ({
   row: BuildRow;
   payload: BuildSnapshotDocument["payload"];
   nextSync: BuildSnapshotSyncState;
-}): Promise<{ committed: boolean; version: number; snapshotKey?: string }> => {
+}): Promise<{
+  committed: boolean;
+  version: number;
+  snapshotId?: string;
+  snapshotKey?: string;
+}> => {
   const buildStorage = context.buildStorage;
   if (buildStorage === undefined || buildStorage.writeEnabled === false) {
     throw new Error("Build object storage writes are disabled");
   }
 
   const nextVersion = row.version + 1;
+  const previousSnapshotKey = hasBuildSnapshotPointer(row)
+    ? resolveBuildSnapshotKey(row, buildStorage)
+    : undefined;
   const result = await commitBuildSnapshotWrite({
     context,
     buildStorage,
@@ -152,13 +162,15 @@ const commitSyncMetadataOnly = async ({
     lastTransactionId: row.lastTransactionId,
     payload,
     sync: nextSync,
-    commit: async (key) => {
+    previousSnapshotKey,
+    commit: async (snapshotId) => {
       const update = await context.postgrest.client
         .from("Build")
         .update(
           {
             version: nextVersion,
-            snapshotKey: key,
+            snapshotId,
+            snapshotKey: null,
             updatedAt: new Date().toISOString(),
           },
           { count: "exact" }
@@ -179,6 +191,7 @@ const commitSyncMetadataOnly = async ({
   return {
     committed: true,
     version: result.version,
+    snapshotId: result.snapshotId,
     snapshotKey: result.snapshotKey,
   };
 };
@@ -236,9 +249,14 @@ export const handleReplicachePush = async ({
       assertBuildBelongsToProject(row, projectId);
       latestCommittedVersion = row.version;
 
-      // Gradual migration: migrate legacy Postgres Build row into verified R2
-      // snapshot before advancing any Replicache mutation state.
-      if (row.snapshotKey === null || row.snapshotKey === undefined) {
+      // Gradual migration: convert legacy SQL rows or legacy full-key
+      // snapshotKey rows into opaque snapshotId pointers before advancing any
+      // Replicache mutation state.
+      if (
+        row.snapshotId === null ||
+        row.snapshotId === undefined ||
+        row.snapshotId === ""
+      ) {
         const migration = await migrateLegacyBuildToSnapshot({
           context,
           buildId,
@@ -556,10 +574,13 @@ export const handleReplicachePull = async ({
   assertBuildBelongsToProject(row, projectId);
 
   // If writeEnabled is active and the caller can edit, transparently migrate a
-  // legacy Postgres row into a confirmed R2 snapshot before returning a pointer.
-  // View-only pulls stay strictly read-only.
+  // legacy SQL row or legacy full-key snapshotKey row into an opaque
+  // snapshotId pointer before returning. View-only pulls stay strictly
+  // read-only and support reading snapshotId, legacy snapshotKey, or SQL.
   if (
-    (row.snapshotKey === null || row.snapshotKey === undefined) &&
+    (row.snapshotId === null ||
+      row.snapshotId === undefined ||
+      row.snapshotId === "") &&
     context.buildStorage?.writeEnabled
   ) {
     const canEdit = await authorizeProject.hasProjectPermit(
@@ -575,7 +596,9 @@ export const handleReplicachePull = async ({
         row = await loadRawDatabaseBuildRow(context, buildId);
         if (
           outcome.status !== "conflict" ||
-          (row.snapshotKey !== null && row.snapshotKey !== undefined)
+          (row.snapshotId !== null &&
+            row.snapshotId !== undefined &&
+            row.snapshotId !== "")
         ) {
           break;
         }

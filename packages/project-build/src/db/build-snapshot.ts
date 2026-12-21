@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Database } from "@webstudio-is/postgrest/index.server";
 import type {
   AppContext,
@@ -82,12 +82,18 @@ export type BuildSnapshotDocument = {
 
 export class BuildSnapshotUnavailableError extends Error {
   readonly code = "build_snapshot_unavailable";
+  readonly snapshotId?: string;
   readonly snapshotKey: string;
   readonly buildId: string;
 
   constructor(
     message: string,
-    details: { buildId: string; snapshotKey: string; cause?: unknown }
+    details: {
+      buildId: string;
+      snapshotKey: string;
+      snapshotId?: string;
+      cause?: unknown;
+    }
   ) {
     super(
       message,
@@ -96,6 +102,9 @@ export class BuildSnapshotUnavailableError extends Error {
     this.name = "BuildSnapshotUnavailableError";
     this.buildId = details.buildId;
     this.snapshotKey = details.snapshotKey;
+    if (details.snapshotId !== undefined) {
+      this.snapshotId = details.snapshotId;
+    }
   }
 }
 
@@ -169,9 +178,6 @@ const isCompactCleanedBuildSqlPayload = (row: BuildPayloadColumns): boolean =>
   );
 
 const SNAPSHOT_KEY_SEGMENT_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-const SNAPSHOT_ATTEMPT_ID_PATTERN = /^[0-9a-f]{8}$/;
-const SNAPSHOT_VERSION_DIGITS = 12;
-const MAX_SNAPSHOT_VERSION = 999_999_999_999;
 const MAX_SNAPSHOT_KEY_BYTES = 1024;
 
 const validateSnapshotKeySegment = (value: string, label: string): string => {
@@ -192,30 +198,7 @@ const normalizeSnapshotKeyPrefix = (prefix = "builds"): string => {
     .join("/");
 };
 
-const formatSnapshotVersion = (version: number): string => {
-  if (
-    !Number.isInteger(version) ||
-    !Number.isSafeInteger(version) ||
-    version < 0 ||
-    version > MAX_SNAPSHOT_VERSION
-  ) {
-    throw new RangeError(
-      `Invalid snapshot version "${version}"; expected integer between 0 and ${MAX_SNAPSHOT_VERSION}`
-    );
-  }
-  return String(version).padStart(SNAPSHOT_VERSION_DIGITS, "0");
-};
-
-const generateSnapshotAttemptId = (): string => randomBytes(4).toString("hex");
-
-const validateSnapshotAttemptId = (attemptId: string): string => {
-  if (!SNAPSHOT_ATTEMPT_ID_PATTERN.test(attemptId)) {
-    throw new Error(
-      `Invalid snapshot key attemptId "${attemptId}"; expected 8 lowercase hex characters`
-    );
-  }
-  return attemptId;
-};
+const generateBuildSnapshotId = (): string => randomUUID();
 
 const createProjectSnapshotsPrefix = ({
   prefix = "builds",
@@ -229,46 +212,29 @@ const createProjectSnapshotsPrefix = ({
   return `${basePrefix}/${validProjectId}/`;
 };
 
-const createBuildSnapshotsPrefix = ({
+/**
+ * Derives the canonical project-scoped immutable object key
+ * `{prefix}/{projectId}/{snapshotId}.json` from a Build row's `projectId` and
+ * opaque `snapshotId` (UUID).
+ *
+ * Because `Build.snapshotId` stores only the minimal opaque identifier and not
+ * the object path, `BUILD_S3_KEY_PREFIX` (`prefix`) must remain immutable for
+ * an environment once any `Build.snapshotId` rows exist. Changing the prefix
+ * later breaks dereferencing and GC live-key calculation for existing
+ * `snapshotId` rows (failing visibly with `BuildSnapshotUnavailableError`).
+ */
+const createBuildSnapshotKeyFromId = ({
   prefix = "builds",
   projectId,
-  buildId,
+  snapshotId,
 }: {
   prefix?: string;
   projectId: string;
-  buildId: string;
+  snapshotId: string;
 }): string => {
   const projectPrefix = createProjectSnapshotsPrefix({ prefix, projectId });
-  const validBuildId = validateSnapshotKeySegment(buildId, "buildId");
-  return `${projectPrefix}${validBuildId}/`;
-};
-
-/**
- * Generates an immutable project-scoped key with an 8-hex random attempt
- * suffix so concurrent writers or retries never share the same object key and
- * CAS-loser orphan cleanup cannot delete a winning writer's committed snapshot.
- */
-const createUniqueBuildSnapshotKey = ({
-  prefix = "builds",
-  projectId,
-  buildId,
-  version,
-  attemptId = generateSnapshotAttemptId(),
-}: {
-  prefix?: string;
-  projectId: string;
-  buildId: string;
-  version: number;
-  attemptId?: string;
-}): string => {
-  const buildPrefix = createBuildSnapshotsPrefix({
-    prefix,
-    projectId,
-    buildId,
-  });
-  const versionSegment = formatSnapshotVersion(version);
-  const validAttemptId = validateSnapshotAttemptId(attemptId);
-  const key = `${buildPrefix}${versionSegment}/${validAttemptId}.json`;
+  const validSnapshotId = validateSnapshotKeySegment(snapshotId, "snapshotId");
+  const key = `${projectPrefix}${validSnapshotId}.json`;
   if (Buffer.byteLength(key, "utf8") > MAX_SNAPSHOT_KEY_BYTES) {
     throw new Error(
       `Snapshot key exceeds maximum length of ${MAX_SNAPSHOT_KEY_BYTES} UTF-8 bytes`
@@ -660,6 +626,7 @@ type AuthoritativeBuildPointer = {
   projectId: string;
   version: number;
   lastTransactionId: string | null;
+  snapshotId: string | null;
   snapshotKey: string | null;
 };
 
@@ -673,7 +640,9 @@ const probeAuthoritativeBuildPointer = async ({
   try {
     const result = await context.postgrest.client
       .from("Build")
-      .select("id, projectId, version, lastTransactionId, snapshotKey")
+      .select(
+        "id, projectId, version, lastTransactionId, snapshotId, snapshotKey"
+      )
       .eq("id", buildId);
     if (
       result.error ||
@@ -688,6 +657,7 @@ const probeAuthoritativeBuildPointer = async ({
       projectId: String(row.projectId),
       version: Number(row.version),
       lastTransactionId: row.lastTransactionId ?? null,
+      snapshotId: row.snapshotId ?? null,
       snapshotKey: row.snapshotKey ?? null,
     };
   } catch {
@@ -707,6 +677,7 @@ export type BuildSnapshotCommitOutcome<TCommitData = undefined> = {
 export type BuildSnapshotWriteResult<TCommitData = undefined> =
   | {
       status: "committed";
+      snapshotId: string;
       snapshotKey: string;
       version: number;
       recovered: boolean;
@@ -756,9 +727,11 @@ export type BuildSnapshotGcResult = {
 const loadLiveProjectSnapshotKeys = async ({
   context,
   projectId,
+  keyPrefix,
 }: {
   context: AppContext;
   projectId: string;
+  keyPrefix: string;
 }): Promise<Set<string>> => {
   const liveKeys = new Set<string>();
   let afterId: string | undefined;
@@ -770,9 +743,9 @@ const loadLiveProjectSnapshotKeys = async ({
   ) {
     let query = context.postgrest.client
       .from("Build")
-      .select("id, snapshotKey", { count: "exact" })
+      .select("id, snapshotId, snapshotKey", { count: "exact" })
       .eq("projectId", projectId)
-      .not("snapshotKey", "is", null)
+      .or("snapshotId.not.is.null,snapshotKey.not.is.null")
       .order("id", { ascending: true })
       .limit(LIVE_SNAPSHOT_KEYS_PAGE_SIZE);
     if (afterId !== undefined) {
@@ -786,6 +759,15 @@ const loadLiveProjectSnapshotKeys = async ({
 
     const rows = Array.isArray(result.data) ? result.data : [];
     for (const row of rows) {
+      if (typeof row.snapshotId === "string" && row.snapshotId.length > 0) {
+        liveKeys.add(
+          createBuildSnapshotKeyFromId({
+            prefix: keyPrefix,
+            projectId,
+            snapshotId: row.snapshotId,
+          })
+        );
+      }
       if (typeof row.snapshotKey === "string" && row.snapshotKey.length > 0) {
         liveKeys.add(row.snapshotKey);
       }
@@ -801,7 +783,7 @@ const loadLiveProjectSnapshotKeys = async ({
     if (rows.length === 0) {
       if (remainingCount !== undefined && remainingCount > 0) {
         throw new Error(
-          `Incomplete live Build snapshotKey scan for project "${projectId}" (expected ${remainingCount} remaining rows, got 0)`
+          `Incomplete live Build snapshot pointer scan for project "${projectId}" (expected ${remainingCount} remaining rows, got 0)`
         );
       }
       return liveKeys;
@@ -816,14 +798,14 @@ const loadLiveProjectSnapshotKeys = async ({
     const lastId = rows.at(-1)?.id;
     if (typeof lastId !== "string" || lastId.length === 0) {
       throw new Error(
-        `Missing Build.id while paginating live snapshot keys for project "${projectId}"`
+        `Missing Build.id while paginating live snapshot pointers for project "${projectId}"`
       );
     }
     afterId = lastId;
   }
 
   throw new Error(
-    `Live Build snapshotKey scan exceeded ${MAX_LIVE_SNAPSHOT_KEY_PAGES} pages for project "${projectId}"`
+    `Live Build snapshot pointer scan exceeded ${MAX_LIVE_SNAPSHOT_KEY_PAGES} pages for project "${projectId}"`
   );
 };
 
@@ -933,7 +915,11 @@ const runOpportunisticBuildSnapshotGc = async ({
 
     const liveKeys =
       page.entries.length > 0
-        ? await loadLiveProjectSnapshotKeys({ context, projectId })
+        ? await loadLiveProjectSnapshotKeys({
+            context,
+            projectId,
+            keyPrefix: buildStorage.keyPrefix,
+          })
         : new Set<string>();
     const protectedSet = new Set(protectedSnapshotKeys ?? []);
 
@@ -1026,7 +1012,8 @@ export const commitBuildSnapshotWrite = async <TCommitData = undefined>({
   lastTransactionId,
   payload,
   sync,
-  snapshotKey,
+  snapshotId,
+  previousSnapshotKey,
   beforeCommit,
   commit,
   runPostCommitGc = true,
@@ -1039,21 +1026,20 @@ export const commitBuildSnapshotWrite = async <TCommitData = undefined>({
   lastTransactionId: string | null;
   payload: BuildPayloadColumns;
   sync?: BuildSnapshotSyncState;
-  snapshotKey?: string;
+  snapshotId?: string;
+  previousSnapshotKey?: string;
   beforeCommit?: () => Promise<void>;
   commit: (
-    snapshotKey: string
+    snapshotId: string
   ) => Promise<BuildSnapshotCommitOutcome<TCommitData>>;
   runPostCommitGc?: boolean;
 }): Promise<BuildSnapshotWriteResult<TCommitData>> => {
-  const resolvedSnapshotKey =
-    snapshotKey ??
-    createUniqueBuildSnapshotKey({
-      prefix: buildStorage.keyPrefix,
-      projectId,
-      buildId,
-      version,
-    });
+  const resolvedSnapshotId = snapshotId ?? generateBuildSnapshotId();
+  const resolvedSnapshotKey = createBuildSnapshotKeyFromId({
+    prefix: buildStorage.keyPrefix,
+    projectId,
+    snapshotId: resolvedSnapshotId,
+  });
   const document = createBuildSnapshotDocument({
     buildId,
     projectId,
@@ -1093,18 +1079,23 @@ export const commitBuildSnapshotWrite = async <TCommitData = undefined>({
         context,
         buildStorage,
         projectId,
-        protectedSnapshotKeys: [resolvedSnapshotKey],
+        protectedSnapshotKeys:
+          previousSnapshotKey === undefined
+            ? [resolvedSnapshotKey]
+            : [resolvedSnapshotKey, previousSnapshotKey],
       });
     }
     return result.recovered
       ? {
           status: "committed",
+          snapshotId: resolvedSnapshotId,
           snapshotKey: resolvedSnapshotKey,
           version: result.committedVersion,
           recovered: true,
         }
       : {
           status: "committed",
+          snapshotId: resolvedSnapshotId,
           snapshotKey: resolvedSnapshotKey,
           version: result.committedVersion,
           recovered: false,
@@ -1115,7 +1106,7 @@ export const commitBuildSnapshotWrite = async <TCommitData = undefined>({
   let outcome: BuildSnapshotCommitOutcome<TCommitData> | undefined;
   let commitError: unknown;
   try {
-    outcome = await commit(resolvedSnapshotKey);
+    outcome = await commit(resolvedSnapshotId);
   } catch (error) {
     commitError = error;
   }
@@ -1156,7 +1147,7 @@ export const commitBuildSnapshotWrite = async <TCommitData = undefined>({
   // because the timed-out write may have committed, been adopted by a
   // production Build row, and then been superseded on the dev row before probe.
   const probed = await probeAuthoritativeBuildPointer({ context, buildId });
-  if (probed !== undefined && probed.snapshotKey === resolvedSnapshotKey) {
+  if (probed !== undefined && probed.snapshotId === resolvedSnapshotId) {
     return await finalizeCommit({
       committedVersion: probed.version,
       recovered: true,
@@ -1170,22 +1161,89 @@ export type BuildPointerIdentity = {
   projectId?: string;
   version?: number;
   deployment?: string | null;
+  snapshotId?: string | null;
   snapshotKey?: string | null;
+};
+
+export const hasBuildSnapshotPointer = (
+  row: Pick<BuildPointerIdentity, "snapshotId" | "snapshotKey">
+): boolean =>
+  (typeof row.snapshotId === "string" && row.snapshotId.length > 0) ||
+  (typeof row.snapshotKey === "string" && row.snapshotKey.length > 0);
+
+/**
+ * Resolves the authoritative R2 object key for a Build row:
+ * - Prefers `snapshotId` (deriving `{keyPrefix}/{projectId}/{snapshotId}.json`)
+ * - Falls back to legacy full-path `snapshotKey` during the transition period
+ * - Returns `undefined` when neither pointer is set (legacy SQL-backed Build)
+ * - Fails visibly with `BuildSnapshotUnavailableError` when a pointer is set
+ *   but object storage is unconfigured or `projectId` / `snapshotId` is invalid
+ */
+export const resolveBuildSnapshotKey = (
+  row: BuildPointerIdentity,
+  buildStorage: BuildStorageContext | undefined
+): string | undefined => {
+  const snapshotId = row.snapshotId;
+  if (typeof snapshotId === "string" && snapshotId.length > 0) {
+    if (buildStorage === undefined) {
+      throw new BuildSnapshotUnavailableError(
+        `Build "${row.id}" points to snapshotId "${snapshotId}", but Build object storage is not configured`,
+        { buildId: row.id, snapshotId, snapshotKey: snapshotId }
+      );
+    }
+    if (typeof row.projectId !== "string" || row.projectId.length === 0) {
+      throw new BuildSnapshotUnavailableError(
+        `Build "${row.id}" points to snapshotId "${snapshotId}", but projectId is required to derive its object key`,
+        { buildId: row.id, snapshotId, snapshotKey: snapshotId }
+      );
+    }
+    try {
+      return createBuildSnapshotKeyFromId({
+        prefix: buildStorage.keyPrefix,
+        projectId: row.projectId,
+        snapshotId,
+      });
+    } catch (error) {
+      throw new BuildSnapshotUnavailableError(
+        `Build "${row.id}" has invalid snapshotId "${snapshotId}"`,
+        { buildId: row.id, snapshotId, snapshotKey: snapshotId, cause: error }
+      );
+    }
+  }
+
+  const legacySnapshotKey = row.snapshotKey;
+  if (typeof legacySnapshotKey === "string" && legacySnapshotKey.length > 0) {
+    if (buildStorage === undefined) {
+      throw new BuildSnapshotUnavailableError(
+        `Build "${row.id}" points to snapshot "${legacySnapshotKey}", but Build object storage is not configured`,
+        { buildId: row.id, snapshotKey: legacySnapshotKey }
+      );
+    }
+    return legacySnapshotKey;
+  }
+
+  return undefined;
 };
 
 export const loadVerifiedBuildSnapshotForRow = async (
   row: BuildPointerIdentity,
   buildStorage: BuildStorageContext | undefined
 ): Promise<BuildSnapshotDocument | undefined> => {
-  const snapshotKey = row.snapshotKey;
-  if (snapshotKey === null || snapshotKey === undefined || snapshotKey === "") {
+  const snapshotKey = resolveBuildSnapshotKey(row, buildStorage);
+  if (snapshotKey === undefined) {
     return undefined;
   }
 
   if (buildStorage?.store === undefined) {
     throw new BuildSnapshotUnavailableError(
       `Build "${row.id}" points to snapshot "${snapshotKey}", but Build object storage is not configured`,
-      { buildId: row.id, snapshotKey }
+      {
+        buildId: row.id,
+        snapshotKey,
+        ...(typeof row.snapshotId === "string" && row.snapshotId.length > 0
+          ? { snapshotId: row.snapshotId }
+          : {}),
+      }
     );
   }
 
@@ -1214,7 +1272,7 @@ export const loadVerifiedBuildSnapshotForRow = async (
       projectId: row.projectId,
       version: row.version,
       // Production builds created by create_production_build_expected may share
-      // the immutable dev Build snapshotKey for the exact version published.
+      // the immutable dev Build snapshot pointer for the exact version published.
       requireMatchingBuildId: row.deployment === null,
     },
   });
@@ -1264,6 +1322,7 @@ export type MigrateBuildResult =
       status: "migrated" | "already_migrated" | "would_migrate";
       buildId: string;
       version: number;
+      snapshotId: string;
       snapshotKey: string;
     }
   | {
@@ -1289,16 +1348,23 @@ export const migrateLegacyBuildToSnapshot = async ({
   }
 
   const row = await loadRawDatabaseBuildRow(context, buildId);
-  if (row.snapshotKey !== null && row.snapshotKey !== undefined) {
+  if (typeof row.snapshotId === "string" && row.snapshotId.length > 0) {
     await loadVerifiedBuildSnapshotForRow(row, buildStorage);
     return {
       status: "already_migrated",
       buildId: row.id,
       version: row.version,
-      snapshotKey: row.snapshotKey,
+      snapshotId: row.snapshotId,
+      snapshotKey: resolveBuildSnapshotKey(row, buildStorage)!,
     };
   }
-  if (row.isCleaned === true) {
+
+  const legacySnapshotKey =
+    typeof row.snapshotKey === "string" && row.snapshotKey.length > 0
+      ? row.snapshotKey
+      : undefined;
+
+  if (legacySnapshotKey === undefined && row.isCleaned === true) {
     return {
       status: "skipped_cleaned",
       buildId: row.id,
@@ -1306,17 +1372,41 @@ export const migrateLegacyBuildToSnapshot = async ({
     };
   }
 
-  const payload = extractBuildPayloadColumns(row);
+  let payload: BuildPayloadColumns;
+  let sync: BuildSnapshotSyncState | undefined;
+  if (legacySnapshotKey !== undefined) {
+    // Convert legacy full-key row by reading and verifying the existing object
+    // first (preserving payload and sync state), then writing and verifying the
+    // new ID-derived object before atomically switching the DB pointer. Never
+    // delete the legacy object here so shared production aliases and in-flight
+    // readers remain safe until grace-window GC reclaims unreferenced objects.
+    const legacySnapshot = await loadVerifiedBuildSnapshotForRow(
+      row,
+      buildStorage
+    );
+    if (legacySnapshot === undefined) {
+      throw new BuildSnapshotUnavailableError(
+        `Legacy Build snapshot "${legacySnapshotKey}" could not be loaded`,
+        { buildId: row.id, snapshotKey: legacySnapshotKey }
+      );
+    }
+    payload = legacySnapshot.payload;
+    sync = legacySnapshot.sync;
+  } else {
+    payload = extractBuildPayloadColumns(row);
+  }
+
   if (dryRun) {
+    const previewSnapshotId = generateBuildSnapshotId();
     return {
       status: "would_migrate",
       buildId: row.id,
       version: row.version,
-      snapshotKey: createUniqueBuildSnapshotKey({
+      snapshotId: previewSnapshotId,
+      snapshotKey: createBuildSnapshotKeyFromId({
         prefix: buildStorage.keyPrefix,
         projectId: row.projectId,
-        buildId: row.id,
-        version: row.version,
+        snapshotId: previewSnapshotId,
       }),
     };
   }
@@ -1329,16 +1419,23 @@ export const migrateLegacyBuildToSnapshot = async ({
     version: row.version,
     lastTransactionId: row.lastTransactionId,
     payload,
-    commit: async (key) => {
-      const update = await context.postgrest.client
+    sync,
+    previousSnapshotKey: legacySnapshotKey,
+    commit: async (snapshotId) => {
+      let query = context.postgrest.client
         .from("Build")
-        .update({ snapshotKey: key }, { count: "exact" })
+        .update({ snapshotId, snapshotKey: null }, { count: "exact" })
         .match({
           id: row.id,
           projectId: row.projectId,
           version: row.version,
         })
-        .is("snapshotKey", null);
+        .is("snapshotId", null);
+      query =
+        legacySnapshotKey !== undefined
+          ? query.eq("snapshotKey", legacySnapshotKey)
+          : query.is("snapshotKey", null);
+      const update = await query;
       return { error: update.error, count: update.count };
     },
   });
@@ -1355,6 +1452,7 @@ export const migrateLegacyBuildToSnapshot = async ({
     status: "migrated",
     buildId: row.id,
     version: result.version,
+    snapshotId: result.snapshotId,
     snapshotKey: result.snapshotKey,
   };
 };
@@ -1368,6 +1466,7 @@ export type CleanupBuildSqlResult = {
     | "conflict";
   buildId: string;
   version: number;
+  snapshotId: string | null;
   snapshotKey: string | null;
 };
 
@@ -1388,14 +1487,21 @@ export const cleanupMigratedBuildSqlPayload = async ({
   }
 
   const row = await loadRawDatabaseBuildRow(context, buildId);
-  if (row.snapshotKey === null || row.snapshotKey === undefined) {
+  if (!hasBuildSnapshotPointer(row)) {
     return {
       status: "skipped_unmigrated",
       buildId: row.id,
       version: row.version,
+      snapshotId: null,
       snapshotKey: null,
     };
   }
+
+  const resolvedSnapshotKey = resolveBuildSnapshotKey(row, buildStorage)!;
+  const activeSnapshotId =
+    typeof row.snapshotId === "string" && row.snapshotId.length > 0
+      ? row.snapshotId
+      : null;
 
   // Always verify the referenced snapshot in object storage before clearing SQL columns.
   await loadVerifiedBuildSnapshotForRow(row, buildStorage);
@@ -1405,7 +1511,8 @@ export const cleanupMigratedBuildSqlPayload = async ({
       status: "already_cleaned",
       buildId: row.id,
       version: row.version,
-      snapshotKey: row.snapshotKey,
+      snapshotId: activeSnapshotId,
+      snapshotKey: resolvedSnapshotKey,
     };
   }
 
@@ -1414,21 +1521,28 @@ export const cleanupMigratedBuildSqlPayload = async ({
       status: "would_clean",
       buildId: row.id,
       version: row.version,
-      snapshotKey: row.snapshotKey,
+      snapshotId: activeSnapshotId,
+      snapshotKey: resolvedSnapshotKey,
     };
   }
 
   // Preserve marketplaceProduct in Postgres so the ApprovedMarketplaceProduct
   // SQL view remains accurate without N+1 object-storage reads.
-  const update = await context.postgrest.client
+  let updateQuery = context.postgrest.client
     .from("Build")
     .update(COMPACT_CLEANED_NON_MARKETPLACE_SQL_PAYLOAD, { count: "exact" })
     .match({
       id: row.id,
       projectId: row.projectId,
       version: row.version,
-      snapshotKey: row.snapshotKey,
     });
+  updateQuery =
+    activeSnapshotId !== null
+      ? updateQuery.eq("snapshotId", activeSnapshotId)
+      : updateQuery
+          .is("snapshotId", null)
+          .eq("snapshotKey", resolvedSnapshotKey);
+  const update = await updateQuery;
 
   if (update.error) {
     throw update.error;
@@ -1439,7 +1553,8 @@ export const cleanupMigratedBuildSqlPayload = async ({
       status: "conflict",
       buildId: row.id,
       version: row.version,
-      snapshotKey: row.snapshotKey,
+      snapshotId: activeSnapshotId,
+      snapshotKey: resolvedSnapshotKey,
     };
   }
 
@@ -1447,7 +1562,8 @@ export const cleanupMigratedBuildSqlPayload = async ({
     status: "cleaned",
     buildId: row.id,
     version: row.version,
-    snapshotKey: row.snapshotKey,
+    snapshotId: activeSnapshotId,
+    snapshotKey: resolvedSnapshotKey,
   };
 };
 
@@ -1485,14 +1601,20 @@ export const runResumableBuildBackfillBatch = async ({
   let query = context.postgrest.client
     .from("Build")
     .select("id")
-    .eq("isCleaned", false)
     .order("id", { ascending: true })
     .limit(limit);
 
   if (mode === "migrate") {
-    query = query.is("snapshotKey", null);
+    // Convert both unmigrated SQL rows and legacy full-key snapshotKey rows
+    // (including cleaned rows that still carry a legacy snapshotKey) to
+    // opaque snapshotId pointers.
+    query = query
+      .is("snapshotId", null)
+      .or("isCleaned.eq.false,snapshotKey.not.is.null");
   } else {
-    query = query.not("snapshotKey", "is", null);
+    query = query
+      .eq("isCleaned", false)
+      .or("snapshotId.not.is.null,snapshotKey.not.is.null");
   }
   if (afterId !== undefined) {
     query = query.gt("id", afterId);
@@ -1572,17 +1694,13 @@ export const __testing__ = {
   BUILD_SNAPSHOT_GC_PAGE_SIZE,
   BUILD_SNAPSHOT_GC_RESUME_INTERVAL_SECONDS,
   MAX_SNAPSHOT_KEY_BYTES,
-  MAX_SNAPSHOT_VERSION,
-  SNAPSHOT_VERSION_DIGITS,
   computeBuildPayloadSha256,
   computeBuildSyncSha256,
   createBuildSnapshotDocument,
-  createBuildSnapshotsPrefix,
+  createBuildSnapshotKeyFromId,
   createProjectSnapshotsPrefix,
-  createUniqueBuildSnapshotKey,
   deleteBuildSnapshotBestEffort,
-  formatSnapshotVersion,
-  generateSnapshotAttemptId,
+  generateBuildSnapshotId,
   isCompactCleanedBuildSqlPayload,
   isDefinitivePostgresRejectionError,
   parseAndVerifyBuildSnapshot,

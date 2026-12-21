@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict xGya6ZaGhcxCM1bn8l7kpYLR5kwIJdavSvD18mBKZ03kTckMmykziKl2WHzt26N
+\restrict 8gRo7qod0pEYZPLhEILhkMsmgrrdagl9vLjC8fIpEcfxlQktRQ6Vbi75YkJnN8N
 
 -- Dumped from database version 15.19 (Debian 15.19-1.pgdg12+2)
 -- Dumped by pg_dump version 15.19 (Debian 15.19-1.pgdg12+2)
@@ -123,7 +123,7 @@ DROP FUNCTION IF EXISTS public.delete_asset_file_metadata_if_matches(p_project_i
 DROP FUNCTION IF EXISTS public.database_cleanup(from_date timestamp without time zone, to_date timestamp without time zone);
 DROP FUNCTION IF EXISTS public.create_production_build_expected(project_id text, deployment text, expected_version integer);
 DROP FUNCTION IF EXISTS public.create_production_build(project_id text, deployment text);
-DROP FUNCTION IF EXISTS public.clone_project(project_id text, user_id text, title text, domain text, target_project_id text, target_build_id text, target_snapshot_key text, target_payload jsonb);
+DROP FUNCTION IF EXISTS public.clone_project(project_id text, user_id text, title text, domain text, target_project_id text, target_build_id text, target_snapshot_key text, target_payload jsonb, target_snapshot_id text);
 DROP TABLE IF EXISTS public."Project";
 DROP FUNCTION IF EXISTS public.claim_build_snapshot_gc_sweep(p_project_id text, p_now timestamp with time zone, p_resume_interval_seconds integer, p_full_pass_cooldown_seconds integer);
 DROP TYPE IF EXISTS public."UploadStatus";
@@ -268,10 +268,10 @@ CREATE TABLE public."Project" (
 
 
 --
--- Name: clone_project(text, text, text, text, text, text, text, jsonb); Type: FUNCTION; Schema: public; Owner: -
+-- Name: clone_project(text, text, text, text, text, text, text, jsonb, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.clone_project(project_id text, user_id text, title text, domain text, target_project_id text DEFAULT NULL::text, target_build_id text DEFAULT NULL::text, target_snapshot_key text DEFAULT NULL::text, target_payload jsonb DEFAULT NULL::jsonb) RETURNS public."Project"
+CREATE FUNCTION public.clone_project(project_id text, user_id text, title text, domain text, target_project_id text DEFAULT NULL::text, target_build_id text DEFAULT NULL::text, target_snapshot_key text DEFAULT NULL::text, target_payload jsonb DEFAULT NULL::jsonb, target_snapshot_id text DEFAULT NULL::text) RETURNS public."Project"
     LANGUAGE plpgsql
     AS $$
 DECLARE
@@ -319,10 +319,11 @@ BEGIN
   SET "previewImageAssetId" = old_project."previewImageAssetId"
   WHERE id = new_project.id;
 
-  IF target_snapshot_key IS NOT NULL THEN
+  IF target_snapshot_id IS NOT NULL THEN
     INSERT INTO "Build" (
       id,
       "projectId",
+      "snapshotId",
       "snapshotKey",
       pages,
       "styleSources",
@@ -339,6 +340,44 @@ BEGIN
     SELECT
       new_build_id,
       new_project.id,
+      target_snapshot_id,
+      NULL,
+      '{}',
+      '[]',
+      '[]',
+      '[]',
+      '[]',
+      '[]',
+      '[]',
+      '[]',
+      '[]',
+      COALESCE(target_payload->>'marketplaceProduct', "marketplaceProduct"),
+      '{"meta":{},"compiler":{}}'
+    FROM "Build"
+    WHERE "projectId" = old_project.id AND deployment IS NULL
+    FOR SHARE;
+  ELSIF target_snapshot_key IS NOT NULL THEN
+    INSERT INTO "Build" (
+      id,
+      "projectId",
+      "snapshotId",
+      "snapshotKey",
+      pages,
+      "styleSources",
+      "styleSourceSelections",
+      styles,
+      breakpoints,
+      props,
+      instances,
+      "dataSources",
+      resources,
+      "marketplaceProduct",
+      "projectSettings"
+    )
+    SELECT
+      new_build_id,
+      new_project.id,
+      NULL,
       target_snapshot_key,
       '{}',
       '[]',
@@ -358,6 +397,7 @@ BEGIN
     INSERT INTO "Build" (
       id,
       "projectId",
+      "snapshotId",
       "snapshotKey",
       pages,
       "styleSources",
@@ -374,6 +414,7 @@ BEGIN
     SELECT
       new_build_id,
       new_project.id,
+      NULL,
       NULL,
       COALESCE(target_payload->>'pages', pages),
       COALESCE(target_payload->>'styleSources', "styleSources"),
@@ -442,6 +483,7 @@ BEGIN
   INSERT INTO "Build" (
     version,
     "lastTransactionId",
+    "snapshotId",
     "snapshotKey",
     pages,
     breakpoints,
@@ -462,6 +504,7 @@ BEGIN
   SELECT
     version,
     "lastTransactionId",
+    "snapshotId",
     "snapshotKey",
     pages,
     breakpoints,
@@ -499,16 +542,17 @@ DECLARE
   new_build_id text;
 BEGIN
   INSERT INTO "Build" (
-    version, "lastTransactionId", "snapshotKey", pages, breakpoints, styles,
-    "styleSources", "styleSourceSelections", props, "dataSources", resources,
-    instances, "marketplaceProduct", "projectSettings", "publishStatus",
-    "projectId", id, deployment
+    version, "lastTransactionId", "snapshotId", "snapshotKey", pages,
+    breakpoints, styles, "styleSources", "styleSourceSelections", props,
+    "dataSources", resources, instances, "marketplaceProduct",
+    "projectSettings", "publishStatus", "projectId", id, deployment
   )
   SELECT
-    version, "lastTransactionId", "snapshotKey", pages, breakpoints, styles,
-    "styleSources", "styleSourceSelections", props, "dataSources", resources,
-    instances, "marketplaceProduct", "projectSettings", "publishStatus",
-    "projectId", extensions.uuid_generate_v4(),
+    version, "lastTransactionId", "snapshotId", "snapshotKey", pages,
+    breakpoints, styles, "styleSources", "styleSourceSelections", props,
+    "dataSources", resources, instances, "marketplaceProduct",
+    "projectSettings", "publishStatus", "projectId",
+    extensions.uuid_generate_v4(),
     create_production_build_expected.deployment
   FROM "Build"
   WHERE "projectId" = project_id
@@ -796,7 +840,8 @@ CREATE TABLE public."Build" (
     "marketplaceProduct" text DEFAULT '{}'::text NOT NULL,
     "isCleaned" boolean DEFAULT false,
     "projectSettings" text DEFAULT '{"meta":{},"compiler":{}}'::text NOT NULL,
-    "snapshotKey" text
+    "snapshotKey" text,
+    "snapshotId" text
 );
 
 
@@ -1089,6 +1134,7 @@ BEGIN
   SET
     version = GREATEST("Build".version, source.version) + 1,
     "lastTransactionId" = source."lastTransactionId",
+    "snapshotId" = source."snapshotId",
     "snapshotKey" = source."snapshotKey",
     pages = source.pages,
     breakpoints = source.breakpoints,
@@ -2055,4 +2101,4 @@ ALTER TABLE ONLY public."latestBuildVirtual"
 -- PostgreSQL database dump complete
 --
 
-\unrestrict xGya6ZaGhcxCM1bn8l7kpYLR5kwIJdavSvD18mBKZ03kTckMmykziKl2WHzt26N
+\unrestrict 8gRo7qod0pEYZPLhEILhkMsmgrrdagl9vLjC8fIpEcfxlQktRQ6Vbi75YkJnN8N

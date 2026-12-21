@@ -164,6 +164,12 @@ export const isBuildStorageSyncEnabled = (serverEnv: ServerEnv = env) => {
   return status.active && status.writeEnabled;
 };
 
+/**
+ * Build storage keyPrefix (`BUILD_S3_KEY_PREFIX`, default `"builds"`) is used
+ * both to derive object keys from opaque `Build.snapshotId` pointers
+ * (`{keyPrefix}/{projectId}/{snapshotId}.json`) and to scope project GC scans.
+ * Keep it immutable per environment once any `Build.snapshotId` rows exist.
+ */
 export const createBuildStorageContext = (
   serverEnv: ServerEnv = env
 ): BuildStorageContext | undefined => {

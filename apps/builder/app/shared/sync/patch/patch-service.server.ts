@@ -111,6 +111,7 @@ const selectBuildColumns = async (
             "projectId",
             "version",
             "deployment",
+            "snapshotId",
             "snapshotKey",
             ...columns,
           ])
@@ -132,7 +133,11 @@ const selectBuildColumns = async (
 
   const row = build.data[0] as unknown as Partial<BuildRow> &
     Pick<BuildRow, (typeof columns)[number]>;
-  if (context.buildStorage === undefined && row.snapshotKey == null) {
+  if (
+    context.buildStorage === undefined &&
+    row.snapshotId == null &&
+    row.snapshotKey == null
+  ) {
     return row;
   }
   return (await resolveBuildRowPayload(

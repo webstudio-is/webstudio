@@ -11,7 +11,9 @@ import {
   commitBuildSnapshotWrite,
   createBuild,
   extractBuildPayloadColumns,
+  hasBuildSnapshotPointer,
   resolveBuildRowPayload,
+  resolveBuildSnapshotKey,
   type BuildRow,
 } from "@webstudio-is/project-build/server";
 import { projectTitle } from "../shared/project-schema";
@@ -268,21 +270,24 @@ const cleanupUnownedProjectBestEffort = async ({
       // Always inspect Build snapshot pointers before deleting Build/Project
       // rows (including when Build insert returned an uncertain error). If the
       // lookup or R2 delete fails, abort cleanup so the only discoverable
-      // snapshotKey pointer is preserved in Postgres.
+      // snapshot pointer is preserved in Postgres.
       const buildRows = await context.postgrest.client
         .from("Build")
-        .select("id, snapshotKey")
+        .select("id, projectId, snapshotId, snapshotKey")
         .eq("projectId", projectId);
       if (buildRows.error) {
         throw buildRows.error;
       }
-      const snapshotKeys = Array.isArray(buildRows.data)
-        ? buildRows.data
-            .map((row) => row.snapshotKey)
-            .filter(
-              (key): key is string => typeof key === "string" && key.length > 0
-            )
-        : [];
+      const snapshotKeys = new Set<string>();
+      for (const row of Array.isArray(buildRows.data) ? buildRows.data : []) {
+        const resolvedKey = resolveBuildSnapshotKey(row, context.buildStorage);
+        if (resolvedKey !== undefined) {
+          snapshotKeys.add(resolvedKey);
+        }
+        if (typeof row.snapshotKey === "string" && row.snapshotKey.length > 0) {
+          snapshotKeys.add(row.snapshotKey);
+        }
+      }
       for (const key of snapshotKeys) {
         await context.buildStorage.store.delete(key);
       }
@@ -499,7 +504,7 @@ export const clone = async (
   const activeBuildStorage =
     sourceContext.buildStorage ?? destinationContext.buildStorage;
   let resolvedSourceBuild:
-    | (BuildRow & { snapshotKey: string | null })
+    | (BuildRow & { snapshotId: string | null; snapshotKey: string | null })
     | undefined;
   if (activeBuildStorage !== undefined) {
     const sourceBuildResult = await sourceContext.postgrest.client
@@ -522,6 +527,7 @@ export const clone = async (
     );
     resolvedSourceBuild = {
       ...resolved,
+      snapshotId: sourceBuildRow.snapshotId ?? null,
       snapshotKey: sourceBuildRow.snapshotKey ?? null,
     };
   }
@@ -547,7 +553,7 @@ export const clone = async (
       lastTransactionId: null,
       payload,
       runPostCommitGc: false,
-      commit: async (key) => {
+      commit: async (snapshotId) => {
         const result = await destinationContext.postgrest.client.rpc(
           "clone_project",
           {
@@ -557,7 +563,7 @@ export const clone = async (
             domain: cloneDomain,
             target_project_id: targetProjectId,
             target_build_id: targetBuildId,
-            target_snapshot_key: key,
+            target_snapshot_id: snapshotId,
             target_payload: {
               marketplaceProduct: payload.marketplaceProduct,
             },
@@ -577,7 +583,8 @@ export const clone = async (
   } else {
     // When cloning an already-migrated Build in read-only rollback mode,
     // materialize verified SQL columns atomically inside clone_project with
-    // snapshotKey = NULL; otherwise preserve the standard legacy SQL clone.
+    // snapshotId = NULL and snapshotKey = NULL; otherwise preserve the
+    // standard legacy SQL clone.
     const clonedProject = await destinationContext.postgrest.client.rpc(
       "clone_project",
       {
@@ -586,7 +593,7 @@ export const clone = async (
         title: cloneTitle,
         domain: cloneDomain,
         ...(resolvedSourceBuild !== undefined &&
-        resolvedSourceBuild.snapshotKey !== null
+        hasBuildSnapshotPointer(resolvedSourceBuild)
           ? { target_payload: extractBuildPayloadColumns(resolvedSourceBuild) }
           : {}),
       }

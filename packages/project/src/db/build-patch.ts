@@ -12,8 +12,10 @@ import {
   BUILD_SNAPSHOT_PAYLOAD_COLUMNS,
   commitBuildSnapshotWrite,
   extractBuildPayloadColumns,
+  hasBuildSnapshotPointer,
   loadRawBuildById,
   loadVerifiedBuildSnapshotForRow,
+  resolveBuildSnapshotKey,
   type BuildSnapshotSyncState,
 } from "@webstudio-is/project-build/server";
 import type { Database } from "@webstudio-is/postgrest/index.server";
@@ -159,10 +161,13 @@ export const patchLoadedBuild = async (
 
   const buildStorage = context.buildStorage;
   if (buildStorage?.writeEnabled) {
-    const existingSnapshot =
-      build.snapshotKey !== null && build.snapshotKey !== undefined
-        ? await loadVerifiedBuildSnapshotForRow(build, buildStorage)
-        : undefined;
+    const hasPointer = hasBuildSnapshotPointer(build);
+    const existingSnapshot = hasPointer
+      ? await loadVerifiedBuildSnapshotForRow(build, buildStorage)
+      : undefined;
+    const previousSnapshotKey = hasPointer
+      ? resolveBuildSnapshotKey(build, buildStorage)
+      : undefined;
     const hasAllPayloadColumns = BUILD_SNAPSHOT_PAYLOAD_COLUMNS.every(
       (column) => typeof mergedBuildRow[column] === "string"
     );
@@ -197,13 +202,15 @@ export const patchLoadedBuild = async (
       lastTransactionId: buildUpdate.lastTransactionId ?? null,
       payload: extractBuildPayloadColumns(mergedBuildRow),
       sync: syncState,
+      previousSnapshotKey,
       beforeCommit: applyAssetAndFolderMutations,
-      commit: async (snapshotKey) => {
+      commit: async (snapshotId) => {
         const dbUpdate: Database["public"]["Tables"]["Build"]["Update"] = {
           version: result.nextVersion,
           lastTransactionId: buildUpdate.lastTransactionId,
           updatedAt: buildUpdate.updatedAt,
-          snapshotKey,
+          snapshotId,
+          snapshotKey: null,
           // Keep marketplaceProduct in Postgres so ApprovedMarketplaceProduct SQL view stays current.
           ...(buildUpdate.marketplaceProduct !== undefined
             ? { marketplaceProduct: buildUpdate.marketplaceProduct }
@@ -228,16 +235,17 @@ export const patchLoadedBuild = async (
     mergedBuildRow = {
       ...mergedBuildRow,
       version: committed.version,
-      snapshotKey: committed.snapshotKey,
+      snapshotId: committed.snapshotId,
+      snapshotKey: null,
     };
   } else {
     let dbUpdate: Database["public"]["Tables"]["Build"]["Update"] = buildUpdate;
-    if (build.snapshotKey !== null && build.snapshotKey !== undefined) {
+    if (hasBuildSnapshotPointer(build)) {
       // Safe rollback when Build object-storage writes are disabled while editing
       // an already-migrated row: always reload the verified full R2 snapshot so
       // compacted SQL columns on a partial row can never overwrite live data,
       // then materialize all 11 updated payload columns back into Postgres and
-      // atomically clear snapshotKey in the same CAS write.
+      // atomically clear snapshotId and legacy snapshotKey in the same CAS write.
       const existingSnapshot = await loadVerifiedBuildSnapshotForRow(
         build,
         buildStorage
@@ -250,6 +258,7 @@ export const patchLoadedBuild = async (
         ...completeBaseRow,
         ...buildUpdate,
         version: result.nextVersion,
+        snapshotId: null,
         snapshotKey: null,
       };
       dbUpdate = {
@@ -257,6 +266,7 @@ export const patchLoadedBuild = async (
         version: result.nextVersion,
         lastTransactionId: buildUpdate.lastTransactionId,
         updatedAt: buildUpdate.updatedAt,
+        snapshotId: null,
         snapshotKey: null,
       };
     }

@@ -36,12 +36,16 @@ import {
 
 const server = createTestServer();
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 const createBaseBuildRow = (overrides: Partial<BuildRow> = {}): BuildRow => {
   return {
     id: "build-1",
     projectId: "project-1",
     version: 0,
     lastTransactionId: null,
+    snapshotId: null,
     snapshotKey: null,
     createdAt: "2026-12-20T00:00:00.000Z",
     updatedAt: "2026-12-20T00:00:00.000Z",
@@ -127,8 +131,29 @@ const setupMockDb = (initialRow: BuildRow, ownerUserId = "user-1") => {
     db.patch("Build", async ({ request }) => {
       const url = new URL(request.url);
       const expectedVersion = url.searchParams.get("version");
+      const expectedSnapshotId = url.searchParams.get("snapshotId");
       const expectedSnapshotKey = url.searchParams.get("snapshotKey");
       if (expectedVersion !== null && expectedVersion !== `eq.${row.version}`) {
+        return new Response(null, {
+          status: 204,
+          headers: { "content-range": "*/0" },
+        });
+      }
+      if (
+        expectedSnapshotId === "is.null" &&
+        row.snapshotId !== null &&
+        row.snapshotId !== undefined
+      ) {
+        return new Response(null, {
+          status: 204,
+          headers: { "content-range": "*/0" },
+        });
+      }
+      if (
+        expectedSnapshotId !== null &&
+        expectedSnapshotId.startsWith("eq.") &&
+        expectedSnapshotId.slice(3) !== row.snapshotId
+      ) {
         return new Response(null, {
           status: 204,
           headers: { "content-range": "*/0" },
@@ -380,9 +405,11 @@ describe("Replicache + R2 Build staging flow", () => {
       },
     });
     expect(firstPull.cookie).toEqual({ order: 0, version: 0 });
-    expect(mockDb.getRow().snapshotKey).toMatch(
-      /^builds\/project-1\/build-1\/000000000000\/[0-9a-f]{8}\.json$/
-    );
+    expect(mockDb.getRow().snapshotId).toMatch(UUID_PATTERN);
+    expect(mockDb.getRow().snapshotKey).toBeNull();
+    expect(
+      store.objects.has(`builds/project-1/${mockDb.getRow().snapshotId}.json`)
+    ).toBe(true);
     expect(store.objects.size).toBe(1);
 
     // 2. Push two consecutive mutations from same client
@@ -502,8 +529,8 @@ describe("Replicache + R2 Build staging flow", () => {
       value: "Second",
     });
 
-    // 6. Missing R2 object with present snapshotKey fails visibly instead of returning stale SQL
-    store.objects.delete(mockDb.getRow().snapshotKey!);
+    // 6. Missing R2 object with present snapshotId fails visibly instead of returning stale SQL
+    store.objects.delete(`builds/project-1/${mockDb.getRow().snapshotId}.json`);
     await expect(loadDevBuildByProjectId(context, "project-1")).rejects.toThrow(
       BuildSnapshotUnavailableError
     );
@@ -694,6 +721,7 @@ describe("Replicache + R2 Build staging flow", () => {
     ).rejects.toThrow("R2 outage");
 
     expect(mockDb.getRow().version).toBe(0);
+    expect(mockDb.getRow().snapshotId).toBeNull();
     expect(mockDb.getRow().snapshotKey).toBeNull();
   });
 
@@ -883,7 +911,8 @@ describe("Replicache + R2 Build staging flow", () => {
       context: writeCtx,
       buildId: "build-1",
     });
-    expect(mockDb.getRow().snapshotKey).toBeTruthy();
+    expect(mockDb.getRow().snapshotId).toMatch(UUID_PATTERN);
+    expect(mockDb.getRow().snapshotKey).toBeNull();
     expect(mockDb.getRow().instances).toBe("[]");
 
     // Disable Build object-storage writes (read-only rollback mode) and apply a patch
@@ -932,6 +961,7 @@ describe("Replicache + R2 Build staging flow", () => {
 
     expect(patchResult.status).toBe("ok");
     expect(mockDb.getRow().version).toBe(1);
+    expect(mockDb.getRow().snapshotId).toBeNull();
     expect(mockDb.getRow().snapshotKey).toBeNull();
 
     // Subsequent read succeeds cleanly from Postgres with full payload intact
@@ -942,7 +972,7 @@ describe("Replicache + R2 Build staging flow", () => {
     expect(reloaded.instances.map((i) => i.id)).toContain("child-a");
   });
 
-  test("omits raw snapshotKey from build/meta in handleReplicachePull for both editor and view-only permits", async () => {
+  test("omits raw snapshotId and snapshotKey from build/meta in handleReplicachePull for both editor and view-only permits", async () => {
     const mockDb = setupMockDb(createBaseBuildRow(), "editor-1");
     server.use(
       db.get("Project", ({ request }) => {
@@ -991,7 +1021,7 @@ describe("Replicache + R2 Build staging flow", () => {
       }),
     } as unknown as AppContext;
 
-    // Editor pull migrates the legacy Build to an R2 snapshotKey, then returns pull metadata
+    // Editor pull migrates the legacy Build to an opaque snapshotId, then returns pull metadata
     const editorPull = await handleReplicachePull({
       context: editorCtx,
       projectId: "project-1",
@@ -1004,21 +1034,23 @@ describe("Replicache + R2 Build staging flow", () => {
         cookie: null,
       },
     });
-    const persistedKey = mockDb.getRow().snapshotKey;
-    expect(persistedKey).toMatch(
-      /^builds\/project-1\/build-1\/000000000000\/[0-9a-f]{8}\.json$/
-    );
+    const persistedSnapshotId = mockDb.getRow().snapshotId;
+    expect(persistedSnapshotId).toMatch(UUID_PATTERN);
+    expect(mockDb.getRow().snapshotKey).toBeNull();
 
     const editorMetaOp = editorPull.patch.find(
       (op) => op.op === "put" && op.key === "build/meta"
     );
     expect(editorMetaOp).toBeDefined();
     expect(
+      editorMetaOp?.op === "put" && "snapshotId" in editorMetaOp.value
+    ).toBe(false);
+    expect(
       editorMetaOp?.op === "put" && "snapshotKey" in editorMetaOp.value
     ).toBe(false);
-    expect(JSON.stringify(editorPull)).not.toContain(persistedKey!);
+    expect(JSON.stringify(editorPull)).not.toContain(persistedSnapshotId!);
 
-    // Viewer (view-only permit) pull on the same migrated Build also never receives snapshotKey
+    // Viewer (view-only permit) pull on the same migrated Build also never receives snapshotId or snapshotKey
     const viewerPull = await handleReplicachePull({
       context: viewerCtx,
       projectId: "project-1",
@@ -1036,9 +1068,165 @@ describe("Replicache + R2 Build staging flow", () => {
     );
     expect(viewerMetaOp).toBeDefined();
     expect(
+      viewerMetaOp?.op === "put" && "snapshotId" in viewerMetaOp.value
+    ).toBe(false);
+    expect(
       viewerMetaOp?.op === "put" && "snapshotKey" in viewerMetaOp.value
     ).toBe(false);
-    expect(JSON.stringify(viewerPull)).not.toContain(persistedKey!);
+    expect(JSON.stringify(viewerPull)).not.toContain(persistedSnapshotId!);
+  });
+
+  test("reads legacy full-key snapshotKey row on view-only pull and upgrades it transparently to snapshotId on editor pull preserving sync state", async () => {
+    const legacyKey = "builds/project-1/build-1/000000000001/abcdef12.json";
+    const baseRow = createBaseBuildRow();
+    const store = createMemoryJsonObjectStore();
+    const writeCtx = createAppContext({
+      store,
+      writeEnabled: true,
+      userId: "editor-1",
+    });
+
+    // Seed a valid legacy snapshot JSON document at the old full key by first
+    // migrating once and copying its verified document to the legacy key.
+    const seedDb = setupMockDb(baseRow, "editor-1");
+    await handleReplicachePush({
+      context: writeCtx,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pushVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-seed",
+        clientGroupID: "cg-editor",
+        mutations: [
+          {
+            id: 1,
+            name: REPLICACHE_BUILD_MUTATOR_NAME,
+            clientID: "client-legacy",
+            timestamp: 1,
+            args: {
+              baseVersion: 0,
+              transaction: {
+                id: "tx-legacy-1",
+                payload: [
+                  {
+                    namespace: "props",
+                    patches: [
+                      {
+                        op: "add",
+                        path: ["prop-legacy"],
+                        value: {
+                          id: "prop-legacy",
+                          instanceId: "child-a",
+                          name: "title",
+                          type: "string",
+                          value: "From Legacy Key",
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+    const seededId = seedDb.getRow().snapshotId!;
+    const seededRaw = store.objects.get(`builds/project-1/${seededId}.json`)!;
+    store.objects.clear();
+    store.objects.set(legacyKey, seededRaw);
+
+    // Now configure DB row as a legacy full-key row (snapshotId=null, snapshotKey=legacyKey)
+    const legacyDb = setupMockDb(
+      createBaseBuildRow({
+        version: 1,
+        lastTransactionId: "tx-legacy-1",
+        snapshotId: null,
+        snapshotKey: legacyKey,
+        props: "[]",
+      }),
+      "editor-1"
+    );
+    server.use(
+      db.get("Project", ({ request }) => {
+        const url = new URL(request.url);
+        if (url.searchParams.get("userId") === "eq.viewer-1") {
+          return json(
+            {
+              code: "PGRST116",
+              details: "The result contains 0 rows",
+              hint: null,
+              message: "JSON object requested, multiple (or no) rows returned",
+            },
+            { status: 406 }
+          );
+        }
+        return json({
+          id: "project-1",
+          userId: "editor-1",
+          workspaceId: null,
+          isDeleted: false,
+        });
+      }),
+      db.get("WorkspaceProjectAuthorization", ({ request }) => {
+        const url = new URL(request.url);
+        if (url.searchParams.get("userId") === "eq.viewer-1") {
+          return json([{ relation: "viewers" }]);
+        }
+        return json([]);
+      })
+    );
+
+    const viewerCtx = {
+      ...createAppContext({
+        store,
+        writeEnabled: true,
+        userId: "viewer-1",
+      }),
+      getOwnerPlanFeatures: async () => ({ maxWorkspaces: 5 }),
+    } as unknown as AppContext;
+
+    // 1. View-only pull reads legacy snapshotKey without modifying DB row
+    const viewerPull = await handleReplicachePull({
+      context: viewerCtx,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pullVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-viewer",
+        clientGroupID: "cg-viewer",
+        cookie: null,
+      },
+    });
+    expect(legacyDb.getRow().snapshotId).toBeNull();
+    expect(legacyDb.getRow().snapshotKey).toBe(legacyKey);
+    expect(viewerPull.lastMutationIDChanges).toEqual({ "client-legacy": 1 });
+    expect(JSON.stringify(viewerPull)).toContain("From Legacy Key");
+    expect(JSON.stringify(viewerPull)).not.toContain(legacyKey);
+
+    // 2. Editor pull transparently converts legacy snapshotKey -> opaque snapshotId,
+    //    preserving sync state and leaving the old legacy object intact for GC/shared aliases
+    const editorPull = await handleReplicachePull({
+      context: writeCtx,
+      projectId: "project-1",
+      buildId: "build-1",
+      request: {
+        pullVersion: 1,
+        schemaVersion: "1",
+        profileID: "p-editor",
+        clientGroupID: "cg-editor",
+        cookie: null,
+      },
+    });
+    const upgradedId = legacyDb.getRow().snapshotId;
+    expect(upgradedId).toMatch(UUID_PATTERN);
+    expect(legacyDb.getRow().snapshotKey).toBeNull();
+    expect(store.objects.has(`builds/project-1/${upgradedId}.json`)).toBe(true);
+    expect(store.objects.has(legacyKey)).toBe(true);
+    expect(editorPull.lastMutationIDChanges).toEqual({ "client-legacy": 1 });
+    expect(JSON.stringify(editorPull)).toContain("From Legacy Key");
   });
 
   test("recording conflict metadata does not cause healthy Replicache clients to hit spurious version_mismatched while preserving conflict durability", async () => {
