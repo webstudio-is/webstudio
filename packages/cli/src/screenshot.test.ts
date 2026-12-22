@@ -408,6 +408,79 @@ test("formats actionable browser installation guidance", () => {
 });
 
 describe("captureScreenshot", () => {
+  test("deducts failed browser startup time from one-shot fallback attempts", async () => {
+    let now = 0;
+    const captureBrowserScreenshot = vi.fn(async ({ browserPath }) => {
+      if (browserPath === "/usr/bin/chromium") {
+        now += 400;
+        throw new BrowserStartupError("Chromium startup timed out.");
+      }
+      return undefined;
+    });
+    const dependencies = createDependencies({
+      now: () => now,
+      which: vi.fn(async (command) =>
+        command === "chromium"
+          ? "/usr/bin/chromium"
+          : command === "google-chrome"
+            ? "/usr/bin/google-chrome"
+            : undefined
+      ),
+      captureBrowserScreenshot,
+    });
+
+    await captureScreenshot(
+      {
+        url: "https://example.com",
+        width: 800,
+        height: 600,
+        browser: "auto",
+        timeout: 1000,
+      },
+      dependencies
+    );
+
+    expect(
+      captureBrowserScreenshot.mock.calls.map(([options]) => options.timeout)
+    ).toEqual([1000, 600]);
+  });
+
+  test("does not try another browser after the one-shot timeout budget expires", async () => {
+    let now = 0;
+    const captureBrowserScreenshot = vi.fn(async () => {
+      now += 1000;
+      throw new BrowserStartupError("Chromium startup timed out.");
+    });
+    const dependencies = createDependencies({
+      now: () => now,
+      which: vi.fn(async (command) =>
+        command === "chromium"
+          ? "/usr/bin/chromium"
+          : command === "google-chrome"
+            ? "/usr/bin/google-chrome"
+            : undefined
+      ),
+      captureBrowserScreenshot,
+    });
+
+    await expect(
+      captureScreenshot(
+        {
+          url: "https://example.com",
+          width: 800,
+          height: 600,
+          browser: "auto",
+          timeout: 1000,
+        },
+        dependencies
+      )
+    ).rejects.toMatchObject({
+      code: "SCREENSHOT_TIMEOUT",
+      message: "Screenshot capture did not finish within 1000ms.",
+    });
+    expect(captureBrowserScreenshot).toHaveBeenCalledOnce();
+  });
+
   test("falls back when the preferred browser fails during startup", async () => {
     const captureBrowserScreenshot = vi.fn(async ({ browserPath }) => {
       if (browserPath === "/usr/bin/chromium") {
@@ -517,6 +590,7 @@ describe("captureScreenshot", () => {
       waitForFonts: undefined,
       waitForTimeout: 250,
       timeout: 30000,
+      reportedTimeout: 30000,
       startupTimeout: 10000,
     });
     expect(dependencies.mkdir).toHaveBeenCalledWith(tmpdir(), {
@@ -684,6 +758,345 @@ test("maps page metadata from reusable capture sessions", async () => {
   await session.close();
 });
 
+test("deducts browser startup elapsed time from capture timeout budget and reports startup timeout stage", async () => {
+  let currentTime = 1_000;
+  const layout = {
+    viewportWidth: 800,
+    viewportHeight: 600,
+    contentWidth: 800,
+    contentHeight: 600,
+    horizontalOverflow: false,
+  };
+  const capture = vi.fn(async () => layout);
+  const capturePage = vi.fn(async () => [layout]);
+  const browserSession = {
+    capture,
+    capturePage,
+    close: vi.fn(async () => undefined),
+  };
+
+  const coldSession = createScreenshotCaptureSession(
+    createDependencies({
+      now: () => currentTime,
+      which: vi.fn(async (command) =>
+        command === "chromium" ? "/usr/bin/chromium" : undefined
+      ),
+      createBrowserScreenshotSession: vi.fn(async () => {
+        currentTime += 400;
+        return browserSession;
+      }),
+    })
+  );
+  await coldSession.capture({
+    url: "https://example.com",
+    output: "page.png",
+    width: 800,
+    height: 600,
+    browser: "auto",
+    timeout: 1_000,
+  });
+  expect(capture).toHaveBeenCalledWith(
+    expect.objectContaining({ timeout: 600, reportedTimeout: 1_000 })
+  );
+  await coldSession.close();
+
+  const batchSession = createScreenshotCaptureSession(
+    createDependencies({
+      now: () => currentTime,
+      which: vi.fn(async (command) =>
+        command === "chromium" ? "/usr/bin/chromium" : undefined
+      ),
+      createBrowserScreenshotSession: vi.fn(async () => {
+        currentTime += 300;
+        return browserSession;
+      }),
+    })
+  );
+  await batchSession.capturePage([
+    {
+      url: "https://example.com",
+      output: "page.png",
+      width: 800,
+      height: 600,
+      browser: "auto",
+      timeout: 1_000,
+    },
+  ]);
+  expect(capturePage).toHaveBeenCalledWith([
+    expect.objectContaining({ timeout: 700, reportedTimeout: 1_000 }),
+  ]);
+  await batchSession.close();
+
+  capturePage.mockResolvedValue([layout, layout, layout]);
+  const multiPageSession = createScreenshotCaptureSession(
+    createDependencies({
+      now: () => currentTime,
+      which: vi.fn(async (command) =>
+        command === "chromium" ? "/usr/bin/chromium" : undefined
+      ),
+      createBrowserScreenshotSession: vi.fn(async () => {
+        currentTime += 300;
+        return browserSession;
+      }),
+    })
+  );
+  await multiPageSession.capturePage([
+    {
+      url: "https://example.com/one",
+      output: "one.png",
+      width: 800,
+      height: 600,
+      browser: "auto",
+      timeout: 1_000,
+    },
+    {
+      url: "https://example.com/two",
+      output: "two.png",
+      width: 800,
+      height: 600,
+      browser: "auto",
+      timeout: 1_000,
+    },
+    {
+      url: "https://example.com/one",
+      output: "one-again.png",
+      width: 800,
+      height: 600,
+      browser: "auto",
+      timeout: 1_000,
+    },
+  ]);
+  expect(capturePage).toHaveBeenLastCalledWith([
+    expect.objectContaining({ timeout: 700, reportedTimeout: 1_000 }),
+    expect.objectContaining({ timeout: 1_000, reportedTimeout: 1_000 }),
+    expect.objectContaining({ timeout: 1_000, reportedTimeout: 1_000 }),
+  ]);
+  await multiPageSession.close();
+
+  const exhaustedSession = createScreenshotCaptureSession(
+    createDependencies({
+      now: () => currentTime,
+      which: vi.fn(async (command) =>
+        command === "chromium" ? "/usr/bin/chromium" : undefined
+      ),
+      createBrowserScreenshotSession: vi.fn(async () => {
+        currentTime += 1_200;
+        return browserSession;
+      }),
+    })
+  );
+  await expect(
+    exhaustedSession.capture({
+      url: "https://example.com",
+      output: "page.png",
+      width: 800,
+      height: 600,
+      browser: "auto",
+      timeout: 1_000,
+    })
+  ).rejects.toMatchObject({
+    code: "SCREENSHOT_TIMEOUT",
+    message: "Screenshot capture did not finish within 1000ms.",
+  });
+  await exhaustedSession.close();
+
+  currentTime = 2_000;
+  const defaultTimeoutSession = createScreenshotCaptureSession(
+    createDependencies({
+      now: () => currentTime,
+      which: vi.fn(async (command) =>
+        command === "chromium" ? "/usr/bin/chromium" : undefined
+      ),
+      createBrowserScreenshotSession: vi.fn(async () => {
+        currentTime += 400;
+        return browserSession;
+      }),
+    })
+  );
+  await defaultTimeoutSession.capture({
+    url: "https://example.com",
+    output: "page.png",
+    width: 800,
+    height: 600,
+    browser: "auto",
+  });
+  expect(capture).toHaveBeenLastCalledWith(
+    expect.objectContaining({ timeout: 29_600 })
+  );
+  await defaultTimeoutSession.close();
+
+  currentTime = 3_000;
+  const createFormBrowserSession = vi.fn(async () => {
+    currentTime += 400;
+    return { ...browserSession, submitForm };
+  });
+  const submitForm = vi.fn(async () => ({
+    status: "submitted" as const,
+    results: [],
+    errors: [],
+    exchanges: [],
+    pageUrl: "https://example.com",
+    correlationId: "test",
+  }));
+  const formSession = createScreenshotCaptureSession(
+    createDependencies({
+      now: () => currentTime,
+      which: vi.fn(async (command) =>
+        command === "chromium" ? "/usr/bin/chromium" : undefined
+      ),
+      createBrowserScreenshotSession: createFormBrowserSession,
+    })
+  );
+  await formSession.submitForm({
+    url: "https://example.com",
+    selector: "form",
+    values: [],
+    timeout: 1_000,
+    reportedTimeout: 2_000,
+    browser: "auto",
+  });
+  expect(createFormBrowserSession).toHaveBeenCalledWith(
+    expect.objectContaining({ reportedTimeout: 2_000 }),
+    expect.anything()
+  );
+  expect(submitForm).toHaveBeenCalledWith(
+    expect.objectContaining({ timeout: 600, reportedTimeout: 2_000 })
+  );
+  await formSession.close();
+});
+
+test("reports the original timeout after a reusable capture budget expires", async () => {
+  let now = 0;
+  const layout = {
+    viewportWidth: 800,
+    viewportHeight: 600,
+    contentWidth: 800,
+    contentHeight: 600,
+    horizontalOverflow: false,
+  };
+  const browserSession = {
+    capture: vi.fn(async () => layout),
+    capturePage: vi.fn(async () => [layout]),
+    close: vi.fn(async () => undefined),
+  };
+  const dependencies = createDependencies({
+    now: () => now,
+    which: vi.fn(async (command) =>
+      command === "chromium" ? "/usr/bin/chromium" : undefined
+    ),
+    createBrowserScreenshotSession: vi.fn(async () => browserSession),
+    readArtifactByte: vi.fn(async () => 1),
+  });
+  const session = createScreenshotCaptureSession(dependencies);
+  const options = {
+    url: "https://example.com",
+    output: "page.png",
+    width: 800,
+    height: 600,
+    browser: "auto" as const,
+    timeout: 100,
+  };
+  await session.capture(options);
+
+  now = 1_000;
+  dependencies.now = vi
+    .fn()
+    .mockReturnValueOnce(now)
+    .mockReturnValueOnce(now + 101);
+  await expect(
+    session.capture({ ...options, reportedTimeout: 200 })
+  ).rejects.toMatchObject({
+    code: "SCREENSHOT_TIMEOUT",
+    message: "Screenshot capture did not finish within 200ms.",
+  });
+  await session.close();
+});
+
+test("reports Form submission timeout after browser startup", async () => {
+  let now = 0;
+  const layout = {
+    viewportWidth: 800,
+    viewportHeight: 600,
+    contentWidth: 800,
+    contentHeight: 600,
+    horizontalOverflow: false,
+  };
+  const browserSession = {
+    capture: vi.fn(async () => layout),
+    capturePage: vi.fn(async () => [layout]),
+    submitForm: vi.fn(async () => ({
+      status: "submitted" as const,
+      results: [],
+      errors: [],
+      exchanges: [],
+      pageUrl: "https://example.com",
+      correlationId: "test",
+    })),
+    close: vi.fn(async () => undefined),
+  };
+  const dependencies = createDependencies({
+    now: () => now,
+    which: vi.fn(async (command) =>
+      command === "chromium" ? "/usr/bin/chromium" : undefined
+    ),
+    createBrowserScreenshotSession: vi.fn(async () => {
+      now += 1_001;
+      return browserSession;
+    }),
+  });
+  const session = createScreenshotCaptureSession(dependencies);
+
+  await expect(
+    session.submitForm({
+      url: "https://example.com",
+      selector: "form",
+      values: [],
+      timeout: 1_000,
+      browser: "auto",
+    })
+  ).rejects.toMatchObject({
+    code: "SCREENSHOT_TIMEOUT",
+    message: "Preview Form submission did not finish within 1000ms.",
+  });
+  await session.close();
+});
+
+test("reports Form timeout when browser fallback exhausts the startup budget", async () => {
+  let now = 0;
+  const createBrowserScreenshotSession = vi.fn(async () => {
+    now += 1_001;
+    throw new BrowserStartupError("Chromium startup timed out.");
+  });
+  const dependencies = createDependencies({
+    now: () => now,
+    which: vi.fn(async (command) =>
+      command === "chromium"
+        ? "/usr/bin/chromium"
+        : command === "google-chrome"
+          ? "/usr/bin/google-chrome"
+          : undefined
+    ),
+    createBrowserScreenshotSession,
+  });
+  const session = createScreenshotCaptureSession(dependencies);
+
+  await expect(
+    session.submitForm({
+      url: "https://example.com",
+      selector: "form",
+      values: [],
+      timeout: 1_000,
+      reportedTimeout: 2_000,
+      browser: "auto",
+    })
+  ).rejects.toMatchObject({
+    code: "SCREENSHOT_TIMEOUT",
+    message: "Preview Form submission did not finish within 2000ms.",
+  });
+  expect(createBrowserScreenshotSession).toHaveBeenCalledOnce();
+  await session.close();
+});
+
 test("reports failed browser startup without relaunching the same executable", async () => {
   const spawnBrowser = vi.fn(() => ({
     kill: vi.fn(() => true),
@@ -772,6 +1185,52 @@ test.each(["capture", "capturePage"] as const)(
     await session.close();
   }
 );
+
+test("counts failed browser startup time against the reusable capture timeout", async () => {
+  let now = 0;
+  const browserSession = {
+    capture: vi.fn(async () => ({
+      navigation: genericNavigation,
+      viewportWidth: 800,
+      viewportHeight: 600,
+      contentWidth: 800,
+      contentHeight: 600,
+      horizontalOverflow: false,
+    })),
+    capturePage: vi.fn(async () => []),
+    close: vi.fn(async () => undefined),
+  };
+  const createBrowserScreenshotSession = vi.fn(async (options) => {
+    if (options.browserPath === chromiumPath) {
+      now += 400;
+      throw new BrowserStartupError("Chromium startup timed out.");
+    }
+    return browserSession;
+  });
+  const dependencies = createDiscoveredBrowserDependencies({
+    now: () => now,
+    createBrowserScreenshotSession,
+  });
+  const session = createScreenshotCaptureSession(dependencies);
+
+  await session.capture({
+    url: "https://example.com",
+    width: 800,
+    height: 600,
+    browser: "auto",
+    timeout: 1000,
+  });
+
+  expect(
+    createBrowserScreenshotSession.mock.calls.map(
+      ([options]) => options.timeout
+    )
+  ).toEqual([1000, 600]);
+  expect(browserSession.capture).toHaveBeenCalledWith(
+    expect.objectContaining({ timeout: 600 })
+  );
+  await session.close();
+});
 
 test("does not start a fallback browser for an explicit browser path", async () => {
   const createBrowserScreenshotSession = vi.fn(async () => {

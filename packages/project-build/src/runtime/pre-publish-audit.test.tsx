@@ -423,8 +423,8 @@ test("reports the Link constraint for Video inside a Div", () => {
 test("warns about unknown element tags without throwing", () => {
   const { instances, props } = renderData(
     <Body ws:id="body">
-      <ws.element ws:id="custom" ws:tag="custom-element">
-        <Paragraph>Custom element content</Paragraph>
+      <ws.element ws:id="unknown" ws:tag="unknowntag">
+        <Paragraph>Unknown element content</Paragraph>
       </ws.element>
     </Body>
   );
@@ -434,12 +434,12 @@ test("warns about unknown element tags without throwing", () => {
       ruleId: "html-content-model",
       severity: "warning",
       message:
-        "Placing <custom-element> element inside a <body> violates HTML spec.",
+        "Placing <unknowntag> element inside a <body> violates HTML spec.",
       location: {
         pageId: "marketedge",
         pageName: "MarketEdge",
         pagePath: "/marketedge",
-        instanceId: "custom",
+        instanceId: "unknown",
       },
     },
   ]);
@@ -648,4 +648,43 @@ test("validates legacy pages.meta.code when projectSettings is absent", () => {
     severity: "error",
     location: {},
   });
+});
+
+test("allows valid autonomous custom elements and their children while flagging reserved or invalid names", () => {
+  const { instances, props } = renderData(
+    <Body ws:id="body">
+      <ws.element ws:tag="form">
+        <ws.element ws:tag="div">
+          <ws.element ws:tag="nc-auswahl" ws:id="valid-custom">
+            <ws.element ws:tag="button">Choose</ws.element>
+            <ws.element ws:tag="div">Details</ws.element>
+          </ws.element>
+        </ws.element>
+      </ws.element>
+      <ws.element ws:tag="p">
+        <ws.element ws:tag="my-badge" ws:id="phrasing-custom">
+          <ws.element ws:tag="div">Inline host child</ws.element>
+        </ws.element>
+      </ws.element>
+      <ws.element ws:tag="div">
+        <ws.element ws:tag="font-face" ws:id="reserved-font-face" />
+        <ws.element ws:tag="missing-glyph" ws:id="reserved-missing-glyph" />
+        <ws.element ws:tag="annotation-xml" ws:id="reserved-annotation-xml" />
+        <ws.element ws:tag="My-Element" ws:id="invalid-uppercase" />
+        <ws.element ws:tag="notatag" ws:id="invalid-no-hyphen" />
+      </ws.element>
+    </Body>
+  );
+
+  const findings = runAudit({ instances, props }).filter(
+    ({ ruleId }) => ruleId === "html-content-model"
+  );
+
+  expect(findings.map(({ location }) => location.instanceId)).toEqual([
+    "reserved-font-face",
+    "reserved-missing-glyph",
+    "reserved-annotation-xml",
+    "invalid-uppercase",
+    "invalid-no-hyphen",
+  ]);
 });

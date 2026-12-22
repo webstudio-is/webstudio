@@ -2745,15 +2745,22 @@ test("exposes asset content editing through MCP discovery", () => {
   const tool = listProjectSessionMcpTools(publicApiOperations).find(
     ({ name }) => name === "update-asset-content"
   );
+  const expectedNameGuidance =
+    "Use the current stored asset name from get-asset or list-assets as expectedName; the display name from asset queries is not accepted.";
 
   expect(tool).toMatchObject({
     name: "update-asset-content",
+    description: expect.stringContaining(expectedNameGuidance),
     inputSchema: {
       required: ["assetId", "expectedName"],
       oneOf: [{ required: ["path"] }, { required: ["content"] }],
       properties: {
         assetId: expect.any(Object),
-        expectedName: expect.any(Object),
+        expectedName: {
+          type: "string",
+          minLength: 1,
+          description: expectedNameGuidance,
+        },
         extension: expect.any(Object),
         path: expect.any(Object),
         content: expect.any(Object),

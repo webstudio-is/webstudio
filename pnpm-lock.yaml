@@ -1368,6 +1368,9 @@ importers:
       semver:
         specifier: 7.7.1
         version: 7.7.1
+      stream-json:
+        specifier: ^3.9.0
+        version: 3.9.0
       tinyexec:
         specifier: ^0.3.2
         version: 0.3.2
@@ -11912,6 +11915,12 @@ packages:
     peerDependenciesMeta:
       prettier:
         optional: true
+
+  stream-chain@4.4.2:
+    resolution: {integrity: sha512-6WQtf7XW70N8/IXV4DfpTswi0VHTahsB0nO5UlLGp5HarJN+Q7VHT5HvBMlH9x0x77e+kJFnQkhkCdvFkwv2Vw==}
+
+  stream-json@3.9.0:
+    resolution: {integrity: sha512-kL2w6owYCdzCRApK9/9HI7Vgrd+0iWE5tTGc8P/AS2AdPoHcFTQwUek66sbMpfaX73lgHvDN+u1AoRC/dzB1Hw==}
 
   stream-shift@1.0.1:
     resolution: {integrity: sha512-AiisoFqQ0vbGcZgQPY1cdP2I76glaVA/RauYR4G4thNFgkTqr90yXTo4LYX60Jl+sIlPNHHdGSwo01AvbKUSVQ==}
@@ -23201,6 +23210,12 @@ snapshots:
       - bufferutil
       - supports-color
       - utf-8-validate
+
+  stream-chain@4.4.2: {}
+
+  stream-json@3.9.0:
+    dependencies:
+      stream-chain: 4.4.2
 
   stream-shift@1.0.1: {}
 

@@ -9,6 +9,7 @@ import {
   getPreviewBuildArgs,
   getPreviewStartArgs,
   getPreviewUrl,
+  getSupervisorExecArgv,
   isPreviewPortAvailable,
   materializePreviewAssets,
   runPreviewBuild,
@@ -124,6 +125,34 @@ test("builds iterative preview args for an ordinary reload server", () => {
     "5173",
     "--strictPort",
   ]);
+});
+
+test("uses an absolute tsx loader and preserves Node conditions for TypeScript supervisors", () => {
+  expect(
+    getSupervisorExecArgv("/repo/supervisor.ts", [
+      "--import",
+      "./register-hook.mjs",
+      "--import=tsx",
+      "--conditions=webstudio",
+    ])
+  ).toEqual([
+    "--conditions=webstudio",
+    expect.stringMatching(/^--import=file:/),
+  ]);
+  expect(
+    getSupervisorExecArgv("/repo/supervisor.ts", [
+      "--import=./relative-hook.mjs",
+      "--conditions",
+      "webstudio",
+    ])
+  ).toEqual([
+    "--conditions",
+    "webstudio",
+    expect.stringMatching(/^--import=file:/),
+  ]);
+  expect(
+    getSupervisorExecArgv("/repo/supervisor.js", ["--import=tsx"])
+  ).toEqual([]);
 });
 
 test("runs generated project production build", async () => {

@@ -668,9 +668,33 @@ type CaptureScreenshotOptions = {
   waitForFonts?: boolean;
   waitForTimeout?: number;
   timeout?: number;
+  reportedTimeout?: number;
   format?: "png" | "jpeg" | "webp";
   quality?: number;
   scale?: number;
+};
+
+const withRemainingCaptureTimeout = <
+  Options extends { timeout?: number; reportedTimeout?: number },
+>(
+  options: Options,
+  startedAt: number,
+  now: number,
+  message = "Screenshot capture did not finish"
+) => {
+  const timeout = options.timeout ?? defaultScreenshotTimeout;
+  const remainingMs = timeout - Math.max(0, now - startedAt);
+  if (remainingMs <= 0) {
+    throw Object.assign(
+      new Error(`${message} within ${options.reportedTimeout ?? timeout}ms.`),
+      { code: "SCREENSHOT_TIMEOUT" }
+    );
+  }
+  return {
+    ...options,
+    timeout: remainingMs,
+    reportedTimeout: options.reportedTimeout ?? timeout,
+  };
 };
 
 const getBrowserScreenshotOptions = (
@@ -698,6 +722,7 @@ const getBrowserScreenshotOptions = (
     waitForFonts: options.waitForFonts,
     waitForTimeout: options.waitForTimeout ?? defaultScreenshotWaitForTimeout,
     timeout,
+    reportedTimeout: options.reportedTimeout ?? timeout,
     startupTimeout: Math.max(
       1,
       Math.min(defaultBrowserStartupTimeout, Math.floor(timeout / 2))
@@ -782,14 +807,20 @@ const captureResolvedScreenshot = async (
 export const captureScreenshot = async (
   options: CaptureScreenshotOptions,
   dependencies = defaultScreenshotDependencies
-) =>
-  await withBrowserStartupFallback({
+) => {
+  const startedAt = dependencies.now();
+  return await withBrowserStartupFallback({
     options,
     dependencies,
     state: createBrowserStartupState(),
     attempt: async (browser) =>
-      await captureResolvedScreenshot(options, browser, dependencies),
+      await captureResolvedScreenshot(
+        withRemainingCaptureTimeout(options, startedAt, dependencies.now()),
+        browser,
+        dependencies
+      ),
   });
+};
 
 const createBrowserStartupError = (
   failures: readonly { browser: BrowserCandidate; error: unknown }[],
@@ -933,7 +964,9 @@ export const createScreenshotCaptureSession = (
   };
   const getReadyBrowser = async (
     options: CaptureScreenshotOptions,
-    compatibleOptions: readonly CaptureScreenshotOptions[] = [options]
+    compatibleOptions: readonly CaptureScreenshotOptions[],
+    startedAt: number,
+    timeoutMessage?: string
   ) => {
     const validateBrowser = (browser: BrowserCandidate) => {
       if (
@@ -960,11 +993,17 @@ export const createScreenshotCaptureSession = (
       state: startupState,
       validateBrowser,
       async attempt(browser) {
+        const remainingOptions = withRemainingCaptureTimeout(
+          options,
+          startedAt,
+          dependencies.now(),
+          timeoutMessage
+        );
         const session = await getBrowserSession(
           getBrowserScreenshotOptions(
-            options,
+            remainingOptions,
             browser.path,
-            options.output ?? "",
+            remainingOptions.output ?? "",
             dependencies
           )
         );
@@ -979,23 +1018,44 @@ export const createScreenshotCaptureSession = (
       options: BrowserFormSubmitOptions &
         Pick<CaptureScreenshotOptions, "browser" | "browserPath">
     ) {
-      const { session } = await getReadyBrowser({
+      const startedAt = dependencies.now();
+      const timeoutMessage = "Preview Form submission did not finish";
+      const captureOptions = {
         url: options.url,
         browser: options.browser,
         browserPath: options.browserPath,
         width: 1280,
         height: 800,
         timeout: options.timeout,
-      });
+        reportedTimeout: options.reportedTimeout,
+      };
+      const { session } = await getReadyBrowser(
+        captureOptions,
+        [captureOptions],
+        startedAt,
+        timeoutMessage
+      );
       if (session.submitForm === undefined) {
         throw new Error("Browser form submission is unavailable.");
       }
-      return await session.submitForm(options);
+      return await session.submitForm(
+        withRemainingCaptureTimeout(
+          options,
+          startedAt,
+          dependencies.now(),
+          timeoutMessage
+        )
+      );
     },
     async capture(options: CaptureScreenshotOptions) {
-      const { browser, session } = await getReadyBrowser(options);
-      return await captureResolvedScreenshot(
+      const startedAt = dependencies.now();
+      const { browser, session } = await getReadyBrowser(
         options,
+        [options],
+        startedAt
+      );
+      return await captureResolvedScreenshot(
+        withRemainingCaptureTimeout(options, startedAt, dependencies.now()),
         browser,
         dependencies,
         session
@@ -1007,21 +1067,34 @@ export const createScreenshotCaptureSession = (
       if (firstOptions === undefined) {
         return [];
       }
+      const startedAt = dependencies.now();
       const { browser, session } = await getReadyBrowser(
         firstOptions,
-        optionsList
+        optionsList,
+        startedAt
       );
-      const startedAt = dependencies.now();
       const batchSequence = screenshotBatchSequence;
       screenshotBatchSequence += 1;
+      const readyAt = dependencies.now();
+      let firstUrlGroup = true;
+      const captureTargets = optionsList.map((options, index) => {
+        const deductStartup = firstUrlGroup && options.url === firstOptions.url;
+        if (options.url !== firstOptions.url) {
+          firstUrlGroup = false;
+        }
+        const remainingOptions = deductStartup
+          ? withRemainingCaptureTimeout(options, startedAt, readyAt)
+          : options;
+        const output = getScreenshotOutputPath({
+          output: remainingOptions.output,
+          now: startedAt,
+          format: remainingOptions.format,
+          suffix: `-${batchSequence}-${index}`,
+        });
+        return { options: remainingOptions, output };
+      });
       const captures = await Promise.all(
-        optionsList.map(async (options, index) => {
-          const output = getScreenshotOutputPath({
-            output: options.output,
-            now: startedAt,
-            format: options.format,
-            suffix: `-${batchSequence}-${index}`,
-          });
+        captureTargets.map(async ({ options, output }) => {
           await dependencies.mkdir(dirname(output), { recursive: true });
           return {
             options,
@@ -1092,6 +1165,7 @@ export const captureScreenshotWithBrowserInstall = async (
     waitForFonts?: boolean;
     waitForTimeout?: number;
     timeout?: number;
+    reportedTimeout?: number;
     isJson: boolean;
     isMcp: boolean;
     isInteractive: boolean;

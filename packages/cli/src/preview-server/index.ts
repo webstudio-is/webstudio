@@ -22,7 +22,9 @@ export {
   isPreviewPortAvailable,
   materializePreviewAssets,
   runPreviewBuild,
+  spawnSupervisedPreviewProcess,
   startPreviewServer,
+  stopPreviewProcess,
   waitForPreviewExit,
 } from "./server";
 export type {

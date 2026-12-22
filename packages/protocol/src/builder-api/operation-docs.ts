@@ -944,7 +944,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "update-asset-content",
     description:
-      "Replace a text Asset's content or extension without changing its ID. Provide path or content and its current name as expectedName. Markdown and MDX validation diagnostics are returned without blocking the save",
+      "Replace a text Asset's content or extension without changing its ID. Provide path or content. Use the current stored asset name from get-asset or list-assets as expectedName; the display name from asset queries is not accepted. Markdown and MDX validation diagnostics are returned without blocking the save",
     examples: [
       `MCP/API: update-asset-content {"assetId":"asset-id","expectedName":"settings_hash.json","content":"{theme:'dark'}"}`,
       `MCP/API: update-asset-content {"assetId":"asset-id","expectedName":"settings_hash.md","extension":"json","content":"{theme:'dark'}"}`,
