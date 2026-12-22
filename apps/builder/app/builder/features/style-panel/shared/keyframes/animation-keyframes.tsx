@@ -2,6 +2,7 @@ import { Fragment, useId, useRef, useState } from "react";
 import {
   calcKeyframeOffsets,
   hyphenateProperty,
+  isKeyframesProperty,
   type StyleValue,
   type CssProperty,
   type VarValue,
@@ -126,10 +127,13 @@ const OffsetInput = ({
 const normalizeKeyframeStyles = (
   styles: Record<string, StyleValue>
 ): Array<[CssProperty, StyleValue]> =>
-  Object.entries(styles).map(([property, styleValue]) => [
-    hyphenateProperty(property),
-    styleValue,
-  ]);
+  Object.entries(styles)
+    .filter(
+      ([property, styleValue]) =>
+        isKeyframesProperty(property) === false &&
+        styleValue.type !== "keyframes"
+    )
+    .map(([property, styleValue]) => [hyphenateProperty(property), styleValue]);
 
 const stripFinalKeyframeEasing = (
   items: AnimationKeyframe[]

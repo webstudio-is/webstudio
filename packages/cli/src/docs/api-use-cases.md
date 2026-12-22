@@ -98,11 +98,11 @@ MCP lets agents work on one configured Webstudio project. Agents can:
 - Create and edit pages, folders, redirects, breakpoints, and page templates.
 - Create pages from reusable templates.
 - Update page metadata, SEO fields, auth settings, and marketplace metadata.
-- Insert components and styled JSX sections.
+- Insert components, styled JSX sections, and pasted HTML snippets (including `<style>` `@keyframes`).
 - Create data-driven lists, grids, cards, and similar repeated UI from array or object data in one Collection operation.
 - Move, copy, wrap, unwrap, convert, rename, retag, and delete instances.
 - Update text, rich text, props, bindings, and actions.
-- Create and update local styles, design tokens, style sources, and CSS variables.
+- Create and update local styles, design tokens, style sources, CSS variables, and Global Root `@keyframes`.
 - Create static data variables and JSON variables.
 - Create HTTP, GraphQL, and system resources.
 - Use system resources for sitemap, current date, and assets.
@@ -704,15 +704,21 @@ Commands:
 
 ## Create and use keyframe animations
 
-Prefer standard CSS strings in `update-styles` instead of hand-writing JSON `StyleValue` objects.
+Prefer standard CSS strings in `update-styles` instead of hand-writing JSON `StyleValue` objects (use structured typed `StyleValue` JSON when setting or toggling `hidden: true` on `@keyframes` or individual `animation*` `layers` items).
 
-CSS `@keyframes` are standard named global CSS rules and can only be defined on Global Root (`":root"`). Whenever keyframe motion is needed, inspect existing `:root` `@keyframes` with `get-styles` first and reuse a suitable existing definition where possible. Only author a new `@keyframes <name>` rule on `":root"` when no suitable definition exists, then reference its literal name with `animation` or `animation-name` on animated elements. Do not define `@keyframes` on non-root instances, design tokens, or tag styles, and never invent hashes. Structured `{ property, value }` JSON updates on `":root"` remain supported.
+CSS `@keyframes` are standard named global CSS rules and can only be defined on Global Root (`":root"`). Whenever keyframe motion is needed, inspect existing `:root` `@keyframes` with `list-keyframes` first (use `breakpoint` for cascaded definitions and `withUsage: true` to find referencing instances and style sources) and reuse a suitable existing definition where possible. Only author a new `@keyframes <name>` rule on `":root"` when no suitable definition exists, then reference its literal name with `animation` or `animation-name` on animated elements. Do not define `@keyframes` on non-root instances, design tokens, or tag styles, and never invent hashes. Use `insert-html` to import pasted HTML containing `<style>` `@keyframes` with the same conflict resolution (`ours`, `theirs`, `keepBoth`) as Builder paste.
 
 Commands:
 
+- MCP tool: list-keyframes {"breakpoint":"base","withUsage":true,"verbose":true}
 - MCP tool: get-styles {"instanceIds":[":root"],"propertyFilter":"@keyframes ","verbose":true}
 - MCP tool: get-styles {"instanceIds":[":root"],"property":"@keyframes bounce","verbose":true}
 - MCP tool: update-styles {"updates":[{"instanceId":":root","css":"@keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }"},{"instanceId":"<instanceId>","css":"animation: bounce 1s ease-in-out infinite;"}]}
+- MCP tool: insert-html {"parentInstanceId":"<parentId>","html":"<style>@keyframes pop { from { opacity: 0; } to { opacity: 1; } } .card { animation: pop 300ms ease-out; }</style><div class=\"card\">Hello</div>","rootStyleConflictResolution":"keepBoth"}
+- MCP tool: rename-keyframes {"oldName":"bounce","newName":"spring"}
+- MCP tool: delete-keyframes {"names":["bounce"],"breakpoint":"mobile"}
+- MCP tool: delete-keyframes {"names":["bounce"]}
+- MCP tool: delete-keyframes {"names":["bounce"],"force":true}
 
 ## Delete local styles
 

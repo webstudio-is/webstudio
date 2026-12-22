@@ -2,7 +2,11 @@ import { camelCase } from "change-case";
 import * as csstree from "css-tree";
 import {
   isKeyframesProperty,
+  isStandaloneMediaQueryList,
   isValidKeyframesName,
+  parseMediaQueryCondition,
+  serializeMediaFeature,
+  type MediaConditionNode,
   type StyleValue,
   type CssProperty,
   type StyleProperty,
@@ -1691,10 +1695,124 @@ export const parseClassBasedSelector = (
   };
 };
 
-type ParsedBreakpoint = {
+export type ParsedBreakpoint = {
   minWidth?: number;
   maxWidth?: number;
   condition?: string;
+};
+
+const hasUnsupportedMediaAstNode = (node: csstree.CssNode): boolean => {
+  let unsupported = false;
+  csstree.walk(node, (child) => {
+    if (child.type === "GeneralEnclosed" || child.type === "Raw") {
+      unsupported = true;
+    }
+  });
+  return unsupported;
+};
+
+const canonicalizeMediaQueryValueNode = (node: csstree.CssNode): void => {
+  if (node.type === "Feature") {
+    node.name = node.name.toLowerCase();
+  } else if (node.type === "Dimension") {
+    node.unit = node.unit.toLowerCase();
+  } else if (node.type === "Identifier" || node.type === "Function") {
+    if (!node.name.startsWith("--")) {
+      node.name = node.name.toLowerCase();
+    }
+  }
+};
+
+const canonicalizeMediaQueryListAst = (ast: csstree.CssNode): void => {
+  csstree.walk(ast, (node) => {
+    if (node.type === "MediaQuery") {
+      if (node.modifier !== null) {
+        node.modifier = node.modifier.toLowerCase();
+      }
+      if (node.mediaType !== null) {
+        node.mediaType = node.mediaType.toLowerCase();
+        if (
+          node.modifier === null &&
+          node.mediaType === "all" &&
+          node.condition !== null
+        ) {
+          node.mediaType = null;
+        }
+      }
+    } else {
+      canonicalizeMediaQueryValueNode(node);
+    }
+  });
+};
+
+const unwrapMediaFeatureCondition = (parenthesized: string): string => {
+  if (
+    parenthesized.startsWith("(") &&
+    !parenthesized.startsWith("((") &&
+    parenthesized.endsWith(")")
+  ) {
+    const unwrapped = parenthesized.slice(1, -1);
+    if (isStandaloneMediaQueryList(unwrapped) === false) {
+      return unwrapped;
+    }
+  }
+  return parenthesized;
+};
+
+const isValidWidthBreakpoint = ({
+  minWidth,
+  maxWidth,
+}: Pick<ParsedBreakpoint, "minWidth" | "maxWidth">): boolean =>
+  (minWidth !== undefined || maxWidth !== undefined) &&
+  (minWidth === undefined || Number.isFinite(minWidth)) &&
+  (maxWidth === undefined || Number.isFinite(maxWidth)) &&
+  (minWidth === undefined || maxWidth === undefined || minWidth < maxWidth);
+
+const collectAndMediaFeatures = (
+  node: MediaConditionNode
+): Array<{ name: string; value: string | null }> | undefined => {
+  if (node.type === "feature") {
+    return [{ name: node.name, value: node.value }];
+  }
+  if (node.type === "logical" && node.operator === "and") {
+    const features: Array<{ name: string; value: string | null }> = [];
+    for (const operand of node.operands) {
+      const nested = collectAndMediaFeatures(operand);
+      if (nested === undefined) {
+        return undefined;
+      }
+      features.push(...nested);
+    }
+    return features;
+  }
+  return undefined;
+};
+
+const normalizeMediaQueryList = (queryList: string): string | undefined => {
+  try {
+    let syntaxError = false;
+    const ast = csstree.parse(queryList, {
+      context: "mediaQueryList",
+      onParseError: (
+        _error: { message: string },
+        fallbackNode?: csstree.CssNode | null
+      ) => {
+        if (fallbackNode !== null) {
+          syntaxError = true;
+        }
+      },
+    });
+    if (syntaxError || ast.type !== "MediaQueryList") {
+      return undefined;
+    }
+    canonicalizeMediaQueryListAst(ast);
+    return ast.children
+      .toArray()
+      .map((query) => csstree.generate(query))
+      .join(", ");
+  } catch {
+    return undefined;
+  }
 };
 
 export const parseMediaQuery = (
@@ -1740,7 +1858,9 @@ export const parseMediaQuery = (
           unsupported = true;
         } else if (node.value.unit.toLowerCase() === "px") {
           const value = Number(node.value.value);
-          if (featureName === "min-width") {
+          if (Number.isFinite(value) === false) {
+            unsupported = true;
+          } else if (featureName === "min-width") {
             minWidth =
               minWidth === undefined ? value : Math.max(minWidth, value);
           } else {
@@ -1758,13 +1878,7 @@ export const parseMediaQuery = (
         // Capture any other media feature as custom condition
         node.name = featureName;
         if (node.value !== null) {
-          csstree.walk(node.value, (valueNode) => {
-            if (valueNode.type === "Dimension") {
-              valueNode.unit = valueNode.unit.toLowerCase();
-            } else if (valueNode.type === "Identifier") {
-              valueNode.name = valueNode.name.toLowerCase();
-            }
-          });
+          csstree.walk(node.value, canonicalizeMediaQueryValueNode);
         }
         const generated = csstree.generate(node);
         // Remove outer parentheses if present
@@ -1786,7 +1900,9 @@ export const parseMediaQuery = (
   const condition =
     otherFeatures.length > 1
       ? otherFeatures.map((feature) => `(${feature})`).join(" and ")
-      : otherFeatures[0];
+      : otherFeatures[0] === undefined
+        ? undefined
+        : unwrapMediaFeatureCondition(`(${otherFeatures[0]})`);
 
   const hasWidth = minWidth !== undefined || maxWidth !== undefined;
 
@@ -1803,6 +1919,253 @@ export const parseMediaQuery = (
     ...(minWidth !== undefined ? { minWidth } : {}),
     ...(maxWidth !== undefined ? { maxWidth } : {}),
     ...(condition !== undefined ? { condition } : {}),
+  };
+};
+
+export const parseMediaQueryToBreakpointOptions = (
+  mediaQuery: string
+): ParsedBreakpoint | undefined => {
+  const parsed = parseMediaQuery(mediaQuery);
+  if (parsed === undefined) {
+    return undefined;
+  }
+  if (parsed.condition !== undefined) {
+    const conditionParts: string[] = [];
+    if (parsed.minWidth !== undefined) {
+      conditionParts.push(`min-width:${parsed.minWidth}px`);
+    }
+    if (parsed.maxWidth !== undefined) {
+      conditionParts.push(`max-width:${parsed.maxWidth}px`);
+    }
+    const normalizedCondition = parsed.condition
+      .trim()
+      .replace(/\s*:\s*/g, ":")
+      .replace(/\s+/g, " ");
+    if (conditionParts.length === 0) {
+      return { condition: normalizedCondition };
+    }
+    const widthParts = conditionParts.map((part) => `(${part})`);
+    const formattedCondition = normalizedCondition.startsWith("(")
+      ? normalizedCondition
+      : `(${normalizedCondition})`;
+    return { condition: [...widthParts, formattedCondition].join(" and ") };
+  }
+  if (parsed.minWidth !== undefined || parsed.maxWidth !== undefined) {
+    if (isValidWidthBreakpoint(parsed) === false) {
+      return {
+        condition: `(min-width:${parsed.minWidth}px) and (max-width:${parsed.maxWidth}px)`,
+      };
+    }
+    return {
+      ...(parsed.minWidth !== undefined ? { minWidth: parsed.minWidth } : {}),
+      ...(parsed.maxWidth !== undefined ? { maxWidth: parsed.maxWidth } : {}),
+    };
+  }
+  return undefined;
+};
+
+export const normalizeMediaCondition = (
+  condition: string | undefined
+): string | undefined => {
+  if (condition === undefined) {
+    return undefined;
+  }
+  const trimmed = condition.trim();
+  if (trimmed === "") {
+    return "";
+  }
+  const parsed = parseMediaQueryCondition(trimmed);
+  if (parsed !== undefined) {
+    if (parsed.queries.length === 1) {
+      const [onlyQuery] = parsed.queries;
+      if (
+        onlyQuery.modifier === null &&
+        (onlyQuery.mediaType === null ||
+          onlyQuery.mediaType.toLowerCase() === "all") &&
+        onlyQuery.condition !== null
+      ) {
+        const features = collectAndMediaFeatures(onlyQuery.condition);
+        if (features !== undefined && features.length > 0) {
+          const parenthesized = features
+            .map(({ name, value }) => serializeMediaFeature(name, value))
+            .join(" and ");
+          const parsedOptions =
+            parseMediaQueryToBreakpointOptions(parenthesized);
+          if (parsedOptions?.condition !== undefined) {
+            return parsedOptions.condition;
+          }
+          const normalizedList = normalizeMediaQueryList(parenthesized);
+          if (normalizedList !== undefined) {
+            return features.length === 1
+              ? unwrapMediaFeatureCondition(normalizedList)
+              : normalizedList;
+          }
+          return features.length === 1
+            ? unwrapMediaFeatureCondition(parenthesized)
+            : parenthesized;
+        }
+        if (onlyQuery.condition.type === "raw") {
+          const normalizedRange = normalizeMediaQueryList(
+            onlyQuery.condition.text
+          );
+          if (normalizedRange !== undefined) {
+            return unwrapMediaFeatureCondition(normalizedRange);
+          }
+        }
+      }
+    }
+    if (parsed.wrappedAsFeature === false) {
+      const normalizedQueryList = normalizeMediaQueryList(trimmed);
+      if (normalizedQueryList !== undefined) {
+        return normalizedQueryList;
+      }
+    }
+  }
+  return trimmed.replace(/\s*:\s*/g, ":").replace(/\s+/g, " ");
+};
+
+const classifyAllMediaBreakpoint = (
+  breakpoint: string,
+  parsed: NonNullable<ReturnType<typeof parseMediaQueryCondition>>
+): ParsedBreakpoint => {
+  if (parsed.queries.length === 1 && parsed.queries[0].condition !== null) {
+    const onlyCondition = parsed.queries[0].condition;
+    const features = collectAndMediaFeatures(onlyCondition);
+    if (
+      features !== undefined &&
+      features.length >= 1 &&
+      features.length <= 2
+    ) {
+      const featureNames = features.map((feature) =>
+        feature.name.toLowerCase()
+      );
+      if (
+        featureNames.every(
+          (name) => name === "min-width" || name === "max-width"
+        ) &&
+        new Set(featureNames).size === featureNames.length
+      ) {
+        const widthMedia = parseMediaQuery(breakpoint);
+        if (
+          widthMedia !== undefined &&
+          widthMedia.condition === undefined &&
+          isValidWidthBreakpoint(widthMedia)
+        ) {
+          return widthMedia;
+        }
+      }
+    }
+    if (onlyCondition.type === "feature" || onlyCondition.type === "raw") {
+      return { condition: unwrapMediaFeatureCondition(breakpoint) };
+    }
+  }
+  return { condition: breakpoint };
+};
+
+export const parseAllMediaPrelude = (
+  prelude: csstree.Atrule["prelude"]
+):
+  | { valid: false }
+  | { valid: true; breakpoint?: string; media?: ParsedBreakpoint } => {
+  if (
+    prelude === null ||
+    prelude.type !== "AtrulePrelude" ||
+    hasUnsupportedMediaAstNode(prelude)
+  ) {
+    return { valid: false };
+  }
+  const rawPrelude = csstree.generate(prelude).trim();
+  const parsed = parseMediaQueryCondition(rawPrelude);
+  if (
+    parsed === undefined ||
+    parsed.wrappedAsFeature ||
+    parsed.queries.length === 0
+  ) {
+    return { valid: false };
+  }
+  if (
+    parsed.queries.length === 1 &&
+    parsed.queries[0].modifier === null &&
+    parsed.queries[0].mediaType?.toLowerCase() === "all" &&
+    parsed.queries[0].condition === null
+  ) {
+    return { valid: true };
+  }
+  if (
+    parsed.queries.some(
+      (query) =>
+        query.modifier !== null ||
+        (query.mediaType !== null && query.mediaType.toLowerCase() !== "all") ||
+        query.condition === null
+    )
+  ) {
+    return { valid: false };
+  }
+  const cloned = csstree.clone(prelude);
+  canonicalizeMediaQueryListAst(cloned);
+  const breakpoint = csstree.generate(cloned).trim();
+  if (breakpoint === "") {
+    return { valid: true };
+  }
+  return {
+    valid: true,
+    breakpoint,
+    media: classifyAllMediaBreakpoint(breakpoint, parsed),
+  };
+};
+
+export const combineAllMediaBreakpoints = (
+  breakpoints: ReadonlyArray<string>
+):
+  | { valid: false }
+  | { valid: true; breakpoint?: string; media?: ParsedBreakpoint } => {
+  if (breakpoints.length === 0) {
+    return { valid: true };
+  }
+  if (breakpoints.length === 1) {
+    const [only] = breakpoints;
+    const parsed = parseMediaQueryCondition(only);
+    if (
+      parsed === undefined ||
+      parsed.wrappedAsFeature ||
+      parsed.queries.length === 0
+    ) {
+      return { valid: false };
+    }
+    return {
+      valid: true,
+      breakpoint: only,
+      media: classifyAllMediaBreakpoint(only, parsed),
+    };
+  }
+  // Combining with `and` (matching getMediaBreakpointFromStack) is only valid
+  // when every stacked breakpoint is a single media query rather than a comma list.
+  for (const part of breakpoints) {
+    const parsedPart = parseMediaQueryCondition(part);
+    if (
+      parsedPart === undefined ||
+      parsedPart.wrappedAsFeature ||
+      parsedPart.queries.length !== 1
+    ) {
+      return { valid: false };
+    }
+  }
+  const combined = breakpoints.join(" and ");
+  const parsedCombined = parseMediaQueryCondition(combined);
+  if (
+    parsedCombined === undefined ||
+    parsedCombined.wrappedAsFeature ||
+    parsedCombined.queries.length !== 1 ||
+    parsedCombined.queries[0].modifier !== null ||
+    parsedCombined.queries[0].mediaType !== null ||
+    parsedCombined.queries[0].condition === null
+  ) {
+    return { valid: false };
+  }
+  return {
+    valid: true,
+    breakpoint: combined,
+    media: classifyAllMediaBreakpoint(combined, parsedCombined),
   };
 };
 
@@ -2087,11 +2450,7 @@ const isValidStrictMediaBreakpoint = (
   if (hasWidth && parsed.condition !== undefined) {
     return false;
   }
-  if (
-    parsed.minWidth !== undefined &&
-    parsed.maxWidth !== undefined &&
-    parsed.minWidth >= parsed.maxWidth
-  ) {
+  if (hasWidth && isValidWidthBreakpoint(parsed) === false) {
     return false;
   }
   let minWidthCount = 0;
@@ -2155,16 +2514,7 @@ const normalizeMediaPrelude = (
     return strict ? { valid: false } : { valid: true };
   }
   let unsupported = false;
-  let preludeAst: csstree.CssNode;
-  try {
-    // Clone prelude string to avoid mutating caller AST
-    preludeAst = csstree.parse(csstree.generate(prelude), {
-      context: "atrulePrelude",
-      atrule: "media",
-    });
-  } catch {
-    return { valid: false };
-  }
+  const preludeAst = csstree.clone(prelude);
   let currentFeatureName: string | undefined;
   csstree.walk(preludeAst, {
     enter: (walkNode) => {
@@ -2179,8 +2529,11 @@ const normalizeMediaPrelude = (
         const modifier = walkNode.modifier?.toLowerCase() ?? null;
         if (modifier === "only") {
           walkNode.modifier = null;
-        } else if (strict && modifier !== null) {
-          unsupported = true;
+        } else if (modifier !== null) {
+          walkNode.modifier = modifier;
+          if (strict) {
+            unsupported = true;
+          }
         }
         const mediaType = walkNode.mediaType?.toLowerCase() ?? null;
         if (
@@ -2188,8 +2541,11 @@ const normalizeMediaPrelude = (
           walkNode.modifier === null
         ) {
           walkNode.mediaType = null;
-        } else if (mediaType === "print" || (strict && mediaType !== null)) {
-          unsupported = true;
+        } else if (mediaType !== null) {
+          walkNode.mediaType = mediaType;
+          if (mediaType === "print" || strict) {
+            unsupported = true;
+          }
         }
       }
       if (
@@ -2201,30 +2557,28 @@ const normalizeMediaPrelude = (
       }
       if (strict && walkNode.type === "Condition") {
         for (const child of walkNode.children) {
-          if (child.type === "Identifier") {
-            const keyword = child.name.toLowerCase();
-            child.name = keyword;
-            if (keyword !== "and") {
-              unsupported = true;
-            }
+          if (
+            child.type === "Identifier" &&
+            child.name.toLowerCase() !== "and"
+          ) {
+            unsupported = true;
           }
         }
       }
+      canonicalizeMediaQueryValueNode(walkNode);
       if (walkNode.type === "Feature") {
-        const featureName = walkNode.name.toLowerCase();
-        walkNode.name = featureName;
-        currentFeatureName = featureName;
-        if (strict) {
-          if (featureName === "min-width" || featureName === "max-width") {
-            if (walkNode.value?.type !== "Dimension") {
-              unsupported = true;
-            } else if (walkNode.value.unit.toLowerCase() === "px") {
-              walkNode.value.unit = "px";
-            } else if (preserveNonPixelWidth !== true) {
-              unsupported = true;
-            }
-          } else if (walkNode.value?.type === "Identifier") {
-            walkNode.value.name = walkNode.value.name.toLowerCase();
+        currentFeatureName = walkNode.name;
+        if (
+          strict &&
+          (walkNode.name === "min-width" || walkNode.name === "max-width")
+        ) {
+          if (walkNode.value?.type !== "Dimension") {
+            unsupported = true;
+          } else if (
+            walkNode.value.unit.toLowerCase() !== "px" &&
+            preserveNonPixelWidth !== true
+          ) {
+            unsupported = true;
           }
         }
       }
@@ -2232,13 +2586,11 @@ const normalizeMediaPrelude = (
         strict === false &&
         walkNode.type === "Dimension" &&
         (currentFeatureName === "min-width" ||
-          currentFeatureName === "max-width")
+          currentFeatureName === "max-width") &&
+        walkNode.unit !== "px" &&
+        preserveNonPixelWidth !== true
       ) {
-        if (walkNode.unit.toLowerCase() === "px") {
-          walkNode.unit = "px";
-        } else if (preserveNonPixelWidth !== true) {
-          unsupported = true;
-        }
+        unsupported = true;
       }
     },
     leave: (walkNode) => {

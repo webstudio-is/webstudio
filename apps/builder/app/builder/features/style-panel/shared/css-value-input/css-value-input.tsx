@@ -347,6 +347,7 @@ type CssValueInputProps = Pick<
   >;
   onChange: (value: CssValueInputValue | undefined) => void;
   onChangeComplete: (event: ChangeCompleteEvent) => void;
+  validateValue?: (value: StyleValue) => boolean;
   onEnter?: (event: KeyboardEvent<HTMLInputElement>) => boolean;
   onTab?: (event: KeyboardEvent<HTMLInputElement>) => boolean;
   onShiftEnter?: (event: KeyboardEvent<HTMLInputElement>) => void;
@@ -457,6 +458,7 @@ export const CssValueInput = ({
   styleSource,
   property,
   getOptions = () => [],
+  validateValue,
   onHighlight,
   onAbort,
   onReset,
@@ -531,6 +533,10 @@ export const CssValueInput = ({
         newValue = { ...value };
         delete newValue.fallback;
       }
+      if (validateValue?.(newValue) === false) {
+        props.onChange({ type: "invalid", value: toValue(newValue) });
+        return false;
+      }
       // The value might be valid but not selected from the combo menu. Close the menu.
       closeMenu();
       props.onChangeComplete({ ...defaultProps, ...event, value: newValue });
@@ -543,8 +549,15 @@ export const CssValueInput = ({
       defaultUnit
     );
 
-    if (parsedValue.type === "invalid") {
-      props.onChange(parsedValue);
+    if (
+      parsedValue.type === "invalid" ||
+      validateValue?.(parsedValue) === false
+    ) {
+      props.onChange(
+        parsedValue.type === "invalid"
+          ? parsedValue
+          : { type: "invalid", value: value.value }
+      );
       return false;
     }
 
@@ -994,6 +1007,7 @@ export const CssValueInput = ({
       <ValueEditorDialog
         property={property}
         value={inputProps.value}
+        validateValue={validateValue}
         onChangeComplete={(value) => {
           onChangeComplete({
             type: "dialog-change-complete",

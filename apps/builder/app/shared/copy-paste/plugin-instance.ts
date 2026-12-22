@@ -2,10 +2,7 @@ import {
   breakpointPasteLimitWarning,
   extractWebstudioFragment,
   findChildReferenceIndex,
-  findSafeFragmentPasteTarget,
-  getCommonAncestorSelector,
   getInstancePath,
-  getPasteRootInstanceIds,
   getFragmentContentModelWarnings,
   mergeWebstudioFragments,
   type InstanceSelector,
@@ -31,9 +28,12 @@ import { startGlobalProgress } from "../global-progress";
 import {
   blockComponent,
   contentBlockSourceProp,
+  findTreeInstanceIdsExcludingSlotDescendants,
   getContentBlockSource,
   isMdxFileAsset,
+  portalComponent,
   type Instance,
+  type Instances,
   type WebstudioFragment,
   isComponentDetachable,
 } from "@webstudio-is/sdk";
@@ -81,6 +81,127 @@ import {
 
 const invalidPasteDataMessage =
   "Could not paste Webstudio instance data. The clipboard data appears to be incomplete or invalid.";
+
+const getPasteRootInstanceIds = ({
+  rootInstanceIds,
+  fragment,
+}: {
+  rootInstanceIds: Instance["id"][];
+  fragment: WebstudioFragment;
+}) => {
+  const instanceIds = new Set(
+    fragment.instances.map((instance) => instance.id)
+  );
+  const fragmentRootIds = new Set<Instance["id"]>();
+  for (const child of fragment.children) {
+    if (child.type === "id") {
+      fragmentRootIds.add(child.value);
+    }
+  }
+  const seen = new Set<Instance["id"]>();
+  return rootInstanceIds.filter((instanceId) => {
+    if (
+      instanceIds.has(instanceId) === false ||
+      fragmentRootIds.has(instanceId) === false ||
+      seen.has(instanceId)
+    ) {
+      return false;
+    }
+    seen.add(instanceId);
+    return true;
+  });
+};
+
+const getCommonAncestorSelector = (
+  instanceSelectors: Instance["id"][][]
+): undefined | Instance["id"][] => {
+  const [firstSelector] = instanceSelectors;
+  if (firstSelector === undefined) {
+    return;
+  }
+  const ancestorSelector: Instance["id"][] = [];
+  for (let index = 1; index <= firstSelector.length; index += 1) {
+    const ancestorId = firstSelector[firstSelector.length - index];
+    if (
+      instanceSelectors.every(
+        (selector) => selector[selector.length - index] === ancestorId
+      )
+    ) {
+      ancestorSelector.unshift(ancestorId);
+      continue;
+    }
+    break;
+  }
+  return ancestorSelector.length > 0 ? ancestorSelector : undefined;
+};
+
+const getPortalFragmentSelector = (
+  instances: Instances,
+  instanceSelector: Instance["id"][]
+) => {
+  const instance = instances.get(instanceSelector[0]);
+  if (
+    instance?.component !== portalComponent ||
+    instance.children.length === 0 ||
+    instance.children[0].type !== "id"
+  ) {
+    return;
+  }
+  return [instance.children[0].value, ...instanceSelector];
+};
+
+const findSafeFragmentPasteTarget = ({
+  fragment,
+  instances,
+  insertTarget,
+}: {
+  fragment: WebstudioFragment;
+  instances: Instances;
+  insertTarget: Insertable;
+}): undefined | Insertable => {
+  if (fragment.instances.length === 0) {
+    return;
+  }
+
+  const fragmentInstances: Instances = new Map(
+    fragment.instances.map((instance) => [instance.id, instance])
+  );
+  const copiedRootInstanceIds = new Set<Instance["id"]>();
+  for (const child of fragment.children) {
+    if (child.type !== "id") {
+      continue;
+    }
+    for (const instanceId of findTreeInstanceIdsExcludingSlotDescendants(
+      fragmentInstances,
+      child.value
+    )) {
+      copiedRootInstanceIds.add(instanceId);
+    }
+  }
+
+  const preservedChildIds = new Set<Instance["id"]>();
+  for (const instance of fragment.instances) {
+    for (const child of instance.children) {
+      if (
+        child.type === "id" &&
+        copiedRootInstanceIds.has(child.value) === false
+      ) {
+        preservedChildIds.add(child.value);
+      }
+    }
+  }
+
+  const dropTargetSelector =
+    getPortalFragmentSelector(instances, insertTarget.parentSelector) ??
+    insertTarget.parentSelector;
+  for (const instanceId of dropTargetSelector) {
+    if (preservedChildIds.has(instanceId)) {
+      return;
+    }
+  }
+
+  return insertTarget;
+};
 
 const getTreeData = async (
   instanceSelector: InstanceSelector,

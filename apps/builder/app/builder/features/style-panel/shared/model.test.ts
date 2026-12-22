@@ -27,6 +27,8 @@ import {
   resetDataStores,
 } from "~/shared/sync/data-stores";
 import {
+  $computedStyleDeclarations,
+  $globalKeyframes,
   $instanceTags,
   $keyframesFocusRequest,
   jumpToGlobalRootKeyframes,
@@ -269,4 +271,101 @@ test("jumpToGlobalRootKeyframes selects the cascade-winning root local style sou
   expect($selectedStyleSources.get().get(ROOT_INSTANCE_ID)).toBe(
     "root-local-2"
   );
+});
+
+test("excludes @keyframes definitions from computed style declarations while preserving custom properties and global keyframes", () => {
+  const pages = createDefaultPages({ rootInstanceId: "body" });
+  $pages.set(pages);
+  $selectedPageId.set(pages.homePageId);
+  $instances.set(
+    new Map([
+      [
+        "body",
+        {
+          type: "instance" as const,
+          id: "body",
+          component: "Body",
+          children: [{ type: "id" as const, value: "box" }],
+        },
+      ],
+      [
+        "box",
+        {
+          type: "instance" as const,
+          id: "box",
+          component: "Box",
+          children: [],
+        },
+      ],
+    ])
+  );
+  $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+  $selectedBreakpointId.set("base");
+  $styleSources.set(
+    new Map([
+      ["root-local", { type: "local", id: "root-local" }],
+      ["box-local", { type: "local", id: "box-local" }],
+    ])
+  );
+  $styleSourceSelections.set(
+    new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      ["box", { instanceId: "box", values: ["box-local"] }],
+    ])
+  );
+  const decls: StyleDecl[] = [
+    {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fadeIn",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    },
+    {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "--brandColor",
+      value: { type: "keyword", value: "red" },
+    },
+    {
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "backgroundColor",
+      value: { type: "keyword", value: "blue" },
+    },
+  ];
+  $styles.set(new Map(decls.map((decl) => [getStyleDeclKey(decl), decl])));
+
+  selectInstance([ROOT_INSTANCE_ID]);
+  const rootProperties = $computedStyleDeclarations
+    .get()
+    .map((decl) => decl.property);
+  expect(rootProperties).toContain("--brandColor");
+  expect(rootProperties).not.toContain("@keyframes fadeIn");
+  expect(rootProperties).not.toContain("@keyframes fade-in");
+  expect($globalKeyframes.get().map((item) => item.name)).toEqual(["fadeIn"]);
+
+  selectInstance(["box", "body"]);
+  const boxProperties = $computedStyleDeclarations
+    .get()
+    .map((decl) => decl.property);
+  expect(boxProperties).toContain("background-color");
+  expect(boxProperties).toContain("--brandColor");
+  expect(boxProperties).not.toContain("@keyframes fadeIn");
+  expect(boxProperties).not.toContain("@keyframes fade-in");
+  expect($globalKeyframes.get().map((item) => item.name)).toEqual(["fadeIn"]);
 });

@@ -1,191 +1,6 @@
-import * as csstree from "css-tree";
-import { parseMediaQuery } from "@webstudio-is/css-data";
-import {
-  compareMedia,
-  equalMedia,
-  parseMediaQueryCondition,
-  type MediaConditionNode,
-} from "@webstudio-is/css-engine";
+import { normalizeMediaCondition } from "@webstudio-is/css-data";
+import { compareMedia, equalMedia } from "@webstudio-is/css-engine";
 import type { Breakpoint, Breakpoints } from "@webstudio-is/sdk";
-
-const formatNormalizedMediaFeature = (name: string, value: string | null) =>
-  value === null
-    ? name.trim()
-    : `${name.trim()}:${value.trim().replace(/\s*:\s*/g, ":")}`;
-
-const collectAndMediaFeatures = (
-  node: MediaConditionNode
-): Array<{ name: string; value: string | null }> | undefined => {
-  if (node.type === "feature") {
-    return [{ name: node.name, value: node.value }];
-  }
-  if (node.type === "logical" && node.operator === "and") {
-    const features: Array<{ name: string; value: string | null }> = [];
-    for (const operand of node.operands) {
-      const nested = collectAndMediaFeatures(operand);
-      if (nested === undefined) {
-        return undefined;
-      }
-      features.push(...nested);
-    }
-    return features;
-  }
-  return undefined;
-};
-
-const normalizeMediaQueryList = (queryList: string): string | undefined => {
-  try {
-    let syntaxError = false;
-    const ast = csstree.parse(queryList, {
-      context: "mediaQueryList",
-      onParseError: (
-        _error: { message: string },
-        fallbackNode?: csstree.CssNode | null
-      ) => {
-        if (fallbackNode !== null) {
-          syntaxError = true;
-        }
-      },
-    });
-    if (syntaxError || ast.type !== "MediaQueryList") {
-      return undefined;
-    }
-    csstree.walk(ast, (node) => {
-      if (node.type === "MediaQuery") {
-        if (node.modifier !== null) {
-          node.modifier = node.modifier.toLowerCase();
-        }
-        if (node.mediaType !== null) {
-          node.mediaType = node.mediaType.toLowerCase();
-          if (
-            node.modifier === null &&
-            node.mediaType === "all" &&
-            node.condition !== null
-          ) {
-            node.mediaType = null;
-          }
-        }
-      } else if (node.type === "Feature") {
-        node.name = node.name.toLowerCase();
-      } else if (node.type === "Dimension") {
-        node.unit = node.unit.toLowerCase();
-      } else if (node.type === "Identifier") {
-        node.name = node.name.toLowerCase();
-      }
-    });
-    return ast.children
-      .toArray()
-      .map((query) => csstree.generate(query))
-      .join(", ");
-  } catch {
-    return undefined;
-  }
-};
-
-export const normalizeMediaCondition = (
-  condition: string | undefined
-): string | undefined => {
-  if (condition === undefined) {
-    return undefined;
-  }
-  const trimmed = condition.trim();
-  if (trimmed === "") {
-    return "";
-  }
-  const parsed = parseMediaQueryCondition(trimmed);
-  if (parsed !== undefined) {
-    if (parsed.queries.length === 1) {
-      const [onlyQuery] = parsed.queries;
-      if (
-        onlyQuery.modifier === null &&
-        (onlyQuery.mediaType === null ||
-          onlyQuery.mediaType.toLowerCase() === "all") &&
-        onlyQuery.condition !== null
-      ) {
-        const features = collectAndMediaFeatures(onlyQuery.condition);
-        if (features !== undefined && features.length > 0) {
-          const parenthesized = features
-            .map(
-              ({ name, value }) =>
-                `(${formatNormalizedMediaFeature(name, value)})`
-            )
-            .join(" and ");
-          const parsedOptions =
-            parseMediaQueryToBreakpointOptions(parenthesized);
-          if (parsedOptions?.condition !== undefined) {
-            return parsedOptions.condition;
-          }
-          const normalizedList = normalizeMediaQueryList(parenthesized);
-          if (normalizedList !== undefined) {
-            return features.length === 1 &&
-              normalizedList.startsWith("(") &&
-              normalizedList.endsWith(")")
-              ? normalizedList.slice(1, -1)
-              : normalizedList;
-          }
-          return features.length === 1
-            ? formatNormalizedMediaFeature(features[0].name, features[0].value)
-            : parenthesized;
-        }
-        if (onlyQuery.condition.type === "raw") {
-          const normalizedRange = normalizeMediaQueryList(
-            onlyQuery.condition.text
-          );
-          if (normalizedRange !== undefined) {
-            return normalizedRange.startsWith("(") &&
-              normalizedRange.endsWith(")")
-              ? normalizedRange.slice(1, -1)
-              : normalizedRange;
-          }
-        }
-      }
-    }
-    if (parsed.wrappedAsFeature === false) {
-      const normalizedQueryList = normalizeMediaQueryList(trimmed);
-      if (normalizedQueryList !== undefined) {
-        return normalizedQueryList;
-      }
-    }
-  }
-  return trimmed.replace(/\s*:\s*/g, ":").replace(/\s+/g, " ");
-};
-
-export const parseMediaQueryToBreakpointOptions = (
-  mediaQuery: string
-): Pick<Breakpoint, "minWidth" | "maxWidth" | "condition"> | undefined => {
-  const parsed = parseMediaQuery(mediaQuery);
-  if (parsed === undefined) {
-    return undefined;
-  }
-  if (parsed.condition !== undefined) {
-    const conditionParts: string[] = [];
-    if (parsed.minWidth !== undefined) {
-      conditionParts.push(`min-width:${parsed.minWidth}px`);
-    }
-    if (parsed.maxWidth !== undefined) {
-      conditionParts.push(`max-width:${parsed.maxWidth}px`);
-    }
-    const normalizedCondition = parsed.condition
-      .trim()
-      .replace(/\s*:\s*/g, ":")
-      .replace(/\s+/g, " ");
-    if (conditionParts.length === 0) {
-      return { condition: normalizedCondition };
-    }
-    const widthParts = conditionParts.map((part) => `(${part})`);
-    const formattedCondition = normalizedCondition.startsWith("(")
-      ? normalizedCondition
-      : `(${normalizedCondition})`;
-    return { condition: [...widthParts, formattedCondition].join(" and ") };
-  }
-  if (parsed.minWidth !== undefined || parsed.maxWidth !== undefined) {
-    return {
-      ...(parsed.minWidth !== undefined ? { minWidth: parsed.minWidth } : {}),
-      ...(parsed.maxWidth !== undefined ? { maxWidth: parsed.maxWidth } : {}),
-    };
-  }
-  return undefined;
-};
 
 export const maxBreakpoints = 8;
 
@@ -213,6 +28,50 @@ export const isBaseWidthBreakpoint = (breakpoint: {
   maxWidth?: number;
   condition?: string;
 }) => breakpoint.condition === undefined && isBaseBreakpoint(breakpoint);
+
+export const doesBreakpointApplyTo = (
+  defBreakpointId: string,
+  targetBreakpointId: string,
+  breakpoints: ReadonlyMap<string, Breakpoint>
+): boolean => {
+  if (defBreakpointId === targetBreakpointId) {
+    return true;
+  }
+  const defBp = breakpoints.get(defBreakpointId);
+  if (defBp === undefined) {
+    return false;
+  }
+  if (isBaseWidthBreakpoint(defBp)) {
+    return true;
+  }
+  const targetBp = breakpoints.get(targetBreakpointId);
+  if (targetBp === undefined) {
+    return false;
+  }
+  if (defBp.condition !== undefined) {
+    return (
+      targetBp.condition !== undefined &&
+      normalizeMediaCondition(defBp.condition) ===
+        normalizeMediaCondition(targetBp.condition)
+    );
+  }
+  if (targetBp.condition !== undefined) {
+    return false;
+  }
+  if (
+    defBp.minWidth !== undefined &&
+    (targetBp.minWidth === undefined || targetBp.minWidth < defBp.minWidth)
+  ) {
+    return false;
+  }
+  if (
+    defBp.maxWidth !== undefined &&
+    (targetBp.maxWidth === undefined || targetBp.maxWidth > defBp.maxWidth)
+  ) {
+    return false;
+  }
+  return true;
+};
 
 /**
  * Group breakpoints into width-based and custom condition categories.

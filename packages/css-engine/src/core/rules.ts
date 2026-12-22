@@ -3,13 +3,7 @@ import { toValue, type TransformValue } from "./to-value";
 import { hyphenateProperty } from "./to-property";
 import { prefixStyles } from "./prefixer";
 import { mergeStyles } from "./merger";
-import {
-  calcKeyframeOffsets,
-  formatKeyframeOffset,
-  isKeyframesProperty,
-  isValidKeyframeOffset,
-  isValidKeyframesName,
-} from "./keyframes";
+import { isValidKeyframesName, resolveKeyframeStops } from "./keyframes";
 import { formatMediaRuleQuery } from "./media-query";
 
 const mapGroupBy = <Item, Key>(
@@ -477,36 +471,21 @@ export class KeyframesRule {
     ) {
       return "";
     }
-    const offsets = calcKeyframeOffsets(this.#value.value);
     const spaces = " ".repeat(indent);
     const stopSpaces = " ".repeat(indent + 2);
-    const stops: string[] = [];
-    for (let index = 0; index < this.#value.value.length; index += 1) {
-      const keyframe = this.#value.value[index];
-      const offset = offsets[index];
-      if (isValidKeyframeOffset(offset) === false) {
-        continue;
+    const stops = resolveKeyframeStops(this.#value.value).map(
+      ({ offsetLabel, declarations }) => {
+        const styleMap: StyleMap = new Map(declarations);
+        const content = generateStyleMap(prefixStyles(mergeStyles(styleMap)), {
+          indent: indent + 4,
+          transformValue,
+        });
+        if (content === "") {
+          return `${stopSpaces}${offsetLabel} {}`;
+        }
+        return `${stopSpaces}${offsetLabel} {\n${content}\n${stopSpaces}}`;
       }
-      const offsetLabel = formatKeyframeOffset(offset);
-      const styleMap: StyleMap = new Map(
-        Object.entries(keyframe.styles)
-          .filter(
-            ([property, value]) =>
-              isKeyframesProperty(property) === false &&
-              value.type !== "keyframes"
-          )
-          .map(([property, value]) => [hyphenateProperty(property), value])
-      );
-      const content = generateStyleMap(prefixStyles(mergeStyles(styleMap)), {
-        indent: indent + 4,
-        transformValue,
-      });
-      if (content === "") {
-        stops.push(`${stopSpaces}${offsetLabel} {}`);
-      } else {
-        stops.push(`${stopSpaces}${offsetLabel} {\n${content}\n${stopSpaces}}`);
-      }
-    }
+    );
     if (stops.length === 0) {
       return `${spaces}@keyframes ${this.#name} {}`;
     }

@@ -316,4 +316,92 @@ describe("parseMediaQueryCondition", () => {
       expect(parseMediaQueryCondition(formatted), formatted).toBeDefined();
     }
   });
+
+  test("ignores delimiter characters inside quoted CSS strings and supports backslash-newline continuations", () => {
+    expect(parseMediaQueryCondition('(content: "a;b{c}[d],:)=")')).toEqual({
+      wrappedAsFeature: false,
+      queries: [
+        {
+          modifier: null,
+          mediaType: null,
+          condition: {
+            type: "feature",
+            name: "content",
+            value: '"a;b{c}[d],:)="',
+          },
+        },
+      ],
+    });
+
+    expect(parseMediaQueryCondition('(content: "line1\\\nline2")')).toEqual({
+      wrappedAsFeature: false,
+      queries: [
+        {
+          modifier: null,
+          mediaType: null,
+          condition: {
+            type: "feature",
+            name: "content",
+            value: '"line1\\\nline2"',
+          },
+        },
+      ],
+    });
+
+    expect(parseMediaQueryCondition('(content: "line1\\\r\nline2")')).toEqual({
+      wrappedAsFeature: false,
+      queries: [
+        {
+          modifier: null,
+          mediaType: null,
+          condition: {
+            type: "feature",
+            name: "content",
+            value: '"line1\\\r\nline2"',
+          },
+        },
+      ],
+    });
+
+    expect(parseMediaQueryCondition("(content: 'line1\\\fline2')")).toEqual({
+      wrappedAsFeature: false,
+      queries: [
+        {
+          modifier: null,
+          mediaType: null,
+          condition: {
+            type: "feature",
+            name: "content",
+            value: "'line1\\\fline2'",
+          },
+        },
+      ],
+    });
+
+    expect(parseMediaQueryCondition('("a=b")')).toBeUndefined();
+    expect(
+      parseMediaQueryCondition('(content: "line1\nline2")')
+    ).toBeUndefined();
+    expect(parseMediaQueryCondition('(content: "unclosed\\')).toBeUndefined();
+    expect(parseMediaQueryCondition("foo) and (bar")).toBeUndefined();
+  });
+
+  test("formats legacy bare and-separated features for default and non-default mediaType", () => {
+    expect(
+      formatMediaRuleQuery(
+        "prefers-color-scheme:dark and prefers-reduced-motion:reduce"
+      )
+    ).toBe("(prefers-color-scheme:dark) and (prefers-reduced-motion:reduce)");
+    expect(
+      formatMediaRuleQuery(
+        "prefers-color-scheme:dark and prefers-reduced-motion:reduce",
+        "screen"
+      )
+    ).toBe(
+      "screen and (prefers-color-scheme:dark) and (prefers-reduced-motion:reduce)"
+    );
+    expect(
+      formatMediaRuleQuery("prefers-color-scheme:dark and (hover: hover)")
+    ).toBe("(prefers-color-scheme:dark) and (hover:hover)");
+  });
 });

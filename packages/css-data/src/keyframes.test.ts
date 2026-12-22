@@ -4,6 +4,7 @@ import {
   collectAnimationNamesInCssText,
   collectAnimationNamesInStyleValue,
   getAnimationLayerKeyframeName,
+  getAnimationRewritableProperty,
   parseAnimationNameValue,
   renameAnimationNamesInCssStylesheet,
   renameAnimationNamesInCssText,
@@ -616,5 +617,47 @@ describe("animation keyframes helpers", () => {
         new Map([["reverse", "reverse-2"]])
       )
     ).toBe("1s alternate var(--a, reverse-2)");
+  });
+
+  test("skips @keyframes definitions in animation property rewrites", () => {
+    const keyframesValue = {
+      type: "keyframes" as const,
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: 0,
+            },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: {
+              type: "unit" as const,
+              unit: "number" as const,
+              value: 1,
+            },
+          },
+        },
+      ],
+    };
+    expect(getAnimationRewritableProperty("@keyframes fadeIn")).toBeUndefined();
+    expect(getAnimationRewritableProperty("--animation-name")).toBeUndefined();
+    expect(
+      Array.from(
+        collectAnimationNamesInStyleValue("@keyframes fadeIn", keyframesValue)
+      )
+    ).toEqual([]);
+    expect(
+      renameAnimationNamesInStyleValue(
+        "@keyframes fadeIn",
+        keyframesValue,
+        new Map([["fadeIn", "fadeIn-2"]])
+      )
+    ).toBe(keyframesValue);
   });
 });

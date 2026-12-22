@@ -1,4 +1,8 @@
-import { hyphenateProperty, toValue } from "@webstudio-is/css-engine";
+import {
+  hyphenateProperty,
+  isKeyframesProperty,
+  toValue,
+} from "@webstudio-is/css-engine";
 import {
   camelCaseProperty,
   expandShorthands,
@@ -19,6 +23,9 @@ const migratedShorthands = new Set([
 
 export const migrateStylesMutable = (styles: Styles) => {
   for (const [styleDeclKey, styleDecl] of styles) {
+    if (isKeyframesProperty(styleDecl.property)) {
+      continue;
+    }
     const property = hyphenateProperty(styleDecl.property) as string;
 
     if (migratedShorthands.has(property) === false) {

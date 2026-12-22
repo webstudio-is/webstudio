@@ -2,10 +2,9 @@ import { Fragment, type JSX, type ReactNode } from "react";
 import {
   hyphenateProperty,
   isKeyframesProperty,
-  parseMediaQueryCondition,
 } from "@webstudio-is/css-engine";
 import {
-  animationAction,
+  createAnimationActionInput,
   encodeDataSourceVariable,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
@@ -28,7 +27,18 @@ import { showAttribute } from "@webstudio-is/react-sdk";
 import { mapAttributeNames } from "@webstudio-is/content-engine/jsx-attributes";
 import { isMdxTemplateComponentName } from "@webstudio-is/content-engine/mdx";
 import { parseTemplateCss, type TemplateStyleDecl } from "./css";
-import { camelCaseProperty, parseMediaQuery } from "@webstudio-is/css-data";
+import {
+  camelCaseProperty,
+  isValidSingleEasingValue,
+  normalizeMediaCondition,
+  parseCssValue,
+  parseMediaQuery,
+} from "@webstudio-is/css-data";
+
+const animationActionInput = createAnimationActionInput({
+  parseCssValue,
+  isValidEasingValue: isValidSingleEasingValue,
+});
 
 export class TemplateValidationError extends Error {}
 
@@ -389,11 +399,24 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   Array.isArray(value) === false &&
   Object.prototype.toString.call(value) === "[object Object]";
 
-const getReactStyleProperty = (name: string) =>
-  name.startsWith("--") ? name : hyphenateProperty(name);
+const getReactStyleProperty = (name: string) => {
+  if (isKeyframesProperty(name)) {
+    throw new TemplateValidationError(
+      `Invalid style prop "${name}". "@keyframes" is not a CSS property and cannot be used in React inline styles.`
+    );
+  }
+  return name.startsWith("--") ? name : hyphenateProperty(name);
+};
 
-const parseReactStyleDeclaration = (property: string, value: string) =>
-  parseTemplateCss(`${property}: ${value};`);
+const parseReactStyleDeclaration = (property: string, value: string) => {
+  const parsed = parseTemplateCss(`${property}: ${value};`);
+  if (parsed.some((style) => isKeyframesProperty(style.property))) {
+    throw new TemplateValidationError(
+      `Invalid style prop "${property}". "@keyframes" cannot be used in React inline styles.`
+    );
+  }
+  return parsed;
+};
 
 const hasInvalidStyleValue = (styles: TemplateStyleDecl[]) =>
   styles.some((style) => style.value.type === "invalid");
@@ -406,10 +429,10 @@ const convertReactStyleObject = (value: unknown): TemplateStyleDecl[] => {
   }
   const styles: TemplateStyleDecl[] = [];
   for (const [name, styleValue] of Object.entries(value)) {
+    const property = getReactStyleProperty(name);
     if (styleValue === undefined || styleValue === null) {
       continue;
     }
-    const property = getReactStyleProperty(name);
     if (typeof styleValue === "number") {
       if (Number.isFinite(styleValue) === false) {
         throw new TemplateValidationError(
@@ -616,39 +639,11 @@ export const renderTemplate = (
     ) {
       return;
     }
-    const normalizeCondition = (condition: string | undefined) => {
-      if (condition === undefined) {
-        return undefined;
-      }
-      const parsedCondition = parseMediaQueryCondition(condition);
-      if (
-        parsedCondition !== undefined &&
-        parsedCondition.queries.some(
-          (query) =>
-            query.modifier !== null ||
-            (query.mediaType !== null &&
-              query.mediaType.toLowerCase() !== "all")
-        )
-      ) {
-        return condition;
-      }
-      const parsed =
-        parseMediaQuery(condition) ?? parseMediaQuery(`(${condition})`);
-      if (
-        parsed === undefined ||
-        parsed.minWidth !== undefined ||
-        parsed.maxWidth !== undefined ||
-        parsed.condition === undefined
-      ) {
-        return condition;
-      }
-      return parsed.condition;
-    };
     let breakpoint = breakpoints.find(
       (item) =>
         item.minWidth === parsedMediaQuery.minWidth &&
         item.maxWidth === parsedMediaQuery.maxWidth &&
-        normalizeCondition(item.condition) === parsedMediaQuery.condition
+        normalizeMediaCondition(item.condition) === parsedMediaQuery.condition
     );
     if (breakpoint === undefined) {
       const id = getIdForList(breakpoints);
@@ -847,7 +842,7 @@ export const renderTemplate = (
       }
       const propMeta = componentMeta?.props?.[name];
       if (propMeta?.type === "animationAction") {
-        const result = animationAction.safeParse(value);
+        const result = animationActionInput.safeParse(value);
         if (result.success === false) {
           const details = result.error.issues
             .map((issue) => {

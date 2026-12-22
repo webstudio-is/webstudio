@@ -1143,6 +1143,284 @@ describe("updateProps", () => {
     });
   });
 
+  test("allows unrelated updates on legacy invalid easing, strips final-stop easing, and rejects newly changed invalid easing", () => {
+    const animInstance: Instance = {
+      type: "instance",
+      id: "anim-id",
+      component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+      children: [],
+    };
+    const legacyProp: Prop = {
+      id: "action-prop-id",
+      instanceId: animInstance.id,
+      name: "action",
+      type: "animationAction",
+      value: {
+        type: "view",
+        isPinned: false,
+        animations: [
+          {
+            name: "Legacy",
+            timing: { easing: "legacy-invalid-timing" },
+            keyframes: [
+              { offset: 0, easing: "legacy-invalid-stop", styles: {} },
+              { offset: 0.5, styles: {} },
+              { offset: 1, easing: "legacy-invalid-final", styles: {} },
+            ],
+          },
+        ],
+      },
+    };
+    const state = {
+      instances: new Map([[animInstance.id, animInstance]]),
+      props: new Map([[legacyProp.id, legacyProp]]),
+    };
+
+    // Unrelated edit succeeds when legacy invalid timing and stop easings are unchanged,
+    // and invalid/empty final-stop easing is stripped cleanly before validation.
+    const unrelatedUpdate = updateProps(
+      state,
+      propUpdatesInput.parse({
+        updates: [
+          {
+            instanceId: animInstance.id,
+            name: "action",
+            type: "animationAction",
+            value: {
+              ...legacyProp.value,
+              isPinned: true,
+              animations: [
+                {
+                  ...legacyProp.value.animations[0],
+                  keyframes: [
+                    { offset: 0, easing: "legacy-invalid-stop", styles: {} },
+                    { offset: 0.5, styles: {} },
+                    { offset: 1, easing: "", styles: {} },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { createId: () => "unused" }
+    );
+    const updatedValue = (
+      unrelatedUpdate.payload[0]?.patches[0] as {
+        value?: Extract<Prop, { type: "animationAction" }>;
+      }
+    )?.value?.value;
+    expect(updatedValue?.isPinned).toBe(true);
+    expect(updatedValue?.animations[0]?.timing.easing).toBe(
+      "legacy-invalid-timing"
+    );
+    expect(updatedValue?.animations[0]?.keyframes[0]?.easing).toBe(
+      "legacy-invalid-stop"
+    );
+    expect(updatedValue?.animations[0]?.keyframes[2]).not.toHaveProperty(
+      "easing"
+    );
+
+    // Changing a stop easing to a different invalid value is rejected.
+    expect(() =>
+      updateProps(
+        state,
+        propUpdatesInput.parse({
+          updates: [
+            {
+              instanceId: animInstance.id,
+              name: "action",
+              type: "animationAction",
+              value: {
+                ...legacyProp.value,
+                animations: [
+                  {
+                    ...legacyProp.value.animations[0],
+                    keyframes: [
+                      { offset: 0, easing: "new-invalid-stop", styles: {} },
+                      { offset: 0.5, styles: {} },
+                      { offset: 1, styles: {} },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { createId: () => "unused" }
+      )
+    ).toThrow(/Invalid CSS easing value "new-invalid-stop"/);
+
+    // Duplicating a legacy invalid easing onto an additional stop is also rejected.
+    expect(() =>
+      updateProps(
+        state,
+        propUpdatesInput.parse({
+          updates: [
+            {
+              instanceId: animInstance.id,
+              name: "action",
+              type: "animationAction",
+              value: {
+                ...legacyProp.value,
+                animations: [
+                  {
+                    ...legacyProp.value.animations[0],
+                    keyframes: [
+                      { offset: 0, easing: "legacy-invalid-stop", styles: {} },
+                      {
+                        offset: 0.5,
+                        easing: "legacy-invalid-stop",
+                        styles: {},
+                      },
+                      { offset: 1, styles: {} },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { createId: () => "unused" }
+      )
+    ).toThrow(/Invalid CSS easing value "legacy-invalid-stop"/);
+
+    // Changing timing easing to a different invalid value is rejected.
+    expect(() =>
+      updateProps(
+        state,
+        propUpdatesInput.parse({
+          updates: [
+            {
+              instanceId: animInstance.id,
+              name: "action",
+              type: "animationAction",
+              value: {
+                ...legacyProp.value,
+                animations: [
+                  {
+                    ...legacyProp.value.animations[0],
+                    timing: { easing: "steps(1, jump-none)" },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { createId: () => "unused" }
+      )
+    ).toThrow(/Invalid CSS easing value "steps\(1, jump-none\)"/);
+
+    // Updating easing to a valid CSS easing succeeds and trims whitespace.
+    const validUpdate = updateProps(
+      state,
+      propUpdatesInput.parse({
+        updates: [
+          {
+            instanceId: animInstance.id,
+            name: "action",
+            type: "animationAction",
+            value: {
+              ...legacyProp.value,
+              animations: [
+                {
+                  ...legacyProp.value.animations[0],
+                  timing: { easing: " ease-out " },
+                  keyframes: [
+                    {
+                      offset: 0,
+                      easing: " cubic-bezier(0.2, 0, 0.8, 1) ",
+                      styles: {},
+                    },
+                    { offset: 0.5, styles: {} },
+                    { offset: 1, easing: "ignored-final", styles: {} },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { createId: () => "unused" }
+    );
+    const validValue = (
+      validUpdate.payload[0]?.patches[0] as {
+        value?: Extract<Prop, { type: "animationAction" }>;
+      }
+    )?.value?.value;
+    expect(validValue?.animations[0]?.timing.easing).toBe("ease-out");
+    expect(validValue?.animations[0]?.keyframes[0]?.easing).toBe(
+      "cubic-bezier(0.2, 0, 0.8, 1)"
+    );
+    expect(validValue?.animations[0]?.keyframes[2]).not.toHaveProperty(
+      "easing"
+    );
+
+    // Newly authored prop with invalid final-stop easing succeeds (final-stop stripped),
+    // while invalid non-final easing is rejected.
+    const emptyState = {
+      instances: new Map([[animInstance.id, animInstance]]),
+      props: new Map<string, Prop>(),
+    };
+    const newWithFinalOnly = updateProps(
+      emptyState,
+      propUpdatesInput.parse({
+        updates: [
+          {
+            instanceId: animInstance.id,
+            name: "action",
+            type: "animationAction",
+            value: {
+              type: "view",
+              animations: [
+                {
+                  keyframes: [
+                    { offset: 0, easing: "ease-in", styles: {} },
+                    { offset: 1, easing: "not-valid-final", styles: {} },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { createId: () => "new-action-id" }
+    );
+    const newValue = (
+      newWithFinalOnly.payload[0]?.patches[0] as {
+        value?: Extract<Prop, { type: "animationAction" }>;
+      }
+    )?.value?.value;
+    expect(newValue?.animations[0]?.keyframes[1]).not.toHaveProperty("easing");
+
+    expect(() =>
+      updateProps(
+        emptyState,
+        propUpdatesInput.parse({
+          updates: [
+            {
+              instanceId: animInstance.id,
+              name: "action",
+              type: "animationAction",
+              value: {
+                type: "view",
+                animations: [
+                  {
+                    keyframes: [
+                      { offset: 0, easing: "legacy-invalid-stop", styles: {} },
+                      { offset: 1, styles: {} },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { createId: () => "new-action-id" }
+      )
+    ).toThrow(/Invalid CSS easing value "legacy-invalid-stop"/);
+  });
+
   test("rejects invalid HtmlEmbed code updates", () => {
     const htmlEmbed: Instance = {
       type: "instance",

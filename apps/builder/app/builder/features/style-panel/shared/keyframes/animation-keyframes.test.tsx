@@ -7,7 +7,7 @@ import { CssValueInput } from "../css-value-input";
 import { Keyframes } from "./animation-keyframes";
 import { LocalStyleBlockEditor } from "~/builder/shared/css-editor/local-style-block-editor";
 import { EasingInput } from "./easing-input";
-import { isValidSingleEasingValue } from "./easing-validator";
+import { isValidSingleEasingValue } from "@webstudio-is/css-data";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -179,6 +179,22 @@ describe("Keyframes shared component", () => {
         { type: "unit", value: 120, unit: "%" },
       ],
     });
+
+    const addStopButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Add keyframe stop"]'
+    );
+    expect(addStopButton).not.toBeNull();
+    expect(addStopButton!.disabled).toBe(false);
+    act(() => {
+      addStopButton!.click();
+    });
+
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenNthCalledWith(
+      2,
+      [...populatedKeyframes, { offset: undefined, styles: {} }],
+      false
+    );
   });
 
   test("disables easing input when keyframes are read-only", async () => {
@@ -203,21 +219,7 @@ describe("Keyframes shared component", () => {
     expect(inputs[1].disabled).toBe(true);
   });
 
-  test("EasingInput rejects invalid single-easing values and preserves keyword dropdown chevron", () => {
-    expect(isValidSingleEasingValue("ease-out")).toBe(true);
-    expect(isValidSingleEasingValue("cubic-bezier(0.2, 0.8, 0.2, 1)")).toBe(
-      true
-    );
-    expect(isValidSingleEasingValue("steps(4, end)")).toBe(true);
-    expect(isValidSingleEasingValue("var(--ease)")).toBe(true);
-
-    expect(isValidSingleEasingValue("ease, linear")).toBe(false);
-    expect(isValidSingleEasingValue("inherit")).toBe(false);
-    expect(isValidSingleEasingValue("initial")).toBe(false);
-    expect(isValidSingleEasingValue("unset")).toBe(false);
-    expect(isValidSingleEasingValue("steps(0)")).toBe(false);
-    expect(isValidSingleEasingValue("not-an-easing")).toBe(false);
-
+  test("EasingInput preserves keyword dropdown chevron", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -427,43 +429,7 @@ describe("Keyframes shared component", () => {
     ]);
   });
 
-  test("EasingInput rejects non-easing functions, steps(1, jump-none), strips var() preview fallbacks, and blocks disabled dialog editing", () => {
-    expect(isValidSingleEasingValue("bogus(var(--x))")).toBe(false);
-    expect(isValidSingleEasingValue("rgb(from red r g b)")).toBe(false);
-    expect(isValidSingleEasingValue("steps(1, jump-none)")).toBe(false);
-    expect(isValidSingleEasingValue("steps(2, jump-none)")).toBe(true);
-    // var() structural validation: valid custom property with optional empty or nonempty fallback
-    expect(isValidSingleEasingValue("var(not-a-var)")).toBe(false);
-    expect(isValidSingleEasingValue("var(--)")).toBe(false);
-    expect(isValidSingleEasingValue("var()")).toBe(false);
-    expect(isValidSingleEasingValue("var(--ease,)")).toBe(true);
-    expect(isValidSingleEasingValue("var(--ease, )")).toBe(true);
-    expect(isValidSingleEasingValue("var(--ease, /* comment */)")).toBe(true);
-    expect(isValidSingleEasingValue("var(--ease, var(--b,))")).toBe(true);
-    expect(isValidSingleEasingValue("var(--ease, {})")).toBe(true);
-    expect(isValidSingleEasingValue("var(--ease, foo:bar)")).toBe(true);
-    expect(isValidSingleEasingValue("var(--ease, var(not-a-var))")).toBe(false);
-    expect(isValidSingleEasingValue("var(--ease)")).toBe(true);
-    expect(isValidSingleEasingValue("var(--custom, fallback)")).toBe(true);
-    expect(isValidSingleEasingValue("var(--ease, ease-out)")).toBe(true);
-    expect(
-      isValidSingleEasingValue("var(--ease, cubic-bezier(0.2, 0.8, 0.2, 1))")
-    ).toBe(true);
-    expect(
-      isValidSingleEasingValue("var(--ease, var(--fallback, linear))")
-    ).toBe(true);
-    // linear() requires at least two stops and valid nested var()
-    expect(isValidSingleEasingValue("linear()")).toBe(false);
-    expect(isValidSingleEasingValue("linear(0)")).toBe(false);
-    expect(isValidSingleEasingValue("linear(0, )")).toBe(false);
-    expect(isValidSingleEasingValue("linear(0, var(not-a-var))")).toBe(false);
-    expect(
-      isValidSingleEasingValue("cubic-bezier(0.2, 0.8, 0.2, var(not-a-var))")
-    ).toBe(false);
-    expect(isValidSingleEasingValue("linear(0, 1)")).toBe(true);
-    expect(isValidSingleEasingValue("linear(0, 0.25 75%, 1)")).toBe(true);
-    expect(isValidSingleEasingValue("linear(0, var(--mid))")).toBe(true);
-
+  test("EasingInput strips var() preview fallbacks and blocks disabled dialog editing", () => {
     const onChange = vi.fn();
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -915,119 +881,35 @@ describe("Keyframes shared component", () => {
     expect(committed[0][0].styles.rotate).toBeUndefined();
   });
 
-  test("EasingInput validates non-var easing functions, CSS Values 4 math, and var-bearing structural constraints in Chromium", () => {
-    const invalidCases = [
-      // Unbalanced / malformed token streams
-      "var(--ease",
-      'var(--ease, "unterminated)',
-      "var(--ease, 'unterminated",
-      "var(--ease, /* unclosed",
-      "ease /*/",
-      "linear(0, 1) /*/",
-      "cubic-bezier(calc(var(--a) + 1), 0, 0.8, 1) /*/",
-      "var(--ease) /*/",
-      "var(--ease, url(foo",
-      "cubic-bezier(var(--a), 0, 0.8, 1",
-      "steps(var(--n)",
-      "linear(0, var(--mid)",
-      "var(--ease))",
-      "var(--ease); color: red",
-      // Invalid var() names and invalid nested var/fallbacks
-      "var(not-a-var)",
-      "var(--)",
-      "var()",
-      "var(--ease ease)",
-      "var(--ease, ;)",
-      "var(--ease, !important)",
-      "var(--ease, var(not-a-var))",
-      "var(--ease, var(--b, var(not-a-var)))",
-      "var(--ease, foo: var(not-a-var))",
-      "var(--ease, { var(not-a-var) })",
-      "cubic-bezier(var(bad), var(--ok, 0.5), 0.8, 1)",
-      "cubic-bezier(0.2, 0.8, 0.2, var(not-a-var))",
-      "linear(0, var(not-a-var))",
-      // Non-var cubic-bezier() invalid syntax, arity, range, and math
-      "cubic-bezier()",
-      "cubic-bezier(0.1, , 0.2, 1)",
-      "cubic-bezier(0.1, 0.2, 0.3, 1, )",
-      "cubic-bezier(0.1 0.2 0.3 1)",
-      "cubic-bezier(0.2, 0, 0.8, 1, 2)",
-      "cubic-bezier(1.5, 0, 0.8, 1)",
-      "cubic-bezier(-0.1, 0, 0.8, 1)",
-      "cubic-bezier(0.2, 0, 1.5, 1)",
-      "cubic-bezier(calc(0.2, 0.4), 0, 0.8, 1)",
+  test("isValidSingleEasingValue enforces CSS Values 4 math unit types via browser CSS.supports", () => {
+    const browserRejectedUnitCases = [
+      // Dimension/percentage mismatches that require real browser CSS Values 4 type checking
       "cubic-bezier(round(50%), 0, 0.8, 1)",
-      "cubic-bezier(round(up), 0, 0.8, 1)",
       "cubic-bezier(round(50%, 10%), 0, 0.8, 1)",
-      "cubic-bezier(pow(2), 0, 0.8, 1)",
-      "cubic-bezier(pow(2, 3, 4), 0, 0.8, 1)",
       "cubic-bezier(pow(50%, 2), 0, 0.8, 1)",
       "cubic-bezier(calc(10px), 0, 0.8, 1)",
       "cubic-bezier(calc(50%), 0, 0.8, 1)",
       "cubic-bezier(calc(90deg), 0, 0.8, 1)",
       "cubic-bezier(sin(50%), 0, 0.8, 1)",
       "cubic-bezier(sin(10px), 0, 0.8, 1)",
-      "cubic-bezier(sin(1, 2), 0, 0.8, 1)",
-      "cubic-bezier(calc(0.2 + 0.1), 0, 1.5, 1)",
-      // Non-var steps() invalid syntax, arity, range, and math
-      "steps()",
-      "steps(0)",
-      "steps(-1)",
-      "steps(1, jump-none)",
-      "steps(2.0, end)",
-      "steps(1.5, end)",
-      "steps(4 jump-end)",
-      "steps(4, jump-end, extra)",
-      "steps(4, bogus)",
-      "steps(calc(2, 3))",
-      "steps(calc(2, 3), end)",
       "steps(round(50%), end)",
-      "steps(round(up), end)",
       "steps(round(50%, 10%), end)",
-      "steps(pow(2), end)",
-      "steps(pow(2, 3, 4), end)",
       "steps(pow(50%, 2), end)",
       "steps(calc(10px), end)",
       "steps(calc(50%), end)",
       "steps(calc(90deg), end)",
       "steps(sin(50%), end)",
       "steps(sin(10px), end)",
-      "steps(sin(1, 2), end)",
-      "steps(calc(1 + 1), bogus)",
-      // Non-var linear() invalid syntax, arity, and math
-      "linear()",
-      "linear(0)",
-      "linear(0, )",
-      "linear(0, 50%, 1)",
-      "linear(0, 10% 0.5 20%, 1)",
-      "linear(0, 0.5 calc(10%/*c*/+ 5%), 1)",
-      "linear(0, 0.5 calc(10% +/*c*/5%), 1)",
-      "linear(0, 0.5 calc((10%)- 5%), 1)",
-      "linear(0, 0.5 calc(10% -(5%)), 1)",
-      "linear(0, 0.5 calc(10%, 20%), 1)",
-      "linear(0, calc(0.2, 0.5) 50%, 1)",
-      "linear(0, 0.5 calc(10% + 20%, 30%), 1)",
       "linear(0, 0.5 round(50%), 1)",
       "linear(0, 0.5 round(up, 50%), 1)",
-      "linear(0, 0.5 round(nearest, 50%), 1)",
-      "linear(0, 0.5 round(down, 50%), 1)",
-      "linear(0, 0.5 round(to-zero, 50%), 1)",
       "linear(0, round(50%) 50%, 1)",
-      "linear(0, round(up, 50%) 50%, 1)",
       "linear(0, 0.5 round(50%, 1), 1)",
-      "linear(0, round(up) 50%, 1)",
-      "linear(0, pow(2) 50%, 1)",
-      "linear(0, pow(2, 3, 4) 50%, 1)",
       "linear(0, pow(50%, 2) 50%, 1)",
       "linear(0, 0.5 pow(2, 1), 1)",
-      "linear(0, sqrt(4, 2) 50%, 1)",
       "linear(0, sqrt(50%) 50%, 1)",
-      "linear(0, exp(1, 2) 50%, 1)",
       "linear(0, exp(50%) 50%, 1)",
-      "linear(0, log(10, 2, 3) 50%, 1)",
       "linear(0, log(50%) 50%, 1)",
       "linear(0, log(10, 50%) 50%, 1)",
-      "linear(0, sin(1, 2) 50%, 1)",
       "linear(0, sin(50%) 50%, 1)",
       "linear(0, cos(50%) 50%, 1)",
       "linear(0, tan(50%) 50%, 1)",
@@ -1035,7 +917,6 @@ describe("Keyframes shared component", () => {
       "linear(0, sin(45deg * 45deg) 50%, 1)",
       "linear(0, sin(round(45deg)) 50%, 1)",
       "linear(0, sin(10px) 50%, 1)",
-      "linear(0, 90deg 50%, 1)",
       "linear(0, pow(90deg, 2) 50%, 1)",
       "linear(0, 0.5 sin(90deg), 1)",
       "linear(0, asin(0.5) 50%, 1)",
@@ -1044,303 +925,25 @@ describe("Keyframes shared component", () => {
       "linear(0, atan2(1, 2) 50%, 1)",
       "linear(0, sin(asin(45deg)) 50%, 1)",
       "linear(0, sin(acos(50%)) 50%, 1)",
-      "linear(0, sin(atan(1, 2)) 50%, 1)",
-      "linear(0, sin(atan2(1)) 50%, 1)",
-      "linear(0, sin(atan2(1, 2, 3)) 50%, 1)",
       "linear(0, sin(atan2(1, 45deg)) 50%, 1)",
-      // Var-bearing structural errors (malformed arg lists, arity, calc operators)
-      "cubic-bezier(var(--a), bogus)",
-      "cubic-bezier(0.2, 0, 0.8, 1, var(--extra))",
-      "cubic-bezier(var(--a) bogus, 0, 0.8, 1)",
-      "cubic-bezier(0.1, , var(--x), 1)",
-      "cubic-bezier(0.1, 0.2, 0.3, var(--y), )",
-      "cubic-bezier(0.1 0.2 var(--x) 1)",
-      "cubic-bezier(1.5, 0, var(--x2), 1)",
-      "cubic-bezier(0.2, 0, 1.5, var(--y2))",
-      "cubic-bezier(1.5, var(--rest))",
-      "cubic-bezier(calc(var(--a)), 0.2, 1)",
-      "cubic-bezier(calc(var(--a) bogus), 0, 0.8, 1)",
-      "cubic-bezier(calc(var(--a), var(--b)), 0, 0.8, 1)",
-      "cubic-bezier(calc(var(--x) +var(--y)), 0, 1, 1)",
-      "cubic-bezier(calc((var(--x))- var(--y)), 0, 1, 1)",
-      "steps(var(--n), bogus)",
-      "steps(4, var(--pos), extra)",
-      "steps(1.5, var(--pos))",
-      "steps(2.0, var(--pos))",
-      "steps(0, var(--pos))",
-      "steps(var(--n) extra, end)",
-      "steps(var(--n) jump-end)",
-      "steps(var(--n), )",
-      "steps(calc(var(--n)+ 1))",
-      "steps(calc(var(--n) +1))",
-      "steps(calc(var(--n), 2), end)",
-      "linear(0, var(--mid), )",
-      "linear(0, var(--a) bogus garbage)",
-      "linear(0, var(--a) 10% 20% 30%, 1)",
-      "linear(0, var(--y) var(--p1) var(--p2) var(--extra), 1)",
-      "linear(0, 10% 0.5 20%, var(--end))",
-      "linear(0, 50%, var(--end))",
-      "linear(0, var(--a) 10px, 1)",
-      "linear(0, 0.5 calc(var(--a)+var(--b)), 1)",
-      "linear(0, 0.5 calc(var(--a)+ var(--b)), 1)",
-      "linear(0, 0.5 calc(var(--a) +var(--b)), 1)",
-      "linear(0, 0.5 calc(var(--a)- var(--b)), 1)",
-      "linear(0, 0.5 calc(var(--a) -var(--b)), 1)",
-      "linear(0, 0.5 calc(var(--a)-var(--b)), 1)",
-      "linear(0, 0.5 calc((var(--a))- (var(--b))), 1)",
-      "linear(0, 0.5 calc(var(--a)/*c*/+ var(--b)), 1)",
-      "linear(0, 0.5 calc(var(--a) +/*c*/var(--b)), 1)",
-      "linear(0, 0.5 calc(var(--a) +10%), 1)",
-      "linear(0, 0.5 calc(var(--a) -10%), 1)",
-      "linear(0, 0.5 calc(var(--a), var(--b)), 1)",
-      "linear(0, calc(var(--a), 0.5) 50%, 1)",
-      // Var-bearing nested easing functions and arbitrary unknown functions
-      "cubic-bezier(linear(0, 1), var(--y), 0.8, 1)",
-      "cubic-bezier(cubic-bezier(0.2, 0, 0.8, 1), var(--y), 0.8, 1)",
-      "cubic-bezier(steps(2, end), var(--y), 0.8, 1)",
-      "cubic-bezier(bogus(var(--x)), 0, 0.8, 1)",
-      "cubic-bezier(rgb(0, 0, 0), var(--y), 0.8, 1)",
-      "cubic-bezier(calc(foo(var(--x)) + 1), 0, 0.8, 1)",
-      "cubic-bezier(sin(linear(0, 1)), var(--y), 0.8, 1)",
-      "steps(linear(0, var(--a)), end)",
-      "steps(steps(2), var(--pos))",
-      "steps(foo(var(--n)), end)",
-      "linear(0, linear(0, 1), var(--end))",
-      "linear(0, cubic-bezier(0.2, 0.8, 0.2, 1), var(--end))",
-      "linear(0, steps(2, end), var(--end))",
-      "linear(0, bogus(var(--a)) 50%, 1)",
-      "linear(0, 0.5 foo(var(--p)), 1)",
-      "linear(0, calc(foo(var(--a)) + 1) 50%, 1)",
-      // Var-bearing invalid CSS math operands and identifiers
-      "cubic-bezier(calc(var(--a) + bogus), 0, 0.8, 1)",
-      "cubic-bezier(calc(var(--a) + up), 0, 0.8, 1)",
-      'cubic-bezier(calc(var(--a) + "foo"), 0, 0.8, 1)',
-      "cubic-bezier(calc(var(--a) + #fff), 0, 0.8, 1)",
-      "cubic-bezier(calc(var(--a) + [1]), 0, 0.8, 1)",
-      "cubic-bezier(calc(var(--a) + url(foo)), 0, 0.8, 1)",
-      "cubic-bezier(calc((bogus) + var(--a)), 0, 0.8, 1)",
-      "cubic-bezier(min(var(--a), bogus), 0, 0.8, 1)",
-      "steps(calc(var(--n) + foo), end)",
-      "linear(0, 0.5 calc(var(--p) + foo), 1)",
-      "linear(0, round(up) 50%, var(--end))",
-      "linear(0, round(var(--y), up) 50%, 1)",
-      "linear(0, round(0.5, 0.1, var(--step)) 50%, 1)",
-      "linear(0, 0.5 round(up, var(--p), 10%, 20%), 1)",
-      // Non-var substitution functions env()/attr() outside var() fallbacks
-      "cubic-bezier(env(--x), bogus)",
-      "cubic-bezier(env(--x), 0, 0.8, 1)",
-      "steps(env(--n), bogus)",
-      "linear(0, env(--a) bogus garbage)",
-      "cubic-bezier(attr(data-x), bogus)",
-      "cubic-bezier(calc(env(--x) + 1), 0, 0.8, 1)",
-      // Var-bearing fixed-arity CSS math functions exceeding max arity
-      "cubic-bezier(sin(var(--a), 2), 0, 0.8, 1)",
-      "cubic-bezier(cos(var(--a), 2), 0, 0.8, 1)",
-      "cubic-bezier(abs(var(--a), 1), 0, 0.8, 1)",
-      "cubic-bezier(sign(var(--a), 1), 0, 0.8, 1)",
-      "cubic-bezier(sqrt(var(--a), 1), 0, 0.8, 1)",
-      "cubic-bezier(exp(var(--a), 1), 0, 0.8, 1)",
-      "cubic-bezier(pow(var(--a), 2, 3), 0, 0.8, 1)",
-      "cubic-bezier(mod(var(--a), 1, 2), 0, 0.8, 1)",
-      "cubic-bezier(rem(var(--a), 1, 2), 0, 0.8, 1)",
-      "cubic-bezier(log(var(--a), 2, 3), 0, 0.8, 1)",
-      "cubic-bezier(atan2(var(--a), 1, 2), 0, 0.8, 1)",
-      "cubic-bezier(clamp(var(--a), 0, 1, 2), 0, 0.8, 1)",
-      // Var-bearing fixed-arity CSS math functions under min arity without direct var()
-      "cubic-bezier(pow(2), var(--y), 0.8, 1)",
-      "cubic-bezier(pow(calc(var(--a))), 0, 0.8, 1)",
-      "cubic-bezier(pow((var(--a))), 0, 0.8, 1)",
-      "cubic-bezier(mod(2), var(--y), 0.8, 1)",
-      "cubic-bezier(mod(calc(var(--a))), 0, 0.8, 1)",
-      "cubic-bezier(rem(2), var(--y), 0.8, 1)",
-      "cubic-bezier(atan2(1), var(--y), 0.8, 1)",
-      "cubic-bezier(sin(atan2(1)), var(--y), 0.8, 1)",
-      "cubic-bezier(clamp(0.5), var(--y), 0.8, 1)",
-      "cubic-bezier(clamp(0, 0.5), var(--y), 0.8, 1)",
-      "cubic-bezier(clamp(calc(var(--a)), 0.5), 0, 0.8, 1)",
-      "linear(0, pow(2) 50%, var(--end))",
-      "linear(0, clamp(0.2, 0.5) 50%, var(--end))",
-      "linear(0, sin(atan2(1)) 50%, var(--end))",
-      // Var-bearing linear() stops with multiple Numbers or Percentage + math-fn + Percentage
-      "linear(0, 0.5 0.2, var(--end))",
-      "linear(0, 0.5 50% 0.2, var(--end))",
-      "linear(0, 0.5 0.2 50%, var(--end))",
-      "linear(0, 0.5 0.2 var(--p), 1)",
-      "linear(0, 0.5 0.5, var(--end))",
-      "linear(0, 10% calc(var(--y)) 90%, 1)",
-      "linear(0, 10% sin(var(--y)) 90%, 1)",
-      "linear(0, 10% min(var(--y), 0.5) 90%, 1)",
     ];
 
-    const validCases = [
-      // Closed comments, valid empty/declaration-value var() fallbacks (including arbitrary functions inside var())
-      "ease /**/",
-      "linear(0, 1) /**/",
-      "var(--ease,)",
-      "var(--ease, )",
-      "var(--ease, /* comment */)",
-      "var(--ease, var(--b,))",
-      "var(--ease, var(--b, ))",
-      "var(--ease, var(--b, /* comment */))",
-      "var(--ease, {})",
-      "var(--ease, foo:bar)",
-      "var(--ease, env(--fallback))",
-      "var(--ease, foo())",
-      "cubic-bezier(var(--a,), 0, 0.8, 1)",
-      "cubic-bezier(var(--x, env(--fallback)), 0, 0.8, 1)",
-      "cubic-bezier(var(--x, foo()), 0, 0.8, 1)",
-      // cubic-bezier() with var() and CSS Values 4 math (including variadic, optional-arg, and direct-var expansion)
-      "cubic-bezier(min(var(--a)), 0, 0.8, 1)",
-      "cubic-bezier(max(var(--a)), 0, 0.8, 1)",
-      "cubic-bezier(hypot(var(--a)), 0, 0.8, 1)",
-      "cubic-bezier(min(var(--a), 0.2, 0.5, 0.8), 0, 0.8, 1)",
-      "cubic-bezier(hypot(var(--a), 0.2, 0.3, 0.4), 0, 0.8, 1)",
-      "cubic-bezier(log(var(--a)), 0, 0.8, 1)",
-      "cubic-bezier(log(calc(var(--a))), 0, 0.8, 1)",
-      "cubic-bezier(pow(var(--args)), 0, 0.8, 1)",
-      "cubic-bezier(pow(var(--a) + 1), 0, 0.8, 1)",
-      "cubic-bezier(mod(var(--args)), 0, 0.8, 1)",
-      "cubic-bezier(clamp(var(--bounds), 0.5), 0, 0.8, 1)",
-      "cubic-bezier(clamp(var(--all)), 0, 0.8, 1)",
-      "cubic-bezier(var(--x1), 0, 0.8, 1)",
-      "cubic-bezier(0.2, var(--y1), var(--x2), var(--y2))",
-      "cubic-bezier(var(--points))",
-      "cubic-bezier(var(--p1), 0.2, 1.5)",
-      "cubic-bezier(var(--p1), 0.2, -0.5)",
-      "cubic-bezier(var(--p12), 1.5)",
-      "cubic-bezier(0.2, var(--mid), 1.5)",
-      "cubic-bezier(var(--x1), 1.5, var(--p2))",
-      "cubic-bezier(calc(var(--x1) * 0.5), 0, 0.8, 1)",
-      "cubic-bezier(calc(var(--x) + 1), var(--y), 0.8, 1)",
-      "cubic-bezier(calc(var(--x) + pi), 0, 0.8, 1)",
-      "cubic-bezier(calc(var(--x) + e), 0, 0.8, 1)",
-      "cubic-bezier(calc(var(--x) + infinity), 0, 0.8, 1)",
-      "cubic-bezier(calc(var(--x) + -infinity), 0, 0.8, 1)",
-      "cubic-bezier(calc(var(--x) + nan), 0, 0.8, 1)",
-      "cubic-bezier(abs(var(--x)), 0, sign(var(--y)), 1)",
-      "cubic-bezier(mod(var(--x), 1), 0, rem(var(--y), 1), 1)",
-      "cubic-bezier(hypot(var(--x), 0.5), 0, sqrt(var(--y)), 1)",
-      "cubic-bezier(exp(var(--x)), 0, log(var(--y), 2), 1)",
-      "cubic-bezier(0.2, 0, calc(var(--x) - 2), 1)",
-      "cubic-bezier(calc(var(--x) * 3), 0, calc(2 - var(--y)), 1)",
-      "cubic-bezier(calc(sin(calc(var(--a) + 45deg)) + 2), 0, 0.8, 1)",
-      "cubic-bezier(sin(calc(var(--a) + 45deg)), 0, 0.8, 1)",
-      "cubic-bezier(sin(atan2(var(--a), 45deg)), 0, 0.8, 1)",
-      "cubic-bezier(calc(0.2 + 0.3), 0, 0.8, 1)",
+    const browserAcceptedMathCases = [
       "cubic-bezier(sin(30deg), 0, cos(0deg), 1)",
-      "cubic-bezier(sin(90deg), 0, cos(90deg), 1)",
-      "cubic-bezier(sin(360deg), 0, 0.8, 1)",
-      "cubic-bezier(round(0.5, 0.1), 0, 0.8, 1)",
-      "cubic-bezier(pow(0.5, 2), 0, 0.8, 1)",
-      // steps() with var() and CSS Values 4 math
-      "steps(var(--n))",
-      "steps(var(--n), end)",
-      "steps(4, var(--pos))",
-      "steps(var(--n), var(--pos))",
-      "steps(calc(var(--n) + 1), jump-end)",
-      "steps(calc(var(--n) - 1), jump-none)",
-      "steps(calc(var(--n) * 0.5), jump-none)",
-      "steps(round(up, var(--n)), end)",
-      "steps(round(nearest, var(--n), 2), jump-end)",
-      "steps(calc(sin(calc(var(--a) + 45deg)) + 2), jump-none)",
-      "steps(sin(90deg), end)",
-      "steps(calc(round(sin(90deg)) + 1), end)",
-      "steps(pow(2, 2), end)",
-      "steps(round(2.4), end)",
-      "steps(calc(1 + 1), jump-none)",
-      "steps(calc(1.5), jump-none)",
-      "steps(pow(2, 1), jump-none)",
-      "steps(calc(sin(90deg) + 1), jump-none)",
       "steps(round(up, 1.1), jump-none)",
-      "steps(var(--x, 2), var(--x, end))",
-      // linear() with var() and CSS Values 4 math
-      "linear(var(--stops))",
-      "linear(0, var(--mid), 1)",
-      "linear(0, var(--a) 50%, 1)",
-      "linear(0, var(--a) 25% 75%, 1)",
-      "linear(0, 0.5 25% 75%, var(--end))",
-      "linear(0, 25% 75% 0.5, var(--end))",
-      "linear(0, var(--y) var(--p), 1)",
-      "linear(0, var(--y) var(--p1) var(--p2), 1)",
-      "linear(0, var(--y) 25% var(--p2), 1)",
-      "linear(0, 25% var(--p2) var(--y), 1)",
-      "linear(0, 10% var(--y) 90%, 1)",
-      "linear(0, 0.5 var(--stop), 1)",
-      "linear(0, 0.5 var(--p1) var(--p2), 1)",
-      "linear(0, abs(var(--y)) calc(var(--p) + 10%), 1)",
-      "linear(0, round(var(--strategy), var(--y), 0.1) 50%, 1)",
-      "linear(0, 0.5 calc(var(--p) + 10%) 90%, 1)",
-      "linear(0, calc(var(--a) * 0.5) 50%, 1)",
-      "linear(0, calc(var(--y) * 0.5) var(--p), 1)",
-      "linear(0, min(var(--a), 0.8) 50%, 1)",
-      "linear(0, max(var(--a), 0.2) 50%, 1)",
-      "linear(0, 0.5 calc(var(--p) + 10%), 1)",
-      "linear(0, 0.5 min(var(--p), 80%), 1)",
-      "linear(0, 0.5 max(var(--p), 20%), 1)",
-      "linear(0, 0.5 clamp(10%, var(--p), 80%), 1)",
-      "linear(0, 0.5 calc(var(--n) * 10%), 1)",
-      "linear(0, calc(var(--p) + 10%) 0.5, 1)",
-      "linear(0, var(--y) calc(var(--p) + 10%), 1)",
-      "linear(0, calc(0.5 + var(--a)) calc(var(--p) + 10%), 1)",
-      "linear(0, 0.5 calc(var(--p, 25%)), 1)",
-      "linear(0, 0.5 calc(var(--p) * 2), 1)",
-      "linear(0, 0.5 min(var(--p), var(--q)), 1)",
-      "linear(0, 0.5 clamp(var(--a), var(--p), var(--b)), 1)",
-      "linear(0, 0.5 calc(var(--n) * 10% + var(--p)), 1)",
-      "linear(0, 0.5 calc(var(--a) + var(--b)), 1)",
-      "linear(0, 0.5 calc((var(--a)) - (var(--b))), 1)",
-      "linear(0, 0.5 calc(var(--a) /*c*/ + /*c*/ var(--b)), 1)",
-      "linear(0, 0.5 calc(var(--a) /*c*/+ var(--b)), 1)",
-      "linear(0, 0.5 calc(var(--a) +/*c*/ var(--b)), 1)",
-      "linear(0, 0.5 calc(var(--a)/*c*/ + /*c*/var(--b)), 1)",
-      "linear(0, 0.5 calc(10% /*c*/+ 5%), 1)",
-      "linear(0, 0.5 calc(10% +/*c*/ 5%), 1)",
-      "linear(0, 0.5 calc(var(--a) + -10%), 1)",
-      "linear(0, round(0.5) 50%, 1)",
-      "linear(0, round(up, 0.5) 50%, 1)",
-      "linear(0, round(var(--y)) 50%, 1)",
-      "linear(0, round(to-zero, var(--y)) 50%, 1)",
-      "linear(0, 0.5 round(50%, 10%), 1)",
-      "linear(0, 0.5 round(up, 50%, 10%), 1)",
-      "linear(0, 0.5 round(var(--p), 10%), 1)",
-      "linear(0, 0.5 round(down, var(--p), var(--step)), 1)",
-      "linear(0, pow(2, 1) 50%, 1)",
-      "linear(0, sqrt(4) 50%, 1)",
-      "linear(0, exp(0) 50%, 1)",
-      "linear(0, log(1) 50%, 1)",
-      "linear(0, log(8, 2) 50%, 1)",
-      "linear(0, sin(0) 50%, 1)",
-      "linear(0, cos(0) 50%, 1)",
-      "linear(0, tan(0) 50%, 1)",
-      "linear(0, sin(90deg) 50%, 1)",
-      "linear(0, cos(1rad) 50%, 1)",
-      "linear(0, tan(0.1turn) 50%, 1)",
-      "linear(0, sin(100grad) 50%, 1)",
-      "linear(0, sin(calc(45deg + 45deg)) 50%, 1)",
-      "linear(0, sin(calc(2 * 45deg)) 50%, 1)",
-      "linear(0, sin(calc(90deg / 2)) 50%, 1)",
-      "linear(0, sin(min(45deg, 90deg)) 50%, 1)",
-      "linear(0, sin(round(45deg, 15deg)) 50%, 1)",
-      "linear(0, sin(calc(var(--a) * 45deg)) 50%, 1)",
-      "linear(0, sin(calc(var(--a) + 45deg)) 50%, 1)",
-      "linear(0, sin(asin(0.5)) 50%, 1)",
-      "linear(0, sin(acos(0.5)) 50%, 1)",
-      "linear(0, sin(atan(1)) 50%, 1)",
-      "linear(0, sin(atan2(1, 2)) 50%, 1)",
       "linear(0, sin(atan2(45deg, 90deg)) 50%, 1)",
-      "linear(0, sin(atan2(50%, 100%)) 50%, 1)",
-      "linear(0, sin(atan2(var(--p), 50%)) 50%, 0.5 var(--p), 1)",
+      "linear(0, 0.5 round(up, 50%, 10%), 1)",
     ];
 
-    for (const invalid of invalidCases) {
+    for (const invalid of browserRejectedUnitCases) {
       expect(isValidSingleEasingValue(invalid), invalid).toBe(false);
     }
-    for (const valid of validCases) {
+    for (const valid of browserAcceptedMathCases) {
       expect(isValidSingleEasingValue(valid), valid).toBe(true);
     }
   });
 
-  test("EasingInput commits valid math and nested var() unmodified and rejects malformed inputs at the DOM boundary", () => {
+  test("EasingInput commits valid values, normalizes empty var() fallback and camelCase keywords, and rejects malformed inputs at the DOM boundary", () => {
     const committed: Array<string | undefined> = [];
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -1378,40 +981,13 @@ describe("Keyframes shared component", () => {
     };
 
     const validDomExpressions = [
-      "cubic-bezier(calc(var(--x) + 1), var(--y), 0.8, 1)",
-      "steps(calc(var(--n) + 1), jump-end)",
       "cubic-bezier(0.2, 0.8, 0.2, 1)",
-      "cubic-bezier(var(--x1), 0, 0.8, 1)",
-      "cubic-bezier(sin(30deg), 0, cos(0deg), 1)",
-      "cubic-bezier(round(0.5, 0.1), 0, 0.8, 1)",
-      "cubic-bezier(pow(0.5, 2), 0, 0.8, 1)",
-      "cubic-bezier(sin(atan2(var(--a), 45deg)), 0, 0.8, 1)",
-      "steps(pow(2, 2), end)",
-      "steps(round(2.4), end)",
+      "cubic-bezier(calc(var(--x) + 1), var(--y), 0.8, 1)",
       "steps(var(--n), jump-end)",
       "linear(0, 0.5 calc(var(--p) + 10%), 1)",
-      "linear(0, 0.5 min(var(--p), 80%), 1)",
-      "linear(0, 0.5 calc(var(--p, 25%)), 1)",
-      "linear(0, 0.5 round(up, 50%, 10%), 1)",
-      "linear(0, sin(90deg) 50%, 1)",
-      "linear(0, pow(0.5, 2) 50%, 1)",
-      "linear(0, sin(atan2(var(--p), 50%)) 50%, 1)",
       "var(--ease)",
-      "var(--ease, )",
-      "var(--ease, /* comment */)",
-      "var(--ease, var(--b,))",
-      "var(--ease, {})",
-      "var(--ease, foo:bar)",
-      "var(--ease, env(--fallback))",
-      "var(--ease, foo())",
-      "cubic-bezier(var(--x, env(--fallback)), 0, 0.8, 1)",
-      "cubic-bezier(pow(var(--args)), 0, 0.8, 1)",
-      "cubic-bezier(clamp(var(--bounds), 0.5), 0, 0.8, 1)",
-      "cubic-bezier(log(var(--a)), 0, 0.8, 1)",
-      "linear(0, 10% var(--y) 90%, 1)",
-      "linear(0, 1) /**/",
       "var(--ease, ease-out)",
-      "var(--ease, cubic-bezier(0.2, 0.8, 0.2, 1))",
+      "linear(0, 1) /**/",
     ];
 
     for (const expr of validDomExpressions) {
@@ -1430,76 +1006,18 @@ describe("Keyframes shared component", () => {
     const invalidDomExpressions = [
       // Malformed text that must not be coerced to keywords via kebabCase
       "linear()",
-      "linear(,)",
       "ease,",
-      "ease, out",
       "--ease",
       "(ease)",
       '"ease"',
-      "ease /*",
       "ease /*/",
       "linear(0, 1) /*/",
-      "cubic-bezier(calc(var(--a) + 1), 0, 0.8, 1) /*/",
-      // Non-var substitution functions env()/attr() outside var() fallbacks
-      "cubic-bezier(env(--x), bogus)",
-      "steps(env(--n), bogus)",
-      "linear(0, env(--a) bogus garbage)",
-      "cubic-bezier(attr(data-x), bogus)",
-      // Fixed-arity math over/under-arity and Percentage + math-fn + Percentage linear() stops
-      "cubic-bezier(sin(var(--a), 2), 0, 0.8, 1)",
-      "cubic-bezier(pow(var(--a), 2, 3), 0, 0.8, 1)",
-      "cubic-bezier(clamp(var(--a), 0, 1, 2), 0, 0.8, 1)",
-      "cubic-bezier(pow(2), var(--y), 0.8, 1)",
-      "cubic-bezier(pow(calc(var(--a))), 0, 0.8, 1)",
-      "cubic-bezier(mod(2), var(--y), 0.8, 1)",
-      "cubic-bezier(rem(2), var(--y), 0.8, 1)",
-      "cubic-bezier(atan2(1), var(--y), 0.8, 1)",
-      "cubic-bezier(clamp(0.5), var(--y), 0.8, 1)",
-      "cubic-bezier(clamp(0, 0.5), var(--y), 0.8, 1)",
-      "cubic-bezier(clamp(calc(var(--a)), 0.5), 0, 0.8, 1)",
-      "linear(0, pow(2) 50%, var(--end))",
-      "linear(0, sin(atan2(1)) 50%, var(--end))",
-      "linear(0, 10% calc(var(--y)) 90%, 1)",
-      "linear(0, 10% sin(var(--y)) 90%, 1)",
-      // Invalid var() and fallbacks
-      "var(not-a-var)",
-      "var(--)",
-      "var()",
-      "var(--ease ease)",
-      "var(--ease, ;)",
-      "var(--ease, var(not-a-var))",
-      "var(--ease, var(--b, var(not-a-var)))",
-      "var(--ease, foo: var(not-a-var))",
-      "var(--ease, { var(not-a-var) })",
-      "cubic-bezier(0.2, 0.8, 0.2, var(not-a-var))",
-      "cubic-bezier(var(bad), var(--ok, 0.5), 0.8, 1)",
-      "cubic-bezier(0.1, , 0.2, 1)",
-      "cubic-bezier(0.1, , var(--x), 1)",
-      "cubic-bezier(0.1, 0.2, 0.3, 1, )",
-      "cubic-bezier(0.1, 0.2, 0.3, var(--y), )",
-      "cubic-bezier(0.2, 0, 0.8, 1, 2)",
-      "cubic-bezier(0.2, 0, 0.8, 1, var(--extra))",
-      "cubic-bezier(linear(0, 1), var(--y), 0.8, 1)",
-      "cubic-bezier(bogus(var(--x)), 0, 0.8, 1)",
-      "cubic-bezier(calc(var(--a) + bogus), 0, 0.8, 1)",
-      "steps(4, jump-end, extra)",
-      "steps(4, var(--pos), extra)",
-      "cubic-bezier(0.1 0.2 0.3 1)",
-      "cubic-bezier(0.1 0.2 var(--x) 1)",
-      "steps(4 jump-end)",
-      "steps(var(--n) jump-end)",
-      "steps(2.0, end)",
-      "steps(2.0, var(--pos))",
-      "steps(1, jump-none)",
-      "steps(foo(var(--n)), end)",
-      "bogus(var(--x))",
+      // Validator & browser CSS.supports rejections through the input boundary
       "ease, linear",
       "inherit",
-      "linear(0, )",
-      "linear(0, var(--mid), )",
-      "linear(0, 0.5 0.2, var(--end))",
-      "linear(0, 0.5 50% 0.2, var(--end))",
-      "linear(0, linear(0, 1), var(--end))",
+      "steps(1, jump-none)",
+      "var(not-a-var)",
+      "cubic-bezier(calc(10px), 0, 0.8, 1)",
     ];
 
     for (const expr of invalidDomExpressions) {
@@ -1523,6 +1041,110 @@ describe("Keyframes shared component", () => {
     expect(
       (safeStyle.sheet?.cssRules[0] as CSSKeyframesRule).cssRules
     ).toHaveLength(2);
+  });
+
+  test("EasingInput validates before commit in both CssValueInput and ValueEditorDialog", async () => {
+    const onChange = vi.fn();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <TooltipProvider>
+          <EasingInput
+            aria-label="Easing"
+            value="cubic-bezier(0.2, 0.8, 0.2, 1)"
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    const input = container.querySelector<HTMLInputElement>("input")!;
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value"
+    )?.set;
+
+    // Values that pass generic animation-timing-function parsing (lists, CSS-wide keywords,
+    // malformed var()-bearing functions) must fail inside CssValueInput before commit,
+    // without firing spurious ephemeral or non-ephemeral onChange callbacks.
+    for (const invalid of [
+      "ease, linear",
+      "inherit",
+      "cubic-bezier(var(--a), bogus)",
+    ]) {
+      act(() => {
+        input.focus();
+        setter?.call(input, invalid);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+        );
+      });
+    }
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Restore valid complex value so ValueEditorDialog trigger is visible, then open it.
+    act(() => {
+      root!.render(
+        <TooltipProvider>
+          <EasingInput
+            key="dialog"
+            aria-label="Easing"
+            value="cubic-bezier(0.2, 0.8, 0.2, 1)"
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    const maximizeButton = container.querySelector<HTMLButtonElement>("button");
+    expect(maximizeButton).not.toBeNull();
+    await act(async () => {
+      maximizeButton!.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const editor = document.body.querySelector<HTMLElement>(".cm-content")!;
+    expect(editor).not.toBeNull();
+    const setDialogText = (text: string) => {
+      const view = (
+        editor as HTMLElement & {
+          cmView?: {
+            view?: {
+              dispatch: (spec: unknown) => void;
+              state: { doc: { length: number } };
+            };
+          };
+        }
+      ).cmView?.view;
+      expect(view).toBeDefined();
+      act(() => {
+        editor.focus();
+        view!.dispatch({
+          changes: { from: 0, to: view!.state.doc.length, insert: text },
+        });
+        editor.blur();
+      });
+    };
+
+    for (const invalid of [
+      "ease, linear",
+      "inherit",
+      "cubic-bezier(var(--a), bogus)",
+    ]) {
+      setDialogText(invalid);
+      expect(editor.getAttribute("aria-invalid"), invalid).toBe("true");
+      expect(onChange, invalid).not.toHaveBeenCalled();
+    }
+
+    setDialogText("cubic-bezier(0.1, 0.7, 0.3, 1)");
+    expect(editor.getAttribute("aria-invalid")).toBeNull();
+    expect(onChange).toHaveBeenCalledWith(
+      "cubic-bezier(0.1, 0.7, 0.3, 1)",
+      false
+    );
   });
 
   test("blocks disabled CssValueInput and CssValueInputContainer programmatic events without mutating intermediate state or calling callbacks", async () => {

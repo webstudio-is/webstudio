@@ -21,13 +21,13 @@ import {
   parseCss,
   parseCssAst,
   parseCssKeyframes,
+  parseMediaQueryToBreakpointOptions,
   extractCssCustomProperties,
   parseClassBasedSelector,
   type ParsedStyleDecl,
   type ParsedClassSelector,
 } from "@webstudio-is/css-data";
 import { toKeyframesProperty } from "@webstudio-is/css-engine";
-import { parseMediaQueryToBreakpointOptions } from "./breakpoints";
 import { richTextContentTags } from "./content-model";
 import { setIsSubsetOf } from "./set-utils";
 import {

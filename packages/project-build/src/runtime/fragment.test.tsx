@@ -1,12 +1,7 @@
 import {
-  findSafeFragmentPasteTarget,
-  getCommonAncestorSelector,
-  getPasteRootInstanceIds,
-  copyWebstudioFragmentMutable,
   detectFragmentRootStyleConflicts,
   extractWebstudioFragment,
   insertWebstudioFragmentCopy,
-  mapFragmentChildrenToCopiedChildren,
   mergeWebstudioFragments,
   resolveFragmentRootStyleConflicts,
   webstudioFragmentMutationInput,
@@ -20,7 +15,6 @@ import { createDefaultPages } from "@webstudio-is/project-build";
 import {
   encodeDataVariableId,
   getStyleDeclKey,
-  portalComponent,
   ROOT_INSTANCE_ID,
   webstudioFragment,
   type StyleDecl,
@@ -278,43 +272,6 @@ const toCss = (data: WebstudioData) => {
   return sheet.cssText;
 };
 
-test("copies a fragment for a target instance and maps root children", () => {
-  const data = renderData(<Body ws:id="bodyId"></Body>);
-  const fragment = renderTemplate(
-    <Box ws:id="boxId">
-      <Paragraph ws:id="paragraphId">Hello</Paragraph>
-    </Box>
-  );
-  const ids = ["boxCopyId", "paragraphCopyId"];
-
-  const { newInstanceIds } = copyWebstudioFragmentMutable({
-    data,
-    fragment,
-    targetInstanceId: "bodyId",
-    projectId: "",
-    createId: () => ids.shift() ?? "missing",
-  });
-
-  expect(
-    mapFragmentChildrenToCopiedChildren({
-      children: fragment.children,
-      newInstanceIds,
-    })
-  ).toEqual([{ type: "id", value: "boxCopyId" }]);
-  expect(data.instances.get("boxCopyId")).toEqual(
-    expect.objectContaining({
-      id: "boxCopyId",
-      children: [{ type: "id", value: "paragraphCopyId" }],
-    })
-  );
-  expect(data.instances.get("paragraphCopyId")).toEqual(
-    expect.objectContaining({
-      id: "paragraphCopyId",
-      children: [{ type: "text", value: "Hello" }],
-    })
-  );
-});
-
 test("merges multiple copied fragments and preserves requested roots", () => {
   const first = renderTemplate(
     <Box ws:id="box">
@@ -337,113 +294,6 @@ test("merges multiple copied fragments and preserves requested roots", () => {
     "text",
     "paragraph",
   ]);
-});
-
-test("filters multi-root paste ids to unique ids present in fragment roots", () => {
-  const fragment = renderTemplate(
-    <>
-      <Box ws:id="box"></Box>
-      <Paragraph ws:id="paragraph"></Paragraph>
-    </>
-  );
-
-  expect(
-    getPasteRootInstanceIds({
-      rootInstanceIds: ["missing", "box", "box", "paragraph"],
-      fragment,
-    })
-  ).toEqual(["box", "paragraph"]);
-});
-
-test("finds common ancestor selector from selected instance selectors", () => {
-  expect(
-    getCommonAncestorSelector([
-      ["child-a", "section", "body"],
-      ["child-b", "section", "body"],
-    ])
-  ).toEqual(["section", "body"]);
-  expect(
-    getCommonAncestorSelector([
-      ["child-a", "section", "body"],
-      ["aside-child", "aside", "body"],
-    ])
-  ).toEqual(["body"]);
-  expect(getCommonAncestorSelector([])).toBeUndefined();
-});
-
-test("prevents pasting a portal fragment into one of its preserved children", () => {
-  const fragment = {
-    children: [{ type: "id" as const, value: "portal" }],
-    instances: [
-      {
-        type: "instance" as const,
-        id: "portal",
-        component: portalComponent,
-        children: [{ type: "id" as const, value: "fragment" }],
-      },
-      {
-        type: "instance" as const,
-        id: "fragment",
-        component: "Fragment",
-        children: [],
-      },
-    ],
-    props: [],
-    dataSources: [],
-    styleSourceSelections: [],
-    styleSources: [],
-    styles: [],
-    assets: [],
-    breakpoints: [],
-    resources: [],
-  };
-  const instances = new Map([
-    [
-      "body",
-      {
-        type: "instance" as const,
-        id: "body",
-        component: "Body",
-        children: [{ type: "id" as const, value: "targetPortal" }],
-      },
-    ],
-    [
-      "targetPortal",
-      {
-        type: "instance" as const,
-        id: "targetPortal",
-        component: portalComponent,
-        children: [{ type: "id" as const, value: "fragment" }],
-      },
-    ],
-    [
-      "fragment",
-      {
-        type: "instance" as const,
-        id: "fragment",
-        component: "Fragment",
-        children: [],
-      },
-    ],
-  ]);
-
-  expect(
-    findSafeFragmentPasteTarget({
-      fragment,
-      instances,
-      insertTarget: {
-        parentSelector: ["targetPortal", "body"],
-        position: "end",
-      },
-    })
-  ).toBeUndefined();
-  expect(
-    findSafeFragmentPasteTarget({
-      fragment,
-      instances,
-      insertTarget: { parentSelector: ["body"], position: "end" },
-    })
-  ).toEqual({ parentSelector: ["body"], position: "end" });
 });
 
 test("includes assets referenced by copied variable values", () => {
@@ -2330,13 +2180,21 @@ describe("keyframes", () => {
       ],
     };
 
-    // Detects conflict against root-local-1 even when root-local-2 comes later
+    // Detects conflicts against root-local-1 even when root-local-2 comes later,
+    // exposing both differing (base) and extra incoming (mobile) variants.
     const conflicts = detectFragmentRootStyleConflicts({
       fragment: incomingFragment,
       targetData,
     });
-    expect(conflicts).toHaveLength(1);
-    expect(conflicts[0]?.existingStyle.styleSourceId).toBe("root-local-1");
+    expect(conflicts).toHaveLength(2);
+    expect(
+      conflicts.every(
+        (conflict) => conflict.existingStyle.styleSourceId === "root-local-1"
+      )
+    ).toBe(true);
+    expect(
+      conflicts.map((conflict) => conflict.incomingStyle.breakpointId)
+    ).toEqual([baseBreakpointId, mobileBpId]);
 
     // "ours" drops ALL breakpoints of conflicting @keyframes fadeIn, keeping non-conflicting @keyframes otherAnim
     const resolved = resolveFragmentRootStyleConflicts({
@@ -2744,6 +2602,206 @@ describe("keyframes", () => {
         detectFragmentRootStyleConflicts({ fragment: incoming, targetData })
       ).toEqual([]);
     }
+  });
+
+  test("exposes all differing and unmatched @keyframes family variants while preserving one family-wide decision and single rename", () => {
+    const { targetData, baseBreakpointId } =
+      createTargetDataWithBaseBreakpoint();
+    targetData.breakpoints.set("mobile", {
+      id: "mobile",
+      label: "Mobile",
+      maxWidth: 767,
+    });
+    targetData.breakpoints.set("tablet", {
+      id: "tablet",
+      label: "Tablet",
+      maxWidth: 991,
+    });
+    targetData.styleSources.set("root-local", {
+      type: "local",
+      id: "root-local",
+    });
+    targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    const existingBase: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: baseBreakpointId,
+      property: "@keyframes fadeIn",
+      value: createOpacityKeyframes(0, 1),
+    };
+    const existingMobile: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "mobile",
+      property: "@keyframes fadeIn",
+      value: createOpacityKeyframes(0.2, 1),
+    };
+    targetData.styles.set(getStyleDeclKey(existingBase), existingBase);
+    targetData.styles.set(getStyleDeclKey(existingMobile), existingMobile);
+
+    const incoming: WebstudioFragment = {
+      children: [{ type: "id", value: "box" }],
+      instances: [
+        {
+          type: "instance",
+          id: "box",
+          component: "Box",
+          children: [{ type: "id", value: "embed" }],
+        },
+        { type: "instance", id: "embed", component: "HtmlEmbed", children: [] },
+      ],
+      props: [
+        {
+          id: "embed-code",
+          instanceId: "embed",
+          name: "code",
+          type: "string",
+          value: "<style>.hero { animation: fadeIn 1s ease; }</style>",
+        },
+      ],
+      dataSources: [],
+      resources: [],
+      breakpoints: [
+        { id: "in-base", label: "Base" },
+        { id: "in-tablet", label: "Tablet", maxWidth: 991 },
+      ],
+      assets: [],
+      styleSources: [
+        { type: "local", id: "in-root" },
+        { type: "local", id: "in-box" },
+      ],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["in-root"] },
+        { instanceId: "box", values: ["in-box"] },
+      ],
+      styles: [
+        {
+          styleSourceId: "in-root",
+          breakpointId: "in-base",
+          property: "@keyframes fadeIn",
+          value: createOpacityKeyframes(0.5, 1),
+        },
+        {
+          styleSourceId: "in-root",
+          breakpointId: "in-tablet",
+          property: "@keyframes fadeIn",
+          value: createOpacityKeyframes(0.7, 1),
+        },
+        {
+          styleSourceId: "in-box",
+          breakpointId: "in-base",
+          property: "animationName",
+          value: { type: "unparsed", value: "fadeIn" },
+        },
+      ],
+    };
+
+    // Both differing (base) and unmatched (mobile -> tablet) variants are reported
+    const conflicts = detectFragmentRootStyleConflicts({
+      fragment: incoming,
+      targetData,
+    });
+    expect(conflicts).toHaveLength(2);
+    expect(
+      conflicts.map((conflict) => ({
+        existingBp: conflict.existingStyle.breakpointId,
+        incomingBp: conflict.incomingStyle.breakpointId,
+        existingValue: conflict.existingStyle.value,
+        incomingValue: conflict.incomingStyle.value,
+      }))
+    ).toEqual([
+      {
+        existingBp: baseBreakpointId,
+        incomingBp: "in-base",
+        existingValue: createOpacityKeyframes(0, 1),
+        incomingValue: createOpacityKeyframes(0.5, 1),
+      },
+      {
+        existingBp: "mobile",
+        incomingBp: "in-tablet",
+        existingValue: createOpacityKeyframes(0.2, 1),
+        incomingValue: createOpacityKeyframes(0.7, 1),
+      },
+    ]);
+
+    // keepBoth renames the family once and rewrites all incoming variants + references once
+    const renames: Array<[string, string]> = [];
+    const keepBothTarget = structuredClone(targetData);
+    const keepBothFragment = resolveFragmentRootStyleConflicts({
+      fragment: incoming,
+      targetData: keepBothTarget,
+      resolution: "keepBoth",
+      onKeyframeRename: (oldName, newName) => {
+        renames.push([oldName, newName]);
+      },
+    });
+    expect(renames).toEqual([["fadeIn", "fadeIn-1"]]);
+    insertWebstudioFragmentCopy({
+      data: keepBothTarget,
+      fragment: keepBothFragment,
+      availableVariables: [],
+      projectId: "p1",
+    });
+    expect(
+      Array.from(keepBothTarget.styles.values())
+        .filter((style) => style.property.startsWith("@keyframes "))
+        .map((style) => `${style.property}@${style.breakpointId}`)
+        .sort()
+    ).toEqual([
+      `@keyframes fadeIn-1@${baseBreakpointId}`,
+      "@keyframes fadeIn-1@tablet",
+      `@keyframes fadeIn@${baseBreakpointId}`,
+      "@keyframes fadeIn@mobile",
+    ]);
+    expect(
+      Array.from(keepBothTarget.styles.values()).find(
+        (style) => style.property === "animationName"
+      )?.value
+    ).toEqual({ type: "unparsed", value: "fadeIn-1" });
+    expect(
+      Array.from(keepBothTarget.props.values()).find(
+        (prop) => prop.name === "code"
+      )?.value
+    ).toBe("<style>.hero { animation: fadeIn-1 1s ease; }</style>");
+
+    // ours keeps the entire existing family and drops all incoming variants
+    const oursTarget = structuredClone(targetData);
+    insertWebstudioFragmentCopy({
+      data: oursTarget,
+      fragment: resolveFragmentRootStyleConflicts({
+        fragment: incoming,
+        targetData: oursTarget,
+        resolution: "ours",
+      }),
+      availableVariables: [],
+      projectId: "p1",
+    });
+    expect(
+      Array.from(oursTarget.styles.values())
+        .filter((style) => style.property === "@keyframes fadeIn")
+        .map((style) => style.breakpointId)
+        .sort()
+    ).toEqual([baseBreakpointId, "mobile"].sort());
+
+    // theirs replaces the entire existing family with all incoming variants
+    const theirsTarget = structuredClone(targetData);
+    insertWebstudioFragmentCopy({
+      data: theirsTarget,
+      fragment: resolveFragmentRootStyleConflicts({
+        fragment: incoming,
+        targetData: theirsTarget,
+        resolution: "theirs",
+      }),
+      availableVariables: [],
+      projectId: "p1",
+    });
+    expect(
+      Array.from(theirsTarget.styles.values())
+        .filter((style) => style.property === "@keyframes fadeIn")
+        .map((style) => style.breakpointId)
+        .sort()
+    ).toEqual([baseBreakpointId, "tablet"].sort());
   });
 
   test("detects root style and @keyframes conflicts for differing asset-valued images while allowing identical asset ids", () => {

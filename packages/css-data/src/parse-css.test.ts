@@ -1,17 +1,22 @@
 import { describe, expect, test } from "vitest";
 import * as csstree from "css-tree";
 import {
+  analyzeCssKeyframes,
   camelCaseProperty,
+  combineAllMediaBreakpoints,
   hasUnsupportedCssTemplateRules,
   hasCssSyntaxError,
   isBareCssStylesheet,
   isExtractableCssRuleMediaPrelude,
+  normalizeMediaCondition,
+  parseAllMediaPrelude,
   parseClassBasedSelector,
   parseCss,
   parseCssAst,
   parseCssKeyframes,
   parseSingleCssDeclaration,
   parseMediaQuery,
+  parseMediaQueryToBreakpointOptions,
   parseTemplateSelector,
 } from "./parse-css";
 import { propertyVarTestFixtures } from "./__generated__/property-var-test-fixtures";
@@ -3727,6 +3732,456 @@ describe("parseMediaQuery", () => {
   test("returns undefined for media types without features", () => {
     expect(parseMediaQuery(`print`)).toBeUndefined();
     expect(parseMediaQuery(`screen`)).toBeUndefined();
+  });
+});
+
+describe("normalizeMediaCondition and parseAllMediaPrelude", () => {
+  const getMediaPrelude = (css: string): csstree.Atrule["prelude"] => {
+    const ast = parseCssAst(css);
+    let prelude: csstree.Atrule["prelude"] = null;
+    csstree.walk(ast!, (node) => {
+      if (node.type === "Atrule" && node.name.toLowerCase() === "media") {
+        prelude = node.prelude;
+      }
+    });
+    return prelude;
+  };
+
+  test("normalizes single, parenthesized, compound, and list media conditions without mangling non-and queries", () => {
+    expect(normalizeMediaCondition(undefined)).toBeUndefined();
+    expect(normalizeMediaCondition("   ")).toBe("");
+    expect(normalizeMediaCondition("  prefers-reduced-motion : reduce  ")).toBe(
+      "prefers-reduced-motion:reduce"
+    );
+    expect(normalizeMediaCondition("(prefers-reduced-motion: reduce)")).toBe(
+      "prefers-reduced-motion:reduce"
+    );
+    expect(normalizeMediaCondition("(PREFERS-REDUCED-MOTION: REDUCE)")).toBe(
+      "prefers-reduced-motion:reduce"
+    );
+    expect(
+      normalizeMediaCondition(
+        "(min-width: 768px) and (prefers-color-scheme: dark)"
+      )
+    ).toBe("(min-width:768px) and (prefers-color-scheme:dark)");
+    expect(
+      normalizeMediaCondition(
+        "(prefers-color-scheme: dark) and (min-width: 768px)"
+      )
+    ).toBe("(min-width:768px) and (prefers-color-scheme:dark)");
+    expect(
+      normalizeMediaCondition(
+        "  min-width: 768px   and   prefers-color-scheme : dark  "
+      )
+    ).toBe("(min-width:768px) and (prefers-color-scheme:dark)");
+    expect(
+      normalizeMediaCondition("(prefers-color-scheme: dark) and (hover: hover)")
+    ).toBe("(prefers-color-scheme:dark) and (hover:hover)");
+    expect(
+      normalizeMediaCondition("not (prefers-reduced-motion: reduce)")
+    ).toBe("not (prefers-reduced-motion:reduce)");
+    expect(
+      normalizeMediaCondition("NOT (PREFERS-REDUCED-MOTION: REDUCE)")
+    ).toBe("not (prefers-reduced-motion:reduce)");
+    expect(
+      normalizeMediaCondition(
+        "(prefers-reduced-motion: reduce), (prefers-color-scheme: dark)"
+      )
+    ).toBe("(prefers-reduced-motion:reduce), (prefers-color-scheme:dark)");
+    expect(
+      normalizeMediaCondition(
+        "(prefers-reduced-motion:reduce),(prefers-color-scheme:dark)"
+      )
+    ).toBe("(prefers-reduced-motion:reduce), (prefers-color-scheme:dark)");
+    expect(
+      normalizeMediaCondition(
+        "(prefers-reduced-motion: reduce) or (prefers-color-scheme: dark)"
+      )
+    ).toBe("(prefers-reduced-motion:reduce) or (prefers-color-scheme:dark)");
+    expect(normalizeMediaCondition("width >= 600px")).toBe("width>=600px");
+    expect(normalizeMediaCondition("(width >= 600px)")).toBe("width>=600px");
+    expect(normalizeMediaCondition("(WIDTH >= 40EM)")).toBe("width>=40em");
+    expect(
+      normalizeMediaCondition(
+        "(width >= 40em) and (prefers-reduced-motion: reduce)"
+      )
+    ).toBe("(width>=40em) and (prefers-reduced-motion:reduce)");
+    expect(normalizeMediaCondition("screen and ((a: 1) or (b: 2))")).toBe(
+      "screen and ((a:1) or (b:2))"
+    );
+    expect(normalizeMediaCondition("not screen and ((a: 1) or (b: 2))")).toBe(
+      "not screen and ((a:1) or (b:2))"
+    );
+    expect(normalizeMediaCondition("screen and (not (a: 1))")).toBe(
+      "screen and (not (a:1))"
+    );
+    expect(normalizeMediaCondition("(MIN-WIDTH: 40EM)")).toBe("min-width:40em");
+    expect(normalizeMediaCondition("  min-width : 40EM  ")).toBe(
+      "min-width:40em"
+    );
+    expect(
+      normalizeMediaCondition("(MIN-WIDTH: 40EM) and (ASPECT-RATIO: 16 / 9)")
+    ).toBe("(min-width:40em) and (aspect-ratio:16/9)");
+    expect(
+      normalizeMediaCondition("(MIN-WIDTH: 600PX),(ASPECT-RATIO: 16 / 9)")
+    ).toBe("(min-width:600px), (aspect-ratio:16/9)");
+    expect(
+      normalizeMediaCondition(
+        "all and (min-width: 600px) and (orientation: landscape)"
+      )
+    ).toBe("(min-width:600px) and (orientation:landscape)");
+    expect(
+      normalizeMediaCondition(
+        "(min-width: 800px) and (min-width: 600px) and (aspect-ratio: 16 / 9)"
+      )
+    ).toBe("(min-width:800px) and (aspect-ratio:16/9)");
+    expect(
+      normalizeMediaCondition(
+        "(max-width: 600px) and (max-width: 800px) and (aspect-ratio: 16 / 9)"
+      )
+    ).toBe("(max-width:600px) and (aspect-ratio:16/9)");
+
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(min-width: 768px) and (prefers-color-scheme: dark)"
+      )
+    ).toEqual({
+      condition: "(min-width:768px) and (prefers-color-scheme:dark)",
+    });
+    expect(
+      parseMediaQueryToBreakpointOptions("(prefers-reduced-motion: reduce)")
+    ).toEqual({
+      condition: "prefers-reduced-motion:reduce",
+    });
+    expect(parseMediaQueryToBreakpointOptions("(min-width: 768px)")).toEqual({
+      minWidth: 768,
+    });
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(min-width: 800px) and (min-width: 600px)"
+      )
+    ).toEqual({ minWidth: 800 });
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(max-width: 600px) and (max-width: 800px)"
+      )
+    ).toEqual({ maxWidth: 600 });
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(min-width: 800px) and (min-width: 600px) and (hover: hover)"
+      )
+    ).toEqual({ condition: "(min-width:800px) and (hover:hover)" });
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(max-width: 600px) and (max-width: 800px) and (hover: hover)"
+      )
+    ).toEqual({ condition: "(max-width:600px) and (hover:hover)" });
+  });
+
+  test("validates and extracts all-targeted @media preludes directly from AST without mutating caller AST", () => {
+    const uppercasePrelude = getMediaPrelude(
+      "@media ALL and (MIN-WIDTH: 600PX) { .a { color: red; } }"
+    );
+    const before = csstree.generate(uppercasePrelude!);
+    expect(parseAllMediaPrelude(uppercasePrelude)).toEqual({
+      valid: true,
+      breakpoint: "(min-width:600px)",
+      media: { minWidth: 600 },
+    });
+    expect(csstree.generate(uppercasePrelude!)).toBe(before);
+
+    expect(
+      parseAllMediaPrelude(getMediaPrelude("@media all { .a { color: red; } }"))
+    ).toEqual({ valid: true });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media (max-width: 1024px) and (min-width: 768px) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(max-width:1024px) and (min-width:768px)",
+      media: { minWidth: 768, maxWidth: 1024 },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude("@media (WIDTH >= 40EM) { .a { color: red; } }")
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(width>=40em)",
+      media: { condition: "width>=40em" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media all and ((min-width: 600px) or (max-width: 400px)) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "((min-width:600px) or (max-width:400px))",
+      media: { condition: "((min-width:600px) or (max-width:400px))" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media (min-width: 600px), (orientation: landscape) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:600px),(orientation:landscape)",
+      media: { condition: "(min-width:600px),(orientation:landscape)" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media (min-width: 800px) and (min-width: 600px) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:800px) and (min-width:600px)",
+      media: { condition: "(min-width:800px) and (min-width:600px)" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude("@media (min-width: 40em) { .a { color: red; } }")
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:40em)",
+      media: { condition: "min-width:40em" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude("@media ((hover: hover)) { .a { color: red; } }")
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "((hover:hover))",
+      media: { condition: "((hover:hover))" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media not (prefers-reduced-motion: reduce) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "not (prefers-reduced-motion:reduce)",
+      media: { condition: "not (prefers-reduced-motion:reduce)" },
+    });
+  });
+
+  test("preserves condition instead of invalid or non-finite minWidth/maxWidth pairs", () => {
+    expect(parseMediaQuery("(min-width: 1e999px)")).toBeUndefined();
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(min-width: 800px) and (max-width: 600px)"
+      )
+    ).toEqual({
+      condition: "(min-width:800px) and (max-width:600px)",
+    });
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(min-width: 600px) and (max-width: 600px)"
+      )
+    ).toEqual({
+      condition: "(min-width:600px) and (max-width:600px)",
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media (min-width: 800px) and (max-width: 600px) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:800px) and (max-width:600px)",
+      media: { condition: "(min-width:800px) and (max-width:600px)" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude(
+          "@media (min-width: 600px) and (max-width: 600px) { .a { color: red; } }"
+        )
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:600px) and (max-width:600px)",
+      media: { condition: "(min-width:600px) and (max-width:600px)" },
+    });
+    expect(
+      parseAllMediaPrelude(
+        getMediaPrelude("@media (min-width: 1e999px) { .a { color: red; } }")
+      )
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:1e999px)",
+      media: { condition: "min-width:1e999px" },
+    });
+  });
+
+  test("preserves parentheses for boolean media features colliding with standard media types", () => {
+    for (const mediaType of ["all", "screen", "print", "speech"]) {
+      expect(
+        parseAllMediaPrelude(
+          getMediaPrelude(`@media (${mediaType}) { .a { color: red; } }`)
+        ),
+        mediaType
+      ).toEqual({
+        valid: true,
+        breakpoint: `(${mediaType})`,
+        media: { condition: `(${mediaType})` },
+      });
+      expect(parseMediaQuery(`(${mediaType})`), mediaType).toEqual({
+        condition: `(${mediaType})`,
+      });
+      expect(normalizeMediaCondition(`(${mediaType})`), mediaType).toBe(
+        `(${mediaType})`
+      );
+      expect(normalizeMediaCondition(mediaType), mediaType).toBe(mediaType);
+    }
+  });
+
+  test("canonicalizes breakpoint strings identically across parseAllMediaPrelude, parseCss, and analyzeCssKeyframes", () => {
+    for (const { query, expected } of [
+      {
+        query: "(PREFERS-REDUCED-MOTION: REDUCE)",
+        expected: "(prefers-reduced-motion:reduce)",
+      },
+      {
+        query: "(MIN-WIDTH: 40EM)",
+        expected: "(min-width:40em)",
+      },
+      {
+        query: "(WIDTH >= 40EM)",
+        expected: "(width>=40em)",
+      },
+      {
+        query: "NOT (PREFERS-REDUCED-MOTION: REDUCE)",
+        expected: "not (prefers-reduced-motion:reduce)",
+      },
+      {
+        query: "(min-width: 600px) AND (max-width: 800px)",
+        expected: "(min-width:600px) and (max-width:800px)",
+      },
+      {
+        query: "(min-width: CALC(400PX + 200PX))",
+        expected: "(min-width:calc(400px + 200px))",
+      },
+    ]) {
+      const css = `@media ${query} {
+        .a { animation-name: pulse; }
+        @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
+      }`;
+      const ast = parseCssAst(css)!;
+      const preludeResult = parseAllMediaPrelude(getMediaPrelude(css));
+      expect(preludeResult.valid, query).toBe(true);
+      if (preludeResult.valid) {
+        expect(preludeResult.breakpoint, query).toBe(expected);
+      }
+      const parsedCss = parseCss(css, new Map(), ast, {
+        preserveNonPixelWidth: true,
+      });
+      expect(parsedCss.styles[0]?.breakpoint, query).toBe(expected);
+      const analyzed = analyzeCssKeyframes(
+        css,
+        new Map(),
+        { preserveNonPixelWidth: true, strictMedia: false },
+        ast
+      );
+      expect(analyzed.keyframes[0]?.breakpoint, query).toBe(expected);
+    }
+
+    const merged = parseCss(
+      `
+      @media (PREFERS-REDUCED-MOTION: REDUCE) { .a { color: red; } }
+      @media (prefers-reduced-motion: reduce) { .a { color: blue; } }
+    `,
+      new Map(),
+      undefined,
+      { preserveNonPixelWidth: true }
+    );
+    expect(merged.styles).toHaveLength(1);
+    expect(merged.styles[0]).toMatchObject({
+      breakpoint: "(prefers-reduced-motion:reduce)",
+      property: "color",
+      value: { type: "keyword", value: "blue" },
+    });
+  });
+
+  test("combines stacked all-targeted breakpoints while rejecting invalid or precedence-changing combinations", () => {
+    expect(combineAllMediaBreakpoints([])).toEqual({ valid: true });
+    expect(combineAllMediaBreakpoints(["(min-width:600px)"])).toEqual({
+      valid: true,
+      breakpoint: "(min-width:600px)",
+      media: { minWidth: 600 },
+    });
+    expect(
+      combineAllMediaBreakpoints(["(min-width:600px)", "(max-width:800px)"])
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:600px) and (max-width:800px)",
+      media: { minWidth: 600, maxWidth: 800 },
+    });
+    expect(
+      combineAllMediaBreakpoints(["(min-width:800px)", "(max-width:600px)"])
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:800px) and (max-width:600px)",
+      media: { condition: "(min-width:800px) and (max-width:600px)" },
+    });
+    expect(
+      combineAllMediaBreakpoints([
+        "(min-width:600px)",
+        "((max-width:400px) or (hover:hover))",
+      ])
+    ).toEqual({
+      valid: true,
+      breakpoint: "(min-width:600px) and ((max-width:400px) or (hover:hover))",
+      media: {
+        condition: "(min-width:600px) and ((max-width:400px) or (hover:hover))",
+      },
+    });
+    for (const invalidStack of [
+      ["(min-width:600px)", "(orientation:landscape),(hover:hover)"],
+      ["(min-width:600px)", "(max-width:400px) or (hover:hover)"],
+      ["(min-width:600px)", "not (hover:hover)"],
+      ["not (hover:hover)", "(min-width:600px)"],
+    ]) {
+      expect(
+        combineAllMediaBreakpoints(invalidStack),
+        invalidStack.join(" && ")
+      ).toEqual({ valid: false });
+    }
+  });
+
+  test("rejects malformed or non-all @media preludes in parseAllMediaPrelude", () => {
+    for (const css of [
+      "@media { .a { color: red; } }",
+      "@media screen and (min-width: 600px) { .a { color: red; } }",
+      "@media print { .a { color: red; } }",
+      "@media only all and (min-width: 600px) { .a { color: red; } }",
+      "@media not all and (min-width: 600px) { .a { color: red; } }",
+      "@media all, (min-width: 600px) { .a { color: red; } }",
+      "@media (a: 1) and (b: 2) or (c: 3) { .a { color: red; } }",
+      "@media all and (a: 1) or (b: 2) { .a { color: red; } }",
+      "@media not (a: 1) and (b: 2) { .a { color: red; } }",
+      "@media (a: 1) (b: 2) { .a { color: red; } }",
+      "@media (a: 1), { .a { color: red; } }",
+      "@media (width >> 600px) { .a { color: red; } }",
+      "@media (prefers-color-scheme:) { .a { color: red; } }",
+      "@media (foo bar) { .a { color: red; } }",
+    ]) {
+      expect(parseAllMediaPrelude(getMediaPrelude(css)), css).toEqual({
+        valid: false,
+      });
+    }
   });
 });
 

@@ -355,9 +355,10 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "insert-component",
     description:
-      "Insert a component by id; Webstudio uses its registered template automatically when available.",
+      'Insert a component by id; Webstudio uses its registered template automatically when available. If a component template defines Global Root `@keyframes` that conflict with existing `:root` definitions, pass `rootStyleConflictResolution` ("ours", "theirs", or "keepBoth").',
     examples: [
       'MCP tool: insert-component {"parentInstanceId":"parent-id","component":"Box"}',
+      'MCP tool: insert-component {"parentInstanceId":"parent-id","component":"@webstudio-is/sdk-components-react-radix:Dialog","rootStyleConflictResolution":"keepBoth"}',
     ],
   },
   {
@@ -366,6 +367,15 @@ const curatedPublicApiOperationDocumentation = [
       "Insert authored/styled Webstudio JSX with components, text, props, tokens, and styles. The CLI converts the JSX string to structured Webstudio data before mutation.",
     examples: [
       'MCP tool: insert-fragment {"parentInstanceId":"parent-id","fragment":"<section />"}',
+    ],
+  },
+  {
+    command: "insert-html",
+    description:
+      'Insert pasted HTML (including `<style>` blocks with CSS rules, `@media` breakpoints, and `@keyframes`) using the same parser and conflict resolution ("ours", "theirs", or "keepBoth") as Builder HTML paste.',
+    examples: [
+      'MCP/API: insert-html {"parentInstanceId":"parent-id","html":"<style>@keyframes pop { from { opacity: 0; } to { opacity: 1; } } .card { animation: pop 300ms ease-out; }</style><div class=\\"card\\">Hello</div>"}',
+      'MCP/API: insert-html {"parentInstanceId":"parent-id","html":"<style>@keyframes pop { from { opacity: 0; } to { opacity: 1; } }</style><div class=\\"card\\">Hello</div>","rootStyleConflictResolution":"keepBoth"}',
     ],
   },
   {
@@ -409,7 +419,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "update-props",
     description:
-      'Create or update direct instance prop values; match value to type, for example textarea placeholder uses { "name": "placeholder", "type": "string", "value": "..." }. Use this for fixed strings, numbers, booleans, JSON, assets, and pages. Parameters are internal scoped runtime values, not a public authoring surface. Editor tokens are limited to content-mode props',
+      'Create or update direct instance prop values; match value to type, for example textarea placeholder uses { "name": "placeholder", "type": "string", "value": "..." }. Use this for fixed strings, numbers, booleans, JSON, assets, pages, and animationAction (including validated per-keyframe easing). Parameters are internal scoped runtime values, not a public authoring surface. Editor tokens are limited to content-mode props',
     requiredOptions: ["input", "json"],
     examples: ["webstudio update-props --input props.json --json"],
   },
@@ -496,7 +506,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "update-styles",
     description:
-      'Create or update style declarations with standard CSS strings (preferred) or structured JSON StyleValue entries. CSS @keyframes are global and defined only on Global Root (":root"); inspect existing :root @keyframes with get-styles first and reuse a suitable definition before authoring a new one on ":root".',
+      'Create or update style declarations with standard CSS strings (preferred) or structured JSON StyleValue entries (which also support `hidden: true` on `@keyframes`/declarations and per-layer `hidden: true` inside `layers` on `animation*` longhands). CSS `@keyframes` are global and defined only on Global Root (`":root"`); inspect existing `:root` `@keyframes` with `list-keyframes` first and reuse a suitable definition before authoring a new one on `":root"`.',
     requiredOptions: ["input", "json"],
     examples: [
       "webstudio update-styles --input styles.json --json",
@@ -602,6 +612,33 @@ const curatedPublicApiOperationDocumentation = [
     requiredOptions: ["input", "confirm", "json"],
     examples: [
       "webstudio delete-css-variable --input names.json --confirm --json",
+    ],
+  },
+  {
+    command: "list-keyframes",
+    description:
+      "List Global Root `@keyframes` definitions (optionally cascaded for a target `breakpoint`, filtered by `name` or `includeHidden`, with full stops via `verbose`, and project-wide referencing style sources and instance IDs via `withUsage`).",
+    examples: [
+      "MCP/API: list-keyframes {}",
+      'MCP/API: list-keyframes {"breakpoint":"base","withUsage":true,"verbose":true}',
+    ],
+  },
+  {
+    command: "rename-keyframes",
+    description:
+      "Rename Global Root `@keyframes` definitions and update matching Webstudio animation styles across the project.",
+    examples: [
+      'MCP/API: rename-keyframes {"oldName":"fade-in","newName":"fade-up"}',
+    ],
+  },
+  {
+    command: "delete-keyframes",
+    description:
+      "Delete Global Root `@keyframes` definitions across all breakpoints or only on a specified `breakpoint` (with fallback-aware reference checking). If animation styles still reference them without an applicable fallback, deletion fails unless `force` is true.",
+    examples: [
+      'MCP/API: delete-keyframes {"names":["fade-in"]}',
+      'MCP/API: delete-keyframes {"names":["fade-in"],"breakpoint":"mobile"}',
+      'MCP/API: delete-keyframes {"names":["fade-in"],"force":true}',
     ],
   },
   {

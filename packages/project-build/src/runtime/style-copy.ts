@@ -23,9 +23,7 @@ import {
 } from "@webstudio-is/sdk";
 import {
   getUniqueNameWithSuffix,
-  isKeyframesStyleValue,
   normalizeKeyframesValue,
-  parseGeneratedStyleDeclaration,
 } from "./style-utils";
 
 const createNanoId = () => createId("nano");
@@ -66,14 +64,15 @@ export const getFragmentRootLocalStyleSourceIds = ({
   styleSources,
   styleSourceSelections,
 }: {
-  styleSources: StyleSource[];
-  styleSourceSelections: StyleSourceSelection[];
+  styleSources: Iterable<StyleSource>;
+  styleSourceSelections: Iterable<StyleSourceSelection>;
 }) => {
-  const localIds = new Set(
-    styleSources
-      .filter((styleSource) => styleSource.type === "local")
-      .map((styleSource) => styleSource.id)
-  );
+  const localIds = new Set<StyleSource["id"]>();
+  for (const styleSource of styleSources) {
+    if (styleSource.type === "local") {
+      localIds.add(styleSource.id);
+    }
+  }
   const rootLocalIds = new Set<StyleSource["id"]>();
   for (const selection of styleSourceSelections) {
     if (selection.instanceId !== ROOT_INSTANCE_ID) {
@@ -88,89 +87,21 @@ export const getFragmentRootLocalStyleSourceIds = ({
   return rootLocalIds;
 };
 
-export const getFragmentExclusiveRootLocalStyleSourceIds = ({
-  styleSources,
-  styleSourceSelections,
-}: {
-  styleSources: Iterable<StyleSource>;
-  styleSourceSelections: Iterable<StyleSourceSelection>;
-}) => {
-  const localIds = new Set<StyleSource["id"]>();
-  for (const styleSource of styleSources) {
-    if (styleSource.type === "local") {
-      localIds.add(styleSource.id);
-    }
+const orderRootLocalStylesBySource = (
+  styles: StyleDecl[],
+  sourceOrder: ReadonlySet<StyleSource["id"]>
+) => {
+  if (sourceOrder.size < 2) {
+    return styles;
   }
-  const rootLocalIds = new Set<StyleSource["id"]>();
-  const nonRootSelectedIds = new Set<StyleSource["id"]>();
-  for (const selection of styleSourceSelections) {
-    if (selection.instanceId === ROOT_INSTANCE_ID) {
-      for (const id of selection.values) {
-        if (localIds.has(id)) {
-          rootLocalIds.add(id);
-        }
-      }
-      continue;
-    }
-    for (const id of selection.values) {
-      nonRootSelectedIds.add(id);
-    }
-  }
-  for (const id of nonRootSelectedIds) {
-    rootLocalIds.delete(id);
-  }
-  return rootLocalIds;
-};
-
-export const getFragmentKeyframesValidationIssues = ({
-  styleSources,
-  styleSourceSelections,
-  styles,
-}: {
-  styleSources: Iterable<StyleSource> | (() => Iterable<StyleSource>);
-  styleSourceSelections:
-    | Iterable<StyleSourceSelection>
-    | (() => Iterable<StyleSourceSelection>);
-  styles: Iterable<StyleDecl>;
-}): Array<{ message: string; path: Array<string | number> }> => {
-  let exclusiveRootLocalIds: Set<StyleSource["id"]> | undefined;
-  const issues: Array<{ message: string; path: Array<string | number> }> = [];
-  let index = 0;
-  for (const style of styles) {
-    const isKeyframesProp = isKeyframesProperty(style.property);
-    const isKeyframesVal = isKeyframesStyleValue(style.value);
-    if (isKeyframesProp || isKeyframesVal) {
-      if (isKeyframesProp) {
-        exclusiveRootLocalIds ??= getFragmentExclusiveRootLocalStyleSourceIds({
-          styleSources:
-            typeof styleSources === "function" ? styleSources() : styleSources,
-          styleSourceSelections:
-            typeof styleSourceSelections === "function"
-              ? styleSourceSelections()
-              : styleSourceSelections,
-        });
-      }
-      if (
-        isKeyframesProp &&
-        exclusiveRootLocalIds!.has(style.styleSourceId) === false
-      ) {
-        issues.push({
-          message: "Global keyframes can only be defined on Global Root",
-          path: ["styles", index, "styleSourceId"],
-        });
-      } else {
-        const parsed = parseGeneratedStyleDeclaration(style);
-        for (const message of parsed.errors) {
-          issues.push({
-            message,
-            path: ["styles", index],
-          });
-        }
-      }
-    }
-    index += 1;
-  }
-  return issues;
+  const rankBySourceId = new Map(
+    Array.from(sourceOrder, (id, index) => [id, index] as const)
+  );
+  return [...styles].sort(
+    (left, right) =>
+      (rankBySourceId.get(left.styleSourceId) ?? -1) -
+      (rankBySourceId.get(right.styleSourceId) ?? -1)
+  );
 };
 
 export const hasFragmentRootStyles = (fragment: {
@@ -297,38 +228,45 @@ export const detectRootStyleConflicts = ({
     return [];
   }
 
-  const conflicts: RootStyleConflict[] = [];
-  // Resolve incoming non-keyframe :root declarations in selection order (last wins)
-  // matching indexRootKeyframesByName and insertLocalStyleSourcesWithNewIds.
-  const incomingRootStylesBySource = new Map<StyleSource["id"], StyleDecl[]>();
-  for (const incomingStyle of fragmentStyles) {
-    if (
-      incomingRootLocalIds.has(incomingStyle.styleSourceId) === false ||
-      isKeyframesDecl(incomingStyle)
-    ) {
-      continue;
-    }
-    const list =
-      incomingRootStylesBySource.get(incomingStyle.styleSourceId) ?? [];
-    list.push(incomingStyle);
-    incomingRootStylesBySource.set(incomingStyle.styleSourceId, list);
+  const incomingRootStyles = orderRootLocalStylesBySource(
+    fragmentStyles.filter((style) =>
+      incomingRootLocalIds.has(style.styleSourceId)
+    ),
+    incomingRootLocalIds
+  );
+  if (incomingRootStyles.length === 0) {
+    return [];
   }
+
+  const conflicts: RootStyleConflict[] = [];
+  // Resolve incoming :root declarations in selection order (last wins).
   const effectiveIncomingRootStyles = new Map<
     string,
     { targetBreakpointId: Breakpoint["id"]; styleDecl: StyleDecl }
   >();
-  for (const sourceId of incomingRootLocalIds) {
-    for (const incomingStyle of incomingRootStylesBySource.get(sourceId) ??
-      []) {
-      const targetBreakpointId =
-        mergedBreakpointIds.get(incomingStyle.breakpointId) ??
-        incomingStyle.breakpointId;
-      const declKey = `${targetBreakpointId}\0${incomingStyle.state ?? ""}\0${incomingStyle.property}`;
-      effectiveIncomingRootStyles.set(declKey, {
-        targetBreakpointId,
-        styleDecl: incomingStyle,
-      });
+  const incomingKeyframesByName = new Map<
+    string,
+    Map<Breakpoint["id"], KeyframesStyleDecl>
+  >();
+  for (const incomingStyle of incomingRootStyles) {
+    const targetBreakpointId =
+      mergedBreakpointIds.get(incomingStyle.breakpointId) ??
+      incomingStyle.breakpointId;
+    if (isKeyframesDecl(incomingStyle)) {
+      const name = getKeyframesName(incomingStyle.property);
+      let variants = incomingKeyframesByName.get(name);
+      if (variants === undefined) {
+        variants = new Map();
+        incomingKeyframesByName.set(name, variants);
+      }
+      variants.set(targetBreakpointId, incomingStyle);
+      continue;
     }
+    const declKey = `${targetBreakpointId}\0${incomingStyle.state ?? ""}\0${incomingStyle.property}`;
+    effectiveIncomingRootStyles.set(declKey, {
+      targetBreakpointId,
+      styleDecl: incomingStyle,
+    });
   }
   for (const {
     targetBreakpointId,
@@ -357,15 +295,14 @@ export const detectRootStyleConflicts = ({
     }
   }
 
+  if (incomingKeyframesByName.size === 0) {
+    return conflicts;
+  }
+
   // Treat same-name @keyframes as a project-wide family across breakpoints.
   const existingKeyframesByName = indexRootKeyframesByName(
     existingStyles.values(),
     existingRootLocalIds
-  );
-  const incomingKeyframesByName = indexRootKeyframesByName(
-    fragmentStyles,
-    incomingRootLocalIds,
-    (breakpointId) => mergedBreakpointIds.get(breakpointId) ?? breakpointId
   );
 
   for (const [name, incomingVariants] of incomingKeyframesByName) {
@@ -373,43 +310,36 @@ export const detectRootStyleConflicts = ({
     if (existingVariants === undefined) {
       continue;
     }
-    let differingPair: RootStyleConflict | undefined;
+    const differingPairs: RootStyleConflict[] = [];
+    const extraIncoming: StyleDecl[] = [];
     for (const [breakpointId, incomingStyle] of incomingVariants) {
       const existingStyle = existingVariants.get(breakpointId);
-      if (
-        existingStyle !== undefined &&
+      if (existingStyle === undefined) {
+        extraIncoming.push(incomingStyle);
+      } else if (
         areKeyframeValuesEqual(existingStyle.value, incomingStyle.value) ===
-          false
+        false
       ) {
-        differingPair = { existingStyle, incomingStyle };
-        break;
+        differingPairs.push({ existingStyle, incomingStyle });
       }
     }
-    if (differingPair !== undefined) {
-      conflicts.push(differingPair);
-      continue;
-    }
-    let extraExisting: StyleDecl | undefined;
+    const extraExisting: StyleDecl[] = [];
     for (const [breakpointId, existingStyle] of existingVariants) {
       if (incomingVariants.has(breakpointId) === false) {
-        extraExisting = existingStyle;
-        break;
+        extraExisting.push(existingStyle);
       }
     }
-    let extraIncoming: StyleDecl | undefined;
-    for (const [breakpointId, incomingStyle] of incomingVariants) {
-      if (existingVariants.has(breakpointId) === false) {
-        extraIncoming = incomingStyle;
-        break;
-      }
-    }
-    if (extraExisting !== undefined || extraIncoming !== undefined) {
-      const existingStyle =
-        extraExisting ?? existingVariants.values().next().value;
-      const incomingStyle =
-        extraIncoming ?? incomingVariants.values().next().value;
-      if (existingStyle !== undefined && incomingStyle !== undefined) {
-        conflicts.push({ existingStyle, incomingStyle });
+    conflicts.push(...differingPairs);
+    if (extraExisting.length > 0 || extraIncoming.length > 0) {
+      const fallbackExisting = existingVariants.values().next().value;
+      const fallbackIncoming = incomingVariants.values().next().value;
+      const pairCount = Math.max(extraExisting.length, extraIncoming.length);
+      for (let index = 0; index < pairCount; index += 1) {
+        const existingStyle = extraExisting[index] ?? fallbackExisting;
+        const incomingStyle = extraIncoming[index] ?? fallbackIncoming;
+        if (existingStyle !== undefined && incomingStyle !== undefined) {
+          conflicts.push({ existingStyle, incomingStyle });
+        }
       }
     }
   }
@@ -940,6 +870,7 @@ export const insertLocalStyleSourcesWithNewIds = ({
     StyleSource["id"],
     StyleSource["id"]
   >();
+  const incomingRootLocalIds = new Set<StyleSource["id"]>();
   const copyableContentModeLocalStyleSourceIds = new Set<StyleSource["id"]>();
   if (contentMode) {
     for (const styleDecl of fragmentStyles) {
@@ -991,6 +922,9 @@ export const insertLocalStyleSourcesWithNewIds = ({
             newStyleSourceIds.push(existingNewLocalStyleSourceId);
             continue;
           }
+        }
+        if (contentMode === false && instanceId === ROOT_INSTANCE_ID) {
+          incomingRootLocalIds.add(newLocalStyleSource.id);
         }
         // merge only :root styles and duplicate others
         if (
@@ -1046,22 +980,16 @@ export const insertLocalStyleSourcesWithNewIds = ({
   // and breakpoints so stale target variants absent in the incoming fragment
   // are removed. Also record incoming :root local source order across all
   // :root selection entries so style insertion matches conflict detection.
-  const fragmentRootLocalOrder = new Map<StyleSource["id"], number>();
-  if (contentMode === false && fragmentInstanceIds.has(ROOT_INSTANCE_ID)) {
-    const incomingRootLocalIds = getFragmentRootLocalStyleSourceIds({
-      styleSources: fragmentStyleSources,
-      styleSourceSelections: fragmentStyleSourceSelections,
-    });
-    let orderIndex = 0;
-    for (const styleSourceId of incomingRootLocalIds) {
-      fragmentRootLocalOrder.set(styleSourceId, orderIndex);
-      orderIndex += 1;
-    }
+  let orderedFragmentStyles = fragmentStyles;
+  if (incomingRootLocalIds.size > 0) {
+    orderedFragmentStyles = orderRootLocalStylesBySource(
+      fragmentStyles,
+      incomingRootLocalIds
+    );
     const incomingRootKeyframeNames = new Set<string>();
     for (const styleDecl of fragmentStyles) {
       if (
         incomingRootLocalIds.has(styleDecl.styleSourceId) &&
-        newLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
         isKeyframesDecl(styleDecl)
       ) {
         incomingRootKeyframeNames.add(getKeyframesName(styleDecl.property));
@@ -1084,15 +1012,6 @@ export const insertLocalStyleSourcesWithNewIds = ({
       }
     }
   }
-
-  const orderedFragmentStyles =
-    fragmentRootLocalOrder.size > 1
-      ? [...fragmentStyles].sort(
-          (left, right) =>
-            (fragmentRootLocalOrder.get(left.styleSourceId) ?? -1) -
-            (fragmentRootLocalOrder.get(right.styleSourceId) ?? -1)
-        )
-      : fragmentStyles;
 
   for (const styleDecl of orderedFragmentStyles) {
     const { breakpointId, styleSourceId } = styleDecl;

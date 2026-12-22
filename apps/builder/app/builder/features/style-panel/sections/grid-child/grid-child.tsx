@@ -129,7 +129,7 @@ const GridChildGuides = () => {
   return null;
 };
 
-export const Section = () => {
+export const GridChildSection = () => {
   const [columnStart, columnEnd, rowStart, rowEnd] = useComputedStyles([
     "grid-column-start",
     "grid-column-end",
@@ -257,6 +257,17 @@ export const Section = () => {
       </Flex>
     </StyleSection>
   );
+};
+
+export const Section = () => {
+  const parentDisplay = toValue(
+    useParentComputedStyleDecl("display").computedValue
+  );
+  // show grid child UI only when parent is grid or inline-grid
+  if (parentDisplay.includes("grid") === false) {
+    return null;
+  }
+  return <GridChildSection />;
 };
 
 const GridChildPositionMode = ({

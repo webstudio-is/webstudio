@@ -2,6 +2,7 @@ import * as csstree from "css-tree";
 import {
   cssWideKeywords,
   hyphenateProperty,
+  isKeyframesProperty,
   toValue,
   type CssProperty,
   type LayerValueItem,
@@ -64,6 +65,9 @@ export const applyTextReplacements = (
 export const getAnimationRewritableProperty = (
   property: string
 ): AnimationRewritableProperty | undefined => {
+  if (isKeyframesProperty(property)) {
+    return undefined;
+  }
   const hyphenated: string = hyphenateProperty(property);
   if (hyphenated === "animation" || hyphenated === "animation-name") {
     return hyphenated;

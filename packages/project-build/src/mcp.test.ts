@@ -19,6 +19,8 @@ import {
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import { validateAssetQuery } from "@webstudio-is/content-engine";
 import { builderPatchTransactionSchema } from "./contracts/patch";
+import { applyBuilderPatchTransactions } from "./state/patch";
+import type { BuilderState } from "./state/builder-state";
 import { runtimeOperationContracts } from "./contracts/builder-runtime";
 import { getInputSchemaMetadata } from "./contracts/input-schema";
 import { imageDescriptionsSetInput } from "./runtime/assets";
@@ -9286,6 +9288,36 @@ describe("project session mcp adapter", () => {
       ),
       readNamespaces: ["styles"],
     });
+    const renameKeyframesOperation = styleOperation({
+      command: "rename-keyframes",
+      id: "keyframes.rename",
+      description:
+        "Rename Global Root `@keyframes` definitions and update matching Webstudio animation styles across the project.",
+      inputSchema: getTestInputSchema(
+        z.object({ oldName: z.string(), newName: z.string() })
+      ),
+      readNamespaces: [
+        "styles",
+        "styleSources",
+        "styleSourceSelections",
+        "breakpoints",
+      ],
+    });
+    const deleteKeyframesOperation = styleOperation({
+      command: "delete-keyframes",
+      id: "keyframes.delete",
+      description:
+        "Delete Global Root `@keyframes` definitions. If animation styles still reference them, deletion fails unless `force` is true.",
+      inputSchema: getTestInputSchema(
+        z.object({ names: z.array(z.string()), force: z.boolean().optional() })
+      ),
+      readNamespaces: [
+        "styles",
+        "styleSources",
+        "styleSourceSelections",
+        "breakpoints",
+      ],
+    });
     const server = await createProjectSessionMcpServer({
       operations: [
         ...publicMcpOperations,
@@ -9293,6 +9325,8 @@ describe("project session mcp adapter", () => {
         listCssVariablesOperation,
         defineCssVariablesOperation,
         deleteCssVariablesOperation,
+        renameKeyframesOperation,
+        deleteKeyframesOperation,
       ],
       createProjectSession: createSessionFactory(),
       executeOperation: createExecuteOperation(),
@@ -9429,6 +9463,32 @@ describe("project session mcp adapter", () => {
             ?.inputSchema
         ).force
       ).toEqual({ type: "boolean" });
+      expect(
+        listedTools.tools.find(({ name }) => name === "rename-keyframes")
+      ).toMatchObject({
+        description:
+          "Rename Global Root `@keyframes` definitions and update matching Webstudio animation styles across the project.",
+        inputSchema: {
+          properties: {
+            oldName: { type: "string" },
+            newName: { type: "string" },
+          },
+          required: ["oldName", "newName"],
+        },
+      });
+      expect(
+        listedTools.tools.find(({ name }) => name === "delete-keyframes")
+      ).toMatchObject({
+        description:
+          "Delete Global Root `@keyframes` definitions. If animation styles still reference them, deletion fails unless `force` is true.",
+        inputSchema: {
+          properties: {
+            names: { type: "array", items: { type: "string" } },
+            force: { type: "boolean" },
+          },
+          required: ["names"],
+        },
+      });
       expect(
         getSchemaProperties(
           listedTools.tools.find(({ name }) => name === "list-instances")
@@ -10870,4 +10930,783 @@ test("meta.get-more-tools discovers copy-page for copy page searches and pages a
       expect.objectContaining({ name: "copy-page" }),
     ]),
   });
+});
+
+test("exposes list-keyframes, insert-html, breakpoint delete-keyframes, and rootStyleConflictResolution through MCP tools", async () => {
+  const operations: PublicMcpOperation[] = [
+    "list-keyframes",
+    "insert-html",
+    "delete-keyframes",
+    "insert-component",
+    "list-instances",
+    "list-pages",
+  ].map((command) => {
+    const contract = runtimeOperationContracts.find(
+      (entry) => entry.command === command
+    );
+    if (contract === undefined) {
+      throw new Error(`Missing runtime contract for ${command}`);
+    }
+    return {
+      command: contract.command,
+      id: contract.id,
+      method: contract.kind === "read" ? "query" : "mutation",
+      permit: contract.permit ?? "build",
+      description: `${contract.command} operation`,
+      inputSchema: contract.inputSchema,
+      outputSchema: contract.outputSchema,
+      localCapable: true,
+      serverOnly: false,
+      readNamespaces: contract.readNamespaces,
+      writeNamespaces: contract.writeNamespaces,
+      invalidatesNamespaces: contract.invalidatesNamespaces,
+      retryOnConflict: contract.retryOnConflict,
+      requiresConfirm: contract.requiresConfirm,
+    };
+  });
+  const executeOperation = createExecuteOperation(async ({ command, input }) =>
+    createEnvelope({
+      operationId: command,
+      result:
+        command === "list-instances"
+          ? {
+              instances: [
+                { id: "body", component: "Body", parentId: undefined },
+              ],
+            }
+          : command === "list-pages"
+            ? { pages: [{ id: "home", path: "/", rootInstanceId: "body" }] }
+            : { ok: true, command, input },
+    })
+  );
+  const adapter = createProjectSessionMcpCore({
+    operations,
+    createProjectSession: createSessionFactory(),
+    executeOperation,
+  });
+
+  const tools = adapter.listTools();
+  const toolNames = tools.map((tool) => tool.name);
+  expect(toolNames).toEqual(
+    expect.arrayContaining([
+      "list-keyframes",
+      "insert-html",
+      "delete-keyframes",
+      "insert-component",
+    ])
+  );
+
+  const coverageTool = tools.find(
+    (tool) => tool.name === "components.coverage-insert-next"
+  );
+  expect(
+    coverageTool?.inputSchema.properties?.rootStyleConflictResolution
+  ).toEqual(
+    expect.objectContaining({
+      type: "string",
+      enum: ["ours", "theirs", "keepBoth"],
+    })
+  );
+
+  const deleteKeyframesTool = tools.find(
+    (tool) => tool.name === "delete-keyframes"
+  );
+  expect(deleteKeyframesTool).toBeDefined();
+  const deleteKeyframesSchema = getDetailedProjectSessionMcpInputSchema(
+    deleteKeyframesTool!
+  );
+  expect(deleteKeyframesSchema.properties?.breakpoint).toEqual(
+    expect.objectContaining({ type: "string" })
+  );
+
+  await adapter.callTool({
+    name: "components.coverage-insert-next",
+    input: {
+      pagePath: "/",
+      parentInstanceId: "body",
+      component: "@webstudio-is/sdk-components-react-radix:Dialog",
+      rootStyleConflictResolution: "keepBoth",
+    },
+  });
+  expect(executeOperation).toHaveBeenCalledWith(
+    expect.objectContaining({
+      command: "insert-component",
+      input: {
+        parentInstanceId: "body",
+        component: "@webstudio-is/sdk-components-react-radix:Dialog",
+        rootStyleConflictResolution: "keepBoth",
+      },
+    })
+  );
+});
+
+test("aligns Animation Group per-stop easing validation, final-stop stripping, raw CSS stop styles, and optional timing across update-props and insert-fragment JSX", async () => {
+  const validAction = {
+    type: "view",
+    animations: [
+      {
+        keyframes: [
+          {
+            offset: 0,
+            easing: "  ease-out  ",
+            styles: { opacity: "0", transform: "translateY(16px)" },
+          },
+          {
+            offset: 1,
+            easing: "ease-in",
+            styles: { opacity: "1", transform: "translateY(0)" },
+          },
+        ],
+      },
+    ],
+  };
+
+  const jsxFragment = await parseWebstudioJsxFragment(
+    `<AnimateChildren action={${JSON.stringify(validAction)}}><div /></AnimateChildren>`
+  );
+  const jsxActionProp = jsxFragment.props.find(
+    (prop) => prop.name === "action" && prop.type === "animationAction"
+  );
+  expect(jsxActionProp).toBeDefined();
+  expect(
+    jsxActionProp?.type === "animationAction" && jsxActionProp.value
+  ).toMatchObject({
+    type: "view",
+    animations: [
+      {
+        timing: {},
+        keyframes: [
+          {
+            offset: 0,
+            easing: "ease-out",
+            styles: {
+              opacity: { type: "unit", unit: "number", value: 0 },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: { type: "unit", unit: "number", value: 1 },
+            },
+          },
+        ],
+      },
+    ],
+  });
+  // Final-stop easing must be stripped
+  if (jsxActionProp?.type === "animationAction") {
+    expect(jsxActionProp.value.animations[0].keyframes[1]).not.toHaveProperty(
+      "easing"
+    );
+  }
+
+  // Invalid easing is rejected in both insert-fragment JSX and update-props
+  const invalidAction = {
+    type: "view",
+    animations: [
+      {
+        keyframes: [
+          {
+            offset: 0,
+            easing: "steps(1, jump-none)",
+            styles: { opacity: "0" },
+          },
+          { offset: 1, styles: { opacity: "1" } },
+        ],
+      },
+    ],
+  };
+  await expect(
+    parseWebstudioJsxFragment(
+      `<AnimateChildren action={${JSON.stringify(invalidAction)}}><div /></AnimateChildren>`
+    )
+  ).rejects.toThrow(/Invalid CSS easing value/);
+
+  const state = {
+    instances: new Map([
+      [
+        "anim",
+        {
+          type: "instance" as const,
+          id: "anim",
+          component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+          children: [],
+        },
+      ],
+    ]),
+    props: new Map(),
+    assets: new Map(),
+    pages: {
+      homePageId: "home",
+      rootFolderId: "root",
+      pages: new Map([
+        [
+          "home",
+          {
+            id: "home",
+            name: "Home",
+            path: "",
+            title: "Home",
+            meta: {},
+            rootInstanceId: "anim",
+          },
+        ],
+      ]),
+      folders: new Map([
+        ["root", { id: "root", name: "Root", slug: "", children: ["home"] }],
+      ]),
+    },
+    dataSources: new Map(),
+    resources: new Map(),
+  };
+
+  let invalidError: unknown;
+  try {
+    await executeBuilderRuntimeOperation({
+      id: "instances.updateProps",
+      state,
+      input: {
+        updates: [
+          {
+            instanceId: "anim",
+            name: "action",
+            type: "animationAction",
+            value: invalidAction,
+          },
+        ],
+      },
+      context: { createId: () => "prop-1", projectId: "project-1" },
+    });
+  } catch (error) {
+    invalidError = error;
+  }
+  expect(invalidError).toBeInstanceOf(BuilderRuntimeError);
+  expect(
+    JSON.stringify((invalidError as BuilderRuntimeError).issues)
+  ).toContain("Invalid CSS easing value");
+
+  const validUpdate = (await executeBuilderRuntimeOperation({
+    id: "instances.updateProps",
+    state,
+    input: {
+      updates: [
+        {
+          instanceId: "anim",
+          name: "action",
+          type: "animationAction",
+          value: validAction,
+        },
+      ],
+    },
+    context: { createId: () => "prop-1", projectId: "project-1" },
+  })) as {
+    payload: Array<{
+      patches: Array<{
+        value?: {
+          value: {
+            animations: Array<{
+              timing: Record<string, unknown>;
+              keyframes: Array<Record<string, unknown>>;
+            }>;
+          };
+        };
+      }>;
+    }>;
+  };
+  const addedProp = validUpdate.payload[0].patches[0].value!;
+  expect(addedProp.value.animations[0].timing).toEqual({});
+  expect(addedProp.value.animations[0].keyframes[0].easing).toBe("ease-out");
+  expect(addedProp.value.animations[0].keyframes[1]).not.toHaveProperty(
+    "easing"
+  );
+
+  // Legacy saved action with invalid timing/stop/final-stop easings through public runtime instances.updateProps:
+  // unrelated edit succeeds while stripping invalid final-stop easing, changed invalid easing is rejected,
+  // and valid changed easing succeeds.
+  const legacyState = {
+    ...state,
+    props: new Map([
+      [
+        "prop-legacy",
+        {
+          id: "prop-legacy",
+          instanceId: "anim",
+          name: "action",
+          type: "animationAction" as const,
+          value: {
+            type: "view" as const,
+            isPinned: false,
+            animations: [
+              {
+                name: "Legacy",
+                timing: { easing: "legacy-invalid-timing" },
+                keyframes: [
+                  { offset: 0, easing: "legacy-invalid-stop", styles: {} },
+                  { offset: 1, easing: "legacy-invalid-final", styles: {} },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]),
+  };
+
+  const legacyUnrelated = (await executeBuilderRuntimeOperation({
+    id: "instances.updateProps",
+    state: legacyState,
+    input: {
+      updates: [
+        {
+          instanceId: "anim",
+          name: "action",
+          type: "animationAction",
+          value: {
+            type: "view",
+            isPinned: true,
+            animations: [
+              {
+                name: "Legacy",
+                timing: { easing: "legacy-invalid-timing" },
+                keyframes: [
+                  { offset: 0, easing: "legacy-invalid-stop", styles: {} },
+                  { offset: 1, easing: "legacy-invalid-final", styles: {} },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    },
+    context: { createId: () => "prop-legacy", projectId: "project-1" },
+  })) as typeof validUpdate;
+  const legacySaved = legacyUnrelated.payload[0].patches[0].value!;
+  expect(legacySaved.value.animations[0].timing.easing).toBe(
+    "legacy-invalid-timing"
+  );
+  expect(legacySaved.value.animations[0].keyframes[0].easing).toBe(
+    "legacy-invalid-stop"
+  );
+  expect(legacySaved.value.animations[0].keyframes[1]).not.toHaveProperty(
+    "easing"
+  );
+
+  await expect(async () =>
+    executeBuilderRuntimeOperation({
+      id: "instances.updateProps",
+      state: legacyState,
+      input: {
+        updates: [
+          {
+            instanceId: "anim",
+            name: "action",
+            type: "animationAction",
+            value: {
+              type: "view",
+              animations: [
+                {
+                  name: "Legacy",
+                  timing: { easing: "legacy-invalid-timing" },
+                  keyframes: [
+                    { offset: 0, easing: "changed-invalid-stop", styles: {} },
+                    { offset: 1, styles: {} },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+      context: { createId: () => "prop-legacy", projectId: "project-1" },
+    })
+  ).rejects.toThrow(/Invalid CSS easing value "changed-invalid-stop"/);
+
+  const legacyFixed = (await executeBuilderRuntimeOperation({
+    id: "instances.updateProps",
+    state: legacyState,
+    input: {
+      updates: [
+        {
+          instanceId: "anim",
+          name: "action",
+          type: "animationAction",
+          value: {
+            type: "view",
+            animations: [
+              {
+                name: "Legacy",
+                timing: { easing: " ease-in " },
+                keyframes: [
+                  { offset: 0, easing: " ease-out ", styles: {} },
+                  { offset: 1, easing: "bad-final-ignored", styles: {} },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    },
+    context: { createId: () => "prop-legacy", projectId: "project-1" },
+  })) as typeof validUpdate;
+  const legacyFixedSaved = legacyFixed.payload[0].patches[0].value!;
+  expect(legacyFixedSaved.value.animations[0].timing.easing).toBe("ease-in");
+  expect(legacyFixedSaved.value.animations[0].keyframes[0].easing).toBe(
+    "ease-out"
+  );
+  expect(legacyFixedSaved.value.animations[0].keyframes[1]).not.toHaveProperty(
+    "easing"
+  );
+});
+
+test("executes real adapter.callTool flows for list-keyframes, rename-keyframes, delete-keyframes (all and breakpoint-scoped with confirmation/conflict), and insert-html", async () => {
+  let state: BuilderState = {
+    pages: {
+      homePageId: "home",
+      rootFolderId: "root",
+      pages: new Map([
+        [
+          "home",
+          {
+            id: "home",
+            name: "Home",
+            path: "",
+            title: "Home",
+            meta: {},
+            rootInstanceId: "body",
+          },
+        ],
+      ]),
+      folders: new Map([
+        ["root", { id: "root", name: "Root", slug: "", children: ["home"] }],
+      ]),
+    },
+    instances: new Map([
+      [
+        "body",
+        {
+          type: "instance",
+          id: "body",
+          component: "Body",
+          children: [{ type: "id", value: "card" }],
+        },
+      ],
+      [
+        "card",
+        { type: "instance", id: "card", component: "Box", children: [] },
+      ],
+    ]),
+    props: new Map(),
+    dataSources: new Map(),
+    resources: new Map(),
+    assets: new Map(),
+    breakpoints: new Map([
+      ["base", { id: "base", label: "Base" }],
+      ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+    ]),
+    styleSources: new Map([
+      ["root-local", { type: "local", id: "root-local" }],
+      ["card-local", { type: "local", id: "card-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      ["card", { instanceId: "card", values: ["card-local"] }],
+    ]),
+    styles: new Map([
+      [
+        "root-local:base:@keyframes fade:",
+        {
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fade",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+              {
+                offset: 1,
+                styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+              },
+            ],
+          },
+        },
+      ],
+      [
+        "root-local:mobile:@keyframes fade:",
+        {
+          styleSourceId: "root-local",
+          breakpointId: "mobile",
+          property: "@keyframes fade",
+          value: {
+            type: "keyframes",
+            hidden: true,
+            value: [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.4 },
+                },
+              },
+              {
+                offset: 1,
+                styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+              },
+            ],
+          },
+        },
+      ],
+      [
+        "card-local:base:animationName:",
+        {
+          styleSourceId: "card-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: { type: "unparsed", value: "fade" },
+        },
+      ],
+    ]),
+  };
+
+  let nextId = 1;
+  let version = 1;
+  const commands = [
+    "list-keyframes",
+    "rename-keyframes",
+    "delete-keyframes",
+    "insert-html",
+  ] as const;
+  const operations: PublicMcpOperation[] = commands.map((command) => {
+    const contract = runtimeOperationContracts.find(
+      (entry) => entry.command === command
+    );
+    if (contract === undefined) {
+      throw new Error(`Missing contract for ${command}`);
+    }
+    return {
+      command: contract.command,
+      id: contract.id,
+      method: contract.kind === "read" ? "query" : "mutation",
+      permit: contract.permit ?? "build",
+      description: `${contract.command} operation`,
+      inputSchema: contract.inputSchema,
+      outputSchema: contract.outputSchema,
+      localCapable: true,
+      serverOnly: false,
+      readNamespaces: contract.readNamespaces,
+      writeNamespaces: contract.writeNamespaces,
+      invalidatesNamespaces: contract.invalidatesNamespaces,
+      retryOnConflict: contract.retryOnConflict,
+      requiresConfirm: contract.requiresConfirm,
+    };
+  });
+
+  const adapter = createProjectSessionMcpCore({
+    operations,
+    createProjectSession: createSessionFactory(),
+    executeOperation: async ({ command, input, dryRun }) => {
+      const contract = runtimeOperationContracts.find(
+        (entry) => entry.command === command
+      )!;
+      const executed = await executeBuilderRuntimeOperation({
+        id: contract.id,
+        state,
+        input,
+        context: {
+          createId: () => `gen-${nextId++}`,
+          projectId: "project-1",
+        },
+      });
+      if (contract.kind === "mutation") {
+        const mutation = executed as {
+          payload: Parameters<
+            typeof applyBuilderPatchTransactions
+          >[1][number]["payload"];
+          result: unknown;
+        };
+        const transaction = {
+          id: `tx-${version}`,
+          payload: mutation.payload,
+        };
+        if (dryRun === false) {
+          state = applyBuilderPatchTransactions(state, [transaction])
+            .state as BuilderState;
+          version += 1;
+        }
+        return createEnvelope({
+          operationId: contract.id,
+          version,
+          source: dryRun ? "dry-run" : "local",
+          state: { committed: dryRun === false, freshness: {} },
+          transaction,
+          result: mutation.result,
+        });
+      }
+      return createEnvelope({
+        operationId: contract.id,
+        version,
+        result: executed,
+      });
+    },
+  });
+
+  // 1. list-keyframes with breakpoint, includeHidden: false (falls back to visible base), withUsage: true
+  const listed = await adapter.callTool({
+    name: "list-keyframes",
+    input: {
+      breakpoint: "mobile",
+      includeHidden: false,
+      withUsage: true,
+      verbose: true,
+    },
+  });
+  expect(listed.structuredContent.data).toMatchObject({
+    keyframes: [
+      {
+        name: "fade",
+        breakpoint: "base",
+        hidden: false,
+        usage: {
+          count: 1,
+          styleSourceIds: ["card-local"],
+          instanceIds: ["card"],
+        },
+      },
+    ],
+  });
+
+  // 2. rename-keyframes renames :root definitions and card's animationName
+  const renamed = await adapter.callTool({
+    name: "rename-keyframes",
+    input: { oldName: "fade", newName: "fade-up" },
+  });
+  expect(renamed.structuredContent.data).toMatchObject({
+    oldName: "fade",
+    newName: "fade-up",
+    referenceCount: 1,
+  });
+  expect(state.styles?.get("card-local:base:animationName:")?.value).toEqual({
+    type: "unparsed",
+    value: "fade-up",
+  });
+
+  // 3. delete-keyframes requires destructive confirmation token before committing
+  // Breakpoint-scoped delete plans cleanly without force because visible base fallback exists
+  const mobilePlanned = await adapter.callTool({
+    name: "delete-keyframes",
+    input: { names: ["fade-up"], breakpoint: "mobile" },
+  });
+  expect(mobilePlanned).toMatchObject({
+    isError: true,
+    structuredContent: {
+      ok: false,
+      error: { code: "DESTRUCTIVE_CONFIRMATION_REQUIRED" },
+      meta: {
+        confirmation: {
+          required: true,
+          operation: "delete-keyframes",
+          token: expect.any(String),
+        },
+      },
+    },
+  });
+  expect(state.styles?.has("root-local:mobile:@keyframes fade-up:")).toBe(true);
+  const mobileToken = mobilePlanned.structuredContent.meta.confirmation?.token;
+  expect(mobileToken).toBeTruthy();
+
+  const mobileDeleted = await adapter.callTool({
+    name: "delete-keyframes",
+    input: {
+      names: ["fade-up"],
+      breakpoint: "mobile",
+      confirmDestructive: true,
+      confirmationToken: mobileToken,
+    },
+  });
+  expect(mobileDeleted.isError).toBeUndefined();
+  expect(mobileDeleted.structuredContent.data).toMatchObject({
+    names: ["fade-up"],
+    styleKeys: ["root-local:mobile:@keyframes fade-up:"],
+    references: [],
+  });
+  expect(state.styles?.has("root-local:mobile:@keyframes fade-up:")).toBe(
+    false
+  );
+  expect(state.styles?.has("root-local:base:@keyframes fade-up:")).toBe(true);
+
+  // All-breakpoint delete without force fails with CONFLICT because card still references fade-up
+  await expect(
+    adapter.callTool({
+      name: "delete-keyframes",
+      input: { names: ["fade-up"], dryRun: true },
+    })
+  ).rejects.toThrow(/referenced by 1 animation styles/);
+
+  // 4. insert-html reports CONFLICT when omitted, honors keepBoth, and returns skippedSelectors
+  const conflictingHtml =
+    '<style>@keyframes fade-up { from { opacity: 0.2; } to { opacity: 1; } } .parent > .child { color: red; } .box { animation: fade-up 200ms linear; }</style><div class="box">Hi</div>';
+  await expect(
+    adapter.callTool({
+      name: "insert-html",
+      input: { parentInstanceId: "body", html: conflictingHtml },
+    })
+  ).rejects.toThrow(/rootStyleConflictResolution/);
+
+  const inserted = await adapter.callTool({
+    name: "insert-html",
+    input: {
+      parentInstanceId: "body",
+      html: conflictingHtml,
+      rootStyleConflictResolution: "keepBoth",
+    },
+  });
+  expect(inserted.structuredContent.data).toMatchObject({
+    parentInstanceId: "body",
+    skippedSelectors: [".parent > .child"],
+  });
+  expect(state.styles?.has("root-local:base:@keyframes fade-up-1:")).toBe(true);
+
+  // Empty/plain-text HTML and invalid parentInstanceId fail cleanly through MCP
+  await expect(
+    adapter.callTool({
+      name: "insert-html",
+      input: { parentInstanceId: "body", html: "plain text only" },
+    })
+  ).rejects.toThrow(/did not produce any Webstudio elements or styles/);
+  await expect(
+    adapter.callTool({
+      name: "insert-html",
+      input: { parentInstanceId: "missing-id", html: "<div>Hi</div>" },
+    })
+  ).rejects.toThrow(/Instance not found/);
+
+  // All-breakpoint delete with force: true + confirmation removes remaining fade-up
+  const allDryRun = await adapter.callTool({
+    name: "delete-keyframes",
+    input: { names: ["fade-up"], force: true, dryRun: true },
+  });
+  expect(allDryRun.isError).toBeUndefined();
+  const allToken = allDryRun.structuredContent.meta.confirmation?.token;
+  expect(allToken).toBeTruthy();
+
+  const allDeleted = await adapter.callTool({
+    name: "delete-keyframes",
+    input: {
+      names: ["fade-up"],
+      force: true,
+      confirmDestructive: true,
+      confirmationToken: allToken,
+    },
+  });
+  expect(allDeleted.isError).toBeUndefined();
+  expect(allDeleted.structuredContent.data).toMatchObject({
+    names: ["fade-up"],
+    styleKeys: ["root-local:base:@keyframes fade-up:"],
+    references: [{ name: "fade-up", count: 1 }],
+  });
+  expect(state.styles?.has("root-local:base:@keyframes fade-up:")).toBe(false);
 });

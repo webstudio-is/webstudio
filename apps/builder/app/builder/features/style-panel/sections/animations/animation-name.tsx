@@ -101,11 +101,13 @@ export const AnimationNameControl = ({
       : () => commitSelection(inputValue)
   );
 
-  useEffect(() => {
+  const [synced, setSynced] = useState({ targetKey, value: keyframeName });
+  if (synced.targetKey !== targetKey || synced.value !== keyframeName) {
+    setSynced({ targetKey, value: keyframeName });
     setInputValue(keyframeName);
     setError(undefined);
     setIsEmptyMenuOpen(false);
-  }, [keyframeName, targetKey]);
+  }
 
   const hasMatchingItems =
     globalKeyframeNames.length > 0 &&

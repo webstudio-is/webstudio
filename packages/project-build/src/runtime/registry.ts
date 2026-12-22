@@ -1340,6 +1340,16 @@ export const builderRuntimeOperations = [
       components.insertFragment(state, input, context)
   ),
   runtimeOperation(
+    "instances.insertHtml",
+    api("insert-html", "insertHtml"),
+    mutationContract({
+      readNamespaces: components.componentInsertReadNamespaces,
+      writeNamespaces: components.componentInsertNamespaces,
+    }),
+    components.insertHtmlInput,
+    ({ state, input, context }) => components.insertHtml(state, input, context)
+  ),
+  runtimeOperation(
     "slots.attach",
     api("attach-slot", "attachSharedSlot"),
     mutationContract({
@@ -2098,6 +2108,34 @@ export const builderRuntimeOperations = [
     }),
     styles.cssVariableRenameInput,
     ({ state, input }) => styles.renameCssVariable(state, input)
+  ),
+  runtimeOperation(
+    "keyframes.list",
+    api("list-keyframes", "listGlobalKeyframes"),
+    readContract([...styleNamespaces, "breakpoints", "instances", "props"]),
+    styles.keyframesListInput,
+    ({ state, input }) => styles.listGlobalKeyframes(state, input)
+  ),
+  runtimeOperation(
+    "keyframes.rename",
+    api("rename-keyframes", "renameGlobalKeyframes"),
+    mutationContract({
+      readNamespaces: [...styleNamespaces, "breakpoints"],
+      writeNamespaces: ["styles"],
+    }),
+    styles.keyframesRenameInput,
+    ({ state, input }) => styles.renameGlobalKeyframes(state, input)
+  ),
+  runtimeOperation(
+    "keyframes.delete",
+    api("delete-keyframes", "deleteGlobalKeyframes"),
+    mutationContract({
+      readNamespaces: [...styleNamespaces, "breakpoints"],
+      writeNamespaces: ["styles"],
+      requiresConfirm: true,
+    }),
+    styles.keyframesDeleteInput,
+    ({ state, input }) => styles.deleteGlobalKeyframes(state, input)
   ),
   runtimeOperation(
     "variables.list",

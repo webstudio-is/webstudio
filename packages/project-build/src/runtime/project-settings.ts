@@ -656,19 +656,26 @@ export const listBreakpoints = (
   return { breakpoints: items, ...pagination };
 };
 
+const breakpointConditionDescription =
+  'Optional CSS media condition mutually exclusive with minWidth/maxWidth, for example "prefers-reduced-motion:reduce" or "hover:hover".';
+
 export const breakpointFieldsInput = z.object({
   id: runtimeGeneratedIdInput,
   label: z.string(),
   minWidth: z.number().nonnegative().optional(),
   maxWidth: z.number().nonnegative().optional(),
-  condition: z.string().optional(),
+  condition: z.string().optional().describe(breakpointConditionDescription),
 });
 
 export const breakpointUpdateFieldsInput = z.object({
   label: z.string().optional(),
   minWidth: z.number().nonnegative().nullable().optional(),
   maxWidth: z.number().nonnegative().nullable().optional(),
-  condition: z.string().nullable().optional(),
+  condition: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(breakpointConditionDescription),
 });
 
 export const breakpointCreateInput = breakpointFieldsInput;

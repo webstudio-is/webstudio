@@ -1,12 +1,6 @@
 import { DEFAULT_FONT_FALLBACK, SYSTEM_FONTS } from "@webstudio-is/fonts";
 import type { StyleValue } from "../schema";
-import {
-  calcKeyframeOffsets,
-  formatKeyframeOffset,
-  isKeyframesProperty,
-  isValidKeyframeOffset,
-} from "./keyframes";
-import { hyphenateProperty } from "./to-property";
+import { serializeKeyframesValue } from "./keyframes";
 
 export type TransformValue = (styleValue: StyleValue) => undefined | StyleValue;
 
@@ -216,41 +210,9 @@ export const toValue = (
   }
 
   if (value.type === "keyframes") {
-    if (value.hidden === true) {
-      return "";
-    }
-    const offsets = calcKeyframeOffsets(value.value);
-    const stops: string[] = [];
-    for (let index = 0; index < value.value.length; index += 1) {
-      const keyframe = value.value[index];
-      const offset = offsets[index];
-      if (isValidKeyframeOffset(offset) === false) {
-        continue;
-      }
-      const offsetLabel = formatKeyframeOffset(offset);
-      const declarations = Object.entries(keyframe.styles)
-        .filter(
-          ([property, styleVal]) =>
-            isKeyframesProperty(property) === false &&
-            styleVal.type !== "keyframes"
-        )
-        .map(
-          ([property, styleVal]) =>
-            [hyphenateProperty(property), styleVal] as const
-        )
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(
-          ([property, styleVal]) =>
-            `${property}: ${toValue(styleVal, transformValue)}`
-        )
-        .join("; ");
-      stops.push(
-        declarations === ""
-          ? `${offsetLabel} {}`
-          : `${offsetLabel} { ${declarations} }`
-      );
-    }
-    return stops.join(" ");
+    return serializeKeyframesValue(value, (styleVal) =>
+      toValue(styleVal, transformValue)
+    );
   }
 
   // https://www.w3.org/TR/css-variables-1/#guaranteed-invalid

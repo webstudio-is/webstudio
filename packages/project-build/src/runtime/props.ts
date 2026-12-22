@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { parseCssValue } from "@webstudio-is/css-data";
+import {
+  isValidSingleEasingValue,
+  parseCssValue,
+} from "@webstudio-is/css-data";
 import { getExpressionValueKind } from "@webstudio-is/expression";
 import {
   acceptToMimePatterns,
@@ -10,6 +13,7 @@ import {
   findWritableContentBlockDocumentBindings,
   getExpressionBindingError,
   expressionBindingMode,
+  type AnimationAction,
   type Asset,
   prop as propSchema,
   type Instance,
@@ -19,7 +23,11 @@ import {
 import { componentMetas } from "@webstudio-is/sdk-components-registry/metas";
 import { validateJsonLd } from "@webstudio-is/sdk/runtime";
 import type { BuilderState } from "../state/builder-state";
-import { throwBuilderRuntimeError } from "./errors";
+import {
+  throwBuilderRuntimeError,
+  throwBuilderValidationError,
+  type SemanticValidationIssue,
+} from "./errors";
 import { replaceTextValue } from "./text-replacement";
 import {
   addExpressionValidationIssues,
@@ -188,7 +196,9 @@ const propValueBaseInput = {
   required: z.boolean().optional(),
 };
 
-const animationActionInput = createAnimationActionInput({ parseCssValue });
+const animationActionInput = createAnimationActionInput({
+  parseCssValue,
+});
 
 const propValueInputVariants = [
   z.object({
@@ -953,6 +963,151 @@ const getJsonLdCodeErrors = (instance: Instance, update: PropValueInput) => {
     .map(({ path, message }) => `JSON-LD ${path}: ${message}`);
 };
 
+const getAnimationActionEasingIssues = ({
+  next,
+  existing,
+  updateIndex,
+}: {
+  next: AnimationAction;
+  existing: AnimationAction | undefined;
+  updateIndex: number;
+}): SemanticValidationIssue[] => {
+  const incrementCount = (counts: Map<string, number>, value: string) => {
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  };
+  const consumeCount = (counts: Map<string, number>, value: string) => {
+    const count = counts.get(value) ?? 0;
+    if (count === 0) {
+      return false;
+    }
+    counts.set(value, count - 1);
+    return true;
+  };
+  const existingTimingInvalidCounts = new Map<string, number>();
+  const existingNonFinalKeyframeInvalidCounts = new Map<string, number>();
+  for (const animation of existing?.animations ?? []) {
+    const timingEasing = animation.timing.easing?.trim();
+    if (
+      timingEasing !== undefined &&
+      isValidSingleEasingValue(timingEasing) === false
+    ) {
+      incrementCount(existingTimingInvalidCounts, timingEasing);
+    }
+    const lastIndex = animation.keyframes.length - 1;
+    animation.keyframes.forEach((keyframe, keyframeIndex) => {
+      const stopEasing = keyframe.easing?.trim();
+      if (
+        keyframeIndex < lastIndex &&
+        stopEasing !== undefined &&
+        isValidSingleEasingValue(stopEasing) === false
+      ) {
+        incrementCount(existingNonFinalKeyframeInvalidCounts, stopEasing);
+      }
+    });
+  }
+
+  const issues: SemanticValidationIssue[] = [];
+  const unmatchedTimingEasings: Array<{
+    animationIndex: number;
+    easing: string;
+  }> = [];
+  const unmatchedKeyframeEasings: Array<{
+    animationIndex: number;
+    keyframeIndex: number;
+    easing: string;
+  }> = [];
+
+  next.animations.forEach((animation, animationIndex) => {
+    const prevAnimation = existing?.animations[animationIndex];
+    const timingEasing = animation.timing.easing;
+    if (
+      timingEasing !== undefined &&
+      isValidSingleEasingValue(timingEasing) === false
+    ) {
+      if (prevAnimation?.timing.easing?.trim() === timingEasing) {
+        consumeCount(existingTimingInvalidCounts, timingEasing);
+      } else {
+        unmatchedTimingEasings.push({
+          animationIndex,
+          easing: timingEasing,
+        });
+      }
+    }
+    const lastIndex = animation.keyframes.length - 1;
+    const prevLastIndex = (prevAnimation?.keyframes.length ?? 0) - 1;
+    animation.keyframes.forEach((keyframe, keyframeIndex) => {
+      const stopEasing = keyframe.easing;
+      if (
+        keyframeIndex >= lastIndex ||
+        stopEasing === undefined ||
+        isValidSingleEasingValue(stopEasing)
+      ) {
+        return;
+      }
+      if (
+        prevAnimation?.keyframes[keyframeIndex]?.easing?.trim() === stopEasing
+      ) {
+        if (keyframeIndex < prevLastIndex) {
+          consumeCount(existingNonFinalKeyframeInvalidCounts, stopEasing);
+        }
+        return;
+      }
+      unmatchedKeyframeEasings.push({
+        animationIndex,
+        keyframeIndex,
+        easing: stopEasing,
+      });
+    });
+  });
+
+  for (const { animationIndex, easing } of unmatchedTimingEasings) {
+    if (consumeCount(existingTimingInvalidCounts, easing)) {
+      continue;
+    }
+    issues.push({
+      code: "INVALID_EASING",
+      path: [
+        "updates",
+        String(updateIndex),
+        "value",
+        "animations",
+        String(animationIndex),
+        "timing",
+        "easing",
+      ],
+      message: `Invalid CSS easing value "${easing}"`,
+      constraint: "valid_css_easing",
+    });
+  }
+
+  for (const {
+    animationIndex,
+    keyframeIndex,
+    easing,
+  } of unmatchedKeyframeEasings) {
+    if (consumeCount(existingNonFinalKeyframeInvalidCounts, easing)) {
+      continue;
+    }
+    issues.push({
+      code: "INVALID_EASING",
+      path: [
+        "updates",
+        String(updateIndex),
+        "value",
+        "animations",
+        String(animationIndex),
+        "keyframes",
+        String(keyframeIndex),
+        "easing",
+      ],
+      message: `Invalid CSS easing value "${easing}"`,
+      constraint: "valid_css_easing",
+    });
+  }
+
+  return issues;
+};
+
 export const updateProps = (
   state: Pick<BuilderState, "instances" | "props" | "assets">,
   input: z.infer<typeof propUpdatesInput>,
@@ -966,7 +1121,7 @@ export const updateProps = (
     updatesByProp.set(key, update);
   }
   const updates = [...updatesByProp.values()];
-  const nextProps = updates.map((update) => {
+  const nextProps = updates.map((update, updateIndex) => {
     assertRuntimeInstance(instances, update.instanceId);
     const instance = instances.get(update.instanceId)!;
     assertGenericPropMutationAllowed(instance, update.name);
@@ -988,6 +1143,20 @@ export const updateProps = (
       return throwPropErrors(codeErrors);
     }
     const existing = findProp(props.values(), update.instanceId, update.name);
+    if (update.type === "animationAction") {
+      const easingIssues = getAnimationActionEasingIssues({
+        next: update.value,
+        existing:
+          existing?.type === "animationAction" ? existing.value : undefined,
+        updateIndex,
+      });
+      if (easingIssues.length > 0) {
+        return throwBuilderValidationError(
+          easingIssues[0].message,
+          easingIssues
+        );
+      }
+    }
     const nextProp = createValidatedPropValueFromInput(
       { ...update, propId: update.propId ?? existing?.id },
       context.createId

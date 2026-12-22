@@ -27,6 +27,7 @@ export * from "./property-parsers";
 // shorthand property parsers
 export * from "./parse-css-value";
 export * from "./parse-css";
+export * from "./easing-validation";
 export * from "./keyframes";
 export * from "./shorthands";
 export * from "./media-condition-simulator";

@@ -51,7 +51,10 @@ import {
   RefreshCcwIcon,
   TrashIcon,
 } from "@webstudio-is/icons";
-import { hyphenateProperty } from "@webstudio-is/css-engine";
+import {
+  hyphenateProperty,
+  isKeyframesProperty,
+} from "@webstudio-is/css-engine";
 import {
   $authPermit,
   $editingPageId,
@@ -209,7 +212,9 @@ const AssetUsagesList = ({ usages }: { usages: AssetUsage[] }) => {
         if (usage.type === "style") {
           const styleDecl = styles.get(usage.styleDeclKey);
           const property = styleDecl
-            ? hyphenateProperty(styleDecl.property)
+            ? isKeyframesProperty(styleDecl.property)
+              ? styleDecl.property
+              : hyphenateProperty(styleDecl.property)
             : undefined;
           return (
             <li key={index}>

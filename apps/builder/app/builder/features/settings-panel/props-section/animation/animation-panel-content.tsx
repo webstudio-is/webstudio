@@ -581,7 +581,6 @@ export const AnimationPanelContent = ({
                 disabled={!isRangeEndEnabled}
                 options={timelineRangeNames}
                 getLabel={humanizeString}
-                contentCss={{ minWidth: theme.spacing[25] }}
                 value={value.timing.rangeEnd?.[0] ?? timelineRangeNames[0]!}
                 getDescription={(timelineRangeName: string) => (
                   <Box
@@ -744,7 +743,6 @@ export const AnimationPanelContent = ({
                 disabled={!isRangeStartEnabled}
                 options={timelineRangeNames}
                 getLabel={humanizeString}
-                contentCss={{ minWidth: theme.spacing[25] }}
                 value={value.timing.rangeStart?.[0] ?? timelineRangeNames[0]!}
                 getDescription={(timelineRangeName: string) => (
                   <Box

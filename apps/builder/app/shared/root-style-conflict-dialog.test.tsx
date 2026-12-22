@@ -2,6 +2,8 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Asset } from "@webstudio-is/sdk";
+import { $assets } from "./sync/data-stores";
 import {
   RootStyleConflictDialog,
   showRootStyleConflictDialog,
@@ -27,6 +29,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
+  $assets.set(new Map());
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
 });
@@ -304,6 +307,66 @@ test("displays both breakpoint labels for cross-breakpoint keyframe conflicts an
   );
   expect(document.body.textContent).toContain(
     "background-image (Base): asset(asset-existing) → asset(hero-new.png)"
+  );
+
+  const cancelButton = Array.from(document.querySelectorAll("button")).find(
+    (button) => button.textContent === "Cancel"
+  );
+  act(() => {
+    cancelButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await expect(result).resolves.toBe("cancel");
+});
+
+test("falls back from incoming asset names to existing project assets for incoming styles", async () => {
+  const createImageAsset = (id: string, name: string): Asset => ({
+    id,
+    projectId: "project-1",
+    name,
+    type: "image",
+    size: 128,
+    format: "png",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: { width: 800, height: 600 },
+  });
+  $assets.set(
+    new Map([
+      ["asset-existing", createImageAsset("asset-existing", "existing-bg.png")],
+      ["asset-project", createImageAsset("asset-project", "shared-bg.png")],
+    ])
+  );
+
+  const result = showRootStyleConflictDialog([
+    {
+      existingStyle: {
+        styleSourceId: "existing-local",
+        breakpointId: "base",
+        property: "backgroundImage",
+        value: {
+          type: "image",
+          value: { type: "asset", value: "asset-existing" },
+        },
+      },
+      incomingStyle: {
+        styleSourceId: "incoming-local",
+        breakpointId: "base",
+        property: "backgroundImage",
+        value: {
+          type: "image",
+          value: { type: "asset", value: "asset-project" },
+        },
+      },
+      breakpointLabel: "Base",
+      // Non-empty incoming map that does not contain "asset-project" must fall
+      // back to existing project $assets instead of showing raw asset ID.
+      incomingAssetNames: new Map([["asset-other", "other.png"]]),
+    },
+  ]);
+  renderDialog();
+
+  expect(document.body.textContent).toContain(
+    "background-image (Base): asset(existing-bg.png) → asset(shared-bg.png)"
   );
 
   const cancelButton = Array.from(document.querySelectorAll("button")).find(

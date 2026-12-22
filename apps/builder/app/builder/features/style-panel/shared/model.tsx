@@ -7,6 +7,7 @@ import {
   compareMedia,
   getKeyframesName,
   hyphenateProperty,
+  isKeyframesProperty,
   toKeyframesProperty,
   toValue,
   toVarFallback,
@@ -17,10 +18,10 @@ import {
   type VarValue,
 } from "@webstudio-is/css-engine";
 import {
+  doesBreakpointApplyTo,
   getRootLocalStyleSourceIds,
   isBaseWidthBreakpoint,
   isKeyframesDecl,
-  normalizeMediaCondition,
 } from "@webstudio-is/project-build/runtime";
 import {
   getHtmlTagFromInstance,
@@ -225,6 +226,12 @@ const getDefinedStyles = ({
     }
   }
   for (const styleDecl of styles.values()) {
+    if (
+      isKeyframesProperty(styleDecl.property) ||
+      styleDecl.value.type === "keyframes"
+    ) {
+      continue;
+    }
     const property = hyphenateProperty(styleDecl.property);
     if (
       matchingBreakpoints.has(styleDecl.breakpointId) &&
@@ -369,50 +376,6 @@ export const defaultKeyframesValue: KeyframesValue = {
     { offset: 0, styles: {} },
     { offset: 1, styles: {} },
   ],
-};
-
-export const doesBreakpointApplyTo = (
-  defBreakpointId: string,
-  targetBreakpointId: string,
-  breakpoints: ReadonlyMap<string, Breakpoint>
-): boolean => {
-  if (defBreakpointId === targetBreakpointId) {
-    return true;
-  }
-  const defBp = breakpoints.get(defBreakpointId);
-  if (defBp === undefined) {
-    return false;
-  }
-  if (isBaseWidthBreakpoint(defBp)) {
-    return true;
-  }
-  const targetBp = breakpoints.get(targetBreakpointId);
-  if (targetBp === undefined) {
-    return false;
-  }
-  if (defBp.condition !== undefined) {
-    return (
-      targetBp.condition !== undefined &&
-      normalizeMediaCondition(defBp.condition) ===
-        normalizeMediaCondition(targetBp.condition)
-    );
-  }
-  if (targetBp.condition !== undefined) {
-    return false;
-  }
-  if (
-    defBp.minWidth !== undefined &&
-    (targetBp.minWidth === undefined || targetBp.minWidth < defBp.minWidth)
-  ) {
-    return false;
-  }
-  if (
-    defBp.maxWidth !== undefined &&
-    (targetBp.maxWidth === undefined || targetBp.maxWidth > defBp.maxWidth)
-  ) {
-    return false;
-  }
-  return true;
 };
 
 export type GlobalKeyframe = {

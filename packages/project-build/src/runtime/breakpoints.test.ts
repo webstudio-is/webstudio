@@ -10,8 +10,6 @@ import {
   isBaseBreakpoint,
   isBaseWidthBreakpoint,
   maxBreakpoints,
-  normalizeMediaCondition,
-  parseMediaQueryToBreakpointOptions,
 } from "./breakpoints";
 
 const breakpoint = (id: string, value: Partial<Breakpoint> = {}): Breakpoint =>
@@ -142,85 +140,7 @@ describe("breakpoint grouping and matching", () => {
     expect(merged.has("incoming")).toBe(false);
   });
 
-  test("normalizes single, parenthesized, and compound media conditions without mangling non-and queries", () => {
-    expect(normalizeMediaCondition(undefined)).toBeUndefined();
-    expect(normalizeMediaCondition("  prefers-reduced-motion : reduce  ")).toBe(
-      "prefers-reduced-motion:reduce"
-    );
-    expect(normalizeMediaCondition("(prefers-reduced-motion: reduce)")).toBe(
-      "prefers-reduced-motion:reduce"
-    );
-    expect(
-      normalizeMediaCondition(
-        "(min-width: 768px) and (prefers-color-scheme: dark)"
-      )
-    ).toBe("(min-width:768px) and (prefers-color-scheme:dark)");
-    expect(
-      normalizeMediaCondition(
-        "(prefers-color-scheme: dark) and (min-width: 768px)"
-      )
-    ).toBe("(min-width:768px) and (prefers-color-scheme:dark)");
-    expect(
-      normalizeMediaCondition(
-        "  min-width: 768px   and   prefers-color-scheme : dark  "
-      )
-    ).toBe("(min-width:768px) and (prefers-color-scheme:dark)");
-    expect(
-      normalizeMediaCondition("(prefers-color-scheme: dark) and (hover: hover)")
-    ).toBe("(prefers-color-scheme:dark) and (hover:hover)");
-    expect(
-      normalizeMediaCondition("not (prefers-reduced-motion: reduce)")
-    ).toBe("not (prefers-reduced-motion:reduce)");
-    expect(
-      normalizeMediaCondition(
-        "(prefers-reduced-motion: reduce), (prefers-color-scheme: dark)"
-      )
-    ).toBe("(prefers-reduced-motion:reduce), (prefers-color-scheme:dark)");
-    expect(
-      normalizeMediaCondition(
-        "(prefers-reduced-motion:reduce),(prefers-color-scheme:dark)"
-      )
-    ).toBe("(prefers-reduced-motion:reduce), (prefers-color-scheme:dark)");
-    expect(
-      normalizeMediaCondition(
-        "(prefers-reduced-motion: reduce) or (prefers-color-scheme: dark)"
-      )
-    ).toBe("(prefers-reduced-motion:reduce) or (prefers-color-scheme:dark)");
-    expect(normalizeMediaCondition("width >= 600px")).toBe("width>=600px");
-    expect(normalizeMediaCondition("(width >= 600px)")).toBe("width>=600px");
-    expect(
-      normalizeMediaCondition(
-        "(width >= 40em) and (prefers-reduced-motion: reduce)"
-      )
-    ).toBe("(width>=40em) and (prefers-reduced-motion:reduce)");
-    expect(normalizeMediaCondition("screen and ((a: 1) or (b: 2))")).toBe(
-      "screen and ((a:1) or (b:2))"
-    );
-    expect(normalizeMediaCondition("not screen and ((a: 1) or (b: 2))")).toBe(
-      "not screen and ((a:1) or (b:2))"
-    );
-    expect(normalizeMediaCondition("screen and (not (a: 1))")).toBe(
-      "screen and (not (a:1))"
-    );
-
-    expect(
-      parseMediaQueryToBreakpointOptions(
-        "(min-width: 768px) and (prefers-color-scheme: dark)"
-      )
-    ).toEqual({
-      condition: "(min-width:768px) and (prefers-color-scheme:dark)",
-    });
-    expect(
-      parseMediaQueryToBreakpointOptions("(prefers-reduced-motion: reduce)")
-    ).toEqual({
-      condition: "prefers-reduced-motion:reduce",
-    });
-    expect(parseMediaQueryToBreakpointOptions("(min-width: 768px)")).toEqual({
-      minWidth: 768,
-    });
-  });
-
-  test("merges equivalent custom-condition breakpoints regardless of outer parentheses or spacing", () => {
+  test("merges equivalent custom-condition breakpoints regardless of outer parentheses, spacing, casing, or ratio whitespace", () => {
     const existing = new Map([
       ["base", { id: "base", label: "Base" }],
       [
@@ -231,74 +151,6 @@ describe("breakpoint grouping and matching", () => {
           condition: "(prefers-reduced-motion: reduce)",
         },
       ],
-    ]);
-    const merged = buildMergedBreakpointIds(
-      [
-        {
-          id: "incoming-rm",
-          label: "prefers-reduced-motion:reduce",
-          condition: "prefers-reduced-motion:reduce",
-        },
-      ],
-      existing
-    );
-    expect(merged.get("incoming-rm")).toBe("rm");
-  });
-
-  test("canonicalizes non-pixel widths, ratio whitespace, casing, and redundant all qualifiers without dropping duplicate widths", () => {
-    expect(normalizeMediaCondition("(MIN-WIDTH: 40EM)")).toBe("min-width:40em");
-    expect(normalizeMediaCondition("  min-width : 40EM  ")).toBe(
-      "min-width:40em"
-    );
-    expect(
-      normalizeMediaCondition("(MIN-WIDTH: 40EM) and (ASPECT-RATIO: 16 / 9)")
-    ).toBe("(min-width:40em) and (aspect-ratio:16/9)");
-    expect(
-      normalizeMediaCondition("NOT (PREFERS-REDUCED-MOTION: REDUCE)")
-    ).toBe("not (prefers-reduced-motion:reduce)");
-    expect(normalizeMediaCondition("(WIDTH >= 40EM)")).toBe("width>=40em");
-    expect(
-      normalizeMediaCondition("(MIN-WIDTH: 600PX), (ASPECT-RATIO: 16 / 9)")
-    ).toBe("(min-width:600px), (aspect-ratio:16/9)");
-    expect(
-      normalizeMediaCondition(
-        "all and (min-width: 600px) and (orientation: landscape)"
-      )
-    ).toBe("(min-width:600px) and (orientation:landscape)");
-    expect(
-      normalizeMediaCondition(
-        "(min-width: 800px) and (min-width: 600px) and (aspect-ratio: 16 / 9)"
-      )
-    ).toBe("(min-width:800px) and (aspect-ratio:16/9)");
-    expect(
-      normalizeMediaCondition(
-        "(max-width: 600px) and (max-width: 800px) and (aspect-ratio: 16 / 9)"
-      )
-    ).toBe("(max-width:600px) and (aspect-ratio:16/9)");
-
-    expect(
-      parseMediaQueryToBreakpointOptions(
-        "(min-width: 800px) and (min-width: 600px)"
-      )
-    ).toEqual({ minWidth: 800 });
-    expect(
-      parseMediaQueryToBreakpointOptions(
-        "(max-width: 600px) and (max-width: 800px)"
-      )
-    ).toEqual({ maxWidth: 600 });
-    expect(
-      parseMediaQueryToBreakpointOptions(
-        "(min-width: 800px) and (min-width: 600px) and (hover: hover)"
-      )
-    ).toEqual({ condition: "(min-width:800px) and (hover:hover)" });
-    expect(
-      parseMediaQueryToBreakpointOptions(
-        "(max-width: 600px) and (max-width: 800px) and (hover: hover)"
-      )
-    ).toEqual({ condition: "(max-width:600px) and (hover:hover)" });
-
-    const existing = new Map([
-      ["base", { id: "base", label: "Base" }],
       [
         "ratio",
         {
@@ -311,6 +163,11 @@ describe("breakpoint grouping and matching", () => {
     const merged = buildMergedBreakpointIds(
       [
         {
+          id: "incoming-rm",
+          label: "prefers-reduced-motion:reduce",
+          condition: "prefers-reduced-motion:reduce",
+        },
+        {
           id: "incoming-ratio",
           label: "(min-width:40em) and (aspect-ratio:16/9)",
           condition: "(min-width:40em) and (aspect-ratio:16/9)",
@@ -318,6 +175,7 @@ describe("breakpoint grouping and matching", () => {
       ],
       existing
     );
+    expect(merged.get("incoming-rm")).toBe("rm");
     expect(merged.get("incoming-ratio")).toBe("ratio");
   });
 });

@@ -36,72 +36,47 @@ const replacedHtmlElements = ["iframe", "video", "embed", "img"];
 // https://developer.mozilla.org/en-US/docs/Glossary/Void_element
 const skipElementsSet = new Set([...voidHtmlTags, ...replacedHtmlElements]);
 
-// Elements inside a non-body `inert` subtree belong to intentionally hidden
-// content (e.g. force-mounted closed Radix Accordion/Collapsible panels).
-// `document.body` is excluded because canvas preview temporarily sets `inert`
-// on `document.body` to prevent focus shifts.
-const isInertContentElement = (element: Element): boolean => {
-  let current: Element | null = element;
-  while (current !== null && current !== document.body) {
-    if (current.hasAttribute("inert")) {
-      return true;
-    }
-    current = current.parentElement;
-  }
-  return false;
-};
-
 const isClosedStateElement = (element: Element): boolean =>
   element.getAttribute("data-state") === "closed";
 
-const hasCollapsedGridRowTrack = (element: Element): boolean => {
-  const style = window.getComputedStyle(element);
-  if (style.display !== "grid" && style.display !== "inline-grid") {
-    return false;
-  }
-  const rows = parseGridTemplateTrackList(style.gridTemplateRows);
-  return rows.length > 0 && rows.every((track) => track.value === "0px");
-};
-
-const hasRunningGridTrackAnimation = (
-  element: Element,
-  trackProperty: "gridTemplateColumns" | "gridTemplateRows"
-): boolean => {
+const hasRunningGridRowAnimation = (element: Element): boolean => {
   if (
     typeof element.getAnimations !== "function" ||
     typeof KeyframeEffect !== "function"
   ) {
     return false;
   }
-  return element.getAnimations().some((animation) => {
-    if (
-      animation.playState !== "running" ||
-      !(animation.effect instanceof KeyframeEffect)
-    ) {
-      return false;
-    }
-    return animation.effect
-      .getKeyframes()
-      .some((keyframe) => keyframe[trackProperty] !== undefined);
-  });
+  return element
+    .getAnimations()
+    .some(
+      (animation) =>
+        animation.playState === "running" &&
+        animation.effect instanceof KeyframeEffect &&
+        animation.effect
+          .getKeyframes()
+          .some((keyframe) => keyframe.gridTemplateRows !== undefined)
+    );
 };
 
-// Skip height inflation on descendants inside a closed 0fr grid panel or a
-// grid panel currently running a grid-template-rows animation (e.g. Accordion
-// expand-down starting at 0fr), without affecting visible triggers inside a
-// closed AccordionItem whose own rows are not collapsed.
-const hasCollapsedOrAnimatingGridRowAncestor = (element: Element): boolean => {
-  let current = element.parentElement;
-  while (current !== null && current !== document.body) {
-    if (
-      (isClosedStateElement(current) && hasCollapsedGridRowTrack(current)) ||
-      hasRunningGridTrackAnimation(current, "gridTemplateRows")
-    ) {
-      return true;
-    }
-    current = current.parentElement;
+// Skip height inflation on direct children of a closed 0fr grid panel or a
+// grid panel currently running a grid-template-rows animation from 0fr
+// (e.g. Accordion/Collapsible expand-down), without affecting visible triggers
+// inside a closed AccordionItem whose parent is not a collapsed grid.
+const isInCollapsedOrOpeningGridRow = (element: Element): boolean => {
+  const parent = element.parentElement;
+  if (parent === null) {
+    return false;
   }
-  return false;
+  const style = window.getComputedStyle(parent);
+  if (style.display !== "grid" && style.display !== "inline-grid") {
+    return false;
+  }
+  const rows = parseGridTemplateTrackList(style.gridTemplateRows);
+  return (
+    rows.length > 0 &&
+    rows.every((track) => track.value === "0px") &&
+    (isClosedStateElement(parent) || hasRunningGridRowAnimation(parent))
+  );
 };
 
 const isSelectorSupported = (selector: string) => {
@@ -323,7 +298,7 @@ const applyInflation = () => {
   const descendants = baseElement.querySelectorAll(`[${idAttribute}]`);
   elements.push(...descendants);
 
-  const elementsToRecalculate = new Set<HTMLElement>();
+  const elementsToRecalculate: HTMLElement[] = [];
   const gridContainers = new Set<HTMLElement>();
   const parentsWithAbsoluteChildren = new Map<HTMLElement, number>();
 
@@ -337,10 +312,6 @@ const applyInflation = () => {
       // The issue that unloaded image has 0 width and height until explicitly set,
       // so at the moment new Image added we detect it as collapsed.
       // Skip it for now.
-      continue;
-    }
-
-    if (isInertContentElement(element)) {
       continue;
     }
 
@@ -361,11 +332,11 @@ const applyInflation = () => {
     // Excluding hidden elements without size
     if (element.childElementCount === 0) {
       if (element.offsetParent !== null) {
-        elementsToRecalculate.add(element);
+        elementsToRecalculate.push(element);
       }
 
       if (elementStyle.position === "fixed") {
-        elementsToRecalculate.add(element);
+        elementsToRecalculate.push(element);
       }
     }
 
@@ -395,7 +366,7 @@ const applyInflation = () => {
 
     // All children are absolute or fixed
     if (value === 0) {
-      elementsToRecalculate.add(element);
+      elementsToRecalculate.push(element);
     }
   }
 
@@ -437,41 +408,8 @@ const applyInflation = () => {
       }
     }
   };
-  for (
-    let ancestor = baseElement.parentElement;
-    ancestor !== null && ancestor !== document.documentElement;
-    ancestor = ancestor.parentElement
-  ) {
-    const wasInflated = ancestor.hasAttribute(inflatedAttribute);
-    const wasGridInflated = ancestor.hasAttribute(gridInflatedAttribute);
-    if (
-      ancestor === baseElement.parentElement ||
-      wasGridInflated ||
-      wasInflated
-    ) {
-      clearInflation(ancestor);
-      if (
-        (wasGridInflated || wasInflated) &&
-        ancestor instanceof HTMLElement &&
-        !skipElementsSet.has(ancestor.tagName.toLowerCase()) &&
-        !isInertContentElement(ancestor)
-      ) {
-        const ancestorStyle = window.getComputedStyle(ancestor);
-        if (
-          wasGridInflated &&
-          (ancestorStyle.display === "grid" ||
-            ancestorStyle.display === "inline-grid")
-        ) {
-          gridContainers.add(ancestor);
-        }
-        if (
-          wasInflated &&
-          (ancestor.offsetParent !== null || ancestorStyle.position === "fixed")
-        ) {
-          elementsToRecalculate.add(ancestor);
-        }
-      }
-    }
+  if (baseElement.parentElement) {
+    clearInflation(baseElement.parentElement);
   }
   clearInflation(baseElement);
   for (const element of baseElement.querySelectorAll(
@@ -547,10 +485,7 @@ const applyInflation = () => {
       skipHeightInflation:
         needsHeightInflationCheck &&
         (isClosedStateElement(element) ||
-          isInertContentElement(element) ||
-          (element.childElementCount > 0 &&
-            hasRunningGridTrackAnimation(element, "gridTemplateRows")) ||
-          hasCollapsedOrAnimatingGridRowAncestor(element)),
+          isInCollapsedOrOpeningGridRow(element)),
     });
 
     if (state) {
@@ -568,9 +503,6 @@ const applyInflation = () => {
   // Skip inflation on axes that use auto-fit — the browser intentionally
   // collapses unused auto-fit tracks to 0px and they should stay hidden.
   for (const element of gridContainers) {
-    if (isInertContentElement(element)) {
-      continue;
-    }
     const isClosed = isClosedStateElement(element);
     const instanceId = element.getAttribute(idAttribute);
     const instanceStyles = instanceId
@@ -591,7 +523,6 @@ const applyInflation = () => {
     const cols = parseGridTemplateTrackList(computedStyle.gridTemplateColumns);
     if (
       !hasAutoFit("gridTemplateColumns") &&
-      !hasRunningGridTrackAnimation(element, "gridTemplateColumns") &&
       cols.length > 0 &&
       cols.some((t) => t.value === "0px")
     ) {
@@ -607,9 +538,9 @@ const applyInflation = () => {
     if (
       !isClosed &&
       !hasAutoFit("gridTemplateRows") &&
-      !hasRunningGridTrackAnimation(element, "gridTemplateRows") &&
       rows.length > 0 &&
-      rows.some((t) => t.value === "0px")
+      rows.some((t) => t.value === "0px") &&
+      !hasRunningGridRowAnimation(element)
     ) {
       element.style.gridTemplateRows = rows
         .map((t) =>

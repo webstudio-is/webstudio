@@ -163,19 +163,22 @@ export const Section = () => {
     () =>
       selectedBreakpoint === undefined || styleSourceSelector === undefined
         ? []
-        : Array.from(styles.values())
-            .filter(
-              (declaration) =>
-                !isKeyframesProperty(declaration.property) &&
-                declaration.styleSourceId ===
-                  styleSourceSelector.styleSourceId &&
-                declaration.breakpointId === selectedBreakpoint.id &&
-                declaration.state === styleSourceSelector.state
-            )
-            .map(({ property, value }) => ({
-              property: hyphenateProperty(property),
-              value,
-            })),
+        : Array.from(styles.values()).flatMap((declaration) => {
+            if (
+              isKeyframesProperty(declaration.property) ||
+              declaration.styleSourceId !== styleSourceSelector.styleSourceId ||
+              declaration.breakpointId !== selectedBreakpoint.id ||
+              declaration.state !== styleSourceSelector.state
+            ) {
+              return [];
+            }
+            return [
+              {
+                property: hyphenateProperty(declaration.property),
+                value: declaration.value,
+              },
+            ];
+          }),
     [styles, selectedBreakpoint, styleSourceSelector]
   );
 
@@ -497,7 +500,7 @@ export const Section = () => {
         blockDeclarations.map(({ property, value }) => [property, value])
       );
       for (const [property, value] of previewStyles) {
-        if (value.type === "invalid") {
+        if (isKeyframesProperty(property) || value.type === "invalid") {
           continue;
         }
         const saved = savedStyles.get(property);

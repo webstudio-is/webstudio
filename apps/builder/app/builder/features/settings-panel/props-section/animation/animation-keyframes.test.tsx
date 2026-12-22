@@ -332,4 +332,211 @@ describe("Animation Group keyframe easing UI", () => {
       false
     );
   });
+
+  test("AnimationSection persists unrelated edits through instances.updateProps on legacy saved actions with invalid untouched or final-stop easing", async () => {
+    const { AnimationSection } = await import("./animation-section");
+    const { applyBuilderPatchTransactions } =
+      await import("@webstudio-is/project-build/state");
+    const { executeBuilderRuntimeOperation } =
+      await import("@webstudio-is/project-build/runtime");
+    const legacyAction = {
+      type: "view" as const,
+      isPinned: false,
+      animations: [
+        {
+          name: "Legacy",
+          timing: { easing: "legacy-invalid-timing" },
+          keyframes: [
+            { offset: 0, easing: "legacy-invalid-stop", styles: {} },
+            { offset: 1, easing: "legacy-invalid-final", styles: {} },
+          ],
+        },
+      ],
+    };
+    const initialProp = {
+      id: "prop-1",
+      instanceId: "anim-1",
+      name: "action",
+      type: "animationAction" as const,
+      value: legacyAction,
+    };
+    let runtimeState = {
+      instances: new Map([
+        [
+          "anim-1",
+          {
+            type: "instance" as const,
+            id: "anim-1",
+            component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+            children: [],
+          },
+        ],
+      ]),
+      props: new Map([[initialProp.id, initialProp]]),
+      assets: new Map(),
+    };
+
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <AnimationSection
+            animationAction={{
+              propName: "action",
+              prop: initialProp,
+              meta: {
+                control: "animationAction",
+                type: "animationAction",
+                required: false,
+              },
+            }}
+            isAnimationEnabled={() => true}
+            selectedBreakpointId="base"
+            onChange={(next, isEphemeral) => {
+              if (next !== undefined && !isEphemeral) {
+                const mutation = executeBuilderRuntimeOperation({
+                  id: "instances.updateProps",
+                  state: runtimeState,
+                  input: {
+                    updates: [
+                      {
+                        instanceId: "anim-1",
+                        name: "action",
+                        type: "animationAction",
+                        value: next,
+                      },
+                    ],
+                  },
+                  context: { createId: () => "prop-1", projectId: "project-1" },
+                }) as {
+                  payload: Parameters<
+                    typeof applyBuilderPatchTransactions
+                  >[1][number]["payload"];
+                };
+                runtimeState = applyBuilderPatchTransactions(runtimeState, [
+                  { id: "tx-1", payload: mutation.payload },
+                ]).state as typeof runtimeState;
+              }
+            }}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    const switchButton = container.querySelector<HTMLButtonElement>(
+      'button[role="switch"]'
+    );
+    expect(switchButton).not.toBeNull();
+    act(() => {
+      switchButton!.click();
+    });
+
+    const persisted = runtimeState.props.get("prop-1");
+    expect(persisted?.type).toBe("animationAction");
+    if (persisted?.type !== "animationAction") {
+      throw new Error("Expected persisted animationAction prop");
+    }
+    expect(persisted.value.isPinned).toBe(true);
+    expect(persisted.value.animations[0].timing.easing).toBe(
+      "legacy-invalid-timing"
+    );
+    expect(persisted.value.animations[0].keyframes[0].easing).toBe(
+      "legacy-invalid-stop"
+    );
+    // Final-stop legacy invalid/empty easing is stripped cleanly on persist
+    expect(persisted.value.animations[0].keyframes[1]).not.toHaveProperty(
+      "easing"
+    );
+  });
+
+  test("exposes accessible names on AnimationSection icon-only controls and updates toggle label with breakpoint state", async () => {
+    const { AnimationSection } = await import("./animation-section");
+    const initialAction = {
+      type: "view" as const,
+      isPinned: false,
+      animations: [
+        {
+          name: "Fade",
+          timing: {},
+          keyframes: [{ offset: 0, styles: {} }],
+        },
+      ],
+    };
+
+    const Harness = () => {
+      const [action, setAction] = useState(initialAction);
+      return (
+        <TooltipProvider>
+          <AnimationSection
+            animationAction={{
+              propName: "action",
+              prop: {
+                id: "prop-a11y",
+                instanceId: "anim-1",
+                name: "action",
+                type: "animationAction",
+                value: action,
+              },
+              meta: {
+                control: "animationAction",
+                type: "animationAction",
+                required: false,
+              },
+            }}
+            isAnimationEnabled={(enabled) =>
+              new Map(enabled).get("base") ?? true
+            }
+            selectedBreakpointId="base"
+            onChange={(next, isEphemeral) => {
+              if (next !== undefined && !isEphemeral) {
+                setAction(next as typeof initialAction);
+              }
+            }}
+          />
+        </TooltipProvider>
+      );
+    };
+
+    act(() => {
+      root.render(<Harness />);
+    });
+
+    expect(
+      container.querySelector('button[aria-label="Advanced transform options"]')
+    ).not.toBeNull();
+    expect(
+      container.querySelector('button[aria-label="Add animation"]')
+    ).not.toBeNull();
+
+    const disableButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Disable animation at breakpoint"]'
+    );
+    expect(disableButton).not.toBeNull();
+
+    act(() => {
+      disableButton!.click();
+    });
+
+    expect(
+      container.querySelector(
+        'button[aria-label="Disable animation at breakpoint"]'
+      )
+    ).toBeNull();
+    const enableButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Enable animation at breakpoint"]'
+    );
+    expect(enableButton).not.toBeNull();
+
+    const deleteButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Delete animation"]'
+    );
+    expect(deleteButton).not.toBeNull();
+
+    act(() => {
+      deleteButton!.click();
+    });
+
+    expect(
+      container.querySelector('button[aria-label="Delete animation"]')
+    ).toBeNull();
+  });
 });

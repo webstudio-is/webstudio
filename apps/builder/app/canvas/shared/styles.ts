@@ -29,6 +29,8 @@ import {
   validateSelector,
 } from "@webstudio-is/css-data";
 import {
+  type KeyframesProperty,
+  type StyleProperty,
   type StyleValue,
   type MediaRuleOptions,
   type StyleSheetRegular,
@@ -850,6 +852,12 @@ const toDeclarationParams = (styleDecl: StyleDecl) => ({
 const isKeyframesStyleDecl = (styleDecl: StyleDecl) =>
   isKeyframesProperty(styleDecl.property) ||
   styleDecl.value.type === "keyframes";
+
+const isNonKeyframesStyleDecl = (
+  styleDecl: StyleDecl
+): styleDecl is Omit<StyleDecl, "property"> & {
+  property: Exclude<StyleProperty, KeyframesProperty>;
+} => isKeyframesStyleDecl(styleDecl) === false;
 
 /**
  * Compute added and deleted styles by comparing current styles with previous.
@@ -2126,6 +2134,7 @@ const findPersistedUserStyleDecl = (
   pureReducedMotionBreakpointIds: ReadonlySet<string>
 ): StyleDecl | undefined => {
   if (
+    isKeyframesProperty(target.property) ||
     styleSources.get(target.styleSourceId)?.type === "tag" ||
     isExplicitReducedMotionStyleDecl(target, pureReducedMotionBreakpointIds)
   ) {
@@ -2142,8 +2151,8 @@ const findPersistedUserStyleDecl = (
       styleDecl.styleSourceId === target.styleSourceId &&
       styleDecl.breakpointId === target.breakpointId &&
       (styleDecl.state ?? "") === targetState &&
-      hyphenateProperty(styleDecl.property) === targetProperty &&
-      isKeyframesStyleDecl(styleDecl) === false
+      isNonKeyframesStyleDecl(styleDecl) &&
+      hyphenateProperty(styleDecl.property) === targetProperty
     ) {
       return styleDecl;
     }
@@ -2321,7 +2330,7 @@ const applyEphemeralStyles = (ephemeralStyles: readonly StyleDecl[]) => {
       styleSources
     );
     const isTagStyle = tag !== undefined;
-    if (isKeyframesStyleDecl(styleDecl)) {
+    if (isNonKeyframesStyleDecl(styleDecl) === false) {
       continue;
     }
     const property = getEphemeralProperty(styleDecl);

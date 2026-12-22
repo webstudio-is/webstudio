@@ -233,6 +233,7 @@ const operationsRequiringNegotiatedServerSupport = new Set([
   "instances.insertComponent",
   "instances.insertCollection",
   "instances.insertFragment",
+  "instances.insertHtml",
 ]);
 
 export const publicApiOperationRequiresServerSupport = (operation: {

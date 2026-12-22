@@ -1,18 +1,18 @@
 import {
   analyzeCssKeyframes,
+  combineAllMediaBreakpoints,
   extractCssCustomProperties,
   extractKeyframesNameToken,
+  parseAllMediaPrelude,
   parseCss,
-  parseMediaQuery,
   parseValidatedCssStylesheet,
   validateSelector,
+  type ParsedBreakpoint,
 } from "@webstudio-is/css-data";
 import {
   createRegularStyleSheet,
   FakeStyleElement,
   isKeyframesProperty,
-  isStandaloneMediaQueryList,
-  parseMediaQueryCondition,
   toKeyframesProperty,
   toValue,
   type TransformValue,
@@ -218,91 +218,6 @@ const assetFromUrl = (
   return { ...common, type, format, meta: { width: 0, height: 0 } };
 };
 
-const isSupportedTokenMediaPrelude = (
-  prelude: cssTree.Atrule["prelude"]
-): boolean => {
-  if (prelude === null || prelude.type !== "AtrulePrelude") {
-    return false;
-  }
-  const rawPrelude = cssTree.generate(prelude).trim();
-  const parsed = parseMediaQueryCondition(rawPrelude);
-  if (
-    parsed === undefined ||
-    parsed.wrappedAsFeature ||
-    parsed.queries.length === 0
-  ) {
-    return false;
-  }
-  if (
-    parsed.queries.length === 1 &&
-    parsed.queries[0].modifier === null &&
-    parsed.queries[0].mediaType?.toLowerCase() === "all" &&
-    parsed.queries[0].condition === null
-  ) {
-    return true;
-  }
-  return parsed.queries.every(
-    (query) =>
-      query.modifier === null &&
-      (query.mediaType === null || query.mediaType.toLowerCase() === "all") &&
-      query.condition !== null
-  );
-};
-
-const parseTokenBreakpointMedia = (
-  breakpointId: string
-): Pick<Breakpoint, "minWidth" | "maxWidth" | "condition"> | undefined => {
-  const media = parseMediaQuery(breakpointId, { preserveNonPixelWidth: true });
-  if (media !== undefined) {
-    const representedQuery =
-      media.condition === undefined
-        ? [
-            media.minWidth === undefined
-              ? undefined
-              : `(min-width:${media.minWidth}px)`,
-            media.maxWidth === undefined
-              ? undefined
-              : `(max-width:${media.maxWidth}px)`,
-          ]
-            .filter(Boolean)
-            .join(" and ")
-        : isStandaloneMediaQueryList(media.condition)
-          ? media.condition
-          : `(${media.condition})`;
-    if (breakpointId.toLowerCase() === representedQuery.toLowerCase()) {
-      return media;
-    }
-  }
-  const parsedCondition = parseMediaQueryCondition(breakpointId);
-  if (
-    parsedCondition === undefined ||
-    parsedCondition.wrappedAsFeature ||
-    parsedCondition.queries.some(
-      (query) =>
-        query.modifier !== null ||
-        query.mediaType !== null ||
-        query.condition === null
-    )
-  ) {
-    return undefined;
-  }
-  if (parsedCondition.queries.length === 1) {
-    const [onlyQuery] = parsedCondition.queries;
-    if (onlyQuery.condition?.type === "feature") {
-      return {
-        condition:
-          onlyQuery.condition.value === null
-            ? onlyQuery.condition.name
-            : `${onlyQuery.condition.name}:${onlyQuery.condition.value}`,
-      };
-    }
-    if (onlyQuery.condition?.type === "raw") {
-      return { condition: onlyQuery.condition.text.slice(1, -1) };
-    }
-  }
-  return { condition: breakpointId };
-};
-
 const parseStyleSourceTransferData = (
   source: string,
   kind: TransferKind
@@ -328,9 +243,63 @@ const parseStyleSourceTransferData = (
   const body = source.slice(pragma.end);
   const { ast, error: syntaxError } = parseValidatedCssStylesheet(body);
   const fonts: Asset[] = [];
+  const mediaByPrelude = new Map<string, ParsedBreakpoint>();
+  const visitMedia = (
+    node: cssTree.Atrule,
+    mediaStack: readonly string[],
+    visitChildren: (nextStack: readonly string[]) => boolean
+  ): boolean => {
+    const parsedMedia = parseAllMediaPrelude(node.prelude);
+    if (parsedMedia.valid === false) {
+      return false;
+    }
+    const nextStack =
+      parsedMedia.breakpoint === undefined
+        ? mediaStack
+        : [...mediaStack, parsedMedia.breakpoint];
+    if (
+      nextStack.length === 1 &&
+      parsedMedia.breakpoint !== undefined &&
+      parsedMedia.media !== undefined
+    ) {
+      mediaByPrelude.set(parsedMedia.breakpoint, parsedMedia.media);
+    } else if (nextStack.length > 1) {
+      const combined = combineAllMediaBreakpoints(nextStack);
+      if (combined.valid === false) {
+        return false;
+      }
+      if (combined.breakpoint !== undefined && combined.media !== undefined) {
+        mediaByPrelude.set(combined.breakpoint, combined.media);
+      }
+    }
+    return visitChildren(nextStack);
+  };
+  const visitRuleBlock = (
+    nodes: cssTree.List<cssTree.CssNode>,
+    mediaStack: readonly string[]
+  ): boolean =>
+    nodes.toArray().every((child) => {
+      if (
+        child.type === "Declaration" ||
+        (child.type === "Raw" && /^[\s;]*$/.test(child.value))
+      ) {
+        return true;
+      }
+      if (
+        child.type === "Atrule" &&
+        child.block !== null &&
+        child.name.toLowerCase() === "media"
+      ) {
+        return visitMedia(child, mediaStack, (nextStack) =>
+          visitRuleBlock(child.block!.children, nextStack)
+        );
+      }
+      return false;
+    });
   const visit = (
     nodes: cssTree.List<cssTree.CssNode>,
-    inMedia = false
+    inMedia = false,
+    mediaStack: readonly string[] = []
   ): boolean =>
     nodes.toArray().every((node) => {
       if (node.type === "Rule") {
@@ -354,7 +323,11 @@ const parseStyleSourceTransferData = (
                 item.children.first?.type === "ClassSelector" &&
                 item.children.first.name === format.selector.slice(1)
             );
-        return node.block !== null && (rootSelector || tokenSelector);
+        return (
+          node.block !== null &&
+          (rootSelector || tokenSelector) &&
+          visitRuleBlock(node.block.children, mediaStack)
+        );
       }
       if (node.type !== "Atrule" || node.block === null) {
         return false;
@@ -366,9 +339,8 @@ const parseStyleSourceTransferData = (
         return false;
       }
       if (node.name.toLowerCase() === "media") {
-        return (
-          isSupportedTokenMediaPrelude(node.prelude) &&
-          visit(node.block.children, true)
+        return visitMedia(node, mediaStack, (nextStack) =>
+          visit(node.block!.children, true, nextStack)
         );
       }
       if (node.name.toLowerCase() === "font-face") {
@@ -491,7 +463,7 @@ const parseStyleSourceTransferData = (
   const ensureBreakpoint = (breakpoint: string | undefined) => {
     const breakpointId = breakpoint ?? baseId;
     if (!breakpoints.has(breakpointId)) {
-      const media = parseTokenBreakpointMedia(breakpointId);
+      const media = mediaByPrelude.get(breakpointId);
       if (media === undefined) {
         invalidBreakpoint = true;
         return;

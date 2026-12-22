@@ -126,3 +126,129 @@ test("validates optional keyframe easing type and preserves omission", () => {
     animationKeyframe.safeParse({ offset: 0, easing: 123, styles: {} }).success
   ).toBe(false);
 });
+
+test("strips final-stop easing before validating while still rejecting invalid timing or non-final easing", () => {
+  const animationActionInput = createAnimationActionInput({
+    parseCssValue,
+    isValidEasingValue: (value) => value === "ease-in" || value === "linear",
+  });
+
+  const normalized = animationActionInput.parse({
+    type: "view",
+    animations: [
+      {
+        timing: { easing: " linear " },
+        keyframes: [
+          { offset: 0, easing: " ease-in ", styles: { opacity: "0" } },
+          { offset: 1, easing: "invalid-final-stop", styles: { opacity: "1" } },
+        ],
+      },
+    ],
+  });
+  expect(normalized.animations[0].timing.easing).toBe("linear");
+  expect(normalized.animations[0].keyframes[0].easing).toBe("ease-in");
+  expect("easing" in normalized.animations[0].keyframes[1]).toBe(false);
+
+  const emptyFinal = animationActionInput.parse({
+    type: "view",
+    animations: [
+      {
+        keyframes: [
+          { offset: 0, styles: {} },
+          { offset: 1, easing: "", styles: {} },
+        ],
+      },
+    ],
+  });
+  expect("easing" in emptyFinal.animations[0].keyframes[1]).toBe(false);
+
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [
+        {
+          keyframes: [
+            { offset: 0, easing: "invalid-stop", styles: {} },
+            { offset: 1, styles: {} },
+          ],
+        },
+      ],
+    }).success
+  ).toBe(false);
+
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [
+        {
+          timing: { easing: "invalid-timing" },
+          keyframes: [
+            { offset: 0, styles: {} },
+            { offset: 1, styles: {} },
+          ],
+        },
+      ],
+    }).success
+  ).toBe(false);
+});
+
+test("rejects @keyframes sentinels and keyframes values inside animation keyframe styles", () => {
+  const animationActionInput = createAnimationActionInput({ parseCssValue });
+
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [
+        {
+          keyframes: [
+            {
+              styles: {
+                "@keyframes fadeIn": "0% { opacity: 0 }",
+              },
+            },
+          ],
+        },
+      ],
+    }).success
+  ).toBe(false);
+
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [
+        {
+          keyframes: [
+            {
+              styles: {
+                "@keyframes fadeIn": {
+                  type: "keyword",
+                  value: "none",
+                },
+              },
+            },
+          ],
+        },
+      ],
+    }).success
+  ).toBe(false);
+
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [
+        {
+          keyframes: [
+            {
+              styles: {
+                opacity: {
+                  type: "keyframes",
+                  value: [],
+                },
+              },
+            },
+          ],
+        },
+      ],
+    }).success
+  ).toBe(false);
+});

@@ -68,6 +68,7 @@ import {
 } from "@webstudio-is/css-data";
 import {
   hyphenateProperty,
+  isKeyframesProperty,
   toKeyframesProperty,
   toValue,
   type CssProperty,
@@ -342,13 +343,16 @@ const sourceColorTheme = EditorView.theme({
   },
 });
 
-const getLocalStyles = (declarations: Declaration[]): CssStyleMap =>
-  new Map(
-    declarations.map(({ property, value }) => [
-      hyphenateProperty(property),
-      value,
-    ])
-  );
+const getLocalStyles = (declarations: Declaration[]): CssStyleMap => {
+  const localStyles: CssStyleMap = new Map();
+  for (const { property, value } of declarations) {
+    if (isKeyframesProperty(property) || value.type === "keyframes") {
+      continue;
+    }
+    localStyles.set(hyphenateProperty(property), value);
+  }
+  return localStyles;
+};
 
 const getLocalKeyframes = (
   keyframes: KeyframesDeclaration[] | undefined

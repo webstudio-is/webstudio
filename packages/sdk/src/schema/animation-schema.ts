@@ -1,5 +1,6 @@
 import {
   hyphenateProperty,
+  isKeyframesProperty,
   styleValue,
   type CssProperty,
   type StyleValue,
@@ -245,54 +246,137 @@ const animationStyleInput = z.union([
             message: issue.message,
           });
         }
+      } else if (result.data.type === "keyframes") {
+        context.addIssue({
+          code: "custom",
+          message:
+            "Keyframes style values cannot be used inside keyframe styles",
+        });
       }
     }),
 ]);
 
-const animationKeyframeInput = animationKeyframe.extend({
-  styles: z.record(z.string(), animationStyleInput),
-});
-
-const scrollAnimationInput = scrollAnimation.extend({
-  timing: scrollAnimation.shape.timing.optional().default({}),
-  keyframes: z.array(animationKeyframeInput),
-});
-
-const viewAnimationInput = viewAnimation.extend({
-  timing: viewAnimation.shape.timing.optional().default({}),
-  keyframes: z.array(animationKeyframeInput),
-});
+const trimmedEasingInput = z
+  .string()
+  .transform((value) => value.trim())
+  .optional();
 
 export const createAnimationActionInput = ({
   parseCssValue,
+  isValidEasingValue,
 }: {
   parseCssValue: (property: CssProperty, value: string) => StyleValue;
-}) =>
-  z
+  isValidEasingValue?: (value: string) => boolean;
+}) => {
+  const validatedKeyframeStylesInput = z
+    .record(z.string(), animationStyleInput)
+    .superRefine((styles, context) => {
+      for (const property of Object.keys(styles)) {
+        if (isKeyframesProperty(property)) {
+          context.addIssue({
+            code: "custom",
+            path: [property],
+            message: `"${property}" is not a CSS property and cannot be used inside keyframe styles`,
+          });
+        }
+      }
+    });
+  const validatedKeyframeInput = animationKeyframe.extend({
+    easing: trimmedEasingInput,
+    styles: validatedKeyframeStylesInput,
+  });
+  const validatedScrollAnimationInput = scrollAnimation.extend({
+    timing: scrollAnimation.shape.timing
+      .extend({ easing: trimmedEasingInput })
+      .optional()
+      .default({}),
+    keyframes: z.array(validatedKeyframeInput),
+  });
+  const validatedViewAnimationInput = viewAnimation.extend({
+    timing: viewAnimation.shape.timing
+      .extend({ easing: trimmedEasingInput })
+      .optional()
+      .default({}),
+    keyframes: z.array(validatedKeyframeInput),
+  });
+
+  return z
     .discriminatedUnion("type", [
-      scrollAction.extend({ animations: z.array(scrollAnimationInput) }),
-      viewAction.extend({ animations: z.array(viewAnimationInput) }),
+      scrollAction.extend({
+        animations: z.array(validatedScrollAnimationInput),
+      }),
+      viewAction.extend({
+        animations: z.array(validatedViewAnimationInput),
+      }),
     ])
+    .superRefine((action, context) => {
+      if (isValidEasingValue === undefined) {
+        return;
+      }
+      action.animations.forEach((animation, animationIndex) => {
+        if (
+          animation.timing.easing !== undefined &&
+          isValidEasingValue(animation.timing.easing) === false
+        ) {
+          context.addIssue({
+            code: "custom",
+            path: ["animations", animationIndex, "timing", "easing"],
+            message: `Invalid CSS easing value "${animation.timing.easing}"`,
+          });
+        }
+        const lastIndex = animation.keyframes.length - 1;
+        animation.keyframes.forEach((keyframe, keyframeIndex) => {
+          if (
+            keyframeIndex < lastIndex &&
+            keyframe.easing !== undefined &&
+            isValidEasingValue(keyframe.easing) === false
+          ) {
+            context.addIssue({
+              code: "custom",
+              path: [
+                "animations",
+                animationIndex,
+                "keyframes",
+                keyframeIndex,
+                "easing",
+              ],
+              message: `Invalid CSS easing value "${keyframe.easing}"`,
+            });
+          }
+        });
+      });
+    })
     .transform(
       (action): AnimationAction =>
         ({
           ...action,
-          animations: action.animations.map((animation) => ({
-            ...animation,
-            keyframes: animation.keyframes.map((keyframe) => ({
-              ...keyframe,
-              styles: Object.fromEntries(
-                Object.entries(keyframe.styles).map(([property, value]) => [
-                  property,
-                  typeof value === "string"
-                    ? parseCssValue(hyphenateProperty(property), value)
-                    : value,
-                ])
-              ),
-            })),
-          })),
+          animations: action.animations.map((animation) => {
+            const lastIndex = animation.keyframes.length - 1;
+            return {
+              ...animation,
+              keyframes: animation.keyframes.map((keyframe, index) => {
+                const { easing, ...rest } = keyframe;
+                const styles = Object.fromEntries(
+                  Object.entries(keyframe.styles).map(([property, value]) => [
+                    property,
+                    typeof value === "string"
+                      ? parseCssValue(hyphenateProperty(property), value)
+                      : value,
+                  ])
+                );
+                return {
+                  ...rest,
+                  ...(index < lastIndex && easing !== undefined
+                    ? { easing }
+                    : {}),
+                  styles,
+                };
+              }),
+            };
+          }),
         }) as AnimationAction
     );
+};
 
 // Helper function to check if a value is a valid range unit
 export const isRangeUnit = (

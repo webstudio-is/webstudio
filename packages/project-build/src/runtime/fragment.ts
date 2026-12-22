@@ -25,6 +25,7 @@ import { produce } from "immer";
 import {
   createId,
   type Asset,
+  type Breakpoint,
   type Breakpoints,
   type DataSource,
   type DataSources,
@@ -49,7 +50,6 @@ import {
 } from "@webstudio-is/sdk";
 
 import {
-  findAvailableVariables,
   mapResourceExpressionsMutable,
   replaceDataSourcesInExpression,
   restoreExpressionVariables,
@@ -62,11 +62,11 @@ import {
   getExpressionErrorMessages,
 } from "./expression-validation";
 import { buildMergedBreakpointIds, maxBreakpoints } from "./breakpoints";
+import { getFragmentKeyframesValidationIssues } from "./fragment-validation";
 import {
   collectStyleSourcesFromInstances,
   detectRootStyleConflicts,
   detectTokenConflicts,
-  getFragmentKeyframesValidationIssues,
   getFragmentRootLocalStyleSourceIds,
   getRootLocalStyleSourceIds,
   insertLocalStyleSourcesWithNewIds,
@@ -74,6 +74,7 @@ import {
   insertTokenStyleSources,
   isKeyframesDecl,
   type ConflictResolution,
+  type RootStyleConflict,
   type RootStyleConflictResolution,
 } from "./style-copy";
 import { unwrap } from "./unwrap";
@@ -321,11 +322,6 @@ export type ContentModeCopyableProp = (input: {
   metas: Map<string, WsComponentMeta>;
 }) => boolean;
 
-export type FragmentInsertTarget = {
-  parentSelector: Instance["id"][];
-  position: number | "end" | "after";
-};
-
 export const listFragmentExpressions = (fragment: WebstudioFragment) => [
   ...fragment.instances.flatMap((instance, instanceIndex) =>
     instance.children.flatMap((child, childIndex) =>
@@ -453,127 +449,6 @@ export const mergeWebstudioFragments = (
   props: mergeById(fragments.flatMap((fragment) => fragment.props)),
   assets: mergeById(fragments.flatMap((fragment) => fragment.assets)),
 });
-
-export const getPasteRootInstanceIds = ({
-  rootInstanceIds,
-  fragment,
-}: {
-  rootInstanceIds: Instance["id"][];
-  fragment: WebstudioFragment;
-}) => {
-  const instanceIds = new Set(
-    fragment.instances.map((instance) => instance.id)
-  );
-  const fragmentRootIds = new Set<Instance["id"]>();
-  for (const child of fragment.children) {
-    if (child.type === "id") {
-      fragmentRootIds.add(child.value);
-    }
-  }
-  const seen = new Set<Instance["id"]>();
-  return rootInstanceIds.filter((instanceId) => {
-    if (
-      instanceIds.has(instanceId) === false ||
-      fragmentRootIds.has(instanceId) === false ||
-      seen.has(instanceId)
-    ) {
-      return false;
-    }
-    seen.add(instanceId);
-    return true;
-  });
-};
-
-export const getCommonAncestorSelector = (
-  instanceSelectors: Instance["id"][][]
-): undefined | Instance["id"][] => {
-  const [firstSelector] = instanceSelectors;
-  if (firstSelector === undefined) {
-    return;
-  }
-  const ancestorSelector: Instance["id"][] = [];
-  for (let index = 1; index <= firstSelector.length; index += 1) {
-    const ancestorId = firstSelector[firstSelector.length - index];
-    if (
-      instanceSelectors.every(
-        (selector) => selector[selector.length - index] === ancestorId
-      )
-    ) {
-      ancestorSelector.unshift(ancestorId);
-      continue;
-    }
-    break;
-  }
-  return ancestorSelector.length > 0 ? ancestorSelector : undefined;
-};
-
-export const getPortalFragmentSelector = (
-  instances: Instances,
-  instanceSelector: Instance["id"][]
-) => {
-  const instance = instances.get(instanceSelector[0]);
-  if (
-    instance?.component !== portalComponent ||
-    instance.children.length === 0 ||
-    instance.children[0].type !== "id"
-  ) {
-    return;
-  }
-  return [instance.children[0].value, ...instanceSelector];
-};
-
-export const findSafeFragmentPasteTarget = ({
-  fragment,
-  instances,
-  insertTarget,
-}: {
-  fragment: WebstudioFragment;
-  instances: Instances;
-  insertTarget: FragmentInsertTarget;
-}): undefined | FragmentInsertTarget => {
-  if (fragment.instances.length === 0) {
-    return;
-  }
-
-  const fragmentInstances: Instances = new Map(
-    fragment.instances.map((instance) => [instance.id, instance])
-  );
-  const copiedRootInstanceIds = new Set<Instance["id"]>();
-  for (const child of fragment.children) {
-    if (child.type !== "id") {
-      continue;
-    }
-    for (const instanceId of findTreeInstanceIdsExcludingSlotDescendants(
-      fragmentInstances,
-      child.value
-    )) {
-      copiedRootInstanceIds.add(instanceId);
-    }
-  }
-
-  const preservedChildIds = new Set<Instance["id"]>();
-  for (const instance of fragment.instances) {
-    for (const child of instance.children) {
-      if (
-        child.type === "id" &&
-        copiedRootInstanceIds.has(child.value) === false
-      ) {
-        preservedChildIds.add(child.value);
-      }
-    }
-  }
-
-  const dropTargetSelector =
-    getPortalFragmentSelector(instances, insertTarget.parentSelector) ??
-    insertTarget.parentSelector;
-  for (const instanceId of dropTargetSelector) {
-    if (preservedChildIds.has(instanceId)) {
-      return;
-    }
-  }
-
-  return insertTarget;
-};
 
 const setDifference = <Item>(current: Set<Item>, other: Set<Item>) => {
   const result = new Set<Item>(current);
@@ -746,35 +621,39 @@ export const extractWebstudioFragment = (
         }
       }
     }
-    const rootStyleSourceSelection =
-      styleSourceSelections.get(ROOT_INSTANCE_ID);
-    const rootLocalStyleSourceIds = new Set(
-      getRootLocalStyleSourceIds({ styleSources, styleSourceSelections })
-    );
-    const referencedRootKeyframes = Array.from(styles.values()).filter(
-      (styleDecl) =>
-        rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
-        isKeyframesDecl(styleDecl) &&
-        referencedKeyframeNames.has(getKeyframesName(styleDecl.property))
-    );
-    if (referencedRootKeyframes.length > 0) {
-      const rootKeyframeStyleSourceIds = new Set(
-        referencedRootKeyframes.map(({ styleSourceId }) => styleSourceId)
+    if (referencedKeyframeNames.size > 0) {
+      const rootStyleSourceSelection =
+        styleSourceSelections.get(ROOT_INSTANCE_ID);
+      const rootLocalStyleSourceIds = new Set(
+        getRootLocalStyleSourceIds({ styleSources, styleSourceSelections })
       );
-      const rootSelection = rootStyleSourceSelection!;
-      fragmentStyleSourceSelections.push({
-        instanceId: ROOT_INSTANCE_ID,
-        values: rootSelection.values.filter((id) =>
-          rootKeyframeStyleSourceIds.has(id)
-        ),
-      });
-      for (const styleSourceId of rootKeyframeStyleSourceIds) {
-        const styleSource = styleSources.get(styleSourceId);
-        if (styleSource !== undefined) {
-          fragmentStyleSources.set(styleSourceId, styleSource);
+      if (rootLocalStyleSourceIds.size > 0) {
+        const referencedRootKeyframes = Array.from(styles.values()).filter(
+          (styleDecl) =>
+            rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
+            isKeyframesDecl(styleDecl) &&
+            referencedKeyframeNames.has(getKeyframesName(styleDecl.property))
+        );
+        if (referencedRootKeyframes.length > 0) {
+          const rootKeyframeStyleSourceIds = new Set(
+            referencedRootKeyframes.map(({ styleSourceId }) => styleSourceId)
+          );
+          const rootSelection = rootStyleSourceSelection!;
+          fragmentStyleSourceSelections.push({
+            instanceId: ROOT_INSTANCE_ID,
+            values: rootSelection.values.filter((id) =>
+              rootKeyframeStyleSourceIds.has(id)
+            ),
+          });
+          for (const styleSourceId of rootKeyframeStyleSourceIds) {
+            const styleSource = styleSources.get(styleSourceId);
+            if (styleSource !== undefined) {
+              fragmentStyleSources.set(styleSourceId, styleSource);
+            }
+          }
+          fragmentStyles.push(...referencedRootKeyframes);
         }
       }
-      fragmentStyles.push(...referencedRootKeyframes);
     }
   }
 
@@ -918,25 +797,19 @@ const insertFragmentBreakpointsMutable = ({
   return { mergedBreakpointIds, didMergeBreakpointsDueToLimit };
 };
 
-const buildFragmentInsertionBreakpointIds = ({
+export const buildFragmentInsertionBreakpointIds = ({
   fragmentBreakpoints,
   targetBreakpoints,
 }: {
-  fragmentBreakpoints: WebstudioFragment["breakpoints"];
+  fragmentBreakpoints: readonly Breakpoint[];
   targetBreakpoints: Breakpoints;
 }) => {
   let generatedIdIndex = 0;
   return insertFragmentBreakpointsMutable({
-    fragment: { breakpoints: fragmentBreakpoints },
+    fragment: { breakpoints: [...fragmentBreakpoints] },
     breakpoints: new Map(targetBreakpoints),
     createId: () => `conflict-detection-breakpoint-${generatedIdIndex++}`,
   }).mergedBreakpointIds;
-};
-
-export const fragmentTesting = {
-  getFragmentInstancesData,
-  insertFragmentAssetsMutable,
-  insertFragmentBreakpointsMutable,
 };
 
 export const insertWebstudioFragmentCopy = ({
@@ -1332,54 +1205,6 @@ export const insertWebstudioFragmentCopy = ({
   return { ...newDataIds, didMergeBreakpointsDueToLimit };
 };
 
-export const copyWebstudioFragmentMutable = ({
-  data,
-  fragment,
-  targetInstanceId,
-  projectId,
-  conflictResolution,
-  onBreakpointLimitMerge,
-  createId,
-}: {
-  data: Omit<WebstudioData, "pages">;
-  fragment: WebstudioFragment;
-  targetInstanceId: Instance["id"];
-  projectId: string;
-  conflictResolution?: ConflictResolution;
-  onBreakpointLimitMerge?: () => void;
-  createId?: () => string;
-}) =>
-  insertWebstudioFragmentCopy({
-    data,
-    fragment,
-    availableVariables: findAvailableVariables({
-      ...data,
-      startingInstanceId: targetInstanceId,
-    }),
-    projectId,
-    conflictResolution,
-    onBreakpointLimitMerge,
-    createId,
-  });
-
-export const mapFragmentChildrenToCopiedChildren = ({
-  children,
-  newInstanceIds,
-}: {
-  children: Instance["children"];
-  newInstanceIds: Map<Instance["id"], Instance["id"]>;
-}): Instance["children"] =>
-  children.reduce<Instance["children"]>((mappedChildren, child) => {
-    if (child.type !== "id") {
-      mappedChildren.push(child);
-      return mappedChildren;
-    }
-    mappedChildren.push({
-      type: "id",
-      value: newInstanceIds.get(child.value) ?? child.value,
-    });
-    return mappedChildren;
-  }, []);
 export const detectFragmentTokenConflicts = ({
   fragment,
   targetData,
@@ -1410,7 +1235,7 @@ export const detectFragmentRootStyleConflicts = ({
 }: {
   fragment: WebstudioFragment;
   targetData: WebstudioData;
-}) => {
+}): RootStyleConflict[] => {
   const mergedBreakpointIds = buildFragmentInsertionBreakpointIds({
     fragmentBreakpoints: fragment.breakpoints,
     targetBreakpoints: targetData.breakpoints,

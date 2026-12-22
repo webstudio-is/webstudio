@@ -14,7 +14,7 @@ import {
   ambiguousFormClipboardMessage,
   hasAmbiguousFormInstance,
 } from "../fragment-identity";
-import { getFragmentKeyframesValidationIssues } from "../style-copy";
+import { getFragmentKeyframesValidationIssues } from "../fragment-validation";
 
 export type PageCopyData = {
   page: Page;

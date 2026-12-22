@@ -30,11 +30,15 @@ export type RootStyleConflictDialogConflict = Pick<
 };
 
 const createAssetDisplayTransformer =
-  (assetNames?: ReadonlyMap<string, string>): TransformValue =>
+  (
+    assetNames?: ReadonlyMap<string, string>,
+    fallbackAssetNames?: ReadonlyMap<string, string>
+  ): TransformValue =>
   (value) => {
     if (value.type === "image" && value.value.type === "asset") {
       const assetId = value.value.value;
-      const assetName = assetNames?.get(assetId) ?? assetId;
+      const assetName =
+        assetNames?.get(assetId) ?? fallbackAssetNames?.get(assetId) ?? assetId;
       return { type: "unparsed", value: `asset(${assetName})` };
     }
     return undefined;
@@ -93,7 +97,7 @@ type ShowRootStyleConflictDialog = {
   ): Promise<RootStyleConflictDialogResult>;
   (
     conflicts: RootStyleConflictDialogConflict[],
-    options: { allowKeepBoth: true; source?: RootStyleConflictDialogSource }
+    options: { allowKeepBoth: boolean; source?: RootStyleConflictDialogSource }
   ): Promise<FragmentRootStyleConflictDialogResult>;
 };
 
@@ -174,7 +178,9 @@ export const RootStyleConflictDialog = () => {
             incomingBreakpointLabel,
             incomingAssetNames,
           }) => {
-            const property = hyphenateProperty(incomingStyle.property);
+            const property = isKeyframesProperty(incomingStyle.property)
+              ? incomingStyle.property
+              : hyphenateProperty(incomingStyle.property);
             const state =
               incomingStyle.state === undefined
                 ? ""
@@ -185,7 +191,8 @@ export const RootStyleConflictDialog = () => {
                 ? `${breakpointLabel} → ${incomingBreakpointLabel}`
                 : breakpointLabel;
             const incomingTransformValue = createAssetDisplayTransformer(
-              incomingAssetNames ?? existingAssetNames
+              incomingAssetNames,
+              existingAssetNames
             );
             return `${property} (${breakpointSummary}${state}): ${toValue(existingStyle.value, existingTransformValue)} → ${toValue(incomingStyle.value, incomingTransformValue)}`;
           }

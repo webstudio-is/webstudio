@@ -6,10 +6,11 @@ import {
   isKeyframesProperty,
   isStatelessKeyframesState,
   isValidKeyframesName,
+  resolveKeyframeStops,
+  serializeKeyframesValue,
   toKeyframesProperty,
 } from "./keyframes";
 import { createRegularStyleSheet } from "./create-style-sheet";
-import { hyphenateProperty } from "./to-property";
 import { toValue } from "./to-value";
 import { isValidKeyframesName as runtimeIsValidKeyframesName } from "../runtime";
 import { styleValue, type KeyframesValue } from "../schema";
@@ -21,7 +22,6 @@ describe("keyframes helpers", () => {
     expect(isKeyframesProperty(property)).toBe(true);
     expect(isKeyframesProperty("animation-name")).toBe(false);
     expect(getKeyframesName(property)).toBe("fadeIn");
-    expect(hyphenateProperty(property)).toBe(property);
     expect(isStatelessKeyframesState(undefined)).toBe(true);
     expect(isStatelessKeyframesState("")).toBe(true);
     expect(isStatelessKeyframesState(":hover")).toBe(false);
@@ -247,6 +247,264 @@ describe("keyframes helpers", () => {
     sheet.setKeyframesRule("k", "anchored", value, "base");
     expect(sheet.cssText).toBe(
       `@keyframes anchored {\n  0% {\n    opacity: 0.5\n  }\n  100% {\n    opacity: 1\n  }\n}`
+    );
+  });
+});
+
+describe("resolveKeyframeStops", () => {
+  test("resolves offsets, skips invalid stops, filters nested keyframes, and hyphenates preserving order", () => {
+    const stops = resolveKeyframeStops([
+      {
+        offset: Number.NaN,
+        styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+      },
+      {
+        styles: {
+          transform: { type: "unparsed", value: "scale(1)" },
+          backgroundColor: { type: "keyword", value: "red" },
+          "--customOffset": { type: "unit", unit: "px", value: 4 },
+          "@keyframes nested": { type: "unparsed", value: "bad" },
+          color: { type: "keyframes", value: [] },
+        },
+      },
+      {
+        offset: 1.5,
+        styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+      },
+      {
+        styles: {},
+      },
+    ]);
+
+    expect(stops).toEqual([
+      {
+        offset: 0,
+        offsetLabel: "0%",
+        declarations: [
+          ["transform", { type: "unparsed", value: "scale(1)" }],
+          ["background-color", { type: "keyword", value: "red" }],
+          ["--customOffset", { type: "unit", unit: "px", value: 4 }],
+        ],
+      },
+      {
+        offset: 1,
+        offsetLabel: "100%",
+        declarations: [],
+      },
+    ]);
+  });
+});
+
+describe("serializeKeyframesValue", () => {
+  test("serializes explicit, inferred, and mixed offsets", () => {
+    expect(
+      serializeKeyframesValue(
+        {
+          type: "keyframes",
+          value: [
+            { styles: { opacity: { type: "unit", unit: "number", value: 0 } } },
+            {
+              styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+            },
+            { styles: { opacity: { type: "unit", unit: "number", value: 1 } } },
+          ],
+        },
+        toValue
+      )
+    ).toBe("0% { opacity: 0 } 50% { opacity: 0.5 } 100% { opacity: 1 }");
+
+    expect(
+      serializeKeyframesValue(
+        {
+          type: "keyframes",
+          value: [
+            { styles: { opacity: { type: "unit", unit: "number", value: 1 } } },
+          ],
+        },
+        toValue
+      )
+    ).toBe("100% { opacity: 1 }");
+
+    expect(
+      serializeKeyframesValue(
+        {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+            },
+            {
+              offset: 0.3334,
+              styles: {
+                opacity: { type: "unit", unit: "number", value: 0.3 },
+              },
+            },
+            {
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+        toValue
+      )
+    ).toBe("0% { opacity: 0 } 33.34% { opacity: 0.3 } 100% { opacity: 1 }");
+  });
+
+  test("hyphenates, sorts, filters nested keyframes, and delegates value serialization", () => {
+    const value = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            transform: { type: "unparsed", value: "scale(1)" },
+            backgroundColor: { type: "keyword", value: "red" },
+            "--customOffset": { type: "unit", unit: "px", value: 4 },
+            "@keyframes nested": { type: "unparsed", value: "bad" },
+            color: { type: "keyframes", value: [] },
+          },
+        },
+      ],
+    } as unknown as KeyframesValue;
+
+    expect(serializeKeyframesValue(value, toValue)).toBe(
+      "0% { --customOffset: 4px; background-color: red; transform: scale(1) }"
+    );
+    expect(toValue(value)).toBe(
+      "0% { --customOffset: 4px; background-color: red; transform: scale(1) }"
+    );
+
+    const imageValue: KeyframesValue = {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            backgroundImage: {
+              type: "image",
+              value: { type: "asset", value: "hero-id" },
+            },
+          },
+        },
+      ],
+    };
+    const transform = (styleVal: Parameters<typeof toValue>[0]) => {
+      if (styleVal?.type === "image" && styleVal.value.type === "asset") {
+        return {
+          type: "image" as const,
+          value: {
+            type: "url" as const,
+            url: `/assets/${styleVal.value.value}.png`,
+          },
+        };
+      }
+    };
+    expect(toValue(imageValue, transform)).toBe(
+      '0% { background-image: url("/assets/hero-id.png") }'
+    );
+  });
+
+  test("skips invalid offsets without anchoring inferred offsets", () => {
+    const value: KeyframesValue = {
+      type: "keyframes",
+      value: [
+        {
+          offset: Number.NaN,
+          styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+        },
+        {
+          offset: -0.1,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.1 } },
+        },
+        {
+          styles: { opacity: { type: "unit", unit: "number", value: 0.2 } },
+        },
+        {
+          offset: Number.POSITIVE_INFINITY,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+        },
+        {
+          offset: Number.NEGATIVE_INFINITY,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.6 } },
+        },
+        {
+          offset: 1.5,
+          styles: { opacity: { type: "unit", unit: "number", value: 0.8 } },
+        },
+        {
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    };
+
+    expect(serializeKeyframesValue(value, toValue)).toBe(
+      "0% { opacity: 0.2 } 100% { opacity: 1 }"
+    );
+
+    expect(
+      serializeKeyframesValue(
+        {
+          type: "keyframes",
+          value: [
+            {
+              offset: Number.NaN,
+              styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+            },
+            {
+              offset: 2,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+        toValue
+      )
+    ).toBe("");
+  });
+
+  test("handles empty stops, filtered-only stops, empty keyframes, and hidden values", () => {
+    expect(
+      serializeKeyframesValue({ type: "keyframes", value: [] }, toValue)
+    ).toBe("");
+
+    expect(
+      serializeKeyframesValue(
+        {
+          type: "keyframes",
+          hidden: true,
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+            },
+          ],
+        },
+        toValue
+      )
+    ).toBe("");
+
+    const emptyAndFilteredStops = {
+      type: "keyframes",
+      value: [
+        { offset: 0, styles: {} },
+        {
+          offset: 0.5,
+          styles: {
+            "@keyframes nested": { type: "unparsed", value: "bad" },
+            color: { type: "keyframes", value: [] },
+          },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    } as unknown as KeyframesValue;
+
+    expect(serializeKeyframesValue(emptyAndFilteredStops, toValue)).toBe(
+      "0% {} 50% {} 100% { opacity: 1 }"
+    );
+    expect(toValue(emptyAndFilteredStops)).toBe(
+      "0% {} 50% {} 100% { opacity: 1 }"
     );
   });
 });

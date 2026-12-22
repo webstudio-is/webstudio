@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { MediaRule, PlaintextRule } from "./rules";
+import { KeyframesRule, MediaRule, PlaintextRule } from "./rules";
+import { toValue } from "./to-value";
+import type { KeyframesValue } from "../schema";
 
 describe("MediaRule with custom conditions", () => {
   test.each([
@@ -148,5 +150,97 @@ describe("MediaRule with custom conditions", () => {
     expect(css).not.toContain("min-width");
     expect(css).not.toContain("max-width");
     expect(css).not.toContain("orientation");
+  });
+});
+
+describe("KeyframesRule", () => {
+  test("renders indented @keyframes CSS with mergeStyles, prefixStyles, and transformValue", () => {
+    const value: KeyframesValue = {
+      type: "keyframes",
+      value: [
+        {
+          styles: {
+            backdropFilter: { type: "unparsed", value: "blur(4px)" },
+            marginTop: { type: "unit", unit: "px", value: 8 },
+            marginRight: { type: "unit", unit: "px", value: 8 },
+            marginBottom: { type: "unit", unit: "px", value: 8 },
+            marginLeft: { type: "unit", unit: "px", value: 8 },
+            backgroundImage: {
+              type: "image",
+              value: { type: "asset", value: "hero" },
+            },
+          },
+        },
+        {
+          styles: {},
+        },
+      ],
+    };
+
+    const transformValue = (styleVal: Parameters<typeof toValue>[0]) => {
+      if (styleVal?.type === "image" && styleVal.value.type === "asset") {
+        return {
+          type: "image" as const,
+          value: { type: "url" as const, url: `/assets/${styleVal.value.value}.png` },
+        };
+      }
+    };
+
+    const rule = new KeyframesRule("blurPop", value);
+    expect(rule.toString({ indent: 2, transformValue })).toBe(
+      [
+        "  @keyframes blurPop {",
+        "    0% {",
+        "      -webkit-backdrop-filter: blur(4px);",
+        "      backdrop-filter: blur(4px);",
+        '      background-image: url("/assets/hero.png");',
+        "      margin: 8px",
+        "    }",
+        "    100% {}",
+        "  }",
+      ].join("\n")
+    );
+
+    // Compact toValue serialization keeps unmerged, unprefixed, sorted stop declarations.
+    expect(toValue(value, transformValue)).toBe(
+      '0% { backdrop-filter: blur(4px); background-image: url("/assets/hero.png"); margin-bottom: 8px; margin-left: 8px; margin-right: 8px; margin-top: 8px } 100% {}'
+    );
+  });
+
+  test("handles empty stops, all-invalid stops, hidden values, and invalid names", () => {
+    expect(
+      new KeyframesRule("emptyAnim", { type: "keyframes", value: [] }).toString()
+    ).toBe("@keyframes emptyAnim {}");
+
+    expect(
+      new KeyframesRule("onlyInvalid", {
+        type: "keyframes",
+        value: [
+          {
+            offset: Number.NaN,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 2,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      }).toString({ indent: 2 })
+    ).toBe("  @keyframes onlyInvalid {}");
+
+    expect(
+      new KeyframesRule("hiddenAnim", {
+        type: "keyframes",
+        hidden: true,
+        value: [{ offset: 0, styles: {} }],
+      }).toString()
+    ).toBe("");
+
+    expect(
+      new KeyframesRule("bad name", {
+        type: "keyframes",
+        value: [{ offset: 0, styles: {} }],
+      }).toString()
+    ).toBe("");
   });
 });

@@ -306,6 +306,9 @@ export const AnimationsSelect = ({
           <Grid ref={sortableRefCallback}>
             {value.animations.map((animation, index) => {
               const isEnabled = isAnimationEnabled(animation.enabled) ?? true;
+              const toggleEnabledLabel = isEnabled
+                ? "Disable animation at breakpoint"
+                : "Enable animation at breakpoint";
 
               return (
                 <FloatingPanel
@@ -366,14 +369,9 @@ export const AnimationsSelect = ({
                     id={String(index)}
                     buttons={
                       <>
-                        <Tooltip
-                          content={
-                            isEnabled
-                              ? "Disable animation at breakpoint"
-                              : "Enable animation at breakpoint"
-                          }
-                        >
+                        <Tooltip content={toggleEnabledLabel}>
                           <SmallToggleButton
+                            aria-label={toggleEnabledLabel}
                             pressed={!isEnabled}
                             onPressedChange={() => {
                               const enabledMap = new Map(animation.enabled);
@@ -408,6 +406,7 @@ export const AnimationsSelect = ({
                         </Tooltip>
 
                         <SmallIconButton
+                          aria-label="Delete animation"
                           variant="destructive"
                           tabIndex={-1}
                           icon={<MinusIcon />}

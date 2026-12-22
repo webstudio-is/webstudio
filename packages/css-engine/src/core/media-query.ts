@@ -36,6 +36,7 @@ type Token =
   | { type: "comma"; text: "," }
   | { type: "colon"; text: ":" }
   | { type: "ident"; text: string }
+  | { type: "string"; text: string }
   | { type: "other"; text: string };
 
 const STANDARD_MEDIA_TYPES = new Set(["all", "screen", "print", "speech"]);
@@ -178,6 +179,15 @@ const tokenize = (input: string): Token[] | undefined => {
       while (index < input.length) {
         const current = input[index];
         if (current === "\\") {
+          const next = input[index + 1];
+          if (next === "\r" && input[index + 2] === "\n") {
+            index += 3;
+            continue;
+          }
+          if (next === "\n" || next === "\r" || next === "\f") {
+            index += 2;
+            continue;
+          }
           const escapedEnd = readEscape(input, index);
           if (escapedEnd === undefined) {
             return undefined;
@@ -198,7 +208,7 @@ const tokenize = (input: string): Token[] | undefined => {
       if (!closed) {
         return undefined;
       }
-      tokens.push({ type: "other", text: input.slice(start, index) });
+      tokens.push({ type: "string", text: input.slice(start, index) });
       continue;
     }
 
@@ -600,19 +610,20 @@ const parseSingleMediaQuery = (
   return { modifier, mediaType, condition };
 };
 
-const tryParseMediaQueryList = (
-  query: string
-): MediaQueryNode[] | undefined => {
-  const tokens = tokenize(query);
-  if (tokens === undefined || tokens.length === 0) {
-    return undefined;
-  }
-
+const splitTopLevelTokens = (
+  tokens: readonly Token[],
+  isSeparator: (
+    token: Token,
+    index: number,
+    allTokens: readonly Token[]
+  ) => boolean
+): Token[][] | undefined => {
   const segments: Token[][] = [];
   let current: Token[] = [];
   let depth = 0;
 
-  for (const token of tokens) {
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
     if (token.type === "lparen") {
       depth += 1;
       current.push(token);
@@ -622,7 +633,7 @@ const tryParseMediaQueryList = (
         return undefined;
       }
       current.push(token);
-    } else if (token.type === "comma" && depth === 0) {
+    } else if (depth === 0 && isSeparator(token, index, tokens)) {
       segments.push(current);
       current = [];
     } else {
@@ -634,6 +645,19 @@ const tryParseMediaQueryList = (
     return undefined;
   }
   segments.push(current);
+  return segments;
+};
+
+const tryParseMediaQueryListTokens = (
+  tokens: readonly Token[]
+): MediaQueryNode[] | undefined => {
+  const segments = splitTopLevelTokens(
+    tokens,
+    (token) => token.type === "comma"
+  );
+  if (segments === undefined) {
+    return undefined;
+  }
 
   const queries: MediaQueryNode[] = [];
   for (const segment of segments) {
@@ -646,55 +670,23 @@ const tryParseMediaQueryList = (
   return queries;
 };
 
-const tryParseBareAndFeatures = (
-  condition: string
-): { queries: MediaQueryNode[]; formatted: string } | undefined => {
-  const tokens = tokenize(condition);
-  if (tokens === undefined || tokens.length === 0) {
-    return undefined;
-  }
-
-  const segments: Token[][] = [];
-  let current: Token[] = [];
-  let depth = 0;
-
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token.type === "lparen") {
-      depth += 1;
-      current.push(token);
-      continue;
-    }
-    if (token.type === "rparen") {
-      depth -= 1;
-      if (depth < 0) {
-        return undefined;
-      }
-      current.push(token);
-      continue;
-    }
-    if (
-      depth === 0 &&
+const tryParseBareAndFeaturesTokens = (
+  tokens: readonly Token[]
+): MediaQueryNode[] | undefined => {
+  const segments = splitTopLevelTokens(
+    tokens,
+    (token, index, allTokens) =>
       token.type === "ident" &&
       token.text.toLowerCase() === "and" &&
-      tokens[index - 1]?.type === "whitespace" &&
-      (tokens[index + 1] === undefined ||
-        tokens[index + 1].type === "whitespace")
-    ) {
-      segments.push(current);
-      current = [];
-      continue;
-    }
-    current.push(token);
-  }
-
-  if (depth !== 0 || segments.length === 0) {
+      allTokens[index - 1]?.type === "whitespace" &&
+      (allTokens[index + 1] === undefined ||
+        allTokens[index + 1].type === "whitespace")
+  );
+  if (segments === undefined || segments.length < 2) {
     return undefined;
   }
-  segments.push(current);
 
   const operands: MediaConditionNode[] = [];
-  const formattedParts: string[] = [];
 
   for (const rawSegment of segments) {
     const trimmed = trimWhitespaceTokens(rawSegment);
@@ -707,7 +699,6 @@ const tryParseBareAndFeatures = (
         return undefined;
       }
       operands.push(parsed.node);
-      formattedParts.push(serializeTokenSlice(trimmed));
       continue;
     }
     const feature = parseMediaFeatureOrRaw(trimmed);
@@ -721,23 +712,19 @@ const tryParseBareAndFeatures = (
       return undefined;
     }
     operands.push(feature);
-    formattedParts.push(serializeMediaFeature(feature.name, feature.value));
   }
 
-  return {
-    queries: [
-      {
-        modifier: null,
-        mediaType: null,
-        condition: {
-          type: "logical",
-          operator: "and",
-          operands,
-        },
+  return [
+    {
+      modifier: null,
+      mediaType: null,
+      condition: {
+        type: "logical",
+        operator: "and",
+        operands,
       },
-    ],
-    formatted: formattedParts.join(" and "),
-  };
+    },
+  ];
 };
 
 export const serializeMediaFeature = (
@@ -755,7 +742,11 @@ export const parseMediaQueryCondition = (
   if (normalized === "") {
     return undefined;
   }
-  const direct = tryParseMediaQueryList(normalized);
+  const tokens = tokenize(normalized);
+  if (tokens === undefined || tokens.length === 0) {
+    return undefined;
+  }
+  const direct = tryParseMediaQueryListTokens(tokens);
   if (direct !== undefined) {
     if (direct.length === 1) {
       const [onlyQuery] = direct;
@@ -765,21 +756,43 @@ export const parseMediaQueryCondition = (
         onlyQuery.mediaType !== null &&
         STANDARD_MEDIA_TYPES.has(onlyQuery.mediaType.toLowerCase()) === false
       ) {
-        const wrapped = tryParseMediaQueryList(`(${normalized})`);
-        if (wrapped !== undefined) {
-          return { queries: wrapped, wrappedAsFeature: true };
-        }
+        return {
+          queries: [
+            {
+              modifier: null,
+              mediaType: null,
+              condition: {
+                type: "feature",
+                name: onlyQuery.mediaType,
+                value: null,
+              },
+            },
+          ],
+          wrappedAsFeature: true,
+        };
       }
     }
     return { queries: direct, wrappedAsFeature: false };
   }
-  const wrapped = tryParseMediaQueryList(`(${normalized})`);
-  if (wrapped !== undefined) {
-    return { queries: wrapped, wrappedAsFeature: true };
-  }
-  const bareAnd = tryParseBareAndFeatures(normalized);
+  const bareAnd = tryParseBareAndFeaturesTokens(tokens);
   if (bareAnd !== undefined) {
-    return { queries: bareAnd.queries, wrappedAsFeature: true };
+    return {
+      queries: bareAnd,
+      wrappedAsFeature: true,
+    };
+  }
+  const wrappedFeature = parseMediaFeatureOrRaw(tokens);
+  if (wrappedFeature !== undefined) {
+    return {
+      queries: [
+        {
+          modifier: null,
+          mediaType: null,
+          condition: wrappedFeature,
+        },
+      ],
+      wrappedAsFeature: true,
+    };
   }
   return undefined;
 };
@@ -864,16 +877,12 @@ export const formatMediaRuleQuery = (
   if (normalizedMediaType === "not all") {
     return "not all";
   }
-  if (normalizedMediaType === "all" && isStandaloneMediaQueryList(condition)) {
-    return condition;
-  }
-  const normalized = condition.trim();
   const parsed = parseMediaQueryCondition(condition);
-  if (
-    normalizedMediaType !== "all" &&
-    parsed !== undefined &&
-    !parsed.wrappedAsFeature
-  ) {
+  if (parsed !== undefined && !parsed.wrappedAsFeature) {
+    if (normalizedMediaType === "all") {
+      return condition;
+    }
+    const normalized = condition.trim();
     if (parsed.queries.length === 1) {
       const [onlyQuery] = parsed.queries;
       if (onlyQuery.mediaType === null) {
@@ -903,16 +912,15 @@ export const formatMediaRuleQuery = (
       )
       .join(", ");
   }
-  if (
-    tryParseMediaQueryList(normalized) === undefined &&
-    tryParseMediaQueryList(`(${normalized})`) === undefined
-  ) {
-    const bareAnd = tryParseBareAndFeatures(normalized);
-    if (bareAnd !== undefined) {
-      return normalizedMediaType === "all"
-        ? bareAnd.formatted
-        : `${normalizedMediaType} and ${bareAnd.formatted}`;
-    }
+  const bareCondition =
+    parsed?.wrappedAsFeature && parsed.queries.length === 1
+      ? parsed.queries[0].condition
+      : null;
+  if (bareCondition?.type === "logical") {
+    const formatted = serializeMediaConditionAfterAnd(bareCondition);
+    return normalizedMediaType === "all"
+      ? formatted
+      : `${normalizedMediaType} and ${formatted}`;
   }
   return `${normalizedMediaType} and (${condition})`;
 };

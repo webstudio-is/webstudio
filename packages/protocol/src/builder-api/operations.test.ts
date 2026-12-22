@@ -4,6 +4,7 @@ import * as protocol from "../index";
 import {
   getPublicApiOperation,
   getPublicApiOperationPath,
+  publicApiOperationRequiresServerSupport,
   publicApiOperations,
 } from "./operations";
 import { serverOnlyRouterOperationMetadata } from "./__generated__/server-only-router-operation-metadata";
@@ -403,5 +404,19 @@ describe("public api operation catalog", () => {
     expect(projectSettingsSchema).not.toContain('"emailSubject"');
     expect(projectSettingsSchema).not.toContain('"emailBody"');
     expect(projectSettingsSchema).not.toContain('"emailConfirmationSubject"');
+  });
+
+  test("requires negotiated server support for insert-html alongside other insert mutations", () => {
+    for (const command of [
+      "insert-component",
+      "insert-collection",
+      "insert-fragment",
+      "insert-html",
+    ]) {
+      expect(
+        publicApiOperationRequiresServerSupport(getPublicApiOperation(command)),
+        command
+      ).toBe(true);
+    }
   });
 });

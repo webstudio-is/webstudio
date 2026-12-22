@@ -21,7 +21,6 @@ import {
 } from "@webstudio-is/sdk";
 import { $instances, $pages } from "~/shared/sync/data-stores";
 import { getInstanceLabel } from "~/builder/shared/instance-label";
-import { buildInstancePath } from "~/shared/instance-utils/lookup";
 import {
   $commandContent,
   $commandSearch,
@@ -40,7 +39,6 @@ import { getPageDisplayName } from "~/builder/features/pages/page-utils";
 export type InstanceOption = {
   label: string;
   id: string;
-  path: string[];
   pageName: string;
   terms: string[];
 };
@@ -75,29 +73,22 @@ export const InstanceList = ({
     if (!instance || !pages) {
       continue;
     }
-    if (instance.id === ROOT_INSTANCE_ID) {
-      const label = getInstanceLabel(instance);
-      usedInInstances.push({
-        label,
-        id: instance.id,
-        path: [label],
-        pageName: "",
-        terms: [...(searchTermsByInstanceId?.get(instance.id) ?? [])],
-      });
-      continue;
+    let pageName = "";
+    if (instance.id !== ROOT_INSTANCE_ID) {
+      const awareness = findPageAndSelectorByInstanceId(
+        pages,
+        instances,
+        instanceId
+      );
+      const page = getPageById(pages, awareness.pageId);
+      if (page !== undefined) {
+        pageName = getPageDisplayName(page);
+      }
     }
-    const path = buildInstancePath(instanceId, pages, instances);
-    const awareness = findPageAndSelectorByInstanceId(
-      pages,
-      instances,
-      instanceId
-    );
-    const page = getPageById(pages, awareness.pageId);
     usedInInstances.push({
       label: getInstanceLabel(instance),
       id: instance.id,
-      path,
-      pageName: page === undefined ? "" : getPageDisplayName(page),
+      pageName,
       terms: [...(searchTermsByInstanceId?.get(instance.id) ?? [])],
     });
   }
@@ -124,14 +115,13 @@ export const InstanceList = ({
   const trimmedSearch = search.trim();
   const trimmedDefaultSearch = defaultSearch?.trim() ?? "";
   let effectiveSearch = trimmedSearch;
-  if (trimmedDefaultSearch.length > 0) {
-    if (trimmedSearch === trimmedDefaultSearch) {
-      effectiveSearch = "";
-    } else if (trimmedSearch.startsWith(trimmedDefaultSearch)) {
-      const remainder = trimmedSearch.slice(trimmedDefaultSearch.length);
-      if (/^[\s,]/.test(remainder)) {
-        effectiveSearch = remainder.replace(/^[\s,]+/, "");
-      }
+  if (
+    trimmedDefaultSearch.length > 0 &&
+    trimmedSearch.startsWith(trimmedDefaultSearch)
+  ) {
+    const remainder = trimmedSearch.slice(trimmedDefaultSearch.length);
+    if (remainder.length === 0 || /^[\s,]/.test(remainder)) {
+      effectiveSearch = remainder.replace(/^[\s,]+/, "");
     }
   }
   // prevent searching when value is empty or matches the initial context filter
@@ -211,23 +201,20 @@ export const showInstance = (
 ) => {
   if (instanceId === ROOT_INSTANCE_ID) {
     selectInstance([ROOT_INSTANCE_ID]);
-    if (panel !== undefined) {
-      $activeInspectorPanel.set(panel);
+  } else {
+    const instances = $instances.get();
+    const pagesData = $pages.get();
+    if (pagesData === undefined) {
+      return;
     }
-    return;
+    const { pageId, instanceSelector } = findPageAndSelectorByInstanceId(
+      pagesData,
+      instances,
+      instanceId
+    );
+    $selectedPageId.set(pageId);
+    selectInstance(instanceSelector);
   }
-  const instances = $instances.get();
-  const pagesData = $pages.get();
-  if (pagesData === undefined) {
-    return;
-  }
-  const { pageId, instanceSelector } = findPageAndSelectorByInstanceId(
-    pagesData,
-    instances,
-    instanceId
-  );
-  $selectedPageId.set(pageId);
-  selectInstance(instanceSelector);
   if (panel !== undefined) {
     $activeInspectorPanel.set(panel);
   }

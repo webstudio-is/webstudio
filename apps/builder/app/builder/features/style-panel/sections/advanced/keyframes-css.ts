@@ -17,7 +17,6 @@ import {
   isValidKeyframesName,
   toKeyframesProperty,
   toValue,
-  type CssProperty,
   type KeyframesProperty,
   type KeyframesValue,
   type StyleValue,
@@ -113,7 +112,7 @@ export const formatKeyframesRule = (
       )
       .map(
         ([styleProperty, styleValue]) =>
-          `    ${hyphenateProperty(styleProperty as CssProperty)}: ${toValue(styleValue)};`
+          `    ${hyphenateProperty(styleProperty)}: ${toValue(styleValue)};`
       )
       .join("\n");
     const offsetLabel = formatKeyframeOffset(offset);

@@ -39,13 +39,13 @@ While the server is running, stdout is reserved for MCP JSON-RPC messages. Do no
 
 Use `copy-design-token` with `tokenId` to get a transfer payload. Pass that payload as `data` to `paste-design-token` in the target project. Set `instanceId` to attach the new token to an instance; without it, paste creates the token without attaching it. Each paste creates the next numbered copy. Image and font assets transfer when both projects use the same Webstudio origin.
 
-The same commands transfer all three style source types. Call `copy-design-token` with `styleSourceId` and `sourceType` set to `token`, `tag`, or `local`. The older `tokenId` input still copies a Token. Pass the returned `data` to `paste-design-token`; the payload identifies its source type. A Tag style merges into the matching global tag. A Local style merges into the Local source of the supplied `instanceId`, creating that source if needed. Pasted declarations replace matching properties, states, and breakpoints; other styles remain.
+The same commands transfer all three style source types. Call `copy-design-token` with `styleSourceId` and `sourceType` set to `token`, `tag`, or `local`. The older `tokenId` input still copies a Token. Pass the returned `data` to `paste-design-token`; the payload identifies its source type. A Tag style merges into the matching global tag. A Local style merges into the Local source of the supplied `instanceId`, creating that source if needed. Pasted declarations replace matching properties, states, and breakpoints; other styles remain. Referenced Global Root `@keyframes` are included automatically: identical definitions are reused, and differing definitions are renamed to avoid overwriting existing root keyframes.
 
 ### Copy a page between projects
 
 Link the source project in a separate directory using a share link with view,
 copy, and API access. Use `copy-page` from the destination project with build and API
-access. Pass the linked `sourceProjectId` and the `sourcePage` ID or path.
+access. Pass the linked `sourceProjectId` and the `sourcePage` ID or path. When Global Root styles or `@keyframes` conflict, pass `rootStyleConflictResolution` (`"ours"` to keep destination definitions or `"theirs"` to use incoming definitions).
 
 Use `dryRun:true` to check conflicts and compatibility before copying. The
 command reads source documents to discover dependencies. It writes no
@@ -189,7 +189,7 @@ Rules:
 - Inside the Webstudio monorepo, replace `webstudio` in the examples above with `node packages/cli/local.js`, for example `node packages/cli/local.js meta.index`.
 - For a simple authored/styled section, run `meta.index`, then `meta.get-more-tools '{"tools":["insert-fragment"]}'`, then `insert-fragment`. Do not grep source files, dump full MCP resources, or write parser scripts first.
 - In `insert-fragment` JSX, use ``ws:style={css`...`}`` for Webstudio-native CSS, or use React-style object syntax such as `style={{ padding: 24 }}` when that is simpler. Both forms create editable Webstudio style data.
-- `css` templates accept declarations and `@media` rules. Do not put `@keyframes` rules, selectors, or unsupported at-rules such as `@import` or `@supports` inside them; inspect existing Global Root (`":root"`) `@keyframes` with `get-styles`, reuse a suitable existing definition where possible, author new global `@keyframes` only on Global Root (`":root"`) via `update-styles`, and reference them via `animation` / `animation-name`. For scroll/view-driven animations, use direct animation component identifiers such as `<AnimateChildren>`; `animation` is accepted only as legacy input and is not a callable CSS keyframes helper.
+- `css` templates accept declarations and `@media` rules. Do not put `@keyframes` rules, selectors, or unsupported at-rules such as `@import` or `@supports` inside them; inspect existing Global Root (`":root"`) `@keyframes` with `list-keyframes` (or `get-styles`), reuse a suitable existing definition where possible, author new global `@keyframes` only on Global Root (`":root"`) via `update-styles` (or import pasted HTML `<style>` blocks via `insert-html`), and reference them via `animation` / `animation-name`. For scroll/view-driven animations, use direct animation component identifiers such as `<AnimateChildren>`; `animation` is accepted only as legacy input and is not a callable CSS keyframes helper.
 - Do not access host globals or dynamic code APIs in JSX fragments, including `process`, `globalThis`, `eval`, `Function`, or `constructor`.
 - Use Webstudio prop names such as `class` and `for`; do not use React aliases `className` or `htmlFor`.
 - Use Webstudio actions for event/action props, for example `onClick={new ActionValue(["event"], expression\`console.log(event)\`)}`. Do not pass JavaScript functions such as `onClick={() => ...}`.
@@ -436,22 +436,23 @@ terms, agents can:
 - Read and update project site settings.
 - Read and update marketplace product metadata.
 - List, create, update, delete, and replace redirects.
-- List, create, update, and delete responsive breakpoints.
+- List, create, update, and delete responsive and custom media-condition breakpoints (such as `prefers-reduced-motion:reduce`).
 - List and inspect instances on a page.
-- Insert registered components.
-- Insert styled JSX fragments.
+- Insert registered components (with explicit Global Root `@keyframes` conflict resolution when needed).
+- Insert styled JSX fragments and pasted HTML snippets (including `<style>` `@keyframes`).
 - Move, reparent, clone, duplicate, wrap, unwrap, convert, rename, retag, and delete instances.
 - Fill grid cells.
 - List and update text children.
 - Update plain text and expression text.
 - Update structured rich text.
-- Add, update, delete, and bind instance props.
+- Add, update, delete, and bind instance props (including Animation Group `animationAction` props with validated per-keyframe easing).
 - Bind props to expressions, resources, actions, and runtime system values.
-- Read, add, update, delete, and replace local styles.
+- Read, add, update, delete, and replace local styles (including `hidden` declarations and per-layer `hidden` flags on `animation*` longhands).
 - Update selected style-source styles.
 - List and edit global Tag styles.
 - List, create, update, attach, detach, extract, duplicate, rename, lock, unlock, reorder, clear, and delete design tokens and style sources.
 - List, define, rename, delete, and rewrite CSS variables.
+- List (with breakpoint cascade and project-wide usage), create, edit, hide/show, rename, and delete Global Root `@keyframes` (project-wide or per-breakpoint).
 - List, create, update, and delete static data variables.
 - Create string, number, boolean, and JSON variables. Arrays use JSON.
 - Delete unused data variables.

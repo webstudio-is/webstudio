@@ -11,7 +11,7 @@ import {
   InteractiveListItem,
   Label,
   ResettableLabel,
-  ScrollArea,
+  ScrollAreaNative,
   SectionTitle,
   SectionTitleButton,
   SectionTitleLabel,
@@ -146,11 +146,6 @@ const KeyframeNameInput = ({
 
   const commitName = (rawName: string) => {
     const trimmed = rawName.trim();
-    if (trimmed === name) {
-      setInputValue(name);
-      setError(undefined);
-      return;
-    }
     const validationError = getGlobalKeyframeNameError(
       trimmed,
       existingGlobalNames
@@ -174,10 +169,22 @@ const KeyframeNameInput = ({
       : () => commitName(inputValue)
   );
 
-  useEffect(() => {
+  const [synced, setSynced] = useState({ targetKey, value: name });
+  if (synced.targetKey !== targetKey || synced.value !== name) {
+    setSynced({ targetKey, value: name });
     setInputValue(name);
     setError(undefined);
-  }, [name, targetKey]);
+  }
+
+  const commitOrNormalize = () => {
+    if (inputValue.trim() === name) {
+      cancelPendingCommit();
+      setInputValue(name);
+      setError(undefined);
+      return;
+    }
+    commitPendingName();
+  };
 
   return (
     <Grid
@@ -199,19 +206,11 @@ const KeyframeNameInput = ({
             setInputValue(event.target.value);
             setError(undefined);
           }}
-          onBlur={() => {
-            if (inputValue.trim() === name) {
-              cancelPendingCommit();
-              commitName(inputValue);
-              return;
-            }
-            commitPendingName();
-          }}
+          onBlur={commitOrNormalize}
           onKeyDown={(event) => {
             event.stopPropagation();
             if (event.key === "Enter") {
-              cancelPendingCommit();
-              commitName(inputValue);
+              commitOrNormalize();
             }
             if (event.key === "Escape") {
               cancelPendingCommit();
@@ -275,7 +274,7 @@ const GlobalKeyframeItem = ({
         }
       }}
       content={
-        <ScrollArea>
+        <ScrollAreaNative css={{ minHeight: 0 }}>
           <Grid gap={2} css={{ paddingBlock: theme.panel.paddingBlock }}>
             <KeyframeNameInput
               name={name}
@@ -303,7 +302,7 @@ const GlobalKeyframeItem = ({
               }}
             />
           </Grid>
-        </ScrollArea>
+        </ScrollAreaNative>
       }
     >
       <InteractiveListItem
@@ -347,7 +346,7 @@ const GlobalKeyframeItem = ({
   );
 };
 
-export const Section = () => {
+const KeyframesSection = () => {
   const [isOpen, setIsOpen] = useOpenState(label);
   const [visibleCount, setVisibleCount] = useState(keyframesPageSize);
   const [openDefinitionName, setOpenDefinitionName] = useState<string>();
@@ -776,4 +775,13 @@ export const Section = () => {
       />
     </>
   );
+};
+
+export const Section = () => {
+  const selectedInstance = useStore($selectedInstance);
+  // show global Keyframes section only on Global Root
+  if (selectedInstance?.id !== ROOT_INSTANCE_ID) {
+    return null;
+  }
+  return <KeyframesSection />;
 };

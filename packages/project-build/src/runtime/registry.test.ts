@@ -3510,6 +3510,7 @@ describe("builder runtime registry", () => {
       ["instances.insertMdxText", { parentInstanceId: "body" }],
       ["instances.insertCollection", { parentInstanceId: "body" }],
       ["instances.insertFragment", { parentInstanceId: "body" }],
+      ["instances.insertHtml", { parentInstanceId: "body", html: "" }],
       ["slots.attach", {}],
       ["slots.extract", {}],
       ["instances.move", { moves: {} }],
@@ -3558,6 +3559,8 @@ describe("builder runtime registry", () => {
       ["cssVariables.delete", { names: "--color" }],
       ["cssVariables.rewriteRefs", { map: [] }],
       ["cssVariables.rename", {}],
+      ["keyframes.rename", {}],
+      ["keyframes.delete", {}],
       ["variables.create", {}],
       ["variables.update", {}],
       ["variables.delete", {}],
@@ -3679,6 +3682,17 @@ describe("builder runtime registry", () => {
   });
 
   test("does not mutate caller state across representative public mutation surfaces", async () => {
+    const keyframeOperationState: BuilderState = structuredClone(state);
+    keyframeOperationState.styleSourceSelections?.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["local"],
+    });
+    keyframeOperationState.styles?.set("local:base:@keyframes fade-in:", {
+      styleSourceId: "local",
+      breakpointId: "base",
+      property: "@keyframes fade-in",
+      value: { type: "keyframes", value: [{ offset: 0, styles: {} }] },
+    });
     const inputs = new Map<string, unknown>([
       ["pages.create", { projectId: "project-1", name: "Docs", path: "/docs" }],
       [
@@ -3827,6 +3841,8 @@ describe("builder runtime registry", () => {
         { oldName: "--brand-color", newName: "--main-color" },
       ],
       ["cssVariables.delete", { names: ["--brand-color"], force: true }],
+      ["keyframes.rename", { oldName: "fade-in", newName: "fade-up" }],
+      ["keyframes.delete", { names: ["fade-in"], force: true }],
       [
         "variables.update",
         {
@@ -3913,18 +3929,21 @@ describe("builder runtime registry", () => {
     }
 
     for (const [id, input] of inputs) {
-      const before = structuredClone(state);
+      const operationState = id.startsWith("keyframes.")
+        ? keyframeOperationState
+        : state;
+      const before = structuredClone(operationState);
       let nextId = 0;
       await executeBuilderRuntimeOperation({
         id,
-        state,
+        state: operationState,
         input,
         context: {
           ...immutabilityContext,
           createId: () => `runtime-id-${++nextId}`,
         },
       });
-      expect(state).toEqual(before);
+      expect(operationState).toEqual(before);
     }
   });
 });

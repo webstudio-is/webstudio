@@ -1,5 +1,11 @@
 import { cssWideKeywords } from "../css";
-import type { KeyframesProperty } from "../schema";
+import type {
+  KeyframeItem,
+  KeyframesProperty,
+  KeyframesValue,
+  StyleValue,
+} from "../schema";
+import { hyphenateProperty } from "./to-property";
 
 export const KEYFRAMES_PROPERTY_PREFIX = "@keyframes ";
 
@@ -106,6 +112,64 @@ export const calcKeyframeOffsets = (
 
 export const formatKeyframeOffset = (offset: number): string =>
   `${Number((offset * 100).toPrecision(12))}%`;
+
+export type ResolvedKeyframeStop = {
+  offset: number;
+  offsetLabel: string;
+  declarations: Array<readonly [property: string, value: StyleValue]>;
+};
+
+export const resolveKeyframeStops = (
+  keyframes: ReadonlyArray<KeyframeItem>
+): ResolvedKeyframeStop[] => {
+  const offsets = calcKeyframeOffsets(keyframes);
+  const stops: ResolvedKeyframeStop[] = [];
+  for (let index = 0; index < keyframes.length; index += 1) {
+    const keyframe = keyframes[index];
+    const offset = offsets[index];
+    if (isValidKeyframeOffset(offset) === false) {
+      continue;
+    }
+    const declarations = Object.entries(keyframe.styles)
+      .filter(
+        ([property, styleVal]) =>
+          isKeyframesProperty(property) === false &&
+          styleVal.type !== "keyframes"
+      )
+      .map(
+        ([property, styleVal]) =>
+          [hyphenateProperty(property), styleVal] as const
+      );
+    stops.push({
+      offset,
+      offsetLabel: formatKeyframeOffset(offset),
+      declarations,
+    });
+  }
+  return stops;
+};
+
+export const serializeKeyframesValue = (
+  value: KeyframesValue,
+  serializeValue: (styleValue: StyleValue) => string
+): string => {
+  if (value.hidden === true) {
+    return "";
+  }
+  return resolveKeyframeStops(value.value)
+    .map(({ offsetLabel, declarations }) => {
+      const serializedDeclarations = declarations
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(
+          ([property, styleVal]) => `${property}: ${serializeValue(styleVal)}`
+        )
+        .join("; ");
+      return serializedDeclarations === ""
+        ? `${offsetLabel} {}`
+        : `${offsetLabel} { ${serializedDeclarations} }`;
+    })
+    .join(" ");
+};
 
 const isCssWhitespace = (char: string): boolean =>
   char === " " ||

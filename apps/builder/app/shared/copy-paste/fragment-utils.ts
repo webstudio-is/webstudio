@@ -31,11 +31,7 @@ import { builderApi } from "../builder-api";
 import { $selectedPage } from "../nano-states";
 import { $project } from "../sync/data-stores";
 import { resolveFragmentTokenConflicts } from "../resolve-token-conflicts";
-import {
-  getConflictKeyframeNames,
-  getRootKeyframesSnapshot,
-  promptStableRootStyleConflicts,
-} from "../resolve-root-style-conflicts";
+import { promptStableRootStyleConflicts } from "../resolve-root-style-conflicts";
 
 export const hasFragmentData = (fragment: WebstudioFragment) =>
   fragment.children.length > 0 || fragment.styleSources.length > 0;
@@ -57,33 +53,11 @@ export const reportFragmentContentModelWarnings = (
   );
 };
 
-const getRootConflictTargetKey = ({
-  existingStyle,
-  incomingStyle,
-}: RootStyleConflict) =>
-  isKeyframesDecl(incomingStyle)
-    ? `kf\0${getKeyframesName(incomingStyle.property)}`
-    : `decl\0${existingStyle.breakpointId}\0${existingStyle.state ?? ""}\0${existingStyle.property}`;
-
-const getRootConflictTargetSnapshot = (
-  data: Parameters<typeof getRootKeyframesSnapshot>[0],
-  { existingStyle, incomingStyle }: RootStyleConflict
-) =>
-  isKeyframesDecl(incomingStyle)
-    ? getRootKeyframesSnapshot(
-        data,
-        new Set([getKeyframesName(incomingStyle.property)])
-      )
-    : existingStyle.value;
-
-const getRootConflictTargetSnapshots = (
-  data: Parameters<typeof getRootKeyframesSnapshot>[0],
-  conflicts: readonly RootStyleConflict[]
-) =>
+const getApprovedExistingStyles = (conflicts: readonly RootStyleConflict[]) =>
   new Map(
-    conflicts.map((conflict) => [
-      getRootConflictTargetKey(conflict),
-      getRootConflictTargetSnapshot(data, conflict),
+    conflicts.map(({ existingStyle }) => [
+      getStyleDeclKey(existingStyle),
+      existingStyle.value,
     ])
   );
 
@@ -134,7 +108,13 @@ const isExpectedIncomingRootStyles = ({
     session.fragment,
     importedAssets
   );
-  const keyframeNames = getConflictKeyframeNames(conflicts);
+  const keyframeNames = new Set(
+    conflicts.flatMap(({ incomingStyle }) =>
+      isKeyframesDecl(incomingStyle)
+        ? [getKeyframesName(incomingStyle.property)]
+        : []
+    )
+  );
   const nonKeyframeDeclKeys = new Set(
     conflicts
       .filter(({ incomingStyle }) => isKeyframesDecl(incomingStyle) === false)
@@ -162,10 +142,7 @@ export type RootStyleConflictResolutionSession = {
   requireSelectedPage: boolean;
   applyResolutionToFragment: boolean;
   resolution: FragmentRootStyleConflictResolution | undefined;
-  approvedRootTargets: ReadonlyMap<
-    string,
-    ReturnType<typeof getRootConflictTargetSnapshot>
-  >;
+  approvedExistingStyles: ReadonlyMap<string, StyleDecl["value"]>;
   keepBothBaseNameBySuffixedName: ReadonlyMap<string, string>;
 };
 
@@ -191,7 +168,7 @@ export const resolveFragmentRootStyleConflictsSession = async (
     requireSelectedPage,
     applyResolutionToFragment,
     resolution: undefined,
-    approvedRootTargets: new Map(),
+    approvedExistingStyles: new Map(),
     keepBothBaseNameBySuffixedName: new Map(),
   });
   if (hasFragmentRootStyles(fragment) === false) {
@@ -209,11 +186,12 @@ export const resolveFragmentRootStyleConflictsSession = async (
         $selectedPage.get()?.id === initialPageId)
         ? getWebstudioData()
         : undefined,
-    detectConflicts: (targetData) =>
-      detectFragmentRootStyleConflicts({ fragment, targetData }),
+    detectConflicts: (targetData) => ({
+      conflicts: detectFragmentRootStyleConflicts({ fragment, targetData }),
+      incomingBreakpoints: fragment.breakpoints,
+      incomingAssets: fragment.assets,
+    }),
     allowKeepBoth,
-    incomingBreakpoints: fragment.breakpoints,
-    incomingAssets: fragment.assets,
   });
   if (stable.status === "abort") {
     return undefined;
@@ -221,16 +199,12 @@ export const resolveFragmentRootStyleConflictsSession = async (
   if (stable.resolution === undefined) {
     return emptySession();
   }
-  const normalizedResolution =
-    allowKeepBoth === false && stable.resolution === "keepBoth"
-      ? "ours"
-      : stable.resolution;
   const keepBothBaseNameBySuffixedName = new Map<string, string>();
   const resolvedFragment = applyResolutionToFragment
     ? resolveFragmentRootStyleConflicts({
         fragment,
         targetData: stable.targetData,
-        resolution: normalizedResolution,
+        resolution: stable.resolution,
         keyframeBaseNames: options?.keyframeBaseNames,
         onKeyframeRename: (oldName, newName) => {
           keepBothBaseNameBySuffixedName.set(
@@ -247,10 +221,10 @@ export const resolveFragmentRootStyleConflictsSession = async (
     allowKeepBoth,
     requireSelectedPage,
     applyResolutionToFragment,
-    resolution: normalizedResolution,
-    approvedRootTargets:
-      normalizedResolution === "theirs" || applyResolutionToFragment === false
-        ? getRootConflictTargetSnapshots(stable.targetData, stable.conflicts)
+    resolution: stable.resolution,
+    approvedExistingStyles:
+      stable.resolution === "theirs" || applyResolutionToFragment === false
+        ? getApprovedExistingStyles(stable.conflicts)
         : new Map(),
     keepBothBaseNameBySuffixedName,
   };
@@ -294,16 +268,12 @@ export const revalidateFragmentRootStyleConflictsBeforeInsert = async ({
     (session.resolution === "theirs" ||
       (session.applyResolutionToFragment === false &&
         session.resolution === "ours")) &&
-    latestConflicts.every((conflict) => {
-      const approvedTarget = session.approvedRootTargets.get(
-        getRootConflictTargetKey(conflict)
+    latestConflicts.every(({ existingStyle }) => {
+      const approvedValue = session.approvedExistingStyles.get(
+        getStyleDeclKey(existingStyle)
       );
       return (
-        approvedTarget !== undefined &&
-        equal(
-          getRootConflictTargetSnapshot(latestData, conflict),
-          approvedTarget
-        )
+        approvedValue !== undefined && equal(existingStyle.value, approvedValue)
       );
     }) &&
     isExpectedIncomingRootStyles({

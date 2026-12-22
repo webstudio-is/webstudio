@@ -4032,7 +4032,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(getVisibleKeyframeIds(container)).toHaveLength(20);
     expect(getShowMoreButton(container)).toBeDefined();
 
-    // Selected instance change
+    // Selected instance change hides KeyframesSection and resets pagination on return
     act(() => {
       getShowMoreButton(container)!.click();
     });
@@ -4040,11 +4040,13 @@ describe("Animations and Global Keyframes style panel sections", () => {
     act(() => {
       selectInstance(["childId", "parentId", "bodyId"]);
     });
-    expect(getVisibleKeyframeIds(container)).toHaveLength(20);
-    expect(getShowMoreButton(container)).toBeDefined();
+    expect(getVisibleKeyframeIds(container)).toHaveLength(0);
+    expect(getShowMoreButton(container)).toBeUndefined();
     act(() => {
       selectInstance([ROOT_INSTANCE_ID]);
     });
+    expect(getVisibleKeyframeIds(container)).toHaveLength(20);
+    expect(getShowMoreButton(container)).toBeDefined();
 
     // Breakpoint change
     act(() => {
@@ -4749,5 +4751,370 @@ describe("Animations and Global Keyframes style panel sections", () => {
       );
     expect(showKeyframeButton).not.toBeNull();
     expect(showKeyframeButton!.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  test("AnimationNameControl cancels drafts on Escape or item selection, resets across state switches and round-trip switches, and blocks synchronous target-switch blur", async () => {
+    setupProject();
+    const fadeInLayers: StyleDecl["value"] = {
+      type: "layers",
+      value: [{ type: "unparsed", value: "fadeIn" }],
+    };
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        }),
+        {
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+          value: fadeInLayers,
+        }
+      )
+    );
+
+    selectInstance(["childId", "parentId", "bodyId"]);
+    const container = renderSection(<AnimationsSection />);
+
+    act(() => {
+      getListItemButton(container, "0")!.click();
+    });
+    const nameInput = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        '[data-floating-panel] input[name="animation-name"]'
+      );
+      expect(input).not.toBeNull();
+      return input!;
+    });
+
+    // 1. Escape cancels a valid draft and subsequent blur/close does not commit it
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "slideUp");
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+      nameInput.blur();
+    });
+    expect(nameInput.value).toBe("fadeIn");
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )?.value
+    ).toEqual(fadeInLayers);
+
+    // 2. State switch before blur resets the field and never writes into :hover
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "slideUp");
+    });
+    act(() => {
+      $selectedStyleState.set(":hover");
+    });
+    expect(nameInput.value).toBe("fadeIn");
+    act(() => {
+      nameInput.blur();
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          state: ":hover",
+          property: "animationName",
+        })
+      )
+    ).toBe(false);
+
+    // 3. Round-trip target switch (base -> mobile -> base) does not resurrect discarded draft
+    act(() => {
+      $selectedStyleState.set(undefined);
+    });
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "slideUp");
+    });
+    act(() => {
+      $selectedBreakpointId.set("mobile");
+    });
+    expect(nameInput.value).toBe("fadeIn");
+    act(() => {
+      $selectedBreakpointId.set("base");
+    });
+    expect(nameInput.value).toBe("fadeIn");
+    act(() => {
+      nameInput.blur();
+    });
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )?.value
+    ).toEqual(fadeInLayers);
+
+    // 4. Synchronous target switch + blur before React re-renders does not commit into new target
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "slideUp");
+    });
+    act(() => {
+      $selectedBreakpointId.set("mobile");
+      nameInput.blur();
+    });
+    expect(nameInput.value).toBe("fadeIn");
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "mobile",
+          property: "animationName",
+        })
+      )
+    ).toBe(false);
+
+    // 5. Explicit selection from dropdown cancels a valid typed draft and does not overwrite on blur
+    $styles.set(
+      new Map($styles.get()).set(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes slide",
+        }),
+        {
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes slide",
+          value: kfValue,
+        }
+      )
+    );
+    act(() => {
+      $selectedBreakpointId.set("base");
+    });
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "slide");
+    });
+    const slideUpOption = await vi.waitFor(() => {
+      const option = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="option"]')
+      ).find((el) => el.textContent === "slideUp");
+      expect(option).toBeDefined();
+      return option!;
+    });
+    act(() => {
+      slideUpOption.click();
+    });
+    act(() => {
+      nameInput.blur();
+    });
+    expect(nameInput.value).toBe("slideUp");
+    expect(
+      $styles.get().get(
+        getStyleDeclKey({
+          styleSourceId: "child-local",
+          breakpointId: "base",
+          property: "animationName",
+        })
+      )?.value
+    ).toEqual({
+      type: "layers",
+      value: [{ type: "unparsed", value: "slideUp" }],
+    });
+  });
+
+  test("KeyframeNameInput cancels on Escape and does not commit stale drafts across instance, breakpoint, style source, or state switches", async () => {
+    setupProject();
+    selectInstance([ROOT_INSTANCE_ID]);
+    const container = renderSection(<KeyframesSection />);
+
+    const openFadeInInput = async () => {
+      const fadeInRow = getListItemButton(container, "fadeIn");
+      expect(fadeInRow).not.toBeNull();
+      act(() => {
+        fadeInRow!.click();
+      });
+      return vi.waitFor(() => {
+        const input = document.querySelector<HTMLInputElement>(
+          "[data-floating-panel] input"
+        );
+        expect(input).not.toBeNull();
+        return input!;
+      });
+    };
+
+    const nameInput = await openFadeInInput();
+
+    // 1. Escape cancels draft rename even when followed by blur and panel close
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "cancelledRename");
+      nameInput.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+      nameInput.blur();
+    });
+    expect(nameInput.value).toBe("fadeIn");
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes cancelledRename",
+        })
+      )
+    ).toBe(false);
+
+    // 2. Breakpoint switch resets input and does not commit on blur
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "breakpointSwitchDraft");
+    });
+    act(() => {
+      $selectedBreakpointId.set("mobile");
+    });
+    expect(nameInput.value).toBe("fadeIn");
+    act(() => {
+      nameInput.blur();
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes breakpointSwitchDraft",
+        })
+      )
+    ).toBe(false);
+
+    // 3. State switch resets input and does not commit on blur
+    act(() => {
+      $selectedBreakpointId.set("base");
+    });
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "stateSwitchDraft");
+    });
+    act(() => {
+      $selectedStyleState.set(":hover");
+    });
+    expect(nameInput.value).toBe("fadeIn");
+    act(() => {
+      nameInput.blur();
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes stateSwitchDraft",
+        })
+      )
+    ).toBe(false);
+
+    // 4. Style source switch resets input and does not commit on blur or return
+    act(() => {
+      $selectedStyleState.set(undefined);
+    });
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "tokenSwitchDraft");
+    });
+    act(() => {
+      $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-token"]]));
+    });
+    expect(nameInput.value).toBe("fadeIn");
+    act(() => {
+      nameInput.blur();
+    });
+    act(() => {
+      $selectedStyleSources.set(new Map([[ROOT_INSTANCE_ID, "root-local"]]));
+    });
+    expect(nameInput.value).toBe("fadeIn");
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes tokenSwitchDraft",
+        })
+      )
+    ).toBe(false);
+
+    // 5. Instance switch away from Global Root unmounts panel without committing draft
+    act(() => {
+      nameInput.focus();
+      setInputValue(nameInput, "instanceSwitchDraft");
+    });
+    act(() => {
+      selectInstance(["childId", "parentId", "bodyId"]);
+    });
+    expect(document.querySelector("[data-floating-panel]")).toBeNull();
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes instanceSwitchDraft",
+        })
+      )
+    ).toBe(false);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(true);
+
+    // 6. Returning to Global Root and renaming on Enter commits normally
+    act(() => {
+      selectInstance([ROOT_INSTANCE_ID]);
+    });
+    const reopenedInput = await openFadeInInput();
+    act(() => {
+      reopenedInput.focus();
+      setInputValue(reopenedInput, "renamedAfterSwitches");
+      reopenedInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes renamedAfterSwitches",
+        })
+      )
+    ).toBe(true);
+    expect(
+      $styles.get().has(
+        getStyleDeclKey({
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes fadeIn",
+        })
+      )
+    ).toBe(false);
   });
 });

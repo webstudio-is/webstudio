@@ -60,8 +60,11 @@ type MotionDeclEntry = {
 const getMotionScopeKey = (breakpointId: string, state: string): string =>
   `${breakpointId}\0${state}`;
 
-const getMotionDeclKey = (styleDecl: StyleDecl): string =>
-  `${styleDecl.breakpointId}\0${styleDecl.state ?? ""}\0${hyphenateProperty(styleDecl.property)}`;
+const getMotionDeclKey = (
+  breakpointId: string,
+  state: string,
+  property: string
+): string => `${breakpointId}\0${state}\0${property}`;
 
 export type ReducedMotionIndex = {
   motionEntriesByStyleSourceId: Map<string, Map<string, MotionDeclEntry>>;
@@ -168,9 +171,13 @@ export const buildReducedMotionIndex = ({
     Map<string, MotionDeclEntry>
   >();
   for (const styleDecl of iterableStyles) {
-    if (isAnimationMotionProperty(styleDecl.property) === false) {
+    if (
+      isKeyframesProperty(styleDecl.property) ||
+      isAnimationMotionProperty(styleDecl.property) === false
+    ) {
       continue;
     }
+    const property = hyphenateProperty(styleDecl.property);
     let outcome: MotionDeclEntry["outcome"] = "none";
     if (unconditionalReducedMotionBreakpointIds.has(styleDecl.breakpointId)) {
       if (hasAnyAnimationValue(styleDecl.value)) {
@@ -183,7 +190,7 @@ export const buildReducedMotionIndex = ({
       pureReducedMotionBreakpointIds.has(styleDecl.breakpointId) === false &&
       noPreferenceBreakpointIds.has(styleDecl.breakpointId) === false &&
       hasActiveAnimationValue(styleDecl.value) &&
-      (hyphenateProperty(styleDecl.property) === "animation-name" &&
+      (property === "animation-name" &&
         isAnimationNameCoveredByKeyframes(
           styleDecl.value,
           unconditionalReducedMotionKeyframeNames
@@ -198,12 +205,16 @@ export const buildReducedMotionIndex = ({
       sourceEntries = new Map();
       motionEntriesByStyleSourceId.set(styleDecl.styleSourceId, sourceEntries);
     }
-    sourceEntries.set(getMotionDeclKey(styleDecl), {
-      breakpointId: styleDecl.breakpointId,
-      state: styleDecl.state ?? "",
-      hidden: styleDecl.value.hidden === true,
-      outcome,
-    });
+    const state = styleDecl.state ?? "";
+    sourceEntries.set(
+      getMotionDeclKey(styleDecl.breakpointId, state, property),
+      {
+        breakpointId: styleDecl.breakpointId,
+        state,
+        hidden: styleDecl.value.hidden === true,
+        outcome,
+      }
+    );
   }
 
   return {

@@ -23,6 +23,7 @@ export * from "./runtime/design-token-import";
 export * from "./runtime/errors";
 export * from "./runtime/expression-validation";
 export * from "./runtime/fragment";
+export * from "./runtime/fragment-validation";
 export * from "./runtime/html";
 export * from "./runtime/html-code-validation";
 export * from "./runtime/html-embed";

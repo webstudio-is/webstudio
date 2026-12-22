@@ -1,5 +1,5 @@
 import type { StyleValue } from "../schema";
-import { parseAnimationNameList } from "./keyframes";
+import { isKeyframesProperty, parseAnimationNameList } from "./keyframes";
 import {
   parseMediaQueryCondition,
   serializeMediaFeature,
@@ -11,11 +11,17 @@ import { hyphenateProperty } from "./to-property";
 import { toValue } from "./to-value";
 
 export const isAnimationMotionProperty = (property: string): boolean => {
+  if (isKeyframesProperty(property)) {
+    return false;
+  }
   const hyphenated: string = hyphenateProperty(property);
   return hyphenated === "animation-name" || hyphenated === "animation";
 };
 
 export const isAnimationProperty = (property: string): boolean => {
+  if (isKeyframesProperty(property)) {
+    return false;
+  }
   const hyphenated: string = hyphenateProperty(property);
   return hyphenated === "animation" || hyphenated.startsWith("animation-");
 };

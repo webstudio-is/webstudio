@@ -344,6 +344,7 @@ const AnimationConfigButton = forwardRef<
   return (
     <Tooltip content="Advanced transform options">
       <IconButton
+        aria-label="Advanced transform options"
         {...props}
         ref={ref}
         variant={isEqual(defaultValue, newValue) ? "default" : "local"}

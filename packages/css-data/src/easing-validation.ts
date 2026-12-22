@@ -1,21 +1,23 @@
 import * as csstree from "css-tree";
+import { cssWideKeywords } from "@webstudio-is/css-engine";
+import { keywordValues } from "./__generated__/keyword-values";
 import {
+  cssMathConstants,
   cssNumericFunctionNames,
+  cssRoundingStrategyKeywords,
   isValidCustomPropertyValue,
-  keywordValues,
+  isValidDeclaration,
   parseCssValueAst,
   parseCssVar,
-} from "@webstudio-is/css-data";
-import { cssWideKeywords } from "@webstudio-is/css-engine";
+} from "./parse-css-value";
 
-export const easingKeywords = new Set(
+export const easingKeywords: ReadonlySet<string> = new Set(
   keywordValues["animation-timing-function"].filter(
     (keyword) => !cssWideKeywords.has(keyword)
   )
 );
 
 const easingFunctions = new Set(["cubic-bezier", "steps", "linear", "var"]);
-const cssMathConstants = new Set(["e", "pi", "infinity", "-infinity", "nan"]);
 const mathFunctionArity = new Map<string, readonly [min: number, max: number]>([
   ["clamp", [3, 3]],
   ["mod", [2, 2]],
@@ -34,7 +36,6 @@ const mathFunctionArity = new Map<string, readonly [min: number, max: number]>([
   ["abs", [1, 1]],
   ["sign", [1, 1]],
 ]);
-const roundingStrategyKeywords = new Set(["nearest", "up", "down", "to-zero"]);
 const mathOperandTokenTypes = new Set([
   "Number",
   "Percentage",
@@ -76,6 +77,39 @@ const splitFunctionArguments = (node: csstree.FunctionNode) => {
   return args.some((arg) => arg.length === 0) ? undefined : args;
 };
 
+const hasValidNestedVars = (text: string): boolean => {
+  let valid = true;
+  let varStart = -1;
+  let depth = 0;
+  csstree.tokenize(text, (type, start, end) => {
+    if (!valid) {
+      return;
+    }
+    if (varStart !== -1) {
+      if (
+        type === csstree.tokenTypes.Function ||
+        type === csstree.tokenTypes.LeftParenthesis
+      ) {
+        depth += 1;
+      } else if (type === csstree.tokenTypes.RightParenthesis) {
+        depth -= 1;
+        if (depth === 0) {
+          const ast = parseCssValueAst(text.slice(varStart, end));
+          valid = ast !== undefined && inspectVarFunctions(ast).valid;
+          varStart = -1;
+        }
+      }
+    } else if (
+      type === csstree.tokenTypes.Function &&
+      text.slice(start, end - 1).toLowerCase() === "var"
+    ) {
+      varStart = start;
+      depth = 1;
+    }
+  });
+  return valid && varStart === -1;
+};
+
 const inspectVarFunctions = (
   node: csstree.CssNode,
   restrictNonVarFunctions = false
@@ -114,9 +148,10 @@ const inspectVarFunctions = (
             valid = false;
           } else {
             const fallbackAst = parseCssValueAst(text);
-            if (fallbackAst !== undefined) {
-              valid = inspectVarFunctions(fallbackAst).valid;
-            }
+            valid =
+              fallbackAst !== undefined
+                ? inspectVarFunctions(fallbackAst).valid
+                : hasValidNestedVars(text);
           }
         }
       }
@@ -134,7 +169,7 @@ const isValidMathOperand = (token: csstree.CssNode) =>
 const isRoundingStrategyArg = (tokens: csstree.CssNode[]) =>
   tokens.length === 1 &&
   tokens[0].type === "Identifier" &&
-  roundingStrategyKeywords.has(tokens[0].name.toLowerCase());
+  cssRoundingStrategyKeywords.has(tokens[0].name.toLowerCase());
 
 const hasValidMathExprTokens = (tokens: csstree.CssNode[]) =>
   tokens.length > 0 &&
@@ -203,7 +238,7 @@ const isInUnitRange = (node: csstree.CssNode) =>
   node.type !== "Number" ||
   (Number(node.value) >= 0 && Number(node.value) <= 1);
 
-const hasValidVarBearingEasingStructure = (
+const hasValidEasingFunctionStructure = (
   fnName: string,
   node: csstree.FunctionNode
 ): boolean => {
@@ -233,6 +268,14 @@ const hasValidVarBearingEasingStructure = (
     }
     const [first] = args[0];
     const second = args[1]?.[0];
+    if (
+      first.type === "Number" &&
+      Number(first.value) === 1 &&
+      second?.type === "Identifier" &&
+      second.name.toLowerCase() === "jump-none"
+    ) {
+      return false;
+    }
     return (
       (first.type === "Number"
         ? /^[+-]?\d+$/.test(first.value) && Number(first.value) >= 1
@@ -285,15 +328,12 @@ export const isValidSingleEasingValue = (rawValue: string): boolean => {
     : { valid: false, hasVar: false };
   if (
     !valid ||
-    (fnName !== "var" &&
-      hasVar &&
-      !hasValidVarBearingEasingStructure(fnName, node))
+    (fnName !== "var" && !hasValidEasingFunctionStructure(fnName, node))
   ) {
     return false;
   }
-  return (
-    typeof CSS !== "undefined" &&
-    typeof CSS.supports === "function" &&
-    CSS.supports("animation-timing-function", trimmed)
-  );
+  if (typeof CSS !== "undefined" && typeof CSS.supports === "function") {
+    return CSS.supports("animation-timing-function", trimmed);
+  }
+  return hasVar || isValidDeclaration("animation-timing-function", trimmed);
 };

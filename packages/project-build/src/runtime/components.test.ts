@@ -27,6 +27,7 @@ import {
   insertComponentInput,
   insertFragment,
   insertFragmentInput,
+  insertHtml,
 } from "./components";
 import { getZodValidationIssues } from "./errors";
 import { getComponentTemplates } from "./component-templates";
@@ -1941,11 +1942,29 @@ test("inserting a Radix component template hoists its @keyframes onto Global Roo
   const customFadeInKey = getStyleDeclKey(customFadeIn);
   state.styles.set(customFadeInKey, customFadeIn);
 
+  // Omitting rootStyleConflictResolution when a template @keyframes conflicts throws CONFLICT
+  expect(() =>
+    insertComponent(
+      state,
+      {
+        parentInstanceId: parent.id,
+        component: "@webstudio-is/sdk-components-react-radix:Dialog",
+      },
+      {
+        createId: createIdFactory(),
+        projectId: "project-id",
+      }
+    )
+  ).toThrow(
+    /Global root @keyframes conflicts \(fade-in\) require an explicit rootStyleConflictResolution/
+  );
+
   const mutation = await insertComponent(
     state,
     {
       parentInstanceId: parent.id,
       component: "@webstudio-is/sdk-components-react-radix:Dialog",
+      rootStyleConflictResolution: "ours",
     },
     {
       createId: createIdFactory(),
@@ -2171,8 +2190,14 @@ test("resolves differing Global Root keyframe conflicts in insertComponent for t
       { createId: createIdFactory(), projectId: "project-id" }
     );
     expect(
-      detected.conflicts.map((conflict) => conflict.incomingStyle.property)
-    ).toEqual(["@keyframes fade-in"]);
+      detected.conflicts.map((conflict) => ({
+        property: conflict.incomingStyle.property,
+        existingBreakpointId: conflict.existingStyle.breakpointId,
+      }))
+    ).toEqual([
+      { property: "@keyframes fade-in", existingBreakpointId: "base" },
+      { property: "@keyframes fade-in", existingBreakpointId: "mobile" },
+    ]);
     expect(detected.incomingBreakpoints).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: "base" })])
     );
@@ -4222,4 +4247,191 @@ test("insertCollection requires rootStyleConflictResolution on conflicting :root
   expect(
     afterKeepBoth.styles?.get("root-local:base:@keyframes fade-in-1:")?.value
   ).toEqual(makeKf(0.5));
+});
+
+test("insertHtml parses pasted HTML with <style> @keyframes and @media breakpoints and enforces rootStyleConflictResolution", () => {
+  const parent: Instance = {
+    type: "instance",
+    id: "body",
+    component: "Body",
+    children: [],
+  };
+  const makeState = () => ({
+    pages: createPages(parent.id),
+    instances: new Map([[parent.id, parent]]),
+    props: new Map(),
+    dataSources: new Map(),
+    resources: new Map(),
+    breakpoints: new Map<
+      string,
+      { id: string; label: string; maxWidth?: number }
+    >([
+      ["base", { id: "base", label: "Base" }],
+      ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+    ]),
+    styleSources: new Map([
+      ["root-local", { type: "local" as const, id: "root-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+    ]),
+    styles: new Map<string, StyleDecl>([
+      [
+        "root-local:base:@keyframes pop:",
+        {
+          styleSourceId: "root-local",
+          breakpointId: "base",
+          property: "@keyframes pop",
+          value: {
+            type: "keyframes",
+            value: [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.2 },
+                },
+              },
+              {
+                offset: 1,
+                styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+              },
+            ],
+          },
+        },
+      ],
+    ]),
+    assets: new Map(),
+  });
+  const html = `
+    <style>
+      @keyframes pop {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+      @media (max-width: 767px) {
+        @keyframes pop {
+          from { opacity: 0.5; }
+          to { opacity: 1; }
+        }
+      }
+      .card { animation: pop 300ms ease-out; }
+    </style>
+    <div class="card">Hello</div>
+  `;
+
+  // Omitting rootStyleConflictResolution throws CONFLICT
+  expect(() =>
+    insertHtml(
+      makeState(),
+      { parentInstanceId: parent.id, html },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow(/rootStyleConflictResolution/);
+
+  // keepBoth preserves existing pop and renames incoming pop -> pop-1 across base & mobile
+  const keepBothState = makeState();
+  const keepBothMutation = insertHtml(
+    keepBothState,
+    {
+      parentInstanceId: parent.id,
+      html,
+      rootStyleConflictResolution: "keepBoth",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const afterKeepBoth = applyBuilderPatchTransactions(keepBothState, [
+    { id: "html-keep-both", payload: keepBothMutation.payload },
+  ]).state;
+  expect(
+    afterKeepBoth.styles?.get("root-local:base:@keyframes pop:")?.value
+  ).toEqual(makeState().styles.get("root-local:base:@keyframes pop:")?.value);
+  expect(
+    afterKeepBoth.styles?.get("root-local:base:@keyframes pop-1:")?.value.type
+  ).toBe("keyframes");
+  expect(
+    afterKeepBoth.styles?.get("root-local:mobile:@keyframes pop-1:")?.value.type
+  ).toBe("keyframes");
+  const cardAnimNames = Array.from(afterKeepBoth.styles?.values() ?? [])
+    .filter((decl) => decl.property === "animationName")
+    .flatMap((decl) =>
+      Array.from(collectAnimationNamesInStyleValue(decl.property, decl.value))
+    );
+  expect(cardAnimNames).toEqual(["pop-1"]);
+
+  // theirs replaces existing pop across breakpoints
+  const theirsState = makeState();
+  const theirsMutation = insertHtml(
+    theirsState,
+    {
+      parentInstanceId: parent.id,
+      html,
+      rootStyleConflictResolution: "theirs",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const afterTheirs = applyBuilderPatchTransactions(theirsState, [
+    { id: "html-theirs", payload: theirsMutation.payload },
+  ]).state;
+  expect(
+    afterTheirs.styles?.get("root-local:base:@keyframes pop:")?.value
+  ).toMatchObject({
+    type: "keyframes",
+    value: [{ offset: 0, styles: { opacity: { value: 0 } } }, { offset: 1 }],
+  });
+  expect(
+    afterTheirs.styles?.get("root-local:mobile:@keyframes pop:")?.value.type
+  ).toBe("keyframes");
+
+  // Empty, whitespace, or plain-text-only HTML throws BAD_REQUEST
+  for (const emptyHtml of ["   ", "plain text only"]) {
+    expect(() =>
+      insertHtml(
+        makeState(),
+        { parentInstanceId: parent.id, html: emptyHtml },
+        { createId: createIdFactory(), projectId: "project-id" }
+      )
+    ).toThrow(/did not produce any Webstudio elements or styles/);
+  }
+
+  // Invalid parentInstanceId throws NOT_FOUND on both element and style-only HTML
+  expect(() =>
+    insertHtml(
+      makeState(),
+      { parentInstanceId: "missing-parent", html: "<div>Hello</div>" },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow(/Instance not found/);
+  expect(() =>
+    insertHtml(
+      makeState(),
+      {
+        parentInstanceId: "missing-parent",
+        html: "<style>@keyframes fresh { from { opacity: 0; } to { opacity: 1; } }</style>",
+      },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow(/Instance not found/);
+
+  // Missing parentInstanceId when HTML produces element children throws BAD_REQUEST
+  expect(() =>
+    insertHtml(
+      makeState(),
+      { html: "<div>Hello</div>" },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).toThrow(/Parent instance is required/);
+
+  // Unmatched nested selectors are returned in result.skippedSelectors
+  const skippedMutation = insertHtml(
+    makeState(),
+    {
+      parentInstanceId: parent.id,
+      html: '<style>.parent > .child { color: red; }</style><div class="other">Hi</div>',
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  expect(skippedMutation.result.skippedSelectors).toEqual([".parent > .child"]);
 });

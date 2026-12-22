@@ -116,16 +116,24 @@ export const cssNumericFunctionNames: ReadonlySet<string> = new Set([
   "sign",
 ]);
 
-const cssMathKeywords = new Set([
+export const cssMathConstants: ReadonlySet<string> = new Set([
   "e",
   "pi",
   "infinity",
   "-infinity",
   "nan",
+]);
+
+export const cssRoundingStrategyKeywords: ReadonlySet<string> = new Set([
   "nearest",
   "up",
   "down",
   "to-zero",
+]);
+
+const cssMathKeywords = new Set([
+  ...cssMathConstants,
+  ...cssRoundingStrategyKeywords,
 ]);
 
 const cssNumericTypeNames = new Set([

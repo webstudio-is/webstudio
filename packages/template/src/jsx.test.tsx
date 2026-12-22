@@ -568,6 +568,24 @@ test("validates react style object input", () => {
   expect(() =>
     renderTemplate(<Body style={{ color: false as never }}></Body>)
   ).toThrow('Invalid style prop "color"');
+  expect(() =>
+    renderTemplate(
+      <Body style={{ "@keyframes fadeIn": "0% { opacity: 0; }" }}></Body>
+    )
+  ).toThrow('Invalid style prop "@keyframes fadeIn"');
+  expect(() =>
+    renderTemplate(<Body style={{ "@keyframes fadeIn": undefined }}></Body>)
+  ).toThrow('Invalid style prop "@keyframes fadeIn"');
+  expect(() =>
+    renderTemplate(
+      <Body
+        style={{
+          color:
+            "red; @keyframes spin { from { opacity: 0; } to { opacity: 1; } }",
+        }}
+      ></Body>
+    )
+  ).toThrow('Invalid style prop "color"');
 });
 
 test("generate local styles with states", () => {
@@ -1732,4 +1750,51 @@ test("does not match a condition-only @media rule to a width-gated or screen-gat
       })
     );
   }
+});
+
+test("reuses initial condition breakpoints across casing, all qualifiers, and bare and-separated syntax", () => {
+  const single = renderTemplate(
+    <ws.element
+      ws:tag="div"
+      ws:style={css`
+        @media (prefers-reduced-motion: reduce) {
+          animation-name: none;
+        }
+      `}
+    />,
+    undefined,
+    [
+      { id: "base", label: "Base" },
+      {
+        id: "rm",
+        label: "Reduced",
+        condition: "ALL and (PREFERS-REDUCED-MOTION: REDUCE)",
+      },
+    ]
+  );
+  expect(single.breakpoints).toHaveLength(2);
+  expect(single.styles[0]?.breakpointId).toBe("rm");
+
+  const compound = renderTemplate(
+    <ws.element
+      ws:tag="div"
+      ws:style={css`
+        @media (prefers-color-scheme: dark) and (prefers-reduced-motion: reduce) {
+          animation-name: none;
+        }
+      `}
+    />,
+    undefined,
+    [
+      { id: "base", label: "Base" },
+      {
+        id: "combo",
+        label: "Dark Reduced",
+        condition:
+          "prefers-color-scheme : dark and prefers-reduced-motion: reduce",
+      },
+    ]
+  );
+  expect(compound.breakpoints).toHaveLength(2);
+  expect(compound.styles[0]?.breakpointId).toBe("combo");
 });

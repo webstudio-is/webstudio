@@ -11,36 +11,25 @@ import {
   toast,
 } from "@webstudio-is/design-system";
 import {
-  collectAnimationNamesInStyleValue,
-  getAnimationRewritableProperty,
-  renameAnimationNamesInStyleValue,
-} from "@webstudio-is/css-data";
-import {
   getKeyframesName,
-  isStatelessKeyframesState,
-  toKeyframesProperty,
   type KeyframesProperty,
-  type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
-  getHtmlTagFromInstance,
   getStyleDeclKey,
-  ROOT_INSTANCE_ID,
   type Breakpoint,
   type Instance,
   type StyleDecl,
   type StyleSource,
 } from "@webstudio-is/sdk";
 import {
-  getRootLocalStyleSourceIds,
+  BuilderRuntimeError,
+  collectGlobalKeyframeUsage,
+  collectInstanceIdsByStyleSourceId,
+  hasFallbackGlobalKeyframeDefinition,
   isKeyframesDecl,
-  isStyleSourceLocked,
 } from "@webstudio-is/project-build/runtime";
 import { $ephemeralStyles } from "~/canvas/stores";
-import {
-  executeRuntimeMutationSequence,
-  type RuntimeMutationOperation,
-} from "~/shared/instance-utils/data";
+import { executeRuntimeMutation } from "~/shared/instance-utils/data";
 import { $propsIndex, $registeredComponentMetas } from "~/shared/nano-states";
 import {
   $breakpoints,
@@ -50,7 +39,6 @@ import {
   $styleSources,
   $styles,
 } from "~/shared/sync/data-stores";
-import { doesBreakpointApplyTo } from "../../shared/model";
 import {
   InstanceList,
   showInstance,
@@ -75,57 +63,15 @@ export type PendingKeyframeRemoval = {
   references: KeyframeReferences[];
 };
 
-const getInstanceIdsByStyleSourceId = (): Map<string, Set<Instance["id"]>> => {
-  const instances = $instances.get();
-  const props = $props.get();
-  const propsIndex = $propsIndex.get();
-  const metas = $registeredComponentMetas.get();
-  const styleSourceSelections = $styleSourceSelections.get();
-  const styleSources = $styleSources.get();
-  const instanceIdsByStyleSourceId = new Map<string, Set<Instance["id"]>>();
-  const addStyleSourceInstance = (
-    styleSourceId: string,
-    instanceId: Instance["id"]
-  ) => {
-    const instanceIds =
-      instanceIdsByStyleSourceId.get(styleSourceId) ?? new Set();
-    instanceIds.add(instanceId);
-    instanceIdsByStyleSourceId.set(styleSourceId, instanceIds);
-  };
-  for (const selection of styleSourceSelections.values()) {
-    if (
-      selection.instanceId !== ROOT_INSTANCE_ID &&
-      instances.has(selection.instanceId) === false
-    ) {
-      continue;
-    }
-    for (const styleSourceId of selection.values) {
-      addStyleSourceInstance(styleSourceId, selection.instanceId);
-    }
-  }
-  const tagStyleIdByTag = new Map<string, string>();
-  for (const styleSource of styleSources.values()) {
-    if (styleSource.type === "tag") {
-      tagStyleIdByTag.set(styleSource.tag, styleSource.id);
-    }
-  }
-  if (tagStyleIdByTag.size > 0) {
-    for (const instance of instances.values()) {
-      const tag = getHtmlTagFromInstance({
-        instance,
-        metas,
-        props,
-        htmlTagsByInstanceId: propsIndex.htmlTagsByInstanceId,
-      });
-      const tagStyleId =
-        tag === undefined ? undefined : tagStyleIdByTag.get(tag);
-      if (tagStyleId !== undefined) {
-        addStyleSourceInstance(tagStyleId, instance.id);
-      }
-    }
-  }
-  return instanceIdsByStyleSourceId;
-};
+const getInstanceIdsByStyleSourceId = (): Map<string, Set<Instance["id"]>> =>
+  collectInstanceIdsByStyleSourceId({
+    instances: $instances.get(),
+    props: $props.get(),
+    styleSources: $styleSources.get(),
+    styleSourceSelections: $styleSourceSelections.get(),
+    metas: $registeredComponentMetas.get(),
+    htmlTagsByInstanceId: $propsIndex.get().htmlTagsByInstanceId,
+  });
 
 const getKeyframeReferences = (
   styles: ReadonlyMap<string, StyleDecl>,
@@ -134,27 +80,13 @@ const getKeyframeReferences = (
   name: string,
   instanceIdsByStyleSourceId: ReadonlyMap<string, ReadonlySet<Instance["id"]>>
 ): KeyframeReferences => {
-  let count = 0;
-  const instanceIds = new Set<Instance["id"]>();
-  for (const styleDecl of styles.values()) {
-    if (
-      breakpoints.has(styleDecl.breakpointId) === false ||
-      styleSources.has(styleDecl.styleSourceId) === false ||
-      getAnimationRewritableProperty(styleDecl.property) === undefined ||
-      collectAnimationNamesInStyleValue(
-        styleDecl.property,
-        styleDecl.value
-      ).has(name) === false
-    ) {
-      continue;
-    }
-    count += 1;
-    for (const instanceId of instanceIdsByStyleSourceId.get(
-      styleDecl.styleSourceId
-    ) ?? []) {
-      instanceIds.add(instanceId);
-    }
-  }
+  const { count, instanceIds } = collectGlobalKeyframeUsage({
+    name,
+    styles: styles.values(),
+    styleSources,
+    breakpoints,
+    instanceIdsByStyleSourceId,
+  });
   return { name, count, instanceIds };
 };
 
@@ -197,28 +129,6 @@ export const partitionKeyframeRemovalReferences = ({
   unreferencedProperties: KeyframesProperty[];
   references: KeyframeReferences[];
 } => {
-  const hasOtherApplicableDefinition = (
-    property: KeyframesProperty,
-    excludedKey: string
-  ): boolean => {
-    for (const [key, styleDecl] of styles) {
-      if (
-        key !== excludedKey &&
-        rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
-        isKeyframesDecl(styleDecl) &&
-        styleDecl.property === property &&
-        styleDecl.value.hidden !== true &&
-        doesBreakpointApplyTo(
-          styleDecl.breakpointId,
-          selectedBreakpointId,
-          breakpoints
-        )
-      ) {
-        return true;
-      }
-    }
-    return false;
-  };
   let instanceIdsByStyleSourceId: Map<string, Set<Instance["id"]>> | undefined;
   const referencedProperties: KeyframesProperty[] = [];
   const unreferencedProperties: KeyframesProperty[] = [];
@@ -230,7 +140,16 @@ export const partitionKeyframeRemovalReferences = ({
       state: undefined,
       property,
     });
-    if (hasOtherApplicableDefinition(property, excludedKey)) {
+    if (
+      hasFallbackGlobalKeyframeDefinition({
+        property,
+        breakpoint: selectedBreakpointId,
+        excludedKeys: new Set([excludedKey]),
+        styles: styles.values(),
+        rootLocalStyleSourceIds,
+        breakpoints,
+      })
+    ) {
       unreferencedProperties.push(property);
       continue;
     }
@@ -256,231 +175,28 @@ export const renameGlobalKeyframeAcrossProject = (
   oldName: string,
   newName: string
 ): boolean => {
-  const breakpoints = $breakpoints.get();
-  const styles = $styles.get();
-  const styleSources = $styleSources.get();
-  const styleSourceSelections = $styleSourceSelections.get();
-  const instances = $instances.get();
-  const rootLocalStyleSourceIds = new Set(
-    getRootLocalStyleSourceIds({ styleSources, styleSourceSelections })
-  );
-  const oldProperty = toKeyframesProperty(oldName);
-  const newProperty = toKeyframesProperty(newName);
-
-  const rootDeclarationsToRename: StyleDecl[] = [];
-
-  for (const styleDecl of styles.values()) {
-    if (
-      rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
-      breakpoints.has(styleDecl.breakpointId) &&
-      isKeyframesDecl(styleDecl) &&
-      styleDecl.property === oldProperty
-    ) {
-      const styleSource = styleSources.get(styleDecl.styleSourceId);
-      if (styleSource === undefined) {
-        continue;
-      }
-      if (isStyleSourceLocked(styleSource)) {
-        toast.error(
-          "Cannot rename keyframes defined in a locked style source."
-        );
-        return false;
-      }
-      rootDeclarationsToRename.push(styleDecl);
-    }
-  }
-
-  if (rootDeclarationsToRename.length === 0) {
+  if (oldName === newName) {
     return false;
   }
-
-  const renameMap = new Map([[oldName, newName]]);
-  const referenceUpdates: Array<{
-    styleDecl: StyleDecl;
-    styleSource: StyleSource;
-    nextValue: StyleValue;
-  }> = [];
-
-  for (const styleDecl of styles.values()) {
-    if (
-      breakpoints.has(styleDecl.breakpointId) === false ||
-      getAnimationRewritableProperty(styleDecl.property) === undefined
-    ) {
-      continue;
-    }
-    const styleSource = styleSources.get(styleDecl.styleSourceId);
-    if (styleSource === undefined) {
-      continue;
-    }
-    const nextValue = renameAnimationNamesInStyleValue(
-      styleDecl.property,
-      styleDecl.value,
-      renameMap
-    );
-    if (nextValue === styleDecl.value) {
-      continue;
-    }
-    if (isStyleSourceLocked(styleSource)) {
-      toast.error(
-        "Cannot rename keyframes referenced by a locked style source."
-      );
+  try {
+    const mutation = executeRuntimeMutation({
+      id: "keyframes.rename",
+      input: { oldName, newName },
+    });
+    if (mutation === undefined) {
       return false;
     }
-    referenceUpdates.push({ styleDecl, styleSource, nextValue });
+    $ephemeralStyles.set([]);
+    return true;
+  } catch (error) {
+    if (error instanceof BuilderRuntimeError && error.code === "NOT_FOUND") {
+      return false;
+    }
+    if (error instanceof Error) {
+      toast.error(error.message);
+    }
+    return false;
   }
-
-  const instanceIdByStyleSourceId = new Map<string, string>();
-  for (const selection of styleSourceSelections.values()) {
-    if (
-      selection.instanceId !== ROOT_INSTANCE_ID &&
-      instances.has(selection.instanceId) === false
-    ) {
-      continue;
-    }
-    for (const styleSourceId of selection.values) {
-      if (instanceIdByStyleSourceId.has(styleSourceId) === false) {
-        instanceIdByStyleSourceId.set(styleSourceId, selection.instanceId);
-      }
-    }
-  }
-
-  const selectedDeletions: Array<{
-    instanceId: string;
-    styleSourceId: string;
-    breakpoint: string;
-    state?: string;
-    property: string;
-  }> = rootDeclarationsToRename.map((styleDecl) => ({
-    instanceId: ROOT_INSTANCE_ID,
-    styleSourceId: styleDecl.styleSourceId,
-    breakpoint: styleDecl.breakpointId,
-    property: oldProperty,
-  }));
-
-  const selectedUpdates: Array<{
-    instanceId: string;
-    styleSourceId: string;
-    breakpoint: string;
-    state?: string;
-    property: string;
-    value: StyleValue;
-    listed?: boolean;
-  }> = rootDeclarationsToRename.map((styleDecl) => ({
-    instanceId: ROOT_INSTANCE_ID,
-    styleSourceId: styleDecl.styleSourceId,
-    breakpoint: styleDecl.breakpointId,
-    property: newProperty,
-    value: styleDecl.value,
-  }));
-
-  const unattachedTokenUpdates = new Map<
-    string,
-    Array<{
-      breakpoint: string;
-      state?: string;
-      property: string;
-      value: StyleValue;
-    }>
-  >();
-  const unattachedTokenDeletions = new Map<
-    string,
-    Array<{
-      breakpoint: string;
-      state?: string;
-      property: string;
-    }>
-  >();
-
-  for (const { styleDecl, styleSource, nextValue } of referenceUpdates) {
-    const state = isStatelessKeyframesState(styleDecl.state)
-      ? undefined
-      : styleDecl.state;
-    const isAnimationShorthand =
-      getAnimationRewritableProperty(styleDecl.property) === "animation";
-    const instanceId =
-      styleSource.type === "tag"
-        ? ROOT_INSTANCE_ID
-        : instanceIdByStyleSourceId.get(styleDecl.styleSourceId);
-    if (instanceId !== undefined) {
-      selectedUpdates.push({
-        instanceId,
-        styleSourceId: styleDecl.styleSourceId,
-        breakpoint: styleDecl.breakpointId,
-        ...(state !== undefined ? { state } : {}),
-        property: styleDecl.property,
-        value: nextValue,
-        ...(styleDecl.listed !== undefined ? { listed: styleDecl.listed } : {}),
-      });
-      if (isAnimationShorthand) {
-        selectedDeletions.push({
-          instanceId,
-          styleSourceId: styleDecl.styleSourceId,
-          breakpoint: styleDecl.breakpointId,
-          ...(state !== undefined ? { state } : {}),
-          property: styleDecl.property,
-        });
-      }
-      continue;
-    }
-    if (styleSource.type === "token") {
-      let tokenUpdates = unattachedTokenUpdates.get(styleDecl.styleSourceId);
-      if (tokenUpdates === undefined) {
-        tokenUpdates = [];
-        unattachedTokenUpdates.set(styleDecl.styleSourceId, tokenUpdates);
-      }
-      tokenUpdates.push({
-        breakpoint: styleDecl.breakpointId,
-        ...(state !== undefined ? { state } : {}),
-        property: styleDecl.property,
-        value: nextValue,
-      });
-      if (isAnimationShorthand) {
-        let tokenDeletions = unattachedTokenDeletions.get(
-          styleDecl.styleSourceId
-        );
-        if (tokenDeletions === undefined) {
-          tokenDeletions = [];
-          unattachedTokenDeletions.set(styleDecl.styleSourceId, tokenDeletions);
-        }
-        tokenDeletions.push({
-          breakpoint: styleDecl.breakpointId,
-          ...(state !== undefined ? { state } : {}),
-          property: styleDecl.property,
-        });
-      }
-    }
-  }
-
-  $ephemeralStyles.set([]);
-  // Run deletions before updates inside the atomic sequence so shorthands that
-  // stay unexpanded (e.g. due to var()) are rewritten rather than deleted after
-  // update, while expanded shorthands leave no stale `animation` declaration.
-  const operations: RuntimeMutationOperation[] = [
-    {
-      id: "styles.deleteSelectedDeclarations",
-      input: { deletions: selectedDeletions },
-    },
-    ...Array.from(
-      unattachedTokenDeletions,
-      ([designTokenId, deletions]): RuntimeMutationOperation => ({
-        id: "designTokens.deleteStyles",
-        input: { designTokenId, deletions },
-      })
-    ),
-    {
-      id: "styles.updateSelectedDeclarations",
-      input: { updates: selectedUpdates },
-    },
-    ...Array.from(
-      unattachedTokenUpdates,
-      ([designTokenId, updates]): RuntimeMutationOperation => ({
-        id: "designTokens.updateStyles",
-        input: { designTokenId, updates },
-      })
-    ),
-  ];
-
-  return executeRuntimeMutationSequence(operations) !== undefined;
 };
 
 const showKeyframeUsages = (references: KeyframeReferences[]) => {

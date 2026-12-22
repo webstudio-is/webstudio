@@ -1,5 +1,9 @@
 import { useState } from "react";
-import { parseCssValue } from "@webstudio-is/css-data";
+import {
+  easingKeywords,
+  isValidSingleEasingValue,
+  parseCssValue,
+} from "@webstudio-is/css-data";
 import {
   toValue,
   type StyleValue,
@@ -10,7 +14,6 @@ import {
   type IntermediateStyleValue,
 } from "~/builder/features/style-panel/shared/css-value-input/css-value-input";
 import { $availableUnitVariables } from "~/builder/features/style-panel/shared/model";
-import { easingKeywords, isValidSingleEasingValue } from "./easing-validator";
 
 type ValidatedCssValueInputProps<T> = Omit<
   React.ComponentProps<typeof CssValueInput>,
@@ -57,6 +60,9 @@ export const ValidatedCssValueInput = <T,>({
       getOptions={getOptions}
       placeholder={placeholder}
       intermediateValue={intermediateValue}
+      validateValue={(styleValue) =>
+        onValidate(styleValue, toValue(styleValue)).success
+      }
       onChange={(styleValue) => {
         setIntermediateValue(styleValue);
       }}
@@ -80,11 +86,11 @@ export const ValidatedCssValueInput = <T,>({
           : () => {}
       }
       onChangeComplete={(event) => {
-        onChange(undefined, true);
         const rawValue = toValue(event.value);
         const result = onValidate(event.value, rawValue);
 
         if (result.success) {
+          onChange(undefined, true);
           onChange(result.data, false);
           setIntermediateValue(undefined);
           return;

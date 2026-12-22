@@ -44,10 +44,12 @@ export const isComplexValue = (value: CssValueInputValue) => {
 export const ValueEditorDialog = ({
   property,
   value,
+  validateValue,
   onChangeComplete,
 }: {
   property: CssProperty;
   value: string;
+  validateValue?: (value: StyleValue) => boolean;
   onChangeComplete: (value: StyleValue) => void;
 }) => {
   const [intermediateValue, setIntermediateValue] = useState<
@@ -64,7 +66,10 @@ export const ValueEditorDialog = ({
       value,
     });
 
-    if (parsedValue.type === "invalid") {
+    if (
+      parsedValue.type === "invalid" ||
+      validateValue?.(parsedValue) === false
+    ) {
       setIntermediateValue({
         type: "invalid",
         value,

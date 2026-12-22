@@ -5,6 +5,7 @@ import {
   hasActiveAnimationValue,
   hasAnyAnimationValue,
   isAnimationMotionProperty,
+  isAnimationProperty,
   isReducedMotionMediaCondition,
   simulateMediaFeatureCondition,
   simulateReducedMotionMediaCondition,
@@ -16,6 +17,10 @@ describe("reduced-motion helpers", () => {
     expect(isAnimationMotionProperty("animation-name")).toBe(true);
     expect(isAnimationMotionProperty("animation")).toBe(true);
     expect(isAnimationMotionProperty("animationDuration")).toBe(false);
+    expect(isAnimationMotionProperty("@keyframes fadeIn")).toBe(false);
+    expect(isAnimationProperty("animationDuration")).toBe(true);
+    expect(isAnimationProperty("@keyframes fadeIn")).toBe(false);
+    expect(isAnimationProperty("--animation-name")).toBe(false);
 
     expect(
       hasActiveAnimationValue({ type: "unparsed", value: "fade-in" })

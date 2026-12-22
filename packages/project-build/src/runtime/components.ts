@@ -1,5 +1,9 @@
 import equal from "fast-deep-equal";
 import {
+  getKeyframesName,
+  isKeyframesProperty,
+} from "@webstudio-is/css-engine";
+import {
   blockTemplateComponent,
   blockBodyComponent,
   blockComponent,
@@ -43,6 +47,7 @@ import { isComponentAvailableForDocumentType } from "./component-catalog";
 import type {
   ComponentInsertResult,
   FragmentInsertResult,
+  HtmlInsertResult,
 } from "./component-insert-contract";
 import {
   createCollectionFragment,
@@ -81,6 +86,7 @@ import {
 import { createRuntimeMutation, type BuilderRuntimeMutation } from "./mutation";
 import { getSlotFragmentDropTargetMutable } from "./slot";
 import { findPageAndSelectorByInstanceId } from "./lookup";
+import { generateFragmentFromHtml } from "./html";
 import { validateFragmentHtmlEmbedCode } from "./html-embed";
 import {
   getFragmentPlacementContentModelWarnings,
@@ -90,6 +96,13 @@ import { z } from "zod";
 import { getBlockTemplateNameConfirmation } from "./block";
 import { hasMdxComponentAdapter } from "./mdx-component-adapters";
 import { wrapEditableChildrenAroundInsertIndexMutable } from "./tree";
+
+const rootStyleConflictResolutionInput = z
+  .enum(["ours", "theirs", "keepBoth"])
+  .optional()
+  .describe(
+    'How to resolve conflicting Global Root styles/@keyframes: "ours" keeps existing target definitions, "theirs" replaces them with incoming definitions, and "keepBoth" renames conflicting incoming @keyframes and rewrites incoming references.'
+  );
 
 export const insertComponentInput = z.object({
   parentInstanceId: z.string(),
@@ -103,9 +116,7 @@ export const insertComponentInput = z.object({
     .describe('Required when component is "ws:element"; omit otherwise.'),
   mode: instanceInsertModeInput.optional(),
   insertIndex: insertIndexInput.optional(),
-  rootStyleConflictResolution: z
-    .enum(["ours", "theirs", "keepBoth"])
-    .optional(),
+  rootStyleConflictResolution: rootStyleConflictResolutionInput,
   templateNameConfirmation: blockTemplateNameConfirmationInput.optional(),
 });
 
@@ -116,9 +127,7 @@ export const insertFragmentInput = z
       "Structured Webstudio fragment produced by Webstudio JSX/template helpers. Runtime remaps fragment ids to generated project ids."
     ),
     conflictResolution: conflictResolutionInput.optional(),
-    rootStyleConflictResolution: z
-      .enum(["ours", "theirs", "keepBoth"])
-      .optional(),
+    rootStyleConflictResolution: rootStyleConflictResolutionInput,
     contentMode: z
       .boolean()
       .optional()
@@ -143,6 +152,27 @@ export const insertFragmentInput = z
       });
     }
   });
+
+export const insertHtmlInput = z.object({
+  parentInstanceId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Parent instance id where the parsed HTML fragment is inserted. Required when the HTML produces element children."
+    ),
+  html: z
+    .string()
+    .min(1)
+    .describe(
+      "HTML snippet to parse with the same HTML/CSS pipeline as Builder paste. May include <style> blocks with CSS rules, @media breakpoints, and @keyframes."
+    ),
+  conflictResolution: conflictResolutionInput.optional(),
+  rootStyleConflictResolution: rootStyleConflictResolutionInput,
+  mode: instanceInsertModeInput.optional(),
+  insertIndex: insertIndexInput.optional(),
+  templateNameConfirmation: blockTemplateNameConfirmationInput.optional(),
+});
 
 export const componentInsertNamespaces = [
   "instances",
@@ -1345,14 +1375,37 @@ export const insertComponent = (
     input,
     context
   );
-  const resolvedFragment = hasFragmentRootStyles(fragment)
-    ? resolveFragmentRootStyleConflicts({
-        fragment,
-        targetData: mutationState,
-        resolution: input.rootStyleConflictResolution ?? "ours",
-        preserveNonKeyframeRootStyles: true,
-      })
-    : fragment;
+  let resolvedFragment = fragment;
+  if (hasFragmentRootStyles(fragment)) {
+    const keyframeConflicts = detectFragmentRootStyleConflicts({
+      fragment,
+      targetData: mutationState,
+    }).filter(({ incomingStyle }) => isKeyframesDecl(incomingStyle));
+    if (
+      keyframeConflicts.length > 0 &&
+      input.rootStyleConflictResolution === undefined
+    ) {
+      const conflictingNames = Array.from(
+        new Set(
+          keyframeConflicts.flatMap(({ incomingStyle }) =>
+            isKeyframesProperty(incomingStyle.property)
+              ? [getKeyframesName(incomingStyle.property)]
+              : []
+          )
+        )
+      ).join(", ");
+      return throwBuilderRuntimeError(
+        "CONFLICT",
+        `Global root @keyframes conflicts (${conflictingNames}) require an explicit rootStyleConflictResolution (ours keeps target values; theirs uses incoming values; keepBoth renames conflicting incoming @keyframes)`
+      );
+    }
+    resolvedFragment = resolveFragmentRootStyleConflicts({
+      fragment,
+      targetData: mutationState,
+      resolution: input.rootStyleConflictResolution ?? "ours",
+      preserveNonKeyframeRootStyles: true,
+    });
+  }
   return createInsertFragmentMutation({
     state,
     parentInstanceId: input.parentInstanceId,
@@ -1557,4 +1610,47 @@ export const insertFragment = (
     confirm: input.templateNameConfirmation,
     context,
   });
+};
+
+export const insertHtml = (
+  state: ComponentInsertState,
+  input: z.infer<typeof insertHtmlInput>,
+  context: BuilderRuntimeContext
+): BuilderRuntimeMutation<HtmlInsertResult> => {
+  const { skippedSelectors, ...fragment } = generateFragmentFromHtml(
+    input.html
+  );
+  if (fragment.children.length === 0 && fragment.styleSources.length === 0) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "HTML input did not produce any Webstudio elements or styles."
+    );
+  }
+  const targetData = getRequiredComponentInsertState(state);
+  if (
+    input.parentInstanceId !== undefined &&
+    targetData.instances.has(input.parentInstanceId) === false
+  ) {
+    return throwBuilderRuntimeError("NOT_FOUND", "Instance not found");
+  }
+  const mutation = insertFragment(
+    state,
+    {
+      parentInstanceId: input.parentInstanceId,
+      fragment,
+      conflictResolution: input.conflictResolution,
+      rootStyleConflictResolution: input.rootStyleConflictResolution,
+      mode: input.mode,
+      insertIndex: input.insertIndex,
+      templateNameConfirmation: input.templateNameConfirmation,
+    },
+    context
+  );
+  return {
+    ...mutation,
+    result: {
+      ...mutation.result,
+      ...(skippedSelectors.length > 0 ? { skippedSelectors } : {}),
+    },
+  };
 };

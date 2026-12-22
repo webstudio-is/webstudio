@@ -1,5 +1,6 @@
 import { findClosestInsertable } from "~/shared/instance-utils/insert";
 import {
+  detectFragmentRootStyleConflicts,
   detectPageTokenConflicts,
   extractWebstudioFragment,
 } from "@webstudio-is/project-build/runtime";
@@ -40,7 +41,7 @@ import { Card } from "./card";
 import type { MarketplaceOverviewItem } from "~/shared/marketplace/types";
 import { selectPage } from "~/shared/nano-states";
 import { resolveTokenConflicts } from "~/shared/resolve-token-conflicts";
-import { resolveRootStyleConflicts } from "~/shared/resolve-root-style-conflicts";
+import { promptStableRootStyleConflicts } from "~/shared/resolve-root-style-conflicts";
 import { insertFragmentWithConflictResolution } from "~/shared/copy-paste/fragment-utils";
 
 const isBody = (instance: Instance) =>
@@ -106,16 +107,24 @@ const insertPage = async ({
   }
   const rootStyleTargetData = getWebstudioData();
   const rootFragment = extractWebstudioFragment(sourceData, ROOT_INSTANCE_ID);
-  const rootStyleConflictResolution = await resolveRootStyleConflicts({
-    fragment: rootFragment,
-    targetData: rootStyleTargetData,
+  const stableRootStyleConflicts = await promptStableRootStyleConflicts({
+    initialData: rootStyleTargetData,
     getLatestData: () =>
       $project.get()?.id === initialProjectId && canCommitWebstudioData()
         ? getWebstudioData()
         : undefined,
+    detectConflicts: (targetData) => ({
+      conflicts: detectFragmentRootStyleConflicts({
+        fragment: rootFragment,
+        targetData,
+      }),
+      incomingBreakpoints: rootFragment.breakpoints,
+      incomingAssets: rootFragment.assets,
+    }),
+    allowKeepBoth: false,
   });
   if (
-    rootStyleConflictResolution === "cancel" ||
+    stableRootStyleConflicts.status === "abort" ||
     $project.get()?.id !== initialProjectId ||
     canCommitWebstudioData() === false
   ) {
@@ -129,7 +138,7 @@ const insertPage = async ({
       parentFolderId: ROOT_FOLDER_ID,
       projectId: initialProjectId,
       conflictResolution,
-      rootStyleConflictResolution,
+      rootStyleConflictResolution: stableRootStyleConflicts.resolution,
     },
   });
   const newPageId = result?.result.pageId;
