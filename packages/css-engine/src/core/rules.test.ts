@@ -181,7 +181,10 @@ describe("KeyframesRule", () => {
       if (styleVal?.type === "image" && styleVal.value.type === "asset") {
         return {
           type: "image" as const,
-          value: { type: "url" as const, url: `/assets/${styleVal.value.value}.png` },
+          value: {
+            type: "url" as const,
+            url: `/assets/${styleVal.value.value}.png`,
+          },
         };
       }
     };
@@ -209,7 +212,10 @@ describe("KeyframesRule", () => {
 
   test("handles empty stops, all-invalid stops, hidden values, and invalid names", () => {
     expect(
-      new KeyframesRule("emptyAnim", { type: "keyframes", value: [] }).toString()
+      new KeyframesRule("emptyAnim", {
+        type: "keyframes",
+        value: [],
+      }).toString()
     ).toBe("@keyframes emptyAnim {}");
 
     expect(
