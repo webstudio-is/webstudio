@@ -1,3 +1,4 @@
+import { isValidKeyframesName } from "@webstudio-is/css-engine/runtime";
 import type { RangeUnit, RangeUnitValue } from "@webstudio-is/sdk";
 import { isPolyfillRequired } from "./scroll-polyfill";
 
@@ -209,86 +210,115 @@ export const convertToSupportedRangeUnit = (
   };
 };
 
+const isCssIdentChar = (char: string) =>
+  /[a-zA-Z0-9_-]/.test(char) || char.charCodeAt(0) >= 0x80;
+
 export const evaluateCssExpression = (
   expr: string,
   callback: (varName: string) => string | undefined
-): string => {
+): string | undefined => {
   // Helper to parse a var() expression from a given index
   const parseVar = (
     str: string,
     start: number
-  ): { content: string; end: number } => {
+  ): { content: string; end: number } | undefined => {
     let open = 0;
-    let i = start;
+    let i = start + 3;
     while (i < str.length) {
       if (str[i] === "(") {
         open++;
       } else if (str[i] === ")") {
         open--;
         if (open === 0) {
-          break;
+          return { content: str.slice(start + 4, i), end: i };
         }
       }
       i++;
     }
 
-    return { content: str.slice(start + 4, i), end: i };
+    return undefined;
   };
 
   // Process the string recursively
-  const process = (str: string): string => {
+  const process = (str: string): string | undefined => {
     let result = "";
     let i = 0;
 
     while (i < str.length) {
-      if (
-        str.startsWith("sibling-index(", i) ||
-        str.startsWith("sibling-count(", i)
-      ) {
-        let j = i + 14;
-        while (j < str.length && str[j] !== ")") {
-          j++;
+      const canStartFunction = i === 0 || !isCssIdentChar(str[i - 1]);
+      if (canStartFunction) {
+        const siblingPrefix = str.slice(i, i + 14).toLowerCase();
+        if (
+          siblingPrefix === "sibling-index(" ||
+          siblingPrefix === "sibling-count("
+        ) {
+          const closeIndex = str.indexOf(")", i + 14);
+          if (
+            closeIndex === -1 ||
+            str.slice(i + 14, closeIndex).trim() !== ""
+          ) {
+            return undefined;
+          }
+          const value = callback(`${siblingPrefix})`);
+          if (value === undefined) {
+            return undefined;
+          }
+          result += value;
+          i = closeIndex + 1;
+          continue;
         }
-        result += callback(`${str.slice(i, i + 14)})`);
 
-        i = j + 1;
-      } else if (str.startsWith("var(", i)) {
-        const { content, end } = parseVar(str, i);
-        const parts: string[] = [];
-        let current = "";
-        let nest = 0;
-        for (let j = 0; j < content.length; j++) {
-          const ch = content[j];
-          if (ch === "(") {
-            nest++;
-          } else if (ch === ")") {
-            nest--;
+        if (str.slice(i, i + 4).toLowerCase() === "var(") {
+          const parsed = parseVar(str, i);
+          if (parsed === undefined) {
+            return undefined;
           }
-          if (ch === "," && nest === 0) {
-            parts.push(current.trim());
-            current = "";
-          } else {
-            current += ch;
+          const { content, end } = parsed;
+          let commaIndex = -1;
+          let nest = 0;
+          for (let j = 0; j < content.length; j++) {
+            const ch = content[j];
+            if (ch === "(") {
+              nest++;
+            } else if (ch === ")") {
+              nest--;
+            } else if (ch === "," && nest === 0) {
+              commaIndex = j;
+              break;
+            }
           }
+          const varName = (
+            commaIndex === -1 ? content : content.slice(0, commaIndex)
+          ).trim();
+          const fallback =
+            commaIndex === -1
+              ? undefined
+              : content.slice(commaIndex + 1).trim();
+          const isValidCustomProperty =
+            varName.startsWith("--") &&
+            varName.length > 2 &&
+            isValidKeyframesName(varName);
+          if (!isValidCustomProperty) {
+            return undefined;
+          }
+          let value = callback(varName);
+          if (value === undefined) {
+            if (fallback === undefined) {
+              return undefined;
+            }
+            value = process(fallback);
+            if (value === undefined) {
+              return undefined;
+            }
+          }
+          result += value;
+          i = end + 1;
+          continue;
         }
-        if (current) {
-          parts.push(current.trim());
-        }
-        const varName = parts[0];
-        const fallback = parts[1];
-        let value = callback(varName);
-        if (value === undefined && fallback) {
-          value = process(fallback);
-        }
-        result +=
-          value !== undefined
-            ? value
-            : `var(--error-not-found${varName ?? "-empty"})`;
-        i = end + 1;
-      } else {
-        result += str[i];
-        i++;
       }
+
+      result += str[i];
+      i++;
     }
     return result;
   };

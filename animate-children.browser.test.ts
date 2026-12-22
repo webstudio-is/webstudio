@@ -1,0 +1,956 @@
+/// <reference types="@vitest/browser/matchers" />
+
+import { createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { act } from "react-dom/test-utils";
+import { expect, test, vi } from "vitest";
+import type { AnimationAction } from "@webstudio-is/sdk";
+import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
+import { AnimateChildren } from "./animate-children";
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+const waitForAnimation = async (
+  target: HTMLElement,
+  timeoutMs = 3000
+): Promise<Animation> => {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    const animation = target
+      .getAnimations()
+      .find((anim) => anim.id.includes("-=#=-"));
+    if (animation !== undefined) {
+      return animation;
+    }
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+  throw new Error("Timed out waiting for WAAPI animation on target element");
+};
+
+const waitForFrames = async (count = 3) => {
+  for (let i = 0; i < count; i++) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+};
+
+const renderAnimation = async ({
+  scrollerStyle,
+  cssText,
+  onError = vi.fn(),
+  children,
+}: {
+  scrollerStyle?: Record<string, string>;
+  cssText?: string;
+  onError?: (error: unknown) => void;
+  children: ReturnType<typeof createElement>[];
+}) => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  let styleElement: HTMLStyleElement | undefined;
+  if (cssText !== undefined) {
+    styleElement = document.createElement("style");
+    styleElement.textContent = cssText;
+    document.head.append(styleElement);
+  }
+  const root = createRoot(container);
+  const cleanup = async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    styleElement?.remove();
+  };
+
+  try {
+    await act(async () => {
+      root.render(
+        createElement(
+          ReactSdkContext.Provider,
+          {
+            value: {
+              imageLoader: ({ src }) => src,
+              assetBaseUrl: "/",
+              resources: {},
+              breakpoints: [],
+              onError,
+            },
+          },
+          createElement(
+            "div",
+            {
+              "data-testid": "scroller",
+              style: {
+                height: "100px",
+                overflowY: "scroll",
+                position: "relative",
+                ...scrollerStyle,
+              },
+            },
+            ...children
+          )
+        )
+      );
+    });
+
+    const scroller = container.querySelector<HTMLElement>(
+      '[data-testid="scroller"]'
+    )!;
+    const target = container.querySelector<HTMLElement>(
+      '[data-testid="target"]'
+    )!;
+    const animation = await waitForAnimation(target);
+
+    return {
+      scroller,
+      target,
+      animation,
+      onError,
+      cleanup,
+    };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+};
+
+const renderScrollAnimation = ({
+  action,
+  scrollerStyle,
+  targetStyle,
+  cssText,
+  onError,
+}: {
+  action: AnimationAction;
+  scrollerStyle?: Record<string, string>;
+  targetStyle?: Record<string, string> | null;
+  cssText?: string;
+  onError?: (error: unknown) => void;
+}) =>
+  renderAnimation({
+    scrollerStyle,
+    cssText,
+    onError,
+    children: [
+      createElement(
+        "div",
+        { key: "content", style: { height: "500px" } },
+        createElement(
+          AnimateChildren,
+          { action },
+          createElement("div", {
+            "data-testid": "target",
+            ...(targetStyle === null
+              ? {}
+              : {
+                  style: {
+                    height: "50px",
+                    ...targetStyle,
+                  },
+                }),
+          })
+        )
+      ),
+    ],
+  });
+
+test("applies per-keyframe easing only to its outgoing segment", async () => {
+  const { scroller, target, animation, cleanup } = await renderScrollAnimation({
+    action: {
+      type: "scroll",
+      source: "nearest",
+      axis: "y",
+      animations: [
+        {
+          name: "Segment ease",
+          timing: {
+            easing: "linear",
+            fill: "both",
+            rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+            rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+          },
+          keyframes: [
+            {
+              offset: 0,
+              easing: "steps(1, end)",
+              styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+            },
+            {
+              offset: 0.5,
+              styles: { opacity: { type: "unit", value: 0.5, unit: "number" } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  try {
+    const effect = animation.effect as KeyframeEffect;
+    expect(effect.getTiming().easing).toBe("linear");
+    expect(effect.getKeyframes().map((frame) => frame.easing)).toEqual([
+      "steps(1)",
+      "linear",
+      "linear",
+    ]);
+
+    // 25% scroll falls inside [0, 0.5] -> stop 0's steps(1, end) holds opacity at 0
+    scroller.scrollTop = 100;
+    await waitForFrames();
+    expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(0, 2);
+
+    // 75% scroll falls inside [0.5, 1] -> stop 1 omitted easing defaults to linear (0.75)
+    scroller.scrollTop = 300;
+    await waitForFrames();
+    expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(0.75, 2);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("omitting per-keyframe easing preserves linear segment defaults", async () => {
+  const { scroller, target, animation, cleanup } = await renderScrollAnimation({
+    action: {
+      type: "scroll",
+      source: "nearest",
+      axis: "y",
+      animations: [
+        {
+          name: "Default linear segments",
+          timing: {
+            easing: "linear",
+            fill: "both",
+            rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+            rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+          },
+          keyframes: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+            },
+            {
+              offset: 0.5,
+              styles: { opacity: { type: "unit", value: 0.5, unit: "number" } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  try {
+    const effect = animation.effect as KeyframeEffect;
+    expect(effect.getTiming().easing).toBe("linear");
+    expect(effect.getKeyframes().map((frame) => frame.easing)).toEqual([
+      "linear",
+      "linear",
+      "linear",
+    ]);
+
+    scroller.scrollTop = 100;
+    await waitForFrames();
+    expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(0.25, 2);
+
+    scroller.scrollTop = 300;
+    await waitForFrames();
+    expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(0.75, 2);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("resolves direct, inherited, chained, cyclic, and fallback CSS variable easings without mutating target style", async () => {
+  const onError = vi.fn();
+  const { target, animation, cleanup } = await renderScrollAnimation({
+    onError,
+    cssText: '[data-testid="target"] { --direct-ease: ease-in; }',
+    scrollerStyle: {
+      "--ancestor-ease": "ease-out",
+      "--chain-a": "var(--chain-b)",
+      "--chain-b": "cubic-bezier(0.2, 0.8, 0.2, 1)",
+      "--cycle-a": "var(--cycle-b)",
+      "--cycle-b": "var(--cycle-a)",
+    },
+    targetStyle: null,
+    action: {
+      type: "scroll",
+      source: "nearest",
+      axis: "y",
+      animations: [
+        {
+          name: "CSS variable easings",
+          timing: {
+            easing: "var(--ancestor-ease)",
+            fill: "both",
+            rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+            rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+          },
+          keyframes: [
+            {
+              offset: 0,
+              easing: "var(--direct-ease)",
+              styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+            },
+            {
+              offset: 0.15,
+              easing: "var(--chain-a)",
+              styles: {
+                opacity: { type: "unit", value: 0.15, unit: "number" },
+              },
+            },
+            {
+              offset: 0.3,
+              easing: "var(--unset-outer, VAR(--unset-inner, ease-in-out))",
+              styles: { opacity: { type: "unit", value: 0.3, unit: "number" } },
+            },
+            {
+              offset: 0.5,
+              easing: "var(--cycle-a, ease-in)",
+              styles: { opacity: { type: "unit", value: 0.5, unit: "number" } },
+            },
+            {
+              offset: 0.7,
+              easing: "var(--unset-no-fallback)",
+              styles: { opacity: { type: "unit", value: 0.7, unit: "number" } },
+            },
+            {
+              offset: 0.85,
+              easing: "linear(0, var(--unset-stop, 0.5), 1)",
+              styles: {
+                opacity: { type: "unit", value: 0.85, unit: "number" },
+              },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  try {
+    const effect = animation.effect as KeyframeEffect;
+    expect(onError).not.toHaveBeenCalled();
+    expect(target.getAttribute("style")).toBeNull();
+    expect(effect.getTiming().easing).toBe("ease-out");
+    const easings = effect.getKeyframes().map((frame) => frame.easing);
+    expect(easings.slice(0, 5)).toEqual([
+      "ease-in",
+      "cubic-bezier(0.2, 0.8, 0.2, 1)",
+      "ease-in-out",
+      "ease-in",
+      "linear",
+    ]);
+    expect(easings[5]).toMatch(/^linear\(0[^,]*,\s*0\.5[^,]*,\s*1[^)]*\)$/);
+    expect(easings[6]).toBe("linear");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("falls back safely to linear on invalid, comma-list, CSS-wide keyword, unclosed var(), and !important easings", async () => {
+  const onError = vi.fn();
+  const { animation, cleanup } = await renderScrollAnimation({
+    onError,
+    targetStyle: {
+      "--list-ease": "ease-in, ease-out",
+      "--valid-ease": "ease-in",
+    },
+    action: {
+      type: "scroll",
+      source: "nearest",
+      axis: "y",
+      animations: [
+        {
+          name: "Invalid easing fallbacks",
+          timing: {
+            easing: "var(--list-ease)",
+            fill: "both",
+            rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+            rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+          },
+          keyframes: [
+            {
+              offset: 0,
+              easing: "not-a-valid-easing",
+              styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+            },
+            {
+              offset: 0.15,
+              easing: "var(--unset-list, ease-in, ease-out)",
+              styles: {
+                opacity: { type: "unit", value: 0.15, unit: "number" },
+              },
+            },
+            {
+              offset: 0.3,
+              easing: "unset",
+              styles: { opacity: { type: "unit", value: 0.3, unit: "number" } },
+            },
+            {
+              offset: 0.5,
+              easing: "var(--unset-wide, inherit)",
+              styles: { opacity: { type: "unit", value: 0.5, unit: "number" } },
+            },
+            {
+              offset: 0.7,
+              easing: "ease-in !important",
+              styles: { opacity: { type: "unit", value: 0.7, unit: "number" } },
+            },
+            {
+              offset: 0.85,
+              easing: "var(--valid-ease",
+              styles: {
+                opacity: { type: "unit", value: 0.85, unit: "number" },
+              },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  try {
+    const effect = animation.effect as KeyframeEffect;
+    expect(onError).not.toHaveBeenCalled();
+    expect(effect.getTiming().easing).toBe("linear");
+    expect(effect.getKeyframes().map((frame) => frame.easing)).toEqual([
+      "linear",
+      "linear",
+      "linear",
+      "linear",
+      "linear",
+      "linear",
+      "linear",
+    ]);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("preserves per-keyframe easing on duration-triggered animations", async () => {
+  const onError = vi.fn();
+  const { scroller, target, cleanup } = await renderScrollAnimation({
+    onError,
+    action: {
+      type: "scroll",
+      source: "nearest",
+      axis: "y",
+      animations: [
+        {
+          name: "Duration with keyframe easing",
+          timing: {
+            duration: { type: "unit", value: 500, unit: "ms" },
+            easing: "ease-out",
+            fill: "both",
+            rangeStart: ["start", { type: "unit", value: 10, unit: "%" }],
+            rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+          },
+          keyframes: [
+            {
+              offset: 0,
+              easing: "ease-in",
+              styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+            },
+            {
+              offset: 0.5,
+              easing: "steps(2, end)",
+              styles: { opacity: { type: "unit", value: 0.5, unit: "number" } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  try {
+    // Scroll past rangeStart (10% of 400px = 40px) to trigger the duration animation
+    scroller.scrollTop = 100;
+    const durationAnimation = await vi.waitFor(() => {
+      const found = target
+        .getAnimations()
+        .find(
+          (anim) =>
+            anim.id.includes("-=#=-") &&
+            anim.effect?.getTiming().duration === 500
+        );
+      expect(found).toBeDefined();
+      return found!;
+    });
+
+    const effect = durationAnimation.effect as KeyframeEffect;
+    expect(onError).not.toHaveBeenCalled();
+    expect(effect.getTiming().easing).toBe("ease-out");
+    expect(effect.getKeyframes().map((frame) => frame.easing)).toEqual([
+      "ease-in",
+      "steps(2)",
+      "linear",
+    ]);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("distinguishes set-but-empty CSS custom properties from unset and initial variables when computedStyleMap is supported", async () => {
+  const onError = vi.fn();
+  const { target, animation, cleanup } = await renderScrollAnimation({
+    onError,
+    cssText:
+      '[data-testid="scroller"] { --empty-ease: ; --reset-ease: initial; }',
+    targetStyle: null,
+    action: {
+      type: "scroll",
+      source: "nearest",
+      axis: "y",
+      animations: [
+        {
+          name: "Empty custom property vs unset",
+          timing: {
+            easing: "var(--empty-ease, ease-out)",
+            fill: "both",
+            rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+            rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+          },
+          keyframes: [
+            {
+              offset: 0,
+              easing: "var(--empty-ease, ease-in)",
+              styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+            },
+            {
+              offset: 0.3,
+              easing: "var(--reset-ease, ease-in)",
+              styles: { opacity: { type: "unit", value: 0.3, unit: "number" } },
+            },
+            {
+              offset: 0.6,
+              easing: "var(--unset-ease, ease-in)",
+              styles: { opacity: { type: "unit", value: 0.6, unit: "number" } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  try {
+    const effect = animation.effect as KeyframeEffect;
+    expect(onError).not.toHaveBeenCalled();
+    expect(target.getAttribute("style")).toBeNull();
+    const hasComputedStyleMap = typeof target.computedStyleMap === "function";
+    // When CSS Typed OM is available (Chromium/Safari), --empty-ease is distinguished
+    // from unset/initial without mutating inline styles, so var(--empty-ease, ...)
+    // resolves to invalid empty easing -> linear. Without computedStyleMap (Firefox),
+    // getPropertyValue returns "" for both set-but-empty and guaranteed-invalid/unset.
+    expect(effect.getTiming().easing).toBe(
+      hasComputedStyleMap ? "linear" : "ease-out"
+    );
+    expect(effect.getKeyframes().map((frame) => frame.easing)).toEqual([
+      hasComputedStyleMap ? "linear" : "ease-in",
+      "ease-in",
+      "ease-in",
+      "linear",
+    ]);
+  } finally {
+    await cleanup();
+  }
+});
+
+const opacityKeyframes: AnimationAction["animations"][number]["keyframes"] = [
+  {
+    offset: 0,
+    styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+  },
+  {
+    offset: 1,
+    styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+  },
+];
+
+const renderViewAnimation = ({
+  action,
+  cssText,
+}: {
+  action: AnimationAction;
+  cssText?: string;
+}) =>
+  renderAnimation({
+    cssText,
+    children: [
+      createElement("div", { key: "before", style: { height: "200px" } }),
+      createElement(
+        AnimateChildren,
+        { key: "animate", action },
+        createElement("div", {
+          "data-testid": "target",
+          style: { height: "100px" },
+        })
+      ),
+      createElement("div", { key: "after", style: { height: "300px" } }),
+    ],
+  });
+
+test("falls back to named range defaults on unresolved or malformed range vars instead of passing unresolved var() through CSS.supports", async () => {
+  // Unresolved vars without fallbacks must fall back to "0%" / "100%" (0..400px),
+  // not emit CSS-valid var(--error-not-found...) sentinels
+  const scrollResult = await renderScrollAnimation({
+    action: {
+      type: "scroll",
+      source: "nearest",
+      axis: "y",
+      animations: [
+        {
+          name: "Range var fallbacks",
+          timing: {
+            easing: "linear",
+            fill: "both",
+            rangeStart: ["start", { type: "var", value: "unset-start" }],
+            rangeEnd: ["end", { type: "var", value: "unset-end" }],
+          },
+          keyframes: opacityKeyframes,
+        },
+      ],
+    },
+  });
+
+  try {
+    expect(scrollResult.onError).not.toHaveBeenCalled();
+
+    // Midpoint of full [0px, 400px] range is 200px -> 0.5
+    scrollResult.scroller.scrollTop = 200;
+    await waitForFrames();
+    expect(Number(getComputedStyle(scrollResult.target).opacity)).toBeCloseTo(
+      0.5,
+      2
+    );
+  } finally {
+    await scrollResult.cleanup();
+  }
+
+  // Malformed (unclosed / invalid-name) var() on named view ranges falls back to the range name ("cover")
+  const malformedView = await renderViewAnimation({
+    cssText: '[data-testid="scroller"] { --defined-range: 50%; }',
+    action: {
+      type: "view",
+      axis: "y",
+      animations: [
+        {
+          name: "Malformed view range",
+          timing: {
+            easing: "linear",
+            fill: "both",
+            rangeStart: [
+              "cover",
+              { type: "unparsed", value: "var(--defined-range" },
+            ],
+            rangeEnd: [
+              "cover",
+              { type: "unparsed", value: "var(--bad!name, 50%)" },
+            ],
+          },
+          keyframes: opacityKeyframes,
+        },
+      ],
+    },
+  });
+
+  try {
+    expect(malformedView.onError).not.toHaveBeenCalled();
+    // Cover range [100, 300] -> midpoint 200 -> 0.5
+    malformedView.scroller.scrollTop = 200;
+    await waitForFrames();
+    expect(Number(getComputedStyle(malformedView.target).opacity)).toBeCloseTo(
+      0.5,
+      2
+    );
+  } finally {
+    await malformedView.cleanup();
+  }
+});
+
+test("distinguishes set-but-empty from unset vars in scroll range when computedStyleMap is supported", async () => {
+  const { scroller, target, onError, cleanup } = await renderScrollAnimation({
+    cssText: '[data-testid="scroller"] { --empty-range: ; }',
+    action: {
+      type: "scroll",
+      source: "nearest",
+      axis: "y",
+      animations: [
+        {
+          name: "Empty var in range",
+          timing: {
+            easing: "linear",
+            fill: "both",
+            rangeStart: [
+              "start",
+              { type: "unparsed", value: "var(--empty-range, 50%)" },
+            ],
+            // Unset var uses fallback 25% -> end 300px on 400px scroll range
+            rangeEnd: [
+              "end",
+              { type: "unparsed", value: "var(--unset-range, 25%)" },
+            ],
+          },
+          keyframes: opacityKeyframes,
+        },
+      ],
+    },
+  });
+
+  try {
+    expect(onError).not.toHaveBeenCalled();
+    const hasComputedStyleMap = typeof target.computedStyleMap === "function";
+
+    // With computedStyleMap (Chromium): --empty-range is set-but-empty -> invalid range -> 0%,
+    // while rangeEnd uses fallback 25% (300px), so scrollTop 150 -> 0.5.
+    // Without computedStyleMap (Firefox): rangeStart uses fallback 50% (200px),
+    // so scrollTop 150 -> 0 and scrollTop 250 -> 0.5.
+    scroller.scrollTop = 150;
+    await waitForFrames();
+    expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(
+      hasComputedStyleMap ? 0.5 : 0,
+      2
+    );
+
+    if (!hasComputedStyleMap) {
+      scroller.scrollTop = 250;
+      await waitForFrames();
+      expect(Number(getComputedStyle(target).opacity)).toBeCloseTo(0.5, 2);
+    }
+  } finally {
+    await cleanup();
+  }
+});
+
+test("resolves direct type:var view insets, fallbacks, set-but-empty vars, and whitespace view-timeline-inset safely", async () => {
+  // 1) Direct type: "var" insetStart + unset-var fallback insetEnd
+  const varInset = await renderViewAnimation({
+    cssText: '[data-testid="scroller"] { --start-inset: 50px; }',
+    action: {
+      type: "view",
+      axis: "y",
+      insetStart: { type: "var", value: "start-inset" },
+      insetEnd: {
+        type: "unparsed",
+        value: "var(--unset-end-inset, 50px)",
+      },
+      animations: [
+        {
+          name: "View var inset",
+          timing: { easing: "linear", fill: "both" },
+          keyframes: opacityKeyframes,
+        },
+      ],
+    },
+  });
+
+  try {
+    expect(varInset.onError).not.toHaveBeenCalled();
+    // With inset 50px 50px on a 100px target at y=200 inside a 100px scrollport:
+    // cover range is scrollTop [150, 250], so 150 -> 0 and 250 -> 1.
+    varInset.scroller.scrollTop = 150;
+    await waitForFrames();
+    expect(Number(getComputedStyle(varInset.target).opacity)).toBeCloseTo(0, 2);
+
+    varInset.scroller.scrollTop = 250;
+    await waitForFrames();
+    expect(Number(getComputedStyle(varInset.target).opacity)).toBeCloseTo(1, 2);
+  } finally {
+    await varInset.cleanup();
+  }
+
+  // 2) Unresolved var inset and set-but-empty inset fall back safely without throwing
+  const emptyAndUnresolvedInset = await renderViewAnimation({
+    cssText: '[data-testid="scroller"] { --empty-inset: ; }',
+    action: {
+      type: "view",
+      axis: "y",
+      insetStart: { type: "unparsed", value: "var(--empty-inset, 50px)" },
+      insetEnd: { type: "var", value: "unset-end-inset" },
+      animations: [
+        {
+          name: "View empty and unresolved inset",
+          timing: { easing: "linear", fill: "both" },
+          keyframes: opacityKeyframes,
+        },
+      ],
+    },
+  });
+
+  try {
+    expect(emptyAndUnresolvedInset.onError).not.toHaveBeenCalled();
+    const hasComputedStyleMap =
+      typeof emptyAndUnresolvedInset.target.computedStyleMap === "function";
+    // With computedStyleMap (Chromium): insetStart falls back to 0% and insetEnd falls back to 0% ->
+    // cover range [100, 300], scrollTop 250 -> 0.75.
+    // Without computedStyleMap (Firefox): insetStart uses fallback 50px and insetEnd falls back to 0% ->
+    // cover range [100, 250], scrollTop 250 -> 1.
+    emptyAndUnresolvedInset.scroller.scrollTop = 250;
+    await waitForFrames();
+    expect(
+      Number(getComputedStyle(emptyAndUnresolvedInset.target).opacity)
+    ).toBeCloseTo(hasComputedStyleMap ? 0.75 : 1, 2);
+  } finally {
+    await emptyAndUnresolvedInset.cleanup();
+  }
+
+  // 3) Whitespace-only computed view-timeline-inset falls back safely to auto
+  const originalGetPropertyValue =
+    CSSStyleDeclaration.prototype.getPropertyValue;
+  const getPropertyValueSpy = vi
+    .spyOn(CSSStyleDeclaration.prototype, "getPropertyValue")
+    .mockImplementation(function (this: CSSStyleDeclaration, prop: string) {
+      if (prop === "view-timeline-inset" || prop === "--view-timeline-inset") {
+        return "   ";
+      }
+      return originalGetPropertyValue.call(this, prop);
+    });
+
+  let whitespaceInset;
+  try {
+    whitespaceInset = await renderViewAnimation({
+      action: {
+        type: "view",
+        axis: "y",
+        animations: [
+          {
+            name: "View whitespace inset",
+            timing: { easing: "linear", fill: "both" },
+            keyframes: opacityKeyframes,
+          },
+        ],
+      },
+    });
+  } finally {
+    getPropertyValueSpy.mockRestore();
+  }
+
+  try {
+    expect(whitespaceInset.onError).not.toHaveBeenCalled();
+    // Default auto inset -> cover range [100, 300], midpoint 200 -> 0.5
+    whitespaceInset.scroller.scrollTop = 200;
+    await waitForFrames();
+    expect(
+      Number(getComputedStyle(whitespaceInset.target).opacity)
+    ).toBeCloseTo(0.5, 2);
+  } finally {
+    await whitespaceInset.cleanup();
+  }
+});
+
+test("converts duration and delay CSS variable strings with surrounding whitespace correctly", async () => {
+  const { scroller, target, onError, cleanup } = await renderScrollAnimation({
+    cssText:
+      '[data-testid="scroller"] { --index: ease-in; --total: 1.5s ; --delay-ms: 250ms ; }',
+    action: {
+      type: "scroll",
+      source: "nearest",
+      axis: "y",
+      animations: [
+        {
+          name: "Whitespace duration and delay",
+          timing: {
+            // --index must resolve from CSS custom properties (not sibling index 0)
+            easing: "var(--index)",
+            // --total has surrounding whitespace and must convert to 1500ms (not 1.5ms)
+            duration: { type: "var", value: "total" },
+            // --delay-ms has surrounding whitespace and must convert to 250ms
+            delay: { type: "var", value: "delay-ms" },
+            fill: "both",
+            rangeStart: ["start", { type: "unit", value: 10, unit: "%" }],
+            rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+          },
+          keyframes: opacityKeyframes,
+        },
+      ],
+    },
+  });
+
+  try {
+    scroller.scrollTop = 100;
+    const durationAnimation = await vi.waitFor(() => {
+      const found = target
+        .getAnimations()
+        .find(
+          (anim) =>
+            anim.id.includes("-=#=-") &&
+            anim.effect?.getTiming().duration === 1500
+        );
+      expect(found).toBeDefined();
+      return found!;
+    });
+
+    const timing = durationAnimation.effect!.getTiming();
+    expect(onError).not.toHaveBeenCalled();
+    expect(timing.easing).toBe("ease-in");
+    expect(timing.duration).toBe(1500);
+    expect(timing.delay).toBe(250);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("falls back safely without throwing when easing contains sibling-index() or sibling-count()", async () => {
+  const { animation, onError, cleanup } = await renderScrollAnimation({
+    action: {
+      type: "scroll",
+      source: "nearest",
+      axis: "y",
+      animations: [
+        {
+          name: "Sibling function in easing",
+          timing: {
+            easing: "steps(sibling-index(), end)",
+            fill: "both",
+            rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+            rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+          },
+          keyframes: [
+            {
+              offset: 0,
+              easing: "steps(sibling-count(), end)",
+              styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  try {
+    const effect = animation.effect as KeyframeEffect;
+    expect(onError).not.toHaveBeenCalled();
+    expect(effect.getTiming().easing).toBe("linear");
+    expect(effect.getKeyframes().map((frame) => frame.easing)).toEqual([
+      "linear",
+      "linear",
+    ]);
+  } finally {
+    await cleanup();
+  }
+});

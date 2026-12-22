@@ -205,23 +205,24 @@ describe("evaluateCssExpression", () => {
     expect(result).toBe("calc(100px * 9)");
   });
 
-  test("should handle undefined with error variable", () => {
-    const cssFunc = "calc(100px * var(--xxx))";
-    const result = evaluateCssExpression(cssFunc, () => {
-      return undefined;
-    });
-    expect(result).toBe("calc(100px * var(--error-not-found--xxx))");
+  test("returns undefined instead of a var() sentinel on missing or unclosed vars", () => {
+    expect(
+      evaluateCssExpression("calc(100px * var(--xxx))", () => undefined)
+    ).toBeUndefined();
+    expect(
+      evaluateCssExpression("calc(100px * var(", () => undefined)
+    ).toBeUndefined();
+    expect(
+      evaluateCssExpression("var(--xxx, var(--yyy))", () => undefined)
+    ).toBeUndefined();
+    expect(
+      evaluateCssExpression("var(--defined, var(--unset))", (name) =>
+        name === "--defined" ? "10px" : undefined
+      )
+    ).toBe("10px");
   });
 
-  test("should handle error expression", () => {
-    const cssFunc = "calc(100px * var(";
-    const result = evaluateCssExpression(cssFunc, () => {
-      return undefined;
-    });
-    expect(result).toBe("calc(100px * var(--error-not-found-empty)");
-  });
-
-  test("should handle error expression", () => {
+  test("should resolve var inside calc expression", () => {
     const cssFunc = "calc(40% + var(--index) * 20%)";
     const result = evaluateCssExpression(cssFunc, (variable) => {
       if (variable === "--index") {
@@ -230,6 +231,59 @@ describe("evaluateCssExpression", () => {
       return undefined;
     });
     expect(result).toBe("calc(40% + 2 * 20%)");
+  });
+
+  test("preserves comma-containing fallbacks, matches var() case-insensitively, and respects identifier boundaries", () => {
+    expect(
+      evaluateCssExpression("var(--unset, ease-in, ease-out)", () => undefined)
+    ).toBe("ease-in, ease-out");
+    expect(
+      evaluateCssExpression("VAR(--defined)", (name) =>
+        name === "--defined" ? "ease-in" : undefined
+      )
+    ).toBe("ease-in");
+    expect(evaluateCssExpression("my-var(--defined)", () => "ease-in")).toBe(
+      "my-var(--defined)"
+    );
+    expect(
+      evaluateCssExpression("var(--a!b, ease-in)", () => undefined)
+    ).toBeUndefined();
+    expect(
+      evaluateCssExpression("var(--, ease-in)", () => undefined)
+    ).toBeUndefined();
+  });
+
+  test("distinguishes empty string values from undefined and rejects unclosed var()", () => {
+    expect(
+      evaluateCssExpression("var(--empty, ease-in)", (name) =>
+        name === "--empty" ? "" : undefined
+      )
+    ).toBe("");
+    expect(
+      evaluateCssExpression("var(--unset, ease-in)", () => undefined)
+    ).toBe("ease-in");
+    expect(
+      evaluateCssExpression("var(--defined", (name) =>
+        name === "--defined" ? "ease-in" : undefined
+      )
+    ).toBeUndefined();
+    expect(
+      evaluateCssExpression("var(--unset, ease-in", () => undefined)
+    ).toBeUndefined();
+  });
+
+  test("rejects escaped/invalid custom property names and resolves accepted identifiers", () => {
+    expect(
+      evaluateCssExpression("var(--a\\!b, ease-in)", () => "ease-out")
+    ).toBeUndefined();
+    expect(
+      evaluateCssExpression("var(plain, ease-in)", () => "ease-out")
+    ).toBeUndefined();
+    expect(
+      evaluateCssExpression("var(--café_1-ease)", (name) =>
+        name === "--café_1-ease" ? "ease-in-out" : undefined
+      )
+    ).toBe("ease-in-out");
   });
 });
 
@@ -314,5 +368,17 @@ describe("should handle nested sinbling- functions", () => {
       return undefined;
     });
     expect(result).toBe("calc(100px * 5*51*1 + max(51, 5))");
+  });
+
+  test("rejects malformed or unsupported sibling-index()/sibling-count()", () => {
+    expect(
+      evaluateCssExpression("calc(sibling-index(1) * 10px)", () => "5")
+    ).toBeUndefined();
+    expect(
+      evaluateCssExpression("calc(sibling-index( * 10px)", () => "5")
+    ).toBeUndefined();
+    expect(
+      evaluateCssExpression("calc(sibling-index() * 10px)", () => undefined)
+    ).toBeUndefined();
   });
 });

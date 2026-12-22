@@ -107,6 +107,30 @@ const createChildrenSelector = (
 const cartesian = <A, B>(a: A[], b: B[]) =>
   a.flatMap((x) => b.map((y) => [x, y] as const));
 
+const getCustomPropertyValue = (
+  element: HTMLElement,
+  computedStyle: CSSStyleDeclaration,
+  varName: string
+): string | undefined => {
+  if (!varName.startsWith("--")) {
+    return undefined;
+  }
+  const value = computedStyle.getPropertyValue(varName);
+  if (value !== "") {
+    return value;
+  }
+  // Distinguish a set-but-empty custom property (e.g. `--empty: ;`) from an
+  // unset or guaranteed-invalid/cyclic property without mutating inline styles
+  // when CSS Typed OM (`computedStyleMap`) is available.
+  if (
+    typeof element.computedStyleMap === "function" &&
+    element.computedStyleMap().has(varName)
+  ) {
+    return "";
+  }
+  return undefined;
+};
+
 /**
  * Scroll does not support https://drafts.csswg.org/scroll-animations/#named-ranges
  * However, for simplicity and type unification with the view, we will use the names "start" and "end,"
@@ -117,10 +141,21 @@ const cartesian = <A, B>(a: A[], b: B[]) =>
 const getScrollRangeValue = (
   [name, value]: [ScrollNamedRange | ViewNamedRange, RangeUnitValue],
   element: HTMLElement,
+  computedStyle: CSSStyleDeclaration,
   index: number,
   total: number
 ) => {
-  const computedStyle = getComputedStyle(element);
+  const getRangeFallback = () => {
+    switch (name) {
+      case "start":
+        return "0%";
+      case "end":
+        return "100%";
+      default:
+        return name;
+    }
+  };
+
   const elementFontSize = parseFloat(computedStyle.fontSize);
 
   let newValue: RangeUnitValue = { ...value };
@@ -130,26 +165,23 @@ const getScrollRangeValue = (
   }
 
   if (newValue.type === "unparsed") {
-    newValue.value = evaluateCssExpression(toValue(newValue), (varName) => {
+    const resolved = evaluateCssExpression(newValue.value, (varName) => {
       // sibling-index() and sibling-count()
-      if (varName === "--index") {
+      if (varName === "--index" || varName === "sibling-index()") {
         return `${index}`;
       }
 
-      if (varName === "--total") {
+      if (varName === "--total" || varName === "sibling-count()") {
         return `${total}`;
       }
 
-      if (varName === "sibling-index()") {
-        return `${index}`;
-      }
-
-      if (varName === "sibling-count()") {
-        return `${total}`;
-      }
-
-      return computedStyle.getPropertyValue(varName);
+      return getCustomPropertyValue(element, computedStyle, varName);
     });
+    if (resolved === undefined) {
+      console.warn(`Invalid range value "${newValue.value}"`);
+      return getRangeFallback();
+    }
+    newValue.value = resolved.trim();
   }
 
   const convertedValue = toValue(
@@ -159,19 +191,7 @@ const getScrollRangeValue = (
   // Use margin as it supports negative values
   if (!CSS.supports("margin-top", convertedValue)) {
     console.warn(`Invalid range value "${convertedValue}"`);
-
-    switch (name) {
-      case "start": {
-        return `0%`;
-      }
-
-      case "end": {
-        return `100%`;
-      }
-
-      default:
-        return name;
-    }
+    return getRangeFallback();
   }
 
   // See also WAAPI has bug https://issues.chromium.org/issues/40929569#comment9
@@ -202,24 +222,24 @@ const getInsetValue = (
   insetValue: InsetUnitValue,
   insetType: "start" | "end",
   element: HTMLElement,
+  computedStyle: CSSStyleDeclaration,
   index: number,
   total: number
 ) => {
-  const computedStyle = getComputedStyle(element);
   const elementFontSize = parseFloat(computedStyle.fontSize);
 
-  let newValue = { ...insetValue };
+  let newValue: RangeUnitValue;
 
-  if (newValue.type === "keyword") {
+  if (insetValue.type === "keyword") {
     // Try parse inset from computed style
-    let timelineInsetValue = computedStyle.getPropertyValue(
-      "view-timeline-inset"
-    );
+    let timelineInsetValue = computedStyle
+      .getPropertyValue("view-timeline-inset")
+      .trim();
 
     if (timelineInsetValue === "") {
-      timelineInsetValue = computedStyle.getPropertyValue(
-        "--view-timeline-inset"
-      );
+      timelineInsetValue = computedStyle
+        .getPropertyValue("--view-timeline-inset")
+        .trim();
     }
 
     if (timelineInsetValue === "") {
@@ -232,19 +252,29 @@ const getInsetValue = (
       type: "unparsed",
       value: insetType === "start" ? values[0] : (values[1] ?? values[0]),
     };
+  } else {
+    newValue = { ...insetValue };
   }
 
-  // const style = getComputedStyle(element);
+  if (newValue.type === "var") {
+    newValue = { type: "unparsed", value: toValue(newValue) };
+  }
+
   if (newValue.type === "unparsed") {
-    newValue.value = evaluateCssExpression(newValue.value, (varName) => {
-      if (varName === "--index") {
+    const resolved = evaluateCssExpression(newValue.value, (varName) => {
+      if (varName === "--index" || varName === "sibling-index()") {
         return `${index}`;
       }
-      if (varName === "--total") {
+      if (varName === "--total" || varName === "sibling-count()") {
         return `${total}`;
       }
-      return computedStyle.getPropertyValue(varName);
+      return getCustomPropertyValue(element, computedStyle, varName);
     });
+    if (resolved === undefined) {
+      console.warn(`Invalid inset value "${newValue.value}"`);
+      return "0%";
+    }
+    newValue.value = resolved.trim();
   }
 
   const convertedValue = toValue(
@@ -263,6 +293,7 @@ const getInsetValue = (
 const getTimeline = (
   action: AnimationAction,
   element: HTMLElement,
+  computedStyle: CSSStyleDeclaration,
   index: number,
   total: number,
   proxySubjects: Map<string, HTMLElement>
@@ -299,6 +330,7 @@ const getTimeline = (
         action.insetStart ?? { type: "keyword", value: "auto" },
         "start",
         element,
+        computedStyle,
         index,
         total
       );
@@ -306,6 +338,7 @@ const getTimeline = (
         action.insetEnd ?? { type: "keyword", value: "auto" },
         "end",
         element,
+        computedStyle,
         index,
         total
       );
@@ -327,17 +360,18 @@ const durationToNumber = (duration: string | undefined): number => {
     return 1;
   }
 
-  const parsed = Number.parseFloat(duration);
+  const trimmed = duration.trim();
+  const parsed = Number.parseFloat(trimmed);
 
   if (Number.isNaN(parsed)) {
     return 1;
   }
 
-  if (duration.endsWith("ms")) {
+  if (trimmed.endsWith("ms")) {
     return parsed;
   }
 
-  if (duration.endsWith("s")) {
+  if (trimmed.endsWith("s")) {
     return parsed * 1000;
   }
 
@@ -374,6 +408,34 @@ const safeAnimate = (
       return;
     }
   };
+};
+
+const resolveEasing = (
+  easing: string | undefined,
+  element: HTMLElement,
+  computedStyle: CSSStyleDeclaration
+): string | undefined => {
+  if (easing === undefined) {
+    return undefined;
+  }
+
+  const resolved = evaluateCssExpression(easing, (varName) =>
+    getCustomPropertyValue(element, computedStyle, varName)
+  );
+  if (resolved === undefined) {
+    return "linear";
+  }
+
+  const trimmed = resolved.trim();
+
+  // Validate against native WAAPI easing grammar (single <easing-function>,
+  // rejecting comma lists, CSS-wide keywords, and unsupported Safari linear()).
+  try {
+    new KeyframeEffect(null, null, { easing: trimmed });
+    return trimmed;
+  } catch {
+    return "linear";
+  }
 };
 
 const Animate = ({
@@ -447,9 +509,12 @@ const Animate = ({
           continue;
         }
 
+        const computedStyle = getComputedStyle(element);
+
         const timeline = getTimeline(
           action,
           element,
+          computedStyle,
           index,
           total,
           proxySubjects
@@ -459,18 +524,9 @@ const Animate = ({
           return;
         }
 
-        const computedStyle = getComputedStyle(element);
-
-        let easing = animation.timing.easing
-          ? evaluateCssExpression(animation.timing.easing, (varName) => {
-              return computedStyle.getPropertyValue(varName);
-            })
-          : "linear";
-
-        // Safari linear() is not supported before 17.2
-        easing = CSS.supports("animation-timing-function", easing)
-          ? easing
-          : "linear";
+        const easing =
+          resolveEasing(animation.timing.easing, element, computedStyle) ??
+          "linear";
 
         const keyframeEffectOptions: KeyframeEffectOptions = {
           easing,
@@ -481,6 +537,7 @@ const Animate = ({
           ? getScrollRangeValue(
               animation.timing.rangeStart,
               element,
+              computedStyle,
               index,
               total
             )
@@ -490,17 +547,21 @@ const Animate = ({
           ? getScrollRangeValue(
               animation.timing.rangeEnd,
               element,
+              computedStyle,
               index,
               total
             )
           : undefined;
 
         const keyframes = animation.keyframes.map((animationKeyframe) => {
+          const keyframeEasing = resolveEasing(
+            animationKeyframe.easing,
+            element,
+            computedStyle
+          );
           const keyframe: Keyframe = {
             offset: animationKeyframe.offset,
-            // composite: "auto",
-            // Probably having linear() easing we don't need easing per keyframe
-            // easing: animationKeyframe.easing,
+            ...(keyframeEasing !== undefined ? { easing: keyframeEasing } : {}),
           };
 
           for (const [property, value] of Object.entries(
@@ -561,9 +622,8 @@ const Animate = ({
             : durationToNumber(
                 evaluateCssExpression(
                   toValue(animation.timing.duration),
-                  (varName) => {
-                    return computedStyle.getPropertyValue(varName);
-                  }
+                  (varName) =>
+                    getCustomPropertyValue(element, computedStyle, varName)
                 )
               );
 
@@ -573,9 +633,8 @@ const Animate = ({
             : durationToNumber(
                 evaluateCssExpression(
                   toValue(animation.timing.delay),
-                  (varName) => {
-                    return computedStyle.getPropertyValue(varName);
-                  }
+                  (varName) =>
+                    getCustomPropertyValue(element, computedStyle, varName)
                 )
               );
 
