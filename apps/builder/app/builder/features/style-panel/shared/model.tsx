@@ -540,25 +540,34 @@ export const $keyframesFocusRequest = atom<KeyframesFocusRequest | undefined>(
 
 export const jumpToGlobalRootKeyframes = (keyframeName?: string) => {
   const breakpoints = $breakpoints.get();
-  const rootLocalStyleSourceIds = new Set(
-    getRootLocalStyleSourceIds({
-      styleSources: $styleSources.get(),
-      styleSourceSelections: $styleSourceSelections.get(),
-    })
+  const rootLocalStyleSourceOrder = getRootLocalStyleSourceIds({
+    styleSources: $styleSources.get(),
+    styleSourceSelections: $styleSourceSelections.get(),
+  });
+  const rootLocalStyleSourceRank = new Map(
+    rootLocalStyleSourceOrder.map((id, index) => [id, index] as const)
   );
   const keyframeProperty =
     keyframeName === undefined ? undefined : toKeyframesProperty(keyframeName);
+  // Sort descending by Global Root local style source order so cascade-winning
+  // (later) definitions are chosen first for any matching breakpoint.
   const matchingDefinitions =
     keyframeProperty === undefined
       ? []
-      : Array.from($styles.get().values()).filter(
-          (styleDecl) =>
-            isKeyframesDecl(styleDecl) &&
-            styleDecl.property === keyframeProperty &&
-            styleDecl.value.hidden !== true &&
-            rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
-            breakpoints.has(styleDecl.breakpointId)
-        );
+      : Array.from($styles.get().values())
+          .filter(
+            (styleDecl) =>
+              isKeyframesDecl(styleDecl) &&
+              styleDecl.property === keyframeProperty &&
+              styleDecl.value.hidden !== true &&
+              rootLocalStyleSourceRank.has(styleDecl.styleSourceId) &&
+              breakpoints.has(styleDecl.breakpointId)
+          )
+          .sort(
+            (left, right) =>
+              (rootLocalStyleSourceRank.get(right.styleSourceId) ?? -1) -
+              (rootLocalStyleSourceRank.get(left.styleSourceId) ?? -1)
+          );
   let matchingDefinition = matchingDefinitions[0];
   if (matchingDefinitions.length > 1) {
     const selectedBreakpointId = $selectedBreakpointId.get();

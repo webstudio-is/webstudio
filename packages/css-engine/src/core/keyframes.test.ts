@@ -11,6 +11,7 @@ import {
 import { createRegularStyleSheet } from "./create-style-sheet";
 import { hyphenateProperty } from "./to-property";
 import { toValue } from "./to-value";
+import { isValidKeyframesName as runtimeIsValidKeyframesName } from "../runtime";
 import { styleValue, type KeyframesValue } from "../schema";
 
 describe("keyframes helpers", () => {
@@ -33,6 +34,7 @@ describe("keyframes helpers", () => {
     };
     expect(styleValue.safeParse(value).success).toBe(true);
 
+    expect(runtimeIsValidKeyframesName).toBe(isValidKeyframesName);
     expect(isValidKeyframesName("fadeIn")).toBe(true);
     expect(isValidKeyframesName("slide-up_2")).toBe(true);
     expect(isValidKeyframesName("-custom")).toBe(true);

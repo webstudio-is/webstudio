@@ -1804,3 +1804,162 @@ test("copies referenced Global Root @keyframes with Design Tokens and reuses or 
     afterConflict.styles?.get("pasted-token:base:animationName:")?.value
   ).toEqual({ type: "unparsed", value: "pulse-1" });
 });
+
+test("round-trips Design Token and Local styles referencing keyframes on compound, negated, and range-syntax media conditions", () => {
+  const pulseKf = {
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 0 },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  };
+
+  for (const { condition, expectedCondition } of [
+    {
+      condition: "(min-width: 600px) and (orientation: landscape)",
+      expectedCondition: "min-width:600px) and (orientation:landscape",
+    },
+    {
+      condition: "not (prefers-reduced-motion: reduce)",
+      expectedCondition: "not (prefers-reduced-motion:reduce)",
+    },
+    {
+      condition: "width >= 600px",
+      expectedCondition: "width>=600px",
+    },
+  ]) {
+    const source = {
+      assets: new Map(),
+      breakpoints: new Map([
+        ["base", { id: "base", label: "Base" }],
+        ["cond", { id: "cond", label: "Conditional", condition }],
+      ]),
+      styleSources: new Map([
+        ["token", { type: "token" as const, id: "token", name: "Animated" }],
+        ["local", { type: "local" as const, id: "local" }],
+        ["root", { type: "local" as const, id: "root" }],
+      ]),
+      styleSourceSelections: new Map([
+        [ROOT_INSTANCE_ID, { instanceId: ROOT_INSTANCE_ID, values: ["root"] }],
+      ]),
+      styles: styleMap([
+        style("token", "cond", "animationName", "pulse"),
+        style("local", "cond", "animationName", "pulse"),
+        {
+          styleSourceId: "root",
+          breakpointId: "cond",
+          property: "@keyframes pulse",
+          value: pulseKf,
+        },
+      ]),
+    };
+
+    // Token round-trip
+    const copiedToken = copyDesignToken(source, { tokenId: "token" });
+    const tokenTarget = {
+      assets: new Map(),
+      breakpoints: new Map([
+        ["target-base", { id: "target-base", label: "Base" }],
+      ]),
+      styleSources: new Map(),
+      styleSourceSelections: new Map(),
+      styles: new Map<string, StyleDecl>(),
+    };
+    let nextId = 0;
+    const tokenMutation = pasteDesignToken(
+      tokenTarget,
+      { data: copiedToken.data },
+      { createId: () => `tok-${nextId++}` }
+    );
+    const pastedTokenState = applyBuilderPatchTransactions(tokenTarget, [
+      { id: "paste-token", payload: tokenMutation.payload },
+    ]).state;
+    const pastedCondBp = Array.from(
+      pastedTokenState.breakpoints?.values() ?? []
+    ).find((bp) => bp.condition === expectedCondition);
+    expect(pastedCondBp, condition).toBeDefined();
+    const pastedRootId =
+      pastedTokenState.styleSourceSelections?.get(ROOT_INSTANCE_ID)?.values[0];
+    expect(pastedRootId, condition).toBeDefined();
+    expect(
+      pastedTokenState.styles?.get(
+        `${pastedRootId}:${pastedCondBp?.id}:@keyframes pulse:`
+      )?.value,
+      condition
+    ).toEqual(pulseKf);
+    expect(
+      pastedTokenState.styles?.get(
+        `${tokenMutation.result.tokenId}:${pastedCondBp?.id}:animationName:`
+      )?.value,
+      condition
+    ).toEqual({ type: "unparsed", value: "pulse" });
+
+    // Local style round-trip
+    const copiedLocal = copyStyleSourceTransfer(source, {
+      styleSourceId: "local",
+      sourceType: "local",
+    });
+    const localTarget = {
+      assets: new Map(),
+      instances: new Map([
+        [
+          "box",
+          {
+            type: "instance" as const,
+            id: "box",
+            component: "Box",
+            children: [],
+          },
+        ],
+      ]),
+      breakpoints: new Map([
+        ["target-base", { id: "target-base", label: "Base" }],
+      ]),
+      styleSources: new Map(),
+      styleSourceSelections: new Map(),
+      styles: new Map<string, StyleDecl>(),
+    };
+    let localNextId = 0;
+    const localMutation = pasteStyleSourceTransfer(
+      localTarget,
+      { data: copiedLocal.data, instanceId: "box" },
+      { createId: () => `loc-${localNextId++}` }
+    );
+    const pastedLocalState = applyBuilderPatchTransactions(localTarget, [
+      { id: "paste-local", payload: localMutation.payload },
+    ]).state;
+    const pastedLocalCondBp = Array.from(
+      pastedLocalState.breakpoints?.values() ?? []
+    ).find((bp) => bp.condition === expectedCondition);
+    expect(pastedLocalCondBp, condition).toBeDefined();
+    const pastedLocalRootId =
+      pastedLocalState.styleSourceSelections?.get(ROOT_INSTANCE_ID)?.values[0];
+    const pastedLocalSourceId =
+      "styleSourceId" in localMutation.result
+        ? localMutation.result.styleSourceId
+        : undefined;
+    expect(pastedLocalSourceId, condition).toBeDefined();
+    expect(
+      pastedLocalState.styles?.get(
+        `${pastedLocalRootId}:${pastedLocalCondBp?.id}:@keyframes pulse:`
+      )?.value,
+      condition
+    ).toEqual(pulseKf);
+    expect(
+      pastedLocalState.styles?.get(
+        `${pastedLocalSourceId}:${pastedLocalCondBp?.id}:animationName:`
+      )?.value,
+      condition
+    ).toEqual({ type: "unparsed", value: "pulse" });
+  }
+});

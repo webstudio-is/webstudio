@@ -1467,6 +1467,15 @@ const renameAnimationNamesInHtmlEmbedCode = (
   return applyTextReplacements(code, replacements);
 };
 
+const getMergedRootStyleKey = (
+  style: Pick<StyleDecl, "breakpointId" | "state" | "property">,
+  mergedBreakpointIds: ReadonlyMap<
+    StyleDecl["breakpointId"],
+    StyleDecl["breakpointId"]
+  >
+) =>
+  `${mergedBreakpointIds.get(style.breakpointId) ?? style.breakpointId}\0${style.state ?? ""}\0${style.property}`;
+
 export const resolveFragmentRootStyleConflicts = ({
   fragment,
   targetData,
@@ -1491,9 +1500,18 @@ export const resolveFragmentRootStyleConflicts = ({
   ) {
     return fragment;
   }
-  const allConflicts = detectFragmentRootStyleConflicts({
-    fragment,
-    targetData,
+  const mergedBreakpointIds = buildFragmentInsertionBreakpointIds({
+    fragmentBreakpoints: fragment.breakpoints,
+    targetBreakpoints: targetData.breakpoints,
+  });
+  const allConflicts = detectRootStyleConflicts({
+    fragmentStyleSources: fragment.styleSources,
+    fragmentStyleSourceSelections: fragment.styleSourceSelections,
+    fragmentStyles: fragment.styles,
+    existingStyleSources: targetData.styleSources,
+    existingStyleSourceSelections: targetData.styleSourceSelections,
+    existingStyles: targetData.styles,
+    mergedBreakpointIds,
   });
   const conflicts =
     onlyKeyframeNames === undefined
@@ -1506,28 +1524,37 @@ export const resolveFragmentRootStyleConflicts = ({
   if (conflicts.length === 0) {
     return fragment;
   }
-  if (resolution !== "ours" && resolution !== "keepBoth") {
-    const droppedNonKeyframeStyles = new Set(
-      conflicts
-        .map(({ incomingStyle }) => incomingStyle)
-        .filter((style) => isKeyframesDecl(style) === false)
+  const incomingRootLocalStyleSourceIds =
+    getFragmentRootLocalStyleSourceIds(fragment);
+  // Conflict detection retains only the last effective incoming declaration, so
+  // match every incoming :root declaration colliding on the merged target key.
+  const droppedNonKeyframeKeys = new Set<string>();
+  for (const { incomingStyle } of conflicts) {
+    if (isKeyframesDecl(incomingStyle) === false) {
+      droppedNonKeyframeKeys.add(
+        getMergedRootStyleKey(incomingStyle, mergedBreakpointIds)
+      );
+    }
+  }
+  const isDroppedNonKeyframeStyle = (style: StyleDecl) =>
+    droppedNonKeyframeKeys.size > 0 &&
+    incomingRootLocalStyleSourceIds.has(style.styleSourceId) &&
+    isKeyframesDecl(style) === false &&
+    droppedNonKeyframeKeys.has(
+      getMergedRootStyleKey(style, mergedBreakpointIds)
     );
-    if (droppedNonKeyframeStyles.size === 0) {
+  if (resolution !== "ours" && resolution !== "keepBoth") {
+    if (droppedNonKeyframeKeys.size === 0) {
       return fragment;
     }
     return {
       ...fragment,
       styles: fragment.styles.filter(
-        (style) => droppedNonKeyframeStyles.has(style) === false
+        (style) => isDroppedNonKeyframeStyle(style) === false
       ),
     };
   }
-  const incomingRootLocalStyleSourceIds =
-    getFragmentRootLocalStyleSourceIds(fragment);
   if (resolution === "ours") {
-    const droppedStyles = new Set(
-      conflicts.map(({ incomingStyle }) => incomingStyle)
-    );
     const conflictingKeyframeNames = new Set<string>();
     for (const { incomingStyle } of conflicts) {
       if (isKeyframesDecl(incomingStyle)) {
@@ -1538,7 +1565,7 @@ export const resolveFragmentRootStyleConflicts = ({
       ...fragment,
       styles: fragment.styles.filter(
         (style) =>
-          droppedStyles.has(style) === false &&
+          isDroppedNonKeyframeStyle(style) === false &&
           (incomingRootLocalStyleSourceIds.has(style.styleSourceId) === false ||
             isKeyframesDecl(style) === false ||
             conflictingKeyframeNames.has(getKeyframesName(style.property)) ===
@@ -1577,7 +1604,6 @@ export const resolveFragmentRootStyleConflicts = ({
   }
 
   const keyframeRenameMap = new Map<string, string>();
-  const droppedNonKeyframeStyles = new Set<StyleDecl>();
   for (const { incomingStyle } of conflicts) {
     if (isKeyframesDecl(incomingStyle)) {
       const oldName = getKeyframesName(incomingStyle.property);
@@ -1590,8 +1616,6 @@ export const resolveFragmentRootStyleConflicts = ({
         keyframeRenameMap.set(oldName, newName);
         onKeyframeRename?.(oldName, newName);
       }
-    } else {
-      droppedNonKeyframeStyles.add(incomingStyle);
     }
   }
 
@@ -1603,7 +1627,7 @@ export const resolveFragmentRootStyleConflicts = ({
 
   const nextStyles: StyleDecl[] = [];
   for (const style of fragment.styles) {
-    if (droppedNonKeyframeStyles.has(style)) {
+    if (isDroppedNonKeyframeStyle(style)) {
       continue;
     }
     if (keyframeRenameMap.size === 0) {

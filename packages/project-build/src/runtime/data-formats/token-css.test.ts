@@ -208,45 +208,81 @@ test("keeps token styles at non-pixel width breakpoints", () => {
   }
 });
 
-test("keeps referenced keyframes at non-pixel width breakpoints without widening unsupported compound or range media", () => {
-  const parsed = parseTokenTransferData(`/* @webstudio/token-css/v1 "Button" */
-@media (min-width: 40em) {
+test("keeps referenced keyframes across token-supported media conditions while rejecting unsupported media", () => {
+  for (const { query, expectedCondition, expectedMedia } of [
+    {
+      query: "(min-width: 40em)",
+      expectedCondition: "min-width:40em",
+      expectedMedia: "@media all and (min-width:40em)",
+    },
+    {
+      query: "(min-width: 40em) and (prefers-reduced-motion: reduce)",
+      expectedCondition: "min-width:40em) and (prefers-reduced-motion:reduce",
+      expectedMedia:
+        "@media all and (min-width:40em) and (prefers-reduced-motion:reduce)",
+    },
+    {
+      query: "(min-width: 600px) and (orientation: landscape)",
+      expectedCondition: "min-width:600px) and (orientation:landscape",
+      expectedMedia:
+        "@media all and (min-width:600px) and (orientation:landscape)",
+    },
+    {
+      query: "not (prefers-reduced-motion: reduce)",
+      expectedCondition: "not (prefers-reduced-motion:reduce)",
+      expectedMedia: "@media not (prefers-reduced-motion:reduce)",
+    },
+    {
+      query: "(width >= 40em)",
+      expectedCondition: "width>=40em",
+      expectedMedia: "@media all and (width>=40em)",
+    },
+    {
+      query: "(min-width: 600px) or (max-width: 400px)",
+      expectedCondition: "min-width:600px) or (max-width:400px",
+      expectedMedia: "@media all and (min-width:600px) or (max-width:400px)",
+    },
+  ]) {
+    const parsed =
+      parseTokenTransferData(`/* @webstudio/token-css/v1 "Button" */
+@media ${query} {
   .ws-token { animation-name: pulse; }
   @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
 }
 `);
-  expect(parsed.valid).toBe(true);
-  if (parsed.valid) {
-    const breakpoint = parsed.data.fragment.breakpoints.find(
-      (item) => item.condition === "min-width:40em"
-    );
-    expect(breakpoint).toBeDefined();
-    expect(parsed.data.fragment.styles).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          breakpointId: breakpoint?.id,
-          property: "animationName",
-        }),
-        expect.objectContaining({
-          breakpointId: breakpoint?.id,
-          property: "@keyframes pulse",
-        }),
-      ])
-    );
-    const reserialized = serializeTokenCss(parsed.data);
-    expect(reserialized).toContain("@media all and (min-width:40em)");
-    expect(reserialized).toContain("@keyframes pulse");
-    expect(parseTokenTransferData(reserialized).valid).toBe(true);
+    expect(parsed.valid, query).toBe(true);
+    if (parsed.valid) {
+      const breakpoint = parsed.data.fragment.breakpoints.find(
+        (item) => item.condition === expectedCondition
+      );
+      expect(breakpoint, query).toBeDefined();
+      expect(parsed.data.fragment.styles, query).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            breakpointId: breakpoint?.id,
+            property: "animationName",
+          }),
+          expect.objectContaining({
+            breakpointId: breakpoint?.id,
+            property: "@keyframes pulse",
+          }),
+        ])
+      );
+      const reserialized = serializeTokenCss(parsed.data);
+      expect(reserialized, query).toContain(expectedMedia);
+      expect(reserialized, query).toContain("@keyframes pulse");
+      expect(parseTokenTransferData(reserialized).valid, query).toBe(true);
+    }
   }
 
   for (const unsupported of [
     `/* @webstudio/token-css/v1 "Button" */
-@media (min-width: 40em) and (prefers-reduced-motion: reduce) {
+@media print {
   .ws-token { animation-name: pulse; }
   @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
 }`,
     `/* @webstudio/token-css/v1 "Button" */
-@media (width >= 40em) {
+@media not screen and (min-width: 600px) {
   .ws-token { animation-name: pulse; }
   @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
 }`,

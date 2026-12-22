@@ -2963,4 +2963,224 @@ describe("keyframes", () => {
       )?.value
     ).toEqual({ type: "unparsed", value: "fade-in-1" });
   });
+
+  test("drops every colliding incoming :root non-keyframe declaration across multiple incoming root sources when preserving target styles", () => {
+    const mobileBp = { id: "mobile", label: "Mobile", maxWidth: 767 };
+    const createTarget = () => {
+      const { targetData, baseBreakpointId } =
+        createTargetDataWithBaseBreakpoint();
+      targetData.breakpoints.set(mobileBp.id, mobileBp);
+      targetData.styleSources.set("root-local", {
+        type: "local",
+        id: "root-local",
+      });
+      targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+        instanceId: ROOT_INSTANCE_ID,
+        values: ["root-local"],
+      });
+      const existingColor: StyleDecl = {
+        styleSourceId: "root-local",
+        breakpointId: baseBreakpointId,
+        property: "color",
+        value: { type: "keyword", value: "navy" },
+      };
+      const existingFadeIn: StyleDecl = {
+        styleSourceId: "root-local",
+        breakpointId: baseBreakpointId,
+        property: "@keyframes fade-in",
+        value: createOpacityKeyframes(0.2, 1),
+      };
+      targetData.styles.set(getStyleDeclKey(existingColor), existingColor);
+      targetData.styles.set(getStyleDeclKey(existingFadeIn), existingFadeIn);
+      return { targetData, baseBreakpointId };
+    };
+
+    const incomingFragment: WebstudioFragment = {
+      children: [{ type: "id", value: "box" }],
+      instances: [
+        { type: "instance", id: "box", component: "Box", children: [] },
+      ],
+      props: [],
+      dataSources: [],
+      resources: [],
+      breakpoints: [
+        { id: "in-base-1", label: "Base 1" },
+        { id: "in-base-2", label: "Base 2" },
+        { id: "in-mobile", label: "Mobile", maxWidth: 767 },
+      ],
+      assets: [],
+      styleSources: [
+        { type: "local", id: "in-root-1" },
+        { type: "local", id: "in-root-2" },
+        { type: "local", id: "box-local" },
+      ],
+      styleSourceSelections: [
+        { instanceId: ROOT_INSTANCE_ID, values: ["in-root-1", "in-root-2"] },
+        { instanceId: "box", values: ["box-local"] },
+      ],
+      styles: [
+        // Earlier incoming root source also defines color on a breakpoint merging to base
+        {
+          styleSourceId: "in-root-1",
+          breakpointId: "in-base-1",
+          property: "color",
+          value: { type: "keyword", value: "green" },
+        },
+        // Later incoming root source overrides color on base
+        {
+          styleSourceId: "in-root-2",
+          breakpointId: "in-base-2",
+          property: "color",
+          value: { type: "keyword", value: "crimson" },
+        },
+        // Unrelated :root property, state, and breakpoint should be preserved
+        {
+          styleSourceId: "in-root-1",
+          breakpointId: "in-base-1",
+          property: "fontSize",
+          value: { type: "unit", unit: "px", value: 18 },
+        },
+        {
+          styleSourceId: "in-root-1",
+          breakpointId: "in-base-1",
+          state: ":hover",
+          property: "color",
+          value: { type: "keyword", value: "purple" },
+        },
+        {
+          styleSourceId: "in-root-1",
+          breakpointId: "in-mobile",
+          property: "color",
+          value: { type: "keyword", value: "orange" },
+        },
+        {
+          styleSourceId: "in-root-2",
+          breakpointId: "in-base-2",
+          property: "@keyframes fade-in",
+          value: createOpacityKeyframes(0, 1),
+        },
+        // Non-root style with same property must not be dropped
+        {
+          styleSourceId: "box-local",
+          breakpointId: "in-base-1",
+          property: "color",
+          value: { type: "keyword", value: "teal" },
+        },
+        {
+          styleSourceId: "box-local",
+          breakpointId: "in-base-1",
+          property: "animationName",
+          value: { type: "unparsed", value: "fade-in" },
+        },
+      ],
+    };
+
+    for (const policy of [
+      { resolution: "ours" as const, preserveNonKeyframeRootStyles: false },
+      { resolution: "keepBoth" as const, preserveNonKeyframeRootStyles: false },
+      { resolution: "theirs" as const, preserveNonKeyframeRootStyles: true },
+    ]) {
+      const { targetData, baseBreakpointId } = createTarget();
+      const resolved = resolveFragmentRootStyleConflicts({
+        fragment: incomingFragment,
+        targetData,
+        resolution: policy.resolution,
+        preserveNonKeyframeRootStyles: policy.preserveNonKeyframeRootStyles,
+      });
+      insertWebstudioFragmentCopy({
+        data: targetData,
+        fragment: resolved,
+        availableVariables: [],
+        projectId: "p1",
+      });
+
+      // Target base :root color must remain navy (earlier incoming green must not overwrite it)
+      expect(
+        targetData.styles.get(
+          getStyleDeclKey({
+            styleSourceId: "root-local",
+            breakpointId: baseBreakpointId,
+            property: "color",
+          })
+        )?.value,
+        JSON.stringify(policy)
+      ).toEqual({ type: "keyword", value: "navy" });
+
+      // Unrelated :root declarations are preserved
+      expect(
+        targetData.styles.get(
+          getStyleDeclKey({
+            styleSourceId: "root-local",
+            breakpointId: baseBreakpointId,
+            property: "fontSize",
+          })
+        )?.value,
+        JSON.stringify(policy)
+      ).toEqual({ type: "unit", unit: "px", value: 18 });
+      expect(
+        targetData.styles.get(
+          getStyleDeclKey({
+            styleSourceId: "root-local",
+            breakpointId: baseBreakpointId,
+            state: ":hover",
+            property: "color",
+          })
+        )?.value,
+        JSON.stringify(policy)
+      ).toEqual({ type: "keyword", value: "purple" });
+      expect(
+        targetData.styles.get(
+          getStyleDeclKey({
+            styleSourceId: "root-local",
+            breakpointId: mobileBp.id,
+            property: "color",
+          })
+        )?.value,
+        JSON.stringify(policy)
+      ).toEqual({ type: "keyword", value: "orange" });
+
+      // Non-root box style is preserved
+      const copiedBox = Array.from(targetData.instances.values()).find(
+        (instance) => instance.component === "Box"
+      );
+      const copiedBoxStyleSourceId = targetData.styleSourceSelections.get(
+        copiedBox?.id ?? ""
+      )?.values[0];
+      expect(
+        targetData.styles.get(
+          getStyleDeclKey({
+            styleSourceId: copiedBoxStyleSourceId ?? "",
+            breakpointId: baseBreakpointId,
+            property: "color",
+          })
+        )?.value,
+        JSON.stringify(policy)
+      ).toEqual({ type: "keyword", value: "teal" });
+    }
+
+    // Plain "theirs" keeps incoming cascade-winning value (crimson)
+    {
+      const { targetData, baseBreakpointId } = createTarget();
+      const resolved = resolveFragmentRootStyleConflicts({
+        fragment: incomingFragment,
+        targetData,
+        resolution: "theirs",
+      });
+      insertWebstudioFragmentCopy({
+        data: targetData,
+        fragment: resolved,
+        availableVariables: [],
+        projectId: "p1",
+      });
+      expect(
+        targetData.styles.get(
+          getStyleDeclKey({
+            styleSourceId: "root-local",
+            breakpointId: baseBreakpointId,
+            property: "color",
+          })
+        )?.value
+      ).toEqual({ type: "keyword", value: "crimson" });
+    }
+  });
 });

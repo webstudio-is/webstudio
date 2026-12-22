@@ -496,6 +496,63 @@ describe("parseCssKeyframes", () => {
     }
   });
 
+  test("accepts compound, negated, and range-syntax @media queries only when strictMedia is false", () => {
+    const cases = [
+      {
+        css: `@media (min-width: 40em) and (prefers-reduced-motion: reduce) { @keyframes pulse { from { opacity: 0; } to { opacity: 1; } } }`,
+        breakpoint: "(min-width:40em) and (prefers-reduced-motion:reduce)",
+      },
+      {
+        css: `@media not (prefers-reduced-motion: reduce) { @keyframes pulse { from { opacity: 0; } to { opacity: 1; } } }`,
+        breakpoint: "not (prefers-reduced-motion:reduce)",
+      },
+      {
+        css: `@media (width >= 600px) { @keyframes pulse { from { opacity: 0; } to { opacity: 1; } } }`,
+        breakpoint: "(width>=600px)",
+      },
+      {
+        css: `@media (min-width: 600px) or (max-width: 400px) { @keyframes pulse { from { opacity: 0; } to { opacity: 1; } } }`,
+        breakpoint: "(min-width:600px) or (max-width:400px)",
+      },
+    ];
+
+    for (const { css, breakpoint } of cases) {
+      // Default strict validation rejects these conditions
+      const strictAnalysis = analyzeCssKeyframes(css, new Map(), {
+        preserveNonPixelWidth: true,
+      });
+      expect(strictAnalysis.keyframes, css).toEqual([]);
+      expect(strictAnalysis.unextractableNames.has("pulse"), css).toBe(true);
+
+      // Non-strict mode matches parseCss media handling
+      const nonStrictAnalysis = analyzeCssKeyframes(css, new Map(), {
+        preserveNonPixelWidth: true,
+        strictMedia: false,
+      });
+      expect(nonStrictAnalysis.errors, css).toEqual([]);
+      expect(nonStrictAnalysis.unextractableNames.size, css).toBe(0);
+      expect(nonStrictAnalysis.keyframes, css).toEqual([
+        expect.objectContaining({
+          breakpoint,
+          name: "pulse",
+        }),
+      ]);
+    }
+
+    // Print media and unsupported at-rules stay rejected even when strictMedia is false
+    for (const rejectedCss of [
+      `@media print { @keyframes pulse { from { opacity: 0; } to { opacity: 1; } } }`,
+      `@supports (display: grid) { @keyframes pulse { from { opacity: 0; } to { opacity: 1; } } }`,
+    ]) {
+      const analysis = analyzeCssKeyframes(rejectedCss, new Map(), {
+        preserveNonPixelWidth: true,
+        strictMedia: false,
+      });
+      expect(analysis.keyframes, rejectedCss).toEqual([]);
+      expect(analysis.unextractableNames.has("pulse"), rejectedCss).toBe(true);
+    }
+  });
+
   test("extractCssCustomProperties skips custom properties inside @keyframes stops", () => {
     const css = `
       :root { --accent: blue; }

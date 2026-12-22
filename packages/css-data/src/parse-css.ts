@@ -2330,6 +2330,7 @@ export const analyzeCssKeyframes = (
     includeNestedRules?: boolean;
     preserveShorthandVariables?: boolean;
     preserveNonPixelWidth?: boolean;
+    strictMedia?: boolean;
   } = {},
   // Callers may reuse a css-tree AST parsed with positions: true.
   parsedAst?: csstree.CssNode
@@ -2346,6 +2347,7 @@ export const analyzeCssKeyframes = (
     return { keyframes: [], unextractableNames, errors };
   }
   const preserveShorthandVariables = options.preserveShorthandVariables ?? true;
+  const strictMedia = options.strictMedia ?? true;
   const mediaPreludeCache = new Map<
     csstree.Atrule,
     { valid: boolean; breakpoint?: string }
@@ -2377,7 +2379,7 @@ export const analyzeCssKeyframes = (
         const media = insideUnsupportedAtrule
           ? { valid: false as const }
           : getMediaBreakpointFromStack(mediaStack, {
-              strict: true,
+              strict: strictMedia,
               preserveNonPixelWidth: options.preserveNonPixelWidth,
               cache: mediaPreludeCache,
             });
@@ -2435,6 +2437,7 @@ export const parseCssKeyframes = (
     includeNestedRules?: boolean;
     preserveShorthandVariables?: boolean;
     preserveNonPixelWidth?: boolean;
+    strictMedia?: boolean;
   } = {},
   parsedAst?: csstree.CssNode
 ): ParsedKeyframesRule[] =>
