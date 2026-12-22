@@ -1084,6 +1084,7 @@ describe("Radix template motion runtime (browser)", () => {
     expect(sheetSlideIn).toBeDefined();
     expect(sheetFadeIn!.effect?.getComputedTiming().duration).toBe(180);
     expect(sheetSlideIn!.effect?.getComputedTiming().duration).toBe(180);
+    await Promise.all([sheetFadeIn!.ready, sheetSlideIn!.ready]);
     sheetFadeIn!.pause();
     sheetSlideIn!.pause();
     sheetFadeIn!.currentTime = 90;
