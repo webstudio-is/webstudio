@@ -2,6 +2,7 @@ import { Fragment, type JSX, type ReactNode } from "react";
 import {
   hyphenateProperty,
   isKeyframesProperty,
+  parseMediaQueryCondition,
 } from "@webstudio-is/css-engine";
 import {
   animationAction,
@@ -619,11 +620,29 @@ export const renderTemplate = (
       if (condition === undefined) {
         return undefined;
       }
-      return (
-        parseMediaQuery(condition)?.condition ??
-        parseMediaQuery(`(${condition})`)?.condition ??
-        condition
-      );
+      const parsedCondition = parseMediaQueryCondition(condition);
+      if (
+        parsedCondition !== undefined &&
+        parsedCondition.queries.some(
+          (query) =>
+            query.modifier !== null ||
+            (query.mediaType !== null &&
+              query.mediaType.toLowerCase() !== "all")
+        )
+      ) {
+        return condition;
+      }
+      const parsed =
+        parseMediaQuery(condition) ?? parseMediaQuery(`(${condition})`);
+      if (
+        parsed === undefined ||
+        parsed.minWidth !== undefined ||
+        parsed.maxWidth !== undefined ||
+        parsed.condition === undefined
+      ) {
+        return condition;
+      }
+      return parsed.condition;
     };
     let breakpoint = breakpoints.find(
       (item) =>

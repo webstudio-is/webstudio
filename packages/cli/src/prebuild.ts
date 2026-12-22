@@ -83,11 +83,11 @@ import {
   getProjectCustomCodeValidation,
   getUnsafeDynamicPublishedMdxDiagnostic,
   materializePublishedMdx,
+  parseGeneratedStyleDeclaration,
   PrePublishAuditError,
   getZodValidationIssues,
   createAssetUrlsByPath,
 } from "@webstudio-is/project-build/runtime";
-import { parseGeneratedStyleDeclaration } from "@webstudio-is/project-build/persistence";
 import {
   createPublishedBuildContentCompilationPlan,
   getDynamicPublishedMdxSourceBlockIds,

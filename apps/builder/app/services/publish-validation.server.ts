@@ -10,8 +10,8 @@ import {
   formatPrePublishAuditFinding,
   getBuildIntegrityIssues,
   getProjectCustomCodeValidation,
+  parseGeneratedStyleDeclaration,
 } from "@webstudio-is/project-build/runtime";
-import { parseGeneratedStyleDeclaration } from "@webstudio-is/project-build/persistence";
 import {
   getDefaultPublishDomains,
   getVerifiedPublishDomains,

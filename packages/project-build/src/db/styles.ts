@@ -7,8 +7,6 @@ import {
 } from "@webstudio-is/sdk";
 import { parseGeneratedStyleDeclaration } from "../runtime/style-utils";
 
-export { parseGeneratedStyleDeclaration };
-
 export const writableStyles = styles.refine((value) =>
   Array.from(value.values()).every(
     (style) =>

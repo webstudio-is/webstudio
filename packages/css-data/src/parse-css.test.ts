@@ -3691,6 +3691,39 @@ describe("parseMediaQuery", () => {
     ).toBeUndefined();
   });
 
+  test("intersects duplicate min-width and max-width constraints to the tighter bound", () => {
+    expect(
+      parseMediaQuery(`(min-width: 800px) and (min-width: 600px)`)
+    ).toEqual({ minWidth: 800 });
+    expect(
+      parseMediaQuery(`(max-width: 600px) and (max-width: 800px)`)
+    ).toEqual({ maxWidth: 600 });
+    expect(
+      parseMediaQuery(
+        `(min-width: 800px) and (min-width: 600px) and (hover: hover)`
+      )
+    ).toEqual({ minWidth: 800, condition: "hover:hover" });
+    expect(
+      parseMediaQuery(
+        `(max-width: 600px) and (max-width: 800px) and (hover: hover)`
+      )
+    ).toEqual({ maxWidth: 600, condition: "hover:hover" });
+  });
+
+  test("canonicalizes feature casing, units, and ratio whitespace", () => {
+    expect(parseMediaQuery(`(PREFERS-REDUCED-MOTION: REDUCE)`)).toEqual({
+      condition: "prefers-reduced-motion:reduce",
+    });
+    expect(parseMediaQuery(`(ASPECT-RATIO: 16 / 9)`)).toEqual({
+      condition: "aspect-ratio:16/9",
+    });
+    expect(
+      parseMediaQuery(`(MIN-WIDTH: 40EM)`, { preserveNonPixelWidth: true })
+    ).toEqual({
+      condition: "min-width:40em",
+    });
+  });
+
   test("returns undefined for media types without features", () => {
     expect(parseMediaQuery(`print`)).toBeUndefined();
     expect(parseMediaQuery(`screen`)).toBeUndefined();

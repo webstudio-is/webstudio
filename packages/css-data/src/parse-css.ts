@@ -1741,19 +1741,31 @@ export const parseMediaQuery = (
         } else if (node.value.unit.toLowerCase() === "px") {
           const value = Number(node.value.value);
           if (featureName === "min-width") {
-            minWidth = value;
+            minWidth =
+              minWidth === undefined ? value : Math.max(minWidth, value);
           } else {
-            maxWidth = value;
+            maxWidth =
+              maxWidth === undefined ? value : Math.min(maxWidth, value);
           }
         } else if (options.preserveNonPixelWidth) {
           otherFeatures.push(
-            `${featureName}:${node.value.value}${node.value.unit}`
+            `${featureName}:${node.value.value}${node.value.unit.toLowerCase()}`
           );
         } else {
           unsupported = true;
         }
       } else {
         // Capture any other media feature as custom condition
+        node.name = featureName;
+        if (node.value !== null) {
+          csstree.walk(node.value, (valueNode) => {
+            if (valueNode.type === "Dimension") {
+              valueNode.unit = valueNode.unit.toLowerCase();
+            } else if (valueNode.type === "Identifier") {
+              valueNode.name = valueNode.name.toLowerCase();
+            }
+          });
+        }
         const generated = csstree.generate(node);
         // Remove outer parentheses if present
         let cleaned =

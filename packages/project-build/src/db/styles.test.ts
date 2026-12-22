@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { StyleDecl } from "@webstudio-is/sdk";
-import { parseGeneratedStyleDeclaration, writableStyles } from "./styles";
+import { parseGeneratedStyleDeclaration } from "../runtime/style-utils";
+import { writableStyles } from "./styles";
 
 const style = (property: string, value = "none"): StyleDecl => ({
   styleSourceId: "source",

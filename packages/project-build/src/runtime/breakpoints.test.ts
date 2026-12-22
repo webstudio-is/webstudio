@@ -244,4 +244,80 @@ describe("breakpoint grouping and matching", () => {
     );
     expect(merged.get("incoming-rm")).toBe("rm");
   });
+
+  test("canonicalizes non-pixel widths, ratio whitespace, casing, and redundant all qualifiers without dropping duplicate widths", () => {
+    expect(normalizeMediaCondition("(MIN-WIDTH: 40EM)")).toBe("min-width:40em");
+    expect(normalizeMediaCondition("  min-width : 40EM  ")).toBe(
+      "min-width:40em"
+    );
+    expect(
+      normalizeMediaCondition("(MIN-WIDTH: 40EM) and (ASPECT-RATIO: 16 / 9)")
+    ).toBe("(min-width:40em) and (aspect-ratio:16/9)");
+    expect(
+      normalizeMediaCondition("NOT (PREFERS-REDUCED-MOTION: REDUCE)")
+    ).toBe("not (prefers-reduced-motion:reduce)");
+    expect(normalizeMediaCondition("(WIDTH >= 40EM)")).toBe("width>=40em");
+    expect(
+      normalizeMediaCondition("(MIN-WIDTH: 600PX), (ASPECT-RATIO: 16 / 9)")
+    ).toBe("(min-width:600px), (aspect-ratio:16/9)");
+    expect(
+      normalizeMediaCondition(
+        "all and (min-width: 600px) and (orientation: landscape)"
+      )
+    ).toBe("(min-width:600px) and (orientation:landscape)");
+    expect(
+      normalizeMediaCondition(
+        "(min-width: 800px) and (min-width: 600px) and (aspect-ratio: 16 / 9)"
+      )
+    ).toBe("(min-width:800px) and (aspect-ratio:16/9)");
+    expect(
+      normalizeMediaCondition(
+        "(max-width: 600px) and (max-width: 800px) and (aspect-ratio: 16 / 9)"
+      )
+    ).toBe("(max-width:600px) and (aspect-ratio:16/9)");
+
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(min-width: 800px) and (min-width: 600px)"
+      )
+    ).toEqual({ minWidth: 800 });
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(max-width: 600px) and (max-width: 800px)"
+      )
+    ).toEqual({ maxWidth: 600 });
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(min-width: 800px) and (min-width: 600px) and (hover: hover)"
+      )
+    ).toEqual({ condition: "(min-width:800px) and (hover:hover)" });
+    expect(
+      parseMediaQueryToBreakpointOptions(
+        "(max-width: 600px) and (max-width: 800px) and (hover: hover)"
+      )
+    ).toEqual({ condition: "(max-width:600px) and (hover:hover)" });
+
+    const existing = new Map([
+      ["base", { id: "base", label: "Base" }],
+      [
+        "ratio",
+        {
+          id: "ratio",
+          label: "Wide Ratio",
+          condition: "(MIN-WIDTH: 40EM) and (ASPECT-RATIO: 16 / 9)",
+        },
+      ],
+    ]);
+    const merged = buildMergedBreakpointIds(
+      [
+        {
+          id: "incoming-ratio",
+          label: "(min-width:40em) and (aspect-ratio:16/9)",
+          condition: "(min-width:40em) and (aspect-ratio:16/9)",
+        },
+      ],
+      existing
+    );
+    expect(merged.get("incoming-ratio")).toBe("ratio");
+  });
 });

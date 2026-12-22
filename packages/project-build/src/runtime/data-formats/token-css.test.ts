@@ -470,6 +470,88 @@ test("discovers image assets inside variable fallbacks", () => {
   }
 });
 
+test("accepts nested parenthesized media conditions in token CSS transfer", () => {
+  for (const { query, expectedCondition } of [
+    {
+      query: "((min-width: 600px) or (max-width: 400px))",
+      expectedCondition: "((min-width:600px) or (max-width:400px))",
+    },
+    {
+      query: "(not (prefers-reduced-motion: reduce))",
+      expectedCondition: "(not (prefers-reduced-motion:reduce))",
+    },
+    {
+      query:
+        "((min-width: 600px) and (orientation: landscape)) or (hover: hover)",
+      expectedCondition:
+        "((min-width:600px) and (orientation:landscape)) or (hover:hover)",
+    },
+  ]) {
+    const parsed =
+      parseTokenTransferData(`/* @webstudio/token-css/v1 "Button" */
+@media ${query} {
+  .ws-token { color: red; }
+}
+`);
+    expect(parsed.valid, query).toBe(true);
+    if (parsed.valid) {
+      expect(parsed.data.fragment.breakpoints, query).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ condition: expectedCondition }),
+        ])
+      );
+      expect(parsed.data.fragment.styles, query).toEqual(
+        expect.arrayContaining([expect.objectContaining({ property: "color" })])
+      );
+      const reserialized = serializeTokenCss(parsed.data);
+      expect(parseTokenTransferData(reserialized).valid, query).toBe(true);
+    }
+  }
+});
+
+test("rejects unsupported @media rules consistently without dropping declarations or stripping screen qualifiers", () => {
+  for (const unsupported of [
+    `/* @webstudio/token-css/v1 "Button" */
+@media print { .ws-token { color: red; } }`,
+    `/* @webstudio/token-css/v1 "Button" */
+@media print and (min-width: 600px) { .ws-token { color: red; } }`,
+    `/* @webstudio/token-css/v1 "Button" */
+@media print, (min-width: 600px) { .ws-token { color: red; } }`,
+    `/* @webstudio/token-css/v1 "Button" */
+@media screen { .ws-token { color: red; } }`,
+    `/* @webstudio/token-css/v1 "Button" */
+@media screen and (min-width: 600px) { .ws-token { color: red; } }`,
+    `/* @webstudio/token-css/v1 "Button" */
+@media only screen and (min-width: 600px) { .ws-token { color: red; } }`,
+    `/* @webstudio/token-css/v1 "Button" */
+@media only all and (min-width: 600px) { .ws-token { color: red; } }`,
+    `/* @webstudio/token-css/v1 "Button" */
+@media not all and (min-width: 600px) { .ws-token { color: red; } }`,
+    `/* @webstudio/token-css/v1 "Button" */
+@media all, (min-width: 600px) { .ws-token { color: red; } }`,
+    `/* @webstudio/token-css/v1 "Button" */
+@media { .ws-token { color: red; } }`,
+    `/* @webstudio/token-css/v1 "Button" */
+@media (width >> 600px) { .ws-token { color: red; } }`,
+  ]) {
+    expect(parseTokenTransferData(unsupported), unsupported).toEqual({
+      owned: true,
+      valid: false,
+    });
+  }
+
+  const baseAll = parseTokenTransferData(`/* @webstudio/token-css/v1 "Button" */
+@media all { .ws-token { color: red; } }
+`);
+  expect(baseAll.valid).toBe(true);
+  if (baseAll.valid) {
+    expect(baseAll.data.fragment.breakpoints).toHaveLength(1);
+    expect(baseAll.data.fragment.styles).toEqual([
+      expect.objectContaining({ property: "color" }),
+    ]);
+  }
+});
+
 test("escapes token names that contain a CSS comment terminator", () => {
   const copied = copyDesignToken(
     {

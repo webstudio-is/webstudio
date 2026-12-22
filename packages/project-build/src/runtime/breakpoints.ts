@@ -35,10 +35,44 @@ const collectAndMediaFeatures = (
 
 const normalizeMediaQueryList = (queryList: string): string | undefined => {
   try {
-    const ast = csstree.parse(queryList, { context: "mediaQueryList" });
-    if (ast.type !== "MediaQueryList") {
+    let syntaxError = false;
+    const ast = csstree.parse(queryList, {
+      context: "mediaQueryList",
+      onParseError: (
+        _error: { message: string },
+        fallbackNode?: csstree.CssNode | null
+      ) => {
+        if (fallbackNode !== null) {
+          syntaxError = true;
+        }
+      },
+    });
+    if (syntaxError || ast.type !== "MediaQueryList") {
       return undefined;
     }
+    csstree.walk(ast, (node) => {
+      if (node.type === "MediaQuery") {
+        if (node.modifier !== null) {
+          node.modifier = node.modifier.toLowerCase();
+        }
+        if (node.mediaType !== null) {
+          node.mediaType = node.mediaType.toLowerCase();
+          if (
+            node.modifier === null &&
+            node.mediaType === "all" &&
+            node.condition !== null
+          ) {
+            node.mediaType = null;
+          }
+        }
+      } else if (node.type === "Feature") {
+        node.name = node.name.toLowerCase();
+      } else if (node.type === "Dimension") {
+        node.unit = node.unit.toLowerCase();
+      } else if (node.type === "Identifier") {
+        node.name = node.name.toLowerCase();
+      }
+    });
     return ast.children
       .toArray()
       .map((query) => csstree.generate(query))
@@ -64,7 +98,8 @@ export const normalizeMediaCondition = (
       const [onlyQuery] = parsed.queries;
       if (
         onlyQuery.modifier === null &&
-        onlyQuery.mediaType === null &&
+        (onlyQuery.mediaType === null ||
+          onlyQuery.mediaType.toLowerCase() === "all") &&
         onlyQuery.condition !== null
       ) {
         const features = collectAndMediaFeatures(onlyQuery.condition);
@@ -79,6 +114,14 @@ export const normalizeMediaCondition = (
             parseMediaQueryToBreakpointOptions(parenthesized);
           if (parsedOptions?.condition !== undefined) {
             return parsedOptions.condition;
+          }
+          const normalizedList = normalizeMediaQueryList(parenthesized);
+          if (normalizedList !== undefined) {
+            return features.length === 1 &&
+              normalizedList.startsWith("(") &&
+              normalizedList.endsWith(")")
+              ? normalizedList.slice(1, -1)
+              : normalizedList;
           }
           return features.length === 1
             ? formatNormalizedMediaFeature(features[0].name, features[0].value)

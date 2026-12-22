@@ -1853,6 +1853,26 @@ test("round-trips Design Token and Local styles referencing keyframes on compoun
       condition: "(width >= 40em) and (prefers-reduced-motion: reduce)",
       expectedCondition: "(width>=40em) and (prefers-reduced-motion:reduce)",
     },
+    {
+      condition: "(min-width: 40em) and (aspect-ratio: 16 / 9)",
+      expectedCondition: "(min-width:40em) and (aspect-ratio:16/9)",
+    },
+    {
+      condition: "(MIN-WIDTH: 40EM) and (PREFERS-REDUCED-MOTION: REDUCE)",
+      expectedCondition: "(min-width:40em) and (prefers-reduced-motion:reduce)",
+    },
+    {
+      condition: "all and (min-width: 600px) and (orientation: landscape)",
+      expectedCondition: "(min-width:600px) and (orientation:landscape)",
+    },
+    {
+      condition: "((min-width: 600px) or (max-width: 400px))",
+      expectedCondition: "((min-width:600px) or (max-width:400px))",
+    },
+    {
+      condition: "(min-width: 800px) and (min-width: 600px)",
+      expectedCondition: "(min-width:800px) and (min-width:600px)",
+    },
   ]) {
     const source = {
       assets: new Map(),

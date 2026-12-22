@@ -1695,3 +1695,41 @@ test("reuses initial condition breakpoints with parenthesized or spaced syntax",
   ]);
   expect(fragment.styles[0]?.breakpointId).toBe("rm");
 });
+
+test("does not match a condition-only @media rule to a width-gated or screen-gated initial breakpoint", () => {
+  for (const existingCondition of [
+    "(min-width: 768px) and (prefers-reduced-motion: reduce)",
+    "(max-width: 600px) and (prefers-reduced-motion: reduce)",
+    "(min-width: 600px) and (max-width: 900px) and (prefers-reduced-motion: reduce)",
+    "screen and (prefers-reduced-motion: reduce)",
+  ]) {
+    const fragment = renderTemplate(
+      <ws.element
+        ws:tag="div"
+        ws:style={css`
+          @media (prefers-reduced-motion: reduce) {
+            animation-name: none;
+          }
+        `}
+      />,
+      undefined,
+      [
+        { id: "base", label: "Base" },
+        {
+          id: "gated",
+          label: "Gated",
+          condition: existingCondition,
+        },
+      ]
+    );
+    expect(fragment.styles[0]?.breakpointId, existingCondition).not.toBe(
+      "gated"
+    );
+    expect(fragment.breakpoints, existingCondition).toHaveLength(3);
+    expect(fragment.breakpoints[2], existingCondition).toEqual(
+      expect.objectContaining({
+        condition: "prefers-reduced-motion:reduce",
+      })
+    );
+  }
+});

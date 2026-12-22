@@ -4,6 +4,7 @@ import {
   extractKeyframesNameToken,
   parseCss,
   parseMediaQuery,
+  parseValidatedCssStylesheet,
   validateSelector,
 } from "@webstudio-is/css-data";
 import {
@@ -217,6 +218,37 @@ const assetFromUrl = (
   return { ...common, type, format, meta: { width: 0, height: 0 } };
 };
 
+const isSupportedTokenMediaPrelude = (
+  prelude: cssTree.Atrule["prelude"]
+): boolean => {
+  if (prelude === null || prelude.type !== "AtrulePrelude") {
+    return false;
+  }
+  const rawPrelude = cssTree.generate(prelude).trim();
+  const parsed = parseMediaQueryCondition(rawPrelude);
+  if (
+    parsed === undefined ||
+    parsed.wrappedAsFeature ||
+    parsed.queries.length === 0
+  ) {
+    return false;
+  }
+  if (
+    parsed.queries.length === 1 &&
+    parsed.queries[0].modifier === null &&
+    parsed.queries[0].mediaType?.toLowerCase() === "all" &&
+    parsed.queries[0].condition === null
+  ) {
+    return true;
+  }
+  return parsed.queries.every(
+    (query) =>
+      query.modifier === null &&
+      (query.mediaType === null || query.mediaType.toLowerCase() === "all") &&
+      query.condition !== null
+  );
+};
+
 const parseTokenBreakpointMedia = (
   breakpointId: string
 ): Pick<Breakpoint, "minWidth" | "maxWidth" | "condition"> | undefined => {
@@ -237,7 +269,7 @@ const parseTokenBreakpointMedia = (
         : isStandaloneMediaQueryList(media.condition)
           ? media.condition
           : `(${media.condition})`;
-    if (breakpointId === representedQuery) {
+    if (breakpointId.toLowerCase() === representedQuery.toLowerCase()) {
       return media;
     }
   }
@@ -294,13 +326,7 @@ const parseStyleSourceTransferData = (
     return { owned: true, valid: false };
   }
   const body = source.slice(pragma.end);
-  let syntaxError = false;
-  const ast = cssTree.parse(body, {
-    positions: true,
-    onParseError: () => {
-      syntaxError = true;
-    },
-  });
+  const { ast, error: syntaxError } = parseValidatedCssStylesheet(body);
   const fonts: Asset[] = [];
   const visit = (
     nodes: cssTree.List<cssTree.CssNode>,
@@ -340,7 +366,10 @@ const parseStyleSourceTransferData = (
         return false;
       }
       if (node.name.toLowerCase() === "media") {
-        return visit(node.block.children, true);
+        return (
+          isSupportedTokenMediaPrelude(node.prelude) &&
+          visit(node.block.children, true)
+        );
       }
       if (node.name.toLowerCase() === "font-face") {
         const declarations = new Map<string, cssTree.Declaration>();
@@ -404,10 +433,12 @@ const parseStyleSourceTransferData = (
       }
       return false;
     });
-  if (ast.type !== "StyleSheet") {
-    return { owned: true, valid: false };
-  }
-  if (syntaxError || !visit(ast.children)) {
+  if (
+    syntaxError !== undefined ||
+    ast === undefined ||
+    ast.type !== "StyleSheet" ||
+    !visit(ast.children)
+  ) {
     return { owned: true, valid: false };
   }
   const customProperties = extractCssCustomProperties(body, ast);
