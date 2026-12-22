@@ -178,9 +178,30 @@ describe("breakpoint grouping and matching", () => {
     ).toBe("(prefers-reduced-motion:reduce), (prefers-color-scheme:dark)");
     expect(
       normalizeMediaCondition(
+        "(prefers-reduced-motion:reduce),(prefers-color-scheme:dark)"
+      )
+    ).toBe("(prefers-reduced-motion:reduce), (prefers-color-scheme:dark)");
+    expect(
+      normalizeMediaCondition(
         "(prefers-reduced-motion: reduce) or (prefers-color-scheme: dark)"
       )
     ).toBe("(prefers-reduced-motion:reduce) or (prefers-color-scheme:dark)");
+    expect(normalizeMediaCondition("width >= 600px")).toBe("width>=600px");
+    expect(normalizeMediaCondition("(width >= 600px)")).toBe("width>=600px");
+    expect(
+      normalizeMediaCondition(
+        "(width >= 40em) and (prefers-reduced-motion: reduce)"
+      )
+    ).toBe("(width>=40em) and (prefers-reduced-motion:reduce)");
+    expect(normalizeMediaCondition("screen and ((a: 1) or (b: 2))")).toBe(
+      "screen and ((a:1) or (b:2))"
+    );
+    expect(normalizeMediaCondition("not screen and ((a: 1) or (b: 2))")).toBe(
+      "not screen and ((a:1) or (b:2))"
+    );
+    expect(normalizeMediaCondition("screen and (not (a: 1))")).toBe(
+      "screen and (not (a:1))"
+    );
 
     expect(
       parseMediaQueryToBreakpointOptions(

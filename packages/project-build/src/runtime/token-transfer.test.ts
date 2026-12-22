@@ -1827,7 +1827,19 @@ test("round-trips Design Token and Local styles referencing keyframes on compoun
   for (const { condition, expectedCondition } of [
     {
       condition: "(min-width: 600px) and (orientation: landscape)",
-      expectedCondition: "min-width:600px) and (orientation:landscape",
+      expectedCondition: "(min-width:600px) and (orientation:landscape)",
+    },
+    {
+      condition: "(min-width: 40em) and (prefers-reduced-motion: reduce)",
+      expectedCondition: "(min-width:40em) and (prefers-reduced-motion:reduce)",
+    },
+    {
+      condition: "(min-width: 600px) or (max-width: 400px)",
+      expectedCondition: "(min-width:600px) or (max-width:400px)",
+    },
+    {
+      condition: "(min-width: 600px), (orientation: landscape)",
+      expectedCondition: "(min-width:600px),(orientation:landscape)",
     },
     {
       condition: "not (prefers-reduced-motion: reduce)",
@@ -1836,6 +1848,10 @@ test("round-trips Design Token and Local styles referencing keyframes on compoun
     {
       condition: "width >= 600px",
       expectedCondition: "width>=600px",
+    },
+    {
+      condition: "(width >= 40em) and (prefers-reduced-motion: reduce)",
+      expectedCondition: "(width>=40em) and (prefers-reduced-motion:reduce)",
     },
   ]) {
     const source = {
@@ -1958,6 +1974,33 @@ test("round-trips Design Token and Local styles referencing keyframes on compoun
     expect(
       pastedLocalState.styles?.get(
         `${pastedLocalSourceId}:${pastedLocalCondBp?.id}:animationName:`
+      )?.value,
+      condition
+    ).toEqual({ type: "unparsed", value: "pulse" });
+
+    // Same-project paste reuses the existing conditional breakpoint and
+    // identical @keyframes without duplicating breakpoints or forking names.
+    let sameProjectNextId = 0;
+    const sameProjectMutation = pasteDesignToken(
+      source,
+      { data: copiedToken.data },
+      { createId: () => `same-${sameProjectNextId++}` }
+    );
+    const sameProjectState = applyBuilderPatchTransactions(source, [
+      { id: "paste-same-project", payload: sameProjectMutation.payload },
+    ]).state;
+    expect(sameProjectState.breakpoints?.size, condition).toBe(
+      source.breakpoints.size
+    );
+    expect(
+      Array.from(sameProjectState.styles?.values() ?? [])
+        .filter((decl) => decl.property.startsWith("@keyframes "))
+        .map((decl) => decl.property),
+      condition
+    ).toEqual(["@keyframes pulse"]);
+    expect(
+      sameProjectState.styles?.get(
+        `${sameProjectMutation.result.tokenId}:cond:animationName:`
       )?.value,
       condition
     ).toEqual({ type: "unparsed", value: "pulse" });

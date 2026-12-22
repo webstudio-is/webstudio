@@ -1,3 +1,4 @@
+import * as csstree from "css-tree";
 import { parseMediaQuery } from "@webstudio-is/css-data";
 import {
   compareMedia,
@@ -32,6 +33,21 @@ const collectAndMediaFeatures = (
   return undefined;
 };
 
+const normalizeMediaQueryList = (queryList: string): string | undefined => {
+  try {
+    const ast = csstree.parse(queryList, { context: "mediaQueryList" });
+    if (ast.type !== "MediaQueryList") {
+      return undefined;
+    }
+    return ast.children
+      .toArray()
+      .map((query) => csstree.generate(query))
+      .join(", ");
+  } catch {
+    return undefined;
+  }
+};
+
 export const normalizeMediaCondition = (
   condition: string | undefined
 ): string | undefined => {
@@ -43,28 +59,48 @@ export const normalizeMediaCondition = (
     return "";
   }
   const parsed = parseMediaQueryCondition(trimmed);
-  if (parsed !== undefined && parsed.queries.length === 1) {
-    const [onlyQuery] = parsed.queries;
-    if (
-      onlyQuery.modifier === null &&
-      onlyQuery.mediaType === null &&
-      onlyQuery.condition !== null
-    ) {
-      const features = collectAndMediaFeatures(onlyQuery.condition);
-      if (features !== undefined && features.length > 0) {
-        const parenthesized = features
-          .map(
-            ({ name, value }) =>
-              `(${formatNormalizedMediaFeature(name, value)})`
-          )
-          .join(" and ");
-        const parsedOptions = parseMediaQueryToBreakpointOptions(parenthesized);
-        if (parsedOptions?.condition !== undefined) {
-          return parsedOptions.condition;
+  if (parsed !== undefined) {
+    if (parsed.queries.length === 1) {
+      const [onlyQuery] = parsed.queries;
+      if (
+        onlyQuery.modifier === null &&
+        onlyQuery.mediaType === null &&
+        onlyQuery.condition !== null
+      ) {
+        const features = collectAndMediaFeatures(onlyQuery.condition);
+        if (features !== undefined && features.length > 0) {
+          const parenthesized = features
+            .map(
+              ({ name, value }) =>
+                `(${formatNormalizedMediaFeature(name, value)})`
+            )
+            .join(" and ");
+          const parsedOptions =
+            parseMediaQueryToBreakpointOptions(parenthesized);
+          if (parsedOptions?.condition !== undefined) {
+            return parsedOptions.condition;
+          }
+          return features.length === 1
+            ? formatNormalizedMediaFeature(features[0].name, features[0].value)
+            : parenthesized;
         }
-        return features.length === 1
-          ? formatNormalizedMediaFeature(features[0].name, features[0].value)
-          : parenthesized;
+        if (onlyQuery.condition.type === "raw") {
+          const normalizedRange = normalizeMediaQueryList(
+            onlyQuery.condition.text
+          );
+          if (normalizedRange !== undefined) {
+            return normalizedRange.startsWith("(") &&
+              normalizedRange.endsWith(")")
+              ? normalizedRange.slice(1, -1)
+              : normalizedRange;
+          }
+        }
+      }
+    }
+    if (parsed.wrappedAsFeature === false) {
+      const normalizedQueryList = normalizeMediaQueryList(trimmed);
+      if (normalizedQueryList !== undefined) {
+        return normalizedQueryList;
       }
     }
   }

@@ -10,6 +10,8 @@ import {
   createRegularStyleSheet,
   FakeStyleElement,
   isKeyframesProperty,
+  isStandaloneMediaQueryList,
+  parseMediaQueryCondition,
   toKeyframesProperty,
   toValue,
   type TransformValue,
@@ -215,6 +217,60 @@ const assetFromUrl = (
   return { ...common, type, format, meta: { width: 0, height: 0 } };
 };
 
+const parseTokenBreakpointMedia = (
+  breakpointId: string
+): Pick<Breakpoint, "minWidth" | "maxWidth" | "condition"> | undefined => {
+  const media = parseMediaQuery(breakpointId, { preserveNonPixelWidth: true });
+  if (media !== undefined) {
+    const representedQuery =
+      media.condition === undefined
+        ? [
+            media.minWidth === undefined
+              ? undefined
+              : `(min-width:${media.minWidth}px)`,
+            media.maxWidth === undefined
+              ? undefined
+              : `(max-width:${media.maxWidth}px)`,
+          ]
+            .filter(Boolean)
+            .join(" and ")
+        : isStandaloneMediaQueryList(media.condition)
+          ? media.condition
+          : `(${media.condition})`;
+    if (breakpointId === representedQuery) {
+      return media;
+    }
+  }
+  const parsedCondition = parseMediaQueryCondition(breakpointId);
+  if (
+    parsedCondition === undefined ||
+    parsedCondition.wrappedAsFeature ||
+    parsedCondition.queries.some(
+      (query) =>
+        query.modifier !== null ||
+        query.mediaType !== null ||
+        query.condition === null
+    )
+  ) {
+    return undefined;
+  }
+  if (parsedCondition.queries.length === 1) {
+    const [onlyQuery] = parsedCondition.queries;
+    if (onlyQuery.condition?.type === "feature") {
+      return {
+        condition:
+          onlyQuery.condition.value === null
+            ? onlyQuery.condition.name
+            : `${onlyQuery.condition.name}:${onlyQuery.condition.value}`,
+      };
+    }
+    if (onlyQuery.condition?.type === "raw") {
+      return { condition: onlyQuery.condition.text.slice(1, -1) };
+    }
+  }
+  return { condition: breakpointId };
+};
+
 const parseStyleSourceTransferData = (
   source: string,
   kind: TransferKind
@@ -404,40 +460,15 @@ const parseStyleSourceTransferData = (
   const ensureBreakpoint = (breakpoint: string | undefined) => {
     const breakpointId = breakpoint ?? baseId;
     if (!breakpoints.has(breakpointId)) {
-      const media =
-        parseMediaQuery(breakpointId, { preserveNonPixelWidth: true }) ??
-        (breakpointId.startsWith("(") && breakpointId.endsWith(")")
-          ? { condition: breakpointId.slice(1, -1) }
-          : /^not\s*\(/i.test(breakpointId) && breakpointId.endsWith(")")
-            ? { condition: breakpointId }
-            : undefined);
+      const media = parseTokenBreakpointMedia(breakpointId);
       if (media === undefined) {
         invalidBreakpoint = true;
         return;
       }
-      const representedQuery =
-        media.condition === undefined
-          ? [
-              media.minWidth === undefined
-                ? undefined
-                : `(min-width:${media.minWidth}px)`,
-              media.maxWidth === undefined
-                ? undefined
-                : `(max-width:${media.maxWidth}px)`,
-            ]
-              .filter(Boolean)
-              .join(" and ")
-          : `(${media.condition})`;
       breakpoints.set(breakpointId, {
         id: breakpointId,
         label: breakpointId,
-        ...(breakpointId !== representedQuery
-          ? {
-              condition: breakpointId.startsWith("(")
-                ? breakpointId.slice(1, -1)
-                : breakpointId,
-            }
-          : media),
+        ...media,
       });
     }
     return breakpointId;

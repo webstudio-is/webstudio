@@ -1044,12 +1044,19 @@ export const insertLocalStyleSourcesWithNewIds = ({
   // When applying incoming :root @keyframes ("theirs" or non-conflicting),
   // replace the entire keyframe family across all existing :root local sources
   // and breakpoints so stale target variants absent in the incoming fragment
-  // are removed.
+  // are removed. Also record incoming :root local source order across all
+  // :root selection entries so style insertion matches conflict detection.
+  const fragmentRootLocalOrder = new Map<StyleSource["id"], number>();
   if (contentMode === false && fragmentInstanceIds.has(ROOT_INSTANCE_ID)) {
     const incomingRootLocalIds = getFragmentRootLocalStyleSourceIds({
       styleSources: fragmentStyleSources,
       styleSourceSelections: fragmentStyleSourceSelections,
     });
+    let orderIndex = 0;
+    for (const styleSourceId of incomingRootLocalIds) {
+      fragmentRootLocalOrder.set(styleSourceId, orderIndex);
+      orderIndex += 1;
+    }
     const incomingRootKeyframeNames = new Set<string>();
     for (const styleDecl of fragmentStyles) {
       if (
@@ -1073,21 +1080,6 @@ export const insertLocalStyleSourcesWithNewIds = ({
           )
         ) {
           styles.delete(key);
-        }
-      }
-    }
-  }
-
-  const fragmentRootLocalOrder = new Map<StyleSource["id"], number>();
-  if (contentMode === false && fragmentInstanceIds.has(ROOT_INSTANCE_ID)) {
-    const rootSelection = fragmentStyleSourceSelections.find(
-      (selection) => selection.instanceId === ROOT_INSTANCE_ID
-    );
-    if (rootSelection !== undefined) {
-      for (let index = 0; index < rootSelection.values.length; index += 1) {
-        const styleSourceId = rootSelection.values[index]!;
-        if (newLocalStyleSources.has(styleSourceId)) {
-          fragmentRootLocalOrder.set(styleSourceId, index);
         }
       }
     }

@@ -217,15 +217,14 @@ test("keeps referenced keyframes across token-supported media conditions while r
     },
     {
       query: "(min-width: 40em) and (prefers-reduced-motion: reduce)",
-      expectedCondition: "min-width:40em) and (prefers-reduced-motion:reduce",
+      expectedCondition: "(min-width:40em) and (prefers-reduced-motion:reduce)",
       expectedMedia:
-        "@media all and (min-width:40em) and (prefers-reduced-motion:reduce)",
+        "@media (min-width:40em) and (prefers-reduced-motion:reduce)",
     },
     {
       query: "(min-width: 600px) and (orientation: landscape)",
-      expectedCondition: "min-width:600px) and (orientation:landscape",
-      expectedMedia:
-        "@media all and (min-width:600px) and (orientation:landscape)",
+      expectedCondition: "(min-width:600px) and (orientation:landscape)",
+      expectedMedia: "@media (min-width:600px) and (orientation:landscape)",
     },
     {
       query: "not (prefers-reduced-motion: reduce)",
@@ -238,9 +237,19 @@ test("keeps referenced keyframes across token-supported media conditions while r
       expectedMedia: "@media all and (width>=40em)",
     },
     {
+      query: "(width >= 40em) and (prefers-reduced-motion: reduce)",
+      expectedCondition: "(width>=40em) and (prefers-reduced-motion:reduce)",
+      expectedMedia: "@media (width>=40em) and (prefers-reduced-motion:reduce)",
+    },
+    {
       query: "(min-width: 600px) or (max-width: 400px)",
-      expectedCondition: "min-width:600px) or (max-width:400px",
-      expectedMedia: "@media all and (min-width:600px) or (max-width:400px)",
+      expectedCondition: "(min-width:600px) or (max-width:400px)",
+      expectedMedia: "@media (min-width:600px) or (max-width:400px)",
+    },
+    {
+      query: "(min-width: 600px), (orientation: landscape)",
+      expectedCondition: "(min-width:600px),(orientation:landscape)",
+      expectedMedia: "@media (min-width:600px),(orientation:landscape)",
     },
   ]) {
     const parsed =
@@ -321,13 +330,13 @@ test("keeps combined width and custom media conditions", () => {
     expect(parsed.data.fragment.breakpoints).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          condition: "min-width:600px) and (orientation:landscape",
+          condition: "(min-width:600px) and (orientation:landscape)",
         }),
       ])
     );
     expect(parsed.data.fragment.breakpoints[1]).not.toHaveProperty("minWidth");
     expect(serializeTokenCss(parsed.data)).toContain(
-      "@media all and (min-width:600px) and (orientation:landscape)"
+      "@media (min-width:600px) and (orientation:landscape)"
     );
   }
 });
@@ -340,8 +349,11 @@ test("keeps combined custom media conditions", () => {
 `);
   expect(parsed.valid).toBe(true);
   if (parsed.valid) {
+    expect(parsed.data.fragment.breakpoints[1].condition).toBe(
+      "(orientation:landscape) and (hover:hover)"
+    );
     expect(serializeTokenCss(parsed.data)).toContain(
-      "@media all and (orientation:landscape) and (hover:hover)"
+      "@media (orientation:landscape) and (hover:hover)"
     );
   }
 });
@@ -373,10 +385,10 @@ test("keeps boolean operators between width conditions", () => {
   expect(parsed.valid).toBe(true);
   if (parsed.valid) {
     expect(parsed.data.fragment.breakpoints[1].condition).toBe(
-      "min-width:600px) or (max-width:400px"
+      "(min-width:600px) or (max-width:400px)"
     );
     expect(serializeTokenCss(parsed.data)).toContain(
-      "@media all and (min-width:600px) or (max-width:400px)"
+      "@media (min-width:600px) or (max-width:400px)"
     );
   }
 });

@@ -542,6 +542,71 @@ describe("style source insertion", () => {
       )?.value
     ).toEqual(blue);
   });
+
+  test("preserves last-wins root cascade order across multiple :root selection entries consistent with conflict detection", () => {
+    const fragmentStyleSources = [
+      local("root-first"),
+      local("root-second"),
+      local("root-third"),
+    ];
+    const fragmentStyleSourceSelections: StyleSourceSelection[] = [
+      { instanceId: ROOT_INSTANCE_ID, values: ["root-first", "root-second"] },
+      { instanceId: ROOT_INSTANCE_ID, values: ["root-third"] },
+    ];
+    const fragmentStyles = [
+      style("root-third", "base", "--brand", blue),
+      style("root-first", "base", "--brand", red),
+      style("root-second", "base", "--brand", {
+        type: "keyword",
+        value: "green",
+      }),
+    ];
+    const existingStyleSources = toMap([local("existing-root-local")]);
+    const existingStyleSourceSelections: StyleSourceSelections = new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["existing-root-local"] },
+      ],
+    ]);
+    const existingStyles = styleMap([
+      style("existing-root-local", "base", "--brand", blue),
+    ]);
+
+    // Conflict detection sees root-third (blue) as the effective incoming value,
+    // matching target (blue) with zero conflicts.
+    expect(
+      detectRootStyleConflicts({
+        fragmentStyleSources,
+        fragmentStyleSourceSelections,
+        fragmentStyles,
+        existingStyleSources,
+        existingStyleSourceSelections,
+        existingStyles,
+        mergedBreakpointIds: new Map(),
+      })
+    ).toEqual([]);
+
+    // Insertion must agree with conflict detection and apply root-third last,
+    // keeping --brand as blue rather than overwriting it with root-first/second.
+    insertLocalStyleSourcesWithNewIds({
+      fragmentStyleSources,
+      fragmentStyleSourceSelections,
+      fragmentStyles,
+      fragmentInstanceIds: new Set([ROOT_INSTANCE_ID]),
+      newInstanceIds: new Map([[ROOT_INSTANCE_ID, ROOT_INSTANCE_ID]]),
+      styleSources: existingStyleSources,
+      styleSourceSelections: existingStyleSourceSelections,
+      styles: existingStyles,
+      styleSourceIdMap: new Map(),
+      mergedBreakpointIds: new Map([["base", "base"]]),
+    });
+
+    expect(
+      existingStyles.get(
+        getStyleDeclKey(style("existing-root-local", "base", "--brand", blue))
+      )?.value
+    ).toEqual(blue);
+  });
 });
 
 test("collects selected style sources and styles from instances", () => {
