@@ -8,13 +8,9 @@ import {
   parseValidatedCssStylesheet,
 } from "@webstudio-is/css-data";
 import {
-  calcKeyframeOffsets,
-  formatKeyframeOffset,
   getKeyframesName,
-  hyphenateProperty,
-  isKeyframesProperty,
-  isValidKeyframeOffset,
   isValidKeyframesName,
+  resolveKeyframeStops,
   toKeyframesProperty,
   toValue,
   type KeyframesProperty,
@@ -96,32 +92,19 @@ export const formatKeyframesRule = (
     return;
   }
   const header = toKeyframesProperty(getKeyframesName(property));
-  const offsets = calcKeyframeOffsets(value.value);
-  const frames: string[] = [];
-  for (let index = 0; index < value.value.length; index += 1) {
-    const keyframe = value.value[index]!;
-    const offset = offsets[index]!;
-    if (isValidKeyframeOffset(offset) === false) {
-      continue;
-    }
-    const styles = Object.entries(keyframe.styles)
-      .filter(
-        ([styleProperty, styleValue]) =>
-          isKeyframesProperty(styleProperty) === false &&
-          styleValue.type !== "keyframes"
-      )
-      .map(
-        ([styleProperty, styleValue]) =>
-          `    ${hyphenateProperty(styleProperty)}: ${toValue(styleValue)};`
-      )
-      .join("\n");
-    const offsetLabel = formatKeyframeOffset(offset);
-    frames.push(
-      styles === ""
+  const frames = resolveKeyframeStops(value.value).map(
+    ({ offsetLabel, declarations }) => {
+      const styles = declarations
+        .map(
+          ([styleProperty, styleValue]) =>
+            `    ${styleProperty}: ${toValue(styleValue)};`
+        )
+        .join("\n");
+      return styles === ""
         ? `  ${offsetLabel} {}`
-        : `  ${offsetLabel} {\n${styles}\n  }`
-    );
-  }
+        : `  ${offsetLabel} {\n${styles}\n  }`;
+    }
+  );
   if (frames.length === 0) {
     return `${header} {}`;
   }
@@ -129,7 +112,7 @@ export const formatKeyframesRule = (
 };
 
 export const formatKeyframesBlock = (
-  keyframes: ReadonlyMap<KeyframesProperty, KeyframesValue>
+  keyframes: Iterable<readonly [KeyframesProperty, KeyframesValue]>
 ) => {
   const rules: string[] = [];
   for (const [property, value] of keyframes) {

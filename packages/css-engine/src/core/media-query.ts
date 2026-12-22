@@ -1,3 +1,5 @@
+import { decodeCssEscape, isCssWhitespace, readCssString } from "./css-lex";
+
 export type MediaConditionNode =
   | {
       type: "feature";
@@ -42,13 +44,6 @@ type Token =
 const STANDARD_MEDIA_TYPES = new Set(["all", "screen", "print", "speech"]);
 const RESERVED_MEDIA_TYPES = new Set(["not", "only", "and", "or", "layer"]);
 
-const isWhitespaceChar = (char: string): boolean =>
-  char === " " ||
-  char === "\t" ||
-  char === "\n" ||
-  char === "\r" ||
-  char === "\f";
-
 const isIdentStartChar = (char: string): boolean =>
   (char >= "a" && char <= "z") ||
   (char >= "A" && char <= "Z") ||
@@ -58,37 +53,8 @@ const isIdentStartChar = (char: string): boolean =>
 const isIdentChar = (char: string): boolean =>
   isIdentStartChar(char) || (char >= "0" && char <= "9") || char === "-";
 
-const readEscape = (input: string, start: number): number | undefined => {
-  // start points at '\\'
-  if (start + 1 >= input.length) {
-    return undefined;
-  }
-  const next = input[start + 1];
-  if (next === "\n" || next === "\r" || next === "\f") {
-    return undefined;
-  }
-  if (/^[0-9a-fA-F]$/.test(next)) {
-    let index = start + 2;
-    let hexCount = 1;
-    while (
-      index < input.length &&
-      hexCount < 6 &&
-      /^[0-9a-fA-F]$/.test(input[index])
-    ) {
-      index += 1;
-      hexCount += 1;
-    }
-    if (index < input.length && isWhitespaceChar(input[index])) {
-      if (input[index] === "\r" && input[index + 1] === "\n") {
-        index += 2;
-      } else {
-        index += 1;
-      }
-    }
-    return index;
-  }
-  return start + 2;
-};
+const readEscape = (input: string, start: number): number | undefined =>
+  decodeCssEscape(input, start)?.nextIndex;
 
 const startsIdent = (input: string, index: number): boolean => {
   const char = input[index];
@@ -140,9 +106,9 @@ const tokenize = (input: string): Token[] | undefined => {
       continue;
     }
 
-    if (isWhitespaceChar(char)) {
+    if (isCssWhitespace(char)) {
       const start = index;
-      while (index < input.length && isWhitespaceChar(input[index])) {
+      while (index < input.length && isCssWhitespace(input[index])) {
         index += 1;
       }
       pushWhitespace(input.slice(start, index));
@@ -172,43 +138,15 @@ const tokenize = (input: string): Token[] | undefined => {
 
     // String literal
     if (char === '"' || char === "'") {
-      const quote = char;
-      const start = index;
-      index += 1;
-      let closed = false;
-      while (index < input.length) {
-        const current = input[index];
-        if (current === "\\") {
-          const next = input[index + 1];
-          if (next === "\r" && input[index + 2] === "\n") {
-            index += 3;
-            continue;
-          }
-          if (next === "\n" || next === "\r" || next === "\f") {
-            index += 2;
-            continue;
-          }
-          const escapedEnd = readEscape(input, index);
-          if (escapedEnd === undefined) {
-            return undefined;
-          }
-          index = escapedEnd;
-          continue;
-        }
-        if (current === quote) {
-          index += 1;
-          closed = true;
-          break;
-        }
-        if (current === "\n" || current === "\r" || current === "\f") {
-          return undefined;
-        }
-        index += 1;
-      }
-      if (!closed) {
+      const parsedString = readCssString(input, index);
+      if (parsedString === undefined) {
         return undefined;
       }
-      tokens.push({ type: "string", text: input.slice(start, index) });
+      tokens.push({
+        type: "string",
+        text: input.slice(index, parsedString.nextIndex),
+      });
+      index = parsedString.nextIndex;
       continue;
     }
 
@@ -239,7 +177,7 @@ const tokenize = (input: string): Token[] | undefined => {
     index += 1;
     while (
       index < input.length &&
-      !isWhitespaceChar(input[index]) &&
+      !isCssWhitespace(input[index]) &&
       input[index] !== "(" &&
       input[index] !== ")" &&
       input[index] !== "," &&

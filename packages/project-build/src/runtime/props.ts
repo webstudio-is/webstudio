@@ -1060,50 +1060,47 @@ const getAnimationActionEasingIssues = ({
     });
   });
 
-  for (const { animationIndex, easing } of unmatchedTimingEasings) {
-    if (consumeCount(existingTimingInvalidCounts, easing)) {
-      continue;
+  const pushUnmatchedEasingIssues = (
+    entries: Array<{ animationIndex: number; easing: string; path: string[] }>,
+    existingInvalidCounts: Map<string, number>
+  ) => {
+    for (const { animationIndex, easing, path } of entries) {
+      if (consumeCount(existingInvalidCounts, easing)) {
+        continue;
+      }
+      issues.push({
+        code: "INVALID_EASING",
+        path: [
+          "updates",
+          String(updateIndex),
+          "value",
+          "animations",
+          String(animationIndex),
+          ...path,
+        ],
+        message: `Invalid CSS easing value "${easing}"`,
+        constraint: "valid_css_easing",
+      });
     }
-    issues.push({
-      code: "INVALID_EASING",
-      path: [
-        "updates",
-        String(updateIndex),
-        "value",
-        "animations",
-        String(animationIndex),
-        "timing",
-        "easing",
-      ],
-      message: `Invalid CSS easing value "${easing}"`,
-      constraint: "valid_css_easing",
-    });
-  }
+  };
 
-  for (const {
-    animationIndex,
-    keyframeIndex,
-    easing,
-  } of unmatchedKeyframeEasings) {
-    if (consumeCount(existingNonFinalKeyframeInvalidCounts, easing)) {
-      continue;
-    }
-    issues.push({
-      code: "INVALID_EASING",
-      path: [
-        "updates",
-        String(updateIndex),
-        "value",
-        "animations",
-        String(animationIndex),
-        "keyframes",
-        String(keyframeIndex),
-        "easing",
-      ],
-      message: `Invalid CSS easing value "${easing}"`,
-      constraint: "valid_css_easing",
-    });
-  }
+  pushUnmatchedEasingIssues(
+    unmatchedTimingEasings.map((entry) => ({
+      ...entry,
+      path: ["timing", "easing"],
+    })),
+    existingTimingInvalidCounts
+  );
+  pushUnmatchedEasingIssues(
+    unmatchedKeyframeEasings.map(
+      ({ animationIndex, keyframeIndex, easing }) => ({
+        animationIndex,
+        easing,
+        path: ["keyframes", String(keyframeIndex), "easing"],
+      })
+    ),
+    existingNonFinalKeyframeInvalidCounts
+  );
 
   return issues;
 };

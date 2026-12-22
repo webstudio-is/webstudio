@@ -486,7 +486,7 @@ const createFragmentPayload = ({
 }: {
   before: ReturnType<typeof getRequiredComponentInsertState>;
   after: Omit<WebstudioData, "pages">;
-  instancePatches: BuilderPatch[];
+  instancePatches?: BuilderPatch[];
 }): BuilderPatchChange[] =>
   compactBuilderPatchPayload([
     {
@@ -505,22 +505,26 @@ const createFragmentPayload = ({
         after: after.breakpoints,
       }),
     },
-    {
-      namespace: "dataSources",
-      patches: createRecordAddPatches({
-        namespace: "dataSources",
-        before: before.dataSources,
-        after: after.dataSources,
-      }),
-    },
-    {
-      namespace: "resources",
-      patches: createRecordAddPatches({
-        namespace: "resources",
-        before: before.resources,
-        after: after.resources,
-      }),
-    },
+    ...(instancePatches === undefined
+      ? []
+      : [
+          {
+            namespace: "dataSources" as const,
+            patches: createRecordAddPatches({
+              namespace: "dataSources",
+              before: before.dataSources,
+              after: after.dataSources,
+            }),
+          },
+          {
+            namespace: "resources" as const,
+            patches: createRecordAddPatches({
+              namespace: "resources",
+              before: before.resources,
+              after: after.resources,
+            }),
+          },
+        ]),
     {
       namespace: "styleSources",
       patches: createRecordAddPatches({
@@ -544,18 +548,22 @@ const createFragmentPayload = ({
         includeRemovals: true,
       }),
     },
-    {
-      namespace: "instances",
-      patches: instancePatches,
-    },
-    {
-      namespace: "props",
-      patches: createRecordAddPatches({
-        namespace: "props",
-        before: before.props,
-        after: after.props,
-      }),
-    },
+    ...(instancePatches === undefined
+      ? []
+      : [
+          {
+            namespace: "instances" as const,
+            patches: instancePatches,
+          },
+          {
+            namespace: "props" as const,
+            patches: createRecordAddPatches({
+              namespace: "props",
+              before: before.props,
+              after: after.props,
+            }),
+          },
+        ]),
   ]);
 
 const createFragmentInsertPayload = ({
@@ -609,54 +617,37 @@ const createFragmentInsertPayload = ({
   });
 };
 
-const createTokenFragmentInsertPayload = ({
-  before,
-  after,
+const resolveRequiredFragmentRootStyleConflicts = ({
+  fragment,
+  targetData,
+  resolution,
 }: {
-  before: ReturnType<typeof getRequiredComponentInsertState>;
-  after: Omit<WebstudioData, "pages">;
-}): BuilderPatchChange[] =>
-  compactBuilderPatchPayload([
-    {
-      namespace: "assets",
-      patches: createRecordAddPatches({
-        namespace: "assets",
-        before: before.assets,
-        after: after.assets,
-      }),
-    },
-    {
-      namespace: "breakpoints",
-      patches: createRecordAddPatches({
-        namespace: "breakpoints",
-        before: before.breakpoints,
-        after: after.breakpoints,
-      }),
-    },
-    {
-      namespace: "styleSources",
-      patches: createRecordAddPatches({
-        namespace: "styleSources",
-        before: before.styleSources,
-        after: after.styleSources,
-      }),
-    },
-    {
-      namespace: "styleSourceSelections",
-      patches: createRecordUpsertPatches({
-        before: before.styleSourceSelections,
-        after: after.styleSourceSelections,
-      }),
-    },
-    {
-      namespace: "styles",
-      patches: createRecordUpsertPatches({
-        before: before.styles,
-        after: after.styles,
-        includeRemovals: true,
-      }),
-    },
-  ]);
+  fragment: WebstudioFragment;
+  targetData: ReturnType<typeof getRequiredComponentInsertState>;
+  resolution?: z.infer<typeof rootStyleConflictResolutionInput>;
+}): WebstudioFragment => {
+  if (hasFragmentRootStyles(fragment) === false) {
+    return fragment;
+  }
+  const rootStyleConflicts = detectFragmentRootStyleConflicts({
+    fragment,
+    targetData,
+  });
+  if (rootStyleConflicts.length === 0) {
+    return fragment;
+  }
+  if (resolution === undefined) {
+    return throwBuilderRuntimeError(
+      "CONFLICT",
+      "Global root style conflicts require an explicit rootStyleConflictResolution (ours keeps target values; theirs uses incoming values; keepBoth renames conflicting incoming @keyframes)"
+    );
+  }
+  return resolveFragmentRootStyleConflicts({
+    fragment,
+    targetData,
+    resolution,
+  });
+};
 
 const validateFragmentComponent = ({
   instance,
@@ -1435,29 +1426,11 @@ export const insertCollection = (
     input,
     templates,
   });
-  let fragment: WebstudioFragment = collection.fragment;
-  if (hasFragmentRootStyles(fragment)) {
-    const rootStyleConflicts = detectFragmentRootStyleConflicts({
-      fragment,
-      targetData: mutationState,
-    });
-    if (
-      rootStyleConflicts.length > 0 &&
-      input.rootStyleConflictResolution === undefined
-    ) {
-      return throwBuilderRuntimeError(
-        "CONFLICT",
-        "Global root style conflicts require an explicit rootStyleConflictResolution (ours keeps target values; theirs uses incoming values; keepBoth renames conflicting incoming @keyframes)"
-      );
-    }
-    if (rootStyleConflicts.length > 0) {
-      fragment = resolveFragmentRootStyleConflicts({
-        fragment,
-        targetData: mutationState,
-        resolution: input.rootStyleConflictResolution,
-      });
-    }
-  }
+  const fragment = resolveRequiredFragmentRootStyleConflicts({
+    fragment: collection.fragment,
+    targetData: mutationState,
+    resolution: input.rootStyleConflictResolution,
+  });
   requireFragmentTokenConflictResolution({
     fragment,
     targetData: mutationState,
@@ -1528,7 +1501,7 @@ const createInsertTokenFragmentMutation = ({
     createId: context.createId,
   });
   return createRuntimeMutation({
-    payload: createTokenFragmentInsertPayload({
+    payload: createFragmentPayload({
       before: mutationState,
       after: nextData,
     }),
@@ -1555,29 +1528,14 @@ export const insertFragment = (
     return throwBuilderRuntimeError("BAD_REQUEST", htmlEmbedError.message);
   }
   const targetData = getRequiredComponentInsertState(state);
-  let fragment = input.fragment;
-  if (input.contentMode !== true && hasFragmentRootStyles(fragment)) {
-    const rootStyleConflicts = detectFragmentRootStyleConflicts({
-      fragment,
-      targetData,
-    });
-    if (
-      rootStyleConflicts.length > 0 &&
-      input.rootStyleConflictResolution === undefined
-    ) {
-      return throwBuilderRuntimeError(
-        "CONFLICT",
-        "Global root style conflicts require an explicit rootStyleConflictResolution (ours keeps target values; theirs uses incoming values; keepBoth renames conflicting incoming @keyframes)"
-      );
-    }
-    if (rootStyleConflicts.length > 0) {
-      fragment = resolveFragmentRootStyleConflicts({
-        fragment,
-        targetData,
-        resolution: input.rootStyleConflictResolution,
-      });
-    }
-  }
+  const fragment =
+    input.contentMode === true
+      ? input.fragment
+      : resolveRequiredFragmentRootStyleConflicts({
+          fragment: input.fragment,
+          targetData,
+          resolution: input.rootStyleConflictResolution,
+        });
   requireFragmentTokenConflictResolution({
     fragment,
     targetData,

@@ -26,8 +26,7 @@ import {
 } from "./components";
 import { getButtonStyle, iconEmbedStyle } from "./shared/styles";
 import {
-  fadeInKeyframes,
-  fadeOutKeyframes,
+  getFadeMotionStyles,
   slideInLeftKeyframes,
   slideInRightKeyframes,
   slideOutLeftKeyframes,
@@ -358,8 +357,6 @@ export const meta: TemplateMeta = {
             data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-90
           */
             ws:style={[
-              ...fadeInKeyframes,
-              ...fadeOutKeyframes,
               ...css`
                 position: relative;
                 margin-top: ${spacing[1.5]};
@@ -371,18 +368,8 @@ export const meta: TemplateMeta = {
                 box-shadow: ${boxShadow.lg};
                 height: var(--radix-navigation-menu-viewport-height);
                 width: var(--radix-navigation-menu-viewport-width);
-                animation-duration: var(
-                  --radix-navigation-menu-duration,
-                  200ms
-                );
-                &[data-state="open"] {
-                  animation-name: fade-in;
-                }
-                &[data-state="closed"] {
-                  animation-name: fade-out;
-                  animation-fill-mode: forwards;
-                }
               `,
+              ...getFadeMotionStyles("--radix-navigation-menu-duration"),
             ]}
           />
         </Box>

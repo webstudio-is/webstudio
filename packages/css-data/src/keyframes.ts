@@ -10,18 +10,10 @@ import {
   type VarValue,
 } from "@webstudio-is/css-engine";
 import { parseCssValue, parseCssValueAst } from "./parse-css-value";
+import { splitCommaSeparatedMeaningfulNodes } from "./css-node-utils";
+import { easingKeywords } from "./easing-validation";
 
 export type AnimationRewritableProperty = "animation" | "animation-name";
-
-const EASING_KEYWORDS = new Set([
-  "linear",
-  "ease",
-  "ease-in",
-  "ease-out",
-  "ease-in-out",
-  "step-start",
-  "step-end",
-]);
 
 const EASING_FUNCTIONS = new Set(["cubic-bezier", "steps", "linear"]);
 const TIMELINE_FUNCTIONS = new Set(["scroll", "view"]);
@@ -36,7 +28,7 @@ const DIRECTION_KEYWORDS = new Set([
 const FILL_MODE_KEYWORDS = new Set(["forwards", "backwards", "both"]);
 const PLAY_STATE_KEYWORDS = new Set(["running", "paused"]);
 const SHORTHAND_KEYWORDS = new Set([
-  ...EASING_KEYWORDS,
+  ...easingKeywords,
   ...DIRECTION_KEYWORDS,
   ...FILL_MODE_KEYWORDS,
   ...PLAY_STATE_KEYWORDS,
@@ -77,17 +69,8 @@ export const getAnimationRewritableProperty = (
 
 const splitCommaSeparatedSegments = (
   valueNode: csstree.Value
-): csstree.CssNode[][] => {
-  const segments: csstree.CssNode[][] = [[]];
-  for (const child of valueNode.children) {
-    if (child.type === "Operator" && child.value === ",") {
-      segments.push([]);
-    } else if (child.type !== "WhiteSpace" && child.type !== "Comment") {
-      segments.at(-1)?.push(child);
-    }
-  }
-  return segments;
-};
+): csstree.CssNode[][] =>
+  splitCommaSeparatedMeaningfulNodes(valueNode.children);
 
 const MAX_VAR_FALLBACK_DEPTH = 16;
 
@@ -296,7 +279,7 @@ const findShorthandNameNodeInSegment = (
     }
     if (lower === "none") {
       noneCount += 1;
-    } else if (!hasEasing && EASING_KEYWORDS.has(lower)) {
+    } else if (!hasEasing && easingKeywords.has(lower)) {
       hasEasing = true;
     } else if (!hasIterationCount && lower === "infinite") {
       hasIterationCount = true;

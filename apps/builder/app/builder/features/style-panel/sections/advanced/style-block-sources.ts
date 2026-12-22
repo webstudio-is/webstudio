@@ -105,20 +105,10 @@ export const formatStyleSources = (
   }
 
   if (options?.globalKeyframes !== undefined) {
-    const nonLocalGlobalKeyframes = new Map<
-      KeyframesProperty,
-      KeyframesValue
-    >();
-    for (const [property, value] of options.globalKeyframes) {
-      if (
-        value.hidden !== true &&
-        options.localKeyframes?.has(property) !== true
-      ) {
-        nonLocalGlobalKeyframes.set(property, value);
-      }
-    }
     const formattedGlobalKeyframes = formatKeyframesBlock(
-      nonLocalGlobalKeyframes
+      Array.from(options.globalKeyframes).filter(
+        ([property]) => options.localKeyframes?.has(property) !== true
+      )
     );
     if (formattedGlobalKeyframes !== "") {
       groups.push({

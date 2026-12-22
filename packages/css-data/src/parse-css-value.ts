@@ -36,6 +36,7 @@ import {
   type ShadowValue,
   type UnparsedValue,
 } from "@webstudio-is/css-engine";
+import { splitCommaSeparatedMeaningfulNodes } from "./css-node-utils";
 import { keywordValues } from "./__generated__/keyword-values";
 import { units } from "./__generated__/units";
 
@@ -803,11 +804,7 @@ const parseLiteral = (
     // represented losslessly (math functions, empty/extra commas, space-separated
     // args, non-integer step counts, or invalid var()).
     if (node.name === "cubic-bezier" || node.name === "steps") {
-      const segments = splitRepeated(node.children.toArray()).map((segment) =>
-        segment.filter(
-          (child) => child.type !== "WhiteSpace" && child.type !== "Comment"
-        )
-      );
+      const segments = splitCommaSeparatedMeaningfulNodes(node.children);
       if (
         segments.length === 0 ||
         segments.some((segment) => segment.length !== 1)

@@ -244,9 +244,7 @@ export const setAnimationLayerItem = (
   batch.publish(options);
 };
 
-export const addAnimationEntry = (
-  styles: ComputedStyleDecl[]
-): { nextIndex: number } | undefined => {
+export const addAnimationEntry = (styles: ComputedStyleDecl[]) => {
   if (styles[0].cascadedValue.type === "var") {
     toast.error("Cannot add styles to css variable");
     return;
@@ -313,7 +311,6 @@ export const addAnimationEntry = (
   }
 
   publishStyleUpdates(updates);
-  return { nextIndex: existingCount };
 };
 
 export const deleteAnimationEntry = (
@@ -644,6 +641,20 @@ const hasCascadedAnimationNameAfterDelete = (): boolean => {
   return fallbackDecl.source.name !== "default";
 };
 
+const isCurrentAnimationEntryName = (
+  index: number,
+  expectedName: string
+): boolean => {
+  const updatedDecl = getCurrentAnimationNameDecl();
+  if (updatedDecl === undefined) {
+    return false;
+  }
+  return (
+    getAnimationItemName(getAnimationNameLayers(updatedDecl)[index]) ===
+    expectedName
+  );
+};
+
 export const clearAnimationEntryName = (
   styles: ComputedStyleDecl[],
   index: number
@@ -656,16 +667,6 @@ export const clearAnimationEntryName = (
       styleDecl.property !== "animation-name" &&
       styleDecl.source.name !== "default"
   );
-  const isCleared = () => {
-    const updatedDecl = getCurrentAnimationNameDecl();
-    if (updatedDecl === undefined) {
-      return false;
-    }
-    return (
-      getAnimationItemName(getAnimationNameLayers(updatedDecl)[index]) ===
-      "none"
-    );
-  };
   if (entryCount <= 1) {
     const isHidden = nameLayers[index]?.hidden === true;
     if (
@@ -681,7 +682,7 @@ export const clearAnimationEntryName = (
           },
         ]);
       }
-      return isCleared();
+      return isCurrentAnimationEntryName(index, "none");
     }
     const initialName = propertiesData["animation-name"]
       .initial as LayerValueItem;
@@ -695,7 +696,7 @@ export const clearAnimationEntryName = (
         },
       },
     ]);
-    return isCleared();
+    return isCurrentAnimationEntryName(index, "none");
   }
   if (
     nameLayers.length === 0 ||
@@ -703,7 +704,7 @@ export const clearAnimationEntryName = (
   ) {
     return true;
   }
-  return isCleared();
+  return isCurrentAnimationEntryName(index, "none");
 };
 
 export const selectAnimationEntryName = (
@@ -793,12 +794,5 @@ export const selectAnimationEntryName = (
     }
   }
   publishStyleUpdates(updates);
-  const updatedDecl = getCurrentAnimationNameDecl();
-  if (updatedDecl === undefined) {
-    return false;
-  }
-  return (
-    getAnimationItemName(getAnimationNameLayers(updatedDecl)[index]) ===
-    resolvedName
-  );
+  return isCurrentAnimationEntryName(index, resolvedName);
 };

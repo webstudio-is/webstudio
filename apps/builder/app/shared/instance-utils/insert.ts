@@ -50,19 +50,31 @@ const onRootTarget = () => {
   builderApi.toast.error(`Cannot insert into Global root`);
 };
 
-const onNoInsertMatch = (fragment: Pick<WebstudioFragment, "instances">) => {
-  return (message: string) => {
-    const component = fragment.instances[0].component;
-    const label = getInstanceLabel({ component });
-    builderApi.toast.warn(message || `"${label}" has no place here`);
-  };
-};
-
 const onNoComponentInsertMatch = (component: string) => {
   return (message: string) => {
     const label = getInstanceLabel({ component });
     builderApi.toast.warn(message || `"${label}" has no place here`);
   };
+};
+
+const onNoInsertMatch = (fragment: Pick<WebstudioFragment, "instances">) =>
+  onNoComponentInsertMatch(fragment.instances[0].component);
+
+const selectInsertedInstance = (
+  newInstanceId: string | undefined,
+  resultParentInstanceId: string | undefined,
+  target: { parentInstanceId: string; parentSelector: InstanceSelector }
+) => {
+  if (newInstanceId === undefined) {
+    return false;
+  }
+  const parentSelector =
+    resultParentInstanceId === undefined ||
+    resultParentInstanceId === target.parentInstanceId
+      ? target.parentSelector
+      : [resultParentInstanceId, ...target.parentSelector];
+  selectInstance([newInstanceId, ...parentSelector]);
+  return true;
 };
 
 export const getFragmentInsertTarget = (
@@ -104,17 +116,11 @@ export const insertWebstudioElementAt = (insertable?: Insertable) => {
       insertIndex: target.insertIndex,
     },
   });
-  const newInstanceId = result?.result.rootInstanceIds[0];
-  if (newInstanceId === undefined) {
-    return false;
-  }
-  const parentSelector =
-    result?.result.parentInstanceId === undefined ||
-    result.result.parentInstanceId === target.parentInstanceId
-      ? target.parentSelector
-      : [result.result.parentInstanceId, ...target.parentSelector];
-  selectInstance([newInstanceId, ...parentSelector]);
-  return true;
+  return selectInsertedInstance(
+    result?.result.rootInstanceIds[0],
+    result?.result.parentInstanceId,
+    target
+  );
 };
 
 const getComponentInsertTarget = (component: string, from?: Insertable) => {
@@ -242,9 +248,9 @@ export const insertWebstudioComponentAt = async (
   }
   const initialProjectId = $project.get()?.id;
   const initialPageId = $selectedPage.get()?.id;
-  let rootStyleConflictResolution:
-    | FragmentRootStyleConflictResolution
-    | undefined;
+  let result: ReturnType<
+    typeof executeRuntimeMutation<"instances.insertComponent">
+  >;
   try {
     const resolved = await resolveComponentInsertRootKeyframeConflicts({
       component,
@@ -255,23 +261,11 @@ export const insertWebstudioComponentAt = async (
     if (resolved.status === "abort") {
       return false;
     }
-    rootStyleConflictResolution = resolved.resolution;
-  } catch (error) {
-    if (error instanceof BuilderRuntimeError) {
-      builderApi.toast.error(error.message);
-      return false;
-    }
-    throw error;
-  }
-  const currentParent = $instances.get().get(target.parentInstanceId);
-  const insertIndex =
-    target.insertIndex === undefined || currentParent === undefined
-      ? target.insertIndex
-      : Math.min(target.insertIndex, (currentParent.children ?? []).length);
-  let result: ReturnType<
-    typeof executeRuntimeMutation<"instances.insertComponent">
-  >;
-  try {
+    const currentParent = $instances.get().get(target.parentInstanceId);
+    const insertIndex =
+      target.insertIndex === undefined || currentParent === undefined
+        ? target.insertIndex
+        : Math.min(target.insertIndex, (currentParent.children ?? []).length);
     result = executeRuntimeMutation({
       id: "instances.insertComponent",
       input: {
@@ -279,9 +273,9 @@ export const insertWebstudioComponentAt = async (
         component,
         tag: target.tag,
         insertIndex,
-        ...(rootStyleConflictResolution === undefined
+        ...(resolved.resolution === undefined
           ? {}
-          : { rootStyleConflictResolution }),
+          : { rootStyleConflictResolution: resolved.resolution }),
       },
     });
   } catch (error) {
@@ -291,13 +285,12 @@ export const insertWebstudioComponentAt = async (
     }
     throw error;
   }
-  const newInstanceId = result?.result.rootInstanceIds[0];
-  if (result !== undefined && newInstanceId !== undefined) {
-    const parentSelector =
-      result.result.parentInstanceId === target.parentInstanceId
-        ? target.parentSelector
-        : [result.result.parentInstanceId, ...target.parentSelector];
-    selectInstance([newInstanceId, ...parentSelector]);
+  if (result !== undefined) {
+    selectInsertedInstance(
+      result.result.rootInstanceIds[0],
+      result.result.parentInstanceId,
+      target
+    );
   }
   if (result?.result.didMergeBreakpointsDueToLimit === true) {
     builderApi.toast.info(
@@ -377,18 +370,14 @@ export const insertWebstudioFragmentAt = (
             input: { instanceSelector: options.replaceInstanceSelector },
           },
         ] as const)?.[0];
-  const newInstanceId = insertionResult?.rootInstanceIds[0];
-  if (insertionResult !== undefined && newInstanceId !== undefined) {
-    const resultParentInstanceId =
+  if (insertionResult !== undefined) {
+    selectInsertedInstance(
+      insertionResult.rootInstanceIds[0],
       "parentInstanceId" in insertionResult
         ? insertionResult.parentInstanceId
-        : undefined;
-    const nextParentSelector =
-      resultParentInstanceId === undefined ||
-      resultParentInstanceId === target.parentInstanceId
-        ? target.parentSelector
-        : [resultParentInstanceId, ...target.parentSelector];
-    selectInstance([newInstanceId, ...nextParentSelector]);
+        : undefined,
+      target
+    );
   }
   if (insertionResult?.didMergeBreakpointsDueToLimit === true) {
     options?.onBreakpointLimitMerge?.();
@@ -455,23 +444,7 @@ export const findClosestInsertable = (
   from?: Insertable,
   options?: { allowContentModelWarnings?: boolean }
 ): undefined | Insertable => {
-  const rootInstanceId = getRootInstanceId();
-  if (rootInstanceId === undefined) {
-    return;
-  }
-  const target = resolveFragmentInsertTarget({
-    fragment,
-    instances: $instances.get(),
-    props: $props.get(),
-    metas: $registeredComponentMetas.get(),
-    rootInstanceId,
-    selectedInstanceSelector: $selectedInstanceSelector.get(),
-    from,
-    onRootTarget,
-    onMissingTarget,
-    onNoMatch: onNoInsertMatch(fragment),
-    allowFragmentContentModelWarnings: options?.allowContentModelWarnings,
-  });
+  const target = getFragmentInsertTarget(fragment, from, options);
   if (target === undefined) {
     return;
   }

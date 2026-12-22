@@ -49,11 +49,15 @@ $registeredComponentMetas.set(
 
 let root: Root | undefined;
 
-afterEach(() => {
+const cleanupDom = () => {
   act(() => root?.unmount());
   root = undefined;
-  vi.restoreAllMocks();
   document.body.innerHTML = "";
+};
+
+afterEach(() => {
+  cleanupDom();
+  vi.restoreAllMocks();
 });
 
 const createOpacityKeyframes = (
@@ -209,7 +213,16 @@ const createMarketplaceSectionData = (): WebstudioData => {
   };
 };
 
-const clickMarketplaceSection = (data: WebstudioData) => {
+const clickMarketplaceTemplate = (
+  data: WebstudioData,
+  {
+    name,
+    productCategory,
+  }: {
+    name: string;
+    productCategory: "sectionTemplates" | "pageTemplates";
+  }
+) => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -218,9 +231,9 @@ const clickMarketplaceSection = (data: WebstudioData) => {
       <TooltipProvider>
         <CollapsibleProvider initialOpen="*">
           <Templates
-            name="Sections"
+            name={name}
             projectId="marketplace-project"
-            productCategory="sectionTemplates"
+            productCategory={productCategory}
             authorizationToken={undefined}
             data={data}
             onOpenChange={() => {}}
@@ -235,6 +248,18 @@ const clickMarketplaceSection = (data: WebstudioData) => {
     option!.click();
   });
 };
+
+const clickMarketplaceSection = (data: WebstudioData) =>
+  clickMarketplaceTemplate(data, {
+    name: "Sections",
+    productCategory: "sectionTemplates",
+  });
+
+const clickMarketplacePage = (data: WebstudioData) =>
+  clickMarketplaceTemplate(data, {
+    name: "Pages",
+    productCategory: "pageTemplates",
+  });
 
 describe("Marketplace section root keyframe conflict resolution", () => {
   test("routes section insertion through root conflict resolution and respects cancel, keepBoth, and theirs", async () => {
@@ -258,9 +283,7 @@ describe("Marketplace section root keyframe conflict resolution", () => {
       $styles.get().get("target-root:mobile:@keyframes fadeIn:")?.value
     ).toEqual(createOpacityKeyframes(0.1, 1));
 
-    act(() => root?.unmount());
-    root = undefined;
-    document.body.innerHTML = "";
+    cleanupDom();
 
     // 2. Keep both preserves existing keyframes and renames incoming section's keyframe + reference
     setupTargetProject();
@@ -289,9 +312,7 @@ describe("Marketplace section root keyframe conflict resolution", () => {
       )
     ).toBe(true);
 
-    act(() => root?.unmount());
-    root = undefined;
-    document.body.innerHTML = "";
+    cleanupDom();
 
     // 3. Use incoming replaces target fadeIn family and removes stale target mobile variant
     setupTargetProject();
@@ -314,33 +335,6 @@ describe("Marketplace section root keyframe conflict resolution", () => {
   });
 
   test("page insertion revalidates concurrent root conflicts and aborts on null builderApi response or project switch", async () => {
-    const clickMarketplacePage = (data: WebstudioData) => {
-      const container = document.createElement("div");
-      document.body.appendChild(container);
-      root = createRoot(container);
-      act(() => {
-        root!.render(
-          <TooltipProvider>
-            <CollapsibleProvider initialOpen="*">
-              <Templates
-                name="Pages"
-                projectId="marketplace-project"
-                productCategory="pageTemplates"
-                authorizationToken={undefined}
-                data={data}
-                onOpenChange={() => {}}
-              />
-            </CollapsibleProvider>
-          </TooltipProvider>
-        );
-      });
-      const option = container.querySelector<HTMLElement>('[role="option"]');
-      expect(option).not.toBeNull();
-      act(() => {
-        option!.click();
-      });
-    };
-
     // 1. Concurrent root keyframe edit during dialog re-prompts instead of overwriting
     setupTargetProject();
     const concurrentKf = createOpacityKeyframes(0.9, 1);
@@ -368,9 +362,7 @@ describe("Marketplace section root keyframe conflict resolution", () => {
       $styles.get().get("target-root:base:@keyframes fadeIn:")?.value
     ).toEqual(concurrentKf);
 
-    act(() => root?.unmount());
-    root = undefined;
-    document.body.innerHTML = "";
+    cleanupDom();
 
     // 2. Project switch mid-dialog aborts page copy
     setupTargetProject();
@@ -390,9 +382,7 @@ describe("Marketplace section root keyframe conflict resolution", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect($pages.get()?.pages.size).toBe(pageCountBefore);
 
-    act(() => root?.unmount());
-    root = undefined;
-    document.body.innerHTML = "";
+    cleanupDom();
 
     // 3. null response from builderApi aborts cleanly without copying
     setupTargetProject();

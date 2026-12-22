@@ -1294,20 +1294,20 @@ export const extractCssCustomProperties = (
   return map;
 };
 
+const isStateSelectorNode = (node: csstree.CssNode): boolean =>
+  node.type === "AttributeSelector" ||
+  node.type === "PseudoClassSelector" ||
+  node.type === "PseudoElementSelector";
+
+const formatSelectorCombinator = (name: string): string =>
+  name === " " ? name : ` ${name} `;
+
 const parseDefaultSelector = (node: csstree.Selector): Selector | undefined => {
   let selector: Selector | undefined = undefined;
   const children = node.children.toArray();
   const startsWithNesting = children[0]?.type === "NestingSelector";
   const isNestedStateSelector =
-    startsWithNesting &&
-    children
-      .slice(1)
-      .every(
-        (child) =>
-          child.type === "AttributeSelector" ||
-          child.type === "PseudoClassSelector" ||
-          child.type === "PseudoElementSelector"
-      );
+    startsWithNesting && children.slice(1).every(isStateSelectorNode);
   for (let index = 0; index < children.length; index += 1) {
     const childNode = children[index];
     let name: string = "";
@@ -1344,7 +1344,7 @@ const parseDefaultSelector = (node: csstree.Selector): Selector | undefined => {
         break;
       case "Combinator":
         // " " vs " > "
-        name = childNode.name === " " ? childNode.name : ` ${childNode.name} `;
+        name = formatSelectorCombinator(childNode.name);
         break;
     }
 
@@ -1367,8 +1367,7 @@ export const parseTemplateSelector = (selector: csstree.Selector): Selector => {
     for (let index = 1; index < children.length; index += 1) {
       const childNode = children[index];
       if (childNode.type === "Combinator") {
-        state +=
-          childNode.name === " " ? childNode.name : ` ${childNode.name} `;
+        state += formatSelectorCombinator(childNode.name);
       } else {
         state += csstree.generate(childNode);
       }
@@ -1660,17 +1659,12 @@ export const parseClassBasedSelector = (
   const states: string[] = [];
 
   for (const node of lastSegment.nodes) {
-    switch (node.type) {
-      case "ClassSelector":
-        classNames.push(unescapeCssIdentifier(node.name));
-        break;
-      case "AttributeSelector":
-      case "PseudoClassSelector":
-      case "PseudoElementSelector":
-        states.push(csstree.generate(node));
-        break;
-      default:
-        return undefined;
+    if (node.type === "ClassSelector") {
+      classNames.push(unescapeCssIdentifier(node.name));
+    } else if (isStateSelectorNode(node)) {
+      states.push(csstree.generate(node));
+    } else {
+      return undefined;
     }
   }
 

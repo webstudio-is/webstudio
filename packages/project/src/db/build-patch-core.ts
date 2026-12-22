@@ -623,30 +623,38 @@ export const createBuildPatchUpdate = async ({
       }
     }
 
-    let stylesToValidate: StyleDecl[] = [];
-    if (validateAllStyles) {
-      const nextStyles = buildData.styles ?? parseStyles(build.styles);
-      stylesToValidate = Array.from(nextStyles.values());
-    } else if (affectedStyleSourceIds.size > 0) {
-      const nextStyles = buildData.styles ?? parseStyles(build.styles);
-      for (const [styleKey, style] of nextStyles) {
-        if (
-          touchedStyles.keys.has(styleKey) ||
-          affectedStyleSourceIds.has(style.styleSourceId)
-        ) {
-          stylesToValidate.push(style);
+    const getStylesToValidate = function* (): Iterable<StyleDecl> {
+      if (validateAllStyles) {
+        yield* (buildData.styles ?? parseStyles(build.styles)).values();
+        return;
+      }
+      if (affectedStyleSourceIds.size > 0) {
+        const nextStyles = buildData.styles ?? parseStyles(build.styles);
+        for (const [styleKey, style] of nextStyles) {
+          if (
+            touchedStyles.keys.has(styleKey) ||
+            affectedStyleSourceIds.has(style.styleSourceId)
+          ) {
+            yield style;
+          }
+        }
+        return;
+      }
+      if (buildData.styles !== undefined) {
+        for (const styleKey of touchedStyles.keys) {
+          const style = buildData.styles.get(styleKey);
+          if (style !== undefined) {
+            yield style;
+          }
         }
       }
-    } else if (buildData.styles !== undefined && touchedStyles.keys.size > 0) {
-      for (const styleKey of touchedStyles.keys) {
-        const style = buildData.styles.get(styleKey);
-        if (style !== undefined) {
-          stylesToValidate.push(style);
-        }
-      }
-    }
+    };
 
-    if (stylesToValidate.length > 0) {
+    if (
+      validateAllStyles ||
+      affectedStyleSourceIds.size > 0 ||
+      (buildData.styles !== undefined && touchedStyles.keys.size > 0)
+    ) {
       const [keyframesIssue] = getFragmentKeyframesValidationIssues({
         styleSources: () =>
           (nextStyleSources ??= parseData<StyleSource>(
@@ -656,7 +664,7 @@ export const createBuildPatchUpdate = async ({
           (nextStyleSourceSelections ??= parseStyleSourceSelections(
             build.styleSourceSelections
           )).values(),
-        styles: stylesToValidate,
+        styles: getStylesToValidate(),
       });
       if (keyframesIssue !== undefined) {
         return { status: "error", errors: keyframesIssue.message };

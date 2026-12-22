@@ -84,6 +84,29 @@ import {
 } from "~/builder/features/style-panel/shared/model";
 import { cssVar, declareCssVar } from "@webstudio-is/design-system";
 
+const REDUCED_MOTION_BREAKPOINT_ID = "__ws_reduced_motion__";
+const ANIMATION_NONE_VALUE = { type: "keyword", value: "none" } as const;
+
+const addReducedMotionNoneRule = (
+  sheet: StyleSheetRegular,
+  selector: string,
+  states: readonly string[],
+  descendantSuffix?: string
+) => {
+  if (states.length === 0) {
+    return;
+  }
+  const rule = sheet.addNestingRule(selector, descendantSuffix);
+  for (const state of states) {
+    rule.setDeclaration({
+      breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
+      selector: state,
+      property: "animation-name",
+      value: ANIMATION_NONE_VALUE,
+    });
+  }
+};
+
 const userSheet = createRegularStyleSheet({ name: "user-styles" });
 const userReducedMotionSheet = createRegularStyleSheet({
   name: "user-reduced-motion-styles",
@@ -119,22 +142,19 @@ const tagStateExplicitReducedMotionSheet = createRegularStyleSheet({
 });
 
 const clearStateSheets = () => {
-  tagStateSheet.clear();
-  tagStateSheet.render();
-  tagStateReducedMotionSheet.clear();
-  tagStateReducedMotionSheet.render();
-  tagStateExplicitReducedMotionSheet.clear();
-  tagStateExplicitReducedMotionSheet.render();
-  stateSheet.clear();
-  stateSheet.render();
-  stateReducedMotionSheet.clear();
-  stateReducedMotionSheet.render();
-  stateExplicitReducedMotionSheet.clear();
-  stateExplicitReducedMotionSheet.render();
+  for (const sheet of [
+    tagStateSheet,
+    tagStateReducedMotionSheet,
+    tagStateExplicitReducedMotionSheet,
+    stateSheet,
+    stateReducedMotionSheet,
+    stateExplicitReducedMotionSheet,
+  ]) {
+    sheet.clear();
+    sheet.render();
+  }
 };
 
-const REDUCED_MOTION_BREAKPOINT_ID = "__ws_reduced_motion__";
-const ANIMATION_NONE_VALUE = { type: "keyword", value: "none" } as const;
 const EMPTY_EPHEMERAL_STYLES: StyleDecl[] = [];
 
 const hasRelevantReducedMotionEphemeralStyle = (
@@ -242,25 +262,6 @@ const $keyframesEphemeralInstanceId = computed(
   (ephemeralStyles, selectedInstance) =>
     ephemeralStyles.length > 0 ? selectedInstance?.id : undefined
 );
-
-const addReducedMotionNoneRule = (
-  sheet: StyleSheetRegular,
-  selector: string,
-  states: readonly string[]
-) => {
-  if (states.length === 0) {
-    return;
-  }
-  const rule = sheet.addNestingRule(selector);
-  for (const state of states) {
-    rule.setDeclaration({
-      breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
-      selector: state,
-      property: "animation-name",
-      value: ANIMATION_NONE_VALUE,
-    });
-  }
-};
 
 const appendUniqueStyleSourceIds = (
   baseIds: readonly string[],
@@ -1064,30 +1065,16 @@ export const subscribeStyles = () => {
       $transformValue,
       $tagEphemeralStyles,
     ],
-    (
-      styleSources,
-      styles,
-      pureReducedMotionBreakpointIds,
-      mediaRules,
-      transformValue,
-      ephemeralStyles
-    ) => ({
-      styleSources,
-      styles,
-      pureReducedMotionBreakpointIds,
-      mediaRules,
-      transformValue,
-      ephemeralStyles,
-    })
+    (...args) => args
   ).subscribe(
-    ({
+    ([
       styleSources,
       styles,
       pureReducedMotionBreakpointIds,
       mediaRules,
       transformValue,
       ephemeralStyles,
-    }) => {
+    ]) => {
       tagStyleSheet.clear();
       tagExplicitReducedMotionSheet.clear();
       tagStyleSheet.setTransformer(transformValue);
@@ -1141,25 +1128,9 @@ export const subscribeStyles = () => {
       $descendantSelectors,
       $reducedMotionEphemeralInstanceId,
     ],
-    (
-      reducedMotionIndex,
-      selectedCondition,
-      ephemeralStyles,
-      styleSources,
-      styleSourceSelections,
-      descendantSelectors,
-      selectedInstanceId
-    ) => ({
-      reducedMotionIndex,
-      selectedCondition,
-      ephemeralStyles,
-      styleSources,
-      styleSourceSelections,
-      descendantSelectors,
-      selectedInstanceId,
-    })
+    (...args) => args
   ).subscribe(
-    ({
+    ([
       reducedMotionIndex,
       selectedCondition,
       ephemeralStyles,
@@ -1167,7 +1138,7 @@ export const subscribeStyles = () => {
       styleSourceSelections,
       descendantSelectors,
       selectedInstanceId,
-    }) => {
+    ]) => {
       tagReducedMotionSheet.clear();
       userReducedMotionSheet.clear();
       const mediaOptions = getReducedMotionMediaRuleOptions(
@@ -1244,29 +1215,9 @@ export const subscribeStyles = () => {
       $transformValue,
       $explicitReducedMotionEphemeralInstanceId,
     ],
-    (
-      pureReducedMotionBreakpointIds,
-      mediaRules,
-      styles,
-      ephemeralStyles,
-      styleSources,
-      styleSourceSelections,
-      descendantSelectors,
-      transformValue,
-      selectedInstanceId
-    ) => ({
-      pureReducedMotionBreakpointIds,
-      mediaRules,
-      styles,
-      ephemeralStyles,
-      styleSources,
-      styleSourceSelections,
-      descendantSelectors,
-      transformValue,
-      selectedInstanceId,
-    })
+    (...args) => args
   ).subscribe(
-    ({
+    ([
       pureReducedMotionBreakpointIds,
       mediaRules,
       styles,
@@ -1276,7 +1227,7 @@ export const subscribeStyles = () => {
       descendantSelectors,
       transformValue,
       selectedInstanceId,
-    }) => {
+    ]) => {
       if (pureReducedMotionBreakpointIds.size === 0) {
         if (hadPureReducedMotionBreakpoints === false) {
           return;
@@ -1467,30 +1418,16 @@ export const subscribeStyles = () => {
       $styleSourceSelections,
       $keyframesEphemeralInstanceId,
     ],
-    (
-      pureReducedMotionBreakpointIds,
-      styles,
-      ephemeralStyles,
-      styleSources,
-      styleSourceSelections,
-      selectedInstanceId
-    ) => ({
-      pureReducedMotionBreakpointIds,
-      styles,
-      ephemeralStyles,
-      styleSources,
-      styleSourceSelections,
-      selectedInstanceId,
-    })
+    (...args) => args
   ).subscribe(
-    ({
+    ([
       pureReducedMotionBreakpointIds,
       styles,
       ephemeralStyles,
       styleSources,
       styleSourceSelections,
       selectedInstanceId,
-    }) => {
+    ]) => {
       const { mergedKeyframes, effectiveRootOrder, hasEphemeralKeyframes } =
         collectRootKeyframes({
           styles: styles.values(),
@@ -2009,11 +1946,8 @@ const subscribeStateStyles = () => {
   activeStateStylesSubscriptions += 1;
   const unsubscribeState = computed(
     [$instanceStyles, $selectedBreakpoint],
-    (instanceStyles, selectedBreakpoint) => ({
-      instanceStyles,
-      selectedBreakpoint,
-    })
-  ).subscribe(({ instanceStyles, selectedBreakpoint }) => {
+    (...args) => args
+  ).subscribe(([instanceStyles, selectedBreakpoint]) => {
     renderStateStyles({
       instanceStyles,
       tagSheet: tagStateSheet,
@@ -2035,27 +1969,15 @@ const subscribeStateStyles = () => {
       $styleSources,
       $reducedMotionEphemeralStyles,
     ],
-    (
-      instanceStyles,
-      reducedMotionIndex,
-      selectedCondition,
-      styleSources,
-      ephemeralStyles
-    ) => ({
-      instanceStyles,
-      reducedMotionIndex,
-      selectedCondition,
-      styleSources,
-      ephemeralStyles,
-    })
+    (...args) => args
   ).subscribe(
-    ({
+    ([
       instanceStyles,
       reducedMotionIndex,
       selectedCondition,
       styleSources,
       ephemeralStyles,
-    }) => {
+    ]) => {
       if (instanceStyles === undefined) {
         if (hadInstanceStyles === false) {
           return;
@@ -2093,23 +2015,10 @@ const subscribeStateStyles = () => {
   };
 };
 
-type StateSheetKey =
-  | "tagState"
-  | "tagStateExplicitReducedMotion"
-  | "state"
-  | "stateExplicitReducedMotion";
-
-const getStateSheetByKey = (key: StateSheetKey): StyleSheetRegular => {
-  switch (key) {
-    case "tagState":
-      return tagStateSheet;
-    case "tagStateExplicitReducedMotion":
-      return tagStateExplicitReducedMotionSheet;
-    case "state":
-      return stateSheet;
-    case "stateExplicitReducedMotion":
-      return stateExplicitReducedMotionSheet;
-  }
+type StateSheetTarget = {
+  sheet: StyleSheetRegular;
+  previewSelector: string;
+  value: StyleValue;
 };
 
 type AppliedEphemeralDeclaration = {
@@ -2117,11 +2026,21 @@ type AppliedEphemeralDeclaration = {
   elements: HTMLElement[];
   instanceId: string;
   userSheetApplied: boolean;
-  stateSheetTarget?: {
-    sheet: StateSheetKey;
-    previewSelector: string;
-    value: StyleValue;
-  };
+  stateSheetTarget?: StateSheetTarget;
+};
+
+const applyStateSheetTarget = (
+  target: StateSheetTarget,
+  styleDecl: StyleDecl,
+  updatedStateSheets: Set<StyleSheetRegular>
+) => {
+  target.sheet.addNestingRule(target.previewSelector).setDeclaration({
+    breakpoint: styleDecl.breakpointId,
+    selector: "",
+    property: styleDecl.property,
+    value: target.value,
+  });
+  updatedStateSheets.add(target.sheet);
 };
 
 const findPersistedUserStyleDecl = (
@@ -2319,7 +2238,7 @@ const applyEphemeralStyles = (ephemeralStyles: readonly StyleDecl[]) => {
   const canRenderUserSheet = activeStylesSubscriptions > 0;
   const canRenderStateSheets = activeStateStylesSubscriptions > 0;
   let userSheetUpdated = false;
-  const updatedStateSheets = new Set<StateSheetKey>();
+  const updatedStateSheets = new Set<StyleSheetRegular>();
   const affectedUserInstanceIds = new Set<string>();
   let rebuildStateSheets = false;
   const nextEphemeralDeclarationKeys = new Set<string>();
@@ -2416,27 +2335,19 @@ const applyEphemeralStyles = (ephemeralStyles: readonly StyleDecl[]) => {
       const previewSelector = tag
         ? getTagStatePreviewSelector(selector, tag, styleDecl.state)
         : getInstanceStatePreviewSelector(selector, styleDecl.state);
-      const stateSheetKey: StateSheetKey = tag
+      const targetStateSheet = tag
         ? isExplicitReducedMotion
-          ? "tagStateExplicitReducedMotion"
-          : "tagState"
+          ? tagStateExplicitReducedMotionSheet
+          : tagStateSheet
         : isExplicitReducedMotion
-          ? "stateExplicitReducedMotion"
-          : "state";
-      const targetStateSheet = getStateSheetByKey(stateSheetKey);
-      const stateRule = targetStateSheet.addNestingRule(previewSelector);
-      stateRule.setDeclaration({
-        breakpoint: styleDecl.breakpointId,
-        selector: "",
-        property: styleDecl.property,
-        value,
-      });
+          ? stateExplicitReducedMotionSheet
+          : stateSheet;
       stateSheetTarget = {
-        sheet: stateSheetKey,
+        sheet: targetStateSheet,
         previewSelector,
         value,
       };
-      updatedStateSheets.add(stateSheetKey);
+      applyStateSheetTarget(stateSheetTarget, styleDecl, updatedStateSheets);
     }
     appliedEphemeralDeclarations.set(styleDeclKey, {
       styleDecl,
@@ -2513,22 +2424,13 @@ const applyEphemeralStyles = (ephemeralStyles: readonly StyleDecl[]) => {
       updatedStateSheets.clear();
       if (instanceStyles !== undefined) {
         for (const entry of appliedEphemeralDeclarations.values()) {
-          if (entry.stateSheetTarget === undefined) {
-            continue;
+          if (entry.stateSheetTarget !== undefined) {
+            applyStateSheetTarget(
+              entry.stateSheetTarget,
+              entry.styleDecl,
+              updatedStateSheets
+            );
           }
-          const targetStateSheet = getStateSheetByKey(
-            entry.stateSheetTarget.sheet
-          );
-          const stateRule = targetStateSheet.addNestingRule(
-            entry.stateSheetTarget.previewSelector
-          );
-          stateRule.setDeclaration({
-            breakpoint: entry.styleDecl.breakpointId,
-            selector: "",
-            property: entry.styleDecl.property,
-            value: entry.stateSheetTarget.value,
-          });
-          updatedStateSheets.add(entry.stateSheetTarget.sheet);
         }
       }
     } else {
@@ -2545,8 +2447,7 @@ const applyEphemeralStyles = (ephemeralStyles: readonly StyleDecl[]) => {
     userSheet.render();
   }
   if (canRenderStateSheets) {
-    for (const key of updatedStateSheets) {
-      const targetSheet = getStateSheetByKey(key);
+    for (const targetSheet of updatedStateSheets) {
       targetSheet.setTransformer(transformValue);
       targetSheet.render();
     }

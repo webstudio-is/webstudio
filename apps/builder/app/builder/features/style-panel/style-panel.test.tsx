@@ -429,11 +429,11 @@ describe("StylePanel section visibility", () => {
   test("KeyframesSection owns its visibility gate and does not consume focus requests when hidden", async () => {
     setupProject();
     selectInstance(["plainDivId", "blockParentId", "bodyId"]);
-    $keyframesFocusRequest.set({ id: 1, name: "fadeIn" });
+    $keyframesFocusRequest.set({ name: "fadeIn" });
 
     const container = renderStandaloneSection(<KeyframesSection />);
     expect(container.innerHTML).toBe("");
-    expect($keyframesFocusRequest.get()).toEqual({ id: 1, name: "fadeIn" });
+    expect($keyframesFocusRequest.get()).toEqual({ name: "fadeIn" });
     expect(document.querySelector("[data-floating-panel]")).toBeNull();
 
     act(() => {

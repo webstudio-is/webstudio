@@ -39,10 +39,7 @@ import {
   zIndex,
 } from "./shared/theme";
 import { getButtonStyle, iconEmbedStyle } from "./shared/styles";
-import {
-  fadeInKeyframes,
-  fadeOutKeyframes,
-} from "./shared/animation-keyframes";
+import { getFadeMotionStyles } from "./shared/animation-keyframes";
 
 /**
  * Styles source without animations:
@@ -70,8 +67,6 @@ export const meta: TemplateMeta = {
          * flex
          **/
         ws:style={[
-          ...fadeInKeyframes,
-          ...fadeOutKeyframes,
           ...css`
             position: fixed;
             inset: 0;
@@ -81,15 +76,8 @@ export const meta: TemplateMeta = {
             /* To allow positioning Content */
             display: flex;
             overflow: auto;
-            animation-duration: var(--radix-dialog-duration, 200ms);
-            &[data-state="open"] {
-              animation-name: fade-in;
-            }
-            &[data-state="closed"] {
-              animation-name: fade-out;
-              animation-fill-mode: forwards;
-            }
           `,
+          ...getFadeMotionStyles("--radix-dialog-duration"),
         ]}
       >
         <DialogContent
@@ -100,8 +88,6 @@ export const meta: TemplateMeta = {
            * border bg-background p-6 shadow-lg
            **/
           ws:style={[
-            ...fadeInKeyframes,
-            ...fadeOutKeyframes,
             ...css`
               width: ${width.full};
               z-index: ${zIndex[50]};
@@ -115,15 +101,8 @@ export const meta: TemplateMeta = {
               padding: ${spacing[6]};
               box-shadow: ${boxShadow.lg};
               position: relative;
-              animation-duration: var(--radix-dialog-duration, 200ms);
-              &[data-state="open"] {
-                animation-name: fade-in;
-              }
-              &[data-state="closed"] {
-                animation-name: fade-out;
-                animation-fill-mode: forwards;
-              }
             `,
+            ...getFadeMotionStyles("--radix-dialog-duration"),
           ]}
         >
           {setInstanceMeta(

@@ -623,45 +623,39 @@ const pasteStyleSource = (
     payload.push({ namespace: "styles", patches: stylePatches });
   }
   const selectionPatches: BuilderPatchChange["patches"] = [];
-  if (needsRootSource) {
+  const appendStyleSourceSelection = (
+    instanceId: string,
+    existingSelection:
+      | ReturnType<typeof target.styleSourceSelections.get>
+      | undefined,
+    styleSourceId: string
+  ) => {
     selectionPatches.push(
-      selection === undefined
+      existingSelection === undefined
         ? {
             op: "add",
-            path: [ROOT_INSTANCE_ID],
-            value: { instanceId: ROOT_INSTANCE_ID, values: [rootSourceId] },
+            path: [instanceId],
+            value: { instanceId, values: [styleSourceId] },
           }
         : {
             op: "add",
-            path: [ROOT_INSTANCE_ID, "values", selection.values.length],
-            value: rootSourceId,
+            path: [instanceId, "values", existingSelection.values.length],
+            value: styleSourceId,
           }
     );
+  };
+  if (needsRootSource) {
+    appendStyleSourceSelection(ROOT_INSTANCE_ID, selection, rootSourceId);
   }
   if (
     kind === "local" &&
     localSourceId === undefined &&
     !(input.instanceId === ROOT_INSTANCE_ID && needsRootSource)
   ) {
-    const destinationSelection = target.styleSourceSelections.get(
-      input.instanceId!
-    );
-    selectionPatches.push(
-      destinationSelection === undefined
-        ? {
-            op: "add",
-            path: [input.instanceId!],
-            value: { instanceId: input.instanceId!, values: [newTokenId] },
-          }
-        : {
-            op: "add",
-            path: [
-              input.instanceId!,
-              "values",
-              destinationSelection.values.length,
-            ],
-            value: newTokenId,
-          }
+    appendStyleSourceSelection(
+      input.instanceId!,
+      target.styleSourceSelections.get(input.instanceId!),
+      newTokenId
     );
   }
   if (selectionPatches.length > 0) {

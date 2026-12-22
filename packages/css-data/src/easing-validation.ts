@@ -10,6 +10,7 @@ import {
   parseCssValueAst,
   parseCssVar,
 } from "./parse-css-value";
+import { splitCommaSeparatedMeaningfulNodes } from "./css-node-utils";
 
 export const easingKeywords: ReadonlySet<string> = new Set(
   keywordValues["animation-timing-function"].filter(
@@ -66,14 +67,7 @@ const isVarFn = (
   node?.type === "Function" && node.name.toLowerCase() === "var";
 
 const splitFunctionArguments = (node: csstree.FunctionNode) => {
-  const args: csstree.CssNode[][] = [[]];
-  for (const child of getMeaningfulNodes(node.children)) {
-    if (child.type === "Operator" && child.value === ",") {
-      args.push([]);
-    } else {
-      args.at(-1)?.push(child);
-    }
-  }
+  const args = splitCommaSeparatedMeaningfulNodes(node.children);
   return args.some((arg) => arg.length === 0) ? undefined : args;
 };
 

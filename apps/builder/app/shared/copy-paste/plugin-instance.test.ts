@@ -2285,7 +2285,40 @@ test("insert into portal fragment when portal is a target", async () => {
   );
 });
 
-test("pasting an instance with conflicting :root @keyframes prompts for root style conflict resolution and honors keepBoth", async () => {
+const createOpacityKeyframeDecl = (
+  property: `@keyframes ${string}`,
+  fromOpacity: number,
+  toOpacity = 1
+): StyleDecl => ({
+  styleSourceId: "root-local",
+  breakpointId: "base",
+  property,
+  value: {
+    type: "keyframes",
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: { type: "unit", unit: "number", value: fromOpacity },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit", unit: "number", value: toOpacity },
+        },
+      },
+    ],
+  },
+});
+
+const setupRootKeyframePasteProject = ({
+  includeCardToken = false,
+  styles,
+}: {
+  includeCardToken?: boolean;
+  styles: StyleDecl[];
+}) => {
   setPageRoot("body");
   $breakpoints.set(toMap([{ id: "base", label: "Base" }]));
   $instances.set(
@@ -2298,6 +2331,9 @@ test("pasting an instance with conflicting :root @keyframes prompts for root sty
     toMap([
       { type: "local", id: "root-local" },
       { type: "local", id: "box-local" },
+      ...(includeCardToken
+        ? [{ type: "token" as const, id: "card-token", name: "Card" }]
+        : []),
     ])
   );
   $styleSourceSelections.set(
@@ -2306,84 +2342,39 @@ test("pasting an instance with conflicting :root @keyframes prompts for root sty
         ROOT_INSTANCE_ID,
         { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
       ],
-      ["box", { instanceId: "box", values: ["box-local"] }],
-    ])
-  );
-  const sourceFade = {
-    styleSourceId: "root-local",
-    breakpointId: "base",
-    property: "@keyframes fadeIn" as const,
-    value: {
-      type: "keyframes" as const,
-      value: [
+      [
+        "box",
         {
-          offset: 0,
-          styles: {
-            opacity: {
-              type: "unit" as const,
-              unit: "number" as const,
-              value: 0.4,
-            },
-          },
-        },
-        {
-          offset: 1,
-          styles: {
-            opacity: {
-              type: "unit" as const,
-              unit: "number" as const,
-              value: 1,
-            },
-          },
+          instanceId: "box",
+          values: includeCardToken
+            ? ["card-token", "box-local"]
+            : ["box-local"],
         },
       ],
-    },
-  };
-  const boxAnim = {
-    styleSourceId: "box-local",
-    breakpointId: "base",
-    property: "animationName" as const,
-    value: { type: "unparsed" as const, value: "fadeIn" },
-  };
-  $styles.set(
-    new Map<string, StyleDecl>([
-      [getStyleDeclKey(sourceFade), sourceFade],
-      [getStyleDeclKey(boxAnim), boxAnim],
     ])
   );
+  $styles.set(
+    new Map<string, StyleDecl>(
+      styles.map((style) => [getStyleDeclKey(style), style])
+    )
+  );
+};
+
+test("pasting an instance with conflicting :root @keyframes prompts for root style conflict resolution and honors keepBoth", async () => {
+  const sourceFade = createOpacityKeyframeDecl("@keyframes fadeIn", 0.4);
+  const boxAnim: StyleDecl = {
+    styleSourceId: "box-local",
+    breakpointId: "base",
+    property: "animationName",
+    value: { type: "unparsed", value: "fadeIn" },
+  };
+  setupRootKeyframePasteProject({ styles: [sourceFade, boxAnim] });
 
   selectInstance(["box", "body"]);
   const clipboardData = (await instanceText.onCopy?.()) ?? "";
 
   // Target project has a different @keyframes fadeIn on :root
-  const targetFade = {
-    ...sourceFade,
-    value: {
-      type: "keyframes" as const,
-      value: [
-        {
-          offset: 0,
-          styles: {
-            opacity: {
-              type: "unit" as const,
-              unit: "number" as const,
-              value: 0,
-            },
-          },
-        },
-        {
-          offset: 1,
-          styles: {
-            opacity: {
-              type: "unit" as const,
-              unit: "number" as const,
-              value: 1,
-            },
-          },
-        },
-      ],
-    },
-  };
+  const targetFade = createOpacityKeyframeDecl("@keyframes fadeIn", 0);
   $styles.set(
     new Map<string, StyleDecl>([
       [getStyleDeclKey(targetFade), targetFade],
@@ -2428,109 +2419,21 @@ test("pasting an instance with conflicting :root @keyframes prompts for root sty
 });
 
 test("paste Keep Both recomputes keyframe names against current project state after async conflict dialog", async () => {
-  setPageRoot("body");
-  $breakpoints.set(toMap([{ id: "base", label: "Base" }]));
-  $instances.set(
-    toMap([
-      createInstance("body", "Body", [{ type: "id", value: "box" }]),
-      createInstance("box", "Box", []),
-    ])
-  );
-  $styleSources.set(
-    toMap([
-      { type: "local", id: "root-local" },
-      { type: "local", id: "box-local" },
-    ])
-  );
-  $styleSourceSelections.set(
-    new Map([
-      [
-        ROOT_INSTANCE_ID,
-        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
-      ],
-      ["box", { instanceId: "box", values: ["box-local"] }],
-    ])
-  );
-  const sourceFade: StyleDecl = {
-    styleSourceId: "root-local",
-    breakpointId: "base",
-    property: "@keyframes fadeIn",
-    value: {
-      type: "keyframes",
-      value: [
-        {
-          offset: 0,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 0 },
-          },
-        },
-        {
-          offset: 1,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 1 },
-          },
-        },
-      ],
-    },
-  };
+  const sourceFade = createOpacityKeyframeDecl("@keyframes fadeIn", 0);
   const boxAnim: StyleDecl = {
     styleSourceId: "box-local",
     breakpointId: "base",
     property: "animationName",
     value: { type: "unparsed", value: "fadeIn" },
   };
-  $styles.set(
-    new Map<string, StyleDecl>([
-      [getStyleDeclKey(sourceFade), sourceFade],
-      [getStyleDeclKey(boxAnim), boxAnim],
-    ])
-  );
+  setupRootKeyframePasteProject({ styles: [sourceFade, boxAnim] });
 
   selectInstance(["box", "body"]);
   const clipboardData = (await instanceText.onCopy?.()) ?? "";
   expect(clipboardData).not.toBe("");
 
-  const targetFade: StyleDecl = {
-    ...sourceFade,
-    value: {
-      type: "keyframes",
-      value: [
-        {
-          offset: 0,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 0.4 },
-          },
-        },
-        {
-          offset: 1,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 1 },
-          },
-        },
-      ],
-    },
-  };
-  const concurrentFade1: StyleDecl = {
-    ...sourceFade,
-    property: "@keyframes fadeIn-1",
-    value: {
-      type: "keyframes",
-      value: [
-        {
-          offset: 0,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 0.8 },
-          },
-        },
-        {
-          offset: 1,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 1 },
-          },
-        },
-      ],
-    },
-  };
+  const targetFade = createOpacityKeyframeDecl("@keyframes fadeIn", 0.4);
+  const concurrentFade1 = createOpacityKeyframeDecl("@keyframes fadeIn-1", 0.8);
   $styles.set(
     new Map<string, StyleDecl>([
       [getStyleDeclKey(targetFade), targetFade],
@@ -2570,52 +2473,7 @@ test("paste Keep Both recomputes keyframe names against current project state af
 });
 
 test("paste Keep Both re-validates root keyframe conflicts immediately before insertion after a later token conflict dialog", async () => {
-  setPageRoot("body");
-  $breakpoints.set(toMap([{ id: "base", label: "Base" }]));
-  $instances.set(
-    toMap([
-      createInstance("body", "Body", [{ type: "id", value: "box" }]),
-      createInstance("box", "Box", []),
-    ])
-  );
-  $styleSources.set(
-    toMap([
-      { type: "local", id: "root-local" },
-      { type: "local", id: "box-local" },
-      { type: "token", id: "card-token", name: "Card" },
-    ])
-  );
-  $styleSourceSelections.set(
-    new Map([
-      [
-        ROOT_INSTANCE_ID,
-        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
-      ],
-      ["box", { instanceId: "box", values: ["card-token", "box-local"] }],
-    ])
-  );
-  const sourceFade: StyleDecl = {
-    styleSourceId: "root-local",
-    breakpointId: "base",
-    property: "@keyframes fadeIn",
-    value: {
-      type: "keyframes",
-      value: [
-        {
-          offset: 0,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 0 },
-          },
-        },
-        {
-          offset: 1,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 1 },
-          },
-        },
-      ],
-    },
-  };
+  const sourceFade = createOpacityKeyframeDecl("@keyframes fadeIn", 0);
   const boxAnim: StyleDecl = {
     styleSourceId: "box-local",
     breakpointId: "base",
@@ -2628,63 +2486,21 @@ test("paste Keep Both re-validates root keyframe conflicts immediately before in
     property: "color",
     value: { type: "keyword", value: "red" },
   };
-  $styles.set(
-    new Map<string, StyleDecl>([
-      [getStyleDeclKey(sourceFade), sourceFade],
-      [getStyleDeclKey(boxAnim), boxAnim],
-      [getStyleDeclKey(sourceCardColor), sourceCardColor],
-    ])
-  );
+  setupRootKeyframePasteProject({
+    includeCardToken: true,
+    styles: [sourceFade, boxAnim, sourceCardColor],
+  });
 
   selectInstance(["box", "body"]);
   const clipboardData = (await instanceText.onCopy?.()) ?? "";
   expect(clipboardData).not.toBe("");
 
-  const targetFade: StyleDecl = {
-    ...sourceFade,
-    value: {
-      type: "keyframes",
-      value: [
-        {
-          offset: 0,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 0.4 },
-          },
-        },
-        {
-          offset: 1,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 1 },
-          },
-        },
-      ],
-    },
-  };
+  const targetFade = createOpacityKeyframeDecl("@keyframes fadeIn", 0.4);
   const targetCardColor: StyleDecl = {
     ...sourceCardColor,
     value: { type: "keyword", value: "blue" },
   };
-  const concurrentFade1: StyleDecl = {
-    ...sourceFade,
-    property: "@keyframes fadeIn-1",
-    value: {
-      type: "keyframes",
-      value: [
-        {
-          offset: 0,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 0.8 },
-          },
-        },
-        {
-          offset: 1,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 1 },
-          },
-        },
-      ],
-    },
-  };
+  const concurrentFade1 = createOpacityKeyframeDecl("@keyframes fadeIn-1", 0.8);
   $styles.set(
     new Map<string, StyleDecl>([
       [getStyleDeclKey(targetFade), targetFade],
@@ -2729,52 +2545,7 @@ test("paste Keep Both re-validates root keyframe conflicts immediately before in
 });
 
 test("paste pre-insert re-validation avoids duplicate prompt for unchanged theirs and honors cancel on newly introduced root keyframe conflict", async () => {
-  setPageRoot("body");
-  $breakpoints.set(toMap([{ id: "base", label: "Base" }]));
-  $instances.set(
-    toMap([
-      createInstance("body", "Body", [{ type: "id", value: "box" }]),
-      createInstance("box", "Box", []),
-    ])
-  );
-  $styleSources.set(
-    toMap([
-      { type: "local", id: "root-local" },
-      { type: "local", id: "box-local" },
-      { type: "token", id: "card-token", name: "Card" },
-    ])
-  );
-  $styleSourceSelections.set(
-    new Map([
-      [
-        ROOT_INSTANCE_ID,
-        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
-      ],
-      ["box", { instanceId: "box", values: ["card-token", "box-local"] }],
-    ])
-  );
-  const sourceFade: StyleDecl = {
-    styleSourceId: "root-local",
-    breakpointId: "base",
-    property: "@keyframes fadeIn",
-    value: {
-      type: "keyframes",
-      value: [
-        {
-          offset: 0,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 0 },
-          },
-        },
-        {
-          offset: 1,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 1 },
-          },
-        },
-      ],
-    },
-  };
+  const sourceFade = createOpacityKeyframeDecl("@keyframes fadeIn", 0);
   const boxAnim: StyleDecl = {
     styleSourceId: "box-local",
     breakpointId: "base",
@@ -2787,13 +2558,10 @@ test("paste pre-insert re-validation avoids duplicate prompt for unchanged their
     property: "color",
     value: { type: "keyword", value: "red" },
   };
-  $styles.set(
-    new Map<string, StyleDecl>([
-      [getStyleDeclKey(sourceFade), sourceFade],
-      [getStyleDeclKey(boxAnim), boxAnim],
-      [getStyleDeclKey(sourceCardColor), sourceCardColor],
-    ])
-  );
+  setupRootKeyframePasteProject({
+    includeCardToken: true,
+    styles: [sourceFade, boxAnim, sourceCardColor],
+  });
 
   selectInstance(["box", "body"]);
   const clipboardData = (await instanceText.onCopy?.()) ?? "";
@@ -2803,26 +2571,7 @@ test("paste pre-insert re-validation avoids duplicate prompt for unchanged their
     ...sourceCardColor,
     value: { type: "keyword", value: "blue" },
   };
-  const concurrentFade: StyleDecl = {
-    ...sourceFade,
-    value: {
-      type: "keyframes",
-      value: [
-        {
-          offset: 0,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 0.6 },
-          },
-        },
-        {
-          offset: 1,
-          styles: {
-            opacity: { type: "unit" as const, unit: "number", value: 1 },
-          },
-        },
-      ],
-    },
-  };
+  const concurrentFade = createOpacityKeyframeDecl("@keyframes fadeIn", 0.6);
   // Initially NO fadeIn conflict, only a token conflict.
   $styles.set(
     new Map<string, StyleDecl>([

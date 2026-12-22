@@ -5019,40 +5019,26 @@ export const listGlobalKeyframes = (
   >;
   if (input.breakpoint !== undefined) {
     const targetBreakpoint = input.breakpoint;
-    const applicableBreakpointIds: Breakpoint["id"][] = [];
+    const applicableBreakpointIds = new Set<Breakpoint["id"]>();
     for (const breakpoint of sortedBreakpoints) {
       if (doesBreakpointApplyTo(breakpoint.id, targetBreakpoint, breakpoints)) {
-        applicableBreakpointIds.push(breakpoint.id);
+        applicableBreakpointIds.add(breakpoint.id);
       }
       if (breakpoint.id === targetBreakpoint) {
         break;
       }
     }
-    const applicableRank = new Map(
-      applicableBreakpointIds.map((id, index) => [id, index] as const)
-    );
     const winners = new Map<
       string,
       StyleDecl & { property: KeyframesProperty; value: KeyframesValue }
     >();
     for (const decl of allRootDefinitions) {
-      const declBpRank = applicableRank.get(decl.breakpointId);
-      if (declBpRank === undefined) {
+      if (applicableBreakpointIds.has(decl.breakpointId) === false) {
         continue;
       }
       const name = getKeyframesName(decl.property);
       const current = winners.get(name);
-      if (current === undefined) {
-        winners.set(name, decl);
-        continue;
-      }
-      const currentBpRank = applicableRank.get(current.breakpointId) ?? -1;
-      if (
-        declBpRank > currentBpRank ||
-        (declBpRank === currentBpRank &&
-          (rootLocalStyleSourceRank.get(decl.styleSourceId) ?? -1) >=
-            (rootLocalStyleSourceRank.get(current.styleSourceId) ?? -1))
-      ) {
+      if (current === undefined || compareRootDecls(decl, current) >= 0) {
         winners.set(name, decl);
       }
     }

@@ -22,6 +22,21 @@ export const fadeOutKeyframes = css`
   }
 `;
 
+export const getFadeMotionStyles = (durationVar: string) => [
+  ...fadeInKeyframes,
+  ...fadeOutKeyframes,
+  ...css`
+    animation-duration: var(${durationVar}, 200ms);
+    &[data-state="open"] {
+      animation-name: fade-in;
+    }
+    &[data-state="closed"] {
+      animation-name: fade-out;
+      animation-fill-mode: forwards;
+    }
+  `,
+];
+
 export const zoomInKeyframes = css`
   @keyframes zoom-in {
     from {

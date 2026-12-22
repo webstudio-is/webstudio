@@ -26,6 +26,7 @@ import {
 import {
   getHtmlTagFromInstance,
   ROOT_INSTANCE_ID,
+  type StyleDecl,
   type Styles,
   type StyleSourceSelections,
   type Breakpoint,
@@ -491,11 +492,8 @@ export const $globalKeyframes = computed(
 );
 
 export type KeyframesFocusRequest = {
-  id: number;
   name?: string;
 };
-
-let nextKeyframesFocusRequestId = 0;
 
 export const $keyframesFocusRequest = atom<KeyframesFocusRequest | undefined>(
   undefined
@@ -588,11 +586,30 @@ export const jumpToGlobalRootKeyframes = (keyframeName?: string) => {
   if (matchingDefinition?.breakpointId !== undefined) {
     $selectedBreakpointId.set(matchingDefinition.breakpointId);
   }
-  nextKeyframesFocusRequestId += 1;
   $keyframesFocusRequest.set({
-    id: nextKeyframesFocusRequestId,
     name: matchingDefinition === undefined ? undefined : keyframeName,
   });
+};
+
+export const getRootKeyframeNames = (
+  styles: ReadonlyMap<string, StyleDecl>,
+  rootLocalStyleSourceIds: ReadonlySet<string>,
+  breakpoints: ReadonlyMap<string, Breakpoint>,
+  { includeHidden }: { includeHidden: boolean }
+): Set<string> => {
+  const names = new Set<string>();
+  for (const styleDecl of styles.values()) {
+    if (
+      !rootLocalStyleSourceIds.has(styleDecl.styleSourceId) ||
+      !breakpoints.has(styleDecl.breakpointId) ||
+      !isKeyframesDecl(styleDecl) ||
+      (!includeHidden && styleDecl.value.hidden === true)
+    ) {
+      continue;
+    }
+    names.add(getKeyframesName(styleDecl.property));
+  }
+  return names;
 };
 
 export const $availableKeyframeNames = computed(
@@ -601,19 +618,11 @@ export const $availableKeyframeNames = computed(
     const rootLocalStyleSourceIds = new Set(
       getRootLocalStyleSourceIds({ styleSources, styleSourceSelections })
     );
-    const names = new Set<string>();
-    for (const styleDecl of styles.values()) {
-      if (
-        !rootLocalStyleSourceIds.has(styleDecl.styleSourceId) ||
-        !breakpoints.has(styleDecl.breakpointId) ||
-        !isKeyframesDecl(styleDecl) ||
-        styleDecl.value.hidden === true
-      ) {
-        continue;
-      }
-      names.add(getKeyframesName(styleDecl.property));
-    }
-    return Array.from(names).sort(propertyNameCollator.compare);
+    return Array.from(
+      getRootKeyframeNames(styles, rootLocalStyleSourceIds, breakpoints, {
+        includeHidden: false,
+      })
+    ).sort(propertyNameCollator.compare);
   }
 );
 

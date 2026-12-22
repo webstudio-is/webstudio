@@ -15,11 +15,53 @@ import { isValidSingleEasingValue } from "@webstudio-is/css-data";
 
 let root: Root | undefined;
 
-afterEach(() => {
+const cleanupDom = () => {
   act(() => root?.unmount());
   root = undefined;
   document.body.innerHTML = "";
-});
+};
+
+afterEach(cleanupDom);
+
+const renderInTooltip = (element: React.ReactNode) => {
+  cleanupDom();
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() => {
+    root!.render(<TooltipProvider>{element}</TooltipProvider>);
+  });
+  return container;
+};
+
+const openKeyframeDialog = async (container: HTMLElement, index = 0) => {
+  const triggers = Array.from(
+    container.querySelectorAll<HTMLButtonElement>(
+      'button[aria-haspopup="dialog"]'
+    )
+  );
+  const trigger = triggers[index];
+  expect(trigger).toBeDefined();
+  await act(async () => {
+    trigger!.click();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+};
+
+const commitInputValue = (input: HTMLInputElement, text: string) => {
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value"
+  )?.set;
+  act(() => {
+    input.focus();
+    setter?.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+    );
+  });
+};
 
 const populatedKeyframes: AnimationKeyframe[] = [
   {
@@ -49,38 +91,35 @@ const populatedKeyframes: AnimationKeyframe[] = [
 ];
 
 const renderKeyframes = ({
+  value,
   disabled,
   showEasing = false,
-  onChange,
+  onChange = vi.fn(),
 }: {
+  value?: AnimationKeyframe[];
   disabled?: boolean;
   showEasing?: boolean;
-  onChange: ReturnType<typeof vi.fn>;
-}) => {
-  const container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
-  act(() => {
-    root!.render(
-      <TooltipProvider>
-        <Keyframes
-          value={
-            showEasing
-              ? [...populatedKeyframes, { offset: 1, styles: {} }]
-              : populatedKeyframes
-          }
-          disabled={disabled}
-          showEasing={showEasing}
-          getCssVars={() => new Map()}
-          getAvailableVariables={() => []}
-          getAvailableUnitVariables={() => []}
-          onChange={onChange}
-        />
-      </TooltipProvider>
-    );
-  });
-  return container;
-};
+  onChange?: (
+    value: AnimationKeyframe[] | undefined,
+    isEphemeral?: boolean
+  ) => void;
+} = {}) =>
+  renderInTooltip(
+    <Keyframes
+      value={
+        value ??
+        (showEasing
+          ? [...populatedKeyframes, { offset: 1, styles: {} }]
+          : populatedKeyframes)
+      }
+      disabled={disabled}
+      showEasing={showEasing}
+      getCssVars={() => new Map()}
+      getAvailableVariables={() => []}
+      getAvailableUnitVariables={() => []}
+      onChange={onChange}
+    />
+  );
 
 describe("Keyframes shared component", () => {
   test("disables Offset, AnimationTransforms inputs, scale-link toggle, and reset actions when disabled", async () => {
@@ -102,14 +141,7 @@ describe("Keyframes shared component", () => {
     }
 
     // Open the keyframe FloatingPanel by clicking its dialog trigger button
-    const keyframeTrigger = container.querySelector<HTMLButtonElement>(
-      'button[aria-haspopup="dialog"]'
-    );
-    expect(keyframeTrigger).not.toBeNull();
-    await act(async () => {
-      keyframeTrigger!.click();
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
+    await openKeyframeDialog(container);
 
     // Offset + 6 transform inputs (2x translate, 2x scale, 1x rotate, 1x opacity) are all disabled
     const inputs = Array.from(
@@ -153,14 +185,7 @@ describe("Keyframes shared component", () => {
     const onChange = vi.fn();
     const container = renderKeyframes({ disabled: false, onChange });
 
-    const keyframeTrigger = container.querySelector<HTMLButtonElement>(
-      'button[aria-haspopup="dialog"]'
-    );
-    expect(keyframeTrigger).not.toBeNull();
-    await act(async () => {
-      keyframeTrigger!.click();
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
+    await openKeyframeDialog(container);
 
     const toggleButton = document.body.querySelector<HTMLButtonElement>(
       "button[aria-pressed]"
@@ -204,13 +229,7 @@ describe("Keyframes shared component", () => {
       onChange: vi.fn(),
     });
 
-    const keyframeTrigger = container.querySelector<HTMLButtonElement>(
-      'button[aria-haspopup="dialog"]'
-    );
-    await act(async () => {
-      keyframeTrigger!.click();
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
+    await openKeyframeDialog(container);
 
     const inputs = Array.from(
       document.body.querySelectorAll<HTMLInputElement>("input")
@@ -220,21 +239,14 @@ describe("Keyframes shared component", () => {
   });
 
   test("EasingInput preserves keyword dropdown chevron", () => {
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    root = createRoot(container);
-    act(() => {
-      root!.render(
-        <TooltipProvider>
-          <EasingInput
-            aria-label="Easing"
-            value="ease-out"
-            defaultValue="linear"
-            onChange={vi.fn()}
-          />
-        </TooltipProvider>
-      );
-    });
+    const container = renderInTooltip(
+      <EasingInput
+        aria-label="Easing"
+        value="ease-out"
+        defaultValue="linear"
+        onChange={vi.fn()}
+      />
+    );
     const input = container.querySelector<HTMLInputElement>("input");
     expect(input).not.toBeNull();
     act(() => {
@@ -249,9 +261,6 @@ describe("Keyframes shared component", () => {
 
   test("treats single-value CSS scale as linked, preserves non-tuple var() transforms, and handles translate axis reset safely", async () => {
     const onChange = vi.fn();
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    root = createRoot(container);
     const singleScaleAndVarRotate: AnimationKeyframe[] = [
       {
         offset: 0,
@@ -265,27 +274,12 @@ describe("Keyframes shared component", () => {
         },
       },
     ];
-    act(() => {
-      root!.render(
-        <TooltipProvider>
-          <Keyframes
-            value={singleScaleAndVarRotate}
-            getCssVars={() => new Map()}
-            getAvailableVariables={() => []}
-            getAvailableUnitVariables={() => []}
-            onChange={onChange}
-          />
-        </TooltipProvider>
-      );
+    const container = renderKeyframes({
+      value: singleScaleAndVarRotate,
+      onChange,
     });
 
-    const keyframeTrigger = container.querySelector<HTMLButtonElement>(
-      'button[aria-haspopup="dialog"]'
-    );
-    await act(async () => {
-      keyframeTrigger!.click();
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
+    await openKeyframeDialog(container);
 
     const inputs = Array.from(
       document.body.querySelectorAll<HTMLInputElement>("input")
@@ -300,19 +294,7 @@ describe("Keyframes shared component", () => {
     expect(cmContent?.textContent).toContain("background-color: red");
 
     // Clearing unset Translate X + Enter must not create translate: 0px 0px
-    const translateXInput = inputs[1];
-    act(() => {
-      translateXInput.focus();
-      const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "value"
-      )?.set;
-      setter?.call(translateXInput, "");
-      translateXInput.dispatchEvent(new Event("input", { bubbles: true }));
-      translateXInput.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-      );
-    });
+    commitInputValue(inputs[1], "");
     const nonEphemeralTranslateWrites = onChange.mock.calls.filter(
       ([next, isEphemeral]) =>
         isEphemeral === false && next?.[0]?.styles?.translate !== undefined
@@ -322,31 +304,22 @@ describe("Keyframes shared component", () => {
 
   test("strips stale easing when a stop becomes the final stop via delete or offset reorder", async () => {
     const committed: AnimationKeyframe[][] = [];
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    root = createRoot(container);
-    const initial: AnimationKeyframe[] = [
-      { offset: 0, easing: "ease-in", styles: {} },
-      { offset: 0.5, easing: "steps(4, end)", styles: {} },
-      { offset: 1, styles: {} },
-    ];
-    act(() => {
-      root!.render(
-        <TooltipProvider>
-          <Keyframes
-            value={initial}
-            showEasing
-            getCssVars={() => new Map()}
-            getAvailableVariables={() => []}
-            getAvailableUnitVariables={() => []}
-            onChange={(next, isEphemeral) => {
-              if (next !== undefined && !isEphemeral) {
-                committed.push(next);
-              }
-            }}
-          />
-        </TooltipProvider>
-      );
+    const onCommit = (
+      next: AnimationKeyframe[] | undefined,
+      isEphemeral?: boolean
+    ) => {
+      if (next !== undefined && !isEphemeral) {
+        committed.push(next);
+      }
+    };
+    const container = renderKeyframes({
+      value: [
+        { offset: 0, easing: "ease-in", styles: {} },
+        { offset: 0.5, easing: "steps(4, end)", styles: {} },
+        { offset: 1, styles: {} },
+      ],
+      showEasing: true,
+      onChange: onCommit,
     });
 
     // Delete the last stop (100%) -> 50% becomes the last stop and must lose its stale easing
@@ -364,63 +337,23 @@ describe("Keyframes shared component", () => {
     ]);
 
     // Reorder a middle stop past the final stop -> moved stop becomes final and loses stale easing
-    act(() => root?.unmount());
-    root = undefined;
-    document.body.innerHTML = "";
     committed.length = 0;
 
-    const reorderContainer = document.createElement("div");
-    document.body.appendChild(reorderContainer);
-    root = createRoot(reorderContainer);
-    const reorderInitial: AnimationKeyframe[] = [
-      { offset: 0, easing: "ease-in", styles: {} },
-      { offset: 0.5, easing: "steps(4, end)", styles: {} },
-      { offset: 0.8, styles: {} },
-    ];
-    act(() => {
-      root!.render(
-        <TooltipProvider>
-          <Keyframes
-            value={reorderInitial}
-            showEasing
-            getCssVars={() => new Map()}
-            getAvailableVariables={() => []}
-            getAvailableUnitVariables={() => []}
-            onChange={(next, isEphemeral) => {
-              if (next !== undefined && !isEphemeral) {
-                committed.push(next);
-              }
-            }}
-          />
-        </TooltipProvider>
-      );
+    const reorderContainer = renderKeyframes({
+      value: [
+        { offset: 0, easing: "ease-in", styles: {} },
+        { offset: 0.5, easing: "steps(4, end)", styles: {} },
+        { offset: 0.8, styles: {} },
+      ],
+      showEasing: true,
+      onChange: onCommit,
     });
 
-    const stopTriggers = Array.from(
-      reorderContainer.querySelectorAll<HTMLButtonElement>(
-        'button[aria-haspopup="dialog"]'
-      )
-    );
-    expect(stopTriggers).toHaveLength(3);
-    await act(async () => {
-      stopTriggers[1].click();
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
+    await openKeyframeDialog(reorderContainer, 1);
 
     const offsetInput = document.body.querySelector<HTMLInputElement>("input");
     expect(offsetInput).not.toBeNull();
-    const setter = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value"
-    )?.set;
-    act(() => {
-      offsetInput!.focus();
-      setter?.call(offsetInput!, "100%");
-      offsetInput!.dispatchEvent(new Event("input", { bubbles: true }));
-      offsetInput!.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-      );
-    });
+    commitInputValue(offsetInput!, "100%");
 
     expect(committed.at(-1)).toEqual([
       { offset: 0, easing: "ease-in", styles: {} },
@@ -431,21 +364,14 @@ describe("Keyframes shared component", () => {
 
   test("EasingInput strips var() preview fallbacks and blocks disabled dialog editing", () => {
     const onChange = vi.fn();
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    root = createRoot(container);
-    act(() => {
-      root!.render(
-        <TooltipProvider>
-          <EasingInput
-            aria-label="Easing"
-            value="cubic-bezier(0.2, 0.8, 0.2, 1)"
-            disabled
-            onChange={onChange}
-          />
-        </TooltipProvider>
-      );
-    });
+    const container = renderInTooltip(
+      <EasingInput
+        aria-label="Easing"
+        value="cubic-bezier(0.2, 0.8, 0.2, 1)"
+        disabled
+        onChange={onChange}
+      />
+    );
     // Disabled EasingInput with a complex function must not render ValueEditorDialog trigger button
     expect(container.querySelector("button")).toBeNull();
 
@@ -499,60 +425,41 @@ describe("Keyframes shared component", () => {
 
   test("preserves 3D/axis-angle tuples and var() transforms in CSS editor and guards reset/delete/link operations", async () => {
     const onChange = vi.fn();
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    root = createRoot(container);
-    const unsupportedTransforms: AnimationKeyframe[] = [
-      {
-        offset: 0,
-        styles: {
-          translate: {
-            type: "tuple",
-            value: [
-              { type: "unit", value: 10, unit: "px" },
-              { type: "unit", value: 20, unit: "px" },
-              { type: "unit", value: 30, unit: "px" },
-            ],
-          },
-          scale: {
-            type: "tuple",
-            value: [
-              { type: "unit", value: 1, unit: "number" },
-              { type: "unit", value: 2, unit: "number" },
-              { type: "unit", value: 3, unit: "number" },
-            ],
-          },
-          rotate: {
-            type: "tuple",
-            value: [
-              { type: "keyword", value: "x" },
-              { type: "unit", value: 45, unit: "deg" },
-            ],
+    const container = renderKeyframes({
+      value: [
+        {
+          offset: 0,
+          styles: {
+            translate: {
+              type: "tuple",
+              value: [
+                { type: "unit", value: 10, unit: "px" },
+                { type: "unit", value: 20, unit: "px" },
+                { type: "unit", value: 30, unit: "px" },
+              ],
+            },
+            scale: {
+              type: "tuple",
+              value: [
+                { type: "unit", value: 1, unit: "number" },
+                { type: "unit", value: 2, unit: "number" },
+                { type: "unit", value: 3, unit: "number" },
+              ],
+            },
+            rotate: {
+              type: "tuple",
+              value: [
+                { type: "keyword", value: "x" },
+                { type: "unit", value: 45, unit: "deg" },
+              ],
+            },
           },
         },
-      },
-    ];
-    act(() => {
-      root!.render(
-        <TooltipProvider>
-          <Keyframes
-            value={unsupportedTransforms}
-            getCssVars={() => new Map()}
-            getAvailableVariables={() => []}
-            getAvailableUnitVariables={() => []}
-            onChange={onChange}
-          />
-        </TooltipProvider>
-      );
+      ],
+      onChange,
     });
 
-    const keyframeTrigger = container.querySelector<HTMLButtonElement>(
-      'button[aria-haspopup="dialog"]'
-    );
-    await act(async () => {
-      keyframeTrigger!.click();
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
+    await openKeyframeDialog(container);
 
     // All unsupported 3D and axis-angle tuples stay in the CSS editor
     const cmContent = document.body.querySelector<HTMLElement>(".cm-content");
@@ -572,19 +479,8 @@ describe("Keyframes shared component", () => {
     expect(inputs[5].value).toBe("0");
 
     // Clearing default inputs + Enter must not delete or overwrite unsupported tuples
-    const setter = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value"
-    )?.set;
     for (const input of [inputs[1], inputs[3], inputs[5]]) {
-      act(() => {
-        input.focus();
-        setter?.call(input, "");
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-        );
-      });
+      commitInputValue(input, "");
     }
 
     // Toggling Scale link (unlink -> link) must not overwrite unsupported 3D scale
@@ -604,50 +500,27 @@ describe("Keyframes shared component", () => {
     expect(committedCalls).toHaveLength(0);
 
     // Top-level var() transforms and 4-item axis-angle rotate tuples also stay in CSS editor
-    act(() => root?.unmount());
-    root = undefined;
-    document.body.innerHTML = "";
-
-    const varAndVectorContainer = document.createElement("div");
-    document.body.appendChild(varAndVectorContainer);
-    root = createRoot(varAndVectorContainer);
-    act(() => {
-      root!.render(
-        <TooltipProvider>
-          <Keyframes
-            value={[
-              {
-                offset: 0,
-                styles: {
-                  translate: { type: "var", value: "offset" },
-                  scale: { type: "var", value: "zoom" },
-                  rotate: {
-                    type: "tuple",
-                    value: [
-                      { type: "unit", value: 1, unit: "number" },
-                      { type: "unit", value: 0, unit: "number" },
-                      { type: "unit", value: 0, unit: "number" },
-                      { type: "unit", value: 45, unit: "deg" },
-                    ],
-                  },
-                },
-              },
-            ]}
-            getCssVars={() => new Map()}
-            getAvailableVariables={() => []}
-            getAvailableUnitVariables={() => []}
-            onChange={vi.fn()}
-          />
-        </TooltipProvider>
-      );
+    const varAndVectorContainer = renderKeyframes({
+      value: [
+        {
+          offset: 0,
+          styles: {
+            translate: { type: "var", value: "offset" },
+            scale: { type: "var", value: "zoom" },
+            rotate: {
+              type: "tuple",
+              value: [
+                { type: "unit", value: 1, unit: "number" },
+                { type: "unit", value: 0, unit: "number" },
+                { type: "unit", value: 0, unit: "number" },
+                { type: "unit", value: 45, unit: "deg" },
+              ],
+            },
+          },
+        },
+      ],
     });
-    const varTrigger = varAndVectorContainer.querySelector<HTMLButtonElement>(
-      'button[aria-haspopup="dialog"]'
-    );
-    await act(async () => {
-      varTrigger!.click();
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
+    await openKeyframeDialog(varAndVectorContainer);
     const varCmContent =
       document.body.querySelector<HTMLElement>(".cm-content");
     expect(varCmContent?.textContent).toContain("translate: var(--offset)");
@@ -657,48 +530,19 @@ describe("Keyframes shared component", () => {
 
   test("does not commit spurious delete on unset scale X reset and treats 1 and 100% scale identity defaults consistently", async () => {
     const onChange = vi.fn();
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    root = createRoot(container);
-    act(() => {
-      root!.render(
-        <TooltipProvider>
-          <Keyframes
-            value={[{ offset: 0, styles: {} }]}
-            getCssVars={() => new Map()}
-            getAvailableVariables={() => []}
-            getAvailableUnitVariables={() => []}
-            onChange={onChange}
-          />
-        </TooltipProvider>
-      );
+    const container = renderKeyframes({
+      value: [{ offset: 0, styles: {} }],
+      onChange,
     });
 
-    const trigger = container.querySelector<HTMLButtonElement>(
-      'button[aria-haspopup="dialog"]'
-    );
-    await act(async () => {
-      trigger!.click();
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
+    await openKeyframeDialog(container);
 
     const inputs = Array.from(
       document.body.querySelectorAll<HTMLInputElement>("input")
     );
-    const setter = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value"
-    )?.set;
     // Resetting unset Scale X, Rotate, and Opacity must not commit spurious deletes
     for (const input of [inputs[3], inputs[5], inputs[6]]) {
-      act(() => {
-        input.focus();
-        setter?.call(input, "");
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-        );
-      });
+      commitInputValue(input, "");
     }
     // Unlink -> link when scale is unset must not write scale: 100% 100%
     const scaleLinkButton = document.body.querySelector<HTMLButtonElement>(
@@ -715,108 +559,55 @@ describe("Keyframes shared component", () => {
     ).toHaveLength(0);
 
     // scale: 1 2 -> resetting Scale Y must treat 1 and 100% as identity and delete scale
-    act(() => root?.unmount());
-    root = undefined;
-    document.body.innerHTML = "";
-
     const committed: AnimationKeyframe[][] = [];
-    const container2 = document.createElement("div");
-    document.body.appendChild(container2);
-    root = createRoot(container2);
-    act(() => {
-      root!.render(
-        <TooltipProvider>
-          <Keyframes
-            value={[
-              {
-                offset: 0,
-                styles: {
-                  scale: {
-                    type: "tuple",
-                    value: [
-                      { type: "unit", value: 1, unit: "number" },
-                      { type: "unit", value: 2, unit: "number" },
-                    ],
-                  },
-                },
-              },
-            ]}
-            getCssVars={() => new Map()}
-            getAvailableVariables={() => []}
-            getAvailableUnitVariables={() => []}
-            onChange={(next, isEphemeral) => {
-              if (next !== undefined && !isEphemeral) {
-                committed.push(next);
-              }
-            }}
-          />
-        </TooltipProvider>
-      );
+    const container2 = renderKeyframes({
+      value: [
+        {
+          offset: 0,
+          styles: {
+            scale: {
+              type: "tuple",
+              value: [
+                { type: "unit", value: 1, unit: "number" },
+                { type: "unit", value: 2, unit: "number" },
+              ],
+            },
+          },
+        },
+      ],
+      onChange: (next, isEphemeral) => {
+        if (next !== undefined && !isEphemeral) {
+          committed.push(next);
+        }
+      },
     });
 
-    const trigger2 = container2.querySelector<HTMLButtonElement>(
-      'button[aria-haspopup="dialog"]'
-    );
-    await act(async () => {
-      trigger2!.click();
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
+    await openKeyframeDialog(container2);
 
     const inputs2 = Array.from(
       document.body.querySelectorAll<HTMLInputElement>("input")
     );
-    const scaleYInput = inputs2[4];
-    act(() => {
-      scaleYInput.focus();
-      setter?.call(scaleYInput, "");
-      scaleYInput.dispatchEvent(new Event("input", { bubbles: true }));
-      scaleYInput.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-      );
-    });
+    commitInputValue(inputs2[4], "");
     expect(committed.at(-1)?.[0]?.styles).toEqual({});
 
     // scale: 1 100% must initialize as linked
-    act(() => root?.unmount());
-    root = undefined;
-    document.body.innerHTML = "";
-
-    const container3 = document.createElement("div");
-    document.body.appendChild(container3);
-    root = createRoot(container3);
-    act(() => {
-      root!.render(
-        <TooltipProvider>
-          <Keyframes
-            value={[
-              {
-                offset: 0,
-                styles: {
-                  scale: {
-                    type: "tuple",
-                    value: [
-                      { type: "unit", value: 1, unit: "number" },
-                      { type: "unit", value: 100, unit: "%" },
-                    ],
-                  },
-                },
-              },
-            ]}
-            getCssVars={() => new Map()}
-            getAvailableVariables={() => []}
-            getAvailableUnitVariables={() => []}
-            onChange={vi.fn()}
-          />
-        </TooltipProvider>
-      );
+    const container3 = renderKeyframes({
+      value: [
+        {
+          offset: 0,
+          styles: {
+            scale: {
+              type: "tuple",
+              value: [
+                { type: "unit", value: 1, unit: "number" },
+                { type: "unit", value: 100, unit: "%" },
+              ],
+            },
+          },
+        },
+      ],
     });
-    const trigger3 = container3.querySelector<HTMLButtonElement>(
-      'button[aria-haspopup="dialog"]'
-    );
-    await act(async () => {
-      trigger3!.click();
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    });
+    await openKeyframeDialog(container3);
     const linkButton3 = document.body.querySelector<HTMLButtonElement>(
       "button[aria-pressed]"
     );

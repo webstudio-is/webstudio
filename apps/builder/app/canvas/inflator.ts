@@ -39,6 +39,14 @@ const skipElementsSet = new Set([...voidHtmlTags, ...replacedHtmlElements]);
 const isClosedStateElement = (element: Element): boolean =>
   element.getAttribute("data-state") === "closed";
 
+const isGridDisplay = (display: string): boolean =>
+  display === "grid" || display === "inline-grid";
+
+const areAllTracksCollapsed = (
+  tracks: ReturnType<typeof parseGridTemplateTrackList>
+): boolean =>
+  tracks.length > 0 && tracks.every((track) => track.value === "0px");
+
 const hasRunningGridRowAnimation = (element: Element): boolean => {
   if (
     typeof element.getAnimations !== "function" ||
@@ -68,13 +76,12 @@ const isInCollapsedOrOpeningGridRow = (element: Element): boolean => {
     return false;
   }
   const style = window.getComputedStyle(parent);
-  if (style.display !== "grid" && style.display !== "inline-grid") {
+  if (isGridDisplay(style.display) === false) {
     return false;
   }
   const rows = parseGridTemplateTrackList(style.gridTemplateRows);
   return (
-    rows.length > 0 &&
-    rows.every((track) => track.value === "0px") &&
+    areAllTracksCollapsed(rows) &&
     (isClosedStateElement(parent) || hasRunningGridRowAnimation(parent))
   );
 };
@@ -320,10 +327,7 @@ const applyInflation = () => {
     // Collect grid containers for per-track inflation (step 5).
     // Runs regardless of child count — even grids with children need
     // their tracks wrapped to prevent empty cells from collapsing.
-    if (
-      elementStyle.display === "grid" ||
-      elementStyle.display === "inline-grid"
-    ) {
+    if (isGridDisplay(elementStyle.display)) {
       gridContainers.add(element);
     }
 
@@ -455,20 +459,21 @@ const applyInflation = () => {
     let { offsetWidth, offsetHeight } = element;
     const elementComputedStyle = window.getComputedStyle(element);
     if (
-      (elementComputedStyle.display === "grid" ||
-        elementComputedStyle.display === "inline-grid") &&
+      isGridDisplay(elementComputedStyle.display) &&
       element.childElementCount === 0
     ) {
-      const rows = parseGridTemplateTrackList(
-        elementComputedStyle.gridTemplateRows
-      );
-      const cols = parseGridTemplateTrackList(
-        elementComputedStyle.gridTemplateColumns
-      );
-      if (rows.length > 0 && rows.every((t) => t.value === "0px")) {
+      if (
+        areAllTracksCollapsed(
+          parseGridTemplateTrackList(elementComputedStyle.gridTemplateRows)
+        )
+      ) {
         offsetHeight = 0;
       }
-      if (cols.length > 0 && cols.every((t) => t.value === "0px")) {
+      if (
+        areAllTracksCollapsed(
+          parseGridTemplateTrackList(elementComputedStyle.gridTemplateColumns)
+        )
+      ) {
         offsetWidth = 0;
       }
     }
@@ -518,39 +523,38 @@ const applyInflation = () => {
       ) ?? false;
 
     const computedStyle = window.getComputedStyle(element);
-    let didInflateGrid = false;
-
-    const cols = parseGridTemplateTrackList(computedStyle.gridTemplateColumns);
-    if (
-      !hasAutoFit("gridTemplateColumns") &&
-      cols.length > 0 &&
-      cols.some((t) => t.value === "0px")
-    ) {
-      element.style.gridTemplateColumns = cols
+    const inflateAxis = (
+      property: "gridTemplateColumns" | "gridTemplateRows",
+      canInflate = () => true
+    ) => {
+      if (hasAutoFit(property)) {
+        return false;
+      }
+      const tracks = parseGridTemplateTrackList(computedStyle[property]);
+      if (
+        tracks.length === 0 ||
+        tracks.some((t) => t.value === "0px") === false ||
+        canInflate() === false
+      ) {
+        return false;
+      }
+      element.style[property] = tracks
         .map((t) =>
           t.value === "0px" ? `minmax(${INFLATE_PADDING}px, 0px)` : t.value
         )
         .join(" ");
-      didInflateGrid = true;
-    }
+      return true;
+    };
 
-    const rows = parseGridTemplateTrackList(computedStyle.gridTemplateRows);
-    if (
-      !isClosed &&
-      !hasAutoFit("gridTemplateRows") &&
-      rows.length > 0 &&
-      rows.some((t) => t.value === "0px") &&
-      !hasRunningGridRowAnimation(element)
-    ) {
-      element.style.gridTemplateRows = rows
-        .map((t) =>
-          t.value === "0px" ? `minmax(${INFLATE_PADDING}px, 0px)` : t.value
-        )
-        .join(" ");
-      didInflateGrid = true;
-    }
+    const didInflateCols = inflateAxis("gridTemplateColumns");
+    const didInflateRows =
+      isClosed === false &&
+      inflateAxis(
+        "gridTemplateRows",
+        () => hasRunningGridRowAnimation(element) === false
+      );
 
-    if (didInflateGrid) {
+    if (didInflateCols || didInflateRows) {
       element.setAttribute(gridInflatedAttribute, "");
     }
   }

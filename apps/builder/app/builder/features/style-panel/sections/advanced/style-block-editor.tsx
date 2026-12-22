@@ -1015,17 +1015,27 @@ export const StyleBlockEditor = ({
     }
   }, [searchTerm]);
 
-  const syncFromDeclarations = useCallback(
+  const updateSyncedRefs = useCallback(
     (
       localStyles: CssStyleMap,
-      localKeyframes: Map<KeyframesProperty, KeyframesValue>,
-      nextCode: string
+      localKeyframes: Map<KeyframesProperty, KeyframesValue>
     ) => {
       oldStylesRef.current = localStyles;
       oldKeyframesRef.current = localKeyframes;
       sourceDeclarationsRef.current = sourceDeclarations;
       globalKeyframesRef.current = globalKeyframes;
       keyframeSourceDeclarationsRef.current = keyframeSourceDeclarations;
+    },
+    [sourceDeclarations, globalKeyframes, keyframeSourceDeclarations]
+  );
+
+  const syncFromDeclarations = useCallback(
+    (
+      localStyles: CssStyleMap,
+      localKeyframes: Map<KeyframesProperty, KeyframesValue>,
+      nextCode: string
+    ) => {
+      updateSyncedRefs(localStyles, localKeyframes);
       const { local, keyframes: parsedKeyframes } = parseDocument(
         nextCode,
         allowGlobalKeyframesRef.current
@@ -1037,12 +1047,7 @@ export const StyleBlockEditor = ({
       appliedCodeRef.current = nextCode;
       setCode(nextCode);
     },
-    [
-      sourceDeclarations,
-      globalKeyframes,
-      keyframeSourceDeclarations,
-      parseDocument,
-    ]
+    [updateSyncedRefs, parseDocument]
   );
 
   useEffect(() => {
@@ -1066,11 +1071,7 @@ export const StyleBlockEditor = ({
     if (!wasOpen || nextCode !== lastValidCodeRef.current) {
       syncFromDeclarations(localStyles, localKeyframes, nextCode);
     } else {
-      oldStylesRef.current = localStyles;
-      oldKeyframesRef.current = localKeyframes;
-      sourceDeclarationsRef.current = sourceDeclarations;
-      globalKeyframesRef.current = globalKeyframes;
-      keyframeSourceDeclarationsRef.current = keyframeSourceDeclarations;
+      updateSyncedRefs(localStyles, localKeyframes);
       editorViewRef.current?.dispatch({
         effects: sourceDeclarationsChanged.of(),
       });
@@ -1085,6 +1086,7 @@ export const StyleBlockEditor = ({
     allowGlobalKeyframes,
     sourceDeclarations,
     syncFromDeclarations,
+    updateSyncedRefs,
   ]);
 
   const applyChanges = () => {

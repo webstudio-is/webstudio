@@ -3920,7 +3920,7 @@ describe("Animations and Global Keyframes style panel sections", () => {
 
     // Direct $keyframesFocusRequest while on Global Root reveals up to keyframe25 and opens its panel
     act(() => {
-      $keyframesFocusRequest.set({ id: 1, name: "keyframe25" });
+      $keyframesFocusRequest.set({ name: "keyframe25" });
     });
     const firstNameInput = await vi.waitFor(() => {
       const input = document.querySelector<HTMLInputElement>(

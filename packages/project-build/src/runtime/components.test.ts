@@ -4247,6 +4247,45 @@ test("insertCollection requires rootStyleConflictResolution on conflicting :root
   expect(
     afterKeepBoth.styles?.get("root-local:base:@keyframes fade-in-1:")?.value
   ).toEqual(makeKf(0.5));
+
+  const oursState = makeState();
+  const oursMutation = insertCollection(
+    oursState,
+    {
+      parentInstanceId: parent.id,
+      data: { type: "json", value: [{ title: "A" }] },
+      itemFragment,
+      rootStyleConflictResolution: "ours",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const afterOurs = applyBuilderPatchTransactions(oursState, [
+    { id: "col-ours", payload: oursMutation.payload },
+  ]).state;
+  expect(
+    afterOurs.styles?.get("root-local:base:@keyframes fade-in:")?.value
+  ).toEqual(makeKf(0.1));
+  expect(afterOurs.styles?.has("root-local:base:@keyframes fade-in-1:")).toBe(
+    false
+  );
+
+  const theirsState = makeState();
+  const theirsMutation = insertCollection(
+    theirsState,
+    {
+      parentInstanceId: parent.id,
+      data: { type: "json", value: [{ title: "A" }] },
+      itemFragment,
+      rootStyleConflictResolution: "theirs",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const afterTheirs = applyBuilderPatchTransactions(theirsState, [
+    { id: "col-theirs", payload: theirsMutation.payload },
+  ]).state;
+  expect(
+    afterTheirs.styles?.get("root-local:base:@keyframes fade-in:")?.value
+  ).toEqual(makeKf(0.5));
 });
 
 test("insertHtml parses pasted HTML with <style> @keyframes and @media breakpoints and enforces rootStyleConflictResolution", () => {
@@ -4384,6 +4423,30 @@ test("insertHtml parses pasted HTML with <style> @keyframes and @media breakpoin
   expect(
     afterTheirs.styles?.get("root-local:mobile:@keyframes pop:")?.value.type
   ).toBe("keyframes");
+
+  // ours preserves existing pop across breakpoints without adding incoming mobile variant
+  const oursState = makeState();
+  const oursMutation = insertHtml(
+    oursState,
+    {
+      parentInstanceId: parent.id,
+      html,
+      rootStyleConflictResolution: "ours",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  const afterOurs = applyBuilderPatchTransactions(oursState, [
+    { id: "html-ours", payload: oursMutation.payload },
+  ]).state;
+  expect(
+    afterOurs.styles?.get("root-local:base:@keyframes pop:")?.value
+  ).toEqual(makeState().styles.get("root-local:base:@keyframes pop:")?.value);
+  expect(afterOurs.styles?.has("root-local:mobile:@keyframes pop:")).toBe(
+    false
+  );
+  expect(afterOurs.styles?.has("root-local:base:@keyframes pop-1:")).toBe(
+    false
+  );
 
   // Empty, whitespace, or plain-text-only HTML throws BAD_REQUEST
   for (const emptyHtml of ["   ", "plain text only"]) {

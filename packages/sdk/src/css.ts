@@ -493,45 +493,21 @@ export const generateCss = ({
     ? `${combinedTagStyleCss}\n`
     : "";
 
-  if (atomic) {
-    const { cssText } = generateAtomic(userSheet, {
-      getKey: (rule) => instanceByRule.get(rule),
-      transformValue: imageValueTransformer,
-      classes,
-    });
-    const { cssText: userReducedMotionCss } = generateAtomic(
-      userReducedMotionSheet,
-      {
-        getKey: (rule) => reducedMotionInstanceByRule.get(rule),
-        transformValue: imageValueTransformer,
-        classes,
-      }
-    );
-    const { cssText: userExplicitReducedMotionCss } = generateAtomic(
-      userExplicitReducedMotionSheet,
-      {
-        getKey: (rule) => explicitReducedMotionInstanceByRule.get(rule),
-        transformValue: imageValueTransformer,
-        classes,
-      }
-    );
-    const combinedUserCss = [
-      cssText,
-      userReducedMotionCss,
-      userExplicitReducedMotionCss,
-    ]
-      .filter(Boolean)
-      .join("\n");
-    return {
-      cssText: `${fontCss}${presetCss}\n${tagStyleCssPrefix}${combinedUserCss}`,
-      classes,
-    };
-  }
-  const combinedUserCss = [
-    userSheet.cssText,
-    userReducedMotionSheet.cssText,
-    userExplicitReducedMotionSheet.cssText,
-  ]
+  const userSheets = [
+    [userSheet, instanceByRule],
+    [userReducedMotionSheet, reducedMotionInstanceByRule],
+    [userExplicitReducedMotionSheet, explicitReducedMotionInstanceByRule],
+  ] as const;
+  const combinedUserCss = userSheets
+    .map(([sheet, ruleToInstance]) =>
+      atomic
+        ? generateAtomic(sheet, {
+            getKey: (rule) => ruleToInstance.get(rule),
+            transformValue: imageValueTransformer,
+            classes,
+          }).cssText
+        : sheet.cssText
+    )
     .filter(Boolean)
     .join("\n");
   return {

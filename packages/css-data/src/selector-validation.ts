@@ -83,6 +83,11 @@ export const validateSelector = (
         node.children === null &&
         isLegacySingleColonPseudoElement(node.name));
 
+    const isStateNode = (node: csstree.CssNode): boolean =>
+      node.type === "PseudoClassSelector" ||
+      node.type === "PseudoElementSelector" ||
+      node.type === "AttributeSelector";
+
     const parsedSelector = ast.children.first;
     const selectorNodes =
       parsedSelector?.type === "Selector"
@@ -91,13 +96,9 @@ export const validateSelector = (
     const firstCombinatorIndex = selectorNodes.findIndex(
       (node) => node.type === "Combinator"
     );
-    let lastCombinatorIndex = -1;
-    for (let index = selectorNodes.length - 1; index >= 0; index -= 1) {
-      if (selectorNodes[index]?.type === "Combinator") {
-        lastCombinatorIndex = index;
-        break;
-      }
-    }
+    const lastCombinatorIndex = selectorNodes.findLastIndex(
+      (node) => node.type === "Combinator"
+    );
     if (
       allowDescendants === false &&
       (isTagSelector || firstCombinatorIndex !== -1)
@@ -115,24 +116,11 @@ export const validateSelector = (
       isTagSelector &&
       firstCombinatorIndex === -1 &&
       stateNodes[0]?.type === "TypeSelector" &&
-      stateNodes
-        .slice(1)
-        .every(
-          (node) =>
-            node.type === "PseudoClassSelector" ||
-            node.type === "PseudoElementSelector" ||
-            node.type === "AttributeSelector"
-        );
+      stateNodes.slice(1).every(isStateNode);
     if (
       parsedSelector?.type !== "Selector" ||
       stateNodes.length === 0 ||
-      (!hasValidTagStart &&
-        stateNodes.some(
-          (node) =>
-            node.type !== "PseudoClassSelector" &&
-            node.type !== "PseudoElementSelector" &&
-            node.type !== "AttributeSelector"
-        )) ||
+      (!hasValidTagStart && stateNodes.some((node) => !isStateNode(node))) ||
       (isTagSelector && !hasValidTagStart) ||
       selectorNodes.some(
         (node) =>
@@ -168,15 +156,14 @@ export const validateSelector = (
 
     // Walk the AST to find pseudo-class, pseudo-element, or attribute selectors
     csstree.walk(ast, (node) => {
-      if (
-        (node.type === "PseudoElementSelector" ||
-          node.type === "PseudoClassSelector") &&
-        isPseudoElementNode(node)
-      ) {
+      if (isPseudoElementNode(node)) {
         if (node.type === "PseudoElementSelector") {
           hasDoubleColonPseudoElement = true;
         }
-        pseudoElementNames.push(node.name);
+        pseudoElementNames.push(
+          (node as csstree.PseudoElementSelector | csstree.PseudoClassSelector)
+            .name
+        );
         return;
       }
       if (node.type === "PseudoClassSelector") {

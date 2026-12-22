@@ -42,6 +42,7 @@ import { getButtonStyle, iconEmbedStyle } from "./shared/styles";
 import {
   fadeInKeyframes,
   fadeOutKeyframes,
+  getFadeMotionStyles,
   slideInLeftKeyframes,
   slideOutLeftKeyframes,
 } from "./shared/animation-keyframes";
@@ -82,8 +83,6 @@ export const meta: TemplateMeta = {
            * flex
            **/
           ws:style={[
-            ...fadeInKeyframes,
-            ...fadeOutKeyframes,
             ...css`
               position: fixed;
               inset: 0;
@@ -95,15 +94,8 @@ export const meta: TemplateMeta = {
               flex-direction: column;
               overflow-x: hidden;
               overflow-y: auto;
-              animation-duration: var(--radix-sheet-duration, 200ms);
-              &[data-state="open"] {
-                animation-name: fade-in;
-              }
-              &[data-state="closed"] {
-                animation-name: fade-out;
-                animation-fill-mode: forwards;
-              }
             `,
+            ...getFadeMotionStyles("--radix-sheet-duration"),
           ]}
         >
           {setInstanceMeta(

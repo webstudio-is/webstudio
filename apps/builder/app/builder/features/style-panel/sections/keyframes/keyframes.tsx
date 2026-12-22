@@ -68,6 +68,7 @@ import {
   $globalKeyframes,
   $keyframesFocusRequest,
   defaultKeyframesValue,
+  getRootKeyframeNames,
   type GlobalKeyframe,
 } from "../../shared/model";
 import { useReadonly } from "../../shared/readonly";
@@ -81,7 +82,6 @@ import {
 import { $isCommandPanelOpen } from "../../../command-panel/command-state";
 import {
   findGlobalKeyframeUsages,
-  getAllRootKeyframeNames,
   KeyframeRemovalDialog,
   partitionKeyframeRemovalReferences,
   renameGlobalKeyframeAcrossProject,
@@ -476,7 +476,9 @@ const KeyframesSection = () => {
   const allRootKeyframeNames = useMemo(
     () =>
       hasOpenDefinition
-        ? getAllRootKeyframeNames(styles, rootLocalStyleSourceIds, breakpoints)
+        ? getRootKeyframeNames(styles, rootLocalStyleSourceIds, breakpoints, {
+            includeHidden: true,
+          })
         : emptyStringSet,
     [hasOpenDefinition, styles, rootLocalStyleSourceIds, breakpoints]
   );
@@ -535,10 +537,11 @@ const KeyframesSection = () => {
     }
     setIsOpen(true);
     const nextName = getNextKeyframeName(
-      getAllRootKeyframeNames(
+      getRootKeyframeNames(
         $styles.get(),
         rootLocalStyleSourceIds,
-        $breakpoints.get()
+        $breakpoints.get(),
+        { includeHidden: true }
       )
     );
     setProperty(toKeyframesProperty(nextName))(defaultKeyframesValue, {
@@ -548,6 +551,34 @@ const KeyframesSection = () => {
     setVisibleCount((count) =>
       getRevealedVisibleCount(count, nextKeyframes, nextName)
     );
+  };
+
+  const requestKeyframeRemoval = (
+    action: PendingKeyframeRemoval["action"],
+    properties: KeyframesProperty[]
+  ) => {
+    if (
+      effectiveReadonly ||
+      selectedBreakpoint === undefined ||
+      styleSourceSelector === undefined ||
+      properties.length === 0
+    ) {
+      return;
+    }
+    const { references } = partitionKeyframeRemovalReferences({
+      properties,
+      styles,
+      styleSources,
+      rootLocalStyleSourceIds,
+      breakpoints,
+      styleSourceId: styleSourceSelector.styleSourceId,
+      selectedBreakpointId: selectedBreakpoint.id,
+    });
+    if (references.length > 0) {
+      setPendingRemoval({ action, properties, references });
+      return;
+    }
+    removeKeyframes(properties);
   };
 
   const handleReset = () => {
@@ -571,28 +602,7 @@ const KeyframesSection = () => {
         )
       )
       .map((definition) => definition.property);
-    if (ownedProperties.length === 0) {
-      return;
-    }
-    const { references } = partitionKeyframeRemovalReferences({
-      properties: ownedProperties,
-      styles,
-      styleSources,
-      rootLocalStyleSourceIds,
-      breakpoints,
-      styleSourceId: styleSourceSelector.styleSourceId,
-      selectedBreakpointId: selectedBreakpoint.id,
-    });
-
-    if (references.length > 0) {
-      setPendingRemoval({
-        action: "reset",
-        properties: ownedProperties,
-        references,
-      });
-      return;
-    }
-    removeKeyframes(ownedProperties);
+    requestKeyframeRemoval("reset", ownedProperties);
   };
 
   const handleRename = (oldName: string, newName: string): boolean => {
@@ -618,32 +628,7 @@ const KeyframesSection = () => {
   };
 
   const handleDelete = (definition: GlobalKeyframe) => {
-    if (
-      effectiveReadonly ||
-      selectedBreakpoint === undefined ||
-      styleSourceSelector === undefined
-    ) {
-      return;
-    }
-    const { referencedProperties, references } =
-      partitionKeyframeRemovalReferences({
-        properties: [definition.property],
-        styles,
-        styleSources,
-        rootLocalStyleSourceIds,
-        breakpoints,
-        styleSourceId: styleSourceSelector.styleSourceId,
-        selectedBreakpointId: selectedBreakpoint.id,
-      });
-    if (referencedProperties.length > 0) {
-      setPendingRemoval({
-        action: "delete",
-        properties: referencedProperties,
-        references,
-      });
-      return;
-    }
-    removeKeyframes([definition.property]);
+    requestKeyframeRemoval("delete", [definition.property]);
   };
 
   const removeKeyframes = (properties: KeyframesProperty[]) => {

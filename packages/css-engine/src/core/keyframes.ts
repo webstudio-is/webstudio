@@ -5,6 +5,7 @@ import type {
   KeyframesValue,
   StyleValue,
 } from "../schema";
+import { decodeCssEscape, isCssWhitespace, readCssString } from "./css-lex";
 import { hyphenateProperty } from "./to-property";
 
 export const KEYFRAMES_PROPERTY_PREFIX = "@keyframes ";
@@ -171,57 +172,6 @@ export const serializeKeyframesValue = (
     .join(" ");
 };
 
-const isCssWhitespace = (char: string): boolean =>
-  char === " " ||
-  char === "\t" ||
-  char === "\n" ||
-  char === "\r" ||
-  char === "\f";
-
-const decodeCssEscape = (
-  input: string,
-  backslashIndex: number
-): { char: string; nextIndex: number } | undefined => {
-  if (backslashIndex + 1 >= input.length) {
-    return undefined;
-  }
-  const next = input[backslashIndex + 1];
-  if (next === "\n" || next === "\r" || next === "\f") {
-    return undefined;
-  }
-  if (/^[0-9a-fA-F]$/.test(next)) {
-    let index = backslashIndex + 2;
-    let hexCount = 1;
-    while (
-      index < input.length &&
-      hexCount < 6 &&
-      /^[0-9a-fA-F]$/.test(input[index])
-    ) {
-      index += 1;
-      hexCount += 1;
-    }
-    const codePoint = Number.parseInt(
-      input.slice(backslashIndex + 1, index),
-      16
-    );
-    if (index < input.length && isCssWhitespace(input[index])) {
-      if (input[index] === "\r" && input[index + 1] === "\n") {
-        index += 2;
-      } else {
-        index += 1;
-      }
-    }
-    const char =
-      codePoint === 0 ||
-      codePoint > 0x10ffff ||
-      (codePoint >= 0xd800 && codePoint <= 0xdfff)
-        ? "\uFFFD"
-        : String.fromCodePoint(codePoint);
-    return { char, nextIndex: index };
-  }
-  return { char: next, nextIndex: backslashIndex + 2 };
-};
-
 const skipCssWhitespaceAndComments = (
   input: string,
   startIndex: number
@@ -264,48 +214,15 @@ export const parseAnimationNameList = (input: string): string[] | undefined => {
   while (index < input.length) {
     const char = input[index];
     if (char === '"' || char === "'") {
-      const quote = char;
-      index += 1;
-      let value = "";
-      let closed = false;
-      while (index < input.length) {
-        const current = input[index];
-        if (current === "\\") {
-          const next = input[index + 1];
-          if (next === "\r" && input[index + 2] === "\n") {
-            index += 3;
-            continue;
-          }
-          if (next === "\n" || next === "\r" || next === "\f") {
-            index += 2;
-            continue;
-          }
-          const decoded = decodeCssEscape(input, index);
-          if (decoded === undefined) {
-            return undefined;
-          }
-          value += decoded.char;
-          index = decoded.nextIndex;
-          continue;
-        }
-        if (current === quote) {
-          index += 1;
-          closed = true;
-          break;
-        }
-        if (current === "\n" || current === "\r" || current === "\f") {
-          return undefined;
-        }
-        value += current;
-        index += 1;
-      }
-      if (!closed) {
+      const parsedString = readCssString(input, index);
+      if (
+        parsedString === undefined ||
+        isValidKeyframesName(parsedString.value) === false
+      ) {
         return undefined;
       }
-      if (isValidKeyframesName(value) === false) {
-        return undefined;
-      }
-      names.push(value);
+      index = parsedString.nextIndex;
+      names.push(parsedString.value);
     } else {
       let value = "";
       while (index < input.length) {

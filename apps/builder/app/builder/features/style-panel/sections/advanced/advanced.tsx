@@ -37,7 +37,7 @@ import {
   publishStyleUpdates,
   resetEphemeralStyles,
 } from "../../shared/use-style-data";
-import { useComputedStyles } from "../../shared/model";
+import { getRootKeyframeNames, useComputedStyles } from "../../shared/model";
 import { getDots } from "../../shared/style-section";
 import {
   $rootKeyframeDeclarations,
@@ -69,7 +69,6 @@ import {
   type ApplyKeyframesChanges,
 } from "./keyframes-css";
 import {
-  getAllRootKeyframeNames,
   KeyframeRemovalDialog,
   partitionKeyframeRemovalReferences,
   renameGlobalKeyframeAcrossProject,
@@ -305,10 +304,11 @@ export const Section = () => {
       const matchedRemoved = new Set<KeyframesProperty>();
 
       if (addedProperties.length > 0) {
-        const allRootKeyframeNames = getAllRootKeyframeNames(
+        const allRootKeyframeNames = getRootKeyframeNames(
           currentStyles,
           rootLocalStyleSourceIds,
-          breakpoints
+          breakpoints,
+          { includeHidden: true }
         );
 
         // Pair removed + added global keyframes into project-wide renames only when
@@ -319,30 +319,34 @@ export const Section = () => {
             allRootKeyframeNames.has(getKeyframesName(property)) === false
         );
 
-        const removedBySerializedValue = new Map<string, KeyframesProperty[]>();
-        for (const oldProperty of removedProperties) {
-          const oldValue =
-            keyframeChanges.initialParsedKeyframes.get(oldProperty) ??
-            keyframeChanges.oldKeyframes.get(oldProperty);
-          if (oldValue === undefined) {
-            continue;
+        const groupBySerializedValue = (
+          properties: KeyframesProperty[],
+          getValue: (property: KeyframesProperty) => KeyframesValue | undefined
+        ) => {
+          const grouped = new Map<string, KeyframesProperty[]>();
+          for (const property of properties) {
+            const value = getValue(property);
+            if (value === undefined) {
+              continue;
+            }
+            const serialized = toValue(value);
+            const list = grouped.get(serialized) ?? [];
+            list.push(property);
+            grouped.set(serialized, list);
           }
-          const serialized = toValue(oldValue);
-          const list = removedBySerializedValue.get(serialized) ?? [];
-          list.push(oldProperty);
-          removedBySerializedValue.set(serialized, list);
-        }
-        const addedBySerializedValue = new Map<string, KeyframesProperty[]>();
-        for (const newProperty of remainingAdded) {
-          const value = keyframeChanges.newKeyframes.get(newProperty);
-          if (value === undefined) {
-            continue;
-          }
-          const serialized = toValue(value);
-          const list = addedBySerializedValue.get(serialized) ?? [];
-          list.push(newProperty);
-          addedBySerializedValue.set(serialized, list);
-        }
+          return grouped;
+        };
+
+        const removedBySerializedValue = groupBySerializedValue(
+          removedProperties,
+          (property) =>
+            keyframeChanges.initialParsedKeyframes.get(property) ??
+            keyframeChanges.oldKeyframes.get(property)
+        );
+        const addedBySerializedValue = groupBySerializedValue(
+          remainingAdded,
+          (property) => keyframeChanges.newKeyframes.get(property)
+        );
         for (const [serialized, oldList] of removedBySerializedValue) {
           const newList = addedBySerializedValue.get(serialized);
           if (oldList.length === 1 && newList?.length === 1) {
@@ -560,6 +564,18 @@ export const Section = () => {
     $ephemeralStyles.set(ephemeralStyles);
   };
 
+  const sharedEditorProps = {
+    declarations: blockDeclarations,
+    keyframes: blockKeyframes,
+    globalKeyframes: visibleAdvancedGlobalKeyframes,
+    keyframeSourceDeclarations: rootKeyframeDeclarations,
+    allowGlobalKeyframes,
+    sourceDeclarations: visibleAdvancedStyleDeclarations,
+    readonly: isReadonly,
+    onApplyDocument: handleApplyDocument,
+    onPreviewDocument: handlePreviewDocument,
+  };
+
   return (
     <>
       <AdvancedStyleSection
@@ -607,16 +623,8 @@ export const Section = () => {
         {selectedInstanceKey !== undefined && (
           <StyleBlockEditor
             key={`${selectionKey}:${editorSyncVersion}`}
+            {...sharedEditorProps}
             inline
-            declarations={blockDeclarations}
-            keyframes={blockKeyframes}
-            globalKeyframes={visibleAdvancedGlobalKeyframes}
-            keyframeSourceDeclarations={rootKeyframeDeclarations}
-            allowGlobalKeyframes={allowGlobalKeyframes}
-            sourceDeclarations={visibleAdvancedStyleDeclarations}
-            readonly={isReadonly}
-            onApplyDocument={handleApplyDocument}
-            onPreviewDocument={handlePreviewDocument}
             onMaximize={openStyleBlockEditor}
             searchStickyTop={theme.spacing[14]}
           />
@@ -625,15 +633,7 @@ export const Section = () => {
       {selectedInstanceKey !== undefined && (
         <StyleBlockEditor
           key={`${selectionKey}:${editorSyncVersion}`}
-          declarations={blockDeclarations}
-          keyframes={blockKeyframes}
-          globalKeyframes={visibleAdvancedGlobalKeyframes}
-          keyframeSourceDeclarations={rootKeyframeDeclarations}
-          allowGlobalKeyframes={allowGlobalKeyframes}
-          sourceDeclarations={visibleAdvancedStyleDeclarations}
-          readonly={isReadonly}
-          onApplyDocument={handleApplyDocument}
-          onPreviewDocument={handlePreviewDocument}
+          {...sharedEditorProps}
           open={editorOpenFor?.selectionKey === selectionKey}
           onOpenChange={(open) =>
             $styleBlockEditorOpenFor.set(

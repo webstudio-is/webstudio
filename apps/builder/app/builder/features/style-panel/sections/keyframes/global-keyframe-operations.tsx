@@ -26,7 +26,6 @@ import {
   collectGlobalKeyframeUsage,
   collectInstanceIdsByStyleSourceId,
   hasFallbackGlobalKeyframeDefinition,
-  isKeyframesDecl,
 } from "@webstudio-is/project-build/runtime";
 import { $ephemeralStyles } from "~/canvas/stores";
 import { executeRuntimeMutation } from "~/shared/instance-utils/data";
@@ -88,24 +87,6 @@ const getKeyframeReferences = (
     instanceIdsByStyleSourceId,
   });
   return { name, count, instanceIds };
-};
-
-export const getAllRootKeyframeNames = (
-  styles: ReadonlyMap<string, StyleDecl>,
-  rootLocalStyleSourceIds: ReadonlySet<string>,
-  breakpoints: ReadonlyMap<string, Breakpoint>
-): Set<string> => {
-  const names = new Set<string>();
-  for (const styleDecl of styles.values()) {
-    if (
-      rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
-      breakpoints.has(styleDecl.breakpointId) &&
-      isKeyframesDecl(styleDecl)
-    ) {
-      names.add(getKeyframesName(styleDecl.property));
-    }
-  }
-  return names;
 };
 
 export const partitionKeyframeRemovalReferences = ({

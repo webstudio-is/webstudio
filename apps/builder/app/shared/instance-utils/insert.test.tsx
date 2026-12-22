@@ -1401,63 +1401,125 @@ describe("insert webstudio component at", () => {
     }
   });
 
-  test("prompts on differing Radix Global Root keyframes and applies cancel, ours, theirs, and keepBoth", async () => {
-    const customFadeIn = {
-      styleSourceId: "root-local",
-      breakpointId: "base",
-      property: "@keyframes fade-in" as const,
-      value: {
-        type: "keyframes" as const,
-        value: [
-          {
-            offset: 0,
-            styles: {
-              opacity: {
-                type: "unit" as const,
-                unit: "number" as const,
-                value: 0.25,
-              },
-            },
+  const createFadeKeyframes = (from: number, to: number) => ({
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: {
+            type: "unit" as const,
+            unit: "number" as const,
+            value: from,
           },
-          {
-            offset: 1,
-            styles: {
-              opacity: {
-                type: "unit" as const,
-                unit: "number" as const,
-                value: 1,
-              },
-            },
-          },
-        ],
+        },
       },
-    };
+      {
+        offset: 1,
+        styles: {
+          opacity: {
+            type: "unit" as const,
+            unit: "number" as const,
+            value: to,
+          },
+        },
+      },
+    ],
+  });
+
+  const createCustomFadeInDecl = (breakpointId = "base"): StyleDecl => ({
+    styleSourceId: "root-local",
+    breakpointId,
+    property: "@keyframes fade-in",
+    value: createFadeKeyframes(0.25, 1),
+  });
+
+  const setupRootKeyframeScenario = ({
+    projectId,
+    resetPage = false,
+    instances,
+    breakpoints = new Map([["base", { id: "base", label: "Base" }]]),
+    extraStyleSources = [],
+    extraStyleSourceSelections = [],
+    styles,
+    resetHistory = false,
+  }: {
+    projectId?: string;
+    resetPage?: boolean;
+    instances?: WebstudioData["instances"];
+    breakpoints?: WebstudioData["breakpoints"];
+    extraStyleSources?: Array<
+      [
+        string,
+        WebstudioData["styleSources"] extends Map<string, infer V> ? V : never,
+      ]
+    >;
+    extraStyleSourceSelections?: Array<
+      [
+        string,
+        WebstudioData["styleSourceSelections"] extends Map<string, infer V>
+          ? V
+          : never,
+      ]
+    >;
+    styles: StyleDecl[];
+    resetHistory?: boolean;
+  }) => {
+    if (projectId !== undefined) {
+      $project.set({ id: projectId } as Project);
+    }
+    if (resetPage) {
+      $pages.set(
+        createDefaultPages({
+          homePageId: "homePageId",
+          rootInstanceId: "bodyId",
+        })
+      );
+      selectPage("homePageId");
+    }
+    if (instances !== undefined) {
+      $instances.set(instances);
+    }
+    $breakpoints.set(breakpoints);
+    $styleSources.set(
+      new Map([
+        ["root-local", { type: "local", id: "root-local" }],
+        ...extraStyleSources,
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+        ...extraStyleSourceSelections,
+      ])
+    );
+    $styles.set(
+      new Map(styles.map((style) => [getStyleDeclKey(style), style]))
+    );
+    if (resetHistory) {
+      serverSyncStore.transactionManager.currentStack = [];
+      serverSyncStore.transactionManager.undoneStack = [];
+      serverSyncStore.popAll();
+    }
+  };
+
+  test("prompts on differing Radix Global Root keyframes and applies cancel, ours, theirs, and keepBoth", async () => {
+    const customFadeIn = createCustomFadeInDecl();
     const setupCustomFadeIn = () => {
-      $instances.set(
-        new Map([
+      $props.set(new Map());
+      setupRootKeyframeScenario({
+        instances: new Map([
           [
             "bodyId",
             { type: "instance", id: "bodyId", component: "Body", children: [] },
           ],
-        ])
-      );
-      $props.set(new Map());
-      $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
-      $styleSources.set(
-        new Map([["root-local", { type: "local", id: "root-local" }]])
-      );
-      $styleSourceSelections.set(
-        new Map([
-          [
-            ROOT_INSTANCE_ID,
-            { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
-          ],
-        ])
-      );
-      $styles.set(new Map([[getStyleDeclKey(customFadeIn), customFadeIn]]));
-      serverSyncStore.transactionManager.currentStack = [];
-      serverSyncStore.transactionManager.undoneStack = [];
-      serverSyncStore.popAll();
+        ]),
+        styles: [customFadeIn],
+        resetHistory: true,
+      });
     };
 
     const restoreApi = builderApiTesting.useLocalApi();
@@ -1577,49 +1639,7 @@ describe("insert webstudio component at", () => {
   });
 
   test("rejects disallowed MDX insertion without opening the keyframe conflict dialog", async () => {
-    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
-    $styleSources.set(
-      new Map([["root-local", { type: "local", id: "root-local" }]])
-    );
-    $styleSourceSelections.set(
-      new Map([
-        [
-          ROOT_INSTANCE_ID,
-          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
-        ],
-      ])
-    );
-    const customFadeIn = {
-      styleSourceId: "root-local",
-      breakpointId: "base",
-      property: "@keyframes fade-in" as const,
-      value: {
-        type: "keyframes" as const,
-        value: [
-          {
-            offset: 0,
-            styles: {
-              opacity: {
-                type: "unit" as const,
-                unit: "number" as const,
-                value: 0.25,
-              },
-            },
-          },
-          {
-            offset: 1,
-            styles: {
-              opacity: {
-                type: "unit" as const,
-                unit: "number" as const,
-                value: 1,
-              },
-            },
-          },
-        ],
-      },
-    };
-    $styles.set(new Map([[getStyleDeclKey(customFadeIn), customFadeIn]]));
+    setupRootKeyframeScenario({ styles: [createCustomFadeInDecl()] });
     const instances = $instances.get();
     instances.get("bodyId")!.children = [{ type: "id", value: "block" }];
     instances.set("block", {
@@ -1674,23 +1694,6 @@ describe("insert webstudio component at", () => {
   });
 
   test("renders incoming Base breakpoint label instead of raw base in component insertion conflict dialog", async () => {
-    const customFadeInValue: StyleDecl["value"] = {
-      type: "keyframes",
-      value: [
-        {
-          offset: 0,
-          styles: {
-            opacity: { type: "unit", unit: "number", value: 0.25 },
-          },
-        },
-        {
-          offset: 1,
-          styles: {
-            opacity: { type: "unit", unit: "number", value: 1 },
-          },
-        },
-      ],
-    };
     const restoreApi = builderApiTesting.useLocalApi();
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -1705,34 +1708,17 @@ describe("insert webstudio component at", () => {
       breakpoints: WebstudioData["breakpoints"];
       existingBreakpointId: string;
     }) => {
-      const existingStyle: StyleDecl = {
-        styleSourceId: "root-local",
-        breakpointId: existingBreakpointId,
-        property: "@keyframes fade-in",
-        value: customFadeInValue,
-      };
-      $instances.set(
-        new Map([
+      $props.set(new Map());
+      setupRootKeyframeScenario({
+        instances: new Map([
           [
             "bodyId",
             { type: "instance", id: "bodyId", component: "Body", children: [] },
           ],
-        ])
-      );
-      $props.set(new Map());
-      $breakpoints.set(breakpoints);
-      $styleSources.set(
-        new Map([["root-local", { type: "local", id: "root-local" }]])
-      );
-      $styleSourceSelections.set(
-        new Map([
-          [
-            ROOT_INSTANCE_ID,
-            { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
-          ],
-        ])
-      );
-      $styles.set(new Map([[getStyleDeclKey(existingStyle), existingStyle]]));
+        ]),
+        breakpoints,
+        styles: [createCustomFadeInDecl(existingBreakpointId)],
+      });
       act(() => {
         root.render(createElement(RootStyleConflictDialog));
       });
@@ -1796,47 +1782,12 @@ describe("insert webstudio component at", () => {
   });
 
   test("aborts Radix insertion when project, page, or target parent changes while dialog is open", async () => {
-    const customFadeIn = {
-      styleSourceId: "root-local",
-      breakpointId: "base",
-      property: "@keyframes fade-in" as const,
-      value: {
-        type: "keyframes" as const,
-        value: [
-          {
-            offset: 0,
-            styles: {
-              opacity: {
-                type: "unit" as const,
-                unit: "number" as const,
-                value: 0.25,
-              },
-            },
-          },
-          {
-            offset: 1,
-            styles: {
-              opacity: {
-                type: "unit" as const,
-                unit: "number" as const,
-                value: 1,
-              },
-            },
-          },
-        ],
-      },
-    };
-    const setupScenario = () => {
-      $project.set({ id: "project-1" } as Project);
-      $pages.set(
-        createDefaultPages({
-          homePageId: "homePageId",
-          rootInstanceId: "bodyId",
-        })
-      );
-      selectPage("homePageId");
-      $instances.set(
-        new Map([
+    const customFadeIn = createCustomFadeInDecl();
+    const setupScenario = () =>
+      setupRootKeyframeScenario({
+        projectId: "project-1",
+        resetPage: true,
+        instances: new Map([
           [
             "bodyId",
             {
@@ -1850,22 +1801,9 @@ describe("insert webstudio component at", () => {
             "boxId",
             { type: "instance", id: "boxId", component: "Box", children: [] },
           ],
-        ])
-      );
-      $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
-      $styleSources.set(
-        new Map([["root-local", { type: "local", id: "root-local" }]])
-      );
-      $styleSourceSelections.set(
-        new Map([
-          [
-            ROOT_INSTANCE_ID,
-            { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
-          ],
-        ])
-      );
-      $styles.set(new Map([[getStyleDeclKey(customFadeIn), customFadeIn]]));
-    };
+        ]),
+        styles: [customFadeIn],
+      });
 
     const restoreApi = builderApiTesting.useLocalApi();
     const dialogSpy = vi.spyOn(
@@ -1983,45 +1921,16 @@ describe("insert webstudio component at", () => {
   });
 
   test("preserves pre-existing component animation references when Keep both renames incoming Radix keyframes", async () => {
-    const customFadeIn = {
-      styleSourceId: "root-local",
-      breakpointId: "base",
-      property: "@keyframes fade-in" as const,
-      value: {
-        type: "keyframes" as const,
-        value: [
-          {
-            offset: 0,
-            styles: {
-              opacity: {
-                type: "unit" as const,
-                unit: "number" as const,
-                value: 0.25,
-              },
-            },
-          },
-          {
-            offset: 1,
-            styles: {
-              opacity: {
-                type: "unit" as const,
-                unit: "number" as const,
-                value: 1,
-              },
-            },
-          },
-        ],
-      },
-    };
-    const existingAnimatedDecl = {
+    const customFadeIn = createCustomFadeInDecl();
+    const existingAnimatedDecl: StyleDecl = {
       styleSourceId: "existing-box-local",
       breakpointId: "base",
-      property: "animationName" as const,
-      value: { type: "unparsed" as const, value: "fade-in" },
+      property: "animationName",
+      value: { type: "unparsed", value: "fade-in" },
     };
 
-    $instances.set(
-      new Map([
+    setupRootKeyframeScenario({
+      instances: new Map([
         [
           "bodyId",
           {
@@ -2040,21 +1949,11 @@ describe("insert webstudio component at", () => {
             children: [],
           },
         ],
-      ])
-    );
-    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
-    $styleSources.set(
-      new Map([
-        ["root-local", { type: "local", id: "root-local" }],
+      ]),
+      extraStyleSources: [
         ["existing-box-local", { type: "local", id: "existing-box-local" }],
-      ])
-    );
-    $styleSourceSelections.set(
-      new Map([
-        [
-          ROOT_INSTANCE_ID,
-          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
-        ],
+      ],
+      extraStyleSourceSelections: [
         [
           "existingAnimatedBox",
           {
@@ -2062,14 +1961,9 @@ describe("insert webstudio component at", () => {
             values: ["existing-box-local"],
           },
         ],
-      ])
-    );
-    $styles.set(
-      new Map<string, StyleDecl>([
-        [getStyleDeclKey(customFadeIn), customFadeIn],
-        [getStyleDeclKey(existingAnimatedDecl), existingAnimatedDecl],
-      ])
-    );
+      ],
+      styles: [customFadeIn, existingAnimatedDecl],
+    });
 
     const restoreApi = builderApiTesting.useLocalApi();
     const dialogSpy = vi
@@ -2122,36 +2016,6 @@ describe("insert webstudio component at", () => {
   test("does not open conflict dialog or commit on read-only page templates", async () => {
     const previousBuilderMode = $builderMode.get();
     const previousAuthPermit = $authPermit.get();
-    const customFadeIn = {
-      styleSourceId: "root-local",
-      breakpointId: "base",
-      property: "@keyframes fade-in" as const,
-      value: {
-        type: "keyframes" as const,
-        value: [
-          {
-            offset: 0,
-            styles: {
-              opacity: {
-                type: "unit" as const,
-                unit: "number" as const,
-                value: 0.25,
-              },
-            },
-          },
-          {
-            offset: 1,
-            styles: {
-              opacity: {
-                type: "unit" as const,
-                unit: "number" as const,
-                value: 1,
-              },
-            },
-          },
-        ],
-      },
-    };
     const pages = createDefaultPages({
       homePageId: "homePageId",
       rootInstanceId: "homeBodyId",
@@ -2171,27 +2035,15 @@ describe("insert webstudio component at", () => {
     ]);
     $pages.set(pages);
     selectPage("templatePageId");
-    $instances.set(
-      new Map([
+    setupRootKeyframeScenario({
+      instances: new Map([
         [
           "bodyId",
           { type: "instance", id: "bodyId", component: "Body", children: [] },
         ],
-      ])
-    );
-    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
-    $styleSources.set(
-      new Map([["root-local", { type: "local", id: "root-local" }]])
-    );
-    $styleSourceSelections.set(
-      new Map([
-        [
-          ROOT_INSTANCE_ID,
-          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
-        ],
-      ])
-    );
-    $styles.set(new Map([[getStyleDeclKey(customFadeIn), customFadeIn]]));
+      ]),
+      styles: [createCustomFadeInDecl()],
+    });
 
     const restoreApi = builderApiTesting.useLocalApi();
     const dialogSpy = vi.spyOn(
@@ -2235,60 +2087,24 @@ describe("insert webstudio component at", () => {
   });
 
   test("re-prompts when conflicting Global Root keyframes change while dialog is open, ignores unrelated keyframes, and aborts when dialog is unavailable", async () => {
-    const createFadeKeyframes = (from: number, to: number) => ({
-      type: "keyframes" as const,
-      value: [
-        {
-          offset: 0,
-          styles: {
-            opacity: {
-              type: "unit" as const,
-              unit: "number" as const,
-              value: from,
-            },
-          },
-        },
-        {
-          offset: 1,
-          styles: {
-            opacity: {
-              type: "unit" as const,
-              unit: "number" as const,
-              value: to,
-            },
-          },
-        },
-      ],
-    });
-    const customFadeIn = {
+    const customFadeIn = createCustomFadeInDecl();
+    const customFadeOut: StyleDecl = {
       styleSourceId: "root-local",
       breakpointId: "base",
-      property: "@keyframes fade-in" as const,
-      value: createFadeKeyframes(0.25, 1),
-    };
-    const customFadeOut = {
-      styleSourceId: "root-local",
-      breakpointId: "base",
-      property: "@keyframes fade-out" as const,
+      property: "@keyframes fade-out",
       value: createFadeKeyframes(0.8, 0),
     };
-    const unrelatedSpin = {
+    const unrelatedSpin: StyleDecl = {
       styleSourceId: "root-local",
       breakpointId: "base",
-      property: "@keyframes spin" as const,
+      property: "@keyframes spin",
       value: createFadeKeyframes(0.1, 0.9),
     };
-    const setupScenario = () => {
-      $project.set({ id: "project-1" } as Project);
-      $pages.set(
-        createDefaultPages({
-          homePageId: "homePageId",
-          rootInstanceId: "bodyId",
-        })
-      );
-      selectPage("homePageId");
-      $instances.set(
-        new Map([
+    const setupScenario = () =>
+      setupRootKeyframeScenario({
+        projectId: "project-1",
+        resetPage: true,
+        instances: new Map([
           [
             "bodyId",
             {
@@ -2298,22 +2114,9 @@ describe("insert webstudio component at", () => {
               children: [],
             },
           ],
-        ])
-      );
-      $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
-      $styleSources.set(
-        new Map([["root-local", { type: "local", id: "root-local" }]])
-      );
-      $styleSourceSelections.set(
-        new Map([
-          [
-            ROOT_INSTANCE_ID,
-            { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
-          ],
-        ])
-      );
-      $styles.set(new Map([[getStyleDeclKey(customFadeIn), customFadeIn]]));
-    };
+        ]),
+        styles: [customFadeIn],
+      });
 
     const restoreApi = builderApiTesting.useLocalApi();
     const dialogSpy = vi.spyOn(
