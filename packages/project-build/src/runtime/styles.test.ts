@@ -8812,4 +8812,128 @@ describe("updateStyleDeclarations CSS-string support", () => {
       );
     }
   });
+
+  test("listGlobalKeyframes, renameGlobalKeyframes, and deleteGlobalKeyframes track and update Animation Group keyframeName references", () => {
+    const breakpoints = new Map([["base", { id: "base", label: "Base" }]]);
+    const styleSources = new Map([
+      ["root-local", { id: "root-local", type: "local" as const }],
+    ]);
+    const styleSourceSelections = new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+    ]);
+    const fadeDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-in" as const,
+      value: {
+        type: "keyframes" as const,
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 0,
+              },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 1,
+              },
+            },
+          },
+        ],
+      },
+    };
+    const styles = new Map([[getStyleDeclKey(fadeDecl), fadeDecl]]);
+    const props = new Map([
+      [
+        "anim-prop-1",
+        {
+          id: "anim-prop-1",
+          instanceId: "anim-group-1",
+          name: "action",
+          type: "animationAction" as const,
+          value: {
+            type: "view" as const,
+            animations: [
+              {
+                keyframeName: "fade-in",
+                timing: { fill: "both" as const },
+                keyframes: [],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    const state = {
+      breakpoints,
+      styleSources,
+      styleSourceSelections,
+      styles,
+      props,
+      instances: new Map(),
+    };
+
+    const listed = listGlobalKeyframes(state, { withUsage: true });
+    expect(listed.keyframes).toEqual([
+      expect.objectContaining({
+        name: "fade-in",
+        usage: {
+          count: 1,
+          styleSourceIds: [],
+          instanceIds: ["anim-group-1"],
+        },
+      }),
+    ]);
+
+    expect(() => deleteGlobalKeyframes(state, { names: ["fade-in"] })).toThrow(
+      /still referenced/
+    );
+
+    const renamed = renameGlobalKeyframes(state, {
+      oldName: "fade-in",
+      newName: "fade-up",
+    });
+    expect(renamed.result).toEqual(
+      expect.objectContaining({
+        oldName: "fade-in",
+        newName: "fade-up",
+        propIds: ["anim-prop-1"],
+        referenceCount: 1,
+      })
+    );
+    expect(renamed.invalidatesNamespaces).toEqual(["styles", "props"]);
+    expect(renamed.payload).toEqual(
+      expect.arrayContaining([
+        {
+          namespace: "props",
+          patches: [
+            {
+              op: "replace",
+              path: ["anim-prop-1"],
+              value: expect.objectContaining({
+                id: "anim-prop-1",
+                value: expect.objectContaining({
+                  animations: [
+                    expect.objectContaining({ keyframeName: "fade-up" }),
+                  ],
+                }),
+              }),
+            },
+          ],
+        },
+      ])
+    );
+  });
 });

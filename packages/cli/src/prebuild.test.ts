@@ -9297,4 +9297,165 @@ export const createManagedFormResourceFetch = () => {
       });
     }
   });
+
+  test("exports breakpoint conditions and Global Root keyframes across breakpoints for Animation Group runtime", async () => {
+    const baseData = createSiteData();
+    const data = {
+      ...baseData,
+      build: {
+        ...baseData.build,
+        breakpoints: [
+          ...baseData.build.breakpoints,
+          ["base", { id: "base", label: "Base" }],
+          [
+            "bare-hover",
+            { id: "bare-hover", label: "Hover", condition: "hover:hover" },
+          ],
+          [
+            "coarse-bp",
+            {
+              id: "coarse-bp",
+              label: "Coarse",
+              condition: "(pointer: coarse)",
+            },
+          ],
+          ["mobile-bp", { id: "mobile-bp", label: "Mobile", maxWidth: 767 }],
+        ],
+        styleSources: [
+          ...baseData.build.styleSources,
+          ["root-local-kf", { id: "root-local-kf", type: "local" as const }],
+        ],
+        styleSourceSelections: [
+          ...baseData.build.styleSourceSelections,
+          [":root", { instanceId: ":root", values: ["root-local-kf"] }],
+        ],
+        styles: [
+          ...baseData.build.styles,
+          [
+            "root-local-kf:base:@keyframes fadeIn:",
+            {
+              styleSourceId: "root-local-kf",
+              breakpointId: "base",
+              property: "@keyframes fadeIn",
+              value: {
+                type: "keyframes" as const,
+                value: [
+                  {
+                    offset: 0,
+                    styles: {
+                      opacity: {
+                        type: "unit" as const,
+                        unit: "number" as const,
+                        value: 0,
+                      },
+                      "animation-timing-function": {
+                        type: "keyword" as const,
+                        value: "ease-in",
+                      },
+                    },
+                  },
+                  {
+                    offset: 1,
+                    styles: {
+                      opacity: {
+                        type: "unit" as const,
+                        unit: "number" as const,
+                        value: 1,
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          [
+            "root-local-kf:coarse-bp:@keyframes fadeIn:",
+            {
+              styleSourceId: "root-local-kf",
+              breakpointId: "coarse-bp",
+              property: "@keyframes fadeIn",
+              value: {
+                type: "keyframes" as const,
+                value: [
+                  {
+                    offset: 0,
+                    styles: {
+                      opacity: {
+                        type: "unit" as const,
+                        unit: "number" as const,
+                        value: 0.4,
+                      },
+                    },
+                  },
+                  {
+                    offset: 1,
+                    styles: {
+                      opacity: {
+                        type: "unit" as const,
+                        unit: "number" as const,
+                        value: 1,
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          [
+            "root-local-kf:mobile-bp:@keyframes fadeIn:",
+            {
+              styleSourceId: "root-local-kf",
+              breakpointId: "mobile-bp",
+              property: "@keyframes fadeIn",
+              value: {
+                type: "keyframes" as const,
+                hidden: true,
+                value: [
+                  {
+                    offset: 0,
+                    styles: {
+                      opacity: {
+                        type: "unit" as const,
+                        unit: "number" as const,
+                        value: 0.9,
+                      },
+                    },
+                  },
+                  {
+                    offset: 1,
+                    styles: {
+                      opacity: {
+                        type: "unit" as const,
+                        unit: "number" as const,
+                        value: 1,
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        ],
+      },
+    };
+
+    await writeFile(".webstudio/data.json", JSON.stringify(data));
+    await prebuild({ assets: false, template: ["defaults"] });
+
+    const generatedClient = await readFile(
+      "app/__generated__/_index.tsx",
+      "utf8"
+    );
+    expect(generatedClient).toContain('"condition":"all and (hover:hover)"');
+    expect(generatedClient).toContain('"condition":"(pointer: coarse)"');
+    expect(generatedClient).toContain("export const keyframes = ");
+    expect(generatedClient).toContain('"fadeIn"');
+    expect(generatedClient).toContain('"easing":"ease-in"');
+    expect(generatedClient).toContain('"coarse-bp"');
+    // Hidden mobile override is omitted from exported keyframes
+    expect(generatedClient).not.toContain('"value":0.9');
+
+    const routeTemplate = await readFile("app/routes/_index.tsx", "utf8");
+    expect(routeTemplate).toContain("keyframes");
+  });
 });

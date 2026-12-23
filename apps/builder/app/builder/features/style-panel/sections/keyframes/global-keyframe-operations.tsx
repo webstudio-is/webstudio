@@ -82,6 +82,7 @@ const getKeyframeReferences = (
   const { count, instanceIds } = collectGlobalKeyframeUsage({
     name,
     styles: styles.values(),
+    props: $props.get().values(),
     styleSources,
     breakpoints,
     instanceIdsByStyleSourceId,

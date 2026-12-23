@@ -3284,4 +3284,156 @@ describe("keyframes", () => {
       ).toEqual({ type: "keyword", value: "crimson" });
     }
   });
+
+  test("extractWebstudioFragment includes Global Root keyframes referenced by Animation Group keyframeName and keepBoth rewrites prop references", () => {
+    const sourceData = renderData(
+      <Body ws:id="bodyId">
+        <Box ws:id="animGroupId"></Box>
+      </Body>
+    );
+    const baseBreakpointId = Array.from(sourceData.breakpoints.keys())[0];
+    sourceData.styleSources.set("src-root-local", {
+      id: "src-root-local",
+      type: "local",
+    });
+    sourceData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["src-root-local"],
+    });
+    const sourceKeyframeDecl = {
+      styleSourceId: "src-root-local",
+      breakpointId: baseBreakpointId,
+      property: "@keyframes fade-in" as const,
+      value: {
+        type: "keyframes" as const,
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 0,
+              },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 1,
+              },
+            },
+          },
+        ],
+      },
+    };
+    sourceData.styles.set(
+      getStyleDeclKey(sourceKeyframeDecl),
+      sourceKeyframeDecl
+    );
+    sourceData.props.set("anim-action-prop", {
+      id: "anim-action-prop",
+      instanceId: "animGroupId",
+      name: "action",
+      type: "animationAction",
+      value: {
+        type: "view",
+        animations: [
+          {
+            keyframeName: "fade-in",
+            timing: { fill: "both" },
+            keyframes: [],
+          },
+        ],
+      },
+    });
+
+    const fragment = extractWebstudioFragment(sourceData, "animGroupId");
+    expect(
+      fragment.styles.some((style) => style.property === "@keyframes fade-in")
+    ).toBe(true);
+
+    const targetData = {
+      ...renderData(<Body ws:id="targetBodyId"></Body>),
+      pages: {
+        meta: {},
+        homePageId: "home",
+        rootFolderId: "root",
+        homePage: {
+          id: "home",
+          name: "Home",
+          path: "",
+          title: "Home",
+          meta: {},
+          rootInstanceId: "targetBodyId",
+        },
+        pages: new Map(),
+        folders: new Map(),
+      },
+    };
+    const targetBaseBp = Array.from(targetData.breakpoints.keys())[0];
+    targetData.styleSources.set("target-root-local", {
+      id: "target-root-local",
+      type: "local",
+    });
+    targetData.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["target-root-local"],
+    });
+    const targetKeyframeDecl = {
+      styleSourceId: "target-root-local",
+      breakpointId: targetBaseBp,
+      property: "@keyframes fade-in" as const,
+      value: {
+        type: "keyframes" as const,
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 0.3,
+              },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 1,
+              },
+            },
+          },
+        ],
+      },
+    };
+    targetData.styles.set(
+      getStyleDeclKey(targetKeyframeDecl),
+      targetKeyframeDecl
+    );
+
+    const resolved = resolveFragmentRootStyleConflicts({
+      fragment,
+      targetData,
+      resolution: "keepBoth",
+    });
+    expect(
+      resolved.styles.some((style) => style.property === "@keyframes fade-in-1")
+    ).toBe(true);
+    const resolvedActionProp = resolved.props.find(
+      (prop) => prop.type === "animationAction"
+    );
+    expect(resolvedActionProp).toBeDefined();
+    expect(
+      resolvedActionProp?.type === "animationAction"
+        ? resolvedActionProp.value.animations[0]?.keyframeName
+        : undefined
+    ).toBe("fade-in-1");
+  });
 });

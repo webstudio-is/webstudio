@@ -38,7 +38,7 @@ import {
   withoutHiddenFlag,
   type AnimationLonghandProperty,
 } from "./animation-layers";
-import { AnimationNameControl } from "./animation-name";
+import { AnimationNameControl } from "../../shared/keyframes/animation-name";
 
 const playbackPropertyRows: ReadonlyArray<{
   label: string;

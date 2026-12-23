@@ -23,8 +23,10 @@ import {
   type ViewAnimation,
   viewAnimation,
 } from "@webstudio-is/sdk";
+import { propertyDescriptions } from "@webstudio-is/css-data";
 import { toValue, type StyleValue } from "@webstudio-is/css-engine";
 import { Keyframes } from "~/builder/features/style-panel/shared/keyframes/animation-keyframes";
+import { AnimationNameControl } from "~/builder/features/style-panel/shared/keyframes/animation-name";
 import {
   EasingInput,
   ValidatedCssValueInput,
@@ -913,21 +915,46 @@ export const AnimationPanelContent = ({
         </Grid>
       </Grid>
 
-      <Keyframes
-        value={value.keyframes}
-        showEasing
-        getCssVars={() => $cssVarsMap.get()}
-        getAvailableVariables={() => $availableVariables.get()}
-        getAvailableUnitVariables={() => $availableUnitVariables.get()}
-        onChange={(keyframes, isEphemeral) => {
-          if (keyframes === undefined && isEphemeral) {
-            handleChange(undefined, true);
-            return;
-          }
-
-          handleChange({ ...value, keyframes }, isEphemeral);
+      <Grid
+        gap="2"
+        align="center"
+        css={{
+          paddingInline: theme.panel.paddingInline,
+          gridTemplateColumns: "1fr 1fr",
         }}
-      />
+      >
+        <FieldLabel description={propertyDescriptions.animationName}>
+          Keyframes
+        </FieldLabel>
+        <AnimationNameControl
+          keyframeName={value.keyframeName ?? "none"}
+          onSelectName={(keyframeName) => {
+            handleChange({ ...value, keyframeName }, false);
+          }}
+          onClearName={() => {
+            const { keyframeName: _removed, ...rest } = value;
+            handleChange(rest, false);
+          }}
+        />
+      </Grid>
+
+      {value.keyframeName === undefined && (
+        <Keyframes
+          value={value.keyframes}
+          showEasing
+          getCssVars={() => $cssVarsMap.get()}
+          getAvailableVariables={() => $availableVariables.get()}
+          getAvailableUnitVariables={() => $availableUnitVariables.get()}
+          onChange={(keyframes, isEphemeral) => {
+            if (keyframes === undefined && isEphemeral) {
+              handleChange(undefined, true);
+              return;
+            }
+
+            handleChange({ ...value, keyframes }, isEphemeral);
+          }}
+        />
+      )}
     </PanelContainer>
   );
 };

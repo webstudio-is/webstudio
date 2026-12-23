@@ -1,6 +1,7 @@
 import {
   hyphenateProperty,
   isKeyframesProperty,
+  isValidKeyframesName,
   styleValue,
   type StyleValue,
 } from "@webstudio-is/css-engine";
@@ -178,6 +179,12 @@ const baseAnimation = z.object({
   enabled: z
     .array(z.tuple([z.string().describe("breakpointId"), z.boolean()]))
     .optional(),
+  keyframeName: z
+    .string()
+    .describe(
+      "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes."
+    )
+    .optional(),
   keyframes: z.array(animationKeyframe),
 });
 
@@ -260,6 +267,11 @@ const trimmedEasingInput = z
   .transform((value) => value.trim())
   .optional();
 
+const trimmedKeyframeNameInput = z
+  .string()
+  .transform((value) => value.trim())
+  .optional();
+
 export const createAnimationActionInput = ({
   parseCssValue,
   isValidEasingValue,
@@ -285,18 +297,20 @@ export const createAnimationActionInput = ({
     styles: validatedKeyframeStylesInput,
   });
   const validatedScrollAnimationInput = scrollAnimation.extend({
+    keyframeName: trimmedKeyframeNameInput,
     timing: scrollAnimation.shape.timing
       .extend({ easing: trimmedEasingInput })
       .optional()
       .default({}),
-    keyframes: z.array(validatedKeyframeInput),
+    keyframes: z.array(validatedKeyframeInput).optional().default([]),
   });
   const validatedViewAnimationInput = viewAnimation.extend({
+    keyframeName: trimmedKeyframeNameInput,
     timing: viewAnimation.shape.timing
       .extend({ easing: trimmedEasingInput })
       .optional()
       .default({}),
-    keyframes: z.array(validatedKeyframeInput),
+    keyframes: z.array(validatedKeyframeInput).optional().default([]),
   });
 
   return z
@@ -309,10 +323,20 @@ export const createAnimationActionInput = ({
       }),
     ])
     .superRefine((action, context) => {
-      if (isValidEasingValue === undefined) {
-        return;
-      }
       action.animations.forEach((animation, animationIndex) => {
+        if (
+          animation.keyframeName !== undefined &&
+          isValidKeyframesName(animation.keyframeName) === false
+        ) {
+          context.addIssue({
+            code: "custom",
+            path: ["animations", animationIndex, "keyframeName"],
+            message: `Invalid CSS @keyframes name "${animation.keyframeName}"`,
+          });
+        }
+        if (isValidEasingValue === undefined) {
+          return;
+        }
         if (
           animation.timing.easing !== undefined &&
           isValidEasingValue(animation.timing.easing) === false
@@ -398,5 +422,79 @@ export type AnimationActionScroll = z.infer<typeof scrollAction>;
 export type AnimationActionView = z.infer<typeof viewAction>;
 export type AnimationAction = z.infer<typeof animationAction>;
 export type ScrollAnimation = z.infer<typeof scrollAnimation>;
+export type AnimationKeyframesByBreakpoint = ReadonlyArray<
+  readonly [breakpointId: string, keyframes: AnimationKeyframe[]]
+>;
+export type GlobalKeyframesMap = Readonly<
+  Record<string, AnimationKeyframesByBreakpoint>
+>;
+
+export const collectKeyframeNamesInAnimationAction = (
+  action: AnimationAction
+): Set<string> => {
+  const names = new Set<string>();
+  for (const animation of action.animations) {
+    if (
+      animation.keyframeName !== undefined &&
+      animation.keyframeName.length > 0
+    ) {
+      names.add(animation.keyframeName);
+    }
+  }
+  return names;
+};
+
+export const countKeyframeReferencesInAnimationAction = (
+  action: AnimationAction,
+  name: string
+): number => {
+  let count = 0;
+  for (const animation of action.animations) {
+    if (animation.keyframeName === name) {
+      count += 1;
+    }
+  }
+  return count;
+};
+
+const renameAnimations = <Item extends { keyframeName?: string }>(
+  animations: Item[],
+  renameMap: ReadonlyMap<string, string>
+): { changed: boolean; animations: Item[] } => {
+  let changed = false;
+  const next = animations.map((animation) => {
+    if (animation.keyframeName === undefined) {
+      return animation;
+    }
+    const nextName = renameMap.get(animation.keyframeName);
+    if (nextName === undefined || nextName === animation.keyframeName) {
+      return animation;
+    }
+    changed = true;
+    return { ...animation, keyframeName: nextName };
+  });
+  return { changed, animations: next };
+};
+
+export const renameKeyframeNamesInAnimationAction = (
+  action: AnimationAction,
+  renameMap: ReadonlyMap<string, string>
+): AnimationAction => {
+  if (renameMap.size === 0) {
+    return action;
+  }
+  if (action.type === "scroll") {
+    const { changed, animations } = renameAnimations(
+      action.animations,
+      renameMap
+    );
+    return changed ? { ...action, animations } : action;
+  }
+  const { changed, animations } = renameAnimations(
+    action.animations,
+    renameMap
+  );
+  return changed ? { ...action, animations } : action;
+};
 export type ViewAnimation = z.infer<typeof viewAnimation>;
 export type InsetUnitValue = z.infer<typeof insetUnitValue>;

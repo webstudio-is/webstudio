@@ -1,19 +1,28 @@
 import { kebabCase } from "change-case";
 import {
+  compareMedia,
   createRegularStyleSheet,
+  formatMediaRuleQuery,
   generateAtomic,
   getKeyframesName,
+  hyphenateProperty,
   isAnimationProperty,
   isKeyframesProperty,
   isStatelessKeyframesState,
   isValidKeyframesName,
+  toValue,
   type KeyframesProperty,
   type KeyframesValue,
   type NestingRule,
   type StyleSheetRegular,
+  type StyleValue,
   type TransformValue,
 } from "@webstudio-is/css-engine";
 import { getFontFaces } from "@webstudio-is/fonts";
+import type {
+  AnimationKeyframe,
+  GlobalKeyframesMap,
+} from "./schema/animation-schema";
 import type { Assets, FontAsset } from "./schema/assets";
 import type { Instance, Instances } from "./schema/instances";
 import type { Props } from "./schema/props";
@@ -74,15 +83,18 @@ const isRenderableKeyframesDecl = (
   isStatelessKeyframesState(styleDecl.state) &&
   isValidKeyframesName(getKeyframesName(styleDecl.property));
 
-export const addKeyframesRules = ({
-  sheet,
+const collectRootKeyframesInOrder = ({
   styles,
   rootStyleSourceOrder,
+  breakpoints,
 }: {
-  sheet: StyleSheetRegular;
   styles: Iterable<StyleDecl>;
   rootStyleSourceOrder: readonly string[];
-}): void => {
+  breakpoints?: ReadonlyMap<string, unknown>;
+}): RenderableKeyframesStyleDecl[] => {
+  if (rootStyleSourceOrder.length === 0) {
+    return [];
+  }
   const rootStyleSourceIds = new Set(rootStyleSourceOrder);
   const rootKeyframesBySourceId = new Map<
     string,
@@ -92,6 +104,8 @@ export const addKeyframesRules = ({
   for (const styleDecl of styles) {
     if (
       rootStyleSourceIds.has(styleDecl.styleSourceId) === false ||
+      (breakpoints !== undefined &&
+        breakpoints.has(styleDecl.breakpointId) === false) ||
       isRenderableKeyframesDecl(styleDecl) === false
     ) {
       continue;
@@ -104,17 +118,159 @@ export const addKeyframesRules = ({
     list.push(styleDecl);
   }
 
+  const ordered: RenderableKeyframesStyleDecl[] = [];
   for (const styleSourceId of rootStyleSourceOrder) {
-    for (const styleDecl of rootKeyframesBySourceId.get(styleSourceId) ?? []) {
-      sheet.setKeyframesRule(
-        getStyleDeclKey(styleDecl),
-        getKeyframesName(styleDecl.property),
-        styleDecl.value,
-        styleDecl.breakpointId
-      );
+    const list = rootKeyframesBySourceId.get(styleSourceId);
+    if (list !== undefined) {
+      ordered.push(...list);
     }
   }
+  return ordered;
 };
+
+export const addKeyframesRules = ({
+  sheet,
+  styles,
+  rootStyleSourceOrder,
+}: {
+  sheet: StyleSheetRegular;
+  styles: Iterable<StyleDecl>;
+  rootStyleSourceOrder: readonly string[];
+}): void => {
+  for (const styleDecl of collectRootKeyframesInOrder({
+    styles,
+    rootStyleSourceOrder,
+  })) {
+    sheet.setKeyframesRule(
+      getStyleDeclKey(styleDecl),
+      getKeyframesName(styleDecl.property),
+      styleDecl.value,
+      styleDecl.breakpointId
+    );
+  }
+};
+
+export const convertKeyframesValueToAnimationKeyframes = (
+  value: KeyframesValue
+): AnimationKeyframe[] => {
+  const lastIndex = value.value.length - 1;
+  return value.value.map((keyframe, index) => {
+    const styles: Record<string, StyleValue> = {};
+    let easing: string | undefined;
+    for (const [property, styleVal] of Object.entries(keyframe.styles)) {
+      if (isKeyframesProperty(property) || styleVal.type === "keyframes") {
+        continue;
+      }
+      const hyphenated = hyphenateProperty(property);
+      if (hyphenated === "animation-timing-function") {
+        if (index < lastIndex) {
+          const serialized = toValue(styleVal).trim();
+          if (serialized.length > 0) {
+            easing = serialized;
+          }
+        }
+        continue;
+      }
+      styles[hyphenated] = styleVal;
+    }
+    return {
+      ...(keyframe.offset !== undefined ? { offset: keyframe.offset } : {}),
+      ...(easing !== undefined ? { easing } : {}),
+      styles,
+    };
+  });
+};
+
+export const collectGlobalRootAnimationKeyframes = ({
+  styles,
+  styleSources,
+  styleSourceSelections,
+  breakpoints,
+}: {
+  styles: Iterable<StyleDecl>;
+  styleSources: ReadonlyMap<string, { type: string }>;
+  styleSourceSelections: ReadonlyMap<string, { values: readonly string[] }>;
+  breakpoints: ReadonlyMap<
+    string,
+    { id: string; minWidth?: number; maxWidth?: number; condition?: string }
+  >;
+}): GlobalKeyframesMap => {
+  const rootStyleSourceOrder =
+    styleSourceSelections
+      .get(ROOT_INSTANCE_ID)
+      ?.values.filter((id) => styleSources.get(id)?.type === "local") ?? [];
+  const orderedDecls = collectRootKeyframesInOrder({
+    styles,
+    rootStyleSourceOrder,
+    breakpoints,
+  });
+  if (orderedDecls.length === 0) {
+    return {};
+  }
+  // Later root local style sources override earlier ones at the same
+  // (name, breakpointId), matching addKeyframesRules emission order.
+  const byNameAndBreakpoint = new Map<
+    string,
+    Map<string, AnimationKeyframe[]>
+  >();
+  for (const styleDecl of orderedDecls) {
+    const name = getKeyframesName(styleDecl.property);
+    let byBreakpoint = byNameAndBreakpoint.get(name);
+    if (byBreakpoint === undefined) {
+      byBreakpoint = new Map();
+      byNameAndBreakpoint.set(name, byBreakpoint);
+    }
+    byBreakpoint.set(
+      styleDecl.breakpointId,
+      convertKeyframesValueToAnimationKeyframes(styleDecl.value)
+    );
+  }
+  const sortedBreakpointIds = Array.from(breakpoints.values())
+    .sort(compareMedia)
+    .map((breakpoint) => breakpoint.id);
+  const result: Record<
+    string,
+    Array<readonly [breakpointId: string, keyframes: AnimationKeyframe[]]>
+  > = {};
+  for (const [name, byBreakpoint] of byNameAndBreakpoint) {
+    const entries: Array<
+      readonly [breakpointId: string, keyframes: AnimationKeyframe[]]
+    > = [];
+    for (const breakpointId of sortedBreakpointIds) {
+      const keyframes = byBreakpoint.get(breakpointId);
+      if (keyframes !== undefined) {
+        entries.push([breakpointId, keyframes]);
+      }
+    }
+    if (entries.length > 0) {
+      result[name] = entries;
+    }
+  }
+  return result;
+};
+
+export const toRuntimeBreakpoints = (
+  breakpoints: Iterable<{
+    id: string;
+    minWidth?: number;
+    maxWidth?: number;
+    condition?: string;
+  }>
+) =>
+  Array.from(breakpoints)
+    .sort(compareMedia)
+    .map((breakpoint) => ({
+      id: breakpoint.id,
+      ...(breakpoint.minWidth !== undefined
+        ? { minWidth: breakpoint.minWidth }
+        : {}),
+      ...(breakpoint.maxWidth !== undefined
+        ? { maxWidth: breakpoint.maxWidth }
+        : {}),
+      ...(breakpoint.condition !== undefined
+        ? { condition: formatMediaRuleQuery(breakpoint.condition) }
+        : {}),
+    }));
 
 export const addFontRules = ({
   sheet,

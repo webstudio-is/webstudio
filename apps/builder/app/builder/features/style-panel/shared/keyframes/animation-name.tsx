@@ -22,11 +22,8 @@ import {
   parseAnimationNameValue,
   validateKeyframesName,
 } from "@webstudio-is/css-data";
-import {
-  $availableKeyframeNames,
-  jumpToGlobalRootKeyframes,
-} from "../../shared/model";
-import { useCommitOnUnmount } from "../../shared/use-commit-on-unmount";
+import { $availableKeyframeNames, jumpToGlobalRootKeyframes } from "../model";
+import { useCommitOnUnmount } from "../use-commit-on-unmount";
 
 export const AnimationNameControl = ({
   keyframeName,
@@ -202,9 +199,17 @@ export const AnimationNameControl = ({
       ? resolvedCurrentKeyframe
       : undefined);
 
+  const commitPendingDraft = () => {
+    if (targetKey === undefined) {
+      commitSelection(inputValue);
+      return;
+    }
+    commitDraft();
+  };
+
   const dismissMenu = ({ commit }: { commit: boolean }) => {
     if (commit) {
-      commitDraft();
+      commitPendingDraft();
     } else {
       cancelDraft();
       setInputValue(keyframeName);
@@ -276,7 +281,7 @@ export const AnimationNameControl = ({
         if (inputValue === keyframeName) {
           setError(undefined);
         } else {
-          commitDraft();
+          commitPendingDraft();
         }
         setIsEmptyMenuOpen(false);
         if (isOpen) {

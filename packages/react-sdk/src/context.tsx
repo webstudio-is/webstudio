@@ -1,5 +1,6 @@
 import { createContext, useContext, useMemo } from "react";
 import type { ImageLoader, VideoLoader } from "@webstudio-is/image";
+import type { GlobalKeyframesMap } from "@webstudio-is/sdk";
 import {
   createJsonStringifyProxy,
   isPlainObject,
@@ -40,7 +41,13 @@ export const defaultReactSdkContext: Params & {
   // resources need to be any to support accessing unknown fields without extra checks
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   resources: Record<string, any>;
-  breakpoints: { id: string; minWidth?: number; maxWidth?: number }[];
+  breakpoints: {
+    id: string;
+    minWidth?: number;
+    maxWidth?: number;
+    condition?: string;
+  }[];
+  keyframes?: GlobalKeyframesMap;
   onError: (error: unknown) => void;
 } = {
   assetBaseUrl: "/",
@@ -48,6 +55,7 @@ export const defaultReactSdkContext: Params & {
   videoLoader: ({ src }) => src,
   resources: {},
   breakpoints: [],
+  keyframes: {},
   onError: (error) => {
     console.error(error);
   },

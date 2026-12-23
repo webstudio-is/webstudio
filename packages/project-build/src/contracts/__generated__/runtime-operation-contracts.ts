@@ -9396,6 +9396,11 @@ export const runtimeOperationContractData = [
                                                 maxItems: 2,
                                               },
                                             },
+                                            keyframeName: {
+                                              type: "string",
+                                              description:
+                                                "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
+                                            },
                                             keyframes: {
                                               type: "array",
                                               items: {
@@ -10128,6 +10133,11 @@ export const runtimeOperationContractData = [
                                                 minItems: 2,
                                                 maxItems: 2,
                                               },
+                                            },
+                                            keyframeName: {
+                                              type: "string",
+                                              description:
+                                                "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
                                             },
                                             keyframes: {
                                               type: "array",
@@ -12684,6 +12694,11 @@ export const runtimeOperationContractData = [
                                                 maxItems: 2,
                                               },
                                             },
+                                            keyframeName: {
+                                              type: "string",
+                                              description:
+                                                "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
+                                            },
                                             keyframes: {
                                               type: "array",
                                               items: {
@@ -13416,6 +13431,11 @@ export const runtimeOperationContractData = [
                                                 minItems: 2,
                                                 maxItems: 2,
                                               },
+                                            },
+                                            keyframeName: {
+                                              type: "string",
+                                              description:
+                                                "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
                                             },
                                             keyframes: {
                                               type: "array",
@@ -16091,6 +16111,11 @@ export const runtimeOperationContractData = [
                                                 maxItems: 2,
                                               },
                                             },
+                                            keyframeName: {
+                                              type: "string",
+                                              description:
+                                                "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
+                                            },
                                             keyframes: {
                                               type: "array",
                                               items: {
@@ -16823,6 +16848,11 @@ export const runtimeOperationContractData = [
                                                 minItems: 2,
                                                 maxItems: 2,
                                               },
+                                            },
+                                            keyframeName: {
+                                              type: "string",
+                                              description:
+                                                "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
                                             },
                                             keyframes: {
                                               type: "array",
@@ -19379,6 +19409,11 @@ export const runtimeOperationContractData = [
                                                 maxItems: 2,
                                               },
                                             },
+                                            keyframeName: {
+                                              type: "string",
+                                              description:
+                                                "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
+                                            },
                                             keyframes: {
                                               type: "array",
                                               items: {
@@ -20111,6 +20146,11 @@ export const runtimeOperationContractData = [
                                                 minItems: 2,
                                                 maxItems: 2,
                                               },
+                                            },
+                                            keyframeName: {
+                                              type: "string",
+                                              description:
+                                                "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
                                             },
                                             keyframes: {
                                               type: "array",
@@ -25607,6 +25647,11 @@ export const runtimeOperationContractData = [
                                                       maxItems: 2,
                                                     },
                                                   },
+                                                  keyframeName: {
+                                                    type: "string",
+                                                    description:
+                                                      "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
+                                                  },
                                                   keyframes: {
                                                     type: "array",
                                                     items: {
@@ -26422,6 +26467,11 @@ export const runtimeOperationContractData = [
                                                       minItems: 2,
                                                       maxItems: 2,
                                                     },
+                                                  },
+                                                  keyframeName: {
+                                                    type: "string",
+                                                    description:
+                                                      "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
                                                   },
                                                   keyframes: {
                                                     type: "array",
@@ -29103,6 +29153,11 @@ export const runtimeOperationContractData = [
                                                       maxItems: 2,
                                                     },
                                                   },
+                                                  keyframeName: {
+                                                    type: "string",
+                                                    description:
+                                                      "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
+                                                  },
                                                   keyframes: {
                                                     type: "array",
                                                     items: {
@@ -29918,6 +29973,11 @@ export const runtimeOperationContractData = [
                                                       minItems: 2,
                                                       maxItems: 2,
                                                     },
+                                                  },
+                                                  keyframeName: {
+                                                    type: "string",
+                                                    description:
+                                                      "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
                                                   },
                                                   keyframes: {
                                                     type: "array",
@@ -32241,6 +32301,11 @@ export const runtimeOperationContractData = [
                                     maxItems: 2,
                                   },
                                 },
+                                keyframeName: {
+                                  type: "string",
+                                  description:
+                                    "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
+                                },
                                 keyframes: {
                                   type: "array",
                                   items: {
@@ -32935,6 +33000,11 @@ export const runtimeOperationContractData = [
                                     minItems: 2,
                                     maxItems: 2,
                                   },
+                                },
+                                keyframeName: {
+                                  type: "string",
+                                  description:
+                                    "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
                                 },
                                 keyframes: {
                                   type: "array",
@@ -34600,6 +34670,11 @@ export const runtimeOperationContractData = [
                                     maxItems: 2,
                                   },
                                 },
+                                keyframeName: {
+                                  type: "string",
+                                  description:
+                                    "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
+                                },
                                 keyframes: {
                                   type: "array",
                                   items: {
@@ -35294,6 +35369,11 @@ export const runtimeOperationContractData = [
                                     minItems: 2,
                                     maxItems: 2,
                                   },
+                                },
+                                keyframeName: {
+                                  type: "string",
+                                  description:
+                                    "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
                                 },
                                 keyframes: {
                                   type: "array",
@@ -43948,6 +44028,11 @@ export const runtimeOperationContractData = [
                                                 maxItems: 2,
                                               },
                                             },
+                                            keyframeName: {
+                                              type: "string",
+                                              description:
+                                                "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
+                                            },
                                             keyframes: {
                                               type: "array",
                                               items: {
@@ -44680,6 +44765,11 @@ export const runtimeOperationContractData = [
                                                 minItems: 2,
                                                 maxItems: 2,
                                               },
+                                            },
+                                            keyframeName: {
+                                              type: "string",
+                                              description:
+                                                "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
                                             },
                                             keyframes: {
                                               type: "array",
@@ -47321,6 +47411,11 @@ export const runtimeOperationContractData = [
                                                 maxItems: 2,
                                               },
                                             },
+                                            keyframeName: {
+                                              type: "string",
+                                              description:
+                                                "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
+                                            },
                                             keyframes: {
                                               type: "array",
                                               items: {
@@ -48053,6 +48148,11 @@ export const runtimeOperationContractData = [
                                                 minItems: 2,
                                                 maxItems: 2,
                                               },
+                                            },
+                                            keyframeName: {
+                                              type: "string",
+                                              description:
+                                                "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
                                             },
                                             keyframes: {
                                               type: "array",
@@ -54440,6 +54540,11 @@ export const runtimeOperationContractData = [
                                         maxItems: 2,
                                       },
                                     },
+                                    keyframeName: {
+                                      type: "string",
+                                      description:
+                                        "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
+                                    },
                                     keyframes: {
                                       type: "array",
                                       items: {
@@ -55142,6 +55247,11 @@ export const runtimeOperationContractData = [
                                         minItems: 2,
                                         maxItems: 2,
                                       },
+                                    },
+                                    keyframeName: {
+                                      type: "string",
+                                      description:
+                                        "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
                                     },
                                     keyframes: {
                                       type: "array",
@@ -60462,6 +60572,11 @@ export const runtimeOperationContractData = [
                                         maxItems: 2,
                                       },
                                     },
+                                    keyframeName: {
+                                      type: "string",
+                                      description:
+                                        "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
+                                    },
                                     keyframes: {
                                       type: "array",
                                       items: {
@@ -61164,6 +61279,11 @@ export const runtimeOperationContractData = [
                                         minItems: 2,
                                         maxItems: 2,
                                       },
+                                    },
+                                    keyframeName: {
+                                      type: "string",
+                                      description:
+                                        "Optional Global Root @keyframes name. When set, Animation Group resolves its stops from Global Root keyframes across matching breakpoints instead of inline keyframes.",
                                     },
                                     keyframes: {
                                       type: "array",
@@ -66725,6 +66845,9 @@ export const runtimeOperationContractData = [
                                     maxItems: 2,
                                   },
                                 },
+                                keyframeName: {
+                                  type: "string",
+                                },
                                 keyframes: {
                                   type: "array",
                                   items: {
@@ -67366,7 +67489,7 @@ export const runtimeOperationContractData = [
                                   required: [],
                                 },
                               },
-                              required: ["keyframes"],
+                              required: [],
                             },
                           },
                           isPinned: {
@@ -67436,6 +67559,9 @@ export const runtimeOperationContractData = [
                                     maxItems: 2,
                                   },
                                 },
+                                keyframeName: {
+                                  type: "string",
+                                },
                                 keyframes: {
                                   type: "array",
                                   items: {
@@ -68109,7 +68235,7 @@ export const runtimeOperationContractData = [
                                   required: [],
                                 },
                               },
-                              required: ["keyframes"],
+                              required: [],
                             },
                           },
                           insetStart: {
@@ -75142,9 +75268,10 @@ export const runtimeOperationContractData = [
       "styleSources",
       "styleSourceSelections",
       "breakpoints",
+      "props",
     ],
-    writeNamespaces: ["styles"],
-    invalidatesNamespaces: ["styles"],
+    writeNamespaces: ["styles", "props"],
+    invalidatesNamespaces: ["styles", "props"],
     retryOnConflict: false,
   },
   {
@@ -75217,6 +75344,7 @@ export const runtimeOperationContractData = [
       "styleSources",
       "styleSourceSelections",
       "breakpoints",
+      "props",
     ],
     writeNamespaces: ["styles"],
     invalidatesNamespaces: ["styles"],

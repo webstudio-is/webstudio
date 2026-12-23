@@ -3,8 +3,15 @@ import { parseCssValue } from "@webstudio-is/css-data";
 import {
   animationAction,
   animationKeyframe,
+  collectGlobalRootAnimationKeyframes,
+  collectKeyframeNamesInAnimationAction,
+  convertKeyframesValueToAnimationKeyframes,
+  countKeyframeReferencesInAnimationAction,
   createAnimationActionInput,
-} from "./animation-schema";
+  renameKeyframeNamesInAnimationAction,
+  ROOT_INSTANCE_ID,
+  toRuntimeBreakpoints,
+} from "../index";
 
 test("normalizes authored animation actions", () => {
   const animationActionInput = createAnimationActionInput({ parseCssValue });
@@ -251,4 +258,270 @@ test("rejects @keyframes sentinels and keyframes values inside animation keyfram
       ],
     }).success
   ).toBe(false);
+});
+
+test("supports Global Root keyframeName references with backward-compatible empty keyframes default", () => {
+  const animationActionInput = createAnimationActionInput({ parseCssValue });
+
+  const parsed = animationActionInput.parse({
+    type: "view",
+    animations: [
+      {
+        keyframeName: "  fade-up  ",
+        timing: { fill: "both" },
+      },
+    ],
+  });
+
+  expect(parsed).toEqual({
+    type: "view",
+    animations: [
+      {
+        keyframeName: "fade-up",
+        timing: { fill: "both" },
+        keyframes: [],
+      },
+    ],
+  });
+
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [{ keyframeName: "none" }],
+    }).success
+  ).toBe(false);
+
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [{ keyframeName: "invalid name" }],
+    }).success
+  ).toBe(false);
+
+  expect(Array.from(collectKeyframeNamesInAnimationAction(parsed))).toEqual([
+    "fade-up",
+  ]);
+  expect(countKeyframeReferencesInAnimationAction(parsed, "fade-up")).toBe(1);
+  expect(
+    renameKeyframeNamesInAnimationAction(
+      parsed,
+      new Map([["fade-up", "slide-up"]])
+    )
+  ).toEqual({
+    type: "view",
+    animations: [
+      {
+        keyframeName: "slide-up",
+        timing: { fill: "both" },
+        keyframes: [],
+      },
+    ],
+  });
+});
+
+test("converts Global Root KeyframesValue to WAAPI AnimationKeyframe[] mapping per-stop animation-timing-function to easing", () => {
+  const converted = convertKeyframesValueToAnimationKeyframes({
+    type: "keyframes",
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: { type: "unit", unit: "number", value: 0 },
+          animationTimingFunction: { type: "keyword", value: "ease-in" },
+        },
+      },
+      {
+        offset: 0.5,
+        styles: {
+          opacity: { type: "unit", unit: "number", value: 0.6 },
+          "animation-timing-function": {
+            type: "unparsed",
+            value: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+          },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit", unit: "number", value: 1 },
+          "animation-timing-function": { type: "keyword", value: "ease-out" },
+        },
+      },
+    ],
+  });
+
+  expect(converted).toEqual([
+    {
+      offset: 0,
+      easing: "ease-in",
+      styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+    },
+    {
+      offset: 0.5,
+      easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+      styles: { opacity: { type: "unit", unit: "number", value: 0.6 } },
+    },
+    {
+      offset: 1,
+      styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+    },
+  ]);
+});
+
+test("collectGlobalRootAnimationKeyframes orders breakpoints by compareMedia, omits hidden declarations, and excludes non-root sources", () => {
+  const breakpoints = new Map([
+    ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+    ["base", { id: "base", label: "Base" }],
+    ["desktop", { id: "desktop", label: "Desktop", minWidth: 1280 }],
+    [
+      "coarse",
+      { id: "coarse", label: "Coarse", condition: "(pointer: coarse)" },
+    ],
+  ]);
+  const styleSources = new Map([
+    ["root-local", { id: "root-local", type: "local" as const }],
+    ["other-local", { id: "other-local", type: "local" as const }],
+  ]);
+  const styleSourceSelections = new Map([
+    [
+      ROOT_INSTANCE_ID,
+      { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+    ],
+    ["box-1", { instanceId: "box-1", values: ["other-local"] }],
+  ]);
+
+  const result = collectGlobalRootAnimationKeyframes({
+    breakpoints,
+    styleSources,
+    styleSourceSelections,
+    styles: [
+      {
+        styleSourceId: "root-local",
+        breakpointId: "desktop",
+        property: "@keyframes fadeIn",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0.2 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
+      {
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
+      {
+        styleSourceId: "root-local",
+        breakpointId: "mobile",
+        property: "@keyframes fadeIn",
+        value: {
+          type: "keyframes",
+          hidden: true,
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0.9 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
+      {
+        styleSourceId: "root-local",
+        breakpointId: "coarse",
+        property: "@keyframes fadeIn",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0.5 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
+      {
+        styleSourceId: "other-local",
+        breakpointId: "base",
+        property: "@keyframes ignoredNonRoot",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  expect(Object.keys(result)).toEqual(["fadeIn"]);
+  // compareMedia order: base -> condition (coarse) -> maxWidth (omitted because hidden) -> minWidth (desktop)
+  expect(result.fadeIn.map(([bpId]) => bpId)).toEqual([
+    "base",
+    "coarse",
+    "desktop",
+  ]);
+});
+
+test("toRuntimeBreakpoints normalizes bare feature conditions while preserving parenthesized, logical, media-list, and negated queries", () => {
+  const result = toRuntimeBreakpoints([
+    { id: "mobile", maxWidth: 767 },
+    { id: "bare-hover", condition: "hover:hover" },
+    { id: "bare-rm", condition: "prefers-reduced-motion:reduce" },
+    { id: "paren", condition: "(pointer: coarse)" },
+    {
+      id: "logical",
+      condition: "prefers-color-scheme:dark and (hover: hover)",
+    },
+    { id: "list", condition: "(hover: hover), (pointer: fine)" },
+    { id: "negated", condition: "not (hover: none)" },
+    { id: "base" },
+  ]);
+
+  expect(result[0]).toEqual({ id: "base" });
+  expect(result.at(-1)).toEqual({ id: "mobile", maxWidth: 767 });
+  const byId = new Map(result.map((bp) => [bp.id, bp.condition]));
+  expect(byId.get("bare-hover")).toBe("all and (hover:hover)");
+  expect(byId.get("bare-rm")).toBe("all and (prefers-reduced-motion:reduce)");
+  expect(byId.get("paren")).toBe("(pointer: coarse)");
+  expect(byId.get("logical")).toBe(
+    "(prefers-color-scheme:dark) and (hover:hover)"
+  );
+  expect(byId.get("list")).toBe("(hover: hover), (pointer: fine)");
+  expect(byId.get("negated")).toBe("not (hover: none)");
 });

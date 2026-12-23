@@ -23,7 +23,9 @@ import {
 } from "@webstudio-is/css-engine";
 import { produce } from "immer";
 import {
+  collectKeyframeNamesInAnimationAction,
   createId,
+  renameKeyframeNamesInAnimationAction,
   type Asset,
   type Breakpoint,
   type Breakpoints,
@@ -611,6 +613,12 @@ export const extractWebstudioFragment = (
         .map((instance) => instance.id)
     );
     for (const prop of fragmentProps) {
+      if (prop.type === "animationAction") {
+        for (const name of collectKeyframeNamesInAnimationAction(prop.value)) {
+          referencedKeyframeNames.add(name);
+        }
+        continue;
+      }
       if (
         prop.name === "code" &&
         prop.type === "string" &&
@@ -1435,25 +1443,29 @@ export const resolveFragmentRootStyleConflicts = ({
       .map((instance) => instance.id)
   );
 
-  const nextProps =
-    htmlEmbedInstanceIds.size === 0
-      ? fragment.props
-      : fragment.props.map((prop) => {
-          if (
-            prop.name !== "code" ||
-            prop.type !== "string" ||
-            htmlEmbedInstanceIds.has(prop.instanceId) === false
-          ) {
-            return prop;
-          }
-          const renamedCode = renameAnimationNamesInHtmlEmbedCode(
-            prop.value,
-            keyframeRenameMap
-          );
-          return renamedCode === prop.value
-            ? prop
-            : { ...prop, value: renamedCode };
-        });
+  const nextProps = fragment.props.map((prop) => {
+    if (prop.type === "animationAction") {
+      const renamedAction = renameKeyframeNamesInAnimationAction(
+        prop.value,
+        keyframeRenameMap
+      );
+      return renamedAction === prop.value
+        ? prop
+        : { ...prop, value: renamedAction };
+    }
+    if (
+      prop.name !== "code" ||
+      prop.type !== "string" ||
+      htmlEmbedInstanceIds.has(prop.instanceId) === false
+    ) {
+      return prop;
+    }
+    const renamedCode = renameAnimationNamesInHtmlEmbedCode(
+      prop.value,
+      keyframeRenameMap
+    );
+    return renamedCode === prop.value ? prop : { ...prop, value: renamedCode };
+  });
 
   return {
     ...fragment,

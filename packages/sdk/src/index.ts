@@ -73,6 +73,8 @@ export type {
   AnimationActionScroll,
   AnimationActionView,
   AnimationKeyframe,
+  AnimationKeyframesByBreakpoint,
+  GlobalKeyframesMap,
   KeyframeStyles,
   RangeUnit,
   RangeUnitValue,
@@ -91,6 +93,9 @@ export type {
 export {
   animationAction,
   createAnimationActionInput,
+  collectKeyframeNamesInAnimationAction,
+  countKeyframeReferencesInAnimationAction,
+  renameKeyframeNamesInAnimationAction,
   scrollAnimation,
   viewAnimation,
   rangeUnitValue,

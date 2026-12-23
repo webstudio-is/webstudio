@@ -55,7 +55,7 @@ import { FormActionControl } from "../controls/form-action";
 import { usePropsLogic, type PropAndMeta } from "./use-props-logic";
 import { AnimationSection } from "./animation/animation-section";
 import { $matchingBreakpoints } from "../../style-panel/shared/model";
-import { matchMediaBreakpoints } from "./match-media-breakpoints";
+import { matchMediaBreakpoints } from "@webstudio-is/sdk/runtime";
 import {
   $selectedInstanceInitialPropNames,
   $selectedInstancePropsMetas,

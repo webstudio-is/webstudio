@@ -37,3 +37,31 @@ export const getIndexWithinAncestorFromProps = (
 
 export const animationCanPlayOnCanvasProperty =
   "data-ws-animation-can-play-on-canvas";
+
+/**
+ * Given an array of [breakpointId, value] tuples and an ordered list of breakpoint IDs,
+ * returns the value associated with the last matching breakpoint found.
+ * If none of the breakpoint IDs are present, returns undefined.
+ */
+export const matchMediaBreakpoints =
+  (matchingBreakpointIds: readonly string[]) =>
+  <Value>(
+    values:
+      | ReadonlyArray<readonly [breakpointId: string, value: Value]>
+      | undefined
+  ): Value | undefined => {
+    if (values === undefined) {
+      return undefined;
+    }
+
+    const valuesMap = new Map<string, Value>(values);
+    let lastValue: Value | undefined = undefined;
+
+    for (const matchingBreakpointId of matchingBreakpointIds) {
+      if (valuesMap.has(matchingBreakpointId)) {
+        lastValue = valuesMap.get(matchingBreakpointId);
+      }
+    }
+
+    return lastValue;
+  };

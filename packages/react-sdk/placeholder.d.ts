@@ -6,7 +6,11 @@ declare module "__CONSTANTS__" {
 }
 
 declare module "__CLIENT__" {
-  import type { ResourceRequest, System } from "@webstudio-is/sdk";
+  import type {
+    GlobalKeyframesMap,
+    ResourceRequest,
+    System,
+  } from "@webstudio-is/sdk";
 
   export const projectId: string;
 
@@ -22,7 +26,10 @@ declare module "__CLIENT__" {
     id: string;
     minWidth?: number;
     maxWidth?: number;
+    condition?: string;
   }[];
+
+  export const keyframes: GlobalKeyframesMap;
 
   // Font assets on current page (can be preloaded)
   export const pageFontAssets: string[];

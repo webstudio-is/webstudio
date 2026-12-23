@@ -43,7 +43,14 @@ import {
   assetBaseUrl,
 } from "~/shared/nano-states";
 import { $assetFolders, $assets } from "~/shared/sync/data-stores";
-import { $pages, $instances, $breakpoints } from "~/shared/sync/data-stores";
+import {
+  $pages,
+  $instances,
+  $breakpoints,
+  $styles,
+  $styleSources,
+  $styleSourceSelections,
+} from "~/shared/sync/data-stores";
 import { useDragAndDrop } from "./shared/use-drag-drop";
 import {
   initCopyPaste,
@@ -66,7 +73,10 @@ import { subscribeScrollNewInstanceIntoView } from "./shared/scroll-new-instance
 import { $selectedPage } from "~/shared/nano-states";
 import { createInstanceElement } from "./elements";
 import { subscribeScrollbarSize } from "./scrollbar-width";
-import { compareMedia } from "@webstudio-is/css-engine";
+import {
+  collectGlobalRootAnimationKeyframes,
+  toRuntimeBreakpoints,
+} from "@webstudio-is/sdk";
 import { builderApi } from "~/shared/builder-api";
 import { useDebounceEffect } from "@webstudio-is/design-system";
 import { subscribeInstanceContextMenu } from "./instance-context-menu";
@@ -107,6 +117,9 @@ const useElementsTree = (components: Components, instances: Instances) => {
   const page = useStore($selectedPage);
   const isPreviewMode = useStore($isPreviewMode);
   const breakpointsMap = useStore($breakpoints);
+  const styles = useStore($styles);
+  const styleSources = useStore($styleSources);
+  const styleSourceSelections = useStore($styleSourceSelections);
   const assets = useStore($assets);
   const assetFolders = useStore($assetFolders);
   const rootInstanceId = page?.rootInstanceId ?? "";
@@ -122,8 +135,18 @@ const useElementsTree = (components: Components, instances: Instances) => {
   }
 
   const breakpoints = useMemo(
-    () => [...breakpointsMap.values()].sort(compareMedia),
+    () => toRuntimeBreakpoints(breakpointsMap.values()),
     [breakpointsMap]
+  );
+  const keyframes = useMemo(
+    () =>
+      collectGlobalRootAnimationKeyframes({
+        styles: styles.values(),
+        styleSources,
+        styleSourceSelections,
+        breakpoints: breakpointsMap,
+      }),
+    [breakpointsMap, styleSourceSelections, styleSources, styles]
   );
   const assetUrlsByPath = useMemo(
     () =>
@@ -147,6 +170,7 @@ const useElementsTree = (components: Components, instances: Instances) => {
           videoLoader: wsVideoLoader,
           resources: {},
           breakpoints,
+          keyframes,
           // error reporting
           onError: handleError,
         }}
@@ -168,6 +192,7 @@ const useElementsTree = (components: Components, instances: Instances) => {
     components,
     isPreviewMode,
     breakpoints,
+    keyframes,
     isSafeMode,
     assetUrlsByPath,
   ]);

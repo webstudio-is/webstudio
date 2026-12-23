@@ -34,11 +34,13 @@ import {
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
+  countKeyframeReferencesInAnimationAction,
   createId,
   getHtmlTagFromInstance,
   getHtmlTagsFromProps,
   getStyleDeclKey,
   getTagFromStyleId,
+  renameKeyframeNamesInAnimationAction,
   ROOT_INSTANCE_ID,
   styleDecl as styleDeclSchema,
   type Breakpoint,
@@ -1442,12 +1444,14 @@ export const collectInstanceIdsByStyleSourceId = ({
 export const collectGlobalKeyframeUsage = ({
   name,
   styles,
+  props,
   styleSources,
   breakpoints,
   instanceIdsByStyleSourceId,
 }: {
   name: string;
   styles: Iterable<StyleDecl>;
+  props?: Iterable<Prop>;
   styleSources: ReadonlyMap<StyleSource["id"], StyleSource>;
   breakpoints: ReadonlyMap<Breakpoint["id"], Breakpoint>;
   instanceIdsByStyleSourceId: ReadonlyMap<
@@ -1455,9 +1459,14 @@ export const collectGlobalKeyframeUsage = ({
     ReadonlySet<Instance["id"]>
   >;
 }) => {
-  const { count, styleSourceIds } = collectGlobalKeyframeReferences({
+  const {
+    count,
+    styleSourceIds,
+    props: referencingProps,
+  } = collectGlobalKeyframeReferences({
     name,
     styles,
+    props,
     styleSources,
     breakpoints,
   });
@@ -1467,6 +1476,9 @@ export const collectGlobalKeyframeUsage = ({
       []) {
       instanceIds.add(instanceId);
     }
+  }
+  for (const prop of referencingProps) {
+    instanceIds.add(prop.instanceId);
   }
   return { name, count, styleSourceIds, instanceIds };
 };
@@ -1507,11 +1519,13 @@ export const hasFallbackGlobalKeyframeDefinition = ({
 export const collectGlobalKeyframeReferences = ({
   name,
   styles,
+  props,
   styleSources,
   breakpoints,
 }: {
   name: string;
   styles: Iterable<StyleDecl>;
+  props?: Iterable<Prop>;
   styleSources: ReadonlyMap<StyleSource["id"], StyleSource>;
   breakpoints: ReadonlyMap<Breakpoint["id"], Breakpoint>;
 }) => {
@@ -1532,7 +1546,30 @@ export const collectGlobalKeyframeReferences = ({
     styleSourceIds.add(styleDecl.styleSourceId);
     declarations.push(styleDecl);
   }
-  return { name, count: declarations.length, styleSourceIds, declarations };
+  const referencingProps: Extract<Prop, { type: "animationAction" }>[] = [];
+  let propReferenceCount = 0;
+  if (props !== undefined) {
+    for (const prop of props) {
+      if (prop.type !== "animationAction") {
+        continue;
+      }
+      const refCount = countKeyframeReferencesInAnimationAction(
+        prop.value,
+        name
+      );
+      if (refCount > 0) {
+        referencingProps.push(prop);
+        propReferenceCount += refCount;
+      }
+    }
+  }
+  return {
+    name,
+    count: declarations.length + propReferenceCount,
+    styleSourceIds,
+    declarations,
+    props: referencingProps,
+  };
 };
 
 type GlobalRootKeyframeDefinition = StyleDecl & {
@@ -4785,6 +4822,7 @@ export const listGlobalKeyframes = (
     const { count, styleSourceIds, instanceIds } = collectGlobalKeyframeUsage({
       name,
       styles: styleList,
+      props: state.props?.values(),
       styleSources,
       breakpoints,
       instanceIdsByStyleSourceId: instanceIdsByStyleSourceId ?? new Map(),
@@ -4833,7 +4871,8 @@ export const renameGlobalKeyframes = (
   state: Pick<
     BuilderState,
     "breakpoints" | "styles" | "styleSources" | "styleSourceSelections"
-  >,
+  > &
+    Partial<Pick<BuilderState, "props">>,
   input: z.infer<typeof keyframesRenameInput>
 ) => {
   assertKeyframesName(input.newName);
@@ -4885,11 +4924,14 @@ export const renameGlobalKeyframes = (
   const references = collectGlobalKeyframeReferences({
     name: oldName,
     styles: styleList,
+    props: state.props?.values(),
     styleSources,
     breakpoints,
   });
   const stylePatches: BuilderPatchChange["patches"] = [];
+  const propPatches: BuilderPatchChange["patches"] = [];
   const styleKeys = new Set<string>();
+  const propIds: string[] = [];
   const existingStyleKeys = new Set(styleList.map(getStyleDeclKey));
   const renameMap = new Map([[oldName, newName]]);
   for (const declaration of definitions) {
@@ -4954,18 +4996,39 @@ export const renameGlobalKeyframes = (
     });
     styleKeys.add(key);
   }
+  for (const prop of references.props) {
+    const nextValue = renameKeyframeNamesInAnimationAction(
+      prop.value,
+      renameMap
+    );
+    if (nextValue === prop.value) {
+      continue;
+    }
+    propPatches.push({
+      op: "replace",
+      path: [prop.id],
+      value: { ...prop, value: nextValue },
+    });
+    propIds.push(prop.id);
+  }
+  const payload: BuilderPatchChange[] = [];
+  if (stylePatches.length > 0) {
+    payload.push({ namespace: "styles" as const, patches: stylePatches });
+  }
+  if (propPatches.length > 0) {
+    payload.push({ namespace: "props" as const, patches: propPatches });
+  }
   return createRuntimeMutation({
-    payload:
-      stylePatches.length === 0
-        ? []
-        : [{ namespace: "styles" as const, patches: stylePatches }],
+    payload,
     result: {
       oldName,
       newName,
       styleKeys: Array.from(styleKeys),
+      ...(propIds.length > 0 ? { propIds } : {}),
       referenceCount: references.count,
     },
-    invalidatesNamespaces: ["styles"],
+    invalidatesNamespaces:
+      propIds.length > 0 ? ["styles", "props"] : ["styles"],
   });
 };
 
@@ -4973,7 +5036,8 @@ export const deleteGlobalKeyframes = (
   state: Pick<
     BuilderState,
     "breakpoints" | "styles" | "styleSources" | "styleSourceSelections"
-  >,
+  > &
+    Partial<Pick<BuilderState, "props">>,
   input: z.infer<typeof keyframesDeleteInput>
 ) => {
   const {
@@ -5026,6 +5090,7 @@ export const deleteGlobalKeyframes = (
     const { count } = collectGlobalKeyframeReferences({
       name,
       styles: styleList,
+      props: state.props?.values(),
       styleSources,
       breakpoints,
     });

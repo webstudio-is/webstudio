@@ -2,8 +2,16 @@ import { useState } from "react";
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { userEvent } from "@vitest/browser/context";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import type { AnimationKeyframe, ViewAnimation } from "@webstudio-is/sdk";
+import { getStyleDeclKey, ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
+import {
+  $breakpoints,
+  $styleSourceSelections,
+  $styleSources,
+  $styles,
+} from "~/shared/sync/data-stores";
 import { Keyframes } from "~/builder/features/style-panel/shared/keyframes/animation-keyframes";
 import { AnimationPanelContent } from "./animation-panel-content";
 
@@ -538,5 +546,114 @@ describe("Animation Group keyframe easing UI", () => {
     expect(
       container.querySelector('button[aria-label="Delete animation"]')
     ).toBeNull();
+  });
+
+  test("selects a Global Root keyframeName via AnimationNameControl and clears back to inline stops", async () => {
+    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+    $styleSources.set(
+      new Map([["root-local", { id: "root-local", type: "local" }]])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+      ])
+    );
+    const fadeDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade-up" as const,
+      value: {
+        type: "keyframes" as const,
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 0,
+              },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 1,
+              },
+            },
+          },
+        ],
+      },
+    };
+    $styles.set(new Map([[getStyleDeclKey(fadeDecl), fadeDecl]]));
+
+    const committed: ViewAnimation[] = [];
+    const Harness = () => {
+      const [animation, setAnimation] = useState<ViewAnimation>({
+        timing: { fill: "both" },
+        keyframes: [
+          { offset: 0, styles: {} },
+          { offset: 1, styles: {} },
+        ],
+      });
+      return (
+        <TooltipProvider>
+          <AnimationPanelContent
+            type="view"
+            value={animation}
+            onChange={(next, isEphemeral) => {
+              if (next !== undefined && !isEphemeral) {
+                setAnimation(next as ViewAnimation);
+                committed.push(next as ViewAnimation);
+              }
+            }}
+          />
+        </TooltipProvider>
+      );
+    };
+
+    act(() => {
+      root.render(<Harness />);
+    });
+
+    const nameInput = container.querySelector<HTMLInputElement>(
+      'input[name="animation-name"]'
+    );
+    expect(nameInput?.value).toBe("none");
+    expect(findListItemByLabel("0%")).toBeDefined();
+
+    await act(async () => {
+      await userEvent.click(nameInput!);
+      await userEvent.keyboard("{ArrowDown}");
+    });
+    const option = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]')
+    ).find((el) => el.textContent?.trim() === "fade-up");
+    expect(option).toBeDefined();
+    await act(async () => {
+      await userEvent.click(option!);
+    });
+    await flushAnimationFrame();
+
+    expect(committed.at(-1)?.keyframeName).toBe("fade-up");
+    expect(findListItemByLabel("0%")).toBeUndefined();
+
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "none");
+    });
+    act(() => {
+      nameInput!.blur();
+    });
+    await flushAnimationFrame();
+
+    expect(committed.at(-1)?.keyframeName).toBeUndefined();
+    expect(findListItemByLabel("0%")).toBeDefined();
   });
 });

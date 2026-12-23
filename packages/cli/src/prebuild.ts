@@ -46,7 +46,9 @@ import {
   decodeDataSourceVariable,
   findTreeInstanceIdsExcludingBlockTemplates,
   SYSTEM_VARIABLE_ID,
+  collectGlobalRootAnimationKeyframes,
   generateCss,
+  toRuntimeBreakpoints,
   ROOT_INSTANCE_ID,
   elementComponent,
   toAssetReferenceRuntimeData,
@@ -140,7 +142,6 @@ import {
   writeFileIfChanged,
 } from "./fs-utils";
 import { htmlToJsx } from "./html-to-jsx";
-import { compareMedia } from "@webstudio-is/css-engine";
 import {
   getLocalAssetPath,
   LOCAL_ASSETS_DIR,
@@ -1788,6 +1789,12 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
       })
     );
   }
+  const globalKeyframes = collectGlobalRootAnimationKeyframes({
+    styles: publishableStyles.values(),
+    styleSources: publishedStyleSources,
+    styleSourceSelections: publishedStyleSourceSelections,
+    breakpoints: publishedBreakpoints,
+  });
   const cssConfig = {
     instances: publishedInstances,
     props: publishedProps,
@@ -2024,13 +2031,9 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
 
     const pagePath = getPagePath(page.id, pages);
 
-    const breakpoints = siteData.build.breakpoints
-      .map(([_, value]) => ({
-        id: value.id,
-        minWidth: value.minWidth,
-        maxWidth: value.maxWidth,
-      }))
-      .sort(compareMedia);
+    const breakpoints = toRuntimeBreakpoints(
+      siteData.build.breakpoints.map(([, value]) => value)
+    );
 
     // MARK: - TODO: XML GENERATION
     const pageExports = `/* eslint-disable */
@@ -2061,6 +2064,8 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
       export const siteName = ${JSON.stringify(projectMeta?.siteName)};
 
       export const breakpoints = ${JSON.stringify(breakpoints)};
+
+      export const keyframes = ${JSON.stringify(globalKeyframes)};
 
       export const favIconAsset: string | undefined =
         ${JSON.stringify(favIconAsset)};

@@ -2120,8 +2120,8 @@ export const builderRuntimeOperations = [
     "keyframes.rename",
     api("rename-keyframes", "renameGlobalKeyframes"),
     mutationContract({
-      readNamespaces: [...styleNamespaces, "breakpoints"],
-      writeNamespaces: ["styles"],
+      readNamespaces: [...styleNamespaces, "breakpoints", "props"],
+      writeNamespaces: ["styles", "props"],
     }),
     styles.keyframesRenameInput,
     ({ state, input }) => styles.renameGlobalKeyframes(state, input)
@@ -2130,7 +2130,7 @@ export const builderRuntimeOperations = [
     "keyframes.delete",
     api("delete-keyframes", "deleteGlobalKeyframes"),
     mutationContract({
-      readNamespaces: [...styleNamespaces, "breakpoints"],
+      readNamespaces: [...styleNamespaces, "breakpoints", "props"],
       writeNamespaces: ["styles"],
       requiresConfirm: true,
     }),
