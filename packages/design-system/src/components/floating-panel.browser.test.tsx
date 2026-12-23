@@ -3,7 +3,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { afterEach, expect, test, vi } from "vitest";
 import "../colors/colors.css";
-import { rawTheme } from "../stitches.config";
 import { FloatingPanel } from "./floating-panel";
 
 let root: Root | undefined;
@@ -11,8 +10,6 @@ let root: Root | undefined;
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
-
-const bottomPadding = Number.parseFloat(rawTheme.spacing[6]);
 
 afterEach(() => {
   act(() => root?.unmount());
@@ -99,10 +96,12 @@ test("does not clamp height to a compact parent dialog container", async () => {
   expect(panel.scrollHeight).toBeLessThanOrEqual(panel.clientHeight);
 });
 
-test("shifts bottom-clamped panels up to preserve the bottom gap without adding a scrollbar", async () => {
+test("shifts bottom-clamped panels up to stay within the viewport bottom without adding a scrollbar", async () => {
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
+
+  const triggerTop = window.innerHeight - 80;
 
   await act(async () => {
     root?.render(
@@ -125,7 +124,7 @@ test("shifts bottom-clamped panels up to preserve the bottom gap without adding 
             type="button"
             style={{
               position: "absolute",
-              top: window.innerHeight - 80,
+              top: triggerTop,
               left: 0,
               height: 28,
             }}
@@ -140,13 +139,13 @@ test("shifts bottom-clamped panels up to preserve the bottom gap without adding 
 
   const panel = document.querySelector<HTMLElement>("[data-floating-panel]")!;
   const rect = panel.getBoundingClientRect();
-  expect(rect.bottom).toBeLessThanOrEqual(
-    window.innerHeight - bottomPadding + 1
-  );
+  expect(rect.top).toBeLessThan(triggerTop);
+  expect(rect.bottom).toBeGreaterThanOrEqual(window.innerHeight - 1);
+  expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight + 1);
   expect(panel.scrollHeight).toBeLessThanOrEqual(panel.clientHeight);
 });
 
-test("clamps panels within data-dialog-boundary, preserving bottom gap and scrolling when taller than the boundary", async () => {
+test("clamps panels within data-dialog-boundary and scrolls when taller than the boundary", async () => {
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -155,8 +154,8 @@ test("clamps panels within data-dialog-boundary, preserving bottom gap and scrol
   const bottomOffset = 40;
   const boundaryBottom = window.innerHeight - bottomOffset;
 
-  // Non-overflowing panel near boundary bottom shifts up to preserve bottomPadding
-  // above data-dialog-boundary (not window.innerHeight) without adding a scrollbar.
+  // Non-overflowing panel near boundary bottom shifts up to stay within
+  // data-dialog-boundary (not window.innerHeight) without adding a scrollbar.
   await act(async () => {
     root?.render(
       <>
@@ -210,7 +209,8 @@ test("clamps panels within data-dialog-boundary, preserving bottom gap and scrol
   await vi.waitFor(() => {
     const rect = shortPanel.getBoundingClientRect();
     expect(rect.top).toBeGreaterThanOrEqual(topOffset - 1);
-    expect(rect.bottom).toBeLessThanOrEqual(boundaryBottom - bottomPadding + 1);
+    expect(rect.bottom).toBeGreaterThanOrEqual(boundaryBottom - 1);
+    expect(rect.bottom).toBeLessThanOrEqual(boundaryBottom + 1);
     expect(shortPanel.scrollHeight).toBeLessThanOrEqual(
       shortPanel.clientHeight
     );
@@ -271,7 +271,7 @@ test("clamps panels within data-dialog-boundary, preserving bottom gap and scrol
   });
 });
 
-test("shifts upward and preserves bottom gap when content grows after opening", async () => {
+test("shifts upward to stay within the viewport bottom when content grows after opening", async () => {
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -331,9 +331,8 @@ test("shifts upward and preserves bottom gap when content grows after opening", 
   await vi.waitFor(() => {
     const rect = panel.getBoundingClientRect();
     expect(rect.top).toBeLessThan(initialTop);
-    expect(rect.bottom).toBeLessThanOrEqual(
-      window.innerHeight - bottomPadding + 1
-    );
+    expect(rect.bottom).toBeGreaterThanOrEqual(window.innerHeight - 1);
+    expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight + 1);
     expect(panel.scrollHeight).toBeLessThanOrEqual(panel.clientHeight);
   });
 });

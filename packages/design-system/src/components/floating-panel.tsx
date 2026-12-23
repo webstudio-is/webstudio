@@ -5,7 +5,7 @@ import {
   useRef,
   useLayoutEffect,
 } from "react";
-import { rawTheme, theme } from "../stitches.config";
+import { theme } from "../stitches.config";
 import {
   Dialog,
   DialogTitleActions,
@@ -16,8 +16,6 @@ import {
   DialogMaximize,
 } from "./dialog";
 
-const BOTTOM_PADDING = Number.parseFloat(rawTheme.spacing[6]);
-
 const getVerticalBounds = () => {
   const boundary = document.querySelector<HTMLElement>(
     "[data-dialog-boundary]"
@@ -25,9 +23,7 @@ const getVerticalBounds = () => {
   const rect = boundary?.getBoundingClientRect();
   const top = rect && rect.height > 0 ? rect.top : 0;
   const bottom = rect && rect.height > 0 ? rect.bottom : window.innerHeight;
-  const maxBottom =
-    bottom - top > BOTTOM_PADDING ? bottom - BOTTOM_PADDING : bottom;
-  return { top, maxBottom };
+  return { top, bottom };
 };
 
 type OffsetOptions =
@@ -89,7 +85,7 @@ const computeFloatingPosition = (
 
   // Keep within viewport/boundary bounds (simple shift)
   const viewportWidth = window.innerWidth;
-  const { top: minY, maxBottom } = getVerticalBounds();
+  const { top: minY, bottom } = getVerticalBounds();
 
   // Clamp far edge first so the top/left edge stays reachable when the panel
   // is larger than the available space.
@@ -100,8 +96,8 @@ const computeFloatingPosition = (
     x = 0;
   }
 
-  if (y + floatingRect.height > maxBottom) {
-    y = maxBottom - floatingRect.height;
+  if (y + floatingRect.height > bottom) {
+    y = bottom - floatingRect.height;
   }
   if (y < minY) {
     y = minY;
@@ -115,11 +111,11 @@ const contentFitsAtPosition = (
   position: { x: number; y: number }
 ): boolean => {
   const rect = contentElement.getBoundingClientRect();
-  const { top: minY, maxBottom } = getVerticalBounds();
+  const { top: minY, bottom } = getVerticalBounds();
   const { x, y } = position;
   return (
     y >= minY &&
-    y + rect.height <= maxBottom &&
+    y + rect.height <= bottom &&
     x >= 0 &&
     x + rect.width <= window.innerWidth
   );
