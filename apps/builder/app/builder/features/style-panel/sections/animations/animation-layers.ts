@@ -244,122 +244,144 @@ export const setAnimationLayerItem = (
   batch.publish(options);
 };
 
-export const addAnimationEntry = (styles: ComputedStyleDecl[]) => {
-  if (styles[0].cascadedValue.type === "var") {
+export type AnimationEntryAction =
+  | { type: "add" }
+  | { type: "delete"; index: number }
+  | { type: "toggle"; index: number }
+  | { type: "move"; oldIndex: number; newIndex: number };
+
+const transformAnimationLayers = (
+  layers: LayerValueItem[],
+  property: AnimationLonghandProperty,
+  action: AnimationEntryAction,
+  isHiddenEntry: boolean
+): LayerValueItem[] => {
+  switch (action.type) {
+    case "add":
+      return [...layers, propertiesData[property].initial as LayerValueItem];
+    case "delete":
+      return layers.filter((_, itemIndex) => itemIndex !== action.index);
+    case "toggle":
+      return layers.map((item, itemIndex) =>
+        itemIndex !== action.index
+          ? item
+          : isHiddenEntry
+            ? withoutHiddenFlag(item)
+            : { ...item, hidden: true }
+      );
+    case "move": {
+      const next = [...layers];
+      const [moved] = next.splice(action.oldIndex, 1);
+      next.splice(action.newIndex, 0, moved);
+      return next;
+    }
+  }
+};
+
+export const editAnimationEntries = (
+  styles: ComputedStyleDecl[],
+  action: AnimationEntryAction
+) => {
+  if (action.type === "add" && styles[0].cascadedValue.type === "var") {
     toast.error("Cannot add styles to css variable");
     return;
   }
-  const existingNameLayers = getAnimationNameLayers(styles[0]);
-  const existingCount = getAnimationEntryCount(styles);
-  const hasExplicitNameLayers = existingNameLayers.length > 0;
-  const hasPlaybackStyles = styles.some(
-    (styleDecl) =>
-      styleDecl.property !== "animation-name" &&
-      styleDecl.source.name !== "default"
-  );
-  const initialName = propertiesData["animation-name"]
-    .initial as LayerValueItem;
-  const nextNameLayers: LayerValueItem[] = [
-    ...(hasExplicitNameLayers
-      ? existingNameLayers
-      : Array.from({ length: existingCount }, () => initialName)),
-    initialName,
-  ];
-  const updates: StyleUpdate[] = [];
-  if (hasExplicitNameLayers || existingCount === 0 || !hasPlaybackStyles) {
-    updates.push({
-      operation: "set",
-      property: "animation-name",
-      value: {
-        type: "layers",
-        value: nextNameLayers,
-      },
-    });
+
+  const nameLayers = getAnimationNameLayers(styles[0]);
+  const hasExplicitNameLayers = nameLayers.length > 0;
+  const entryCount = getAnimationEntryCount(styles);
+  if (action.type === "move" && entryCount < 2) {
+    return;
   }
 
-  // Align non-default playback longhands with the new entry so previous
-  // entries' values (or hidden flags) do not repeat onto the new animation.
-  if (existingCount > 0) {
-    for (const styleDecl of styles) {
-      const property = styleDecl.property as AnimationLonghandProperty;
+  const primaryCount =
+    action.type === "delete" || action.type === "toggle"
+      ? entryCount || action.index + 1
+      : entryCount;
+  const isHiddenEntry =
+    action.type === "toggle"
+      ? isAnimationEntryHidden(styles, action.index)
+      : false;
+  const nextNameLayers = hasExplicitNameLayers
+    ? transformAnimationLayers(
+        nameLayers,
+        "animation-name",
+        action,
+        isHiddenEntry
+      )
+    : [];
+
+  const updates: StyleUpdate[] = [];
+  const pushLayerUpdate = (
+    property: AnimationLonghandProperty,
+    nextLayers: LayerValueItem[]
+  ) => {
+    if (nextLayers.length === 0) {
+      updates.push({ operation: "delete", property });
+      return;
+    }
+    const normalized =
+      property !== "animation-name" && hasExplicitNameLayers
+        ? syncLonghandHiddenFlags(nextLayers, nextNameLayers)
+        : nextLayers;
+    updates.push({
+      operation: "set",
+      property,
+      value:
+        action.type === "delete" &&
+        normalized.length === 1 &&
+        normalized[0].type === "var"
+          ? normalized[0]
+          : { type: "layers", value: normalized },
+    });
+  };
+
+  for (const styleDecl of styles) {
+    const property = styleDecl.property as AnimationLonghandProperty;
+    const isName = property === "animation-name";
+    if (isName && hasExplicitNameLayers) {
+      pushLayerUpdate(property, nextNameLayers);
+      continue;
+    }
+    if (isName && action.type === "add") {
+      const hasPlaybackStyles = styles.some(
+        (decl) =>
+          decl.property !== "animation-name" && decl.source.name !== "default"
+      );
+      if (hasPlaybackStyles) {
+        continue;
+      }
+    } else if (styleDecl.source.name === "default") {
+      continue;
+    }
+
+    const layers = isName
+      ? []
+      : splitAnimationStyleValueLayers(property, styleDecl.cascadedValue);
+    if (layers.length === 0) {
+      if (action.type === "delete") {
+        updates.push({ operation: "delete", property });
+        continue;
+      }
       if (
-        property === "animation-name" ||
-        styleDecl.source.name === "default"
+        (action.type === "add" && isName === false) ||
+        (action.type === "move" && isName) ||
+        (action.type === "toggle" && hasExplicitNameLayers)
       ) {
         continue;
       }
-      const existingLayers = splitAnimationStyleValueLayers(
-        property,
-        styleDecl.cascadedValue
-      );
-      if (existingLayers.length === 0) {
-        continue;
-      }
-      const aligned = alignAnimationLayers(existingLayers, existingCount);
-      aligned.push(propertiesData[property].initial as LayerValueItem);
-      updates.push({
-        operation: "set",
-        property,
-        value: {
-          type: "layers",
-          value: hasExplicitNameLayers
-            ? syncLonghandHiddenFlags(aligned, nextNameLayers)
-            : aligned,
-        },
-      });
     }
-  }
 
-  publishStyleUpdates(updates);
-};
-
-export const deleteAnimationEntry = (
-  styles: ComputedStyleDecl[],
-  index: number
-) => {
-  const nameLayers = getAnimationNameLayers(styles[0]);
-  const hasExplicitNameLayers = nameLayers.length > 0;
-  const primaryCount = getAnimationEntryCount(styles) || index + 1;
-  const remainingNameLayers = nameLayers.filter(
-    (_, itemIndex) => itemIndex !== index
-  );
-
-  const updates: StyleUpdate[] = [];
-  for (const styleDecl of styles) {
-    const property = styleDecl.property as AnimationLonghandProperty;
-    if (styleDecl.source.name === "default") {
-      continue;
-    }
-    const layers = splitAnimationStyleValueLayers(
-      property,
-      styleDecl.cascadedValue
+    const aligned = alignAnimationLayers(
+      layers.length > 0
+        ? layers
+        : [propertiesData[property].initial as LayerValueItem],
+      primaryCount
     );
-    if (layers.length === 0) {
-      updates.push({ operation: "delete", property });
-      continue;
-    }
-    const aligned = alignAnimationLayers(layers, primaryCount);
-    aligned.splice(index, 1);
-    if (aligned.length === 0) {
-      updates.push({ operation: "delete", property });
-    } else {
-      const normalized =
-        property !== "animation-name" && hasExplicitNameLayers
-          ? syncLonghandHiddenFlags(aligned, remainingNameLayers)
-          : aligned;
-      if (normalized.length === 1 && normalized[0].type === "var") {
-        updates.push({ operation: "set", property, value: normalized[0] });
-      } else {
-        updates.push({
-          operation: "set",
-          property,
-          value: {
-            type: "layers",
-            value: normalized,
-          },
-        });
-      }
-    }
+    pushLayerUpdate(
+      property,
+      transformAnimationLayers(aligned, property, action, isHiddenEntry)
+    );
   }
 
   publishStyleUpdates(updates);
@@ -379,135 +401,6 @@ export const resetAnimationsSection = (styles: ComputedStyleDecl[]) => {
     }
   }
   publishStyleUpdates(updates);
-};
-
-export const toggleAnimationEntry = (
-  styles: ComputedStyleDecl[],
-  index: number
-) => {
-  const nameLayers = getAnimationNameLayers(styles[0]);
-  const hasExplicitNameLayers = nameLayers.length > 0;
-  const primaryCount = getAnimationEntryCount(styles) || index + 1;
-
-  if (hasExplicitNameLayers) {
-    const nextNameLayers = nameLayers.map((item, itemIndex) => {
-      if (itemIndex !== index) {
-        return item;
-      }
-      if (item.hidden === true) {
-        return withoutHiddenFlag(item);
-      }
-      return { ...item, hidden: true };
-    });
-
-    const batch = createBatchUpdate();
-    for (const styleDecl of styles) {
-      const property = styleDecl.property as AnimationLonghandProperty;
-      if (
-        property !== "animation-name" &&
-        styleDecl.source.name === "default"
-      ) {
-        continue;
-      }
-      if (property === "animation-name") {
-        batch.setProperty(property)({
-          type: "layers",
-          value: nextNameLayers,
-        });
-        continue;
-      }
-      const layers = splitAnimationStyleValueLayers(
-        property,
-        styleDecl.cascadedValue
-      );
-      if (layers.length === 0) {
-        continue;
-      }
-      batch.setProperty(property)({
-        type: "layers",
-        value: syncLonghandHiddenFlags(
-          alignAnimationLayers(layers, primaryCount),
-          nextNameLayers
-        ),
-      });
-    }
-    batch.publish();
-    return;
-  }
-
-  const isHidden = isAnimationEntryHidden(styles, index);
-  const batch = createBatchUpdate();
-  for (const styleDecl of styles) {
-    const property = styleDecl.property as AnimationLonghandProperty;
-    if (styleDecl.source.name === "default") {
-      continue;
-    }
-    const aligned = getAlignedPropertyLayers(
-      property,
-      styleDecl.cascadedValue,
-      primaryCount
-    );
-    const toggled = aligned.map((item, itemIndex) => {
-      if (itemIndex !== index) {
-        return item;
-      }
-      return isHidden ? withoutHiddenFlag(item) : { ...item, hidden: true };
-    });
-    batch.setProperty(property)({
-      type: "layers",
-      value: toggled,
-    });
-  }
-  batch.publish();
-};
-
-export const swapAnimationEntries = (
-  styles: ComputedStyleDecl[],
-  oldIndex: number,
-  newIndex: number
-) => {
-  const primaryCount = getAnimationEntryCount(styles);
-  if (primaryCount < 2) {
-    return;
-  }
-  const nameLayers = getAnimationNameLayers(styles[0]);
-  const hasExplicitNameLayers = nameLayers.length > 0;
-  const nextNameLayers = hasExplicitNameLayers ? [...nameLayers] : [];
-  if (hasExplicitNameLayers) {
-    const [movedName] = nextNameLayers.splice(oldIndex, 1);
-    nextNameLayers.splice(newIndex, 0, movedName);
-  }
-
-  const batch = createBatchUpdate();
-  for (const styleDecl of styles) {
-    const property = styleDecl.property as AnimationLonghandProperty;
-    if (styleDecl.source.name === "default") {
-      continue;
-    }
-    if (property === "animation-name") {
-      if (hasExplicitNameLayers) {
-        batch.setProperty(property)({
-          type: "layers",
-          value: nextNameLayers,
-        });
-      }
-      continue;
-    }
-    const aligned = getAlignedPropertyLayers(
-      property,
-      styleDecl.cascadedValue,
-      primaryCount
-    );
-    const [moved] = aligned.splice(oldIndex, 1);
-    aligned.splice(newIndex, 0, moved);
-    batch.setProperty(property)({
-      type: "layers",
-      value: hasExplicitNameLayers
-        ? syncLonghandHiddenFlags(aligned, nextNameLayers)
-        : aligned,
-    });
-  }
-  batch.publish();
 };
 
 const resetAnimationNameLayerToInitial = (

@@ -30,16 +30,13 @@ import { useComputedStyles } from "../../shared/model";
 import { useReadonly } from "../../shared/readonly";
 import { getDots } from "../../shared/style-section";
 import {
-  addAnimationEntry,
   animationLongHandProperties,
-  deleteAnimationEntry,
+  editAnimationEntries,
   getAnimationEntryNameLayers,
   getAnimationItemName,
   getAnimationPropertyLayers,
   isAnimationEntryHidden,
   resetAnimationsSection,
-  swapAnimationEntries,
-  toggleAnimationEntry,
 } from "./animation-layers";
 import { AnimationContent } from "./animation-content";
 
@@ -146,13 +143,13 @@ export const Section = () => {
       setOpenIndex((current) =>
         getReorderedOpenIndex(current, oldIndex, newIndex)
       );
-      swapAnimationEntries(styles, oldIndex, newIndex);
+      editAnimationEntries(styles, { type: "move", oldIndex, newIndex });
     },
   });
 
   const handleAdd = () => {
     setIsOpen(true);
-    addAnimationEntry(styles);
+    editAnimationEntries(styles, { type: "add" });
   };
 
   const handleDelete = (index: number) => {
@@ -161,7 +158,7 @@ export const Section = () => {
     } else if (openIndex !== undefined && openIndex > index) {
       setOpenIndex(openIndex - 1);
     }
-    deleteAnimationEntry(styles, index);
+    editAnimationEntries(styles, { type: "delete", index });
   };
 
   return (
@@ -248,7 +245,10 @@ export const Section = () => {
                           tabIndex={-1}
                           icon={isHidden ? <EyeClosedIcon /> : <EyeOpenIcon />}
                           onPressedChange={() =>
-                            toggleAnimationEntry(styles, index)
+                            editAnimationEntries(styles, {
+                              type: "toggle",
+                              index,
+                            })
                           }
                         />
                         <SmallIconButton
