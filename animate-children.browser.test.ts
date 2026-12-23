@@ -6,7 +6,10 @@ import { act } from "react-dom/test-utils";
 import { expect, test, vi } from "vitest";
 import type { AnimationAction, GlobalKeyframesMap } from "@webstudio-is/sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
-import { AnimateChildren } from "./animate-children";
+import {
+  AnimateChildren,
+  buildStylesBeforeAnimateCss,
+} from "./animate-children";
 import type { RuntimeBreakpoint } from "./shared/breakpoints";
 
 (
@@ -1135,5 +1138,345 @@ test("resolves Global Root keyframeName across matching media-condition and widt
     ).toHaveLength(0);
   } finally {
     await rendered.cleanup();
+  }
+});
+
+test("applies WAAPI direction, endDelay (with CSS var), iterationStart, and timing/keyframe composite across duration and scroll modes", async () => {
+  const onError = vi.fn();
+  const rendered = await renderAnimation({
+    cssText:
+      '[data-testid="scroller"] { --end-delay: 200ms; } [data-testid="composed-target"] { transform: translateX(100px); }',
+    onError,
+    children: [
+      createElement(
+        AnimateChildren,
+        {
+          key: "duration-opts",
+          action: {
+            type: "scroll",
+            source: "nearest",
+            axis: "y",
+            animations: [
+              {
+                name: "Alternating loop",
+                timing: {
+                  fill: "both",
+                  duration: { type: "unit", value: 400, unit: "ms" },
+                  endDelay: { type: "var", value: "end-delay" },
+                  direction: "alternate-reverse",
+                  iterations: 2,
+                  iterationStart: 0.5,
+                  composite: "add",
+                  rangeStart: ["start", { type: "unit", value: 10, unit: "%" }],
+                },
+                keyframes: [
+                  {
+                    offset: 0,
+                    composite: "replace",
+                    styles: {
+                      opacity: { type: "unit", value: 0, unit: "number" },
+                    },
+                  },
+                  {
+                    offset: 1,
+                    composite: "accumulate",
+                    styles: {
+                      opacity: { type: "unit", value: 0.8, unit: "number" },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        createElement("div", {
+          "data-testid": "target",
+          style: { height: "50px", opacity: "0.2" },
+        })
+      ),
+      createElement(
+        AnimateChildren,
+        {
+          key: "duration-reverse",
+          action: {
+            type: "scroll",
+            source: "nearest",
+            axis: "y",
+            animations: [
+              {
+                name: "Reversed duration",
+                timing: {
+                  fill: "both",
+                  duration: { type: "unit", value: 300, unit: "ms" },
+                  direction: "reverse",
+                  rangeStart: ["start", { type: "unit", value: 10, unit: "%" }],
+                },
+                keyframes: [
+                  {
+                    offset: 0,
+                    styles: {
+                      opacity: { type: "unit", value: 0.1, unit: "number" },
+                    },
+                  },
+                  {
+                    offset: 1,
+                    styles: {
+                      opacity: { type: "unit", value: 0.8, unit: "number" },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        createElement("div", {
+          "data-testid": "reversed-duration-target",
+          style: { height: "50px" },
+        })
+      ),
+      createElement(
+        AnimateChildren,
+        {
+          key: "scroll-composed",
+          action: {
+            type: "scroll",
+            source: "nearest",
+            axis: "y",
+            animations: [
+              {
+                name: "Reversed additive scroll",
+                timing: {
+                  fill: "both",
+                  direction: "reverse",
+                  iterationStart: 0.25,
+                  // Ignored on progress-based scroll timelines
+                  endDelay: { type: "unit", value: 300, unit: "ms" },
+                  composite: "add",
+                  rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+                  rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+                },
+                keyframes: [
+                  {
+                    offset: 0,
+                    styles: {
+                      transform: { type: "unparsed", value: "translateX(0px)" },
+                    },
+                  },
+                  {
+                    offset: 1,
+                    styles: {
+                      transform: {
+                        type: "unparsed",
+                        value: "translateX(40px)",
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        createElement("div", {
+          "data-testid": "composed-target",
+          style: { height: "50px" },
+        })
+      ),
+      createElement("div", { key: "spacer", style: { height: "1000px" } }),
+    ],
+  });
+
+  try {
+    const composedTarget = rendered.scroller.querySelector(
+      '[data-testid="composed-target"]'
+    ) as HTMLElement;
+    const reversedDurationTarget = rendered.scroller.querySelector(
+      '[data-testid="reversed-duration-target"]'
+    ) as HTMLElement;
+
+    await waitForFrames();
+
+    // Before scroll reaches rangeStart (10%):
+    // 1) alternate-reverse + iterationStart 0.5 between 0 (replace) and 0.2+0.8=1.0 (accumulate) => ~0.5
+    const preTriggerOpacity = Number.parseFloat(
+      getComputedStyle(rendered.target).opacity
+    );
+    expect(preTriggerOpacity).toBeGreaterThan(0.35);
+    expect(preTriggerOpacity).toBeLessThan(0.65);
+
+    // 2) reverse duration animation holds 100% stop (0.8), not 0% stop (0.1)
+    expect(
+      Number.parseFloat(getComputedStyle(reversedDurationTarget).opacity)
+    ).toBeCloseTo(0.8, 1);
+
+    // Scroll animation: reverse + iterationStart 0.25 => progress 0.75 => +30px added to base 100px = 130px
+    const scrollAnim = composedTarget
+      .getAnimations()
+      .find((item) => item.id.includes("-=#=-"));
+    expect(scrollAnim).toBeDefined();
+    const scrollEffect = scrollAnim!.effect as KeyframeEffect;
+    expect(scrollEffect.getTiming().direction).toBe("reverse");
+    expect(scrollEffect.getTiming().iterationStart).toBe(0.25);
+    expect(scrollEffect.composite).toBe("add");
+    expect(getComputedStyle(composedTarget).transform).toBe(
+      "matrix(1, 0, 0, 1, 130, 0)"
+    );
+
+    // Scroll past rangeStart (10%) to trigger the duration animation
+    rendered.scroller.scrollTop = 200;
+    const durationAnimation = await vi.waitFor(() => {
+      const found = rendered.target
+        .getAnimations()
+        .find(
+          (item) =>
+            item.id.includes("-=#=-") &&
+            item.effect?.getTiming().duration === 400
+        );
+      expect(found).toBeDefined();
+      return found!;
+    });
+
+    const durationEffect = durationAnimation.effect as KeyframeEffect;
+    const timing = durationEffect.getTiming();
+    expect(onError).not.toHaveBeenCalled();
+    expect(timing.direction).toBe("alternate-reverse");
+    expect(timing.endDelay).toBe(200);
+    expect(timing.iterationStart).toBe(0.5);
+    expect(timing.iterations).toBe(2);
+    expect(durationEffect.composite).toBe("add");
+    expect(
+      durationEffect.getKeyframes().map((frame) => frame.composite)
+    ).toEqual(["replace", "accumulate"]);
+  } finally {
+    await rendered.cleanup();
+  }
+});
+
+test("maps CSS offset property to WAAPI cssOffset without overwriting keyframe stop offset", async () => {
+  const onError = vi.fn();
+  const { animation, cleanup } = await renderScrollAnimation({
+    onError,
+    action: {
+      type: "scroll",
+      source: "nearest",
+      axis: "y",
+      animations: [
+        {
+          name: "Motion path",
+          timing: {
+            fill: "both",
+            rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+            rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+          },
+          keyframes: [
+            {
+              offset: 0,
+              styles: {
+                offset: { type: "unparsed", value: 'path("M 0 0 L 100 0") 0%' },
+              },
+            },
+            {
+              offset: 1,
+              styles: {
+                offset: {
+                  type: "unparsed",
+                  value: 'path("M 0 0 L 100 0") 100%',
+                },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  try {
+    const effect = animation.effect as KeyframeEffect;
+    expect(onError).not.toHaveBeenCalled();
+    expect(effect.getKeyframes().map((frame) => frame.offset)).toEqual([0, 1]);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("buildStylesBeforeAnimateCss renders exact reversed and fractional phase-offset starting opacity in the browser", async () => {
+  const container = document.createElement("div");
+  const reverseStyle = document.createElement("style");
+  reverseStyle.textContent = buildStylesBeforeAnimateCss({
+    id: "pre-rev",
+    breakpoints: [{ id: "base" }],
+    action: {
+      type: "view",
+      animations: [
+        {
+          timing: { fill: "both", direction: "reverse" },
+          keyframes: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", value: 0.1, unit: "number" } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", value: 0.8, unit: "number" } },
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const phaseStyle = document.createElement("style");
+  phaseStyle.textContent = buildStylesBeforeAnimateCss({
+    id: "pre-phase",
+    breakpoints: [{ id: "base" }],
+    action: {
+      type: "view",
+      animations: [
+        {
+          timing: {
+            fill: "both",
+            direction: "reverse",
+            iterationStart: 0.25,
+          },
+          keyframes: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+            },
+          ],
+        },
+      ],
+    },
+  });
+  container.innerHTML = `
+    <div data-ws-animate-id="pre-rev" style="display:contents">
+      <div data-testid="pre-rev-target"></div>
+    </div>
+    <div data-ws-animate-id="pre-phase" style="display:contents">
+      <div data-testid="pre-phase-target"></div>
+    </div>
+  `;
+  container.append(reverseStyle, phaseStyle);
+  document.body.append(container);
+
+  try {
+    await waitForFrames();
+    const revTarget = container.querySelector(
+      '[data-testid="pre-rev-target"]'
+    ) as HTMLElement;
+    const phaseTarget = container.querySelector(
+      '[data-testid="pre-phase-target"]'
+    ) as HTMLElement;
+    expect(Number.parseFloat(getComputedStyle(revTarget).opacity)).toBeCloseTo(
+      0.8,
+      2
+    );
+    expect(
+      Number.parseFloat(getComputedStyle(phaseTarget).opacity)
+    ).toBeCloseTo(0.75, 2);
+  } finally {
+    container.remove();
   }
 });

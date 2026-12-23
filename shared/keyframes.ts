@@ -48,11 +48,31 @@ export const calcOffsets = (
   return offsets.map((v) => v! / multiplier);
 };
 
-export const findKeyframeStylesWithZeroOffset = <T>(
+export const getInitialAnimationProgress = (
+  direction:
+    | "normal"
+    | "reverse"
+    | "alternate"
+    | "alternate-reverse" = "normal",
+  iterationStart = 0
+): number => {
+  const safeStart =
+    Number.isFinite(iterationStart) && iterationStart >= 0 ? iterationStart : 0;
+  const iteration = Math.floor(safeStart);
+  const iterationProgress = safeStart - iteration;
+  const isReversed =
+    direction === "reverse" ||
+    (direction === "alternate" && iteration % 2 === 1) ||
+    (direction === "alternate-reverse" && iteration % 2 === 0);
+  return isReversed ? 1 - iterationProgress : iterationProgress;
+};
+
+export const findKeyframeStylesAtOffset = <T>(
   keyframes: {
     offset?: number | undefined;
     styles: Record<string, T | undefined>;
-  }[]
+  }[],
+  targetOffset: number
 ): Record<string, T | undefined> | undefined => {
   const offsets = calcOffsets(keyframes);
 
@@ -60,18 +80,26 @@ export const findKeyframeStylesWithZeroOffset = <T>(
     return;
   }
 
-  let zeroOffsetStyles: Record<string, T | undefined> = {};
+  let matchedStyles: Record<string, T | undefined> = {};
 
   for (let i = 0; i < offsets.length; i++) {
-    if (offsets[i] === 0) {
+    if (offsets[i] === targetOffset) {
       const keyframe = keyframes[i];
-      zeroOffsetStyles = { ...zeroOffsetStyles, ...keyframe.styles };
+      matchedStyles = { ...matchedStyles, ...keyframe.styles };
     }
   }
 
-  if (Object.keys(zeroOffsetStyles).length === 0) {
+  if (Object.keys(matchedStyles).length === 0) {
     return;
   }
 
-  return zeroOffsetStyles;
+  return matchedStyles;
 };
+
+export const findKeyframeStylesWithZeroOffset = <T>(
+  keyframes: {
+    offset?: number | undefined;
+    styles: Record<string, T | undefined>;
+  }[]
+): Record<string, T | undefined> | undefined =>
+  findKeyframeStylesAtOffset(keyframes, 0);

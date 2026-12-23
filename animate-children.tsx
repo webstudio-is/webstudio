@@ -15,6 +15,8 @@ import { ErrorBoundary } from "react-error-boundary";
 import { toValue } from "@webstudio-is/css-engine/runtime";
 import type {
   AnimationAction,
+  AnimationKeyframe,
+  DurationUnitValue,
   GlobalKeyframesMap,
   InsetUnitValue,
   RangeUnitValue,
@@ -37,7 +39,9 @@ import {
 } from "./shared/css-utils";
 import {
   calcOffsets,
+  findKeyframeStylesAtOffset,
   findKeyframeStylesWithZeroOffset,
+  getInitialAnimationProgress,
 } from "./shared/keyframes";
 import {
   getSelfOrStickyAncestorParent,
@@ -360,16 +364,19 @@ const getTimeline = (
   }
 };
 
-const durationToNumber = (duration: string | undefined): number => {
+const durationToNumber = (
+  duration: string | undefined,
+  fallback = 1
+): number => {
   if (duration === undefined) {
-    return 1;
+    return fallback;
   }
 
   const trimmed = duration.trim();
   const parsed = Number.parseFloat(trimmed);
 
   if (Number.isNaN(parsed)) {
-    return 1;
+    return fallback;
   }
 
   if (trimmed.endsWith("ms")) {
@@ -381,6 +388,23 @@ const durationToNumber = (duration: string | undefined): number => {
   }
 
   return parsed;
+};
+
+const resolveTimeValue = (
+  value: DurationUnitValue | undefined,
+  element: HTMLElement,
+  computedStyle: CSSStyleDeclaration,
+  fallback = 1
+): number | undefined => {
+  if (value === undefined) {
+    return undefined;
+  }
+  return durationToNumber(
+    evaluateCssExpression(toValue(value), (varName) =>
+      getCustomPropertyValue(element, computedStyle, varName)
+    ),
+    fallback
+  );
 };
 
 const getAnimationId = (id: string, animationName: string, index: number) => {
@@ -544,9 +568,21 @@ const Animate = ({
           resolveEasing(animation.timing.easing, element, computedStyle) ??
           "linear";
 
+        const direction = animation.timing.direction;
+        const iterationStart =
+          animation.timing.iterationStart !== undefined &&
+          Number.isFinite(animation.timing.iterationStart) &&
+          animation.timing.iterationStart >= 0
+            ? animation.timing.iterationStart
+            : undefined;
+        const composite = animation.timing.composite;
+
         const keyframeEffectOptions: KeyframeEffectOptions = {
           easing,
           fill: animation.timing.fill,
+          ...(direction !== undefined ? { direction } : {}),
+          ...(iterationStart !== undefined ? { iterationStart } : {}),
+          ...(composite !== undefined ? { composite } : {}),
         };
 
         const rangeStart = animation.timing.rangeStart
@@ -578,6 +614,9 @@ const Animate = ({
           const keyframe: Keyframe = {
             offset: animationKeyframe.offset,
             ...(keyframeEasing !== undefined ? { easing: keyframeEasing } : {}),
+            ...(animationKeyframe.composite !== undefined
+              ? { composite: animationKeyframe.composite }
+              : {}),
           };
 
           for (const [property, value] of Object.entries(
@@ -625,34 +664,49 @@ const Animate = ({
               keyframe[property] = toValue(value);
               continue;
             }
-            keyframe[camelCase(property)] = toValue(value);
+            if (property === "offset") {
+              keyframe.cssOffset = toValue(value);
+              continue;
+            }
+            if (property === "float") {
+              keyframe.cssFloat = toValue(value);
+              continue;
+            }
+            const waapiProperty = camelCase(property);
+            if (
+              waapiProperty === "offset" ||
+              waapiProperty === "easing" ||
+              waapiProperty === "composite"
+            ) {
+              continue;
+            }
+            keyframe[waapiProperty] = toValue(value);
           }
           return keyframe;
         });
 
         let nativeAnimation;
 
-        const duration =
-          animation.timing.duration === undefined
-            ? undefined
-            : durationToNumber(
-                evaluateCssExpression(
-                  toValue(animation.timing.duration),
-                  (varName) =>
-                    getCustomPropertyValue(element, computedStyle, varName)
-                )
-              );
+        const duration = resolveTimeValue(
+          animation.timing.duration,
+          element,
+          computedStyle,
+          1
+        );
 
-        const delay =
-          animation.timing.delay === undefined
-            ? undefined
-            : durationToNumber(
-                evaluateCssExpression(
-                  toValue(animation.timing.delay),
-                  (varName) =>
-                    getCustomPropertyValue(element, computedStyle, varName)
-                )
-              );
+        const delay = resolveTimeValue(
+          animation.timing.delay,
+          element,
+          computedStyle,
+          1
+        );
+
+        const endDelay = resolveTimeValue(
+          animation.timing.endDelay,
+          element,
+          computedStyle,
+          0
+        );
 
         const iterations =
           animation.timing.iterations === undefined
@@ -661,8 +715,9 @@ const Animate = ({
               ? Infinity
               : animation.timing.iterations;
 
-        // Scroll timelines don't support iterations (especially Infinity), so we only apply delay here
-        const keyframeEffectTimelineOptions = {
+        // Scroll timelines don't support iterations (especially Infinity) or time-based endDelay,
+        // so we apply direction, iterationStart, composite, easing, fill, and delay here.
+        const keyframeEffectTimelineOptions: KeyframeEffectOptions = {
           ...keyframeEffectOptions,
           delay,
         };
@@ -705,7 +760,7 @@ const Animate = ({
             // - DurationAnimation has not yet started.
             //
             // To fix this, we prevent TimelineAnimation from resetting styles on finish
-            // and adjust its keyframes to explicitly define initial styles at offset 1.
+            // and hold the exact starting state (accounting for direction and iterationStart).
             if (keyframeEffectTimelineOptions.fill === "backwards") {
               keyframeEffectTimelineOptions.fill = "both";
             }
@@ -713,21 +768,34 @@ const Animate = ({
               keyframeEffectTimelineOptions.fill = "forwards";
             }
 
-            const offsets = calcOffsets(keyframes);
-            const zeroOffsetKeyframes = keyframes.filter(
-              (_, index) => offsets[index] === 0
+            const initialProgress = getInitialAnimationProgress(
+              direction,
+              iterationStart
             );
+            if (initialProgress === 0 || initialProgress === 1) {
+              const offsets = calcOffsets(keyframes);
+              const startKeyframes = keyframes.filter(
+                (_, frameIndex) => offsets[frameIndex] === initialProgress
+              );
 
-            keyframeTimeline = [
-              ...zeroOffsetKeyframes.map((keyframe) => ({
-                ...keyframe,
-                offset: 0,
-              })),
-              ...zeroOffsetKeyframes.map((keyframe) => ({
-                ...keyframe,
-                offset: 1,
-              })),
-            ];
+              keyframeTimeline = [
+                ...startKeyframes.map((keyframe) => ({
+                  ...keyframe,
+                  offset: 0,
+                })),
+                ...startKeyframes.map((keyframe) => ({
+                  ...keyframe,
+                  offset: 1,
+                })),
+              ];
+              keyframeEffectTimelineOptions.direction = "normal";
+              keyframeEffectTimelineOptions.iterationStart = 0;
+            } else {
+              // Fractional iterationStart: keep full keyframes + direction/iterationStart
+              // and advance an imperceptible fraction so before-phase and finish-phase both
+              // hold the interpolated starting state without flashing.
+              keyframeEffectTimelineOptions.iterations = 0.0001;
+            }
           }
         }
 
@@ -748,6 +816,7 @@ const Animate = ({
                         ...keyframeEffectOptions,
                         duration,
                         delay,
+                        ...(endDelay !== undefined ? { endDelay } : {}),
                         iterations,
                         id: animationId,
                       }
@@ -906,6 +975,114 @@ const formatKeyframeRule = (
     }`;
 };
 
+const sanitizeCssEasing = (easing: string | undefined): string | undefined => {
+  if (easing === undefined) {
+    return undefined;
+  }
+  const trimmed = easing.trim();
+  if (trimmed.length === 0 || /[;{}]/.test(trimmed)) {
+    return undefined;
+  }
+  return trimmed;
+};
+
+const formatPhaseKeyframeRule = (
+  name: string,
+  stopList: AnimationKeyframe[]
+) => {
+  const offsets = calcOffsets(stopList);
+  const stops = stopList
+    .map((stop, stopIndex) => {
+      const offset = offsets[stopIndex];
+      if (offset === undefined || Number.isFinite(offset) === false) {
+        return "";
+      }
+      const declarations = Object.entries(stop.styles)
+        .map(([property, value]) => `${property}:${toValue(value)};`)
+        .join("\n");
+      const safeStopEasing =
+        stopIndex < stopList.length - 1
+          ? sanitizeCssEasing(stop.easing)
+          : undefined;
+      const easingDecl =
+        safeStopEasing !== undefined
+          ? `\nanimation-timing-function: ${safeStopEasing};`
+          : "";
+      return `
+      ${Number((offset * 100).toPrecision(12))}% {
+        ${declarations}${easingDecl}
+      }`;
+    })
+    .filter(Boolean)
+    .join("\n");
+  return `
+    @keyframes ${name} {
+      ${stops}
+    }`;
+};
+
+const isAdditiveComposite = (composite: string | undefined) =>
+  composite === "add" || composite === "accumulate";
+
+const usesAdditiveCompositeAtStart = (
+  timingComposite: AnimationAction["animations"][number]["timing"]["composite"],
+  stopList: AnimationKeyframe[],
+  initialProgress: number
+): boolean => {
+  if (initialProgress === 0 || initialProgress === 1) {
+    const offsets = calcOffsets(stopList);
+    let hasStartStop = false;
+    for (let i = 0; i < offsets.length; i++) {
+      if (offsets[i] !== initialProgress) {
+        continue;
+      }
+      hasStartStop = true;
+      const stopComposite = stopList[i]?.composite;
+      const effective =
+        stopComposite === undefined || stopComposite === "auto"
+          ? timingComposite
+          : stopComposite;
+      if (isAdditiveComposite(effective)) {
+        return true;
+      }
+    }
+    return hasStartStop === false && isAdditiveComposite(timingComposite);
+  }
+  return (
+    isAdditiveComposite(timingComposite) ||
+    stopList.some((stop) => isAdditiveComposite(stop.composite))
+  );
+};
+
+const formatInitialKeyframeRuleForStops = (
+  name: string,
+  stopList: AnimationKeyframe[],
+  initialProgress: number,
+  timingComposite: AnimationAction["animations"][number]["timing"]["composite"]
+) => {
+  if (
+    stopList.length === 0 ||
+    usesAdditiveCompositeAtStart(timingComposite, stopList, initialProgress)
+  ) {
+    return formatKeyframeRule(name, undefined);
+  }
+  if (initialProgress === 0 || initialProgress === 1) {
+    return formatKeyframeRule(
+      name,
+      findKeyframeStylesAtOffset(stopList, initialProgress)
+    );
+  }
+  return formatPhaseKeyframeRule(name, stopList);
+};
+
+const wrapInMediaQuery = (rule: string, mediaQuery: string | undefined) =>
+  mediaQuery === undefined
+    ? rule
+    : `
+    @media ${mediaQuery} {
+      ${rule}
+    }`;
+
 export const buildStylesBeforeAnimateCss = ({
   id,
   action,
@@ -923,11 +1100,19 @@ export const buildStylesBeforeAnimateCss = ({
       animation.timing.fill === "backwards" || animation.timing.fill === "both"
   );
 
-  const hasKeyframeReference = animationsWithInitialStyles.some(
-    (animation) => animation.keyframeName !== undefined
+  const hasPerAnimationRequirements = animationsWithInitialStyles.some(
+    (animation) =>
+      animation.keyframeName !== undefined ||
+      (animation.enabled !== undefined && animation.enabled.length > 0) ||
+      getInitialAnimationProgress(
+        animation.timing.direction,
+        animation.timing.iterationStart
+      ) !== 0 ||
+      isAdditiveComposite(animation.timing.composite) ||
+      animation.keyframes.some((stop) => isAdditiveComposite(stop.composite))
   );
 
-  if (hasKeyframeReference === false) {
+  if (hasPerAnimationRequirements === false) {
     const mergedStyles: Record<
       string,
       Parameters<typeof toValue>[0] | undefined
@@ -952,54 +1137,166 @@ export const buildStylesBeforeAnimateCss = ({
     `;
   }
 
-  const breakpointById = new Map(
-    breakpoints.map((breakpoint) => [breakpoint.id, breakpoint])
-  );
   const keyframeRules: string[] = [];
-  const animationNames: string[] = [];
+  const animationEntries: Array<{
+    name: string;
+    duration: string;
+    delay?: string;
+    timingFunction?: string;
+  }> = [];
 
   animationsWithInitialStyles.forEach((animation, animationIndex) => {
     const keyframeId = `ws-scroll-animation-${id}-${animationIndex}`;
+    const initialProgress = getInitialAnimationProgress(
+      animation.timing.direction,
+      animation.timing.iterationStart
+    );
+    const isFractionalPhase = initialProgress > 0 && initialProgress < 1;
+    const timingComposite = animation.timing.composite;
+    const enabledByBreakpointId = new Map(animation.enabled ?? []);
+    const addEntry = () => {
+      animationEntries.push({
+        name: keyframeId,
+        duration: isFractionalPhase ? "1s" : "1ms",
+        ...(isFractionalPhase
+          ? {
+              delay: `-${Number(initialProgress.toFixed(6))}s`,
+              timingFunction:
+                sanitizeCssEasing(animation.timing.easing) ?? "linear",
+            }
+          : {}),
+      });
+    };
+
     if (animation.keyframeName === undefined) {
-      const styles = findKeyframeStylesWithZeroOffset(animation.keyframes);
-      if (styles === undefined) {
+      if (
+        animation.keyframes.length === 0 ||
+        usesAdditiveCompositeAtStart(
+          timingComposite,
+          animation.keyframes,
+          initialProgress
+        )
+      ) {
         return;
       }
-      keyframeRules.push(formatKeyframeRule(keyframeId, styles));
-      animationNames.push(keyframeId);
+      if (
+        isFractionalPhase === false &&
+        findKeyframeStylesAtOffset(animation.keyframes, initialProgress) ===
+          undefined
+      ) {
+        return;
+      }
+      const activeRule = formatInitialKeyframeRuleForStops(
+        keyframeId,
+        animation.keyframes,
+        initialProgress,
+        timingComposite
+      );
+      if (enabledByBreakpointId.size === 0) {
+        keyframeRules.push(activeRule);
+      } else {
+        const baseBreakpoint = breakpoints.find(
+          (bp) => getBreakpointMediaQuery(bp) === undefined
+        );
+        if (
+          baseBreakpoint === undefined ||
+          enabledByBreakpointId.get(baseBreakpoint.id) !== false
+        ) {
+          keyframeRules.push(activeRule);
+        }
+        for (const bp of breakpoints) {
+          const mediaQuery = getBreakpointMediaQuery(bp);
+          if (mediaQuery === undefined) {
+            continue;
+          }
+          const bpEnabled = enabledByBreakpointId.get(bp.id);
+          if (bpEnabled === false) {
+            keyframeRules.push(
+              wrapInMediaQuery(
+                formatKeyframeRule(keyframeId, undefined),
+                mediaQuery
+              )
+            );
+          } else if (bpEnabled === true) {
+            keyframeRules.push(wrapInMediaQuery(activeRule, mediaQuery));
+          }
+        }
+      }
+      addEntry();
       return;
     }
 
-    const variants = globalKeyframes?.[animation.keyframeName] ?? [];
+    if (isAdditiveComposite(timingComposite)) {
+      return;
+    }
+
+    const variantsByBreakpointId = new Map(
+      globalKeyframes?.[animation.keyframeName] ?? []
+    );
+    const baseBreakpoint = breakpoints.find(
+      (bp) => getBreakpointMediaQuery(bp) === undefined
+    );
+    const baseStopList =
+      baseBreakpoint === undefined
+        ? undefined
+        : variantsByBreakpointId.get(baseBreakpoint.id);
     let emittedAnyRule = false;
-    for (const [breakpointId, stopList] of variants) {
-      const bp = breakpointById.get(breakpointId);
-      if (bp === undefined) {
+    for (const bp of breakpoints) {
+      const mediaQuery = getBreakpointMediaQuery(bp);
+      const bpEnabled = enabledByBreakpointId.get(bp.id);
+      if (bpEnabled === false) {
+        if (emittedAnyRule) {
+          keyframeRules.push(
+            wrapInMediaQuery(
+              formatKeyframeRule(keyframeId, undefined),
+              mediaQuery
+            )
+          );
+        }
         continue;
       }
-      const keyframeBlock = formatKeyframeRule(
-        keyframeId,
-        findKeyframeStylesWithZeroOffset(stopList)
-      );
-      const mediaQuery = getBreakpointMediaQuery(bp);
+      const stopList =
+        variantsByBreakpointId.get(bp.id) ??
+        (bpEnabled === true ? baseStopList : undefined);
+      if (stopList === undefined) {
+        continue;
+      }
       keyframeRules.push(
-        mediaQuery === undefined
-          ? keyframeBlock
-          : `
-    @media ${mediaQuery} {
-      ${keyframeBlock}
-    }`
+        wrapInMediaQuery(
+          formatInitialKeyframeRuleForStops(
+            keyframeId,
+            stopList,
+            initialProgress,
+            timingComposite
+          ),
+          mediaQuery
+        )
       );
       emittedAnyRule = true;
     }
     if (emittedAnyRule) {
-      animationNames.push(keyframeId);
+      addEntry();
     }
   });
 
-  if (animationNames.length === 0) {
+  if (animationEntries.length === 0) {
     return "";
   }
+
+  const hasFractionalPhase = animationEntries.some(
+    (entry) => entry.delay !== undefined
+  );
+  const animationNames = animationEntries.map((entry) => entry.name).join(", ");
+  const animationDurations = hasFractionalPhase
+    ? animationEntries.map((entry) => entry.duration).join(", ")
+    : "1ms";
+  const animationDelays = hasFractionalPhase
+    ? `\n        animation-delay: ${animationEntries.map((entry) => entry.delay ?? "0s").join(", ")};`
+    : "";
+  const animationTimingFunctions = hasFractionalPhase
+    ? `\n        animation-timing-function: ${animationEntries.map((entry) => entry.timingFunction ?? "linear").join(", ")};`
+    : "";
+  const animationFillMode = hasFractionalPhase ? "both" : "backwards";
 
   // We use animation to set initial styles to ensure the exact same behavior
   // (including specificity and keyframe composition) as the animation executed afterward.
@@ -1010,10 +1307,10 @@ export const buildStylesBeforeAnimateCss = ({
 
     @media (prefers-reduced-motion: no-preference) {
       ${selector} {
-        animation-name: ${animationNames.join(", ")};
-        animation-fill-mode: backwards;
+        animation-name: ${animationNames};
+        animation-fill-mode: ${animationFillMode};
         animation-play-state: paused;
-        animation-duration: 1ms;
+        animation-duration: ${animationDurations};${animationDelays}${animationTimingFunctions}
       }
     }
     `;
