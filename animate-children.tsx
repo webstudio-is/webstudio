@@ -15,12 +15,16 @@ import { ErrorBoundary } from "react-error-boundary";
 import { toValue } from "@webstudio-is/css-engine/runtime";
 import type {
   AnimationAction,
+  GlobalKeyframesMap,
   InsetUnitValue,
   RangeUnitValue,
   ScrollNamedRange,
   ViewNamedRange,
 } from "@webstudio-is/sdk";
-import { animationCanPlayOnCanvasProperty } from "@webstudio-is/sdk/runtime";
+import {
+  animationCanPlayOnCanvasProperty,
+  matchMediaBreakpoints,
+} from "@webstudio-is/sdk/runtime";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { ClientOnly } from "./shared/client-only";
 import { PolyfillLoader } from "./shared/scroll-polyfill";
@@ -49,8 +53,9 @@ import {
   noInitialAnimationAttribute,
 } from "./shared/proxy-helpers";
 import {
-  matchMediaBreakpoints,
+  getBreakpointMediaQuery,
   useMatchingBreakpoints,
+  type RuntimeBreakpoint,
 } from "./shared/breakpoints";
 import { useMemo } from "react";
 import { extractCssProperties } from "./shared/extract-css-properties";
@@ -442,18 +447,20 @@ const Animate = ({
   id,
   action,
   breakpoints,
+  globalKeyframes,
   isCanvas,
   onError,
 }: {
   id: string;
   action: AnimationAction;
-  breakpoints: { id: string; minWidth?: number; maxWidth?: number }[];
+  breakpoints: readonly RuntimeBreakpoint[];
+  globalKeyframes?: GlobalKeyframesMap;
   isCanvas: boolean;
   onError: (err: unknown) => void;
 }) => {
   const matchingBreakpoints = useMatchingBreakpoints(breakpoints);
 
-  const isEnabled = useMemo(
+  const selectByBreakpoint = useMemo(
     () => matchMediaBreakpoints(matchingBreakpoints),
     [matchingBreakpoints]
   );
@@ -505,7 +512,16 @@ const Animate = ({
       }
 
       for (const animation of action.animations) {
-        if (isEnabled(animation.enabled) === false) {
+        if (selectByBreakpoint(animation.enabled) === false) {
+          continue;
+        }
+
+        const activeKeyframes =
+          animation.keyframeName !== undefined
+            ? selectByBreakpoint(globalKeyframes?.[animation.keyframeName])
+            : animation.keyframes;
+
+        if (activeKeyframes === undefined || activeKeyframes.length === 0) {
           continue;
         }
 
@@ -553,7 +569,7 @@ const Animate = ({
             )
           : undefined;
 
-        const keyframes = animation.keyframes.map((animationKeyframe) => {
+        const keyframes = activeKeyframes.map((animationKeyframe) => {
           const keyframeEasing = resolveEasing(
             animationKeyframe.easing,
             element,
@@ -867,9 +883,140 @@ const Animate = ({
     return () => {
       disposables.forEach((dispose) => dispose());
     };
-  }, [action, id, isCanvas, isEnabled, onError]);
+  }, [action, globalKeyframes, id, isCanvas, onError, selectByBreakpoint]);
 
   return undefined;
+};
+
+const formatKeyframeRule = (
+  name: string,
+  styles: Record<string, Parameters<typeof toValue>[0] | undefined> | undefined
+) => {
+  const declarations =
+    styles === undefined
+      ? ""
+      : Object.entries(styles)
+          .map(([property, value]) => `${property}:${toValue(value)};`)
+          .join("\n");
+  return `
+    @keyframes ${name} {
+      from {
+        ${declarations}
+      }
+    }`;
+};
+
+export const buildStylesBeforeAnimateCss = ({
+  id,
+  action,
+  breakpoints,
+  globalKeyframes,
+}: {
+  id: string;
+  action: AnimationAction;
+  breakpoints: readonly RuntimeBreakpoint[];
+  globalKeyframes?: GlobalKeyframesMap;
+}): string => {
+  const selector = createChildrenSelector(id, true);
+  const animationsWithInitialStyles = action.animations.filter(
+    (animation) =>
+      animation.timing.fill === "backwards" || animation.timing.fill === "both"
+  );
+
+  const hasKeyframeReference = animationsWithInitialStyles.some(
+    (animation) => animation.keyframeName !== undefined
+  );
+
+  if (hasKeyframeReference === false) {
+    const mergedStyles: Record<
+      string,
+      Parameters<typeof toValue>[0] | undefined
+    > = {};
+    for (const animation of animationsWithInitialStyles) {
+      Object.assign(
+        mergedStyles,
+        findKeyframeStylesWithZeroOffset(animation.keyframes)
+      );
+    }
+    return `
+    ${formatKeyframeRule(`ws-scroll-animation-${id}`, mergedStyles)}
+
+    @media (prefers-reduced-motion: no-preference) {
+      ${selector} {
+        animation-name: ws-scroll-animation-${id};
+        animation-fill-mode: backwards;
+        animation-play-state: paused;
+        animation-duration: 1ms;
+      }
+    }
+    `;
+  }
+
+  const breakpointById = new Map(
+    breakpoints.map((breakpoint) => [breakpoint.id, breakpoint])
+  );
+  const keyframeRules: string[] = [];
+  const animationNames: string[] = [];
+
+  animationsWithInitialStyles.forEach((animation, animationIndex) => {
+    const keyframeId = `ws-scroll-animation-${id}-${animationIndex}`;
+    if (animation.keyframeName === undefined) {
+      const styles = findKeyframeStylesWithZeroOffset(animation.keyframes);
+      if (styles === undefined) {
+        return;
+      }
+      keyframeRules.push(formatKeyframeRule(keyframeId, styles));
+      animationNames.push(keyframeId);
+      return;
+    }
+
+    const variants = globalKeyframes?.[animation.keyframeName] ?? [];
+    let emittedAnyRule = false;
+    for (const [breakpointId, stopList] of variants) {
+      const bp = breakpointById.get(breakpointId);
+      if (bp === undefined) {
+        continue;
+      }
+      const keyframeBlock = formatKeyframeRule(
+        keyframeId,
+        findKeyframeStylesWithZeroOffset(stopList)
+      );
+      const mediaQuery = getBreakpointMediaQuery(bp);
+      keyframeRules.push(
+        mediaQuery === undefined
+          ? keyframeBlock
+          : `
+    @media ${mediaQuery} {
+      ${keyframeBlock}
+    }`
+      );
+      emittedAnyRule = true;
+    }
+    if (emittedAnyRule) {
+      animationNames.push(keyframeId);
+    }
+  });
+
+  if (animationNames.length === 0) {
+    return "";
+  }
+
+  // We use animation to set initial styles to ensure the exact same behavior
+  // (including specificity and keyframe composition) as the animation executed afterward.
+  // Emitting one @keyframes name per animation entry lets CSS natively cascade
+  // overlapping width and media-condition @media rules independently.
+  return `
+    ${keyframeRules.join("\n")}
+
+    @media (prefers-reduced-motion: no-preference) {
+      ${selector} {
+        animation-name: ${animationNames.join(", ")};
+        animation-fill-mode: backwards;
+        animation-play-state: paused;
+        animation-duration: 1ms;
+      }
+    }
+    `;
 };
 
 /**
@@ -885,55 +1032,23 @@ const Animate = ({
 const StylesBeforeAnimate = ({
   id,
   action,
+  breakpoints,
+  globalKeyframes,
 }: {
   id: string;
   action: AnimationAction;
+  breakpoints: readonly RuntimeBreakpoint[];
+  globalKeyframes?: GlobalKeyframesMap;
   reason: string;
 }) => {
   const selector = createChildrenSelector(id, true);
-
-  const animationsWithInitialStyles = action.animations.filter(
-    (animation) =>
-      animation.timing.fill === "backwards" || animation.timing.fill === "both"
-  );
-
-  let styleContent = "";
-
   const noscripStyleContent = `${selector} { animation: none; }`;
-
-  const style = new Map<string, string>();
-
-  for (const animation of animationsWithInitialStyles) {
-    const styles = findKeyframeStylesWithZeroOffset(animation.keyframes);
-    if (styles === undefined) {
-      continue;
-    }
-
-    for (const [property, value] of Object.entries(styles)) {
-      style.set(property, toValue(value));
-    }
-  }
-
-  // We use animation to set initial styles to ensure the exact same behavior
-  // (including specificity and keyframe composition) as the animation executed afterward.
-  styleContent = `
-    ${styleContent}
-
-    @keyframes ws-scroll-animation-${id} {
-      from {
-        ${[...style.entries()].map(([property, value]) => `${property}:${value};`).join("\n")}
-      }
-    }
-
-    @media (prefers-reduced-motion: no-preference) {
-      ${selector} {
-        animation-name: ws-scroll-animation-${id};
-        animation-fill-mode: backwards;
-        animation-play-state: paused;
-        animation-duration: 1ms;
-      }
-    }
-    `;
+  const styleContent = buildStylesBeforeAnimateCss({
+    id,
+    action,
+    breakpoints,
+    globalKeyframes,
+  });
 
   return (
     <>
@@ -1016,7 +1131,12 @@ export const AnimateChildren = forwardRef<
     const [updateKey, setUpdateKey] = useState(0);
     const [hardResetKey, setHardResetKey] = useState(0);
     const previousPinnedRef = useRef(action?.isPinned);
-    const { renderer, breakpoints, onError } = useContext(ReactSdkContext);
+    const {
+      renderer,
+      breakpoints,
+      keyframes: globalKeyframes,
+      onError,
+    } = useContext(ReactSdkContext);
     const breakpointsRef = useRef(breakpoints);
 
     useEffect(() => {
@@ -1217,6 +1337,8 @@ export const AnimateChildren = forwardRef<
               <StylesBeforeAnimate
                 id={id}
                 action={action}
+                breakpoints={breakpoints}
+                globalKeyframes={globalKeyframes}
                 reason="Client Only"
               />
             }
@@ -1226,6 +1348,8 @@ export const AnimateChildren = forwardRef<
                 <StylesBeforeAnimate
                   id={id}
                   action={action}
+                  breakpoints={breakpoints}
+                  globalKeyframes={globalKeyframes}
                   reason="Suspense"
                 />
               }
@@ -1245,6 +1369,7 @@ export const AnimateChildren = forwardRef<
                 id={id}
                 action={action}
                 breakpoints={breakpoints}
+                globalKeyframes={globalKeyframes}
                 isCanvas={isCanvas}
                 onError={onError}
               />

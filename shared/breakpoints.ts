@@ -1,37 +1,52 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { shallowEqual } from "shallow-equal";
 
+export type RuntimeBreakpoint = {
+  id: string;
+  minWidth?: number;
+  maxWidth?: number;
+  condition?: string;
+};
+
+export const getBreakpointMediaQuery = (
+  breakpoint: RuntimeBreakpoint
+): string | undefined => {
+  if (breakpoint.condition !== undefined) {
+    return breakpoint.condition;
+  }
+  if (breakpoint.minWidth !== undefined && breakpoint.maxWidth !== undefined) {
+    return `(min-width: ${breakpoint.minWidth}px) and (max-width: ${breakpoint.maxWidth}px)`;
+  }
+  if (breakpoint.minWidth !== undefined) {
+    return `(min-width: ${breakpoint.minWidth}px)`;
+  }
+  if (breakpoint.maxWidth !== undefined) {
+    return `(max-width: ${breakpoint.maxWidth}px)`;
+  }
+  return undefined;
+};
+
+const getMatchingBreakpointIds = (mediaLists: Map<string, MediaQueryList>) =>
+  [...mediaLists]
+    .map(([id, mediaList]) => (mediaList.matches ? id : undefined))
+    .filter((id): id is string => id !== undefined);
+
 export const useMatchingBreakpoints = (
-  breakpoints: { id: string; minWidth?: number; maxWidth?: number }[]
+  breakpoints: readonly RuntimeBreakpoint[]
 ) => {
   // Animate is client only, it's ok to use matchMedia
-  const [mediaLists] = useState<Map<string, MediaQueryList>>(() => {
+  const mediaLists = useMemo(() => {
     const mediaListMap = new Map<string, MediaQueryList>();
 
     for (const breakpoint of breakpoints) {
-      if (breakpoint.minWidth !== undefined) {
-        mediaListMap.set(
-          breakpoint.id,
-          window.matchMedia(`(min-width: ${breakpoint.minWidth}px)`)
-        );
-        continue;
-      }
-      if (breakpoint.maxWidth !== undefined) {
-        mediaListMap.set(
-          breakpoint.id,
-          window.matchMedia(`(max-width: ${breakpoint.maxWidth}px)`)
-        );
-        continue;
-      }
-      mediaListMap.set(breakpoint.id, window.matchMedia(`(min-width: 0px)`));
+      const query = getBreakpointMediaQuery(breakpoint) ?? "(min-width: 0px)";
+      mediaListMap.set(breakpoint.id, window.matchMedia(query));
     }
     return mediaListMap;
-  });
+  }, [breakpoints]);
 
   const [matchingBreakpoints, setMatchingBreakpoints] = useState(() =>
-    [...mediaLists]
-      .map(([id, mediaList]) => (mediaList.matches ? id : undefined))
-      .filter((id) => id !== undefined)
+    getMatchingBreakpointIds(mediaLists)
   );
 
   useEffect(() => {
@@ -39,9 +54,7 @@ export const useMatchingBreakpoints = (
     let frameId: number;
     const handleChange = () => {
       setMatchingBreakpoints((prevBreakpoints) => {
-        const nextBreakpoints = [...mediaLists]
-          .map(([id, mediaList]) => (mediaList.matches ? id : undefined))
-          .filter((id) => id !== undefined);
+        const nextBreakpoints = getMatchingBreakpointIds(mediaLists);
 
         if (shallowEqual(prevBreakpoints, nextBreakpoints)) {
           return prevBreakpoints;
@@ -74,28 +87,3 @@ export const useMatchingBreakpoints = (
 
   return matchingBreakpoints;
 };
-
-/**
- * Given an array of [breakpointId, value] tuples and an ordered list of breakpoint IDs,
- * returns the value associated with the last matching breakpoint found.
- * If none of the breakpoint IDs are present, returns undefined.
- * */
-export const matchMediaBreakpoints =
-  (matchingBreakpointIds: string[]) =>
-  <T extends [breakpointId: string, value: unknown]>(
-    values: T[] | undefined
-  ): T[1] | undefined => {
-    let lastValue: T[1] | undefined = undefined;
-
-    if (values === undefined) {
-      return lastValue;
-    }
-
-    const valuesMap = new Map<string, T[1]>(values);
-
-    for (const matchingBreakpointId of matchingBreakpointIds) {
-      lastValue = valuesMap.get(matchingBreakpointId) ?? lastValue;
-    }
-
-    return lastValue;
-  };

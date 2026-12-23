@@ -4,9 +4,10 @@ import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { expect, test, vi } from "vitest";
-import type { AnimationAction } from "@webstudio-is/sdk";
+import type { AnimationAction, GlobalKeyframesMap } from "@webstudio-is/sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { AnimateChildren } from "./animate-children";
+import type { RuntimeBreakpoint } from "./shared/breakpoints";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -38,11 +39,15 @@ const waitForFrames = async (count = 3) => {
 const renderAnimation = async ({
   scrollerStyle,
   cssText,
+  breakpoints = [],
+  keyframes = {},
   onError = vi.fn(),
   children,
 }: {
   scrollerStyle?: Record<string, string>;
   cssText?: string;
+  breakpoints?: RuntimeBreakpoint[];
+  keyframes?: GlobalKeyframesMap;
   onError?: (error: unknown) => void;
   children: ReturnType<typeof createElement>[];
 }) => {
@@ -71,7 +76,8 @@ const renderAnimation = async ({
               imageLoader: ({ src }) => src,
               assetBaseUrl: "/",
               resources: {},
-              breakpoints: [],
+              breakpoints,
+              keyframes,
               onError,
             },
           },
@@ -952,5 +958,182 @@ test("falls back safely without throwing when easing contains sibling-index() or
     ]);
   } finally {
     await cleanup();
+  }
+});
+
+test("resolves Global Root keyframeName across matching media-condition and width breakpoints and skips unmatched breakpoints", async () => {
+  const onError = vi.fn();
+  const breakpoints: RuntimeBreakpoint[] = [
+    { id: "base" },
+    { id: "cond-match", condition: "(min-width: 1px)" },
+    { id: "width-match", minWidth: 1 },
+    { id: "width-unmatched", minWidth: 99999 },
+  ];
+  const keyframes: GlobalKeyframesMap = {
+    fadeCascade: [
+      [
+        "base",
+        [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+          },
+        ],
+      ],
+      [
+        "cond-match",
+        [
+          {
+            offset: 0,
+            easing: "ease-in",
+            styles: {
+              opacity: { type: "unit", value: 0.25, unit: "number" },
+            },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+          },
+        ],
+      ],
+      [
+        "width-match",
+        [
+          {
+            offset: 0,
+            easing: "ease-out",
+            styles: {
+              transform: { type: "unparsed", value: "translateY(40px)" },
+            },
+          },
+          {
+            offset: 1,
+            styles: {
+              transform: { type: "unparsed", value: "translateY(0px)" },
+            },
+          },
+        ],
+      ],
+      [
+        "width-unmatched",
+        [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", value: 0.9, unit: "number" } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+          },
+        ],
+      ],
+    ],
+    unmatchedOnly: [
+      [
+        "width-unmatched",
+        [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+          },
+        ],
+      ],
+    ],
+  };
+
+  const rendered = await renderAnimation({
+    breakpoints,
+    keyframes,
+    onError,
+    children: [
+      createElement(
+        AnimateChildren,
+        {
+          key: "matched",
+          action: {
+            type: "scroll",
+            source: "nearest",
+            axis: "y",
+            animations: [
+              {
+                name: "Cascade",
+                keyframeName: "fadeCascade",
+                timing: {
+                  fill: "both",
+                  rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+                  rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+                },
+                keyframes: [],
+              },
+            ],
+          },
+        },
+        createElement("div", {
+          "data-testid": "target",
+          style: { height: "50px" },
+        })
+      ),
+      createElement(
+        AnimateChildren,
+        {
+          key: "unmatched",
+          action: {
+            type: "scroll",
+            source: "nearest",
+            axis: "y",
+            animations: [
+              {
+                name: "Unmatched",
+                keyframeName: "unmatchedOnly",
+                timing: {
+                  fill: "both",
+                  rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+                  rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+                },
+                keyframes: [],
+              },
+            ],
+          },
+        },
+        createElement("div", {
+          "data-testid": "unmatched-target",
+          style: { height: "50px" },
+        })
+      ),
+      createElement("div", { key: "spacer", style: { height: "1000px" } }),
+    ],
+  });
+
+  try {
+    const unmatchedTarget = rendered.scroller.querySelector(
+      '[data-testid="unmatched-target"]'
+    ) as HTMLElement;
+
+    await waitForFrames();
+    const effect = rendered.animation.effect as KeyframeEffect;
+    const frames = effect.getKeyframes();
+
+    // Last matching breakpoint ("width-match") replaces base/cond-match wholesale
+    expect(onError).not.toHaveBeenCalled();
+    expect(frames[0]?.easing).toBe("ease-out");
+    expect(frames[0]?.transform).toBe("translateY(40px)");
+    expect(frames[0]?.opacity).toBeUndefined();
+
+    // Unmatched breakpoint produces no WAAPI animation
+    expect(
+      unmatchedTarget
+        .getAnimations()
+        .filter((item) => item.id.includes("-=#=-"))
+    ).toHaveLength(0);
+  } finally {
+    await rendered.cleanup();
   }
 });
