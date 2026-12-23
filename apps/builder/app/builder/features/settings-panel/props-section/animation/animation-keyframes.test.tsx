@@ -1143,6 +1143,7 @@ describe("Animation Group keyframe easing UI", () => {
 
   test("displays literal CSS and WAAPI values without capitalization across Fill Mode, Range, Type, and Scroll Source", async () => {
     const { AnimationSection } = await import("./animation-section");
+    container.style.width = "240px";
 
     act(() => {
       root.render(
@@ -1195,6 +1196,12 @@ describe("Animation Group keyframe easing UI", () => {
         (el) => el.textContent?.trim()
       )
     ).toEqual(["both", "backwards", "forwards", "none"]);
+    const fillListbox = document.querySelector<HTMLElement>('[role="listbox"]');
+    expect(fillListbox).not.toBeNull();
+    expect(fillListbox!.getBoundingClientRect().width).toBeGreaterThanOrEqual(
+      160
+    );
+    expect(fillTrigger!.getBoundingClientRect().width).toBeLessThan(120);
 
     await act(async () => {
       await userEvent.keyboard("{Escape}");

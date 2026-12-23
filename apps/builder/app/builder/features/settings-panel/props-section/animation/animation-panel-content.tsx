@@ -23,8 +23,6 @@ import {
 } from "@webstudio-is/design-system";
 
 import {
-  ANIMATION_DIRECTIONS,
-  COMPOSITE_OPERATIONS,
   type DurationUnitValue,
   durationUnitValue,
   type RangeUnitValue,
@@ -36,7 +34,12 @@ import {
   viewAnimation,
 } from "@webstudio-is/sdk";
 import { propertyDescriptions } from "@webstudio-is/css-data";
-import { toValue, type StyleValue } from "@webstudio-is/css-engine";
+import {
+  ANIMATION_DIRECTIONS,
+  COMPOSITE_OPERATIONS,
+  toValue,
+  type StyleValue,
+} from "@webstudio-is/css-engine";
 import { Keyframes } from "~/builder/features/style-panel/shared/keyframes/animation-keyframes";
 import { AnimationNameControl } from "~/builder/features/style-panel/shared/keyframes/animation-name";
 import {

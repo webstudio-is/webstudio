@@ -1,5 +1,6 @@
 import * as csstree from "css-tree";
 import {
+  ANIMATION_DIRECTIONS,
   cssWideKeywords,
   hyphenateProperty,
   isKeyframesProperty,
@@ -19,12 +20,7 @@ export type AnimationRewritableProperty = "animation" | "animation-name";
 const EASING_FUNCTIONS = new Set(["cubic-bezier", "steps", "linear"]);
 const TIMELINE_FUNCTIONS = new Set(["scroll", "view"]);
 
-const DIRECTION_KEYWORDS = new Set([
-  "normal",
-  "reverse",
-  "alternate",
-  "alternate-reverse",
-]);
+const DIRECTION_KEYWORDS = new Set<string>(ANIMATION_DIRECTIONS);
 
 const FILL_MODE_KEYWORDS = new Set(["forwards", "backwards", "both"]);
 const PLAY_STATE_KEYWORDS = new Set(["running", "paused"]);

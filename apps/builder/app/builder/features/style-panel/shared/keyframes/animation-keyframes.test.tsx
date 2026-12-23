@@ -1381,4 +1381,218 @@ describe("Keyframes shared component", () => {
         ?.getAttribute("name")
     ).toBe("opacity");
   });
+
+  test("easingStorage='style' edits animation-timing-function in stop styles, hides handled easing from Add styles, preserves non-single raw values, and preserves authored final-stop CSS easing on edits and stop deletes", async () => {
+    const committed: AnimationKeyframe[][] = [];
+    const renderCssKeyframes = (value: AnimationKeyframe[]) =>
+      renderInTooltip(
+        <Keyframes
+          value={value}
+          showEasing
+          easingStorage="style"
+          getCssVars={() => new Map()}
+          getAvailableVariables={() => []}
+          getAvailableUnitVariables={() => []}
+          onChange={(next, isEphemeral) => {
+            if (next !== undefined && !isEphemeral) {
+              committed.push(next);
+            }
+          }}
+        />
+      );
+
+    // 1. Handled single easing edits styles["animation-timing-function"] without .easing,
+    //    hides the declaration from Add styles, and preserves final-stop CSS easing on edits/clears.
+    const container = renderCssKeyframes([
+      {
+        offset: 0,
+        styles: {
+          opacity: { type: "unit", unit: "number", value: 0 },
+          "animation-timing-function": { type: "keyword", value: "ease-in" },
+        },
+      },
+      {
+        offset: 0.5,
+        styles: {
+          "animation-timing-function": {
+            type: "unparsed",
+            value: "ease, linear",
+          },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          "animation-timing-function": { type: "keyword", value: "ease-out" },
+        },
+      },
+    ]);
+
+    await openKeyframeDialog(container, 0);
+    const firstEasing = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Easing"]'
+    );
+    expect(firstEasing).not.toBeNull();
+    expect(firstEasing!.value).toBe("ease-in");
+    // Handled single easing is not duplicated in Add styles
+    expect(
+      document.body.querySelector<HTMLElement>(".cm-content")?.textContent
+    ).not.toContain("animation-timing-function");
+
+    commitInputValue(firstEasing!, "cubic-bezier(0.2, 0.8, 0.2, 1)");
+    const afterSet = committed.at(-1)!;
+    expect("easing" in afterSet[0]).toBe(false);
+    expect(afterSet[0].styles["animation-timing-function"]).toEqual({
+      type: "function",
+      name: "cubic-bezier",
+      args: {
+        type: "layers",
+        value: [
+          { type: "unit", unit: "number", value: 0.2 },
+          { type: "unit", unit: "number", value: 0.8 },
+          { type: "unit", unit: "number", value: 0.2 },
+          { type: "unit", unit: "number", value: 1 },
+        ],
+      },
+    });
+    // Authored final-stop CSS animation-timing-function is preserved on unrelated edits
+    expect(afterSet[2].styles["animation-timing-function"]).toEqual({
+      type: "keyword",
+      value: "ease-out",
+    });
+
+    // Clearing omits styles["animation-timing-function"] on the edited stop only
+    commitInputValue(firstEasing!, "");
+    const afterClear = committed.at(-1)!;
+    expect("animation-timing-function" in afterClear[0].styles).toBe(false);
+    expect(afterClear[2].styles["animation-timing-function"]).toEqual({
+      type: "keyword",
+      value: "ease-out",
+    });
+
+    // 2. Non-single raw animation-timing-function stays visible in Add styles (no silent data loss)
+    await openKeyframeDialog(container, 0); // close 0%
+    await openKeyframeDialog(container, 1); // open 50%
+    const secondEasing = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Easing"]'
+    );
+    expect(secondEasing!.value).toBe("");
+    expect(secondEasing!.placeholder).toBe("");
+    expect(
+      document.body.querySelector<HTMLElement>(".cm-content")?.textContent
+    ).toContain("animation-timing-function: ease, linear");
+
+    // Clearing an already-unset Easing input must not delete an unhandled raw declaration in Add styles
+    const commitsBeforeNoopClear = committed.length;
+    commitInputValue(secondEasing!, "");
+    expect(committed.length).toBe(commitsBeforeNoopClear);
+    expect(
+      document.body.querySelector<HTMLElement>(".cm-content")?.textContent
+    ).toContain("animation-timing-function: ease, linear");
+
+    // 3. Final stop hides Easing control while keeping its authored CSS declaration visible in Add styles
+    await openKeyframeDialog(container, 1); // close 50%
+    await openKeyframeDialog(container, 2); // open 100%
+    expect(
+      document.body.querySelector<HTMLInputElement>(
+        'input[aria-label="Easing"]'
+      )
+    ).toBeNull();
+    expect(
+      document.body.querySelector<HTMLElement>(".cm-content")?.textContent
+    ).toContain("animation-timing-function: ease-out");
+
+    // 4. Deleting final stop preserves authored animation-timing-function on the stop that becomes final
+    committed.length = 0;
+    const deleteContainer = renderCssKeyframes([
+      {
+        offset: 0,
+        styles: {
+          "animation-timing-function": { type: "keyword", value: "ease-in" },
+        },
+      },
+      {
+        offset: 0.5,
+        styles: {
+          "animation-timing-function": {
+            type: "unparsed",
+            value: "steps(4, end)",
+          },
+        },
+      },
+      { offset: 1, styles: {} },
+    ]);
+    const deleteButtons = Array.from(
+      deleteContainer.querySelectorAll<HTMLButtonElement>("button")
+    ).filter((button) => button.getAttribute("aria-haspopup") !== "dialog");
+    act(() => {
+      deleteButtons.at(-1)!.click();
+    });
+    expect(committed.at(-1)).toEqual([
+      {
+        offset: 0,
+        styles: {
+          "animation-timing-function": { type: "keyword", value: "ease-in" },
+        },
+      },
+      {
+        offset: 0.5,
+        styles: {
+          "animation-timing-function": {
+            type: "unparsed",
+            value: "steps(4, end)",
+          },
+        },
+      },
+    ]);
+
+    // 5. CSS Animations 1 §3.1: omitted easing stays blank (inherits consuming animation),
+    //    explicitly authoring "ease" persists styles["animation-timing-function"],
+    //    last authored stop with offset < 100% (e.g. 50% -> implicit 100%) keeps Easing editable,
+    //    while duplicate 100% stops hide Easing.
+    committed.length = 0;
+    const partialContainer = renderCssKeyframes([
+      { offset: 0, styles: {} },
+      {
+        offset: 0.5,
+        styles: {
+          "animation-timing-function": {
+            type: "unparsed",
+            value: "steps(4, end)",
+          },
+        },
+      },
+    ]);
+    await openKeyframeDialog(partialContainer, 0);
+    const omittedEasing = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Easing"]'
+    );
+    expect(omittedEasing).not.toBeNull();
+    expect(omittedEasing!.value).toBe("");
+    expect(omittedEasing!.placeholder).toBe("");
+    commitInputValue(omittedEasing!, "ease");
+    expect(committed.at(-1)?.[0].styles["animation-timing-function"]).toEqual({
+      type: "keyword",
+      value: "ease",
+    });
+    await openKeyframeDialog(partialContainer, 0); // close 0%
+    await openKeyframeDialog(partialContainer, 1);
+    const partialFinalEasing = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Easing"]'
+    );
+    expect(partialFinalEasing).not.toBeNull();
+    expect(partialFinalEasing!.value).toBe("steps(4, end)");
+
+    const duplicateEndContainer = renderCssKeyframes([
+      { offset: 0, styles: {} },
+      { offset: 1, styles: {} },
+      { offset: 1, styles: {} },
+    ]);
+    await openKeyframeDialog(duplicateEndContainer, 1);
+    expect(
+      document.body.querySelector<HTMLInputElement>(
+        'input[aria-label="Easing"]'
+      )
+    ).toBeNull();
+  });
 });

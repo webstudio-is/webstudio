@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
 import {
+  ANIMATION_DIRECTIONS,
+  COMPOSITE_OPERATIONS,
+  KEYFRAME_COMPOSITE_OPERATIONS,
+} from "../index";
+import {
   calcKeyframeOffsets,
   formatKeyframeOffset,
   getKeyframesName,
@@ -25,6 +30,22 @@ describe("keyframes helpers", () => {
     expect(isStatelessKeyframesState(undefined)).toBe(true);
     expect(isStatelessKeyframesState("")).toBe(true);
     expect(isStatelessKeyframesState(":hover")).toBe(false);
+  });
+
+  test("exports standard animation direction and composite keyword lists", () => {
+    expect(ANIMATION_DIRECTIONS).toEqual([
+      "normal",
+      "reverse",
+      "alternate",
+      "alternate-reverse",
+    ]);
+    expect(COMPOSITE_OPERATIONS).toEqual(["replace", "add", "accumulate"]);
+    expect(KEYFRAME_COMPOSITE_OPERATIONS).toEqual([
+      "replace",
+      "add",
+      "accumulate",
+      "auto",
+    ]);
   });
 
   test("validates keyframe names and schema", () => {

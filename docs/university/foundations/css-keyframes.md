@@ -20,7 +20,7 @@ Keyframe definitions live only on **Global Root** using its **Local** style sour
 2. Confirm the **Local** style source is active in the Style Panel.
 3. Open the **Keyframes** section and click **+** to add a definition.
 4. Enter a valid, unique CSS identifier for the keyframe name.
-5. Edit keyframe stops in the stop editor, including stop offsets, transforms, and CSS properties.
+5. Edit keyframe stops in the stop editor, including stop offsets, per-stop easing (`animation-timing-function` on stops before `100%`), transforms, and CSS properties.
 
 When a project has more than 20 global keyframes, the **Keyframes** list shows 20 definitions at a time. Select **Show more** at the bottom of the list to reveal up to 20 additional definitions per click.
 

@@ -5117,4 +5117,85 @@ describe("Animations and Global Keyframes style panel sections", () => {
       )
     ).toBe(false);
   });
+
+  test("Global Keyframes UI exposes per-keyframe Easing on non-final stops and persists animation-timing-function in @keyframes styles", async () => {
+    setupProject();
+    selectInstance([ROOT_INSTANCE_ID]);
+
+    const container = renderSection(<KeyframesSection />);
+    const keyframeRow = getListItemButton(container, "fadeIn");
+    expect(keyframeRow).not.toBeNull();
+    act(() => {
+      keyframeRow!.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    // Open 0% stop inside the Global Keyframes panel
+    const firstStopButton = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="button"], button')
+    ).find((el) => el.textContent?.trim() === "0%");
+    expect(firstStopButton).toBeDefined();
+    act(() => {
+      firstStopButton!.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+
+    const easingInput = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Easing"]'
+    );
+    expect(easingInput).not.toBeNull();
+    expect(easingInput!.value).toBe("");
+    expect(easingInput!.placeholder).toBe("");
+
+    act(() => {
+      easingInput!.focus();
+      setInputValue(easingInput!, "ease-out");
+      easingInput!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+
+    const savedDecl = $styles.get().get(
+      getStyleDeclKey({
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fadeIn",
+      })
+    );
+    expect(savedDecl?.value.type).toBe("keyframes");
+    if (savedDecl?.value.type === "keyframes") {
+      expect("easing" in savedDecl.value.value[0]).toBe(false);
+      expect(
+        savedDecl.value.value[0].styles["animation-timing-function"]
+      ).toEqual({
+        type: "keyword",
+        value: "ease-out",
+      });
+    }
+
+    // Final stop (100%) hides the Easing input
+    act(() => {
+      firstStopButton!.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    const finalStopButton = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="button"], button')
+    ).find((el) => el.textContent?.trim() === "100%");
+    expect(finalStopButton).toBeDefined();
+    act(() => {
+      finalStopButton!.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(
+      document.querySelector<HTMLInputElement>('input[aria-label="Easing"]')
+    ).toBeNull();
+  });
 });

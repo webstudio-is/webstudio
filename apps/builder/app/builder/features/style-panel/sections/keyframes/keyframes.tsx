@@ -285,6 +285,8 @@ const GlobalKeyframeItem = ({
             <Keyframes
               value={value.value}
               disabled={readonly}
+              showEasing
+              easingStorage="style"
               getCssVars={() => $cssVarsMap.get()}
               getAvailableVariables={() => $availableVariables.get()}
               getAvailableUnitVariables={() => $availableUnitVariables.get()}

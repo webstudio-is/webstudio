@@ -114,10 +114,12 @@ export const ValidatedCssValueInput = <T,>({
 
 const toEasingStyleValue = (
   value: string | undefined,
-  defaultValue: string
-): StyleValue => {
+  defaultValue: string | undefined
+): StyleValue | undefined => {
   if (value === undefined) {
-    return { type: "keyword", value: defaultValue };
+    return defaultValue === undefined
+      ? undefined
+      : { type: "keyword", value: defaultValue };
   }
   if (easingKeywords.has(value)) {
     return { type: "keyword", value };
@@ -133,7 +135,7 @@ export const EasingInput = ({
   id,
   "aria-label": ariaLabel,
   value,
-  defaultValue = "ease",
+  defaultValue,
   disabled,
   getAvailableUnitVariables = () => $availableUnitVariables.get(),
   onChange,
@@ -151,6 +153,7 @@ export const EasingInput = ({
     aria-label={ariaLabel}
     disabled={disabled}
     value={toEasingStyleValue(value, defaultValue)}
+    placeholder={defaultValue === undefined ? "" : undefined}
     property="animation-timing-function"
     getOptions={() => [
       ...Array.from(easingKeywords, (keyword) => ({

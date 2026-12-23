@@ -5,7 +5,7 @@ import {
   useRef,
   useLayoutEffect,
 } from "react";
-import { theme } from "../stitches.config";
+import { rawTheme, theme } from "../stitches.config";
 import {
   Dialog,
   DialogTitleActions,
@@ -15,6 +15,20 @@ import {
   DialogTrigger,
   DialogMaximize,
 } from "./dialog";
+
+const BOTTOM_PADDING = Number.parseFloat(rawTheme.spacing[6]);
+
+const getVerticalBounds = () => {
+  const boundary = document.querySelector<HTMLElement>(
+    "[data-dialog-boundary]"
+  );
+  const rect = boundary?.getBoundingClientRect();
+  const top = rect && rect.height > 0 ? rect.top : 0;
+  const bottom = rect && rect.height > 0 ? rect.bottom : window.innerHeight;
+  const maxBottom =
+    bottom - top > BOTTOM_PADDING ? bottom - BOTTOM_PADDING : bottom;
+  return { top, maxBottom };
+};
 
 type OffsetOptions =
   | number
@@ -73,22 +87,24 @@ const computeFloatingPosition = (
     y = triggerRect.bottom + (mainAxis === 0 ? 5 : mainAxis);
   }
 
-  // Keep within viewport bounds (simple shift)
+  // Keep within viewport/boundary bounds (simple shift)
   const viewportWidth = window.innerWidth;
-  const viewportHeight = window.innerHeight;
+  const { top: minY, maxBottom } = getVerticalBounds();
 
-  // Adjust horizontal position if needed
-  if (x < 0) {
-    x = 0;
-  } else if (x + floatingRect.width > viewportWidth) {
+  // Clamp far edge first so the top/left edge stays reachable when the panel
+  // is larger than the available space.
+  if (x + floatingRect.width > viewportWidth) {
     x = viewportWidth - floatingRect.width;
   }
+  if (x < 0) {
+    x = 0;
+  }
 
-  // Adjust vertical position if needed
-  if (y < 0) {
-    y = 0;
-  } else if (y + floatingRect.height > viewportHeight) {
-    y = viewportHeight - floatingRect.height;
+  if (y + floatingRect.height > maxBottom) {
+    y = maxBottom - floatingRect.height;
+  }
+  if (y < minY) {
+    y = minY;
   }
 
   return { x, y };
@@ -99,10 +115,11 @@ const contentFitsAtPosition = (
   position: { x: number; y: number }
 ): boolean => {
   const rect = contentElement.getBoundingClientRect();
+  const { top: minY, maxBottom } = getVerticalBounds();
   const { x, y } = position;
   return (
-    y >= 0 &&
-    y + rect.height <= window.innerHeight &&
+    y >= minY &&
+    y + rect.height <= maxBottom &&
     x >= 0 &&
     x + rect.width <= window.innerWidth
   );
@@ -162,7 +179,6 @@ export const FloatingPanel = ({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [position, setPosition] = useState<{ x: number; y: number }>();
   const currentPositionRef = useRef<{ x: number; y: number }>();
-  const maxHeightRef = useRef<number | undefined>();
   const containerRef = useRef<HTMLElement | null>(null);
 
   // Controlled dialogs may reject a close request while validation is pending.
@@ -179,7 +195,6 @@ export const FloatingPanel = ({
     if (open === false) {
       currentPositionRef.current = undefined;
       setPosition(undefined);
-      maxHeightRef.current = undefined;
       containerRef.current = null;
     }
   }, [open]);
@@ -208,11 +223,6 @@ export const FloatingPanel = ({
       return;
     }
 
-    if (height !== undefined) {
-      maxHeightRef.current = undefined;
-      contentElement.style.removeProperty("max-height");
-    }
-
     const updatePosition = () => {
       if (
         reference === null ||
@@ -233,21 +243,6 @@ export const FloatingPanel = ({
           offsetProp
         );
         currentPositionRef.current = { x, y };
-
-        // Calculate max height based on container bounds (or viewport when
-        // anchored to a compact parent dialog rather than a full-height sidebar)
-        const containerRect = containerRef.current.getBoundingClientRect();
-        const bottomBound = containerRef.current.hasAttribute(
-          "data-floating-panel-container"
-        )
-          ? containerRect.bottom
-          : window.innerHeight;
-        const availableHeight = bottomBound - y - 10; // 10px padding
-        if (availableHeight > 0 && height === undefined) {
-          maxHeightRef.current = availableHeight;
-          contentElement.style.maxHeight = `${availableHeight}px`;
-        }
-
         setPosition({ x, y });
         return;
       }
@@ -283,25 +278,25 @@ export const FloatingPanel = ({
     // Calculate initial position or check if it still fits
     updatePosition();
 
-    // Observe content size changes and update position
+    // Observe content and boundary size changes and update position
     const resizeObserver = new ResizeObserver(() => {
       updatePosition();
     });
 
     resizeObserver.observe(contentElement);
+    const boundary = document.querySelector<HTMLElement>(
+      "[data-dialog-boundary]"
+    );
+    if (boundary) {
+      resizeObserver.observe(boundary);
+    }
+    window.addEventListener("resize", updatePosition);
 
     return () => {
       resizeObserver.disconnect();
+      window.removeEventListener("resize", updatePosition);
     };
-  }, [
-    contentElement,
-    containerRef,
-    placement,
-    anchor,
-    offsetProp,
-    open,
-    height,
-  ]);
+  }, [contentElement, placement, anchor, offsetProp, open]);
 
   return (
     <Dialog

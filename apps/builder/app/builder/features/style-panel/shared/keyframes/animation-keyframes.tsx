@@ -1,5 +1,10 @@
 import { Fragment, useId, useRef, useState } from "react";
 import {
+  isValidSingleEasingValue,
+  parseCssValue,
+} from "@webstudio-is/css-data";
+import {
+  COMPOSITE_OPERATIONS,
   calcKeyframeOffsets,
   hyphenateProperty,
   isKeyframesProperty,
@@ -23,7 +28,6 @@ import {
 } from "@webstudio-is/design-system";
 import { MinusIcon, PlusIcon } from "@webstudio-is/icons";
 import {
-  COMPOSITE_OPERATIONS,
   type AnimationKeyframe,
   type KeyframeCompositeOperation,
 } from "@webstudio-is/sdk";
@@ -139,6 +143,24 @@ const normalizeKeyframeStyles = (
     )
     .map(([property, styleValue]) => [hyphenateProperty(property), styleValue]);
 
+type KeyframeEasingStorage = "keyframe" | "style";
+
+const isHandledCssEasingEntry = (
+  property: string,
+  styleValue: StyleValue
+): boolean =>
+  property === "animation-timing-function" &&
+  isValidSingleEasingValue(toValue(styleValue));
+
+const withoutStyleEasing = (
+  styles: Record<string, StyleValue>
+): Record<string, StyleValue> => {
+  const nextStyles = { ...styles };
+  delete nextStyles["animation-timing-function"];
+  delete nextStyles.animationTimingFunction;
+  return nextStyles;
+};
+
 const stripFinalKeyframeEasing = (
   items: AnimationKeyframe[]
 ): AnimationKeyframe[] => {
@@ -165,6 +187,7 @@ const Keyframe = ({
   getAvailableVariables,
   getAvailableUnitVariables,
   showEasing,
+  easingStorage,
   showComposite,
   onChange,
   onResetPreview,
@@ -179,6 +202,7 @@ const Keyframe = ({
   getAvailableVariables: () => ReadonlyArray<{ value: string }>;
   getAvailableUnitVariables: () => VarValue[];
   showEasing?: boolean;
+  easingStorage: KeyframeEasingStorage;
   showComposite?: boolean;
   onChange: (value: AnimationKeyframe, isEphemeral: boolean) => void;
   onResetPreview: () => void;
@@ -188,20 +212,36 @@ const Keyframe = ({
   const easingId = useId();
   const compositeId = useId();
   const normalizedEntries = normalizeKeyframeStyles(value.styles);
+  const isCssEasing = showEasing === true && easingStorage === "style";
+  const handledCssEasingEntry = isCssEasing
+    ? normalizedEntries
+        .filter(([property, styleValue]) =>
+          isHandledCssEasingEntry(property, styleValue)
+        )
+        .at(-1)
+    : undefined;
+  const isHandledByControls = (property: string, styleValue: StyleValue) =>
+    isHandledByAnimationTransforms(property, styleValue) ||
+    (isCssEasing && isHandledCssEasingEntry(property, styleValue));
   const localStyles = new Map(
     normalizedEntries.filter(
-      ([property, styleValue]) =>
-        !isHandledByAnimationTransforms(property, styleValue)
+      ([property, styleValue]) => !isHandledByControls(property, styleValue)
     )
   );
   const mergeStyles = (styles: Map<string, StyleValue>) => {
-    const transforms = Object.fromEntries(
+    const controlled = Object.fromEntries(
       normalizedEntries.filter(([property, styleValue]) =>
-        isHandledByAnimationTransforms(property, styleValue)
+        isHandledByControls(property, styleValue)
       )
     );
-    return { ...transforms, ...Object.fromEntries(styles) };
+    return { ...controlled, ...Object.fromEntries(styles) };
   };
+  const easingValue =
+    easingStorage === "style"
+      ? handledCssEasingEntry === undefined
+        ? undefined
+        : toValue(handledCssEasingEntry[1]).trim()
+      : value.easing;
 
   return (
     <FloatingPanel
@@ -232,13 +272,32 @@ const Keyframe = ({
                 <EasingInput
                   id={easingId}
                   aria-label="Easing"
-                  value={value.easing}
-                  defaultValue="linear"
+                  value={easingValue}
+                  defaultValue={
+                    easingStorage === "style" ? undefined : "linear"
+                  }
                   disabled={disabled}
                   getAvailableUnitVariables={getAvailableUnitVariables}
                   onChange={(easing, isEphemeral) => {
                     if (easing === undefined && isEphemeral) {
                       onResetPreview();
+                      return;
+                    }
+                    if (easingStorage === "style") {
+                      if (
+                        easing === undefined &&
+                        handledCssEasingEntry === undefined
+                      ) {
+                        return;
+                      }
+                      const nextStyles = withoutStyleEasing(value.styles);
+                      if (easing !== undefined) {
+                        nextStyles["animation-timing-function"] = parseCssValue(
+                          "animation-timing-function",
+                          easing
+                        );
+                      }
+                      onChange({ ...value, styles: nextStyles }, isEphemeral);
                       return;
                     }
                     if (easing === undefined) {
@@ -356,6 +415,7 @@ export const Keyframes = ({
   getAvailableVariables,
   getAvailableUnitVariables,
   showEasing = false,
+  easingStorage = "keyframe",
   showComposite = false,
   onChange,
 }: {
@@ -365,6 +425,7 @@ export const Keyframes = ({
   getAvailableVariables: () => ReadonlyArray<{ value: string }>;
   getAvailableUnitVariables: () => VarValue[];
   showEasing?: boolean;
+  easingStorage?: KeyframeEasingStorage;
   showComposite?: boolean;
   onChange: ((value: undefined, isEphemeral: true) => void) &
     ((value: AnimationKeyframe[], isEphemeral: boolean) => void);
@@ -423,7 +484,13 @@ export const Keyframes = ({
                 getCssVars={getCssVars}
                 getAvailableVariables={getAvailableVariables}
                 getAvailableUnitVariables={getAvailableUnitVariables}
-                showEasing={showEasing && index < keyframes.length - 1}
+                showEasing={
+                  showEasing &&
+                  (easingStorage === "style"
+                    ? offsets[index] >= 0 && offsets[index] < 1
+                    : index < keyframes.length - 1)
+                }
+                easingStorage={easingStorage}
                 showComposite={showComposite}
                 onChange={(newValue, isEphemeral) => {
                   let newValues = [...keyframes];
@@ -445,7 +512,12 @@ export const Keyframes = ({
                     );
                   }
 
-                  onChange(stripFinalKeyframeEasing(newValues), isEphemeral);
+                  onChange(
+                    easingStorage === "keyframe"
+                      ? stripFinalKeyframeEasing(newValues)
+                      : newValues,
+                    isEphemeral
+                  );
                 }}
                 onResetPreview={() => onChange(undefined, true)}
                 onDelete={() => {
@@ -454,7 +526,12 @@ export const Keyframes = ({
                   const nextKeys = [...keyRefs.current];
                   nextKeys.splice(index, 1);
                   keyRefs.current = nextKeys;
-                  onChange(stripFinalKeyframeEasing(newValues), false);
+                  onChange(
+                    easingStorage === "keyframe"
+                      ? stripFinalKeyframeEasing(newValues)
+                      : newValues,
+                    false
+                  );
                 }}
               />
             </Fragment>

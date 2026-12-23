@@ -130,8 +130,9 @@ export const SelectItemDescription = ({
         css={{
           display: "grid",
           boxSizing: "border-box",
-          width: 0,
+          width: theme.spacing[25],
           minWidth: `calc(100% - ${theme.spacing[3]} * 2)`,
+          maxWidth: `calc(100% - ${theme.spacing[3]} * 2)`,
           "& > * > *": { maxWidth: "100%" },
         }}
         hint

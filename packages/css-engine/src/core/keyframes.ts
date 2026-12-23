@@ -10,6 +10,20 @@ import { hyphenateProperty } from "./to-property";
 
 export const KEYFRAMES_PROPERTY_PREFIX = "@keyframes ";
 
+export const ANIMATION_DIRECTIONS = [
+  "normal",
+  "reverse",
+  "alternate",
+  "alternate-reverse",
+] as const;
+
+export const COMPOSITE_OPERATIONS = ["replace", "add", "accumulate"] as const;
+
+export const KEYFRAME_COMPOSITE_OPERATIONS = [
+  ...COMPOSITE_OPERATIONS,
+  "auto",
+] as const;
+
 export const isKeyframesProperty = (
   property: string
 ): property is KeyframesProperty =>

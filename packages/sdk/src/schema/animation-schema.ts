@@ -1,4 +1,7 @@
 import {
+  ANIMATION_DIRECTIONS,
+  COMPOSITE_OPERATIONS,
+  KEYFRAME_COMPOSITE_OPERATIONS,
   hyphenateProperty,
   isKeyframesProperty,
   isValidKeyframesName,
@@ -111,23 +114,8 @@ export const insetUnitValue = z.union([
 // Can we use CssStyleMap for this? This type ends up not enforcing kebab case like.
 export const keyframeStyles = z.record(z.string(), styleValue);
 
-export const ANIMATION_DIRECTIONS = [
-  "normal",
-  "reverse",
-  "alternate",
-  "alternate-reverse",
-] as const;
 export const animationDirection = literalUnion(ANIMATION_DIRECTIONS);
-
-export const COMPOSITE_OPERATIONS = ["replace", "add", "accumulate"] as const;
 export const compositeOperation = literalUnion(COMPOSITE_OPERATIONS);
-
-export const KEYFRAME_COMPOSITE_OPERATIONS = [
-  "replace",
-  "add",
-  "accumulate",
-  "auto",
-] as const;
 export const keyframeCompositeOperation = literalUnion(
   KEYFRAME_COMPOSITE_OPERATIONS
 );

@@ -11710,3 +11710,237 @@ test("executes real adapter.callTool flows for list-keyframes, rename-keyframes,
   });
   expect(state.styles?.has("root-local:base:@keyframes fade-up:")).toBe(false);
 });
+
+test("round-trips Global Root @keyframes per-stop animation-timing-function and WAAPI direction/composite options via public MCP tools", async () => {
+  let state: BuilderState = {
+    pages: {
+      homePageId: "home",
+      rootFolderId: "root",
+      pages: new Map([
+        [
+          "home",
+          {
+            id: "home",
+            name: "Home",
+            path: "",
+            title: "Home",
+            meta: {},
+            rootInstanceId: "anim-group",
+          },
+        ],
+      ]),
+      folders: new Map([
+        ["root", { id: "root", name: "Root", slug: "", children: ["home"] }],
+      ]),
+    },
+    instances: new Map([
+      [
+        "anim-group",
+        {
+          type: "instance",
+          id: "anim-group",
+          component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+          children: [],
+        },
+      ],
+    ]),
+    props: new Map(),
+    dataSources: new Map(),
+    resources: new Map(),
+    assets: new Map(),
+    breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+    styleSources: new Map(),
+    styleSourceSelections: new Map(),
+    styles: new Map(),
+  };
+
+  let nextId = 1;
+  let version = 1;
+  const contractsByCommand = new Map(
+    ["update-styles", "list-keyframes", "update-props", "inspect-instance"].map(
+      (command) => [
+        command,
+        runtimeOperationContracts.find((entry) => entry.command === command)!,
+      ]
+    )
+  );
+  const adapter = createProjectSessionMcpCore({
+    operations: Array.from(contractsByCommand.values(), (contract) =>
+      publicOperation({
+        ...contract,
+        description: contract.command,
+        method: contract.kind === "read" ? "query" : "mutation",
+      })
+    ),
+    createProjectSession: createSessionFactory(),
+    executeOperation: async ({ command, input, dryRun }) => {
+      const contract = contractsByCommand.get(command)!;
+      const executed = await executeBuilderRuntimeOperation({
+        id: contract.id,
+        state,
+        input,
+        context: { createId: () => `gen-${nextId++}`, projectId: "project-1" },
+      });
+      if (contract.kind === "mutation") {
+        const mutation = executed as {
+          payload: Parameters<
+            typeof applyBuilderPatchTransactions
+          >[1][number]["payload"];
+          result: unknown;
+        };
+        const transaction = {
+          id: `tx-${version}`,
+          payload: mutation.payload,
+        };
+        if (dryRun === false) {
+          state = applyBuilderPatchTransactions(state, [transaction])
+            .state as BuilderState;
+          version += 1;
+        }
+        return createEnvelope({
+          operationId: contract.id,
+          version,
+          transaction,
+          result: mutation.result,
+        });
+      }
+      return createEnvelope({
+        operationId: contract.id,
+        version,
+        result: executed,
+      });
+    },
+  });
+
+  // Global Root CSS @keyframes per-stop animation-timing-function preserves final stop
+  const cssUpdate = await adapter.callTool({
+    name: "update-styles",
+    input: {
+      updates: [
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          css: "@keyframes ease-flow { 0% { opacity: 0; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); } 100% { opacity: 1; animation-timing-function: ease-in; } }",
+        },
+      ],
+    },
+  });
+  expect(cssUpdate.isError).toBeUndefined();
+
+  const listed = await adapter.callTool({
+    name: "list-keyframes",
+    input: { name: "ease-flow", verbose: true },
+  });
+  expect(listed.structuredContent.data).toMatchObject({
+    keyframes: [
+      {
+        name: "ease-flow",
+        value: {
+          type: "keyframes",
+          value: [
+            {
+              offset: 0,
+              styles: {
+                "animation-timing-function": {
+                  type: "function",
+                  name: "cubic-bezier",
+                },
+              },
+            },
+            {
+              offset: 1,
+              styles: {
+                "animation-timing-function": {
+                  type: "keyword",
+                  value: "ease-in",
+                },
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  await expect(
+    adapter.callTool({
+      name: "update-styles",
+      input: {
+        updates: [
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            css: "@keyframes bad-ease { 0% { animation-timing-function: not-an-easing; } 100% { opacity: 1; } }",
+          },
+        ],
+      },
+    })
+  ).rejects.toThrow(
+    /Invalid CSS value for property "animation-timing-function"/
+  );
+
+  // WAAPI direction, endDelay, iterationStart, timing composite, and keyframe composite via MCP
+  const waapiUpdate = await adapter.callTool({
+    name: "update-props",
+    input: {
+      updates: [
+        {
+          instanceId: "anim-group",
+          name: "action",
+          type: "animationAction",
+          value: {
+            type: "view",
+            animations: [
+              {
+                timing: {
+                  duration: { type: "unit", value: 600, unit: "ms" },
+                  endDelay: { type: "unit", value: 150, unit: "ms" },
+                  direction: "alternate-reverse",
+                  iterationStart: 0.5,
+                  composite: "add",
+                },
+                keyframes: [
+                  { offset: 0, composite: "replace", styles: { opacity: "0" } },
+                  {
+                    offset: 1,
+                    composite: "accumulate",
+                    styles: { opacity: "1" },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+  expect(waapiUpdate.isError).toBeUndefined();
+
+  const inspected = await adapter.callTool({
+    name: "inspect-instance",
+    input: { instanceId: "anim-group", include: ["props"] },
+  });
+  expect(inspected.structuredContent.data).toMatchObject({
+    props: [
+      {
+        name: "action",
+        type: "animationAction",
+        value: {
+          animations: [
+            {
+              timing: {
+                duration: { type: "unit", value: 600, unit: "ms" },
+                endDelay: { type: "unit", value: 150, unit: "ms" },
+                direction: "alternate-reverse",
+                iterationStart: 0.5,
+                composite: "add",
+              },
+              keyframes: [
+                { offset: 0, composite: "replace" },
+                { offset: 1, composite: "accumulate" },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+});

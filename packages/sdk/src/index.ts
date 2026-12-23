@@ -109,9 +109,6 @@ export {
   insetUnitValue,
   durationUnitValue,
   RANGE_UNITS,
-  ANIMATION_DIRECTIONS,
-  COMPOSITE_OPERATIONS,
-  KEYFRAME_COMPOSITE_OPERATIONS,
 } from "./schema/animation-schema";
 
 export * from "./managed-form-error-slot";
