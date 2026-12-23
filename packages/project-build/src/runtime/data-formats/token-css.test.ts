@@ -39,6 +39,33 @@ test("Tag style clipboard data accepts one nested tag with a state", () => {
   }
 });
 
+test("keeps tag styles separate from root declarations and keyframes in media blocks", () => {
+  const pragma = '/* @webstudio/tag-style-css/v1 "button" */';
+  const parsed = parseTagStyleTransferData(`${pragma}
+@media (min-width: 600px) {
+  :root { --duration: 1s; }
+  .ws-tag-style { animation-name: pulse; }
+  @keyframes pulse { from { opacity: 0; } to { opacity: 1; } }
+}`);
+  expect(parsed.valid).toBe(true);
+  if (parsed.valid) {
+    expect(
+      parsed.data.fragment.styles.map((s) => [s.property, s.styleSourceId])
+    ).toEqual([
+      ["--duration", "clipboard-root"],
+      ["animationName", "tag-style:button"],
+      ["@keyframes pulse", "clipboard-root"],
+    ]);
+  }
+  for (const css of [
+    ":root, .ws-tag-style { --duration: 1s; }",
+    "@media all { @media (min-width: 600px) { .ws-tag-style { color: red; } } }",
+    ".ws-tag-style { @media all { @keyframes pulse { to { opacity: 1; } } } }",
+  ]) {
+    expect(parseTagStyleTransferData(pragma + css).valid, css).toBe(false);
+  }
+});
+
 test("reads a CSS token with variables, states, breakpoints, images, and fonts", () => {
   const parsed = parseTokenTransferData(`/* @webstudio/token-css/v1 "Button" */
 @font-face {

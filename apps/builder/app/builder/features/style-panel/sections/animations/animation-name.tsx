@@ -231,10 +231,10 @@ export const AnimationNameControl = ({
 
   const inputProps = getInputProps({
     onBlur: (event) => {
-      const nextFocused = event.relatedTarget as Node | null;
+      const nextFocused = event.relatedTarget;
       if (
         movingFocusToMenuRef.current ||
-        (nextFocused !== null &&
+        (nextFocused instanceof Node &&
           contentRef.current?.contains(nextFocused) === true)
       ) {
         return;
@@ -376,9 +376,9 @@ export const AnimationNameControl = ({
               inputRef.current?.focus();
             }}
             onInteractOutside={(event) => {
-              const target = event.target as Node | null;
+              const target = event.target;
               if (
-                target !== null &&
+                target instanceof Node &&
                 (toggleButtonRef.current?.contains(target) === true ||
                   inputContainerRef.current?.contains(target) === true)
               ) {
@@ -472,9 +472,9 @@ export const AnimationNameControl = ({
                       }
                     }}
                     onBlur={(event) => {
-                      const nextFocused = event.relatedTarget as Node | null;
+                      const nextFocused = event.relatedTarget;
                       if (
-                        nextFocused !== null &&
+                        nextFocused instanceof Node &&
                         (inputContainerRef.current?.contains(nextFocused) ===
                           true ||
                           contentRef.current?.contains(nextFocused) === true)

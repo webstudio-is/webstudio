@@ -182,6 +182,23 @@ describe("parseKeyframesBlock", () => {
     }
   });
 
+  test("keeps valid rules around an invalid duplicate but blocks deletion for the whole block", () => {
+    const parsed = parseKeyframesBlock(`
+      @keyframes fade { from { opacity: 0; } }
+      @keyframes fade { from { opacity: invalid; } to { opacity: 1; } }
+      @keyframes slide { to { left: 10px; } }
+    `);
+
+    expect(parsed.canDelete).toBe(false);
+    expect(parsed.diagnostics).toHaveLength(1);
+    expect(parsed.overriddenRanges).toEqual([]);
+    expect(Array.from(parsed.keyframes.keys())).toEqual([
+      "@keyframes fade",
+      "@keyframes slide",
+    ]);
+    expect(parsed.keyframes.get("@keyframes fade")?.value).toHaveLength(1);
+  });
+
   test("allows deleting all definitions when the block is empty or comments only", () => {
     expect(parseKeyframesBlock("").canDelete).toBe(true);
     expect(parseKeyframesBlock("  /* empty */  ").canDelete).toBe(true);

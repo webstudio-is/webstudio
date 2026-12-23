@@ -302,4 +302,32 @@ describe("preserveLayerMetadata", () => {
       value: [hiddenTextShadow],
     });
   });
+
+  test("does not wrap non-LayerValueItem edited values inside layers when all stored layers are hidden", () => {
+    const hiddenLayer = {
+      type: "keyword" as const,
+      value: "none",
+      hidden: true,
+    };
+    const stored = new Map([
+      [
+        "background-image" as const,
+        { type: "layers" as const, value: [hiddenLayer] },
+      ],
+    ]);
+    const nonLayerValues = [
+      { type: "fontFamily" as const, value: ["Inter"] },
+      { type: "guaranteedInvalid" as const },
+      { type: "unset" as const, value: "" as const },
+      { type: "keyframes" as const, value: [] },
+    ];
+    for (const editedValue of nonLayerValues) {
+      const preserved = preserveLayerMetadata(
+        stored,
+        new Map(),
+        new Map([["background-image", editedValue]])
+      );
+      expect(preserved.get("background-image")).toEqual(editedValue);
+    }
+  });
 });

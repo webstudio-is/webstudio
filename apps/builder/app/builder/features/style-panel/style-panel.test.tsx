@@ -36,7 +36,7 @@ import {
   $styleSourceSelections,
 } from "~/shared/sync/data-stores";
 import { registerContainers } from "~/shared/sync/sync-stores";
-import { $keyframesFocusRequest } from "./shared/model";
+import { $keyframesFocusRequest, useParentComputedValue } from "./shared/model";
 import { ReadonlyProvider } from "./shared/readonly";
 import { Section as FlexChildSection } from "./sections/flex-child/flex-child";
 import { Section as GridChildSection } from "./sections/grid-child/grid-child";
@@ -473,5 +473,75 @@ describe("StylePanel section visibility", () => {
       "Flex child",
       "List item",
     ]);
+  });
+
+  test("shared parent display selector skips rerendering consumers on unrelated style edits and updates when parent display changes", () => {
+    setupProject();
+    selectInstance(["plainDivId", "blockParentId", "bodyId"]);
+
+    let gridGateRenders = 0;
+    let flexGateRenders = 0;
+    const GridGateProbe = () => {
+      gridGateRenders += 1;
+      return <span data-probe="grid">{useParentComputedValue("display")}</span>;
+    };
+    const FlexGateProbe = () => {
+      flexGateRenders += 1;
+      return <span data-probe="flex">{useParentComputedValue("display")}</span>;
+    };
+
+    const container = renderStandaloneSection(
+      <>
+        <GridGateProbe />
+        <FlexGateProbe />
+      </>
+    );
+    expect(gridGateRenders).toBe(1);
+    expect(flexGateRenders).toBe(1);
+    expect(container.querySelector('[data-probe="grid"]')?.textContent).toBe(
+      "block"
+    );
+
+    // Unrelated style edit on the selected child must not rerender parent-display consumers
+    const unrelatedColor: StyleDecl = {
+      styleSourceId: "block-parent-local",
+      breakpointId: "base",
+      property: "color",
+      value: { type: "keyword", value: "red" },
+    };
+    act(() => {
+      $styles.set(
+        new Map($styles.get()).set(
+          getStyleDeclKey(unrelatedColor),
+          unrelatedColor
+        )
+      );
+    });
+    expect(gridGateRenders).toBe(1);
+    expect(flexGateRenders).toBe(1);
+
+    // Changing the parent's display updates both consumers once
+    const parentGridDisplay: StyleDecl = {
+      styleSourceId: "block-parent-local",
+      breakpointId: "base",
+      property: "display",
+      value: { type: "keyword", value: "grid" },
+    };
+    act(() => {
+      $styles.set(
+        new Map($styles.get()).set(
+          getStyleDeclKey(parentGridDisplay),
+          parentGridDisplay
+        )
+      );
+    });
+    expect(gridGateRenders).toBe(2);
+    expect(flexGateRenders).toBe(2);
+    expect(container.querySelector('[data-probe="grid"]')?.textContent).toBe(
+      "grid"
+    );
+    expect(container.querySelector('[data-probe="flex"]')?.textContent).toBe(
+      "grid"
+    );
   });
 });

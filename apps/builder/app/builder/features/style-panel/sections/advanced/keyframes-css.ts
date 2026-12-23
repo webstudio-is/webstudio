@@ -186,15 +186,21 @@ export const extractKeyframesRuleRanges = (
   return ruleRanges;
 };
 
-const parseStopBlock = (
-  source: string,
-  block: csstree.Block,
-  cssVars: Map<string, string>,
-  diagnostics: Diagnostic[]
-): Record<string, StyleValue> | undefined => {
+type ReportError = (from: number, to: number, message: string) => void;
+
+const parseStopBlock = ({
+  source,
+  block,
+  cssVars,
+  reportError,
+}: {
+  source: string;
+  block: csstree.Block;
+  cssVars: Map<string, string>;
+  reportError: ReportError;
+}): Record<string, StyleValue> => {
   const blockFrom = block.loc?.start.offset ?? 0;
   const blockTo = block.loc?.end.offset ?? source.length;
-  let hasErrors = false;
   const declarations: csstree.Declaration[] = [];
 
   for (const child of block.children) {
@@ -205,14 +211,11 @@ const parseStopBlock = (
     const childFrom = childNode.loc?.start.offset ?? blockFrom;
     const childTo = childNode.loc?.end.offset ?? blockTo;
     if (childNode.type !== "Declaration") {
-      hasErrors = true;
-      diagnostics.push({
-        from: childFrom,
-        to: childTo,
-        severity: "error",
-        message:
-          "Only property: value declarations are supported in keyframe stops.",
-      });
+      reportError(
+        childFrom,
+        childTo,
+        "Only property: value declarations are supported in keyframe stops."
+      );
       continue;
     }
     // CSS Animations 1 §3 ignores !important in @keyframes; flag it via the
@@ -221,54 +224,34 @@ const parseStopBlock = (
       childNode.important === true ||
       typeof childNode.important === "string"
     ) {
-      hasErrors = true;
-      diagnostics.push({
-        from: childFrom,
-        to: childTo,
-        severity: "error",
-        message: `Invalid value for ${childNode.property}.`,
-      });
+      reportError(
+        childFrom,
+        childTo,
+        `Invalid value for ${childNode.property}.`
+      );
       continue;
     }
     declarations.push(childNode);
   }
 
   let lastInvalidNode: csstree.Declaration | undefined;
-  const styles = parseKeyframeStopDeclarations(declarations, cssVars, {
+  return parseKeyframeStopDeclarations(declarations, cssVars, {
     css: source,
     preserveShorthandVariables: true,
     onError: ({ node, message }) => {
-      hasErrors = true;
       if (message === undefined) {
         if (lastInvalidNode === node) {
           return;
         }
         lastInvalidNode = node;
       }
-      diagnostics.push({
-        from: node.loc?.start.offset ?? blockFrom,
-        to: node.loc?.end.offset ?? blockTo,
-        severity: "error",
-        message: message ?? `Invalid value for ${node.property}.`,
-      });
+
+      reportError(
+        node.loc?.start.offset ?? blockFrom,
+        node.loc?.end.offset ?? blockTo,
+        message ?? `Invalid value for ${node.property}.`
+      );
     },
-  });
-
-  return hasErrors ? undefined : styles;
-};
-
-const pushPointDiagnostic = (
-  diagnostics: Diagnostic[],
-  sourceLength: number,
-  rawOffset: number | undefined,
-  message: string
-) => {
-  const offset = Math.max(0, Math.min(rawOffset ?? sourceLength, sourceLength));
-  diagnostics.push({
-    from: offset,
-    to: Math.min(sourceLength, offset + 1),
-    severity: "error",
-    message,
   });
 };
 
@@ -290,48 +273,42 @@ export const parseKeyframesBlock = (
   >();
   const overriddenRanges: Array<{ from: number; to: number }> = [];
   const ruleRanges: KeyframesRuleRange[] = [];
-  let canDelete = true;
 
+  const result = {
+    keyframes,
+    diagnostics,
+    mentionedProperties,
+    overriddenRanges,
+    ruleRanges,
+  };
   if (source.trim() === "") {
-    return {
-      keyframes,
-      diagnostics,
-      mentionedProperties,
-      overriddenRanges,
-      ruleRanges,
-      canDelete,
-    };
+    return { ...result, canDelete: true };
   }
 
+  const reportError: ReportError = (from, to, message) => {
+    diagnostics.push({ from, to, severity: "error", message });
+  };
+  const reportPoint = (rawOffset: number | undefined, message: string) => {
+    const offset = Math.max(
+      0,
+      Math.min(rawOffset ?? source.length, source.length)
+    );
+    reportError(offset, Math.min(source.length, offset + 1), message);
+  };
   const { ast: validatedAst, error: wholeSyntaxError } =
     parseValidatedCssStylesheet(source);
-  if (wholeSyntaxError !== undefined) {
-    canDelete = false;
-  }
 
   let ast: csstree.CssNode;
-  let parseErrorCount = 0;
   try {
-    if (validatedAst !== undefined) {
-      ast = validatedAst;
-    } else {
-      ast = csstree.parse(source, {
+    ast =
+      validatedAst ??
+      csstree.parse(source, {
         positions: true,
-        onParseError: (error) => {
-          canDelete = false;
-          parseErrorCount += 1;
-          pushPointDiagnostic(
-            diagnostics,
-            source.length,
-            error.offset,
-            error.message
-          );
-        },
+        onParseError: (error) => reportPoint(error.offset, error.message),
       });
-    }
   } catch (error) {
     return {
-      keyframes,
+      ...result,
       diagnostics: [
         {
           from: 0,
@@ -340,31 +317,14 @@ export const parseKeyframesBlock = (
           message: String(error),
         },
       ],
-      mentionedProperties,
-      overriddenRanges,
-      ruleRanges,
       canDelete: false,
     };
   }
-
-  if (wholeSyntaxError !== undefined && parseErrorCount === 0) {
-    pushPointDiagnostic(
-      diagnostics,
-      source.length,
-      wholeSyntaxError.offset,
-      wholeSyntaxError.message
-    );
+  if (wholeSyntaxError !== undefined && diagnostics.length === 0) {
+    reportPoint(wholeSyntaxError.offset, wholeSyntaxError.message);
   }
-
   if (ast.type !== "StyleSheet") {
-    return {
-      keyframes,
-      diagnostics,
-      mentionedProperties,
-      overriddenRanges,
-      ruleRanges,
-      canDelete: false,
-    };
+    return { ...result, canDelete: false };
   }
 
   for (const node of ast.children) {
@@ -372,13 +332,11 @@ export const parseKeyframesBlock = (
     const to = node.loc?.end.offset ?? source.length;
 
     if (node.type !== "Atrule" || node.name.toLowerCase() !== "keyframes") {
-      canDelete = false;
-      diagnostics.push({
+      reportError(
         from,
         to,
-        severity: "error",
-        message: "Only @keyframes rules are supported in this block.",
-      });
+        "Only @keyframes rules are supported in this block."
+      );
       continue;
     }
 
@@ -395,35 +353,21 @@ export const parseKeyframesBlock = (
       node.prelude?.loc?.end.offset ?? node.block?.loc?.start.offset ?? to;
 
     if (node.block === null) {
-      canDelete = false;
-      diagnostics.push({
-        from,
-        to,
-        severity: "error",
-        message: "Expected @keyframes block.",
-      });
+      reportError(from, to, "Expected @keyframes block.");
       continue;
     }
 
     if (rawName === undefined || property === undefined) {
-      canDelete = false;
-      diagnostics.push({
-        from,
-        to: headerTo,
-        severity: "error",
-        message: "Invalid @keyframes name.",
-      });
+      reportError(from, headerTo, "Invalid @keyframes name.");
       continue;
     }
 
     if (!allowGlobalNames) {
-      canDelete = false;
-      diagnostics.push({
+      reportError(
         from,
-        to: headerTo,
-        severity: "error",
-        message: "Global @keyframes can only be defined on Global Root.",
-      });
+        headerTo,
+        "Global @keyframes can only be defined on Global Root."
+      );
       continue;
     }
 
@@ -435,14 +379,11 @@ export const parseKeyframesBlock = (
       const ruleSlice = source.slice(from, to);
       const ruleSyntaxError = getCssSyntaxErrorDetails(ruleSlice);
       if (ruleSyntaxError !== undefined) {
-        canDelete = false;
         const hasRuleDiagnostic = diagnostics.some(
           (diagnostic) => diagnostic.from >= from && diagnostic.from <= to
         );
         if (hasRuleDiagnostic === false) {
-          pushPointDiagnostic(
-            diagnostics,
-            source.length,
+          reportPoint(
             from + (ruleSyntaxError.offset ?? ruleSlice.length),
             ruleSyntaxError.message
           );
@@ -451,45 +392,35 @@ export const parseKeyframesBlock = (
       }
     }
 
-    let ruleValid = true;
+    // Reject only the rule that produced errors. Earlier diagnostics still block deletion.
+    const errorsBeforeRule = diagnostics.length;
     const stylesByOffset = new Map<number, Record<string, StyleValue>>();
     for (const child of node.block.children) {
       const childFrom = child.loc?.start.offset ?? from;
       const childTo = child.loc?.end.offset ?? to;
       if (child.type !== "Rule" || child.block === null) {
-        canDelete = false;
-        ruleValid = false;
-        diagnostics.push({
-          from: childFrom,
-          to: childTo,
-          severity: "error",
-          message: "Only keyframe stop rules are supported inside @keyframes.",
-        });
+        reportError(
+          childFrom,
+          childTo,
+          "Only keyframe stop rules are supported inside @keyframes."
+        );
         continue;
       }
       const offsets = extractKeyframeSelectorOffsets(child.prelude);
       if (offsets === undefined) {
-        canDelete = false;
-        ruleValid = false;
-        diagnostics.push({
-          from: child.prelude?.loc?.start.offset ?? childFrom,
-          to: child.prelude?.loc?.end.offset ?? childTo,
-          severity: "error",
-          message: "Invalid keyframe stop selector. Use from, to, or 0%-100%.",
-        });
+        reportError(
+          child.prelude?.loc?.start.offset ?? childFrom,
+          child.prelude?.loc?.end.offset ?? childTo,
+          "Invalid keyframe stop selector. Use from, to, or 0%-100%."
+        );
         continue;
       }
-      const stopStyles = parseStopBlock(
+      const stopStyles = parseStopBlock({
         source,
-        child.block,
+        block: child.block,
         cssVars,
-        diagnostics
-      );
-      if (stopStyles === undefined) {
-        canDelete = false;
-        ruleValid = false;
-        continue;
-      }
+        reportError,
+      });
       for (const offset of offsets) {
         stylesByOffset.set(offset, {
           ...stylesByOffset.get(offset),
@@ -498,7 +429,7 @@ export const parseKeyframesBlock = (
       }
     }
 
-    if (!ruleValid) {
+    if (diagnostics.length !== errorsBeforeRule) {
       continue;
     }
 
@@ -517,14 +448,7 @@ export const parseKeyframesBlock = (
     keyframes.set(property, parsedValue);
   }
 
-  return {
-    keyframes,
-    diagnostics,
-    mentionedProperties,
-    overriddenRanges,
-    ruleRanges,
-    canDelete,
-  };
+  return { ...result, canDelete: diagnostics.length === 0 };
 };
 
 export const applyPendingKeyframeChanges = (

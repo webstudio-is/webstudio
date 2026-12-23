@@ -231,6 +231,38 @@ describe("reduced-motion helpers", () => {
     });
   });
 
+  test("detects reduced motion even when an earlier query matches unconditionally", () => {
+    const condition = "all, (prefers-reduced-motion)";
+    expect(evaluateReducedMotionMediaCondition(condition)).toEqual({
+      mentionsReducedMotion: true,
+      whenReduce: true,
+      whenNoPreference: true,
+      kind: "mixed",
+    });
+    expect(
+      simulateReducedMotionMediaCondition(condition, "no-preference")
+    ).toEqual({ mediaType: "all", sortCondition: condition });
+  });
+
+  test("preserves nested conditions and negates the whole media query", () => {
+    const condition =
+      "not screen and (prefers-reduced-motion) and ((hover: hover) or (width > 800px))";
+    expect(simulateReducedMotionMediaCondition(condition, "reduce")).toEqual({
+      condition: "not screen and ((hover:hover) or (width > 800px))",
+      sortCondition: condition,
+    });
+    expect(
+      simulateReducedMotionMediaCondition(condition, "no-preference")
+    ).toEqual({ mediaType: "all", sortCondition: condition });
+  });
+
+  test("leaves a bare feature unresolved when simulating a generic keyword", () => {
+    const condition = "(hover) and (hover: hover)";
+    expect(
+      simulateMediaFeatureCondition(condition, " HOVER ", " HOVER ")
+    ).toEqual({ condition: "(hover)", sortCondition: condition });
+  });
+
   test("simulates non-reduced-motion feature conditions without collapsing mixed/compound reduced-motion queries", () => {
     expect(
       simulateMediaFeatureCondition(

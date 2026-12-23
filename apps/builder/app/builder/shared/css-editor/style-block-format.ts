@@ -6,8 +6,7 @@ import {
 import {
   generateStyleMap,
   toValue,
-  type CssProperty,
-  type CssStyleMap,
+  type StyleMap,
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import { parseStyleInput } from "./parse-style-input";
@@ -16,31 +15,31 @@ import { cannotRoundTripAsCssText } from "./cannot-round-trip-as-css-text";
 type Candidate = {
   property: string;
   value: string;
-  longhands: CssProperty[];
+  longhands: string[];
   savings: number;
 };
 
-export const sameStyles = (left: CssStyleMap, right: CssStyleMap) =>
+export const sameStyles = <Property extends string>(
+  left: ReadonlyMap<Property, StyleValue>,
+  right: ReadonlyMap<Property, StyleValue>
+) =>
   left.size === right.size &&
   Array.from(left).every(([property, value]) =>
     equal(value, right.get(property))
   );
 
-const isInvalidHiddenValue = (
-  property: CssProperty,
-  value: StyleValue
-): boolean =>
+const isInvalidHiddenValue = (property: string, value: StyleValue): boolean =>
   (value.hidden === true ||
     ((value.type === "layers" || value.type === "tuple") &&
       value.value.length > 0 &&
       value.value.every((item) => item.hidden === true))) &&
   isValidDeclaration(property, toValue(value)) === false;
 
-export const formatStyleBlock = (
-  styles: CssStyleMap,
+export const formatStyleBlock = <Property extends string>(
+  styles: ReadonlyMap<Property, StyleValue>,
   cssVars = new Map<string, string>()
 ) => {
-  const displayStyles: CssStyleMap = new Map();
+  const displayStyles: StyleMap = new Map();
   for (const [property, value] of styles) {
     if (isInvalidHiddenValue(property, value) === false) {
       displayStyles.set(property, value);
@@ -133,8 +132,8 @@ export const formatStyleBlock = (
   }
 
   candidates.sort((left, right) => right.savings - left.savings);
-  const consumed = new Set<CssProperty>();
-  const insertions = new Map<CssProperty, Candidate>();
+  const consumed = new Set<string>();
+  const insertions = new Map<string, Candidate>();
   for (const candidate of candidates) {
     if (candidate.longhands.some((longhand) => consumed.has(longhand))) {
       continue;

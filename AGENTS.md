@@ -56,9 +56,10 @@ Before finishing any PR that adds or changes a Builder UI capability:
 3. Verify read/write fidelity for hidden/visibility flags, breakpoint scoping
    and cascade, orphan filtering, and input validation/normalization matches
    Builder UI.
-4. Regenerate public contracts (`generate-runtime-operation-contracts`) and
-   keep `packages/protocol/src/builder-api/operation-docs.ts`, `mcp.ts`
-   guidance, `packages/cli/src/docs/api-use-cases.md`, and
-   `docs/university/mcp.md` in sync.
+4. Regenerate public contracts (`generate-runtime-operation-contracts`), run
+   `pnpm check:generated-api` and `pnpm check:generated-docs`, and keep
+   `packages/protocol/src/builder-api/operation-docs.ts`, `mcp.ts` guidance,
+   `packages/cli/src/docs/api-use-cases.md`, and `docs/university/mcp.md` in
+   sync.
 5. Add automated tests exercising the registered public MCP/runtime paths for
    every new or changed capability and edge case.

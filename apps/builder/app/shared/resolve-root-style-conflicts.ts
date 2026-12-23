@@ -72,34 +72,41 @@ const toDialogConflicts = (
   });
 };
 
-type PromptStableRootStyleConflictsResult<AllowKeepBoth extends boolean> =
+type PromptStableRootStyleConflictsOptions = {
+  initialData: WebstudioData;
+  getLatestData: () => WebstudioData | undefined;
+  detectConflicts: (targetData: WebstudioData) => DetectedRootStyleConflicts;
+  source?: RootStyleConflictDialogSource;
+};
+
+type PromptStableRootStyleConflictsResult<Resolution> =
   | {
       status: "proceed";
-      resolution:
-        | (AllowKeepBoth extends false
-            ? RootStyleConflictResolution
-            : FragmentRootStyleConflictResolution)
-        | undefined;
+      resolution: Resolution | undefined;
       targetData: WebstudioData;
       conflicts: RootStyleConflict[];
     }
   | { status: "abort" };
 
-export const promptStableRootStyleConflicts = async <
-  AllowKeepBoth extends boolean = true,
->({
+export async function promptStableRootStyleConflicts(
+  options: PromptStableRootStyleConflictsOptions & { allowKeepBoth: false }
+): Promise<PromptStableRootStyleConflictsResult<RootStyleConflictResolution>>;
+export async function promptStableRootStyleConflicts(
+  options: PromptStableRootStyleConflictsOptions & { allowKeepBoth?: boolean }
+): Promise<
+  PromptStableRootStyleConflictsResult<FragmentRootStyleConflictResolution>
+>;
+export async function promptStableRootStyleConflicts({
   initialData,
   getLatestData,
   detectConflicts,
-  allowKeepBoth = true as AllowKeepBoth,
+  allowKeepBoth = true,
   source,
-}: {
-  initialData: WebstudioData;
-  getLatestData: () => WebstudioData | undefined;
-  detectConflicts: (targetData: WebstudioData) => DetectedRootStyleConflicts;
-  allowKeepBoth?: AllowKeepBoth;
-  source?: RootStyleConflictDialogSource;
-}): Promise<PromptStableRootStyleConflictsResult<AllowKeepBoth>> => {
+}: PromptStableRootStyleConflictsOptions & {
+  allowKeepBoth?: boolean;
+}): Promise<
+  PromptStableRootStyleConflictsResult<FragmentRootStyleConflictResolution>
+> {
   let targetData = initialData;
   let detected = detectConflicts(targetData);
   let { conflicts } = detected;
@@ -120,11 +127,10 @@ export const promptStableRootStyleConflicts = async <
     if (resolution === "cancel" || resolution == null) {
       return { status: "abort" };
     }
-    const normalizedResolution = (
-      allowKeepBoth === false && resolution === "keepBoth" ? "ours" : resolution
-    ) as AllowKeepBoth extends false
-      ? RootStyleConflictResolution
-      : FragmentRootStyleConflictResolution;
+    const normalizedResolution: FragmentRootStyleConflictResolution =
+      allowKeepBoth === false && resolution === "keepBoth"
+        ? "ours"
+        : resolution;
     const latestData = getLatestData();
     if (latestData === undefined) {
       return { status: "abort" };
@@ -150,4 +156,4 @@ export const promptStableRootStyleConflicts = async <
     targetData,
     conflicts,
   };
-};
+}

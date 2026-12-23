@@ -209,7 +209,6 @@ const classifyRules = (
 
 /**
  * Build the leftover CSS (non-class rules) from the original style text.
- * We re-parse with css-tree and walk rules to classify them:
  * - Class-based selectors (simple and compound) are removed (extracted as tokens)
  * - Non-class selectors are kept as leftover
  * - For mixed comma-separated selectors (.card, div {}), only the non-class
@@ -217,11 +216,10 @@ const classifyRules = (
  */
 const buildLeftoverCss = (
   cssText: string,
-  unextractableKeyframeNames: ReadonlySet<string> = new Set(),
+  unextractableKeyframeNames: ReadonlySet<string>,
   parsedAst?: csstree.CssNode
 ): string => {
   const ast = parsedAst ?? csstree.parse(cssText);
-  const parts: string[] = [];
 
   /** Re-use parseClassBasedSelector as single source of truth */
   const isClassBasedSelector = (selector: csstree.CssNode): boolean => {
@@ -262,77 +260,43 @@ const buildLeftoverCss = (
     return `${selectorStrs.join(",")}${body}`;
   };
 
-  // Walk only top-level children of the stylesheet
-  if (ast.type === "StyleSheet") {
-    for (const node of ast.children) {
+  const collect = (children: Iterable<csstree.CssNode>): string => {
+    const parts: string[] = [];
+    for (const node of children) {
       if (node.type === "Rule") {
         const leftover = getLeftoverRule(node);
         if (leftover) {
           parts.push(leftover);
         }
-      } else if (node.type === "Atrule") {
-        const leftover = collectNonClassFromAtrule(
-          node,
-          getLeftoverRule,
-          unextractableKeyframeNames
-        );
-        if (leftover) {
-          parts.push(leftover);
+        continue;
+      }
+      if (node.type !== "Atrule") {
+        continue;
+      }
+      const name = node.name.toLowerCase();
+      if (name === "keyframes") {
+        const keyframeName = getSupportedKeyframesName(node);
+        if (
+          keyframeName !== undefined &&
+          !unextractableKeyframeNames.has(keyframeName)
+        ) {
+          continue;
         }
       }
-    }
-  }
-  return parts.join("");
-};
-
-const collectNonClassFromAtrule = (
-  node: csstree.Atrule,
-  getLeftoverRule: (rule: csstree.Rule) => string | undefined,
-  unextractableKeyframeNames: ReadonlySet<string>
-): string | undefined => {
-  const atruleName = node.name.toLowerCase();
-  if (atruleName === "keyframes") {
-    const keyframeName = getSupportedKeyframesName(node);
-    return keyframeName === undefined ||
-      unextractableKeyframeNames.has(keyframeName)
-      ? csstree.generate(node)
-      : undefined;
-  }
-  if (atruleName === "media") {
-    // Keep the entire @media block when parseCss/resolveBreakpointId cannot
-    // represent its prelude (e.g. print, non-px width, range syntax, media lists).
-    if (isExtractableCssRuleMediaPrelude(node.prelude) === false) {
-      return csstree.generate(node);
-    }
-    if (!node.block) {
-      return undefined;
-    }
-    const leftoverRules: string[] = [];
-    for (const child of node.block.children) {
-      if (child.type === "Rule") {
-        const leftover = getLeftoverRule(child);
-        if (leftover) {
-          leftoverRules.push(leftover);
-        }
-      } else if (child.type === "Atrule") {
-        const nested = collectNonClassFromAtrule(
-          child,
-          getLeftoverRule,
-          unextractableKeyframeNames
-        );
+      if (name === "media" && isExtractableCssRuleMediaPrelude(node.prelude)) {
+        const nested = node.block ? collect(node.block.children) : "";
         if (nested) {
-          leftoverRules.push(nested);
+          const prelude = node.prelude ? csstree.generate(node.prelude) : "";
+          parts.push(`@media ${prelude}{${nested}}`);
         }
+        continue;
       }
+      // Keep unsupported media queries and other at-rules intact.
+      parts.push(csstree.generate(node));
     }
-    if (leftoverRules.length > 0) {
-      const prelude = node.prelude ? csstree.generate(node.prelude) : "";
-      return `@media ${prelude}{${leftoverRules.join("")}}`;
-    }
-    return undefined;
-  }
-  // Non-media at-rules (@font-face, @supports, etc.) — always keep
-  return csstree.generate(node);
+    return parts.join("");
+  };
+  return ast.type === "StyleSheet" ? collect(ast.children) : "";
 };
 
 /**
@@ -573,52 +537,24 @@ export const generateFragmentFromHtml = (
     node: ElementNode,
     { preserveLeadingSpace = false }: { preserveLeadingSpace?: boolean } = {}
   ) => {
-    if (node.tagName === "script" && node.sourceCodeLocation) {
-      const { startCol, startOffset, endOffset } = node.sourceCodeLocation;
-      const indent = startCol - 1;
-      const htmlFragment = html
-        .slice(startOffset, endOffset)
-        .split("\n")
-        .map((line, index) => {
-          if (index > 0 && /^\s+$/.test(line.slice(0, indent))) {
-            return line.slice(indent);
-          }
-          return line;
-        })
-        .join("\n");
-      const instance: Instance = {
-        type: "instance",
-        id: getNewId(),
-        component: "HtmlEmbed",
-        label: "Script",
-        children: [],
-      };
-      instances.set(instance.id, instance);
-      props.push({
-        id: `${instance.id}:clientOnly`,
-        instanceId: instance.id,
-        name: "clientOnly",
-        type: "boolean",
-        value: true,
-      });
-      props.push({
-        id: `${instance.id}:code`,
-        instanceId: instance.id,
-        name: "code",
-        type: "string",
-        value: htmlFragment,
-      });
-      return { type: "id" as const, value: instance.id };
-    }
-    if (node.tagName === "style" && node.sourceCodeLocation) {
-      const tagIdx = styleTagIndex++;
-      const action = styleTagActions[tagIdx] ?? { type: "skip" };
-
-      if (action.type === "keep-original") {
-        // Preserve original formatting — use original HTML fragment
+    if (
+      (node.tagName === "script" || node.tagName === "style") &&
+      node.sourceCodeLocation
+    ) {
+      const isScript = node.tagName === "script";
+      const action: StyleTagAction | undefined = isScript
+        ? { type: "keep-original" }
+        : styleTagActions[styleTagIndex++];
+      if (action === undefined || action.type === "skip") {
+        return;
+      }
+      let code: string;
+      if (action.type === "leftover") {
+        code = `<style>${action.css}</style>`;
+      } else {
         const { startCol, startOffset, endOffset } = node.sourceCodeLocation;
         const indent = startCol - 1;
-        const htmlFragment = html
+        code = html
           .slice(startOffset, endOffset)
           .split("\n")
           .map((line, index) => {
@@ -628,45 +564,32 @@ export const generateFragmentFromHtml = (
             return line;
           })
           .join("\n");
-        const instance: Instance = {
-          type: "instance",
-          id: getNewId(),
-          component: "HtmlEmbed",
-          label: "Style",
-          children: [],
-        };
-        instances.set(instance.id, instance);
-        props.push({
-          id: `${instance.id}:code`,
-          instanceId: instance.id,
-          name: "code",
-          type: "string",
-          value: htmlFragment,
-        });
-        return { type: "id" as const, value: instance.id };
       }
-
-      if (action.type === "leftover") {
-        const instance: Instance = {
-          type: "instance",
-          id: getNewId(),
-          component: "HtmlEmbed",
-          label: "Style",
-          children: [],
-        };
-        instances.set(instance.id, instance);
+      const instance: Instance = {
+        type: "instance",
+        id: getNewId(),
+        component: "HtmlEmbed",
+        label: isScript ? "Script" : "Style",
+        children: [],
+      };
+      instances.set(instance.id, instance);
+      if (isScript) {
         props.push({
-          id: `${instance.id}:code`,
+          id: `${instance.id}:clientOnly`,
           instanceId: instance.id,
-          name: "code",
-          type: "string",
-          value: `<style>${action.css}</style>`,
+          name: "clientOnly",
+          type: "boolean",
+          value: true,
         });
-        return { type: "id" as const, value: instance.id };
       }
-
-      // action.type === "skip" — all rules were class rules (or empty)
-      return undefined;
+      props.push({
+        id: `${instance.id}:code`,
+        instanceId: instance.id,
+        name: "code",
+        type: "string",
+        value: code,
+      });
+      return { type: "id" as const, value: instance.id };
     }
     if (!tags.includes(node.tagName)) {
       return;
@@ -1004,6 +927,18 @@ export const generateFragmentFromHtml = (
     return parsed === undefined ? undefined : getOrCreateBreakpoint(parsed);
   };
 
+  const addParsedStyles = (styleSourceId: string, decls: ParsedStyleDecl[]) => {
+    styles.push(
+      ...mapParsedCssStyles(decls, (decl) => {
+        const breakpointId = resolveBreakpointId(decl.breakpoint);
+        if (breakpointId === undefined) {
+          return;
+        }
+        return { styleSourceId, breakpointId };
+      })
+    );
+  };
+
   for (const className of usedClassNames) {
     const styleSourceId = getNewId();
     tokenIdMap.set(className, styleSourceId);
@@ -1016,15 +951,7 @@ export const generateFragmentFromHtml = (
     const decls =
       classRules.get(className) ?? nestedClassRules.get(className)?.decls;
     if (decls) {
-      styles.push(
-        ...mapParsedCssStyles(decls, (decl) => {
-          const breakpointId = resolveBreakpointId(decl.breakpoint);
-          if (breakpointId === undefined) {
-            return;
-          }
-          return { styleSourceId, breakpointId };
-        })
-      );
+      addParsedStyles(styleSourceId, decls);
     }
   }
 
@@ -1036,20 +963,7 @@ export const generateFragmentFromHtml = (
       instanceId: ROOT_INSTANCE_ID,
       values: [rootStyleSourceId],
     });
-    if (rootRules.length > 0) {
-      styles.push(
-        ...mapParsedCssStyles(rootRules, (decl) => {
-          const breakpointId = resolveBreakpointId(decl.breakpoint);
-          if (breakpointId === undefined) {
-            return;
-          }
-          return {
-            styleSourceId: rootStyleSourceId,
-            breakpointId,
-          };
-        })
-      );
-    }
+    addParsedStyles(rootStyleSourceId, rootRules);
     for (const keyframeRule of allKeyframes) {
       const breakpointId = resolveBreakpointId(keyframeRule.breakpoint);
       if (breakpointId === undefined) {

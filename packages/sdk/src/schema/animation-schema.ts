@@ -2,7 +2,6 @@ import {
   hyphenateProperty,
   isKeyframesProperty,
   styleValue,
-  type CssProperty,
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import { z } from "zod";
@@ -265,7 +264,7 @@ export const createAnimationActionInput = ({
   parseCssValue,
   isValidEasingValue,
 }: {
-  parseCssValue: (property: CssProperty, value: string) => StyleValue;
+  parseCssValue: (property: string, value: string) => StyleValue;
   isValidEasingValue?: (value: string) => boolean;
 }) => {
   const validatedKeyframeStylesInput = z

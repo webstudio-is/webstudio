@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { isLayerValueItem, type StyleValue } from "@webstudio-is/css-engine";
 import {
   collectAnimationNamesInCssStylesheet,
   collectAnimationNamesInCssText,
@@ -659,5 +660,29 @@ describe("animation keyframes helpers", () => {
         new Map([["fadeIn", "fadeIn-2"]])
       )
     ).toBe(keyframesValue);
+  });
+
+  test("isLayerValueItem distinguishes valid layer items from non-layer StyleValue variants", () => {
+    const validItems: StyleValue[] = [
+      { type: "keyword", value: "none" },
+      { type: "unit", value: 1, unit: "s" },
+      { type: "unparsed", value: "fadeIn" },
+      { type: "var", value: "anim" },
+      { type: "invalid", value: "bad" },
+    ];
+    for (const item of validItems) {
+      expect(isLayerValueItem(item)).toBe(true);
+    }
+
+    const nonLayerItems: StyleValue[] = [
+      { type: "layers", value: [] },
+      { type: "fontFamily", value: ["Inter"] },
+      { type: "guaranteedInvalid" },
+      { type: "unset", value: "" },
+      { type: "keyframes", value: [] },
+    ];
+    for (const item of nonLayerItems) {
+      expect(isLayerValueItem(item)).toBe(false);
+    }
   });
 });

@@ -1229,19 +1229,16 @@ export const detectFragmentTokenConflicts = ({
   });
 };
 
-export const detectFragmentRootStyleConflicts = ({
-  fragment,
-  targetData,
-}: {
-  fragment: WebstudioFragment;
-  targetData: WebstudioData;
-}): RootStyleConflict[] => {
+const getRootStyleConflictContext = (
+  fragment: WebstudioFragment,
+  targetData: WebstudioData
+) => {
   const mergedBreakpointIds = buildFragmentInsertionBreakpointIds({
     fragmentBreakpoints: fragment.breakpoints,
     targetBreakpoints: targetData.breakpoints,
   });
 
-  return detectRootStyleConflicts({
+  const conflicts = detectRootStyleConflicts({
     fragmentStyleSources: fragment.styleSources,
     fragmentStyleSourceSelections: fragment.styleSourceSelections,
     fragmentStyles: fragment.styles,
@@ -1250,7 +1247,18 @@ export const detectFragmentRootStyleConflicts = ({
     existingStyles: targetData.styles,
     mergedBreakpointIds,
   });
+
+  return { mergedBreakpointIds, conflicts };
 };
+
+export const detectFragmentRootStyleConflicts = ({
+  fragment,
+  targetData,
+}: {
+  fragment: WebstudioFragment;
+  targetData: WebstudioData;
+}): RootStyleConflict[] =>
+  getRootStyleConflictContext(fragment, targetData).conflicts;
 
 export type FragmentRootStyleConflictResolution =
   | RootStyleConflictResolution
@@ -1260,9 +1268,6 @@ const renameAnimationNamesInHtmlEmbedCode = (
   code: string,
   renameMap: ReadonlyMap<string, string>
 ): string => {
-  if (renameMap.size === 0) {
-    return code;
-  }
   const replacements: Array<{ start: number; end: number; value: string }> = [];
   visitHtmlEmbedStyleElements(
     code,
@@ -1325,123 +1330,103 @@ export const resolveFragmentRootStyleConflicts = ({
   ) {
     return fragment;
   }
-  const mergedBreakpointIds = buildFragmentInsertionBreakpointIds({
-    fragmentBreakpoints: fragment.breakpoints,
-    targetBreakpoints: targetData.breakpoints,
-  });
-  const allConflicts = detectRootStyleConflicts({
-    fragmentStyleSources: fragment.styleSources,
-    fragmentStyleSourceSelections: fragment.styleSourceSelections,
-    fragmentStyles: fragment.styles,
-    existingStyleSources: targetData.styleSources,
-    existingStyleSourceSelections: targetData.styleSourceSelections,
-    existingStyles: targetData.styles,
-    mergedBreakpointIds,
-  });
-  const conflicts =
-    onlyKeyframeNames === undefined
-      ? allConflicts
-      : allConflicts.filter(
-          ({ incomingStyle }) =>
-            isKeyframesDecl(incomingStyle) &&
-            onlyKeyframeNames.has(getKeyframesName(incomingStyle.property))
-        );
-  if (conflicts.length === 0) {
-    return fragment;
-  }
-  const incomingRootLocalStyleSourceIds =
-    getFragmentRootLocalStyleSourceIds(fragment);
-  // Conflict detection retains only the last effective incoming declaration, so
-  // match every incoming :root declaration colliding on the merged target key.
-  const droppedNonKeyframeKeys = new Set<string>();
+
+  const { mergedBreakpointIds, conflicts } = getRootStyleConflictContext(
+    fragment,
+    targetData
+  );
+  // Resolve whole keyframe families once in conflict order. Retrying a rename
+  // must leave unrelated root declarations untouched.
+  const conflictingNames = new Set<string>();
+  const droppedKeys = new Set<string>();
   for (const { incomingStyle } of conflicts) {
-    if (isKeyframesDecl(incomingStyle) === false) {
-      droppedNonKeyframeKeys.add(
+    if (isKeyframesDecl(incomingStyle)) {
+      const name = getKeyframesName(incomingStyle.property);
+      if (onlyKeyframeNames === undefined || onlyKeyframeNames.has(name)) {
+        conflictingNames.add(name);
+      }
+    } else if (onlyKeyframeNames === undefined) {
+      droppedKeys.add(
         getMergedRootStyleKey(incomingStyle, mergedBreakpointIds)
       );
     }
   }
-  const isDroppedNonKeyframeStyle = (style: StyleDecl) =>
-    droppedNonKeyframeKeys.size > 0 &&
-    incomingRootLocalStyleSourceIds.has(style.styleSourceId) &&
-    isKeyframesDecl(style) === false &&
-    droppedNonKeyframeKeys.has(
-      getMergedRootStyleKey(style, mergedBreakpointIds)
-    );
-  if (resolution !== "ours" && resolution !== "keepBoth") {
-    if (droppedNonKeyframeKeys.size === 0) {
-      return fragment;
-    }
-    return {
-      ...fragment,
-      styles: fragment.styles.filter(
-        (style) => isDroppedNonKeyframeStyle(style) === false
-      ),
-    };
-  }
-  if (resolution === "ours") {
-    const conflictingKeyframeNames = new Set<string>();
-    for (const { incomingStyle } of conflicts) {
-      if (isKeyframesDecl(incomingStyle)) {
-        conflictingKeyframeNames.add(getKeyframesName(incomingStyle.property));
-      }
-    }
-    return {
-      ...fragment,
-      styles: fragment.styles.filter(
-        (style) =>
-          isDroppedNonKeyframeStyle(style) === false &&
-          (incomingRootLocalStyleSourceIds.has(style.styleSourceId) === false ||
-            isKeyframesDecl(style) === false ||
-            conflictingKeyframeNames.has(getKeyframesName(style.property)) ===
-              false)
-      ),
-    };
+  const renameFamilies = resolution === "keepBoth" && conflictingNames.size > 0;
+  const dropFamilies = resolution === "ours" && conflictingNames.size > 0;
+  if (!renameFamilies && !dropFamilies && droppedKeys.size === 0) {
+    return fragment;
   }
 
-  // Keep both: rename conflicting incoming :root @keyframes and update
-  // references across incoming styles and HtmlEmbed <style> tags; preserve
-  // existing non-keyframe root styles on conflict.
-  const usedKeyframeNames = new Set<string>();
-  const targetRootSourceIds = new Set(
-    getRootLocalStyleSourceIds({
-      styleSources: targetData.styleSources,
-      styleSourceSelections: targetData.styleSourceSelections,
-    })
-  );
-  if (targetRootSourceIds.size > 0) {
-    for (const style of targetData.styles.values()) {
-      if (
-        targetRootSourceIds.has(style.styleSourceId) &&
-        isKeyframesDecl(style)
-      ) {
-        usedKeyframeNames.add(getKeyframesName(style.property));
-      }
-    }
-  }
-  for (const style of fragment.styles) {
-    if (
-      incomingRootLocalStyleSourceIds.has(style.styleSourceId) &&
-      isKeyframesDecl(style)
-    ) {
-      usedKeyframeNames.add(getKeyframesName(style.property));
-    }
-  }
-
+  const rootIds = getFragmentRootLocalStyleSourceIds(fragment);
   const keyframeRenameMap = new Map<string, string>();
-  for (const { incomingStyle } of conflicts) {
-    if (isKeyframesDecl(incomingStyle)) {
-      const oldName = getKeyframesName(incomingStyle.property);
-      if (keyframeRenameMap.has(oldName) === false) {
-        const newName = getUniqueNameWithSuffix(
-          keyframeBaseNames?.get(oldName) ?? oldName,
-          usedKeyframeNames
-        );
-        usedKeyframeNames.add(newName);
-        keyframeRenameMap.set(oldName, newName);
-        onKeyframeRename?.(oldName, newName);
+  if (renameFamilies) {
+    const usedNames = new Set<string>();
+    const reserveNames = (
+      declarations: Iterable<StyleDecl>,
+      sourceIds: ReadonlySet<string>
+    ) => {
+      for (const style of declarations) {
+        if (sourceIds.has(style.styleSourceId) && isKeyframesDecl(style)) {
+          usedNames.add(getKeyframesName(style.property));
+        }
       }
+    };
+    reserveNames(
+      targetData.styles.values(),
+      new Set(getRootLocalStyleSourceIds(targetData))
+    );
+    reserveNames(fragment.styles, rootIds);
+
+    for (const oldName of conflictingNames) {
+      const newName = getUniqueNameWithSuffix(
+        keyframeBaseNames?.get(oldName) ?? oldName,
+        usedNames
+      );
+      usedNames.add(newName);
+      keyframeRenameMap.set(oldName, newName);
+      onKeyframeRename?.(oldName, newName);
     }
+  }
+
+  // Drop every incoming root declaration colliding on the merged target key,
+  // even when only the last source was reported as a conflict.
+  const nextStyles: StyleDecl[] = [];
+  for (const style of fragment.styles) {
+    const isRoot = rootIds.has(style.styleSourceId);
+    if (isRoot && isKeyframesDecl(style)) {
+      if (
+        dropFamilies &&
+        conflictingNames.has(getKeyframesName(style.property))
+      ) {
+        continue;
+      }
+    } else if (
+      isRoot &&
+      droppedKeys.size > 0 &&
+      droppedKeys.has(getMergedRootStyleKey(style, mergedBreakpointIds))
+    ) {
+      continue;
+    }
+    if (isKeyframesProperty(style.property)) {
+      const name = isRoot
+        ? keyframeRenameMap.get(getKeyframesName(style.property))
+        : undefined;
+      nextStyles.push(
+        name === undefined
+          ? style
+          : { ...style, property: toKeyframesProperty(name) }
+      );
+      continue;
+    }
+    const value = renameAnimationNamesInStyleValue(
+      style.property,
+      style.value,
+      keyframeRenameMap
+    );
+    nextStyles.push(value === style.value ? style : { ...style, value });
+  }
+  if (!renameFamilies) {
+    return { ...fragment, styles: nextStyles };
   }
 
   const htmlEmbedInstanceIds = new Set(
@@ -1450,41 +1435,8 @@ export const resolveFragmentRootStyleConflicts = ({
       .map((instance) => instance.id)
   );
 
-  const nextStyles: StyleDecl[] = [];
-  for (const style of fragment.styles) {
-    if (isDroppedNonKeyframeStyle(style)) {
-      continue;
-    }
-    if (keyframeRenameMap.size === 0) {
-      nextStyles.push(style);
-      continue;
-    }
-    if (isKeyframesProperty(style.property)) {
-      if (incomingRootLocalStyleSourceIds.has(style.styleSourceId)) {
-        const renamed = keyframeRenameMap.get(getKeyframesName(style.property));
-        if (renamed !== undefined) {
-          nextStyles.push({
-            ...style,
-            property: toKeyframesProperty(renamed),
-          });
-          continue;
-        }
-      }
-      nextStyles.push(style);
-      continue;
-    }
-    const nextValue = renameAnimationNamesInStyleValue(
-      style.property,
-      style.value,
-      keyframeRenameMap
-    );
-    nextStyles.push(
-      nextValue !== style.value ? { ...style, value: nextValue } : style
-    );
-  }
-
   const nextProps =
-    keyframeRenameMap.size === 0 || htmlEmbedInstanceIds.size === 0
+    htmlEmbedInstanceIds.size === 0
       ? fragment.props
       : fragment.props.map((prop) => {
           if (

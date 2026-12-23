@@ -1428,3 +1428,72 @@ test("autocomplete replaces leading dash for dash-prefixed keyframes and handles
     "fadeIn"
   );
 });
+
+test("autocomplete ignores inherited Object.prototype property names without throwing", async () => {
+  const { blockCompletionSource, cssBlockLanguage } =
+    await import("~/builder/shared/css-editor/style-block-parse");
+  const { EditorState } = await import("@codemirror/state");
+  const { CompletionContext } = await import("@codemirror/autocomplete");
+
+  const source = blockCompletionSource([], new Map(), []);
+
+  for (const doc of ["constructor: ", "toString: "]) {
+    const state = EditorState.create({
+      doc,
+      extensions: [cssBlockLanguage],
+    });
+    const result = await source(new CompletionContext(state, doc.length, true));
+    expect(result?.options).toEqual([]);
+  }
+
+  const displayDoc = "display: ";
+  const displayState = EditorState.create({
+    doc: displayDoc,
+    extensions: [cssBlockLanguage],
+  });
+  const displayResult = await source(
+    new CompletionContext(displayState, displayDoc.length, true)
+  );
+  expect(displayResult?.options.map((option) => option.label)).toContain(
+    "grid"
+  );
+});
+
+test("property-name autocomplete resolves hyphenated descriptions and ignores Object.prototype keys", async () => {
+  const { blockCompletionSource, cssBlockLanguage } =
+    await import("~/builder/shared/css-editor/style-block-parse");
+  const { EditorState } = await import("@codemirror/state");
+  const { CompletionContext } = await import("@codemirror/autocomplete");
+
+  const source = blockCompletionSource([], new Map(), []);
+
+  const flexFlowDoc = "flex-flow";
+  const flexFlowState = EditorState.create({
+    doc: flexFlowDoc,
+    extensions: [cssBlockLanguage],
+  });
+  const flexFlowResult = await source(
+    new CompletionContext(flexFlowState, flexFlowDoc.length, true)
+  );
+  const flexFlowOption = flexFlowResult?.options.find(
+    (option) => option.label === "flex-flow"
+  );
+  expect(flexFlowOption).toBeDefined();
+  expect(typeof flexFlowOption?.info).toBe("function");
+
+  const constructorDoc = "constructor";
+  const constructorState = EditorState.create({
+    doc: constructorDoc,
+    extensions: [cssBlockLanguage],
+  });
+  const constructorResult = await source(
+    new CompletionContext(constructorState, constructorDoc.length, true)
+  );
+  expect(constructorResult?.options).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        info: undefined,
+      }),
+    ])
+  );
+});

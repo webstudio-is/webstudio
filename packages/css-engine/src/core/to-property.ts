@@ -1,16 +1,16 @@
-import type { CssProperty, KeyframesProperty } from "../schema";
+import type { CssProperty, KeyframesProperty, StyleProperty } from "../schema";
 
 /**
  * Hyphenates a camelcased CSS property name
  */
-export const hyphenateProperty = <Property extends string>(
+export function hyphenateProperty<Property extends string>(
   property: Property & Exclude<Property, KeyframesProperty>
-): Exclude<CssProperty, KeyframesProperty> => {
+): Property extends Exclude<StyleProperty | CssProperty, KeyframesProperty>
+  ? Exclude<CssProperty, KeyframesProperty>
+  : string;
+export function hyphenateProperty(property: string): string {
   if (property.startsWith("--")) {
-    return property as Exclude<CssProperty, KeyframesProperty>;
+    return property;
   }
-  return property.replace(
-    /[A-Z]/g,
-    (match) => "-" + match.toLowerCase()
-  ) as Exclude<CssProperty, KeyframesProperty>;
-};
+  return property.replace(/[A-Z]/g, (match) => "-" + match.toLowerCase());
+}

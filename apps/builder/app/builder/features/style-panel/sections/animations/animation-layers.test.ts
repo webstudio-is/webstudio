@@ -32,6 +32,7 @@ import { $styleObjectModel } from "../../shared/model";
 import {
   animationLongHandProperties,
   editAnimationEntries,
+  setAnimationLayerItem,
   type AnimationEntryAction,
   type AnimationLonghandProperty,
 } from "./animation-layers";
@@ -711,5 +712,23 @@ describe("editAnimationEntries action table", () => {
         propertiesData["animation-composition"].initial,
       ],
     });
+  });
+
+  test("enforces AnimationLonghandProperty at compile time on animation-layer helpers", () => {
+    setupStyles({});
+    const colorDecl = getComputedStyleDecl({
+      model: $styleObjectModel.get(),
+      instanceSelector: ["childId", "bodyId"],
+      styleSourceId: "child-local",
+      state: undefined,
+      property: "color",
+    });
+    const verifyRejectsNonAnimationDecl = () => {
+      // @ts-expect-error non-animation ComputedStyleDecl is rejected
+      editAnimationEntries([colorDecl], { type: "add" });
+      // @ts-expect-error non-animation ComputedStyleDecl is rejected
+      setAnimationLayerItem(colorDecl, 0, { type: "keyword", value: "none" });
+    };
+    expect(verifyRejectsNonAnimationDecl).toBeTypeOf("function");
   });
 });

@@ -32,10 +32,13 @@ import type {
 export const KEYFRAMES_VALUE_REQUIRES_AT_KEYFRAMES_ERROR =
   "Keyframes style value requires a @keyframes property";
 
-export const isKeyframesStyleValue = (value: unknown): boolean =>
-  typeof value === "object" &&
-  value !== null &&
-  (value as { type?: unknown }).type === "keyframes";
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && Array.isArray(value) === false;
+
+export const isKeyframesStyleValue = (
+  value: unknown
+): value is { type: "keyframes" } & Record<string, unknown> =>
+  isRecord(value) && value.type === "keyframes";
 
 const normalizeKeyframeStopProperty = (property: string): string => {
   if (property.startsWith("--") || isKeyframesProperty(property)) {
@@ -47,25 +50,20 @@ const normalizeKeyframeStopProperty = (property: string): string => {
   return hyphenateProperty(property);
 };
 
-export const normalizeKeyframesValue = <T>(value: T): T => {
+export function normalizeKeyframesValue(value: KeyframesValue): KeyframesValue;
+export function normalizeKeyframesValue(value: StyleValue): StyleValue;
+export function normalizeKeyframesValue(value: unknown): unknown;
+export function normalizeKeyframesValue(value: unknown): unknown {
   if (
     isKeyframesStyleValue(value) === false ||
-    Array.isArray((value as { value?: unknown }).value) === false
+    Array.isArray(value.value) === false
   ) {
     return value;
   }
-  const keyframes = value as unknown as KeyframesValue;
   return {
-    ...keyframes,
-    value: keyframes.value.map((keyframe) => {
-      if (
-        typeof keyframe !== "object" ||
-        keyframe === null ||
-        Array.isArray(keyframe) ||
-        typeof keyframe.styles !== "object" ||
-        keyframe.styles === null ||
-        Array.isArray(keyframe.styles)
-      ) {
+    ...value,
+    value: value.value.map((keyframe) => {
+      if (isRecord(keyframe) === false || isRecord(keyframe.styles) === false) {
         return keyframe;
       }
       return {
@@ -78,7 +76,24 @@ export const normalizeKeyframesValue = <T>(value: T): T => {
         ),
       };
     }),
-  } as unknown as T;
+  };
+}
+
+const parseGeneratedNonKeyframesDeclaration = (
+  property: string,
+  value: StyleValue
+): {
+  declaration?: { property: string; value: string };
+  errors: string[];
+} => {
+  if (isKeyframesProperty(property)) {
+    return { errors: ["Nested keyframes are not allowed"] };
+  }
+  if (value.type === "keyframes") {
+    return { errors: [KEYFRAMES_VALUE_REQUIRES_AT_KEYFRAMES_ERROR] };
+  }
+  const declarationCss = generateStyleMap(new Map([[property, value]]));
+  return parseSingleCssDeclaration(declarationCss, hyphenateProperty(property));
 };
 
 export const parseGeneratedStyleDeclaration = ({
@@ -110,13 +125,10 @@ export const parseGeneratedStyleDeclaration = ({
         return { errors: ["Invalid keyframe offset"] };
       }
       for (const [stopProperty, stopValue] of Object.entries(keyframe.styles)) {
-        if (isKeyframesProperty(stopProperty)) {
-          return { errors: ["Nested keyframes are not allowed"] };
-        }
-        const stopResult = parseGeneratedStyleDeclaration({
-          property: stopProperty as StyleDecl["property"],
-          value: stopValue,
-        });
+        const stopResult = parseGeneratedNonKeyframesDeclaration(
+          stopProperty,
+          stopValue
+        );
         if (stopResult.errors.length > 0) {
           return stopResult;
         }
@@ -127,11 +139,7 @@ export const parseGeneratedStyleDeclaration = ({
       errors: [],
     };
   }
-  if (value.type === "keyframes") {
-    return { errors: [KEYFRAMES_VALUE_REQUIRES_AT_KEYFRAMES_ERROR] };
-  }
-  const declarationCss = generateStyleMap(new Map([[property, value]]));
-  return parseSingleCssDeclaration(declarationCss, hyphenateProperty(property));
+  return parseGeneratedNonKeyframesDeclaration(property, value);
 };
 
 export const getUniqueNameWithSuffix = (

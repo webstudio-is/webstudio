@@ -2915,6 +2915,49 @@ describe("keyframes", () => {
     ).toEqual([]);
   });
 
+  test("retries only the selected keyframe conflict without resolving other root styles", () => {
+    const makeProject = (color: string) =>
+      createStub(
+        <ws.root
+          ws:id={ROOT_INSTANCE_ID}
+          ws:style={css`
+            color: ${color};
+            animation-name: fade-1, spin;
+            @keyframes fade-1 {
+              to {
+                color: ${color};
+              }
+            }
+            @keyframes spin {
+              to {
+                color: ${color};
+              }
+            }
+          `}
+        />
+      );
+    const fragment = extractWebstudioFragment(
+      makeProject("red"),
+      ROOT_INSTANCE_ID
+    );
+    const result = resolveFragmentRootStyleConflicts({
+      fragment,
+      targetData: makeProject("blue"),
+      resolution: "keepBoth",
+      onlyKeyframeNames: new Set(["fade-1"]),
+      keyframeBaseNames: new Map([["fade-1", "fade"]]),
+    });
+    expect(result.styles.map(({ property }) => property)).toEqual([
+      "color",
+      "animationName",
+      "@keyframes fade-2",
+      "@keyframes spin",
+    ]);
+    expect(
+      result.styles.find(({ property }) => property === "animationName")?.value
+    ).toMatchObject({ value: "fade-2,spin" });
+  });
+
   test("preserves existing non-keyframe :root styles when preserveNonKeyframeRootStyles is true", () => {
     const { targetData, baseBreakpointId } =
       createTargetDataWithBaseBreakpoint();

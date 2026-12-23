@@ -684,7 +684,9 @@ export const $availableColorVariables = computed(
     )
 );
 
-export const createComputedStyleDeclStore = (property: CssProperty) => {
+export const createComputedStyleDeclStore = <Property extends CssProperty>(
+  property: Property
+) => {
   return computed(
     [
       $styleObjectModel,
@@ -707,7 +709,9 @@ export const useStyleObjectModel = () => {
   return useStore($styleObjectModel);
 };
 
-export const useComputedStyleDecl = (property: CssProperty) => {
+export const useComputedStyleDecl = <Property extends CssProperty>(
+  property: Property
+) => {
   const $store = useMemo(
     () => createComputedStyleDeclStore(property),
     [property]
@@ -733,26 +737,29 @@ const $closestStylableInstanceSelector = computed(
   }
 );
 
-export const useParentComputedStyleDecl = (property: CssProperty) => {
-  const $store = useMemo(
-    () =>
-      computed(
-        [$styleObjectModel, $closestStylableInstanceSelector],
-        (model, instanceSelector) => {
-          return getComputedStyleDecl({
+const parentComputedValueStores = new Map<CssProperty, ReadableAtom<string>>();
+
+export const useParentComputedValue = (property: CssProperty) => {
+  let $store = parentComputedValueStores.get(property);
+  if ($store === undefined) {
+    $store = computed(
+      [$styleObjectModel, $closestStylableInstanceSelector],
+      (model, instanceSelector) =>
+        toValue(
+          getComputedStyleDecl({
             model,
             instanceSelector,
             property,
-          });
-        }
-      ),
-    [property]
-  );
+          }).computedValue
+        )
+    );
+    parentComputedValueStores.set(property, $store);
+  }
   return useStore($store);
 };
 
-export const getInstanceStyleDecl = (
-  property: CssProperty,
+export const getInstanceStyleDecl = <Property extends CssProperty>(
+  property: Property,
   instanceSelector: InstanceSelector
 ) => {
   return getComputedStyleDecl({
@@ -762,12 +769,14 @@ export const getInstanceStyleDecl = (
   });
 };
 
-export const useComputedStyles = (properties: CssProperty[]) => {
+export const useComputedStyles = <Property extends CssProperty>(
+  properties: readonly Property[]
+) => {
   // cache each computed style store
   const cachedStores = useRef(
-    new Map<CssProperty, ReadableAtom<ComputedStyleDecl>>()
+    new Map<Property, ReadableAtom<ComputedStyleDecl<Property>>>()
   );
-  const stores: ReadableAtom<ComputedStyleDecl>[] = [];
+  const stores: ReadableAtom<ComputedStyleDecl<Property>>[] = [];
   for (const property of properties) {
     let store = cachedStores.current.get(property);
     if (store === undefined) {

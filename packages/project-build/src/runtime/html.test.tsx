@@ -2270,6 +2270,43 @@ describe("style tag to tokens", () => {
   });
 
   describe("nested at-rules", () => {
+    test("preserves interleaved embeds and nested media leftovers in source order", () => {
+      const fragment = generateFragmentFromHtml(`
+        <style>.card { color: red; }</style>
+        <script defer>
+          run();
+        </script>
+        <style>
+        @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+        @media (min-width: 500px) { @media (max-width: 800px) { .card, div { color: blue; } } }
+        </style>
+        <style media="print">p { color: black; }</style>
+        `);
+      const embeds = fragment.instances.filter(
+        (i) => i.component === "HtmlEmbed"
+      );
+      expect(embeds.map((i) => i.label)).toEqual(["Script", "Style", "Style"]);
+      expect(
+        embeds.map((i) =>
+          fragment.props
+            .filter((p) => p.instanceId === i.id)
+            .map((p) => [p.name, p.value])
+        )
+      ).toEqual([
+        [
+          ["clientOnly", true],
+          ["code", "<script defer>\n  run();\n</script>"],
+        ],
+        [
+          [
+            "code",
+            "<style>@media (min-width:500px){@media (max-width:800px){div{color:blue}}}</style>",
+          ],
+        ],
+        [["code", '<style media="print">p { color: black; }</style>']],
+      ]);
+    });
+
     test("nested @media rules extract class with flattened condition", () => {
       const fragment = generateFragmentFromHtml(`
         <style>

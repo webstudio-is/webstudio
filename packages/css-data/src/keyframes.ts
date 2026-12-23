@@ -3,11 +3,12 @@ import {
   cssWideKeywords,
   hyphenateProperty,
   isKeyframesProperty,
+  isLayerValueItem,
   toValue,
-  type CssProperty,
+  type KeywordValue,
   type LayerValueItem,
   type StyleValue,
-  type VarValue,
+  type UnparsedValue,
 } from "@webstudio-is/css-engine";
 import { parseCssValue, parseCssValueAst } from "./parse-css-value";
 import { splitCommaSeparatedMeaningfulNodes } from "./css-node-utils";
@@ -626,59 +627,42 @@ export const renameAnimationNamesInCssStylesheet = (
   return applyTextReplacements(cssText, replacements);
 };
 
-export const renameAnimationNamesInStyleValue = (
-  property: string,
-  value: StyleValue,
+const renameAnimationNamesInTextValue = (
+  targetProperty: AnimationRewritableProperty,
+  value: KeywordValue | UnparsedValue,
   renameMap: ReadonlyMap<string, string>
-): StyleValue => {
-  if (renameMap.size === 0) {
+): KeywordValue | UnparsedValue => {
+  const renamed = renameAnimationNamesInCssText(
+    targetProperty,
+    value.value,
+    renameMap
+  );
+  if (renamed === value.value) {
     return value;
   }
-  const targetProperty = getAnimationRewritableProperty(property);
-  if (targetProperty === undefined) {
-    return value;
-  }
+  return {
+    ...value,
+    type: "unparsed",
+    value: renamed,
+  };
+};
+
+const renameAnimationNamesInLayerItem = (
+  targetProperty: AnimationRewritableProperty,
+  value: LayerValueItem,
+  renameMap: ReadonlyMap<string, string>
+): LayerValueItem => {
   if (value.type === "keyword" || value.type === "unparsed") {
-    const renamed = renameAnimationNamesInCssText(
-      targetProperty,
-      value.value,
-      renameMap
-    );
-    if (renamed === value.value) {
-      return value;
-    }
-    return {
-      ...value,
-      type: "unparsed",
-      value: renamed,
-    };
-  }
-  if (value.type === "layers") {
-    let changed = false;
-    const renamedLayers = value.value.map((layer) => {
-      const next = renameAnimationNamesInStyleValue(
-        targetProperty,
-        layer,
-        renameMap
-      );
-      if (next !== layer) {
-        changed = true;
-      }
-      return next as LayerValueItem;
-    });
-    if (changed === false) {
-      return value;
-    }
-    return {
-      ...value,
-      value: renamedLayers,
-    };
+    return renameAnimationNamesInTextValue(targetProperty, value, renameMap);
   }
   if (value.type === "var") {
-    if (value.fallback === undefined) {
+    if (
+      value.fallback === undefined ||
+      (value.fallback.type !== "keyword" && value.fallback.type !== "unparsed")
+    ) {
       return value;
     }
-    const nextFallback = renameAnimationNamesInStyleValue(
+    const nextFallback = renameAnimationNamesInTextValue(
       targetProperty,
       value.fallback,
       renameMap
@@ -688,7 +672,7 @@ export const renameAnimationNamesInStyleValue = (
     }
     return {
       ...value,
-      fallback: nextFallback as VarValue["fallback"],
+      fallback: nextFallback,
     };
   }
   if (value.type === "tuple") {
@@ -710,8 +694,47 @@ export const renameAnimationNamesInStyleValue = (
   return value;
 };
 
+export const renameAnimationNamesInStyleValue = (
+  property: string,
+  value: StyleValue,
+  renameMap: ReadonlyMap<string, string>
+): StyleValue => {
+  if (renameMap.size === 0) {
+    return value;
+  }
+  const targetProperty = getAnimationRewritableProperty(property);
+  if (targetProperty === undefined) {
+    return value;
+  }
+  if (value.type === "layers") {
+    let changed = false;
+    const renamedLayers = value.value.map((layer) => {
+      const next = renameAnimationNamesInLayerItem(
+        targetProperty,
+        layer,
+        renameMap
+      );
+      if (next !== layer) {
+        changed = true;
+      }
+      return next;
+    });
+    if (changed === false) {
+      return value;
+    }
+    return {
+      ...value,
+      value: renamedLayers,
+    };
+  }
+  if (isLayerValueItem(value)) {
+    return renameAnimationNamesInLayerItem(targetProperty, value, renameMap);
+  }
+  return value;
+};
+
 const isEmptyAnimationNameKeyword = (
-  property: CssProperty,
+  property: string,
   value: Pick<StyleValue, "type"> & { value?: unknown }
 ): boolean => {
   if (
@@ -726,7 +749,7 @@ const isEmptyAnimationNameKeyword = (
 };
 
 export const splitAnimationStyleValueLayers = (
-  property: CssProperty,
+  property: string,
   value: StyleValue
 ): LayerValueItem[] => {
   if (value.type === "layers") {
@@ -773,9 +796,9 @@ export const splitAnimationStyleValueLayers = (
       }
       const parsed = parseCssValue(property, segmentText, false);
       const item: LayerValueItem =
-        parsed.type === "invalid" || parsed.type === "layers"
+        parsed.type === "invalid" || isLayerValueItem(parsed) === false
           ? { type: "unparsed", value: segmentText }
-          : (parsed as LayerValueItem);
+          : parsed;
       const withHidden =
         value.hidden === true ? { ...item, hidden: true } : item;
       items.push(withHidden);

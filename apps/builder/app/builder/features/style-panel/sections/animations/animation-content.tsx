@@ -84,7 +84,7 @@ export const AnimationContent = ({ index }: { index: number }) => {
       resetEphemeralStyles();
       return;
     }
-    const property = styleDecl.property as AnimationLonghandProperty;
+    const property = styleDecl.property;
     if (entryCount <= 1) {
       deleteProperty(property);
       return;
@@ -111,7 +111,10 @@ export const AnimationContent = ({ index }: { index: number }) => {
           }}
         >
           {playbackPropertyRows.map(({ label, property, unitVariables }) => {
-            const styleDecl = styleByProperty.get(property)!;
+            const styleDecl = styleByProperty.get(property);
+            if (styleDecl === undefined) {
+              return null;
+            }
             const layerValue = getAlignedPropertyLayers(
               property,
               styleDecl.cascadedValue,

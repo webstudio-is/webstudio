@@ -98,8 +98,11 @@ export type CssSyntaxError = {
 };
 
 const getCssErrorOffset = (error: unknown, maxOffset: number) =>
-  typeof (error as { offset?: unknown })?.offset === "number"
-    ? Math.min((error as { offset: number }).offset, maxOffset)
+  typeof error === "object" &&
+  error !== null &&
+  "offset" in error &&
+  typeof error.offset === "number"
+    ? Math.min(error.offset, maxOffset)
     : undefined;
 
 export const extractKeyframesNameToken = (
@@ -382,11 +385,13 @@ const resolveVars = (
   csstree.walk(ast, {
     visit: "Function",
     enter(node) {
-      const fnNode = node as csstree.FunctionNode;
-      if (fnNode.name.toLowerCase() !== "var" || !fnNode.loc) {
+      if (node.type !== "Function") {
         return;
       }
-      const varRef = parseCssVar(fnNode);
+      if (node.name.toLowerCase() !== "var" || !node.loc) {
+        return;
+      }
+      const varRef = parseCssVar(node);
       if (!varRef) {
         return walkSkip;
       }
@@ -400,8 +405,8 @@ const resolveVars = (
           usedCssVarsSubstitution = true;
         }
         subs.push({
-          start: fnNode.loc.start.offset,
-          end: fnNode.loc.end.offset,
+          start: node.loc.start.offset,
+          end: node.loc.end.offset,
           text: direct,
         });
         return walkSkip;
@@ -420,8 +425,8 @@ const resolveVars = (
           fallbackResult.dropped.length === 0
         ) {
           subs.push({
-            start: fnNode.loc.start.offset,
-            end: fnNode.loc.end.offset,
+            start: node.loc.start.offset,
+            end: node.loc.end.offset,
             text: fallbackResult.resolved,
           });
           return walkSkip;
@@ -519,7 +524,10 @@ const collectVarNodeTexts = (ast: csstree.CssNode): string[] => {
   csstree.walk(ast, {
     visit: "Function",
     enter(node) {
-      if ((node as csstree.FunctionNode).name.toLowerCase() === "var") {
+      if (node.type !== "Function") {
+        return;
+      }
+      if (node.name.toLowerCase() === "var") {
         vars.push(csstree.generate(node));
         return walkSkip;
       }
@@ -700,7 +708,7 @@ const preserveOriginalVarLonghands = (
     }
     parsedCss.set(
       prop as CssProperty,
-      parseCssValueLonghand(prop as CssProperty, expandedValue)
+      parseCssValueLonghand(prop, expandedValue)
     );
   }
 
@@ -728,10 +736,7 @@ const preserveOriginalVarLonghands = (
         continue;
       }
 
-      parsedCss.set(
-        prop as CssProperty,
-        parseCssValueLonghand(prop as CssProperty, varText)
-      );
+      parsedCss.set(prop as CssProperty, parseCssValueLonghand(prop, varText));
     }
   }
 
@@ -830,16 +835,15 @@ const collectFallbacklessVars = (
     csstree.walk(ast, {
       visit: "Function",
       enter(node) {
-        const fnNode = node as csstree.FunctionNode;
-        if (fnNode.name !== "var") {
+        if (node.type !== "Function" || node.name !== "var") {
           return;
         }
-        const parsedVar = parseCssVar(fnNode);
+        const parsedVar = parseCssVar(node);
         if (!parsedVar || parsedVar.fallback !== undefined) {
           valid = false;
           return walkSkip;
         }
-        vars.push(csstree.generate(fnNode));
+        vars.push(csstree.generate(node));
       },
     });
 
@@ -955,8 +959,11 @@ const substituteVarsInShorthand = (
   const crossRuleVarMatch = value.trim().match(/^var\(\s*(--[\w-]+)[^)]*\)$/);
   if (crossRuleVarMatch !== null && cssVars !== undefined) {
     const varName = crossRuleVarMatch[1];
-    if (!customProperties.has(varName) && cssVars.has(varName)) {
-      const initialResolved = cssVars.get(varName)!.trim();
+    const rawVar = !customProperties.has(varName)
+      ? cssVars.get(varName)
+      : undefined;
+    if (rawVar !== undefined) {
+      const initialResolved = rawVar.trim();
       const transitiveResolution = initialResolved.includes("var(")
         ? resolveVars(initialResolved, customProperties, cssVars)
         : undefined;
@@ -990,13 +997,13 @@ const substituteVarsInShorthand = (
           // that actually received the var's value.
           result.set(
             prop as CssProperty,
-            parseCssValueLonghand(prop as CssProperty, originalVarText)
+            parseCssValueLonghand(prop, originalVarText)
           );
         } else {
           // Longhand received a reset/default value — store it as concrete.
           result.set(
             prop as CssProperty,
-            parseCssValueLonghand(prop as CssProperty, expandedStr)
+            parseCssValueLonghand(prop, expandedStr)
           );
         }
       }
@@ -1012,6 +1019,8 @@ const substituteVarsInShorthand = (
   const { resolved, dropped } = resolution;
   const { usedCssVarsSubstitution } = resolution;
 
+  const normalizedProperty = normalizeProperty(property);
+
   // An unresolved var() can represent any transition/animation part (or several parts).
   // Keep the shorthand for the browser instead of guessing its longhands.
   if (
@@ -1020,7 +1029,7 @@ const substituteVarsInShorthand = (
   ) {
     return {
       result: new Map<CssProperty, StyleValue>([
-        [normalizeProperty(property), { type: "unparsed", value }],
+        [normalizedProperty, { type: "unparsed", value }],
       ]),
       droppedVars: [],
     };
@@ -1037,7 +1046,7 @@ const substituteVarsInShorthand = (
       const parsed = preserveOriginalVarLonghands(
         property,
         value,
-        parseCssValue(property as CssProperty, value),
+        parseCssValue(normalizedProperty, value),
         fallbacklessVars
       );
       if (parsed.size > 0) {
@@ -1051,7 +1060,7 @@ const substituteVarsInShorthand = (
     return { result: new Map(), droppedVars: dropped };
   }
 
-  let parsed = parseCssValue(property as CssProperty, resolved);
+  let parsed = parseCssValue(normalizedProperty, resolved);
 
   if (value.includes("var(") && usedCssVarsSubstitution) {
     parsed = preserveOriginalBackgroundImageVars(property, value, parsed);
@@ -1580,12 +1589,12 @@ export const parseClassBasedSelector = (
         return undefined;
       }
     }
-    if (segClassNames.length === 0) {
+    if (segClassNames.length === 0 || segment.combinator === undefined) {
       return undefined;
     }
     ancestors.push({
       classNames: segClassNames,
-      combinator: segment.combinator!,
+      combinator: segment.combinator,
     });
   }
 

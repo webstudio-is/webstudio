@@ -28,10 +28,7 @@ import {
 import { propertyDescriptions } from "@webstudio-is/css-data";
 import { useState } from "react";
 import { useStore } from "@nanostores/react";
-import {
-  useComputedStyles,
-  useParentComputedStyleDecl,
-} from "../../shared/model";
+import { useComputedStyles, useParentComputedValue } from "../../shared/model";
 import { createBatchUpdate } from "../../shared/use-style-data";
 import { useReadonly } from "../../shared/readonly";
 import { AlignSelfControl } from "../shared/align-self";
@@ -83,9 +80,7 @@ export const FlexChildSection = () => {
 };
 
 export const Section = () => {
-  const parentDisplay = toValue(
-    useParentComputedStyleDecl("display").computedValue
-  );
+  const parentDisplay = useParentComputedValue("display");
   // show flex child UI only when parent is flex or inline-flex
   if (parentDisplay.includes("flex") === false) {
     return null;

@@ -109,8 +109,7 @@ export const serializeTokenCss = (
   const tokenMixin = sheet.addMixinRule(data.tokenId);
   const rootMixin = sheet.addMixinRule(rootId);
   const rootKeyframes: StyleDecl[] = [];
-  const rootKeyframeSourceOrder: string[] = [];
-  const seenRootKeyframeSources = new Set<string>();
+  const rootKeyframeSourceOrder = new Set<string>();
   for (const style of fragment.styles) {
     if (isKeyframesProperty(style.property)) {
       if (
@@ -118,10 +117,7 @@ export const serializeTokenCss = (
         style.value.type === "keyframes"
       ) {
         rootKeyframes.push(style);
-        if (seenRootKeyframeSources.has(style.styleSourceId) === false) {
-          seenRootKeyframeSources.add(style.styleSourceId);
-          rootKeyframeSourceOrder.push(style.styleSourceId);
-        }
+        rootKeyframeSourceOrder.add(style.styleSourceId);
       }
       continue;
     }
@@ -143,7 +139,7 @@ export const serializeTokenCss = (
     addKeyframesRules({
       sheet,
       styles: rootKeyframes,
-      rootStyleSourceOrder: rootKeyframeSourceOrder,
+      rootStyleSourceOrder: [...rootKeyframeSourceOrder],
     });
   }
   const fonts = fragment.assets.filter((asset) => asset.type === "font");
@@ -244,106 +240,84 @@ const parseStyleSourceTransferData = (
   const { ast, error: syntaxError } = parseValidatedCssStylesheet(body);
   const fonts: Asset[] = [];
   const mediaByPrelude = new Map<string, ParsedBreakpoint>();
-  const visitMedia = (
-    node: cssTree.Atrule,
-    mediaStack: readonly string[],
-    visitChildren: (nextStack: readonly string[]) => boolean
-  ): boolean => {
-    const parsedMedia = parseAllMediaPrelude(node.prelude);
-    if (parsedMedia.valid === false) {
-      return false;
-    }
-    const nextStack =
-      parsedMedia.breakpoint === undefined
-        ? mediaStack
-        : [...mediaStack, parsedMedia.breakpoint];
-    if (
-      nextStack.length === 1 &&
-      parsedMedia.breakpoint !== undefined &&
-      parsedMedia.media !== undefined
-    ) {
-      mediaByPrelude.set(parsedMedia.breakpoint, parsedMedia.media);
-    } else if (nextStack.length > 1) {
-      const combined = combineAllMediaBreakpoints(nextStack);
-      if (combined.valid === false) {
-        return false;
-      }
-      if (combined.breakpoint !== undefined && combined.media !== undefined) {
-        mediaByPrelude.set(combined.breakpoint, combined.media);
-      }
-    }
-    return visitChildren(nextStack);
-  };
-  const visitRuleBlock = (
-    nodes: cssTree.List<cssTree.CssNode>,
-    mediaStack: readonly string[]
-  ): boolean =>
-    nodes.toArray().every((child) => {
-      if (
-        child.type === "Declaration" ||
-        (child.type === "Raw" && /^[\s;]*$/.test(child.value))
-      ) {
-        return true;
-      }
-      if (
-        child.type === "Atrule" &&
-        child.block !== null &&
-        child.name.toLowerCase() === "media"
-      ) {
-        return visitMedia(child, mediaStack, (nextStack) =>
-          visitRuleBlock(child.block!.children, nextStack)
-        );
-      }
-      return false;
-    });
+
   const visit = (
     nodes: cssTree.List<cssTree.CssNode>,
-    inMedia = false,
+    scope: "sheet" | "media" | "rule" = "sheet",
     mediaStack: readonly string[] = []
   ): boolean =>
     nodes.toArray().every((node) => {
       if (node.type === "Rule") {
-        const rootSelector =
-          node.prelude.type === "SelectorList" &&
-          node.prelude.children
-            .toArray()
-            .every(
-              (item) =>
-                item.type === "Selector" &&
-                item.children.first?.type === "PseudoClassSelector" &&
-                item.children.first.name === "root"
-            );
-        const tokenSelector =
-          node.prelude.type === "SelectorList" &&
-          node.prelude.children
-            .toArray()
-            .every(
-              (item) =>
-                item.type === "Selector" &&
-                item.children.first?.type === "ClassSelector" &&
-                item.children.first.name === format.selector.slice(1)
-            );
+        if (
+          scope === "rule" ||
+          node.block === null ||
+          node.prelude.type !== "SelectorList"
+        ) {
+          return false;
+        }
+        const starts = node.prelude.children
+          .toArray()
+          .map((item) =>
+            item.type === "Selector" ? item.children.first : undefined
+          );
+        // Every selector in a list must address the same style source.
+        const rootSelector = starts.every(
+          (first) =>
+            first?.type === "PseudoClassSelector" && first.name === "root"
+        );
+        const tokenSelector = starts.every(
+          (first) =>
+            first?.type === "ClassSelector" &&
+            first.name === format.selector.slice(1)
+        );
         return (
-          node.block !== null &&
           (rootSelector || tokenSelector) &&
-          visitRuleBlock(node.block.children, mediaStack)
+          visit(node.block.children, "rule", mediaStack)
         );
       }
       if (node.type !== "Atrule" || node.block === null) {
-        return false;
-      }
-      if (node.name.toLowerCase() === "keyframes") {
-        return extractKeyframesNameToken(node) !== undefined;
-      }
-      if (inMedia) {
-        return false;
-      }
-      if (node.name.toLowerCase() === "media") {
-        return visitMedia(node, mediaStack, (nextStack) =>
-          visit(node.block!.children, true, nextStack)
+        return (
+          scope === "rule" &&
+          (node.type === "Declaration" ||
+            (node.type === "Raw" && /^[\s;]*$/.test(node.value)))
         );
       }
-      if (node.name.toLowerCase() === "font-face") {
+      const name = node.name.toLowerCase();
+      if (name === "keyframes") {
+        return (
+          scope !== "rule" && extractKeyframesNameToken(node) !== undefined
+        );
+      }
+      if (name === "media" && scope !== "media") {
+        const parsedMedia = parseAllMediaPrelude(node.prelude);
+        if (parsedMedia.valid === false) {
+          return false;
+        }
+        const nextStack =
+          parsedMedia.breakpoint === undefined
+            ? mediaStack
+            : [...mediaStack, parsedMedia.breakpoint];
+
+        const effective =
+          nextStack.length > 1
+            ? combineAllMediaBreakpoints(nextStack)
+            : parsedMedia;
+        if (!effective.valid) {
+          return false;
+        }
+        if (
+          effective.breakpoint !== undefined &&
+          effective.media !== undefined
+        ) {
+          mediaByPrelude.set(effective.breakpoint, effective.media);
+        }
+        return visit(
+          node.block.children,
+          scope === "rule" ? "rule" : "media",
+          nextStack
+        );
+      }
+      if (name === "font-face" && scope === "sheet") {
         const declarations = new Map<string, cssTree.Declaration>();
         node.block.children.forEach((child) => {
           if (child.type === "Declaration") {
@@ -496,6 +470,7 @@ const parseStyleSourceTransferData = (
       }
     });
   };
+  const sourceId = kind === "tag" ? getTagStyleId(pragma.value) : tokenId;
   const styles = mapParsedCssStyles(parsed.styles, (style) => {
     const breakpointId = ensureBreakpoint(style.breakpoint);
     if (breakpointId === undefined) {
@@ -509,7 +484,7 @@ const parseStyleSourceTransferData = (
     collectStyleAssets(value);
     const isRoot = style.selector === ":root";
     return {
-      styleSourceId: isRoot ? rootId : tokenId,
+      styleSourceId: isRoot ? rootId : sourceId,
       breakpointId,
       value,
       state: style.state,
@@ -541,7 +516,6 @@ const parseStyleSourceTransferData = (
       sourceOrigin = url.origin;
     }
   }
-  const tagStyleId = kind === "tag" ? getTagStyleId(pragma.value) : tokenId;
   const fragment: WebstudioFragment = {
     children: [],
     instances: [],
@@ -553,7 +527,7 @@ const parseStyleSourceTransferData = (
       kind === "token"
         ? { type: "token", id: tokenId, name: pragma.value }
         : kind === "tag"
-          ? { type: "tag", id: tagStyleId, tag: pragma.value }
+          ? { type: "tag", id: sourceId, tag: pragma.value }
           : { type: "local", id: tokenId },
     ],
     styles,
@@ -563,21 +537,7 @@ const parseStyleSourceTransferData = (
   return {
     owned: true,
     valid: true,
-    data: {
-      tokenId: tagStyleId,
-      fragment: {
-        ...fragment,
-        styles:
-          kind === "token"
-            ? fragment.styles
-            : fragment.styles.map((style) =>
-                style.styleSourceId === tokenId
-                  ? { ...style, styleSourceId: tagStyleId }
-                  : style
-              ),
-      },
-      sourceOrigin,
-    },
+    data: { tokenId: sourceId, fragment, sourceOrigin },
   };
 };
 

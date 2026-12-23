@@ -46,7 +46,7 @@ const isSupportedRotateValue = (
   isTupleItem(value.value[0]);
 
 export const isHandledByAnimationTransforms = (
-  property: CssProperty,
+  property: string,
   value: StyleValue | undefined
 ): boolean => {
   if (value === undefined) {

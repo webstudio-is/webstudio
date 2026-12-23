@@ -8,12 +8,12 @@ import { EditorState } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
 import { generate, parse, tokenize, tokenTypes } from "css-tree";
 import { menuItemCss } from "@webstudio-is/design-system";
+import { keywordValues, propertyDescriptions } from "@webstudio-is/css-data";
 import {
-  camelCaseProperty,
-  keywordValues,
-  propertyDescriptions,
-} from "@webstudio-is/css-data";
-import { type CssProperty, type CssStyleMap } from "@webstudio-is/css-engine";
+  hyphenateProperty,
+  type CssProperty,
+  type CssStyleMap,
+} from "@webstudio-is/css-engine";
 import {
   getLikelyCssProperty,
   parsePropertyName,
@@ -33,6 +33,21 @@ export type ApplyChanges = {
 };
 
 export const cssBlockLanguage = cssLanguage.configure({ top: "Styles" });
+
+const keywordValuesByProperty = new Map<string, readonly string[]>(
+  Object.entries(keywordValues).filter(
+    (entry): entry is [string, string[]] => entry[1] !== undefined
+  )
+);
+
+const propertyDescriptionsByProperty = new Map<string, string>(
+  Object.entries(propertyDescriptions)
+    .filter((entry): entry is [string, string] => entry[1] !== undefined)
+    .map(([property, description]) => [
+      hyphenateProperty(property),
+      description,
+    ])
+);
 
 export const blockCompletionSource =
   (
@@ -118,7 +133,7 @@ export const blockCompletionSource =
       const normalizedProperty = property.startsWith("--")
         ? property
         : property.toLowerCase();
-      const keywords = keywordValues[normalizedProperty as CssProperty] ?? [];
+      const keywords = keywordValuesByProperty.get(normalizedProperty) ?? [];
       const animationOptions =
         normalizedProperty === "animation-name" ||
         normalizedProperty === "animation"
@@ -177,8 +192,7 @@ export const blockCompletionSource =
           : undefined,
       filter: false,
       options: items.map((item) => {
-        const description =
-          propertyDescriptions[camelCaseProperty(item.property as CssProperty)];
+        const description = propertyDescriptionsByProperty.get(item.property);
         return {
           label: item.label,
           apply:

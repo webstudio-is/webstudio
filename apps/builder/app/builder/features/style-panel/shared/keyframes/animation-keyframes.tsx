@@ -4,7 +4,6 @@ import {
   hyphenateProperty,
   isKeyframesProperty,
   type StyleValue,
-  type CssProperty,
   type VarValue,
   toValue,
 } from "@webstudio-is/css-engine";
@@ -126,7 +125,7 @@ const OffsetInput = ({
 
 const normalizeKeyframeStyles = (
   styles: Record<string, StyleValue>
-): Array<[CssProperty, StyleValue]> =>
+): Array<[string, StyleValue]> =>
   Object.entries(styles)
     .filter(
       ([property, styleValue]) =>
@@ -182,7 +181,7 @@ const Keyframe = ({
         !isHandledByAnimationTransforms(property, styleValue)
     )
   );
-  const mergeStyles = (styles: Map<CssProperty, StyleValue>) => {
+  const mergeStyles = (styles: Map<string, StyleValue>) => {
     const transforms = Object.fromEntries(
       normalizedEntries.filter(([property, styleValue]) =>
         isHandledByAnimationTransforms(property, styleValue)

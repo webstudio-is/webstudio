@@ -11,10 +11,14 @@ import {
 } from "@webstudio-is/css-data";
 import {
   isKeyframesProperty,
+  isLayerValueItem,
+  isTupleValueItem,
+  type LayerValueItem,
+  type ShadowValue,
   type StyleValue,
+  type TupleValueItem,
   type VarFallback,
   type VarValue,
-  type UnparsedValue,
   type CssProperty,
   toValue,
 } from "@webstudio-is/css-engine";
@@ -339,8 +343,8 @@ const getCascadedValue = ({
       // Attached Token and Local descendant rules follow the global Tag sheet.
       for (const breakpointId of matchingBreakpoints) {
         for (const ancestorId of ancestorSelections) {
-          for (const ancestorSourceId of styleSourceSelections.get(ancestorId)!
-            .values) {
+          for (const ancestorSourceId of styleSourceSelections.get(ancestorId)
+            ?.values ?? []) {
             addDeclaration({
               styleSourceId: ancestorSourceId,
               breakpointId,
@@ -406,6 +410,27 @@ const invalidPropertyData = {
   initial: invalidValue,
 };
 
+const resolveShadowLength = (
+  value: VarValue,
+  mapper: (value: VarValue) => StyleValue
+): ShadowValue["offsetX"] => {
+  const resolved = mapper(value);
+  return resolved.type === "unit" || resolved.type === "var" ? resolved : value;
+};
+
+const resolveShadowColor = (
+  value: VarValue,
+  mapper: (value: VarValue) => StyleValue
+): NonNullable<ShadowValue["color"]> => {
+  const resolved = mapper(value);
+  return resolved.type === "color" ||
+    resolved.type === "rgb" ||
+    resolved.type === "keyword" ||
+    resolved.type === "var"
+    ? resolved
+    : value;
+};
+
 const substituteVars = (
   styleValue: StyleValue,
   mapper: (value: VarValue) => StyleValue
@@ -416,19 +441,28 @@ const substituteVars = (
   if (styleValue.type === "shadow") {
     const newShadowValue = { ...styleValue };
     if (newShadowValue.offsetX.type === "var") {
-      newShadowValue.offsetX = mapper(newShadowValue.offsetX) as VarValue;
+      newShadowValue.offsetX = resolveShadowLength(
+        newShadowValue.offsetX,
+        mapper
+      );
     }
     if (newShadowValue.offsetY.type === "var") {
-      newShadowValue.offsetY = mapper(newShadowValue.offsetY) as VarValue;
+      newShadowValue.offsetY = resolveShadowLength(
+        newShadowValue.offsetY,
+        mapper
+      );
     }
     if (newShadowValue.blur?.type === "var") {
-      newShadowValue.blur = mapper(newShadowValue.blur) as VarValue;
+      newShadowValue.blur = resolveShadowLength(newShadowValue.blur, mapper);
     }
     if (newShadowValue.spread?.type === "var") {
-      newShadowValue.spread = mapper(newShadowValue.spread) as VarValue;
+      newShadowValue.spread = resolveShadowLength(
+        newShadowValue.spread,
+        mapper
+      );
     }
     if (newShadowValue.color?.type === "var") {
-      newShadowValue.color = mapper(newShadowValue.color) as VarValue;
+      newShadowValue.color = resolveShadowColor(newShadowValue.color, mapper);
     }
     return newShadowValue;
   }
@@ -472,17 +506,33 @@ const substituteVars = (
     const alpha = resolved.type === "unit" ? resolved.value : styleValue.alpha;
     return { ...styleValue, alpha };
   }
-  if (styleValue.type === "layers" || styleValue.type === "tuple") {
-    const newItems = styleValue.value.map((item) => {
-      return substituteVars(item, mapper) as UnparsedValue;
-    });
-    return { ...styleValue, value: newItems };
+  if (styleValue.type === "layers") {
+    return {
+      ...styleValue,
+      value: styleValue.value.map((item): LayerValueItem => {
+        const substituted = substituteVars(item, mapper);
+        return isLayerValueItem(substituted)
+          ? substituted
+          : { type: "unparsed", value: toValue(substituted) };
+      }),
+    };
+  }
+  if (styleValue.type === "tuple") {
+    return {
+      ...styleValue,
+      value: styleValue.value.map((item): TupleValueItem => {
+        const substituted = substituteVars(item, mapper);
+        return isTupleValueItem(substituted)
+          ? substituted
+          : { type: "unparsed", value: toValue(substituted) };
+      }),
+    };
   }
   return styleValue;
 };
 
-export type ComputedStyleDecl = {
-  property: CssProperty;
+export type ComputedStyleDecl<Property extends CssProperty = CssProperty> = {
+  property: Property;
   source: StyleValueSource;
   cascadedValue: StyleValue;
   computedValue: StyleValue;
@@ -496,7 +546,7 @@ export type ComputedStyleDecl = {
  * follow value processing specification
  * https://drafts.csswg.org/css-cascade-5/#value-stages
  */
-export const getComputedStyleDecl = ({
+export const getComputedStyleDecl = <Property extends CssProperty>({
   model,
   instanceSelector = [],
   styleSourceId,
@@ -508,12 +558,12 @@ export const getComputedStyleDecl = ({
   instanceSelector?: InstanceSelector;
   styleSourceId?: StyleDecl["styleSourceId"];
   state?: StyleDecl["state"];
-  property: CssProperty;
+  property: Property;
   /**
    * for internal use only
    */
   customPropertiesGraph?: Map<Instance["id"], Set<CssProperty>>;
-}): ComputedStyleDecl => {
+}): ComputedStyleDecl<Property> => {
   const isCustomProperty = property.startsWith("--");
   const isKeyframes = isKeyframesProperty(property);
   const propertyData = isCustomProperty

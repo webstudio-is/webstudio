@@ -1966,4 +1966,31 @@ describe("parseCssVar and easing function lossless parsing", () => {
       },
     });
   });
+
+  test("parses arbitrary unknown, vendor, and inherited Object.prototype property names without throwing", () => {
+    expect(parseCssValue("future-property", "auto")).toEqual({
+      type: "unparsed",
+      value: "auto",
+    });
+    expect(parseCssValue("-moz-transition", "opacity 200ms")).toEqual({
+      type: "tuple",
+      value: [
+        { type: "unparsed", value: "opacity" },
+        { type: "unit", unit: "ms", value: 200 },
+      ],
+    });
+    expect(parseCssValue("constructor", "auto")).toEqual({
+      type: "unparsed",
+      value: "auto",
+    });
+    expect(parseCssValue("toString", "auto foo")).toEqual({
+      type: "tuple",
+      value: [
+        { type: "unparsed", value: "auto" },
+        { type: "unparsed", value: "foo" },
+      ],
+    });
+    expect(isValidDeclaration("future-property", "auto")).toBe(true);
+    expect(isValidDeclaration("@keyframes fadeIn", "none")).toBe(false);
+  });
 });

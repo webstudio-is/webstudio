@@ -6,6 +6,7 @@ import {
   validateKeyframesName,
 } from "@webstudio-is/css-data";
 import {
+  isLayerValueItem,
   toValue,
   type CssProperty,
   type LayerValueItem,
@@ -46,6 +47,16 @@ export const animationLongHandProperties = [
 export type AnimationLonghandProperty =
   (typeof animationLongHandProperties)[number];
 
+const getAnimationInitialLayer = (
+  property: AnimationLonghandProperty
+): LayerValueItem => {
+  const initial = propertiesData[property].initial;
+  if (isLayerValueItem(initial)) {
+    return initial;
+  }
+  return { type: "unparsed", value: toValue(initial) };
+};
+
 export const getAnimationItemName = (
   item: LayerValueItem | undefined
 ): string => {
@@ -60,14 +71,16 @@ export const getAnimationItemName = (
 };
 
 export const getAnimationNameLayers = (
-  animationNameDecl: ComputedStyleDecl
+  animationNameDecl: ComputedStyleDecl<AnimationLonghandProperty>
 ): LayerValueItem[] =>
   splitAnimationStyleValueLayers(
     "animation-name",
     animationNameDecl.cascadedValue
   );
 
-export const getAnimationEntryCount = (styles: ComputedStyleDecl[]): number => {
+export const getAnimationEntryCount = (
+  styles: ComputedStyleDecl<AnimationLonghandProperty>[]
+): number => {
   const nameLayers = getAnimationNameLayers(styles[0]);
   if (nameLayers.length > 0) {
     return nameLayers.length;
@@ -78,7 +91,7 @@ export const getAnimationEntryCount = (styles: ComputedStyleDecl[]): number => {
       continue;
     }
     const layers = splitAnimationStyleValueLayers(
-      styleDecl.property as AnimationLonghandProperty,
+      styleDecl.property,
       styleDecl.cascadedValue
     );
     maxCount = Math.max(maxCount, layers.length > 0 ? layers.length : 1);
@@ -87,7 +100,7 @@ export const getAnimationEntryCount = (styles: ComputedStyleDecl[]): number => {
 };
 
 export const getAnimationEntryNameLayers = (
-  styles: ComputedStyleDecl[]
+  styles: ComputedStyleDecl<AnimationLonghandProperty>[]
 ): LayerValueItem[] => {
   const nameLayers = getAnimationNameLayers(styles[0]);
   if (nameLayers.length > 0) {
@@ -97,14 +110,13 @@ export const getAnimationEntryNameLayers = (
   if (entryCount === 0) {
     return [];
   }
-  return Array.from(
-    { length: entryCount },
-    () => propertiesData["animation-name"].initial as LayerValueItem
+  return Array.from({ length: entryCount }, () =>
+    getAnimationInitialLayer("animation-name")
   );
 };
 
 export const isAnimationEntryHidden = (
-  styles: ComputedStyleDecl[],
+  styles: ComputedStyleDecl<AnimationLonghandProperty>[],
   index: number
 ): boolean => {
   const nameLayers = getAnimationNameLayers(styles[0]);
@@ -119,7 +131,7 @@ export const isAnimationEntryHidden = (
       continue;
     }
     const layers = splitAnimationStyleValueLayers(
-      styleDecl.property as AnimationLonghandProperty,
+      styleDecl.property,
       styleDecl.cascadedValue
     );
     if (layers.length > 0) {
@@ -143,22 +155,19 @@ export const getAlignedPropertyLayers = (
   const layers =
     definedLayers.length > 0
       ? definedLayers
-      : [propertiesData[property].initial as LayerValueItem];
+      : [getAnimationInitialLayer(property)];
   return alignAnimationLayers(layers, count);
 };
 
 export const getAnimationPropertyLayers = (
-  styles: ComputedStyleDecl[],
+  styles: ComputedStyleDecl<AnimationLonghandProperty>[],
   property: Exclude<AnimationLonghandProperty, "animation-name">,
   primaryCount?: number
 ): LayerValueItem[] => {
   const count = primaryCount ?? getAnimationEntryCount(styles);
   const styleDecl = styles.find((decl) => decl.property === property);
   if (styleDecl === undefined) {
-    return alignAnimationLayers(
-      [propertiesData[property].initial as LayerValueItem],
-      count
-    );
+    return alignAnimationLayers([getAnimationInitialLayer(property)], count);
   }
   return getAlignedPropertyLayers(property, styleDecl.cascadedValue, count);
 };
@@ -167,8 +176,9 @@ export const withoutHiddenFlag = (item: LayerValueItem): LayerValueItem => {
   if (item.hidden === undefined) {
     return item;
   }
-  const { hidden: _hidden, ...visible } = item;
-  return visible as LayerValueItem;
+  const copy = { ...item };
+  delete copy.hidden;
+  return copy;
 };
 
 const syncLonghandHiddenFlags = (
@@ -188,7 +198,7 @@ const syncLonghandHiddenFlags = (
 };
 
 export const setAnimationLayerItem = (
-  styleDecl: ComputedStyleDecl,
+  styleDecl: ComputedStyleDecl<AnimationLonghandProperty>,
   index: number,
   newItem: StyleValue,
   options?: StyleUpdateOptions,
@@ -196,7 +206,7 @@ export const setAnimationLayerItem = (
   entryCount?: number,
   hiddenEntries?: boolean[]
 ) => {
-  const property = styleDecl.property as AnimationLonghandProperty;
+  const property = styleDecl.property;
   const unpacked =
     newItem.type === "layers"
       ? newItem.value[0]
@@ -258,7 +268,7 @@ const transformAnimationLayers = (
 ): LayerValueItem[] => {
   switch (action.type) {
     case "add":
-      return [...layers, propertiesData[property].initial as LayerValueItem];
+      return [...layers, getAnimationInitialLayer(property)];
     case "delete":
       return layers.filter((_, itemIndex) => itemIndex !== action.index);
     case "toggle":
@@ -279,7 +289,7 @@ const transformAnimationLayers = (
 };
 
 export const editAnimationEntries = (
-  styles: ComputedStyleDecl[],
+  styles: ComputedStyleDecl<AnimationLonghandProperty>[],
   action: AnimationEntryAction
 ) => {
   if (action.type === "add" && styles[0].cascadedValue.type === "var") {
@@ -337,7 +347,7 @@ export const editAnimationEntries = (
   };
 
   for (const styleDecl of styles) {
-    const property = styleDecl.property as AnimationLonghandProperty;
+    const property = styleDecl.property;
     const isName = property === "animation-name";
     if (isName && hasExplicitNameLayers) {
       pushLayerUpdate(property, nextNameLayers);
@@ -373,9 +383,7 @@ export const editAnimationEntries = (
     }
 
     const aligned = alignAnimationLayers(
-      layers.length > 0
-        ? layers
-        : [propertiesData[property].initial as LayerValueItem],
+      layers.length > 0 ? layers : [getAnimationInitialLayer(property)],
       primaryCount
     );
     pushLayerUpdate(
@@ -414,8 +422,7 @@ const resetAnimationNameLayerToInitial = (
   ) {
     return false;
   }
-  const initialName = propertiesData["animation-name"]
-    .initial as LayerValueItem;
+  const initialName = getAnimationInitialLayer("animation-name");
   const nextLayers = [...nameLayers];
   nextLayers[index] =
     currentItem.hidden === true
@@ -435,7 +442,7 @@ const resetAnimationNameLayerToInitial = (
 };
 
 export const resetAnimationEntryName = (
-  animationNameDecl: ComputedStyleDecl,
+  animationNameDecl: ComputedStyleDecl<AnimationLonghandProperty>,
   index: number
 ) => {
   if (animationNameDecl.source.name === "default") {
@@ -454,7 +461,9 @@ export const resetAnimationEntryName = (
   resetAnimationNameLayerToInitial(nameLayers, index);
 };
 
-const getCurrentAnimationNameDecl = (): ComputedStyleDecl | undefined => {
+const getCurrentAnimationNameDecl = ():
+  | ComputedStyleDecl<"animation-name">
+  | undefined => {
   const instanceSelector =
     $selectedInstancePathWithRoot.get()?.[0]?.instanceSelector;
   const styleSourceSelector = $selectedOrLastStyleSourceSelector.get();
@@ -501,7 +510,7 @@ const hasCascadedAnimationNameAfterDelete = (): boolean => {
   if (state?.startsWith(" ")) {
     const tag = model.instanceTags.get(instanceSelector[0]);
     const tagMap = tag ? model.nestedTagStyles.get(tag) : undefined;
-    if (tagMap !== undefined) {
+    if (tag !== undefined && tagMap !== undefined) {
       const nextTagMap = new Map(tagMap);
       let removed = false;
       for (const [key, decl] of nextTagMap) {
@@ -512,7 +521,7 @@ const hasCascadedAnimationNameAfterDelete = (): boolean => {
       }
       if (removed) {
         nextNestedTagStyles = new Map(model.nestedTagStyles);
-        nextNestedTagStyles.set(tag!, nextTagMap);
+        nextNestedTagStyles.set(tag, nextTagMap);
       }
     }
   }
@@ -549,7 +558,7 @@ const isCurrentAnimationEntryName = (
 };
 
 export const clearAnimationEntryName = (
-  styles: ComputedStyleDecl[],
+  styles: ComputedStyleDecl<AnimationLonghandProperty>[],
   index: number
 ): boolean => {
   const animationNameDecl = styles[0];
@@ -577,8 +586,7 @@ export const clearAnimationEntryName = (
       }
       return isCurrentAnimationEntryName(index, "none");
     }
-    const initialName = propertiesData["animation-name"]
-      .initial as LayerValueItem;
+    const initialName = getAnimationInitialLayer("animation-name");
     publishStyleUpdates([
       {
         operation: "set",
@@ -601,7 +609,7 @@ export const clearAnimationEntryName = (
 };
 
 export const selectAnimationEntryName = (
-  styles: ComputedStyleDecl[],
+  styles: ComputedStyleDecl<AnimationLonghandProperty>[],
   index: number,
   name: string
 ): boolean => {
@@ -627,8 +635,7 @@ export const selectAnimationEntryName = (
     return false;
   }
 
-  const initialName = propertiesData["animation-name"]
-    .initial as LayerValueItem;
+  const initialName = getAnimationInitialLayer("animation-name");
   const nextLayers =
     nameLayers.length > 0
       ? Array.from(
@@ -658,7 +665,7 @@ export const selectAnimationEntryName = (
   ];
   if (nameLayers.length === 0) {
     for (const styleDecl of styles) {
-      const property = styleDecl.property as AnimationLonghandProperty;
+      const property = styleDecl.property;
       if (
         property === "animation-name" ||
         styleDecl.source.name === "default"

@@ -16,6 +16,7 @@ import warnOnce from "warn-once";
 import {
   color,
   isKeyframesProperty,
+  isLayerValueItem,
   toColorSpace,
   toColorComponent,
   cssWideKeywords,
@@ -24,14 +25,12 @@ import {
   type LayersValue,
   type TupleValue,
   type UnitValue,
-  type LayerValueItem,
   type RgbValue,
   type ColorValue,
   type StyleValue,
   type Unit,
   type VarValue,
   type FunctionValue,
-  type TupleValueItem,
   type CssProperty,
   type ShadowValue,
   type UnparsedValue,
@@ -39,6 +38,12 @@ import {
 import { splitCommaSeparatedMeaningfulNodes } from "./css-node-utils";
 import { keywordValues } from "./__generated__/keyword-values";
 import { units } from "./__generated__/units";
+
+const keywordValuesByProperty = new Map<string, readonly string[]>(
+  Object.entries(keywordValues).filter(
+    (entry): entry is [string, string[]] => entry[1] !== undefined
+  )
+);
 
 const positionAnchor = baseLexer.getProperty("position-anchor");
 if (positionAnchor === null) {
@@ -331,7 +336,7 @@ export const isValidCustomPropertyValue = (value: string): boolean => {
 // Because csstree parser has bugs we use CSSStyleValue to validate css properties if available
 // and fall back to csstree.
 export const isValidDeclaration = (
-  property: CssProperty,
+  property: string,
   value: string
 ): boolean => {
   if (isKeyframesProperty(property)) {
@@ -454,7 +459,7 @@ export const isValidDeclaration = (
   return matchResult.matched != null;
 };
 
-const repeatedProps = new Set<CssProperty>([
+const repeatedProps: ReadonlySet<string> = new Set<CssProperty>([
   "background-attachment",
   "background-clip",
   "background-blend-mode",
@@ -473,7 +478,7 @@ const repeatedProps = new Set<CssProperty>([
   "text-shadow",
 ]);
 
-const tupleProps = new Set<CssProperty>([
+const tupleProps: ReadonlySet<string> = new Set<CssProperty>([
   "scale",
   "translate",
   "rotate",
@@ -484,7 +489,11 @@ const tupleProps = new Set<CssProperty>([
   "perspective-origin",
 ]);
 
-const availableUnits = new Set<string>(Object.values(units).flat());
+const availableUnits = new Map<string, Unit>(
+  Object.values(units)
+    .flat()
+    .map((unit) => [unit, unit])
+);
 
 export const parseColor = (colorString: string): undefined | ColorValue => {
   // does not match css variables which are incorrectly treated by colorjs.io
@@ -496,12 +505,15 @@ export const parseColor = (colorString: string): undefined | ColorValue => {
     // Restore it so colorjs can tokenize color function arguments correctly.
     const normalized = colorString.replace(/([\d.])-(\d)/g, "$1 -$2");
     const colorResult = color.parse(normalized);
+    const [c0, c1, c2] = colorResult.coords;
     return {
       type: "color",
       colorSpace: toColorSpace(color.ColorSpace.get(colorResult.spaceId)),
-      components: colorResult.coords.map(
-        toColorComponent
-      ) as ColorValue["components"],
+      components: [
+        toColorComponent(c0),
+        toColorComponent(c1),
+        toColorComponent(c2),
+      ],
       alpha: toColorComponent(colorResult.alpha),
     };
   } catch {
@@ -689,12 +701,15 @@ const parseLiteral = (
       value: Number(node.value),
     };
   }
-  if (node?.type === "Dimension" && availableUnits.has(node.unit)) {
-    return {
-      type: "unit",
-      unit: node.unit as Unit,
-      value: Number(node.value),
-    };
+  if (node?.type === "Dimension") {
+    const unit = availableUnits.get(node.unit);
+    if (unit !== undefined) {
+      return {
+        type: "unit",
+        unit,
+        value: Number(node.value),
+      };
+    }
   }
   if (node?.type === "Percentage") {
     return {
@@ -791,7 +806,7 @@ const parseLiteral = (
       for (const arg of node.children) {
         const matchedValue = parseLiteral(arg);
         if (matchedValue) {
-          args.value.push(matchedValue as LayerValueItem);
+          args.value.push(matchedValue);
         }
         if (arg.type === "Identifier") {
           args.value.push({ type: "keyword", value: arg.name });
@@ -857,7 +872,7 @@ const parseLiteral = (
       for (const arg of node.children) {
         const matchedValue = parseLiteral(arg);
         if (matchedValue) {
-          args.value.push(matchedValue as TupleValueItem);
+          args.value.push(matchedValue);
         }
       }
       return { type: "function", args, name: node.name };
@@ -876,7 +891,7 @@ const parseLiteral = (
 };
 
 export const parseCssValue = (
-  property: CssProperty, // Handles only long-hand values.
+  property: string, // Handles only long-hand values.
   input: string,
   topLevel = true
 ): StyleValue => {
@@ -956,7 +971,7 @@ export const parseCssValue = (
   // prevent infinite splitting into layers for items
   if (repeatedProps.has(property) && topLevel) {
     let invalid = false;
-    const layersValue: StyleValue = {
+    const layersValue: LayersValue = {
       type: "layers",
       value: splitRepeated(nodes).map((nodes) => {
         const value = generate({
@@ -964,9 +979,10 @@ export const parseCssValue = (
           loc: null,
           children: new List<CssNode>().fromArray(nodes),
         });
-        const parsed = parseCssValue(property, value, false) as LayerValueItem;
-        if (parsed.type === "invalid") {
+        const parsed = parseCssValue(property, value, false);
+        if (parsed.type === "invalid" || isLayerValueItem(parsed) === false) {
           invalid = true;
+          return invalidValue;
         }
         return parsed;
       }),
@@ -1013,9 +1029,12 @@ export const parseCssValue = (
       if (node.type === "Operator") {
         return { type: "unparsed", value: input };
       }
-      const matchedValue = parseLiteral(node, keywordValues[property]);
+      const matchedValue = parseLiteral(
+        node,
+        keywordValuesByProperty.get(property)
+      );
       if (matchedValue) {
-        tuple.value.push(matchedValue as never);
+        tuple.value.push(matchedValue);
       } else {
         tuple.value.push({ type: "unparsed", value: generate(node) });
       }
@@ -1034,7 +1053,10 @@ export const parseCssValue = (
       }
       return { type: "unparsed", value: input };
     }
-    const matchedValue = parseLiteral(first, keywordValues[property]);
+    const matchedValue = parseLiteral(
+      first,
+      keywordValuesByProperty.get(property)
+    );
     if (matchedValue) {
       return matchedValue;
     }

@@ -7,6 +7,30 @@ const acceptsCssProperty: (
 ) => Exclude<CssProperty, KeyframesProperty> = hyphenateProperty;
 void acceptsCssProperty;
 
+const acceptsKnownHyphenated: Exclude<CssProperty, KeyframesProperty> =
+  hyphenateProperty("backgroundColor");
+void acceptsKnownHyphenated;
+
+const acceptsCustomProperty: Exclude<CssProperty, KeyframesProperty> =
+  hyphenateProperty("--customColor");
+void acceptsCustomProperty;
+
+const acceptsRawString: (property: string) => string = hyphenateProperty;
+void acceptsRawString;
+
+// @ts-expect-error arbitrary strings must return string, not CssProperty
+const rejectsRawStringAsCssProperty: (
+  property: string
+) => Exclude<CssProperty, KeyframesProperty> = hyphenateProperty;
+void rejectsRawStringAsCssProperty;
+
+// @ts-expect-error unknown property literals must return string, not CssProperty
+const rejectsUnknownLiteralAsCssProperty: Exclude<
+  CssProperty,
+  KeyframesProperty
+> = hyphenateProperty("MozTransition");
+void rejectsUnknownLiteralAsCssProperty;
+
 // @ts-expect-error keyframes sentinels are not CSS properties
 const rejectsKeyframesProperty: (property: KeyframesProperty) => unknown =
   hyphenateProperty;

@@ -1,13 +1,13 @@
 import { splitAnimationStyleValueLayers } from "@webstudio-is/css-data";
 import {
   cssWideKeywords,
+  isLayerValueItem,
   type CssProperty,
-  type CssStyleMap,
   type LayerValueItem,
   type StyleValue,
 } from "@webstudio-is/css-engine";
 
-const animationLayerProperties = new Set<CssProperty>([
+const animationLayerProperties: ReadonlySet<string> = new Set<CssProperty>([
   "animation-name",
   "animation-duration",
   "animation-timing-function",
@@ -34,7 +34,7 @@ const isCssWideKeywordValue = (value: StyleValue): boolean =>
   (value.type === "keyword" || value.type === "unparsed") &&
   cssWideKeywords.has(value.value.trim().toLowerCase());
 
-const singleNoneLayerProperties = new Set<CssProperty>([
+const singleNoneLayerProperties: ReadonlySet<string> = new Set<CssProperty>([
   "box-shadow",
   "text-shadow",
   "transition-property",
@@ -52,7 +52,7 @@ const isSingleNoneValue = (value: StyleValue | undefined): boolean =>
     isNoneValueItem(value.value[0]));
 
 const preserveAnimationHiddenLayers = (
-  property: CssProperty,
+  property: string,
   original: StyleValue | undefined,
   edited: StyleValue
 ): StyleValue => {
@@ -85,14 +85,16 @@ const preserveAnimationHiddenLayers = (
   };
 };
 
-export const preserveLayerMetadata = (
-  stored: CssStyleMap,
-  initiallyParsed: CssStyleMap,
-  edited: CssStyleMap
-) => {
+export const preserveLayerMetadata = <Property extends string>(
+  stored: Iterable<readonly [string, StyleValue]>,
+  initiallyParsed: Iterable<readonly [string, StyleValue]>,
+  edited: ReadonlyMap<Property, StyleValue>
+): Map<Property, StyleValue> => {
+  const storedByProperty = new Map<string, StyleValue>(stored);
+  const initialByProperty = new Map<string, StyleValue>(initiallyParsed);
   const result = new Map(edited);
   for (const [property, value] of edited) {
-    const original = stored.get(property);
+    const original = storedByProperty.get(property);
     if (animationLayerProperties.has(property)) {
       const preserved = preserveAnimationHiddenLayers(
         property,
@@ -107,7 +109,7 @@ export const preserveLayerMetadata = (
     if (original?.type !== "layers" || isCssWideKeywordValue(value)) {
       continue;
     }
-    const initial = initiallyParsed.get(property);
+    const initial = initialByProperty.get(property);
     const visible = original.value.filter((layer) => layer.hidden !== true);
     if (visible.length === 0) {
       if (initial !== undefined && isSingleNoneValue(initial) === false) {
@@ -116,11 +118,16 @@ export const preserveLayerMetadata = (
       if (original.value.every((layer) => layer.hidden !== true)) {
         continue;
       }
-      const layers: LayerValueItem[] = isSingleNoneValue(value)
-        ? []
-        : value.type === "layers"
-          ? [...value.value]
-          : [value as LayerValueItem];
+      let layers: LayerValueItem[];
+      if (isSingleNoneValue(value)) {
+        layers = [];
+      } else if (value.type === "layers") {
+        layers = [...value.value];
+      } else if (isLayerValueItem(value)) {
+        layers = [value];
+      } else {
+        continue;
+      }
       reinsertHiddenLayers(original.value, layers);
       result.set(property, {
         type: "layers",

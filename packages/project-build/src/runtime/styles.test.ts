@@ -244,6 +244,34 @@ describe("selected style declaration payloads", () => {
     });
   });
 
+  test("appends new selections once in order across missing and empty selections", () => {
+    const empty = { instanceId: "empty", values: [] };
+    const { payload } = createSelectedStyleDeclarationUpdatePayload({
+      styleSources: new Map(),
+      styleSourceSelections: [empty],
+      styles: [],
+      updates: ["box", "empty"].flatMap((instanceId) =>
+        ["a", "b", "a"].map((styleSourceId) => ({
+          instanceId,
+          styleSourceId,
+          styleSource: token(styleSourceId, styleSourceId),
+          property: "color",
+          value: { type: "keyword" as const, value: "red" },
+        }))
+      ),
+    });
+    expect(
+      payload.find((change) => change.namespace === "styleSourceSelections")
+        ?.patches
+    ).toEqual([
+      { op: "add", path: ["box"], value: { instanceId: "box", values: ["a"] } },
+      { op: "add", path: ["box", "values", 1], value: "b" },
+      { op: "add", path: ["empty", "values", 0], value: "a" },
+      { op: "add", path: ["empty", "values", 1], value: "b" },
+    ]);
+    expect(empty.values).toEqual([]);
+  });
+
   test("creates selected declaration delete payload", () => {
     const selection: StyleSourceSelection = {
       instanceId: "box",
@@ -6140,6 +6168,20 @@ describe("updateStyleDeclarations CSS-string support", () => {
     expect(
       next.styles?.get("root-local-preserved:mobile:@keyframes fadeIn:")?.value
     ).toEqual(kfValue);
+
+    const attach = convertLocalStyleSourceToToken(
+      state,
+      { instanceId: "box", styleSourceId: "root-local" },
+      { createId: () => "preserved" }
+    );
+    expect(
+      attach.payload.find(
+        (change) => change.namespace === "styleSourceSelections"
+      )?.patches
+    ).toEqual([
+      { op: "add", path: ["box", "values", 1], value: "root-local" },
+      { op: "add", path: [ROOT_INSTANCE_ID, "values", 1], value: "preserved" },
+    ]);
 
     // Converting a root local source without keyframes does not create an extra local source or touch styles
     const noKeyframesState = createStyleState({
