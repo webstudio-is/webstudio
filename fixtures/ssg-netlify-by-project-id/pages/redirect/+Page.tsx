@@ -11,6 +11,7 @@ import { assetUrlsByPath } from "../../app/__generated__/$resources.assets";
 import {
   Page,
   breakpoints,
+  keyframes,
   siteName,
 } from "../../app/__generated__/[redirect]._index";
 
@@ -40,6 +41,7 @@ const PageComponent = ({ data }: { data: PageContext["data"] }) => {
       assetUrlsByPath,
       resources,
       breakpoints,
+      keyframes,
       onError: console.error,
     }),
     [resources]

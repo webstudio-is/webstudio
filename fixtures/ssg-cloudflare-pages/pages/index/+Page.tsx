@@ -8,7 +8,12 @@ import {
 import { BrowserCurrentUrlProvider } from "@webstudio-is/sdk-components-react";
 import { assetBaseUrl, imageLoader } from "../../app/constants.mjs";
 import { assetUrlsByPath } from "../../app/__generated__/$resources.assets";
-import { Page, breakpoints, siteName } from "../../app/__generated__/_index";
+import {
+  Page,
+  breakpoints,
+  keyframes,
+  siteName,
+} from "../../app/__generated__/_index";
 
 const getPageKey = (url: string) => {
   const { origin, pathname, search } = new URL(url);
@@ -36,6 +41,7 @@ const PageComponent = ({ data }: { data: PageContext["data"] }) => {
       assetUrlsByPath,
       resources,
       breakpoints,
+      keyframes,
       onError: console.error,
     }),
     [resources]

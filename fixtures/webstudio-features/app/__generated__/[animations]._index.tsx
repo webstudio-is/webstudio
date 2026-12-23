@@ -21,6 +21,8 @@ import { AnimateChildren as AnimateChildren, AnimateText as AnimateText } from "
 
       export const breakpoints = [{"id":"UoTkWyaFuTYJihS3MFYK5"},{"id":"ZMaWCtWpH-ao0e_kgIHqR","minWidth":372},{"id":"Z8WjyXWkCrr35PXgjHdpY","minWidth":472}];
 
+      export const keyframes = {};
+
       export const favIconAsset: string | undefined =
         "cat_silhouette_BDpTbUFSpVbfUWQZNxbBG.png";
 
