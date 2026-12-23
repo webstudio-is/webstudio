@@ -9412,6 +9412,26 @@ export const runtimeOperationContractData = [
                                                   easing: {
                                                     type: "string",
                                                   },
+                                                  composite: {
+                                                    anyOf: [
+                                                      {
+                                                        type: "string",
+                                                        const: "replace",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "add",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "accumulate",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "auto",
+                                                      },
+                                                    ],
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -9448,6 +9468,27 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "both",
+                                                    },
+                                                  ],
+                                                },
+                                                direction: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "normal",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "reverse",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "alternate",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const:
+                                                        "alternate-reverse",
                                                     },
                                                   ],
                                                 },
@@ -9549,6 +9590,55 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                endDelay: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 iterations: {
                                                   anyOf: [
                                                     {
@@ -9557,6 +9647,26 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "infinite",
+                                                    },
+                                                  ],
+                                                },
+                                                iterationStart: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                composite: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "replace",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "add",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "accumulate",
                                                     },
                                                   ],
                                                 },
@@ -10150,6 +10260,26 @@ export const runtimeOperationContractData = [
                                                   easing: {
                                                     type: "string",
                                                   },
+                                                  composite: {
+                                                    anyOf: [
+                                                      {
+                                                        type: "string",
+                                                        const: "replace",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "add",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "accumulate",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "auto",
+                                                      },
+                                                    ],
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -10186,6 +10316,27 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "both",
+                                                    },
+                                                  ],
+                                                },
+                                                direction: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "normal",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "reverse",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "alternate",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const:
+                                                        "alternate-reverse",
                                                     },
                                                   ],
                                                 },
@@ -10287,6 +10438,55 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                endDelay: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 iterations: {
                                                   anyOf: [
                                                     {
@@ -10295,6 +10495,26 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "infinite",
+                                                    },
+                                                  ],
+                                                },
+                                                iterationStart: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                composite: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "replace",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "add",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "accumulate",
                                                     },
                                                   ],
                                                 },
@@ -12710,6 +12930,26 @@ export const runtimeOperationContractData = [
                                                   easing: {
                                                     type: "string",
                                                   },
+                                                  composite: {
+                                                    anyOf: [
+                                                      {
+                                                        type: "string",
+                                                        const: "replace",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "add",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "accumulate",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "auto",
+                                                      },
+                                                    ],
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -12746,6 +12986,27 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "both",
+                                                    },
+                                                  ],
+                                                },
+                                                direction: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "normal",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "reverse",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "alternate",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const:
+                                                        "alternate-reverse",
                                                     },
                                                   ],
                                                 },
@@ -12847,6 +13108,55 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                endDelay: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 iterations: {
                                                   anyOf: [
                                                     {
@@ -12855,6 +13165,26 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "infinite",
+                                                    },
+                                                  ],
+                                                },
+                                                iterationStart: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                composite: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "replace",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "add",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "accumulate",
                                                     },
                                                   ],
                                                 },
@@ -13448,6 +13778,26 @@ export const runtimeOperationContractData = [
                                                   easing: {
                                                     type: "string",
                                                   },
+                                                  composite: {
+                                                    anyOf: [
+                                                      {
+                                                        type: "string",
+                                                        const: "replace",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "add",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "accumulate",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "auto",
+                                                      },
+                                                    ],
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -13484,6 +13834,27 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "both",
+                                                    },
+                                                  ],
+                                                },
+                                                direction: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "normal",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "reverse",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "alternate",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const:
+                                                        "alternate-reverse",
                                                     },
                                                   ],
                                                 },
@@ -13585,6 +13956,55 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                endDelay: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 iterations: {
                                                   anyOf: [
                                                     {
@@ -13593,6 +14013,26 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "infinite",
+                                                    },
+                                                  ],
+                                                },
+                                                iterationStart: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                composite: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "replace",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "add",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "accumulate",
                                                     },
                                                   ],
                                                 },
@@ -16127,6 +16567,26 @@ export const runtimeOperationContractData = [
                                                   easing: {
                                                     type: "string",
                                                   },
+                                                  composite: {
+                                                    anyOf: [
+                                                      {
+                                                        type: "string",
+                                                        const: "replace",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "add",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "accumulate",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "auto",
+                                                      },
+                                                    ],
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -16163,6 +16623,27 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "both",
+                                                    },
+                                                  ],
+                                                },
+                                                direction: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "normal",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "reverse",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "alternate",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const:
+                                                        "alternate-reverse",
                                                     },
                                                   ],
                                                 },
@@ -16264,6 +16745,55 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                endDelay: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 iterations: {
                                                   anyOf: [
                                                     {
@@ -16272,6 +16802,26 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "infinite",
+                                                    },
+                                                  ],
+                                                },
+                                                iterationStart: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                composite: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "replace",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "add",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "accumulate",
                                                     },
                                                   ],
                                                 },
@@ -16865,6 +17415,26 @@ export const runtimeOperationContractData = [
                                                   easing: {
                                                     type: "string",
                                                   },
+                                                  composite: {
+                                                    anyOf: [
+                                                      {
+                                                        type: "string",
+                                                        const: "replace",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "add",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "accumulate",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "auto",
+                                                      },
+                                                    ],
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -16901,6 +17471,27 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "both",
+                                                    },
+                                                  ],
+                                                },
+                                                direction: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "normal",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "reverse",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "alternate",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const:
+                                                        "alternate-reverse",
                                                     },
                                                   ],
                                                 },
@@ -17002,6 +17593,55 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                endDelay: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 iterations: {
                                                   anyOf: [
                                                     {
@@ -17010,6 +17650,26 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "infinite",
+                                                    },
+                                                  ],
+                                                },
+                                                iterationStart: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                composite: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "replace",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "add",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "accumulate",
                                                     },
                                                   ],
                                                 },
@@ -19425,6 +20085,26 @@ export const runtimeOperationContractData = [
                                                   easing: {
                                                     type: "string",
                                                   },
+                                                  composite: {
+                                                    anyOf: [
+                                                      {
+                                                        type: "string",
+                                                        const: "replace",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "add",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "accumulate",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "auto",
+                                                      },
+                                                    ],
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -19461,6 +20141,27 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "both",
+                                                    },
+                                                  ],
+                                                },
+                                                direction: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "normal",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "reverse",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "alternate",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const:
+                                                        "alternate-reverse",
                                                     },
                                                   ],
                                                 },
@@ -19562,6 +20263,55 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                endDelay: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 iterations: {
                                                   anyOf: [
                                                     {
@@ -19570,6 +20320,26 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "infinite",
+                                                    },
+                                                  ],
+                                                },
+                                                iterationStart: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                composite: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "replace",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "add",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "accumulate",
                                                     },
                                                   ],
                                                 },
@@ -20163,6 +20933,26 @@ export const runtimeOperationContractData = [
                                                   easing: {
                                                     type: "string",
                                                   },
+                                                  composite: {
+                                                    anyOf: [
+                                                      {
+                                                        type: "string",
+                                                        const: "replace",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "add",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "accumulate",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "auto",
+                                                      },
+                                                    ],
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -20199,6 +20989,27 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "both",
+                                                    },
+                                                  ],
+                                                },
+                                                direction: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "normal",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "reverse",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "alternate",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const:
+                                                        "alternate-reverse",
                                                     },
                                                   ],
                                                 },
@@ -20300,6 +21111,55 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                endDelay: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 iterations: {
                                                   anyOf: [
                                                     {
@@ -20308,6 +21168,26 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "infinite",
+                                                    },
+                                                  ],
+                                                },
+                                                iterationStart: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                composite: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "replace",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "add",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "accumulate",
                                                     },
                                                   ],
                                                 },
@@ -25663,6 +26543,27 @@ export const runtimeOperationContractData = [
                                                         easing: {
                                                           type: "string",
                                                         },
+                                                        composite: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "replace",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "add",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const:
+                                                                "accumulate",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "auto",
+                                                            },
+                                                          ],
+                                                        },
                                                         styles: {
                                                           type: "object",
                                                           propertyNames: {
@@ -25700,6 +26601,27 @@ export const runtimeOperationContractData = [
                                                           {
                                                             type: "string",
                                                             const: "both",
+                                                          },
+                                                        ],
+                                                      },
+                                                      direction: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "string",
+                                                            const: "normal",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "reverse",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "alternate",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const:
+                                                              "alternate-reverse",
                                                           },
                                                         ],
                                                       },
@@ -25801,6 +26723,55 @@ export const runtimeOperationContractData = [
                                                           },
                                                         ],
                                                       },
+                                                      endDelay: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "unit",
+                                                              },
+                                                              value: {
+                                                                type: "number",
+                                                              },
+                                                              unit: {
+                                                                anyOf: [
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "ms",
+                                                                  },
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "s",
+                                                                  },
+                                                                ],
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                              "unit",
+                                                            ],
+                                                          },
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "var",
+                                                              },
+                                                              value: {
+                                                                type: "string",
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                            ],
+                                                          },
+                                                        ],
+                                                      },
                                                       iterations: {
                                                         anyOf: [
                                                           {
@@ -25809,6 +26780,26 @@ export const runtimeOperationContractData = [
                                                           {
                                                             type: "string",
                                                             const: "infinite",
+                                                          },
+                                                        ],
+                                                      },
+                                                      iterationStart: {
+                                                        type: "number",
+                                                        minimum: 0,
+                                                      },
+                                                      composite: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "string",
+                                                            const: "replace",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "add",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "accumulate",
                                                           },
                                                         ],
                                                       },
@@ -26484,6 +27475,27 @@ export const runtimeOperationContractData = [
                                                         easing: {
                                                           type: "string",
                                                         },
+                                                        composite: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "replace",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "add",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const:
+                                                                "accumulate",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "auto",
+                                                            },
+                                                          ],
+                                                        },
                                                         styles: {
                                                           type: "object",
                                                           propertyNames: {
@@ -26521,6 +27533,27 @@ export const runtimeOperationContractData = [
                                                           {
                                                             type: "string",
                                                             const: "both",
+                                                          },
+                                                        ],
+                                                      },
+                                                      direction: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "string",
+                                                            const: "normal",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "reverse",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "alternate",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const:
+                                                              "alternate-reverse",
                                                           },
                                                         ],
                                                       },
@@ -26622,6 +27655,55 @@ export const runtimeOperationContractData = [
                                                           },
                                                         ],
                                                       },
+                                                      endDelay: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "unit",
+                                                              },
+                                                              value: {
+                                                                type: "number",
+                                                              },
+                                                              unit: {
+                                                                anyOf: [
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "ms",
+                                                                  },
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "s",
+                                                                  },
+                                                                ],
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                              "unit",
+                                                            ],
+                                                          },
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "var",
+                                                              },
+                                                              value: {
+                                                                type: "string",
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                            ],
+                                                          },
+                                                        ],
+                                                      },
                                                       iterations: {
                                                         anyOf: [
                                                           {
@@ -26630,6 +27712,26 @@ export const runtimeOperationContractData = [
                                                           {
                                                             type: "string",
                                                             const: "infinite",
+                                                          },
+                                                        ],
+                                                      },
+                                                      iterationStart: {
+                                                        type: "number",
+                                                        minimum: 0,
+                                                      },
+                                                      composite: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "string",
+                                                            const: "replace",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "add",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "accumulate",
                                                           },
                                                         ],
                                                       },
@@ -29169,6 +30271,27 @@ export const runtimeOperationContractData = [
                                                         easing: {
                                                           type: "string",
                                                         },
+                                                        composite: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "replace",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "add",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const:
+                                                                "accumulate",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "auto",
+                                                            },
+                                                          ],
+                                                        },
                                                         styles: {
                                                           type: "object",
                                                           propertyNames: {
@@ -29206,6 +30329,27 @@ export const runtimeOperationContractData = [
                                                           {
                                                             type: "string",
                                                             const: "both",
+                                                          },
+                                                        ],
+                                                      },
+                                                      direction: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "string",
+                                                            const: "normal",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "reverse",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "alternate",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const:
+                                                              "alternate-reverse",
                                                           },
                                                         ],
                                                       },
@@ -29307,6 +30451,55 @@ export const runtimeOperationContractData = [
                                                           },
                                                         ],
                                                       },
+                                                      endDelay: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "unit",
+                                                              },
+                                                              value: {
+                                                                type: "number",
+                                                              },
+                                                              unit: {
+                                                                anyOf: [
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "ms",
+                                                                  },
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "s",
+                                                                  },
+                                                                ],
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                              "unit",
+                                                            ],
+                                                          },
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "var",
+                                                              },
+                                                              value: {
+                                                                type: "string",
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                            ],
+                                                          },
+                                                        ],
+                                                      },
                                                       iterations: {
                                                         anyOf: [
                                                           {
@@ -29315,6 +30508,26 @@ export const runtimeOperationContractData = [
                                                           {
                                                             type: "string",
                                                             const: "infinite",
+                                                          },
+                                                        ],
+                                                      },
+                                                      iterationStart: {
+                                                        type: "number",
+                                                        minimum: 0,
+                                                      },
+                                                      composite: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "string",
+                                                            const: "replace",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "add",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "accumulate",
                                                           },
                                                         ],
                                                       },
@@ -29990,6 +31203,27 @@ export const runtimeOperationContractData = [
                                                         easing: {
                                                           type: "string",
                                                         },
+                                                        composite: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "replace",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "add",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const:
+                                                                "accumulate",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "auto",
+                                                            },
+                                                          ],
+                                                        },
                                                         styles: {
                                                           type: "object",
                                                           propertyNames: {
@@ -30027,6 +31261,27 @@ export const runtimeOperationContractData = [
                                                           {
                                                             type: "string",
                                                             const: "both",
+                                                          },
+                                                        ],
+                                                      },
+                                                      direction: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "string",
+                                                            const: "normal",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "reverse",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "alternate",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const:
+                                                              "alternate-reverse",
                                                           },
                                                         ],
                                                       },
@@ -30128,6 +31383,55 @@ export const runtimeOperationContractData = [
                                                           },
                                                         ],
                                                       },
+                                                      endDelay: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "unit",
+                                                              },
+                                                              value: {
+                                                                type: "number",
+                                                              },
+                                                              unit: {
+                                                                anyOf: [
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "ms",
+                                                                  },
+                                                                  {
+                                                                    type: "string",
+                                                                    const: "s",
+                                                                  },
+                                                                ],
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                              "unit",
+                                                            ],
+                                                          },
+                                                          {
+                                                            type: "object",
+                                                            properties: {
+                                                              type: {
+                                                                type: "string",
+                                                                const: "var",
+                                                              },
+                                                              value: {
+                                                                type: "string",
+                                                              },
+                                                            },
+                                                            required: [
+                                                              "type",
+                                                              "value",
+                                                            ],
+                                                          },
+                                                        ],
+                                                      },
                                                       iterations: {
                                                         anyOf: [
                                                           {
@@ -30136,6 +31440,26 @@ export const runtimeOperationContractData = [
                                                           {
                                                             type: "string",
                                                             const: "infinite",
+                                                          },
+                                                        ],
+                                                      },
+                                                      iterationStart: {
+                                                        type: "number",
+                                                        minimum: 0,
+                                                      },
+                                                      composite: {
+                                                        anyOf: [
+                                                          {
+                                                            type: "string",
+                                                            const: "replace",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "add",
+                                                          },
+                                                          {
+                                                            type: "string",
+                                                            const: "accumulate",
                                                           },
                                                         ],
                                                       },
@@ -32317,6 +33641,26 @@ export const runtimeOperationContractData = [
                                       easing: {
                                         type: "string",
                                       },
+                                      composite: {
+                                        anyOf: [
+                                          {
+                                            type: "string",
+                                            const: "replace",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "add",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "accumulate",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "auto",
+                                          },
+                                        ],
+                                      },
                                       styles: {
                                         type: "object",
                                         propertyNames: {
@@ -32353,6 +33697,26 @@ export const runtimeOperationContractData = [
                                         {
                                           type: "string",
                                           const: "both",
+                                        },
+                                      ],
+                                    },
+                                    direction: {
+                                      anyOf: [
+                                        {
+                                          type: "string",
+                                          const: "normal",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "reverse",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "alternate",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "alternate-reverse",
                                         },
                                       ],
                                     },
@@ -32440,6 +33804,48 @@ export const runtimeOperationContractData = [
                                         },
                                       ],
                                     },
+                                    endDelay: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unit",
+                                            },
+                                            value: {
+                                              type: "number",
+                                            },
+                                            unit: {
+                                              anyOf: [
+                                                {
+                                                  type: "string",
+                                                  const: "ms",
+                                                },
+                                                {
+                                                  type: "string",
+                                                  const: "s",
+                                                },
+                                              ],
+                                            },
+                                          },
+                                          required: ["type", "value", "unit"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "var",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                      ],
+                                    },
                                     iterations: {
                                       anyOf: [
                                         {
@@ -32448,6 +33854,26 @@ export const runtimeOperationContractData = [
                                         {
                                           type: "string",
                                           const: "infinite",
+                                        },
+                                      ],
+                                    },
+                                    iterationStart: {
+                                      type: "number",
+                                      minimum: 0,
+                                    },
+                                    composite: {
+                                      anyOf: [
+                                        {
+                                          type: "string",
+                                          const: "replace",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "add",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "accumulate",
                                         },
                                       ],
                                     },
@@ -33017,6 +34443,26 @@ export const runtimeOperationContractData = [
                                       easing: {
                                         type: "string",
                                       },
+                                      composite: {
+                                        anyOf: [
+                                          {
+                                            type: "string",
+                                            const: "replace",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "add",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "accumulate",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "auto",
+                                          },
+                                        ],
+                                      },
                                       styles: {
                                         type: "object",
                                         propertyNames: {
@@ -33053,6 +34499,26 @@ export const runtimeOperationContractData = [
                                         {
                                           type: "string",
                                           const: "both",
+                                        },
+                                      ],
+                                    },
+                                    direction: {
+                                      anyOf: [
+                                        {
+                                          type: "string",
+                                          const: "normal",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "reverse",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "alternate",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "alternate-reverse",
                                         },
                                       ],
                                     },
@@ -33140,6 +34606,48 @@ export const runtimeOperationContractData = [
                                         },
                                       ],
                                     },
+                                    endDelay: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unit",
+                                            },
+                                            value: {
+                                              type: "number",
+                                            },
+                                            unit: {
+                                              anyOf: [
+                                                {
+                                                  type: "string",
+                                                  const: "ms",
+                                                },
+                                                {
+                                                  type: "string",
+                                                  const: "s",
+                                                },
+                                              ],
+                                            },
+                                          },
+                                          required: ["type", "value", "unit"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "var",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                      ],
+                                    },
                                     iterations: {
                                       anyOf: [
                                         {
@@ -33148,6 +34656,26 @@ export const runtimeOperationContractData = [
                                         {
                                           type: "string",
                                           const: "infinite",
+                                        },
+                                      ],
+                                    },
+                                    iterationStart: {
+                                      type: "number",
+                                      minimum: 0,
+                                    },
+                                    composite: {
+                                      anyOf: [
+                                        {
+                                          type: "string",
+                                          const: "replace",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "add",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "accumulate",
                                         },
                                       ],
                                     },
@@ -34686,6 +36214,26 @@ export const runtimeOperationContractData = [
                                       easing: {
                                         type: "string",
                                       },
+                                      composite: {
+                                        anyOf: [
+                                          {
+                                            type: "string",
+                                            const: "replace",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "add",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "accumulate",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "auto",
+                                          },
+                                        ],
+                                      },
                                       styles: {
                                         type: "object",
                                         propertyNames: {
@@ -34722,6 +36270,26 @@ export const runtimeOperationContractData = [
                                         {
                                           type: "string",
                                           const: "both",
+                                        },
+                                      ],
+                                    },
+                                    direction: {
+                                      anyOf: [
+                                        {
+                                          type: "string",
+                                          const: "normal",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "reverse",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "alternate",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "alternate-reverse",
                                         },
                                       ],
                                     },
@@ -34809,6 +36377,48 @@ export const runtimeOperationContractData = [
                                         },
                                       ],
                                     },
+                                    endDelay: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unit",
+                                            },
+                                            value: {
+                                              type: "number",
+                                            },
+                                            unit: {
+                                              anyOf: [
+                                                {
+                                                  type: "string",
+                                                  const: "ms",
+                                                },
+                                                {
+                                                  type: "string",
+                                                  const: "s",
+                                                },
+                                              ],
+                                            },
+                                          },
+                                          required: ["type", "value", "unit"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "var",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                      ],
+                                    },
                                     iterations: {
                                       anyOf: [
                                         {
@@ -34817,6 +36427,26 @@ export const runtimeOperationContractData = [
                                         {
                                           type: "string",
                                           const: "infinite",
+                                        },
+                                      ],
+                                    },
+                                    iterationStart: {
+                                      type: "number",
+                                      minimum: 0,
+                                    },
+                                    composite: {
+                                      anyOf: [
+                                        {
+                                          type: "string",
+                                          const: "replace",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "add",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "accumulate",
                                         },
                                       ],
                                     },
@@ -35386,6 +37016,26 @@ export const runtimeOperationContractData = [
                                       easing: {
                                         type: "string",
                                       },
+                                      composite: {
+                                        anyOf: [
+                                          {
+                                            type: "string",
+                                            const: "replace",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "add",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "accumulate",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "auto",
+                                          },
+                                        ],
+                                      },
                                       styles: {
                                         type: "object",
                                         propertyNames: {
@@ -35422,6 +37072,26 @@ export const runtimeOperationContractData = [
                                         {
                                           type: "string",
                                           const: "both",
+                                        },
+                                      ],
+                                    },
+                                    direction: {
+                                      anyOf: [
+                                        {
+                                          type: "string",
+                                          const: "normal",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "reverse",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "alternate",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "alternate-reverse",
                                         },
                                       ],
                                     },
@@ -35509,6 +37179,48 @@ export const runtimeOperationContractData = [
                                         },
                                       ],
                                     },
+                                    endDelay: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unit",
+                                            },
+                                            value: {
+                                              type: "number",
+                                            },
+                                            unit: {
+                                              anyOf: [
+                                                {
+                                                  type: "string",
+                                                  const: "ms",
+                                                },
+                                                {
+                                                  type: "string",
+                                                  const: "s",
+                                                },
+                                              ],
+                                            },
+                                          },
+                                          required: ["type", "value", "unit"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "var",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                      ],
+                                    },
                                     iterations: {
                                       anyOf: [
                                         {
@@ -35517,6 +37229,26 @@ export const runtimeOperationContractData = [
                                         {
                                           type: "string",
                                           const: "infinite",
+                                        },
+                                      ],
+                                    },
+                                    iterationStart: {
+                                      type: "number",
+                                      minimum: 0,
+                                    },
+                                    composite: {
+                                      anyOf: [
+                                        {
+                                          type: "string",
+                                          const: "replace",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "add",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "accumulate",
                                         },
                                       ],
                                     },
@@ -44044,6 +45776,26 @@ export const runtimeOperationContractData = [
                                                   easing: {
                                                     type: "string",
                                                   },
+                                                  composite: {
+                                                    anyOf: [
+                                                      {
+                                                        type: "string",
+                                                        const: "replace",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "add",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "accumulate",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "auto",
+                                                      },
+                                                    ],
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -44080,6 +45832,27 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "both",
+                                                    },
+                                                  ],
+                                                },
+                                                direction: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "normal",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "reverse",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "alternate",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const:
+                                                        "alternate-reverse",
                                                     },
                                                   ],
                                                 },
@@ -44181,6 +45954,55 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                endDelay: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 iterations: {
                                                   anyOf: [
                                                     {
@@ -44189,6 +46011,26 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "infinite",
+                                                    },
+                                                  ],
+                                                },
+                                                iterationStart: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                composite: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "replace",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "add",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "accumulate",
                                                     },
                                                   ],
                                                 },
@@ -44782,6 +46624,26 @@ export const runtimeOperationContractData = [
                                                   easing: {
                                                     type: "string",
                                                   },
+                                                  composite: {
+                                                    anyOf: [
+                                                      {
+                                                        type: "string",
+                                                        const: "replace",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "add",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "accumulate",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "auto",
+                                                      },
+                                                    ],
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -44818,6 +46680,27 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "both",
+                                                    },
+                                                  ],
+                                                },
+                                                direction: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "normal",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "reverse",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "alternate",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const:
+                                                        "alternate-reverse",
                                                     },
                                                   ],
                                                 },
@@ -44919,6 +46802,55 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                endDelay: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 iterations: {
                                                   anyOf: [
                                                     {
@@ -44927,6 +46859,26 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "infinite",
+                                                    },
+                                                  ],
+                                                },
+                                                iterationStart: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                composite: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "replace",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "add",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "accumulate",
                                                     },
                                                   ],
                                                 },
@@ -47427,6 +49379,26 @@ export const runtimeOperationContractData = [
                                                   easing: {
                                                     type: "string",
                                                   },
+                                                  composite: {
+                                                    anyOf: [
+                                                      {
+                                                        type: "string",
+                                                        const: "replace",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "add",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "accumulate",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "auto",
+                                                      },
+                                                    ],
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -47463,6 +49435,27 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "both",
+                                                    },
+                                                  ],
+                                                },
+                                                direction: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "normal",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "reverse",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "alternate",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const:
+                                                        "alternate-reverse",
                                                     },
                                                   ],
                                                 },
@@ -47564,6 +49557,55 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                endDelay: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 iterations: {
                                                   anyOf: [
                                                     {
@@ -47572,6 +49614,26 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "infinite",
+                                                    },
+                                                  ],
+                                                },
+                                                iterationStart: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                composite: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "replace",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "add",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "accumulate",
                                                     },
                                                   ],
                                                 },
@@ -48165,6 +50227,26 @@ export const runtimeOperationContractData = [
                                                   easing: {
                                                     type: "string",
                                                   },
+                                                  composite: {
+                                                    anyOf: [
+                                                      {
+                                                        type: "string",
+                                                        const: "replace",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "add",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "accumulate",
+                                                      },
+                                                      {
+                                                        type: "string",
+                                                        const: "auto",
+                                                      },
+                                                    ],
+                                                  },
                                                   styles: {
                                                     type: "object",
                                                     propertyNames: {
@@ -48201,6 +50283,27 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "both",
+                                                    },
+                                                  ],
+                                                },
+                                                direction: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "normal",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "reverse",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "alternate",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const:
+                                                        "alternate-reverse",
                                                     },
                                                   ],
                                                 },
@@ -48302,6 +50405,55 @@ export const runtimeOperationContractData = [
                                                     },
                                                   ],
                                                 },
+                                                endDelay: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "unit",
+                                                        },
+                                                        value: {
+                                                          type: "number",
+                                                        },
+                                                        unit: {
+                                                          anyOf: [
+                                                            {
+                                                              type: "string",
+                                                              const: "ms",
+                                                            },
+                                                            {
+                                                              type: "string",
+                                                              const: "s",
+                                                            },
+                                                          ],
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                        "unit",
+                                                      ],
+                                                    },
+                                                    {
+                                                      type: "object",
+                                                      properties: {
+                                                        type: {
+                                                          type: "string",
+                                                          const: "var",
+                                                        },
+                                                        value: {
+                                                          type: "string",
+                                                        },
+                                                      },
+                                                      required: [
+                                                        "type",
+                                                        "value",
+                                                      ],
+                                                    },
+                                                  ],
+                                                },
                                                 iterations: {
                                                   anyOf: [
                                                     {
@@ -48310,6 +50462,26 @@ export const runtimeOperationContractData = [
                                                     {
                                                       type: "string",
                                                       const: "infinite",
+                                                    },
+                                                  ],
+                                                },
+                                                iterationStart: {
+                                                  type: "number",
+                                                  minimum: 0,
+                                                },
+                                                composite: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "replace",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "add",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "accumulate",
                                                     },
                                                   ],
                                                 },
@@ -54556,6 +56728,26 @@ export const runtimeOperationContractData = [
                                           easing: {
                                             type: "string",
                                           },
+                                          composite: {
+                                            anyOf: [
+                                              {
+                                                type: "string",
+                                                const: "replace",
+                                              },
+                                              {
+                                                type: "string",
+                                                const: "add",
+                                              },
+                                              {
+                                                type: "string",
+                                                const: "accumulate",
+                                              },
+                                              {
+                                                type: "string",
+                                                const: "auto",
+                                              },
+                                            ],
+                                          },
                                           styles: {
                                             type: "object",
                                             propertyNames: {
@@ -54592,6 +56784,26 @@ export const runtimeOperationContractData = [
                                             {
                                               type: "string",
                                               const: "both",
+                                            },
+                                          ],
+                                        },
+                                        direction: {
+                                          anyOf: [
+                                            {
+                                              type: "string",
+                                              const: "normal",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "reverse",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "alternate",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "alternate-reverse",
                                             },
                                           ],
                                         },
@@ -54687,6 +56899,52 @@ export const runtimeOperationContractData = [
                                             },
                                           ],
                                         },
+                                        endDelay: {
+                                          anyOf: [
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "unit",
+                                                },
+                                                value: {
+                                                  type: "number",
+                                                },
+                                                unit: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "ms",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "s",
+                                                    },
+                                                  ],
+                                                },
+                                              },
+                                              required: [
+                                                "type",
+                                                "value",
+                                                "unit",
+                                              ],
+                                            },
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "var",
+                                                },
+                                                value: {
+                                                  type: "string",
+                                                },
+                                              },
+                                              required: ["type", "value"],
+                                            },
+                                          ],
+                                        },
                                         iterations: {
                                           anyOf: [
                                             {
@@ -54695,6 +56953,26 @@ export const runtimeOperationContractData = [
                                             {
                                               type: "string",
                                               const: "infinite",
+                                            },
+                                          ],
+                                        },
+                                        iterationStart: {
+                                          type: "number",
+                                          minimum: 0,
+                                        },
+                                        composite: {
+                                          anyOf: [
+                                            {
+                                              type: "string",
+                                              const: "replace",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "add",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "accumulate",
                                             },
                                           ],
                                         },
@@ -55264,6 +57542,26 @@ export const runtimeOperationContractData = [
                                           easing: {
                                             type: "string",
                                           },
+                                          composite: {
+                                            anyOf: [
+                                              {
+                                                type: "string",
+                                                const: "replace",
+                                              },
+                                              {
+                                                type: "string",
+                                                const: "add",
+                                              },
+                                              {
+                                                type: "string",
+                                                const: "accumulate",
+                                              },
+                                              {
+                                                type: "string",
+                                                const: "auto",
+                                              },
+                                            ],
+                                          },
                                           styles: {
                                             type: "object",
                                             propertyNames: {
@@ -55300,6 +57598,26 @@ export const runtimeOperationContractData = [
                                             {
                                               type: "string",
                                               const: "both",
+                                            },
+                                          ],
+                                        },
+                                        direction: {
+                                          anyOf: [
+                                            {
+                                              type: "string",
+                                              const: "normal",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "reverse",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "alternate",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "alternate-reverse",
                                             },
                                           ],
                                         },
@@ -55395,6 +57713,52 @@ export const runtimeOperationContractData = [
                                             },
                                           ],
                                         },
+                                        endDelay: {
+                                          anyOf: [
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "unit",
+                                                },
+                                                value: {
+                                                  type: "number",
+                                                },
+                                                unit: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "ms",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "s",
+                                                    },
+                                                  ],
+                                                },
+                                              },
+                                              required: [
+                                                "type",
+                                                "value",
+                                                "unit",
+                                              ],
+                                            },
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "var",
+                                                },
+                                                value: {
+                                                  type: "string",
+                                                },
+                                              },
+                                              required: ["type", "value"],
+                                            },
+                                          ],
+                                        },
                                         iterations: {
                                           anyOf: [
                                             {
@@ -55403,6 +57767,26 @@ export const runtimeOperationContractData = [
                                             {
                                               type: "string",
                                               const: "infinite",
+                                            },
+                                          ],
+                                        },
+                                        iterationStart: {
+                                          type: "number",
+                                          minimum: 0,
+                                        },
+                                        composite: {
+                                          anyOf: [
+                                            {
+                                              type: "string",
+                                              const: "replace",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "add",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "accumulate",
                                             },
                                           ],
                                         },
@@ -60588,6 +62972,26 @@ export const runtimeOperationContractData = [
                                           easing: {
                                             type: "string",
                                           },
+                                          composite: {
+                                            anyOf: [
+                                              {
+                                                type: "string",
+                                                const: "replace",
+                                              },
+                                              {
+                                                type: "string",
+                                                const: "add",
+                                              },
+                                              {
+                                                type: "string",
+                                                const: "accumulate",
+                                              },
+                                              {
+                                                type: "string",
+                                                const: "auto",
+                                              },
+                                            ],
+                                          },
                                           styles: {
                                             type: "object",
                                             propertyNames: {
@@ -60624,6 +63028,26 @@ export const runtimeOperationContractData = [
                                             {
                                               type: "string",
                                               const: "both",
+                                            },
+                                          ],
+                                        },
+                                        direction: {
+                                          anyOf: [
+                                            {
+                                              type: "string",
+                                              const: "normal",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "reverse",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "alternate",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "alternate-reverse",
                                             },
                                           ],
                                         },
@@ -60719,6 +63143,52 @@ export const runtimeOperationContractData = [
                                             },
                                           ],
                                         },
+                                        endDelay: {
+                                          anyOf: [
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "unit",
+                                                },
+                                                value: {
+                                                  type: "number",
+                                                },
+                                                unit: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "ms",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "s",
+                                                    },
+                                                  ],
+                                                },
+                                              },
+                                              required: [
+                                                "type",
+                                                "value",
+                                                "unit",
+                                              ],
+                                            },
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "var",
+                                                },
+                                                value: {
+                                                  type: "string",
+                                                },
+                                              },
+                                              required: ["type", "value"],
+                                            },
+                                          ],
+                                        },
                                         iterations: {
                                           anyOf: [
                                             {
@@ -60727,6 +63197,26 @@ export const runtimeOperationContractData = [
                                             {
                                               type: "string",
                                               const: "infinite",
+                                            },
+                                          ],
+                                        },
+                                        iterationStart: {
+                                          type: "number",
+                                          minimum: 0,
+                                        },
+                                        composite: {
+                                          anyOf: [
+                                            {
+                                              type: "string",
+                                              const: "replace",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "add",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "accumulate",
                                             },
                                           ],
                                         },
@@ -61296,6 +63786,26 @@ export const runtimeOperationContractData = [
                                           easing: {
                                             type: "string",
                                           },
+                                          composite: {
+                                            anyOf: [
+                                              {
+                                                type: "string",
+                                                const: "replace",
+                                              },
+                                              {
+                                                type: "string",
+                                                const: "add",
+                                              },
+                                              {
+                                                type: "string",
+                                                const: "accumulate",
+                                              },
+                                              {
+                                                type: "string",
+                                                const: "auto",
+                                              },
+                                            ],
+                                          },
                                           styles: {
                                             type: "object",
                                             propertyNames: {
@@ -61332,6 +63842,26 @@ export const runtimeOperationContractData = [
                                             {
                                               type: "string",
                                               const: "both",
+                                            },
+                                          ],
+                                        },
+                                        direction: {
+                                          anyOf: [
+                                            {
+                                              type: "string",
+                                              const: "normal",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "reverse",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "alternate",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "alternate-reverse",
                                             },
                                           ],
                                         },
@@ -61427,6 +63957,52 @@ export const runtimeOperationContractData = [
                                             },
                                           ],
                                         },
+                                        endDelay: {
+                                          anyOf: [
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "unit",
+                                                },
+                                                value: {
+                                                  type: "number",
+                                                },
+                                                unit: {
+                                                  anyOf: [
+                                                    {
+                                                      type: "string",
+                                                      const: "ms",
+                                                    },
+                                                    {
+                                                      type: "string",
+                                                      const: "s",
+                                                    },
+                                                  ],
+                                                },
+                                              },
+                                              required: [
+                                                "type",
+                                                "value",
+                                                "unit",
+                                              ],
+                                            },
+                                            {
+                                              type: "object",
+                                              properties: {
+                                                type: {
+                                                  type: "string",
+                                                  const: "var",
+                                                },
+                                                value: {
+                                                  type: "string",
+                                                },
+                                              },
+                                              required: ["type", "value"],
+                                            },
+                                          ],
+                                        },
                                         iterations: {
                                           anyOf: [
                                             {
@@ -61435,6 +64011,26 @@ export const runtimeOperationContractData = [
                                             {
                                               type: "string",
                                               const: "infinite",
+                                            },
+                                          ],
+                                        },
+                                        iterationStart: {
+                                          type: "number",
+                                          minimum: 0,
+                                        },
+                                        composite: {
+                                          anyOf: [
+                                            {
+                                              type: "string",
+                                              const: "replace",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "add",
+                                            },
+                                            {
+                                              type: "string",
+                                              const: "accumulate",
                                             },
                                           ],
                                         },
@@ -66859,6 +69455,26 @@ export const runtimeOperationContractData = [
                                       easing: {
                                         type: "string",
                                       },
+                                      composite: {
+                                        anyOf: [
+                                          {
+                                            type: "string",
+                                            const: "replace",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "add",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "accumulate",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "auto",
+                                          },
+                                        ],
+                                      },
                                       styles: {
                                         type: "object",
                                         propertyNames: {
@@ -66911,6 +69527,26 @@ export const runtimeOperationContractData = [
                                         {
                                           type: "string",
                                           const: "both",
+                                        },
+                                      ],
+                                    },
+                                    direction: {
+                                      anyOf: [
+                                        {
+                                          type: "string",
+                                          const: "normal",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "reverse",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "alternate",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "alternate-reverse",
                                         },
                                       ],
                                     },
@@ -66998,6 +69634,48 @@ export const runtimeOperationContractData = [
                                         },
                                       ],
                                     },
+                                    endDelay: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unit",
+                                            },
+                                            value: {
+                                              type: "number",
+                                            },
+                                            unit: {
+                                              anyOf: [
+                                                {
+                                                  type: "string",
+                                                  const: "ms",
+                                                },
+                                                {
+                                                  type: "string",
+                                                  const: "s",
+                                                },
+                                              ],
+                                            },
+                                          },
+                                          required: ["type", "value", "unit"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "var",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                      ],
+                                    },
                                     iterations: {
                                       anyOf: [
                                         {
@@ -67006,6 +69684,26 @@ export const runtimeOperationContractData = [
                                         {
                                           type: "string",
                                           const: "infinite",
+                                        },
+                                      ],
+                                    },
+                                    iterationStart: {
+                                      type: "number",
+                                      minimum: 0,
+                                    },
+                                    composite: {
+                                      anyOf: [
+                                        {
+                                          type: "string",
+                                          const: "replace",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "add",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "accumulate",
                                         },
                                       ],
                                     },
@@ -67573,6 +70271,26 @@ export const runtimeOperationContractData = [
                                       easing: {
                                         type: "string",
                                       },
+                                      composite: {
+                                        anyOf: [
+                                          {
+                                            type: "string",
+                                            const: "replace",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "add",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "accumulate",
+                                          },
+                                          {
+                                            type: "string",
+                                            const: "auto",
+                                          },
+                                        ],
+                                      },
                                       styles: {
                                         type: "object",
                                         propertyNames: {
@@ -67625,6 +70343,26 @@ export const runtimeOperationContractData = [
                                         {
                                           type: "string",
                                           const: "both",
+                                        },
+                                      ],
+                                    },
+                                    direction: {
+                                      anyOf: [
+                                        {
+                                          type: "string",
+                                          const: "normal",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "reverse",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "alternate",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "alternate-reverse",
                                         },
                                       ],
                                     },
@@ -67712,6 +70450,48 @@ export const runtimeOperationContractData = [
                                         },
                                       ],
                                     },
+                                    endDelay: {
+                                      anyOf: [
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "unit",
+                                            },
+                                            value: {
+                                              type: "number",
+                                            },
+                                            unit: {
+                                              anyOf: [
+                                                {
+                                                  type: "string",
+                                                  const: "ms",
+                                                },
+                                                {
+                                                  type: "string",
+                                                  const: "s",
+                                                },
+                                              ],
+                                            },
+                                          },
+                                          required: ["type", "value", "unit"],
+                                        },
+                                        {
+                                          type: "object",
+                                          properties: {
+                                            type: {
+                                              type: "string",
+                                              const: "var",
+                                            },
+                                            value: {
+                                              type: "string",
+                                            },
+                                          },
+                                          required: ["type", "value"],
+                                        },
+                                      ],
+                                    },
                                     iterations: {
                                       anyOf: [
                                         {
@@ -67720,6 +70500,26 @@ export const runtimeOperationContractData = [
                                         {
                                           type: "string",
                                           const: "infinite",
+                                        },
+                                      ],
+                                    },
+                                    iterationStart: {
+                                      type: "number",
+                                      minimum: 0,
+                                    },
+                                    composite: {
+                                      anyOf: [
+                                        {
+                                          type: "string",
+                                          const: "replace",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "add",
+                                        },
+                                        {
+                                          type: "string",
+                                          const: "accumulate",
                                         },
                                       ],
                                     },

@@ -1677,6 +1677,118 @@ describe("updateProps", () => {
     });
   });
 
+  test("persists and validates WAAPI direction, endDelay, iterationStart, and timing/keyframe composite via propUpdatesInput", () => {
+    const animInstance: Instance = {
+      type: "instance",
+      id: "anim-waapi-id",
+      component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+      children: [],
+    };
+    const state = {
+      instances: new Map([[animInstance.id, animInstance]]),
+      props: new Map(),
+    };
+
+    const parsedInput = propUpdatesInput.parse({
+      updates: [
+        {
+          instanceId: animInstance.id,
+          name: "action",
+          type: "animationAction",
+          value: {
+            type: "view",
+            animations: [
+              {
+                timing: {
+                  duration: { type: "unit", value: 600, unit: "ms" },
+                  endDelay: { type: "unit", value: 150, unit: "ms" },
+                  direction: "alternate",
+                  iterationStart: 1.5,
+                  iterations: 2,
+                  composite: "add",
+                },
+                keyframes: [
+                  {
+                    offset: 0,
+                    easing: "ease-in",
+                    composite: "replace",
+                    styles: { opacity: "0" },
+                  },
+                  {
+                    offset: 1,
+                    composite: "accumulate",
+                    styles: { opacity: "1" },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    const mutation = updateProps(state, parsedInput, {
+      createId: () => "prop-waapi-1",
+    });
+    const saved = (
+      mutation.payload[0]?.patches[0] as {
+        value?: Extract<Prop, { type: "animationAction" }>;
+      }
+    )?.value?.value;
+    expect(saved?.animations[0]?.timing).toEqual({
+      duration: { type: "unit", value: 600, unit: "ms" },
+      endDelay: { type: "unit", value: 150, unit: "ms" },
+      direction: "alternate",
+      iterationStart: 1.5,
+      iterations: 2,
+      composite: "add",
+    });
+    expect(saved?.animations[0]?.keyframes[0]?.composite).toBe("replace");
+    expect(saved?.animations[0]?.keyframes[1]?.composite).toBe("accumulate");
+
+    expect(
+      propUpdatesInput.safeParse({
+        updates: [
+          {
+            instanceId: animInstance.id,
+            name: "action",
+            type: "animationAction",
+            value: {
+              type: "view",
+              animations: [
+                {
+                  timing: { iterationStart: -1 },
+                  keyframes: [],
+                },
+              ],
+            },
+          },
+        ],
+      }).success
+    ).toBe(false);
+
+    expect(
+      propUpdatesInput.safeParse({
+        updates: [
+          {
+            instanceId: animInstance.id,
+            name: "action",
+            type: "animationAction",
+            value: {
+              type: "view",
+              animations: [
+                {
+                  timing: { composite: "auto" },
+                  keyframes: [],
+                },
+              ],
+            },
+          },
+        ],
+      }).success
+    ).toBe(false);
+  });
+
   test("rejects invalid HtmlEmbed code updates", () => {
     const htmlEmbed: Instance = {
       type: "instance",

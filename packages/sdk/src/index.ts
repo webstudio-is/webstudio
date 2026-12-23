@@ -87,11 +87,17 @@ export type {
   InsetUnitValue,
   DurationUnitValue,
   IterationsUnitValue,
+  AnimationDirection,
+  CompositeOperation,
+  KeyframeCompositeOperation,
   TimeUnit,
 } from "./schema/animation-schema";
 
 export {
   animationAction,
+  animationDirection,
+  compositeOperation,
+  keyframeCompositeOperation,
   createAnimationActionInput,
   collectKeyframeNamesInAnimationAction,
   countKeyframeReferencesInAnimationAction,
@@ -103,6 +109,9 @@ export {
   insetUnitValue,
   durationUnitValue,
   RANGE_UNITS,
+  ANIMATION_DIRECTIONS,
+  COMPOSITE_OPERATIONS,
+  KEYFRAME_COMPOSITE_OPERATIONS,
 } from "./schema/animation-schema";
 
 export * from "./managed-form-error-slot";

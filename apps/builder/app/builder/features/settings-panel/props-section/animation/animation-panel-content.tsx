@@ -1,8 +1,18 @@
-import { useState, type ReactNode } from "react";
+import {
+  forwardRef,
+  useId,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import {
   Box,
+  FloatingPanel,
   Grid,
+  IconButton,
   InputField,
+  Label,
+  PanelContent,
   ScrollArea,
   Select,
   theme,
@@ -13,6 +23,8 @@ import {
 } from "@webstudio-is/design-system";
 
 import {
+  ANIMATION_DIRECTIONS,
+  COMPOSITE_OPERATIONS,
   type DurationUnitValue,
   durationUnitValue,
   type RangeUnitValue,
@@ -31,7 +43,6 @@ import {
   EasingInput,
   ValidatedCssValueInput,
 } from "~/builder/features/style-panel/shared/keyframes/easing-input";
-import { humanizeString } from "~/shared/string-utils";
 
 import {
   EllipsesIcon,
@@ -133,9 +144,17 @@ const RangeValueInput = ({
 );
 
 const DurationInput = ({
+  id,
+  ariaLabel,
+  disabled,
+  placeholder,
   value,
   onChange,
 }: {
+  id?: string;
+  ariaLabel?: string;
+  disabled?: boolean;
+  placeholder?: string;
   value: DurationUnitValue | undefined;
   onChange: (
     value: DurationUnitValue | undefined,
@@ -143,6 +162,10 @@ const DurationInput = ({
   ) => void;
 }) => (
   <ValidatedCssValueInput
+    id={id}
+    aria-label={ariaLabel}
+    disabled={disabled}
+    placeholder={placeholder}
     value={value}
     property="animation-duration"
     onValidate={(styleValue, rawValue) => {
@@ -157,6 +180,263 @@ const DurationInput = ({
     onChange={onChange}
   />
 );
+
+const IterationStartInput = ({
+  id,
+  value,
+  onChange,
+}: {
+  id?: string;
+  value: number | undefined;
+  onChange: (value: number | undefined, isEphemeral: boolean) => void;
+}) => {
+  const styleValue: StyleValue | undefined =
+    value === undefined ? undefined : { type: "unit", value, unit: "number" };
+
+  return (
+    <ValidatedCssValueInput
+      id={id}
+      aria-label="Iteration start"
+      value={styleValue}
+      placeholder="0"
+      property="animation-iteration-count"
+      getOptions={() => []}
+      onValidate={(parsedStyleValue, rawValue) => {
+        if (rawValue.trim() === "") {
+          return { success: true, data: undefined };
+        }
+        if (
+          parsedStyleValue.type === "unit" &&
+          parsedStyleValue.unit === "number" &&
+          Number.isFinite(parsedStyleValue.value) &&
+          parsedStyleValue.value >= 0
+        ) {
+          return {
+            success: true,
+            data:
+              parsedStyleValue.value === 0 ? undefined : parsedStyleValue.value,
+          };
+        }
+        return { success: false };
+      }}
+      onChange={onChange}
+    />
+  );
+};
+
+const hasCustomAnimationSettings = (
+  timing: (ScrollAnimation | ViewAnimation)["timing"]
+) =>
+  timing.direction !== undefined ||
+  timing.endDelay !== undefined ||
+  timing.iterationStart !== undefined ||
+  timing.composite !== undefined;
+
+const AnimationSettingsTriggerButton = forwardRef<
+  HTMLButtonElement,
+  Omit<ComponentProps<typeof IconButton>, "value" | "onChange"> & {
+    value: ScrollAnimation | ViewAnimation;
+    onReset: () => void;
+  }
+>(({ value, onReset, ...props }, ref) => (
+  <Tooltip content="Animation settings">
+    <IconButton
+      aria-label="Animation settings"
+      {...props}
+      ref={ref}
+      variant={hasCustomAnimationSettings(value.timing) ? "local" : "default"}
+      onClick={(event) => {
+        if (event.altKey) {
+          onReset();
+          return;
+        }
+        props.onClick?.(event);
+      }}
+    >
+      <EllipsesIcon />
+    </IconButton>
+  </Tooltip>
+));
+
+const createAnimationChangeHandler = (
+  type: AnimationPanelContentProps["type"],
+  onChange: AnimationPanelContentProps["onChange"]
+) => {
+  const animationSchema = type === "scroll" ? scrollAnimation : viewAnimation;
+  return (rawValue: unknown, isEphemeral: boolean) => {
+    if (rawValue === undefined) {
+      onChange(undefined, true);
+      return;
+    }
+
+    const parsedValue = animationSchema.safeParse(rawValue);
+    if (parsedValue.success) {
+      onChange(parsedValue.data, isEphemeral);
+      return;
+    }
+
+    console.error(parsedValue.error.format());
+    toast.error("Animation schema is incompatible, try fix");
+  };
+};
+
+export const AnimationSettingsPopover = ({
+  type,
+  value,
+  onChange,
+}: AnimationPanelContentProps) => {
+  const directionId = useId();
+  const endDelayId = useId();
+  const iterationStartId = useId();
+  const compositeId = useId();
+  const isEndDelayEnabled =
+    value.timing.duration !== undefined &&
+    (value.timing.duration.type !== "unit" ||
+      Number.isFinite(value.timing.duration.value));
+  const handleChange = createAnimationChangeHandler(type, onChange);
+
+  const updateTimingField = <
+    Key extends "direction" | "endDelay" | "iterationStart" | "composite",
+  >(
+    key: Key,
+    nextValue: (ScrollAnimation | ViewAnimation)["timing"][Key] | undefined,
+    isEphemeral: boolean
+  ) => {
+    if (nextValue === undefined && isEphemeral) {
+      handleChange(undefined, true);
+      return;
+    }
+    if (nextValue === undefined) {
+      const nextTiming = { ...value.timing };
+      delete nextTiming[key];
+      handleChange({ ...value, timing: nextTiming }, isEphemeral);
+      return;
+    }
+    handleChange(
+      { ...value, timing: { ...value.timing, [key]: nextValue } },
+      isEphemeral
+    );
+  };
+
+  const resetSettings = () => {
+    const {
+      direction: _direction,
+      endDelay: _endDelay,
+      iterationStart: _iterationStart,
+      composite: _composite,
+      ...restTiming
+    } = value.timing;
+    handleChange({ ...value, timing: restTiming }, false);
+  };
+
+  return (
+    <FloatingPanel
+      title="Animation settings"
+      placement="bottom-within"
+      onInteractOutside={(event) => {
+        const originalEvent = event.detail.originalEvent;
+        if (
+          originalEvent.target instanceof Element &&
+          originalEvent.target.closest('[role="listbox"]') !== null
+        ) {
+          event.preventDefault();
+        }
+      }}
+      content={
+        <PanelContent as={Grid} gap={2}>
+          <Grid gap={1} align="center" columns={2}>
+            <Label htmlFor={directionId}>Direction</Label>
+            <Select
+              id={directionId}
+              aria-label="Direction"
+              options={ANIMATION_DIRECTIONS}
+              value={value.timing.direction ?? "normal"}
+              onItemHighlight={(direction) => {
+                if (direction === undefined) {
+                  handleChange(undefined, true);
+                  return;
+                }
+                updateTimingField(
+                  "direction",
+                  direction === "normal" ? undefined : direction,
+                  true
+                );
+              }}
+              onChange={(direction) => {
+                updateTimingField(
+                  "direction",
+                  direction === "normal" ? undefined : direction,
+                  false
+                );
+              }}
+            />
+          </Grid>
+
+          <Grid gap={1} align="center" columns={2}>
+            <FieldLabel htmlFor={endDelayId} description="Requires a duration.">
+              End delay
+            </FieldLabel>
+            <DurationInput
+              id={endDelayId}
+              ariaLabel="End delay"
+              placeholder="0ms"
+              disabled={!isEndDelayEnabled}
+              value={value.timing.endDelay}
+              onChange={(endDelay, isEphemeral) => {
+                updateTimingField("endDelay", endDelay, isEphemeral);
+              }}
+            />
+          </Grid>
+
+          <Grid gap={1} align="center" columns={2}>
+            <Label htmlFor={iterationStartId}>Iteration start</Label>
+            <IterationStartInput
+              id={iterationStartId}
+              value={value.timing.iterationStart}
+              onChange={(iterationStart, isEphemeral) => {
+                updateTimingField(
+                  "iterationStart",
+                  iterationStart,
+                  isEphemeral
+                );
+              }}
+            />
+          </Grid>
+
+          <Grid gap={1} align="center" columns={2}>
+            <Label htmlFor={compositeId}>Composite</Label>
+            <Select
+              id={compositeId}
+              aria-label="Composite"
+              options={COMPOSITE_OPERATIONS}
+              value={value.timing.composite ?? "replace"}
+              onItemHighlight={(composite) => {
+                if (composite === undefined) {
+                  handleChange(undefined, true);
+                  return;
+                }
+                updateTimingField(
+                  "composite",
+                  composite === "replace" ? undefined : composite,
+                  true
+                );
+              }}
+              onChange={(composite) => {
+                updateTimingField(
+                  "composite",
+                  composite === "replace" ? undefined : composite,
+                  false
+                );
+              }}
+            />
+          </Grid>
+        </PanelContent>
+      }
+    >
+      <AnimationSettingsTriggerButton value={value} onReset={resetSettings} />
+    </FloatingPanel>
+  );
+};
 
 const IterationsInput = ({
   value,
@@ -356,24 +636,7 @@ export const AnimationPanelContent = ({
   const isRangeStartEnabled = value.timing.delay === undefined;
   const isIterationsEnabled = value.timing.duration !== undefined;
 
-  const animation = isScrollAnimation ? scrollAnimation : viewAnimation;
-
-  const handleChange = (rawValue: unknown, isEphemeral: boolean) => {
-    if (rawValue === undefined) {
-      onChange(undefined, true);
-      return;
-    }
-
-    const parsedValue = animation.safeParse(rawValue);
-
-    if (parsedValue.success) {
-      onChange(parsedValue.data, isEphemeral);
-      return;
-    }
-
-    console.error(parsedValue.error.format());
-    toast.error("Animation schema is incompatible, try fix");
-  };
+  const handleChange = createAnimationChangeHandler(type, onChange);
 
   // Flex is used to allow the Keyframes to overflow without setting
   // gridTemplateRows: auto auto 1fr
@@ -426,7 +689,6 @@ export const AnimationPanelContent = ({
 
         <Select
           options={fillModeNames}
-          getLabel={humanizeString}
           value={value.timing.fill ?? fillModeNames[0]}
           onItemHighlight={(fillModeName) => {
             if (fillModeName === undefined) {
@@ -582,7 +844,6 @@ export const AnimationPanelContent = ({
               <Select
                 disabled={!isRangeEndEnabled}
                 options={timelineRangeNames}
-                getLabel={humanizeString}
                 value={value.timing.rangeEnd?.[0] ?? timelineRangeNames[0]!}
                 getDescription={(timelineRangeName: string) => (
                   <Box
@@ -744,7 +1005,6 @@ export const AnimationPanelContent = ({
               <Select
                 disabled={!isRangeStartEnabled}
                 options={timelineRangeNames}
-                getLabel={humanizeString}
                 value={value.timing.rangeStart?.[0] ?? timelineRangeNames[0]!}
                 getDescription={(timelineRangeName: string) => (
                   <Box
@@ -942,6 +1202,7 @@ export const AnimationPanelContent = ({
         <Keyframes
           value={value.keyframes}
           showEasing
+          showComposite
           getCssVars={() => $cssVarsMap.get()}
           getAvailableVariables={() => $availableVariables.get()}
           getAvailableUnitVariables={() => $availableUnitVariables.get()}

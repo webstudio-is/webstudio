@@ -4,7 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { userEvent } from "@vitest/browser/context";
 import { TooltipProvider } from "@webstudio-is/design-system";
-import type { AnimationKeyframe, ViewAnimation } from "@webstudio-is/sdk";
+import type {
+  AnimationKeyframe,
+  ScrollAnimation,
+  ViewAnimation,
+} from "@webstudio-is/sdk";
 import { getStyleDeclKey, ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
 import {
   $breakpoints,
@@ -13,7 +17,10 @@ import {
   $styles,
 } from "~/shared/sync/data-stores";
 import { Keyframes } from "~/builder/features/style-panel/shared/keyframes/animation-keyframes";
-import { AnimationPanelContent } from "./animation-panel-content";
+import {
+  AnimationPanelContent,
+  AnimationSettingsPopover,
+} from "./animation-panel-content";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -655,5 +662,617 @@ describe("Animation Group keyframe easing UI", () => {
 
     expect(committed.at(-1)?.keyframeName).toBeUndefined();
     expect(findListItemByLabel("0%")).toBeDefined();
+  });
+
+  test("renders per-keyframe Composite directly after Easing, keeps it on final stop, omits auto default, and hides it when showComposite is false", async () => {
+    const committed: ViewAnimation[] = [];
+    const Harness = () => {
+      const [animation, setAnimation] = useState<ViewAnimation>({
+        name: "Compose",
+        timing: { fill: "both" },
+        keyframes: [
+          { offset: 0, styles: {} },
+          { offset: 1, styles: {} },
+        ],
+      });
+      return (
+        <TooltipProvider>
+          <AnimationPanelContent
+            type="view"
+            value={animation}
+            onChange={(next, isEphemeral) => {
+              if (next === undefined || isEphemeral) {
+                return;
+              }
+              const nextView = next as ViewAnimation;
+              committed.push(nextView);
+              setAnimation(nextView);
+            }}
+          />
+        </TooltipProvider>
+      );
+    };
+
+    act(() => {
+      root.render(<Harness />);
+    });
+
+    // Non-final stop (0%): Offset -> Easing -> Composite
+    await clickStop("0%");
+    const firstDialog = getOpenKeyframeDialog();
+    expect(firstDialog).toBeDefined();
+    const firstLabels = Array.from(firstDialog!.querySelectorAll("label")).map(
+      (label) => label.textContent?.trim()
+    );
+    const easingIdx = firstLabels.indexOf("Easing");
+    const compositeIdx = firstLabels.indexOf("Composite");
+    expect(easingIdx).toBeGreaterThan(-1);
+    expect(compositeIdx).toBe(easingIdx + 1);
+
+    const firstCompositeTrigger = firstDialog!.querySelector<HTMLButtonElement>(
+      'button[aria-label="Composite"]'
+    );
+    expect(firstCompositeTrigger).not.toBeNull();
+    expect(firstCompositeTrigger!.textContent?.trim()).toBe("auto");
+
+    await act(async () => {
+      await userEvent.click(firstCompositeTrigger!);
+    });
+    const addOption = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]')
+    ).find((el) => el.textContent?.trim() === "add");
+    expect(addOption).toBeDefined();
+    await act(async () => {
+      await userEvent.click(addOption!);
+    });
+    expect(committed.at(-1)?.keyframes[0].composite).toBe("add");
+
+    // Selecting auto omits composite
+    await act(async () => {
+      await userEvent.click(firstCompositeTrigger!);
+    });
+    const autoOption = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]')
+    ).find((el) => el.textContent?.trim() === "auto");
+    expect(autoOption).toBeDefined();
+    await act(async () => {
+      await userEvent.click(autoOption!);
+    });
+    expect("composite" in (committed.at(-1)?.keyframes[0] ?? {})).toBe(false);
+
+    // Final stop (100%): Easing is hidden, Composite is still available
+    await clickStop("0%");
+    await clickStop("100%");
+    const finalDialog = getOpenKeyframeDialog();
+    expect(finalDialog).toBeDefined();
+    expect(
+      finalDialog!.querySelector<HTMLInputElement>('input[aria-label="Easing"]')
+    ).toBeNull();
+    const finalCompositeTrigger = finalDialog!.querySelector<HTMLButtonElement>(
+      'button[aria-label="Composite"]'
+    );
+    expect(finalCompositeTrigger).not.toBeNull();
+    await act(async () => {
+      await userEvent.click(finalCompositeTrigger!);
+    });
+    const accumulateOption = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]')
+    ).find((el) => el.textContent?.trim() === "accumulate");
+    expect(accumulateOption).toBeDefined();
+    await act(async () => {
+      await userEvent.click(accumulateOption!);
+    });
+    expect(committed.at(-1)?.keyframes[1].composite).toBe("accumulate");
+
+    // Global Root Keyframes editor (showComposite omitted/false) must not show Composite
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <Keyframes
+            value={[
+              { offset: 0, styles: {} },
+              { offset: 1, styles: {} },
+            ]}
+            getCssVars={() => new Map()}
+            getAvailableVariables={() => []}
+            getAvailableUnitVariables={() => []}
+            onChange={() => {}}
+          />
+        </TooltipProvider>
+      );
+    });
+    await clickStop("0%");
+    const globalDialog = getOpenKeyframeDialog();
+    expect(globalDialog).toBeDefined();
+    expect(
+      globalDialog!.querySelector('button[aria-label="Composite"]')
+    ).toBeNull();
+  });
+
+  test("opens per-animation Animation settings header popover with Direction, End delay, Iteration start, and Composite", async () => {
+    const { AnimationSection } = await import("./animation-section");
+    const committed: unknown[] = [];
+
+    const Harness = () => {
+      const [action, setAction] = useState({
+        type: "view" as const,
+        isPinned: false,
+        animations: [
+          {
+            name: "Fade",
+            timing: {},
+            keyframes: [
+              { offset: 0, styles: {} },
+              { offset: 1, styles: {} },
+            ],
+          },
+        ],
+      });
+      return (
+        <TooltipProvider>
+          <AnimationSection
+            animationAction={{
+              propName: "action",
+              prop: {
+                id: "prop-settings",
+                instanceId: "anim-1",
+                name: "action",
+                type: "animationAction",
+                value: action,
+              },
+              meta: {
+                control: "animationAction",
+                type: "animationAction",
+                required: false,
+              },
+            }}
+            isAnimationEnabled={() => true}
+            selectedBreakpointId="base"
+            onChange={(next, isEphemeral) => {
+              if (next !== undefined && !isEphemeral) {
+                committed.push(next);
+                setAction(next as typeof action);
+              }
+            }}
+          />
+        </TooltipProvider>
+      );
+    };
+
+    act(() => {
+      root.render(<Harness />);
+    });
+
+    // Open the per-animation panel
+    await clickStop("Fade");
+
+    const settingsButton = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Animation settings"]'
+    );
+    expect(settingsButton).not.toBeNull();
+
+    await act(async () => {
+      await userEvent.click(settingsButton!);
+    });
+    await flushAnimationFrame();
+
+    const settingsDialog = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="dialog"]')
+    ).find((dialog) => dialog.textContent?.includes("Animation settings"));
+    expect(settingsDialog).toBeDefined();
+
+    // Verify approved labels, 0ms End delay placeholder, disabled state when Duration is unset,
+    // and "Requires a duration." in the End delay label tooltip (not standalone text below the field)
+    expect(settingsDialog!.textContent).toContain("Direction");
+    expect(settingsDialog!.textContent).toContain("End delay");
+    expect(settingsDialog!.textContent).toContain("Iteration start");
+    expect(settingsDialog!.textContent).toContain("Composite");
+    expect(settingsDialog!.textContent).not.toContain("Requires a duration.");
+
+    const endDelayLabel = Array.from(
+      settingsDialog!.querySelectorAll<HTMLLabelElement>("label")
+    ).find((label) => label.textContent?.trim() === "End delay");
+    expect(endDelayLabel).toBeDefined();
+    await act(async () => {
+      await userEvent.click(endDelayLabel!);
+    });
+    const endDelayTooltip =
+      document.querySelector<HTMLElement>('[role="tooltip"]');
+    expect(endDelayTooltip?.textContent?.trim()).toBe("Requires a duration.");
+
+    const endDelayInput = settingsDialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="End delay"]'
+    );
+    expect(endDelayInput).not.toBeNull();
+    expect(endDelayInput!.placeholder).toBe("0ms");
+    expect(endDelayInput!.disabled).toBe(true);
+
+    // Change Direction to alternate-reverse without closing parent animation panel
+    const directionTrigger = settingsDialog!.querySelector<HTMLButtonElement>(
+      'button[aria-label="Direction"]'
+    );
+    expect(directionTrigger).not.toBeNull();
+    expect(directionTrigger!.textContent?.trim()).toBe("normal");
+    await act(async () => {
+      await userEvent.click(directionTrigger!);
+    });
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).map(
+        (el) => el.textContent?.trim()
+      )
+    ).toEqual(["normal", "reverse", "alternate", "alternate-reverse"]);
+    const altRevOption = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]')
+    ).find((el) => el.textContent?.trim() === "alternate-reverse");
+    expect(altRevOption).toBeDefined();
+    await act(async () => {
+      await userEvent.click(altRevOption!);
+    });
+    expect(
+      (committed.at(-1) as { animations: [{ timing: { direction?: string } }] })
+        ?.animations[0].timing.direction
+    ).toBe("alternate-reverse");
+
+    // Set Iteration start to 0.5
+    const iterationStartInput = settingsDialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Iteration start"]'
+    );
+    expect(iterationStartInput).not.toBeNull();
+    commitInput(iterationStartInput!, "0.5");
+    expect(
+      (
+        committed.at(-1) as {
+          animations: [{ timing: { iterationStart?: number } }];
+        }
+      )?.animations[0].timing.iterationStart
+    ).toBe(0.5);
+
+    // Set Composite to add
+    const compositeTrigger = settingsDialog!.querySelector<HTMLButtonElement>(
+      'button[aria-label="Composite"]'
+    );
+    expect(compositeTrigger).not.toBeNull();
+    expect(compositeTrigger!.textContent?.trim()).toBe("replace");
+    await act(async () => {
+      await userEvent.click(compositeTrigger!);
+    });
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).map(
+        (el) => el.textContent?.trim()
+      )
+    ).toEqual(["replace", "add", "accumulate"]);
+    const addOption = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]')
+    ).find((el) => el.textContent?.trim() === "add");
+    expect(addOption).toBeDefined();
+    await act(async () => {
+      await userEvent.click(addOption!);
+    });
+    expect(
+      (committed.at(-1) as { animations: [{ timing: { composite?: string } }] })
+        ?.animations[0].timing.composite
+    ).toBe("add");
+
+    // Parent animation panel is still open; set Duration so End delay becomes enabled
+    const animationDialog = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="dialog"]')
+    ).find((dialog) =>
+      dialog.querySelector('input[name="animation-duration"]')
+    );
+    expect(animationDialog).toBeDefined();
+    const durationInput = animationDialog!.querySelector<HTMLInputElement>(
+      'input[name="animation-duration"]'
+    );
+    expect(durationInput).not.toBeNull();
+    commitInput(durationInput!, "500ms");
+    await flushAnimationFrame();
+
+    // Re-open Animation settings popover now that Duration is set
+    const reopenedSettingsButton = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Animation settings"]'
+    );
+    expect(reopenedSettingsButton).not.toBeNull();
+    if (
+      Array.from(
+        document.querySelectorAll<HTMLElement>('[role="dialog"]')
+      ).some((dialog) => dialog.textContent?.includes("Animation settings")) ===
+      false
+    ) {
+      await act(async () => {
+        await userEvent.click(reopenedSettingsButton!);
+      });
+      await flushAnimationFrame();
+    }
+
+    const reopenedSettingsDialog = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="dialog"]')
+    ).find((dialog) => dialog.textContent?.includes("Animation settings"));
+    expect(reopenedSettingsDialog).toBeDefined();
+    expect(reopenedSettingsDialog!.textContent).not.toContain(
+      "Requires a duration."
+    );
+
+    const enabledEndDelayInput =
+      reopenedSettingsDialog!.querySelector<HTMLInputElement>(
+        'input[aria-label="End delay"]'
+      );
+    expect(enabledEndDelayInput).not.toBeNull();
+    expect(enabledEndDelayInput!.placeholder).toBe("0ms");
+    expect(enabledEndDelayInput!.disabled).toBe(false);
+    commitInput(enabledEndDelayInput!, "250ms");
+    expect(
+      (
+        committed.at(-1) as {
+          animations: [{ timing: { endDelay?: unknown } }];
+        }
+      )?.animations[0].timing.endDelay
+    ).toEqual({ type: "unit", value: 250, unit: "ms" });
+
+    // Clearing defaults omits direction, iterationStart, composite, endDelay
+    commitInput(enabledEndDelayInput!, "");
+    const reopenedIterationStartInput =
+      reopenedSettingsDialog!.querySelector<HTMLInputElement>(
+        'input[aria-label="Iteration start"]'
+      );
+    commitInput(reopenedIterationStartInput!, "0");
+    const reopenedDirectionTrigger =
+      reopenedSettingsDialog!.querySelector<HTMLButtonElement>(
+        'button[aria-label="Direction"]'
+      );
+    await act(async () => {
+      await userEvent.click(reopenedDirectionTrigger!);
+    });
+    const normalOption = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]')
+    ).find((el) => el.textContent?.trim() === "normal");
+    await act(async () => {
+      await userEvent.click(normalOption!);
+    });
+    const reopenedCompositeTrigger =
+      reopenedSettingsDialog!.querySelector<HTMLButtonElement>(
+        'button[aria-label="Composite"]'
+      );
+    await act(async () => {
+      await userEvent.click(reopenedCompositeTrigger!);
+    });
+    const replaceOption = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]')
+    ).find((el) => el.textContent?.trim() === "replace");
+    await act(async () => {
+      await userEvent.click(replaceOption!);
+    });
+
+    const finalTiming = (
+      committed.at(-1) as { animations: [{ timing: Record<string, unknown> }] }
+    )?.animations[0].timing;
+    expect("direction" in finalTiming).toBe(false);
+    expect("endDelay" in finalTiming).toBe(false);
+    expect("iterationStart" in finalTiming).toBe(false);
+    expect("composite" in finalTiming).toBe(false);
+  });
+
+  test("validates scroll animation settings with scrollAnimation schema and resets only popover fields on Alt+click", async () => {
+    const committed: ScrollAnimation[] = [];
+    const scrollValue: ScrollAnimation = {
+      name: "Parallax",
+      timing: {
+        rangeStart: ["start", { type: "unit", value: 10, unit: "%" }],
+        duration: { type: "unit", value: 400, unit: "ms" },
+        direction: "reverse",
+        endDelay: { type: "unit", value: 100, unit: "ms" },
+        iterationStart: 0.25,
+        composite: "accumulate",
+      },
+      keyframes: [
+        { offset: 0, styles: {} },
+        { offset: 1, styles: {} },
+      ],
+    };
+
+    const Harness = () => {
+      const [animation, setAnimation] = useState<ScrollAnimation>(scrollValue);
+      return (
+        <TooltipProvider>
+          <AnimationSettingsPopover
+            type="scroll"
+            value={animation}
+            onChange={(next, isEphemeral) => {
+              if (next === undefined || isEphemeral) {
+                return;
+              }
+              const nextScroll = next as ScrollAnimation;
+              committed.push(nextScroll);
+              setAnimation(nextScroll);
+            }}
+          />
+        </TooltipProvider>
+      );
+    };
+
+    act(() => {
+      root.render(<Harness />);
+    });
+
+    const settingsButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Animation settings"]'
+    );
+    expect(settingsButton).not.toBeNull();
+
+    // Open popover and update Direction on a scroll animation with scroll-only rangeStart ("start")
+    await act(async () => {
+      await userEvent.click(settingsButton!);
+    });
+    await flushAnimationFrame();
+
+    const directionTrigger = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Direction"]'
+    );
+    expect(directionTrigger).not.toBeNull();
+    await act(async () => {
+      await userEvent.click(directionTrigger!);
+    });
+    const alternateOption = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]')
+    ).find((el) => el.textContent?.trim() === "alternate");
+    expect(alternateOption).toBeDefined();
+    await act(async () => {
+      await userEvent.click(alternateOption!);
+    });
+
+    expect(committed.at(-1)?.timing).toEqual({
+      rangeStart: ["start", { type: "unit", value: 10, unit: "%" }],
+      duration: { type: "unit", value: 400, unit: "ms" },
+      direction: "alternate",
+      endDelay: { type: "unit", value: 100, unit: "ms" },
+      iterationStart: 0.25,
+      composite: "accumulate",
+    });
+
+    // Alt+click resets only Animation settings fields while preserving scroll rangeStart and duration
+    act(() => {
+      settingsButton!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, altKey: true })
+      );
+    });
+
+    expect(committed.at(-1)?.timing).toEqual({
+      rangeStart: ["start", { type: "unit", value: 10, unit: "%" }],
+      duration: { type: "unit", value: 400, unit: "ms" },
+    });
+  });
+
+  test("displays literal CSS and WAAPI values without capitalization across Fill Mode, Range, Type, and Scroll Source", async () => {
+    const { AnimationSection } = await import("./animation-section");
+
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <AnimationPanelContent
+            type="view"
+            value={{
+              name: "Fade",
+              timing: {
+                fill: "backwards",
+                rangeStart: [
+                  "entry-crossing",
+                  { type: "unit", value: 0, unit: "%" },
+                ],
+                rangeEnd: [
+                  "exit-crossing",
+                  { type: "unit", value: 100, unit: "%" },
+                ],
+              },
+              keyframes: [
+                { offset: 0, styles: {} },
+                { offset: 1, styles: {} },
+              ],
+            }}
+            onChange={() => {}}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    const selectTriggers = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[role="combobox"]')
+    );
+    const selectTexts = selectTriggers.map((button) =>
+      button.textContent?.trim()
+    );
+    expect(selectTexts).toContain("backwards");
+    expect(selectTexts).toContain("exit-crossing");
+    expect(selectTexts).toContain("entry-crossing");
+
+    const fillTrigger = selectTriggers.find(
+      (button) => button.textContent?.trim() === "backwards"
+    );
+    expect(fillTrigger).toBeDefined();
+    await act(async () => {
+      await userEvent.click(fillTrigger!);
+    });
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).map(
+        (el) => el.textContent?.trim()
+      )
+    ).toEqual(["both", "backwards", "forwards", "none"]);
+
+    await act(async () => {
+      await userEvent.keyboard("{Escape}");
+    });
+
+    const rangeEndTrigger = selectTriggers.find(
+      (button) => button.textContent?.trim() === "exit-crossing"
+    );
+    expect(rangeEndTrigger).toBeDefined();
+    await act(async () => {
+      await userEvent.click(rangeEndTrigger!);
+    });
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).map(
+        (el) => el.textContent?.trim()
+      )
+    ).toEqual([
+      "entry",
+      "exit",
+      "contain",
+      "cover",
+      "entry-crossing",
+      "exit-crossing",
+    ]);
+
+    await act(async () => {
+      await userEvent.keyboard("{Escape}");
+    });
+
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <AnimationSection
+            animationAction={{
+              propName: "action",
+              prop: {
+                id: "prop-scroll-config",
+                instanceId: "anim-1",
+                name: "action",
+                type: "animationAction",
+                value: {
+                  type: "scroll",
+                  source: "nearest",
+                  animations: [],
+                },
+              },
+              meta: {
+                control: "animationAction",
+                type: "animationAction",
+                required: false,
+              },
+            }}
+            isAnimationEnabled={() => true}
+            selectedBreakpointId="base"
+            onChange={() => {}}
+          />
+        </TooltipProvider>
+      );
+    });
+
+    const configButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Advanced transform options"]'
+    );
+    expect(configButton).not.toBeNull();
+    act(() => {
+      configButton!.click();
+    });
+    await flushAnimationFrame();
+
+    const configDialog = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="dialog"]')
+    ).find((dialog) => dialog.textContent?.includes("Advanced animation"));
+    expect(configDialog).toBeDefined();
+    const configTriggers = Array.from(
+      configDialog!.querySelectorAll<HTMLButtonElement>(
+        'button[role="combobox"]'
+      )
+    ).map((button) => button.textContent?.trim());
+    expect(configTriggers).toEqual(["scroll", "nearest"]);
   });
 });

@@ -10,6 +10,7 @@ import {
 import {
   Grid,
   Label,
+  Select,
   Tooltip,
   theme,
   SectionTitle,
@@ -21,7 +22,11 @@ import {
   InteractiveListArrowFocus,
 } from "@webstudio-is/design-system";
 import { MinusIcon, PlusIcon } from "@webstudio-is/icons";
-import type { AnimationKeyframe } from "@webstudio-is/sdk";
+import {
+  COMPOSITE_OPERATIONS,
+  type AnimationKeyframe,
+  type KeyframeCompositeOperation,
+} from "@webstudio-is/sdk";
 import { LocalStyleBlockEditor } from "~/builder/shared/css-editor/local-style-block-editor";
 import { CssValueInput, type IntermediateStyleValue } from "../css-value-input";
 import { findInsertionIndex, moveItem } from "./keyframe-helpers";
@@ -145,6 +150,11 @@ const stripFinalKeyframeEasing = (
   return [...items.slice(0, -1), rest];
 };
 
+const keyframeCompositeOptions: readonly KeyframeCompositeOperation[] = [
+  "auto",
+  ...COMPOSITE_OPERATIONS,
+];
+
 const Keyframe = ({
   itemId,
   value,
@@ -155,6 +165,7 @@ const Keyframe = ({
   getAvailableVariables,
   getAvailableUnitVariables,
   showEasing,
+  showComposite,
   onChange,
   onResetPreview,
   onDelete,
@@ -168,12 +179,14 @@ const Keyframe = ({
   getAvailableVariables: () => ReadonlyArray<{ value: string }>;
   getAvailableUnitVariables: () => VarValue[];
   showEasing?: boolean;
+  showComposite?: boolean;
   onChange: (value: AnimationKeyframe, isEphemeral: boolean) => void;
   onResetPreview: () => void;
   onDelete: () => void;
 }) => {
   const offsetId = useId();
   const easingId = useId();
+  const compositeId = useId();
   const normalizedEntries = normalizeKeyframeStyles(value.styles);
   const localStyles = new Map(
     normalizedEntries.filter(
@@ -234,6 +247,36 @@ const Keyframe = ({
                       return;
                     }
                     onChange({ ...value, easing }, isEphemeral);
+                  }}
+                />
+              </>
+            )}
+            {showComposite && (
+              <>
+                <Label htmlFor={compositeId}>Composite</Label>
+                <Select
+                  id={compositeId}
+                  aria-label="Composite"
+                  disabled={disabled}
+                  options={keyframeCompositeOptions}
+                  value={value.composite ?? "auto"}
+                  onItemHighlight={(composite) => {
+                    if (composite === undefined) {
+                      onResetPreview();
+                      return;
+                    }
+                    const { composite: _removed, ...rest } = value;
+                    onChange(
+                      composite === "auto" ? rest : { ...rest, composite },
+                      true
+                    );
+                  }}
+                  onChange={(composite) => {
+                    const { composite: _removed, ...rest } = value;
+                    onChange(
+                      composite === "auto" ? rest : { ...rest, composite },
+                      false
+                    );
                   }}
                 />
               </>
@@ -313,6 +356,7 @@ export const Keyframes = ({
   getAvailableVariables,
   getAvailableUnitVariables,
   showEasing = false,
+  showComposite = false,
   onChange,
 }: {
   value: AnimationKeyframe[];
@@ -321,6 +365,7 @@ export const Keyframes = ({
   getAvailableVariables: () => ReadonlyArray<{ value: string }>;
   getAvailableUnitVariables: () => VarValue[];
   showEasing?: boolean;
+  showComposite?: boolean;
   onChange: ((value: undefined, isEphemeral: true) => void) &
     ((value: AnimationKeyframe[], isEphemeral: boolean) => void);
 }) => {
@@ -379,6 +424,7 @@ export const Keyframes = ({
                 getAvailableVariables={getAvailableVariables}
                 getAvailableUnitVariables={getAvailableUnitVariables}
                 showEasing={showEasing && index < keyframes.length - 1}
+                showComposite={showComposite}
                 onChange={(newValue, isEphemeral) => {
                   let newValues = [...keyframes];
                   newValues[index] = newValue;

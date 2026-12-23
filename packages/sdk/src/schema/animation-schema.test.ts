@@ -525,3 +525,138 @@ test("toRuntimeBreakpoints normalizes bare feature conditions while preserving p
   expect(byId.get("list")).toBe("(hover: hover), (pointer: fine)");
   expect(byId.get("negated")).toBe("not (hover: none)");
 });
+
+test("validates optional WAAPI timing direction, endDelay, iterationStart, composite and per-keyframe composite while preserving omitted defaults", () => {
+  const animationActionInput = createAnimationActionInput({ parseCssValue });
+
+  const omitted = animationAction.parse({
+    type: "view",
+    animations: [{ timing: {}, keyframes: [{ styles: {} }] }],
+  });
+  expect("direction" in omitted.animations[0].timing).toBe(false);
+  expect("endDelay" in omitted.animations[0].timing).toBe(false);
+  expect("iterationStart" in omitted.animations[0].timing).toBe(false);
+  expect("composite" in omitted.animations[0].timing).toBe(false);
+  expect("composite" in omitted.animations[0].keyframes[0]).toBe(false);
+
+  const parsed = animationActionInput.parse({
+    type: "scroll",
+    animations: [
+      {
+        timing: {
+          direction: "alternate-reverse",
+          endDelay: { type: "unit", value: 250, unit: "ms" },
+          iterationStart: 0.5,
+          composite: "add",
+        },
+        keyframes: [
+          {
+            offset: 0,
+            easing: "ease-in",
+            composite: "accumulate",
+            styles: { opacity: "0" },
+          },
+          {
+            offset: 1,
+            easing: "ignored-final",
+            composite: "add",
+            styles: { opacity: "1" },
+          },
+        ],
+      },
+      {
+        timing: {
+          direction: "reverse",
+          endDelay: { type: "var", value: "end-delay" },
+          iterationStart: 0,
+          composite: "accumulate",
+        },
+        keyframes: [
+          { offset: 0, composite: "auto", styles: {} },
+          { offset: 1, composite: "replace", styles: {} },
+        ],
+      },
+    ],
+  });
+
+  expect(parsed.animations[0].timing).toEqual({
+    direction: "alternate-reverse",
+    endDelay: { type: "unit", value: 250, unit: "ms" },
+    iterationStart: 0.5,
+    composite: "add",
+  });
+  expect(parsed.animations[0].keyframes[0]).toEqual({
+    offset: 0,
+    easing: "ease-in",
+    composite: "accumulate",
+    styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+  });
+  // Final-stop easing is stripped, but final-stop composite is preserved
+  expect(parsed.animations[0].keyframes[1]).toEqual({
+    offset: 1,
+    composite: "add",
+    styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+  });
+  expect(parsed.animations[1].timing).toEqual({
+    direction: "reverse",
+    endDelay: { type: "var", value: "end-delay" },
+    iterationStart: 0,
+    composite: "accumulate",
+  });
+  expect(parsed.animations[1].keyframes[0].composite).toBe("auto");
+  expect(parsed.animations[1].keyframes[1].composite).toBe("replace");
+  expect(animationAction.parse(parsed)).toEqual(parsed);
+
+  // Invalid values rejected
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [{ timing: { direction: "backwards" }, keyframes: [] }],
+    }).success
+  ).toBe(false);
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [{ timing: { iterationStart: -0.1 }, keyframes: [] }],
+    }).success
+  ).toBe(false);
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [{ timing: { iterationStart: Number.NaN }, keyframes: [] }],
+    }).success
+  ).toBe(false);
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [
+        { timing: { iterationStart: Number.POSITIVE_INFINITY }, keyframes: [] },
+      ],
+    }).success
+  ).toBe(false);
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [{ timing: { composite: "auto" }, keyframes: [] }],
+    }).success
+  ).toBe(false);
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [
+        { timing: {}, keyframes: [{ composite: "invalid", styles: {} }] },
+      ],
+    }).success
+  ).toBe(false);
+  expect(
+    animationActionInput.safeParse({
+      type: "view",
+      animations: [
+        {
+          timing: { endDelay: { type: "unit", value: 100, unit: "px" } },
+          keyframes: [],
+        },
+      ],
+    }).success
+  ).toBe(false);
+});

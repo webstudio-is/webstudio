@@ -234,9 +234,15 @@ export const FloatingPanel = ({
         );
         currentPositionRef.current = { x, y };
 
-        // Calculate max height based on container bounds
+        // Calculate max height based on container bounds (or viewport when
+        // anchored to a compact parent dialog rather than a full-height sidebar)
         const containerRect = containerRef.current.getBoundingClientRect();
-        const availableHeight = containerRect.bottom - y - 10; // 10px padding
+        const bottomBound = containerRef.current.hasAttribute(
+          "data-floating-panel-container"
+        )
+          ? containerRect.bottom
+          : window.innerHeight;
+        const availableHeight = bottomBound - y - 10; // 10px padding
         if (availableHeight > 0 && height === undefined) {
           maxHeightRef.current = availableHeight;
           contentElement.style.maxHeight = `${availableHeight}px`;

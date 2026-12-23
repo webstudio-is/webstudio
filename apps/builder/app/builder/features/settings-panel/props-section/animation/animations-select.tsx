@@ -16,7 +16,9 @@ import {
   useSortable,
   InteractiveListArrowFocus,
   FloatingPanel,
+  DialogClose,
   DialogTitle,
+  DialogTitleActions,
   Tooltip,
   SectionTitleButton,
   SectionTitle,
@@ -44,7 +46,10 @@ import {
 } from "@webstudio-is/sdk";
 import { newScrollAnimations } from "./new-scroll-animations";
 import { newViewAnimations } from "./new-view-animations";
-import { AnimationPanelContent } from "./animation-panel-content";
+import {
+  AnimationPanelContent,
+  AnimationSettingsPopover,
+} from "./animation-panel-content";
 import { CollapsibleSectionRoot } from "~/builder/shared/collapsible-section";
 import { z } from "zod";
 import { readClipboardText } from "~/shared/clipboard";
@@ -310,11 +315,42 @@ export const AnimationsSelect = ({
                 ? "Disable animation at breakpoint"
                 : "Enable animation at breakpoint";
 
+              const handleAnimationChange = (
+                nextAnimation: ScrollAnimation | ViewAnimation | undefined,
+                isEphemeral: boolean
+              ) => {
+                if (nextAnimation === undefined) {
+                  // Reset ephemeral state
+                  handleChange(undefined, true);
+                  return;
+                }
+
+                const newAnimations = [...value.animations];
+                newAnimations[index] = nextAnimation;
+                const newValue = {
+                  ...value,
+                  animations: newAnimations,
+                };
+                handleChange(newValue, isEphemeral);
+              };
+
               return (
                 <FloatingPanel
                   key={index}
                   title={
-                    <DialogTitle css={{ paddingLeft: theme.spacing[6] }}>
+                    <DialogTitle
+                      css={{ paddingLeft: theme.spacing[6] }}
+                      suffix={
+                        <DialogTitleActions>
+                          <AnimationSettingsPopover
+                            type={value.type}
+                            value={animation}
+                            onChange={handleAnimationChange}
+                          />
+                          <DialogClose />
+                        </DialogTitleActions>
+                      }
+                    >
                       {animation.name}
                     </DialogTitle>
                   }
@@ -322,21 +358,7 @@ export const AnimationsSelect = ({
                     <AnimationPanelContent
                       type={value.type}
                       value={animation}
-                      onChange={(animation, isEphemeral) => {
-                        if (animation === undefined) {
-                          // Reset ephemeral state
-                          handleChange(undefined, true);
-                          return;
-                        }
-
-                        const newAnimations = [...value.animations];
-                        newAnimations[index] = animation;
-                        const newValue = {
-                          ...value,
-                          animations: newAnimations,
-                        };
-                        handleChange(newValue, isEphemeral);
-                      }}
+                      onChange={handleAnimationChange}
                     />
                   }
                   offset={floatingPanelOffset}
@@ -347,7 +369,13 @@ export const AnimationsSelect = ({
                       (originalEvent instanceof PointerEvent &&
                         originalEvent.button === 2) ||
                       (originalEvent.target instanceof Element &&
-                        originalEvent.target.closest('[role="menu"]') !== null)
+                        (originalEvent.target.closest('[role="menu"]') !==
+                          null ||
+                          originalEvent.target.closest(
+                            "[data-floating-panel]"
+                          ) !== null ||
+                          originalEvent.target.closest('[role="listbox"]') !==
+                            null))
                     ) {
                       event.preventDefault();
                     }

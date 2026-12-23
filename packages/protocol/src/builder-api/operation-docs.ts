@@ -419,7 +419,7 @@ const curatedPublicApiOperationDocumentation = [
   {
     command: "update-props",
     description:
-      'Create or update direct instance prop values; match value to type, for example textarea placeholder uses { "name": "placeholder", "type": "string", "value": "..." }. Use this for fixed strings, numbers, booleans, JSON, assets, pages, and animationAction (including Global Root keyframeName references and validated per-keyframe easing). Parameters are internal scoped runtime values, not a public authoring surface. Editor tokens are limited to content-mode props',
+      'Create or update direct instance prop values; match value to type, for example textarea placeholder uses { "name": "placeholder", "type": "string", "value": "..." }. Use this for fixed strings, numbers, booleans, JSON, assets, pages, and animationAction (including Global Root keyframeName references and validated per-keyframe easing). Animation Group timing supports direction, end delay, iteration start, and composite. Each keyframe also can set composite and easing. The existing Global Root keyframe selector remains in the Keyframes row. Parameters are internal scoped runtime values, not a public authoring surface. Editor tokens are limited to content-mode props',
     requiredOptions: ["input", "json"],
     examples: ["webstudio update-props --input props.json --json"],
   },

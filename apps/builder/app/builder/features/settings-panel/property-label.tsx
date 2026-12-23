@@ -147,6 +147,7 @@ export const PropertyLabel = ({
 };
 
 export const FieldLabel = ({
+  htmlFor,
   description,
   resettable = false,
   resetDisabled = false,
@@ -154,6 +155,7 @@ export const FieldLabel = ({
   onReset,
   children,
 }: {
+  htmlFor?: string;
   description?: string | ReactNode;
   resettable?: boolean;
   resetDisabled?: boolean;
@@ -162,6 +164,7 @@ export const FieldLabel = ({
   children: string;
 }) => (
   <ResettableLabel
+    htmlFor={htmlFor}
     color={resettable ? "local" : "default"}
     onReset={resettable ? onReset : undefined}
     resetDisabled={resetDisabled}

@@ -111,10 +111,32 @@ export const insetUnitValue = z.union([
 // Can we use CssStyleMap for this? This type ends up not enforcing kebab case like.
 export const keyframeStyles = z.record(z.string(), styleValue);
 
+export const ANIMATION_DIRECTIONS = [
+  "normal",
+  "reverse",
+  "alternate",
+  "alternate-reverse",
+] as const;
+export const animationDirection = literalUnion(ANIMATION_DIRECTIONS);
+
+export const COMPOSITE_OPERATIONS = ["replace", "add", "accumulate"] as const;
+export const compositeOperation = literalUnion(COMPOSITE_OPERATIONS);
+
+export const KEYFRAME_COMPOSITE_OPERATIONS = [
+  "replace",
+  "add",
+  "accumulate",
+  "auto",
+] as const;
+export const keyframeCompositeOperation = literalUnion(
+  KEYFRAME_COMPOSITE_OPERATIONS
+);
+
 // Animation Keyframe
 export const animationKeyframe = z.object({
   offset: z.number().optional(),
   easing: z.string().optional(),
+  composite: keyframeCompositeOperation.optional(),
   styles: keyframeStyles,
 });
 
@@ -129,9 +151,13 @@ export const keyframeEffectOptions = z.object({
       z.literal("both"),
     ])
     .optional(), // FillMode
+  direction: animationDirection.optional(),
   duration: durationUnitValue.optional(),
   delay: durationUnitValue.optional(),
+  endDelay: durationUnitValue.optional(),
   iterations: iterationsUnitValue.optional(),
+  iterationStart: z.number().finite().min(0).optional(),
+  composite: compositeOperation.optional(),
 });
 
 // Scroll Named Range
@@ -411,6 +437,11 @@ export type RangeUnit = z.infer<typeof rangeUnit>;
 export type RangeUnitValue = z.infer<typeof rangeUnitValue>;
 export type DurationUnitValue = z.infer<typeof durationUnitValue>;
 export type IterationsUnitValue = z.infer<typeof iterationsUnitValue>;
+export type AnimationDirection = z.infer<typeof animationDirection>;
+export type CompositeOperation = z.infer<typeof compositeOperation>;
+export type KeyframeCompositeOperation = z.infer<
+  typeof keyframeCompositeOperation
+>;
 export type TimeUnit = z.infer<typeof timeUnit>;
 export type KeyframeStyles = z.infer<typeof keyframeStyles>;
 export type AnimationKeyframe = z.infer<typeof animationKeyframe>;

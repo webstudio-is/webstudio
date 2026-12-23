@@ -35,7 +35,6 @@ import {
   CssValueInput,
   type IntermediateStyleValue,
 } from "~/builder/features/style-panel/shared/css-value-input";
-import { humanizeString } from "~/shared/string-utils";
 import { FieldLabel } from "../../property-label";
 import type { PropAndMeta } from "../use-props-logic";
 import { AnimationsSelect } from "./animations-select";
@@ -221,7 +220,6 @@ const AnimationConfig = ({
         </FieldLabel>
         <Select
           options={animationTypes}
-          getLabel={humanizeString}
           value={value.type}
           getDescription={(animationType) => (
             <Box css={{ width: theme.spacing[28] }}>
@@ -272,7 +270,6 @@ const AnimationConfig = ({
           </FieldLabel>
           <Select
             options={animationSources}
-            getLabel={humanizeString}
             value={value.source ?? "nearest"}
             getDescription={(animationSource) => (
               <Box css={{ width: theme.spacing[28] }}>
