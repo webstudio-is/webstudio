@@ -21,6 +21,18 @@ import { describe, expect, test } from "vitest";
 import * as radixComponents from "./components";
 import * as radixMetas from "./metas";
 import * as radixTemplates from "./templates";
+import {
+  collapseUpKeyframes,
+  expandDownKeyframes,
+  fadeInKeyframes,
+  fadeOutKeyframes,
+  slideInLeftKeyframes,
+  slideInRightKeyframes,
+  slideOutLeftKeyframes,
+  slideOutRightKeyframes,
+  zoomInKeyframes,
+  zoomOutKeyframes,
+} from "./shared/animation-keyframes";
 import { getRadixComponentId } from "./shared/component-id";
 
 const componentIds = new Map<TemplateComponent, string>();
@@ -978,5 +990,62 @@ describe("Radix template motion", () => {
         '[data-motion="to-end"]',
       ])
     );
+  });
+
+  test("reversible keyframe pairs mirror endpoints while expand-down/collapse-up preserve distinct visibility endpoints", () => {
+    const serializeDecl = (decls: typeof fadeInKeyframes) => {
+      expect(decls).toHaveLength(1);
+      const [decl] = decls;
+      return { property: decl.property, value: toValue(decl.value) };
+    };
+
+    expect(serializeDecl(fadeInKeyframes)).toEqual({
+      property: "@keyframes fade-in",
+      value: "0% { opacity: 0 } 100% { opacity: 1 }",
+    });
+    expect(serializeDecl(fadeOutKeyframes)).toEqual({
+      property: "@keyframes fade-out",
+      value: "0% { opacity: 1 } 100% { opacity: 0 }",
+    });
+    expect(serializeDecl(zoomInKeyframes)).toEqual({
+      property: "@keyframes zoom-in",
+      value:
+        "0% { opacity: 0; transform: scale(0.95) } 100% { opacity: 1; transform: scale(1) }",
+    });
+    expect(serializeDecl(zoomOutKeyframes)).toEqual({
+      property: "@keyframes zoom-out",
+      value:
+        "0% { opacity: 1; transform: scale(1) } 100% { opacity: 0; transform: scale(0.95) }",
+    });
+    expect(serializeDecl(slideInLeftKeyframes)).toEqual({
+      property: "@keyframes slide-in-left",
+      value:
+        "0% { transform: translateX(-100%) } 100% { transform: translateX(0) }",
+    });
+    expect(serializeDecl(slideOutLeftKeyframes)).toEqual({
+      property: "@keyframes slide-out-left",
+      value:
+        "0% { transform: translateX(0) } 100% { transform: translateX(-100%) }",
+    });
+    expect(serializeDecl(slideInRightKeyframes)).toEqual({
+      property: "@keyframes slide-in-right",
+      value:
+        "0% { transform: translateX(100%) } 100% { transform: translateX(0) }",
+    });
+    expect(serializeDecl(slideOutRightKeyframes)).toEqual({
+      property: "@keyframes slide-out-right",
+      value:
+        "0% { transform: translateX(0) } 100% { transform: translateX(100%) }",
+    });
+    expect(serializeDecl(expandDownKeyframes)).toEqual({
+      property: "@keyframes expand-down",
+      value:
+        "0% { grid-template-rows: 0fr; visibility: visible } 100% { grid-template-rows: 1fr; visibility: visible }",
+    });
+    expect(serializeDecl(collapseUpKeyframes)).toEqual({
+      property: "@keyframes collapse-up",
+      value:
+        "0% { grid-template-rows: 1fr; visibility: visible } 100% { grid-template-rows: 0fr; visibility: hidden }",
+    });
   });
 });

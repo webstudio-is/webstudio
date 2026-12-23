@@ -1421,6 +1421,262 @@ describe("updateProps", () => {
     ).toThrow(/Invalid CSS easing value "legacy-invalid-stop"/);
   });
 
+  test("enforces animation easing transfer priority, pool isolation, former-final rules, and diagnostic ordering", () => {
+    const animInstance: Instance = {
+      type: "instance",
+      id: "anim-edge-id",
+      component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+      children: [],
+    };
+    type AnimationList = Extract<
+      Extract<Prop, { type: "animationAction" }>["value"],
+      { type: "view" }
+    >["animations"];
+    const createActionState = (id: string, animations?: AnimationList) => ({
+      instances: new Map([[animInstance.id, animInstance]]),
+      props: new Map<string, Prop>(
+        animations === undefined
+          ? []
+          : [
+              [
+                id,
+                {
+                  id,
+                  instanceId: animInstance.id,
+                  name: "action",
+                  type: "animationAction",
+                  value: { type: "view", animations },
+                },
+              ],
+            ]
+      ),
+    });
+    const applyActionUpdate = (
+      state: ReturnType<typeof createActionState>,
+      animations: AnimationList
+    ) =>
+      updateProps(
+        state,
+        propUpdatesInput.parse({
+          updates: [
+            {
+              instanceId: animInstance.id,
+              name: "action",
+              type: "animationAction",
+              value: { type: "view", animations },
+            },
+          ],
+        }),
+        { createId: () => "unused" }
+      );
+    const captureError = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (error) {
+        return error;
+      }
+      throw new Error("Expected updateProps to throw");
+    };
+    const easingIssue = (path: string[], value: string, updateIndex = "0") => ({
+      code: "INVALID_EASING",
+      path: ["updates", updateIndex, "value", "animations", ...path],
+      message: `Invalid CSS easing value "${value}"`,
+      constraint: "valid_css_easing",
+    });
+    const stop = (offset: number, easing?: string) => ({
+      offset,
+      ...(easing === undefined ? {} : { easing }),
+      styles: {},
+    });
+
+    // 1. Moved duplicate where a later unchanged slot retains priority (both timing and stops),
+    //    whereas actually displacing the later slot transfers its single legacy occurrence.
+    const duplicateState = createActionState("dup-action-id", [
+      {
+        timing: { easing: "ease-in" },
+        keyframes: [
+          stop(0, "ease-in"),
+          stop(0.5, "  legacy-stop-bad  "),
+          stop(1),
+        ],
+      },
+      {
+        timing: { easing: "  legacy-timing-bad  " },
+        keyframes: [stop(0), stop(1)],
+      },
+    ]);
+
+    expect(
+      captureError(() =>
+        applyActionUpdate(duplicateState, [
+          {
+            timing: { easing: "legacy-timing-bad" },
+            keyframes: [
+              stop(0, "legacy-stop-bad"),
+              stop(0.5, "legacy-stop-bad"),
+              stop(1),
+            ],
+          },
+          {
+            timing: { easing: "legacy-timing-bad" },
+            keyframes: [stop(0), stop(1)],
+          },
+        ])
+      )
+    ).toMatchObject({
+      code: "INVALID_INPUT",
+      issues: [
+        easingIssue(["0", "timing", "easing"], "legacy-timing-bad"),
+        easingIssue(["0", "keyframes", "0", "easing"], "legacy-stop-bad"),
+      ],
+    });
+
+    // Moving the legacy timing and stop easings (displacing their old slots via deletion/replacement) succeeds.
+    expect(() =>
+      applyActionUpdate(duplicateState, [
+        {
+          timing: { easing: "legacy-timing-bad" },
+          keyframes: [stop(0, "legacy-stop-bad"), stop(1)],
+        },
+      ])
+    ).not.toThrow();
+
+    // 2. Timing-to-stop and stop-to-timing transfers are rejected (separate pools).
+    const poolState = createActionState("pool-action-id", [
+      {
+        timing: { easing: "legacy-timing-only" },
+        keyframes: [stop(0, "legacy-stop-only"), stop(1)],
+      },
+    ]);
+
+    expect(
+      captureError(() =>
+        applyActionUpdate(poolState, [
+          {
+            timing: { easing: "ease-out" },
+            keyframes: [stop(0, "legacy-timing-only"), stop(1)],
+          },
+        ])
+      )
+    ).toMatchObject({
+      code: "INVALID_INPUT",
+      issues: [
+        easingIssue(["0", "keyframes", "0", "easing"], "legacy-timing-only"),
+      ],
+    });
+
+    expect(
+      captureError(() =>
+        applyActionUpdate(poolState, [
+          {
+            timing: { easing: "legacy-stop-only" },
+            keyframes: [stop(0, "ease-out"), stop(1)],
+          },
+        ])
+      )
+    ).toMatchObject({
+      code: "INVALID_INPUT",
+      issues: [easingIssue(["0", "timing", "easing"], "legacy-stop-only")],
+    });
+
+    // 3. Former-final stop becoming non-final is allowed at the same index,
+    //    but never counts as transferable to a different index.
+    const formerFinalState = createActionState("former-final-id", [
+      {
+        timing: {},
+        keyframes: [stop(0), stop(1, "  legacy-former-final  ")],
+      },
+    ]);
+
+    expect(() =>
+      applyActionUpdate(formerFinalState, [
+        {
+          timing: {},
+          keyframes: [stop(0), stop(0.5, "legacy-former-final"), stop(1)],
+        },
+      ])
+    ).not.toThrow();
+
+    expect(
+      captureError(() =>
+        applyActionUpdate(formerFinalState, [
+          {
+            timing: {},
+            keyframes: [
+              stop(0, "legacy-former-final"),
+              stop(0.5, "ease-out"),
+              stop(1),
+            ],
+          },
+        ])
+      )
+    ).toMatchObject({
+      code: "INVALID_INPUT",
+      issues: [
+        easingIssue(["0", "keyframes", "0", "easing"], "legacy-former-final"),
+      ],
+    });
+
+    // 4. Exact mixed diagnostic order: all timing issues across animations first,
+    //    then keyframe stop issues in (animationIndex, keyframeIndex) order,
+    //    ignoring new final stops even when updateProps is called directly.
+    const emptyState = createActionState("unused");
+    expect(
+      captureError(() =>
+        updateProps(
+          emptyState,
+          {
+            updates: [
+              {
+                instanceId: animInstance.id,
+                name: "title",
+                type: "string",
+                value: "ok",
+              },
+              {
+                instanceId: animInstance.id,
+                name: "action",
+                type: "animationAction",
+                value: {
+                  type: "view",
+                  animations: [
+                    {
+                      timing: { easing: "bad-timing-0" },
+                      keyframes: [
+                        stop(0, "bad-stop-0-0"),
+                        stop(0.3, "ease-out"),
+                        stop(0.6, "bad-stop-0-2"),
+                        stop(1, "ignored-final-0"),
+                      ],
+                    },
+                    {
+                      timing: { easing: "bad-timing-1" },
+                      keyframes: [
+                        stop(0, "bad-stop-1-0"),
+                        stop(1, "ignored-final-1"),
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          { createId: () => "new-id" }
+        )
+      )
+    ).toMatchObject({
+      code: "INVALID_INPUT",
+      message: 'Invalid CSS easing value "bad-timing-0"',
+      issues: [
+        easingIssue(["0", "timing", "easing"], "bad-timing-0", "1"),
+        easingIssue(["1", "timing", "easing"], "bad-timing-1", "1"),
+        easingIssue(["0", "keyframes", "0", "easing"], "bad-stop-0-0", "1"),
+        easingIssue(["0", "keyframes", "2", "easing"], "bad-stop-0-2", "1"),
+        easingIssue(["1", "keyframes", "0", "easing"], "bad-stop-1-0", "1"),
+      ],
+    });
+  });
+
   test("rejects invalid HtmlEmbed code updates", () => {
     const htmlEmbed: Instance = {
       type: "instance",

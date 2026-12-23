@@ -407,74 +407,68 @@ const getInsertionPage = (
   return page;
 };
 
-const createRecordAddPatches = <Value>({
+type ComponentInsertNamespace = (typeof componentInsertNamespaces)[number];
+type RecordPatchMode = "add" | "upsert" | "sync";
+
+const throwGeneratedIdConflict = (
+  namespace: ComponentInsertNamespace,
+  detail:
+    | "stage:fragment-record-insertion"
+    | "stage:fragment-instance-insertion"
+): never =>
+  throwBuilderRuntimeError(
+    "CONFLICT",
+    `Generated record ID already exists in ${namespace}.`,
+    {
+      issues: [
+        {
+          code: "generated_id_conflict",
+          path: [],
+          message: `Generated record ID conflicts with an existing ${namespace} record.`,
+          constraint: `unique_generated_id:${namespace}`,
+          detail,
+        },
+      ],
+    }
+  );
+
+const createRecordPatches = <Key extends string, Value>({
   namespace,
   before,
   after,
-  skip = new Set(),
+  mode = "add",
+  skipId,
 }: {
-  namespace: (typeof componentInsertNamespaces)[number];
-  before: Map<string, Value>;
-  after: Map<string, Value>;
-  skip?: Set<string>;
+  namespace: ComponentInsertNamespace;
+  before: ReadonlyMap<Key, Value>;
+  after: ReadonlyMap<Key, Value>;
+  mode?: RecordPatchMode;
+  skipId?: Key;
 }): BuilderPatch[] => {
   const patches: BuilderPatch[] = [];
-  for (const [id, value] of after) {
-    if (skip.has(id)) {
-      continue;
-    }
-    const previous = before.get(id);
-    if (previous !== undefined) {
-      if (equal(previous, value) === false) {
-        return throwBuilderRuntimeError(
-          "CONFLICT",
-          `Generated record ID already exists in ${namespace}.`,
-          {
-            issues: [
-              {
-                code: "generated_id_conflict",
-                path: [],
-                message: `Generated record ID conflicts with an existing ${namespace} record.`,
-                constraint: `unique_generated_id:${namespace}`,
-                detail: "stage:fragment-record-insertion",
-              },
-            ],
-          }
-        );
-      }
-      continue;
-    }
-    patches.push({ op: "add", path: [id], value });
-  }
-  return patches;
-};
-
-const createRecordUpsertPatches = <Value>({
-  before,
-  after,
-  includeRemovals = false,
-}: {
-  before: Map<string, Value>;
-  after: Map<string, Value>;
-  includeRemovals?: boolean;
-}): BuilderPatch[] => {
-  const patches: BuilderPatch[] = [];
-  if (includeRemovals) {
+  if (mode === "sync") {
     for (const id of before.keys()) {
-      if (after.has(id) === false) {
+      if (id !== skipId && after.has(id) === false) {
         patches.push({ op: "remove", path: [id] });
       }
     }
   }
   for (const [id, value] of after) {
+    if (id === skipId) {
+      continue;
+    }
     const previous = before.get(id);
     if (previous === undefined) {
       patches.push({ op: "add", path: [id], value });
       continue;
     }
-    if (equal(previous, value) === false) {
-      patches.push({ op: "replace", path: [id], value });
+    if (equal(previous, value)) {
+      continue;
     }
+    if (mode === "add") {
+      throwGeneratedIdConflict(namespace, "stage:fragment-record-insertion");
+    }
+    patches.push({ op: "replace", path: [id], value });
   }
   return patches;
 };
@@ -484,87 +478,39 @@ const createFragmentPayload = ({
   after,
   instancePatches,
 }: {
-  before: ReturnType<typeof getRequiredComponentInsertState>;
+  before: Omit<WebstudioData, "pages">;
   after: Omit<WebstudioData, "pages">;
   instancePatches?: BuilderPatch[];
-}): BuilderPatchChange[] =>
-  compactBuilderPatchPayload([
-    {
-      namespace: "assets",
-      patches: createRecordAddPatches({
-        namespace: "assets",
-        before: before.assets,
-        after: after.assets,
-      }),
-    },
-    {
-      namespace: "breakpoints",
-      patches: createRecordAddPatches({
-        namespace: "breakpoints",
-        before: before.breakpoints,
-        after: after.breakpoints,
-      }),
-    },
+}): BuilderPatchChange[] => {
+  const recordChange = (
+    namespace: ComponentInsertNamespace,
+    mode?: RecordPatchMode
+  ): BuilderPatchChange => ({
+    namespace,
+    patches: createRecordPatches({
+      namespace,
+      before: before[namespace] as ReadonlyMap<string, unknown>,
+      after: after[namespace] as ReadonlyMap<string, unknown>,
+      mode,
+    }),
+  });
+  return compactBuilderPatchPayload([
+    recordChange("assets"),
+    recordChange("breakpoints"),
+    ...(instancePatches === undefined
+      ? []
+      : [recordChange("dataSources"), recordChange("resources")]),
+    recordChange("styleSources"),
+    recordChange("styleSourceSelections", "upsert"),
+    recordChange("styles", "sync"),
     ...(instancePatches === undefined
       ? []
       : [
-          {
-            namespace: "dataSources" as const,
-            patches: createRecordAddPatches({
-              namespace: "dataSources",
-              before: before.dataSources,
-              after: after.dataSources,
-            }),
-          },
-          {
-            namespace: "resources" as const,
-            patches: createRecordAddPatches({
-              namespace: "resources",
-              before: before.resources,
-              after: after.resources,
-            }),
-          },
-        ]),
-    {
-      namespace: "styleSources",
-      patches: createRecordAddPatches({
-        namespace: "styleSources",
-        before: before.styleSources,
-        after: after.styleSources,
-      }),
-    },
-    {
-      namespace: "styleSourceSelections",
-      patches: createRecordUpsertPatches({
-        before: before.styleSourceSelections,
-        after: after.styleSourceSelections,
-      }),
-    },
-    {
-      namespace: "styles",
-      patches: createRecordUpsertPatches({
-        before: before.styles,
-        after: after.styles,
-        includeRemovals: true,
-      }),
-    },
-    ...(instancePatches === undefined
-      ? []
-      : [
-          {
-            namespace: "instances" as const,
-            patches: instancePatches,
-          },
-          {
-            namespace: "props" as const,
-            patches: createRecordAddPatches({
-              namespace: "props",
-              before: before.props,
-              after: after.props,
-            }),
-          },
+          { namespace: "instances" as const, patches: instancePatches },
+          recordChange("props"),
         ]),
   ]);
+};
 
 const createFragmentInsertPayload = ({
   before,
@@ -585,11 +531,11 @@ const createFragmentInsertPayload = ({
     before,
     after,
     instancePatches: [
-      ...createRecordAddPatches({
+      ...createRecordPatches({
         namespace: "instances",
         before: before.instances,
         after: after.instances,
-        skip: new Set([parent.id]),
+        skipId: parent.id,
       }),
       ...(equal(after.instances.get(parent.id)?.children, parent.children)
         ? []
@@ -930,21 +876,9 @@ const createInsertFragmentMutation = <
       instanceId !== ROOT_INSTANCE_ID &&
       mutationState.instances.has(instanceId)
     ) {
-      return throwBuilderRuntimeError(
-        "CONFLICT",
-        "Generated record ID already exists in instances.",
-        {
-          issues: [
-            {
-              code: "generated_id_conflict",
-              path: [],
-              message:
-                "Generated record ID conflicts with an existing instances record.",
-              constraint: "unique_generated_id:instances",
-              detail: "stage:fragment-instance-insertion",
-            },
-          ],
-        }
+      return throwGeneratedIdConflict(
+        "instances",
+        "stage:fragment-instance-insertion"
       );
     }
   }
@@ -1124,9 +1058,11 @@ const createInsertFragmentMutation = <
     const insertPayload = createFragmentPayload({
       before: mutationState,
       after: nextData,
-      instancePatches: createRecordUpsertPatches({
+      instancePatches: createRecordPatches({
+        namespace: "instances",
         before: mutationState.instances,
         after: nextData.instances,
+        mode: "upsert",
       }),
     });
     return createRuntimeMutation({

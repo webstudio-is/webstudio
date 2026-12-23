@@ -5,10 +5,13 @@ import {
   extractCssCustomProperties,
   getSupportedKeyframesName,
   hasUnsupportedCssTemplateRules,
+  isExtractableCssRuleMediaPrelude,
+  normalizeSupportedMediaPrelude,
   parseCss,
   parseCssAst,
   parseCssKeyframes,
   parseKeyframeStopDeclarations,
+  parseMediaQuery,
   validateKeyframesName,
 } from "./parse-css";
 
@@ -1084,5 +1087,76 @@ describe("parseCssKeyframes", () => {
       type: "unparsed",
       value: "",
     });
+  });
+
+  test("preserves strict nested @media breakpoint validation vs ordinary parseMediaQuery contracts", () => {
+    // Valid nested min-width + max-width combines cleanly in strict mode
+    const validNested = analyzeCssKeyframes(`
+      @media (min-width: 768px) {
+        @media (max-width: 1024px) {
+          @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+        }
+      }
+    `);
+    expect(validNested.unextractableNames.size).toBe(0);
+    expect(validNested.keyframes).toEqual([
+      expect.objectContaining({
+        name: "fade",
+        breakpoint: "(min-width:768px) and (max-width:1024px)",
+      }),
+    ]);
+
+    // Invalid nested combinations are rejected in strict mode even though each individual rule is valid
+    for (const css of [
+      `@media (min-width: 900px) { @media (max-width: 500px) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } } }`,
+      `@media (min-width: 768px) { @media (max-width: 768px) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } } }`,
+      `@media (min-width: 600px) { @media (min-width: 800px) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } } }`,
+      `@media (max-width: 900px) { @media (max-width: 600px) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } } }`,
+      `@media (min-width: 768px) { @media (prefers-reduced-motion: reduce) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } } }`,
+      `@media (prefers-color-scheme: dark) { @media (prefers-reduced-motion: reduce) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } } }`,
+      `@media (min-width: 40em) { @media (max-width: 768px) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } } }`,
+      `@media (min-width: 40em) { @media (max-width: 60em) { @keyframes a { from { opacity: 0; } to { opacity: 1; } } } }`,
+    ]) {
+      const analysis = analyzeCssKeyframes(css, new Map(), {
+        preserveNonPixelWidth: true,
+      });
+      expect(analysis.keyframes, css).toEqual([]);
+      expect(analysis.unextractableNames.has("a"), css).toBe(true);
+    }
+
+    // Ordinary parseMediaQuery and non-strict extractability still support duplicate/compound queries
+    expect(
+      parseMediaQuery("(min-width: 600px) and (min-width: 800px)")
+    ).toEqual({ minWidth: 800 });
+    expect(
+      parseMediaQuery("(max-width: 900px) and (max-width: 600px)")
+    ).toEqual({ maxWidth: 600 });
+    expect(
+      parseMediaQuery("(min-width: 768px) and (prefers-reduced-motion: reduce)")
+    ).toEqual({
+      minWidth: 768,
+      condition: "prefers-reduced-motion:reduce",
+    });
+
+    const getPrelude = (css: string) => {
+      const ast = parseCssAst(css);
+      const node = ast?.type === "StyleSheet" ? ast.children.first : undefined;
+      return node?.type === "Atrule" ? node.prelude : null;
+    };
+    const duplicateWidthPrelude = getPrelude(
+      "@media (min-width: 600px) and (min-width: 800px) { .a { color: red; } }"
+    );
+    expect(normalizeSupportedMediaPrelude(duplicateWidthPrelude)).toEqual({
+      valid: false,
+    });
+    expect(isExtractableCssRuleMediaPrelude(duplicateWidthPrelude)).toBe(true);
+
+    const compoundPrelude = getPrelude(
+      "@media (min-width: 768px) and (prefers-reduced-motion: reduce) { .a { color: red; } }"
+    );
+    expect(normalizeSupportedMediaPrelude(compoundPrelude)).toEqual({
+      valid: false,
+    });
+    expect(isExtractableCssRuleMediaPrelude(compoundPrelude)).toBe(true);
   });
 });

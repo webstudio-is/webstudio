@@ -1,7 +1,11 @@
 import { describe, expect, test } from "vitest";
-import type { KeyframesValue } from "@webstudio-is/css-engine";
+import type {
+  KeyframesProperty,
+  KeyframesValue,
+} from "@webstudio-is/css-engine";
 import { getStyleDeclKey, type StyleDecl } from "@webstudio-is/sdk";
 import {
+  applyPendingKeyframeChanges,
   formatKeyframesRule,
   getOwnedEditableKeyframes,
   parseKeyframesBlock,
@@ -593,5 +597,273 @@ describe("getOwnedEditableKeyframes", () => {
     expect(formatKeyframesRule("@keyframes safeAnim", malformed)).toBe(
       `@keyframes safeAnim {\n  100% {\n    opacity: 1;\n  }\n}`
     );
+  });
+});
+
+describe("applyPendingKeyframeChanges", () => {
+  const makeKeyframes = (startOpacity: number): KeyframesValue => ({
+    type: "keyframes",
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: { type: "unit", unit: "number", value: startOpacity },
+        },
+      },
+      {
+        offset: 1,
+        styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+      },
+    ],
+  });
+
+  const runApply = (options: {
+    old: Array<[KeyframesProperty, KeyframesValue]>;
+    next: Array<[KeyframesProperty, KeyframesValue]>;
+    mentioned?: KeyframesProperty[];
+    canDelete?: boolean;
+    allRootNames?: string[];
+    renameKeyframe?: (oldName: string, newName: string) => boolean;
+    resolveDeletions?: (properties: KeyframesProperty[]) => KeyframesProperty[];
+  }) => {
+    const deleted: Array<{
+      property: KeyframesProperty;
+      options?: { stateless?: boolean };
+    }> = [];
+    const written: Array<{
+      property: KeyframesProperty;
+      value: KeyframesValue;
+      options?: { stateless?: boolean };
+    }> = [];
+    const renames: Array<[string, string]> = [];
+    const oldKeyframes = new Map(options.old);
+    const result = applyPendingKeyframeChanges(
+      {
+        deleteProperty(property, deleteOptions) {
+          deleted.push({ property, options: deleteOptions });
+        },
+        setProperty(property, setOptions) {
+          return (nextValue) => {
+            written.push({ property, value: nextValue, options: setOptions });
+          };
+        },
+      },
+      {
+        oldKeyframes,
+        initialParsedKeyframes: new Map(options.old),
+        newKeyframes: new Map(options.next),
+        mentionedProperties: new Set(options.mentioned),
+        canDelete: options.canDelete ?? true,
+      },
+      {
+        getAllRootKeyframeNames: () =>
+          new Set(
+            options.allRootNames ??
+              options.old.map(([property]) =>
+                property.replace(/^@keyframes /, "")
+              )
+          ),
+        renameKeyframe:
+          options.renameKeyframe ??
+          ((oldName, newName) => {
+            renames.push([oldName, newName]);
+            return true;
+          }),
+        resolveDeletions:
+          options.resolveDeletions ?? ((properties) => properties),
+      }
+    );
+    return { result, deleted, written, renames };
+  };
+
+  test("does not infer renames for ambiguous equal bodies (2-to-1 and 1-to-2)", () => {
+    const bodyA = makeKeyframes(0);
+
+    const run1 = runApply({
+      old: [
+        ["@keyframes fadeA", bodyA],
+        ["@keyframes fadeB", bodyA],
+      ],
+      next: [["@keyframes fadeC", bodyA]],
+    });
+    expect(run1.renames).toEqual([]);
+    expect(run1.deleted).toEqual([
+      { property: "@keyframes fadeA", options: { stateless: true } },
+      { property: "@keyframes fadeB", options: { stateless: true } },
+    ]);
+    expect(run1.written).toEqual([
+      {
+        property: "@keyframes fadeC",
+        value: bodyA,
+        options: { stateless: true },
+      },
+    ]);
+    expect(run1.result.hasBatchChanges).toBe(true);
+    expect(run1.result.shouldResync).toBe(false);
+    expect(Array.from(run1.result.applied.keys())).toEqual([
+      "@keyframes fadeC",
+    ]);
+
+    const run2 = runApply({
+      old: [["@keyframes fadeA", bodyA]],
+      next: [
+        ["@keyframes fadeC", bodyA],
+        ["@keyframes fadeD", bodyA],
+      ],
+    });
+    expect(run2.renames).toEqual([]);
+    expect(run2.deleted).toEqual([
+      { property: "@keyframes fadeA", options: { stateless: true } },
+    ]);
+    expect(run2.written.map((item) => item.property)).toEqual([
+      "@keyframes fadeC",
+      "@keyframes fadeD",
+    ]);
+    expect(Array.from(run2.result.applied.keys())).toEqual([
+      "@keyframes fadeC",
+      "@keyframes fadeD",
+    ]);
+  });
+
+  test("blocks rename inference when target collides with a hidden or other-breakpoint keyframe name", () => {
+    const bodyA = makeKeyframes(0);
+    const bodyB = makeKeyframes(0.2);
+
+    const run = runApply({
+      old: [
+        ["@keyframes fadeIn", bodyA],
+        ["@keyframes slideUp", bodyB],
+      ],
+      next: [
+        ["@keyframes hiddenGlobal", bodyA],
+        ["@keyframes mobileOnly", bodyB],
+      ],
+      allRootNames: ["fadeIn", "slideUp", "hiddenGlobal", "mobileOnly"],
+    });
+    expect(run.renames).toEqual([]);
+    expect(run.deleted.map((item) => item.property)).toEqual([
+      "@keyframes fadeIn",
+      "@keyframes slideUp",
+    ]);
+    expect(run.written.map((item) => item.property)).toEqual([
+      "@keyframes hiddenGlobal",
+      "@keyframes mobileOnly",
+    ]);
+    expect(run.result.hasBatchChanges).toBe(true);
+    expect(run.result.shouldResync).toBe(false);
+  });
+
+  test("processes mixed rename and referenced/unreferenced deletions in order and resolves deletions after rename", () => {
+    const bodyRename = makeKeyframes(0.1);
+    const bodyRef = makeKeyframes(0.2);
+    const bodyUnref = makeKeyframes(0.3);
+    const events: string[] = [];
+    const prompted: KeyframesProperty[] = [];
+
+    const run = runApply({
+      old: [
+        ["@keyframes oldName", bodyRename],
+        ["@keyframes keepRef", bodyRef],
+        ["@keyframes dropUnref", bodyUnref],
+      ],
+      next: [["@keyframes newName", bodyRename]],
+      renameKeyframe: (oldName, newName) => {
+        events.push(`rename:${oldName}->${newName}`);
+        return true;
+      },
+      resolveDeletions: (properties) => {
+        events.push(`resolve:${properties.join(",")}`);
+        prompted.push(
+          ...properties.filter((prop) => prop === "@keyframes keepRef")
+        );
+        return properties.filter((prop) => prop !== "@keyframes keepRef");
+      },
+    });
+
+    expect(events).toEqual([
+      "rename:oldName->newName",
+      "resolve:@keyframes keepRef,@keyframes dropUnref",
+    ]);
+    expect(prompted).toEqual(["@keyframes keepRef"]);
+    expect(run.deleted).toEqual([
+      { property: "@keyframes dropUnref", options: { stateless: true } },
+    ]);
+    expect(run.written).toEqual([]);
+    expect(run.result.hasBatchChanges).toBe(true);
+    expect(run.result.shouldResync).toBe(false);
+    expect(Array.from(run.result.applied.keys())).toEqual([
+      "@keyframes keepRef",
+      "@keyframes newName",
+    ]);
+  });
+
+  test("triggers resync on failed rename without deleting or rewriting that pair while committing a valid edit", () => {
+    const bodyRename = makeKeyframes(0);
+    const bodyEditBefore = makeKeyframes(0.2);
+    const bodyEditAfter = makeKeyframes(0.7);
+    let resolveCalled = false;
+
+    const run = runApply({
+      old: [
+        ["@keyframes toRename", bodyRename],
+        ["@keyframes edited", bodyEditBefore],
+      ],
+      next: [
+        ["@keyframes renamedTarget", bodyRename],
+        ["@keyframes edited", bodyEditAfter],
+      ],
+      renameKeyframe: () => false,
+      resolveDeletions: (properties) => {
+        resolveCalled = true;
+        return properties;
+      },
+    });
+
+    expect(resolveCalled).toBe(false);
+    expect(run.result.shouldResync).toBe(true);
+    expect(run.result.hasBatchChanges).toBe(true);
+    expect(run.deleted).toEqual([]);
+    expect(run.written).toEqual([
+      {
+        property: "@keyframes edited",
+        value: bodyEditAfter,
+        options: { stateless: true },
+      },
+    ]);
+    expect(run.result.applied.has("@keyframes toRename")).toBe(true);
+    expect(run.result.applied.has("@keyframes renamedTarget")).toBe(false);
+    expect(run.result.applied.get("@keyframes edited")).toEqual(bodyEditAfter);
+  });
+
+  test("preserves malformed-input deletion guards (canDelete and mentionedProperties)", () => {
+    const bodyA = makeKeyframes(0);
+
+    const runCannotDelete = runApply({
+      old: [["@keyframes fadeIn", bodyA]],
+      next: [["@keyframes brandNew", bodyA]],
+      canDelete: false,
+    });
+    expect(runCannotDelete.renames).toEqual([]);
+    expect(runCannotDelete.deleted).toEqual([]);
+    expect(runCannotDelete.written).toEqual([
+      {
+        property: "@keyframes brandNew",
+        value: bodyA,
+        options: { stateless: true },
+      },
+    ]);
+    expect(runCannotDelete.result.applied.has("@keyframes fadeIn")).toBe(true);
+    expect(runCannotDelete.result.applied.get("@keyframes brandNew")).toEqual(
+      bodyA
+    );
+
+    const runMentioned = runApply({
+      old: [["@keyframes fadeIn", bodyA]],
+      next: [],
+      mentioned: ["@keyframes fadeIn"],
+    });
+    expect(runMentioned.deleted).toEqual([]);
+    expect(runMentioned.result.hasBatchChanges).toBe(false);
+    expect(runMentioned.result.applied.has("@keyframes fadeIn")).toBe(true);
   });
 });

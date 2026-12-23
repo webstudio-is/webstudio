@@ -8449,4 +8449,325 @@ describe("updateStyleDeclarations CSS-string support", () => {
       instanceIds: ["prop-tagged"],
     });
   });
+
+  test("renameGlobalKeyframes rejects malformed and stateful target collisions on active Global Root declarations", () => {
+    const breakpoints = new Map<string, Breakpoint>([
+      ["base", { id: "base", label: "Base" }],
+    ]);
+    const makeState = (extraStyles: StyleDecl[]) => ({
+      breakpoints,
+      styleSources: new Map<string, StyleSource>([
+        ["root-local", { type: "local", id: "root-local" }],
+        ["child-local", { type: "local", id: "child-local" }],
+      ]),
+      styleSourceSelections: new Map<string, StyleSourceSelection>([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+        ["child", { instanceId: "child", values: ["child-local"] }],
+      ]),
+      styles: new Map<string, StyleDecl>(
+        [
+          {
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes fade-in" as StyleProperty,
+            value: {
+              type: "keyframes" as const,
+              value: [{ offset: 0, styles: {} }],
+            },
+          },
+          ...extraStyles,
+        ].map((decl) => [getStyleDeclKey(decl), decl])
+      ),
+    });
+
+    // Malformed non-keyframes value on Global Root collides
+    expect(() =>
+      renameGlobalKeyframes(
+        makeState([
+          {
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes bad-target" as StyleProperty,
+            value: { type: "unparsed", value: "not-keyframes" },
+          },
+        ]),
+        { oldName: "fade-in", newName: "bad-target" }
+      )
+    ).toThrow("A global keyframe with this name already exists.");
+
+    // Stateful @keyframes declaration on Global Root collides
+    expect(() =>
+      renameGlobalKeyframes(
+        makeState([
+          {
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            state: ":hover",
+            property: "@keyframes hover-target" as StyleProperty,
+            value: { type: "keyframes", value: [{ offset: 0, styles: {} }] },
+          },
+        ]),
+        { oldName: "fade-in", newName: "hover-target" }
+      )
+    ).toThrow("A global keyframe with this name already exists.");
+
+    // Orphan-breakpoint or non-root declarations do not collide
+    expect(
+      renameGlobalKeyframes(
+        makeState([
+          {
+            styleSourceId: "root-local",
+            breakpointId: "orphan-bp",
+            property: "@keyframes ok-target" as StyleProperty,
+            value: { type: "unparsed", value: "ignored" },
+          },
+          {
+            styleSourceId: "child-local",
+            breakpointId: "base",
+            property: "@keyframes ok-target" as StyleProperty,
+            value: { type: "keyframes", value: [{ offset: 0, styles: {} }] },
+          },
+        ]),
+        { oldName: "fade-in", newName: "ok-target" }
+      ).result
+    ).toMatchObject({ oldName: "fade-in", newName: "ok-target" });
+  });
+
+  test("renameGlobalKeyframes checks old-name presence before same-name no-op and preserves invalidation", () => {
+    const breakpoints = new Map<string, Breakpoint>([
+      ["base", { id: "base", label: "Base" }],
+    ]);
+    const state = {
+      breakpoints,
+      styleSources: new Map<string, StyleSource>([
+        ["root-local", { type: "local", id: "root-local" }],
+        ["child-local", { type: "local", id: "child-local" }],
+      ]),
+      styleSourceSelections: new Map<string, StyleSourceSelection>([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+      ]),
+      styles: new Map<string, StyleDecl>([
+        [
+          "root-local:base:@keyframes fade-in:",
+          {
+            styleSourceId: "root-local",
+            breakpointId: "base",
+            property: "@keyframes fade-in",
+            value: {
+              type: "keyframes",
+              hidden: true,
+              value: [{ offset: 0, styles: {} }],
+            },
+          },
+        ],
+        [
+          "child-local:base:animationName:",
+          {
+            styleSourceId: "child-local",
+            breakpointId: "base",
+            property: "animationName",
+            value: { type: "unparsed", value: "fade-in" },
+          },
+        ],
+      ]),
+    };
+
+    expect(() =>
+      renameGlobalKeyframes(state, { oldName: "missing", newName: "missing" })
+    ).toThrow("No Global Root @keyframes named “missing” were found.");
+
+    const sameNameMutation = renameGlobalKeyframes(state, {
+      oldName: "fade-in",
+      newName: "fade-in",
+    });
+    expect(sameNameMutation).toEqual({
+      kind: "mutation",
+      noop: true,
+      payload: [],
+      result: {
+        oldName: "fade-in",
+        newName: "fade-in",
+        styleKeys: [],
+        referenceCount: 0,
+      },
+      invalidatesNamespaces: ["styles"],
+    });
+  });
+
+  test("Global Root keyframe operations handle duplicate names, multiple local sources, and duplicate source ID precedence", () => {
+    const breakpoints = new Map<string, Breakpoint>([
+      ["base", { id: "base", label: "Base" }],
+    ]);
+    const kf = (fromOpacity: number): StyleValue => ({
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit", unit: "number", value: fromOpacity },
+          },
+        },
+      ],
+    });
+    const state = {
+      breakpoints,
+      instances: new Map<string, Instance>(),
+      props: new Map<string, Prop>(),
+      styleSources: new Map<string, StyleSource>([
+        ["root-a", { type: "local", id: "root-a" }],
+        ["root-b", { type: "local", id: "root-b" }],
+        ["child-local", { type: "local", id: "child-local" }],
+      ]),
+      styleSourceSelections: new Map<string, StyleSourceSelection>([
+        [
+          ROOT_INSTANCE_ID,
+          // Duplicate root-a later in selection must outrank root-b
+          {
+            instanceId: ROOT_INSTANCE_ID,
+            values: ["root-a", "root-b", "root-a"],
+          },
+        ],
+      ]),
+      styles: new Map<string, StyleDecl>([
+        [
+          "root-a:base:@keyframes fade-in:",
+          {
+            styleSourceId: "root-a",
+            breakpointId: "base",
+            property: "@keyframes fade-in",
+            value: kf(0.1),
+          },
+        ],
+        [
+          "root-b:base:@keyframes fade-in:",
+          {
+            styleSourceId: "root-b",
+            breakpointId: "base",
+            property: "@keyframes fade-in",
+            value: kf(0.9),
+          },
+        ],
+        [
+          "child-local:base:animationName:",
+          {
+            styleSourceId: "child-local",
+            breakpointId: "base",
+            property: "animationName",
+            value: { type: "unparsed", value: "fade-in" },
+          },
+        ],
+      ]),
+    };
+
+    // Unscoped listing preserves both sources ordered by last-occurrence rank (root-b rank 1, root-a rank 2)
+    const listedAll = listGlobalKeyframes(state);
+    expect(listedAll.keyframes.map((item) => item.styleSourceId)).toEqual([
+      "root-b",
+      "root-a",
+    ]);
+
+    // Cascaded listing picks root-a (last-occurrence rank 2) over root-b (rank 1)
+    const cascaded = listGlobalKeyframes(state, {
+      breakpoint: "base",
+      verbose: true,
+    });
+    expect(cascaded.keyframes).toHaveLength(1);
+    expect(cascaded.keyframes[0]).toMatchObject({
+      name: "fade-in",
+      styleSourceId: "root-a",
+      value: kf(0.1),
+    });
+
+    // Renaming updates definitions across all root local sources
+    const renamed = renameGlobalKeyframes(state, {
+      oldName: "fade-in",
+      newName: "fade-up",
+    });
+    expect(renamed.result.styleKeys).toEqual(
+      expect.arrayContaining([
+        "root-a:base:@keyframes fade-in:",
+        "root-a:base:@keyframes fade-up:",
+        "root-b:base:@keyframes fade-in:",
+        "root-b:base:@keyframes fade-up:",
+        "child-local:base:animationName:",
+      ])
+    );
+
+    // Duplicate names in delete deduplicate result.names and reference counts while removing all root local sources
+    expect(() =>
+      deleteGlobalKeyframes(state, { names: ["fade-in", "fade-in"] })
+    ).toThrow(
+      "Global keyframes are still referenced by 1 animation styles. Set force to true to delete them."
+    );
+    const deleted = deleteGlobalKeyframes(state, {
+      names: ["fade-in", "fade-in"],
+      force: true,
+    });
+    expect(deleted.result).toEqual({
+      names: ["fade-in"],
+      styleKeys: [
+        "root-a:base:@keyframes fade-in:",
+        "root-b:base:@keyframes fade-in:",
+      ],
+      references: [{ name: "fade-in", count: 1 }],
+    });
+  });
+
+  test("Global Root keyframe operations enforce exact validation order", () => {
+    const emptyStylesState = {
+      styles: new Map<string, StyleDecl>(),
+      styleSources: new Map<string, StyleSource>(),
+      styleSourceSelections: new Map<string, StyleSourceSelection>(),
+    };
+    const breakpoints = new Map<string, Breakpoint>([
+      ["base", { id: "base", label: "Base" }],
+    ]);
+
+    // renameGlobalKeyframes validates newName BEFORE missing namespaces or oldName
+    for (const state of [{}, emptyStylesState]) {
+      expect(() =>
+        renameGlobalKeyframes(state, {
+          oldName: "missing",
+          newName: "invalid name",
+        })
+      ).toThrow(/Use a CSS identifier/);
+    }
+    expect(() =>
+      renameGlobalKeyframes(
+        { breakpoints },
+        { oldName: "fade-in", newName: "fade-up" }
+      )
+    ).toThrow("Style namespaces are missing");
+    expect(() =>
+      renameGlobalKeyframes(emptyStylesState, {
+        oldName: "fade-in",
+        newName: "fade-up",
+      })
+    ).toThrow("Breakpoints namespace is missing");
+
+    // listGlobalKeyframes and deleteGlobalKeyframes validate style namespaces -> breakpoints -> breakpoint id
+    for (const run of [
+      (state: Parameters<typeof listGlobalKeyframes>[0]) =>
+        listGlobalKeyframes(state, { breakpoint: "unknown" }),
+      (state: Parameters<typeof deleteGlobalKeyframes>[0]) =>
+        deleteGlobalKeyframes(state, {
+          names: ["fade"],
+          breakpoint: "unknown",
+        }),
+    ]) {
+      expect(() => run({})).toThrow("Style namespaces are missing");
+      expect(() => run(emptyStylesState)).toThrow(
+        "Breakpoints namespace is missing"
+      );
+      expect(() => run({ ...emptyStylesState, breakpoints })).toThrow(
+        "Breakpoint not found"
+      );
+    }
+  });
 });

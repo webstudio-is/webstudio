@@ -4498,3 +4498,497 @@ test("insertHtml parses pasted HTML with <style> @keyframes and @media breakpoin
   );
   expect(skippedMutation.result.skippedSelectors).toEqual([".parent > .child"]);
 });
+
+test("insertFragment preserves exact payload order, token-only omissions, styles-only sync removals, parent append, and Slot upsert", () => {
+  const makeFadeKeyframe = (
+    styleSourceId: string,
+    breakpointId: string,
+    startOpacity: number
+  ): StyleDecl => ({
+    styleSourceId,
+    breakpointId,
+    property: "@keyframes fade",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit", unit: "number", value: startOpacity },
+          },
+        },
+        {
+          offset: 1,
+          styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+        },
+      ],
+    },
+  });
+  const makeAsset = (id: string, name: string) => ({
+    id,
+    name,
+    projectId: "other-project",
+    size: 10,
+    type: "image" as const,
+    format: "png",
+    meta: { width: 10, height: 10 },
+    createdAt: "2025-01-01T00:00:00.000Z",
+  });
+
+  const existingFadeBase = makeFadeKeyframe("root-local", "base", 0.1);
+  const existingFadeMobile = makeFadeKeyframe("root-local", "mobile", 0.2);
+  const incomingFadeBase = makeFadeKeyframe("in-root", "base", 0);
+
+  const makeBaseState = (root: Instance, extraInstances: Instance[] = []) => {
+    const state = createState(root);
+    for (const instance of extraInstances) {
+      state.instances.set(instance.id, instance);
+    }
+    state.breakpoints.set("mobile", {
+      id: "mobile",
+      label: "Mobile",
+      maxWidth: 767,
+    });
+    state.styleSources.set("root-local", { type: "local", id: "root-local" });
+    state.styleSourceSelections.set(ROOT_INSTANCE_ID, {
+      instanceId: ROOT_INSTANCE_ID,
+      values: ["root-local"],
+    });
+    state.styles.set(getStyleDeclKey(existingFadeBase), existingFadeBase);
+    state.styles.set(getStyleDeclKey(existingFadeMobile), existingFadeMobile);
+    return state;
+  };
+
+  // 1) Token-only insert omits dataSources/resources/instances/props even when fragment includes them,
+  //    emits removals only on styles (strictly before replace/add), and upserts styleSourceSelections.
+  const tokenState = makeBaseState(createParent());
+  const tokenMutation = insertFragment(
+    tokenState,
+    {
+      fragment: {
+        ...createEmptyWebstudioFragment(),
+        breakpoints: [
+          { id: "base", label: "Base" },
+          { id: "desktop", label: "Desktop", minWidth: 1280 },
+        ],
+        assets: [makeAsset("asset-1", "hero.png")],
+        dataSources: [
+          {
+            id: "root-ds",
+            scopeInstanceId: ROOT_INSTANCE_ID,
+            type: "variable",
+            name: "globalVar",
+            value: { type: "string", value: "v" },
+          },
+        ],
+        resources: [
+          {
+            id: "root-res",
+            name: "api",
+            url: '"https://example.com"',
+            method: "get",
+            headers: [],
+          },
+        ],
+        props: [
+          {
+            id: "root-prop",
+            instanceId: ROOT_INSTANCE_ID,
+            name: "data-root",
+            type: "string",
+            value: "ignored",
+          },
+        ],
+        styleSources: [
+          { type: "local", id: "in-root" },
+          { type: "token", id: "tok", name: "Card" },
+        ],
+        styleSourceSelections: [
+          { instanceId: ROOT_INSTANCE_ID, values: ["in-root", "tok"] },
+        ],
+        styles: [
+          incomingFadeBase,
+          {
+            styleSourceId: "tok",
+            breakpointId: "base",
+            property: "color",
+            value: { type: "keyword", value: "blue" },
+          },
+        ],
+      },
+      rootStyleConflictResolution: "theirs",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  expect(tokenMutation.payload.map((change) => change.namespace)).toEqual([
+    "assets",
+    "breakpoints",
+    "styleSources",
+    "styleSourceSelections",
+    "styles",
+  ]);
+  for (const change of tokenMutation.payload) {
+    if (change.namespace !== "styles") {
+      expect(change.patches.some((patch) => patch.op === "remove")).toBe(false);
+    }
+  }
+  const tokenStylePatches =
+    tokenMutation.payload.find((c) => c.namespace === "styles")?.patches ?? [];
+  expect(tokenStylePatches.map((patch) => patch.op)).toEqual([
+    "remove",
+    "add",
+    "replace",
+  ]);
+  expect(tokenStylePatches[0]).toEqual({
+    op: "remove",
+    path: [getStyleDeclKey(existingFadeMobile)],
+  });
+  expect(
+    tokenMutation.payload
+      .find((c) => c.namespace === "styleSourceSelections")
+      ?.patches.map((patch) => [patch.op, patch.path])
+  ).toEqual([["replace", [ROOT_INSTANCE_ID]]]);
+
+  // 2) Parent append emits exact full 9-namespace order, upserts styleSourceSelections (replace + add),
+  //    and skips parent record replacement (handles children separately).
+  const existingChild: Instance = {
+    type: "instance",
+    id: "existing-child",
+    component: "Box",
+    children: [],
+  };
+  const parentWithChild: Instance = {
+    type: "instance",
+    id: "parent",
+    component: "Body",
+    children: [{ type: "id", value: existingChild.id }],
+  };
+  const appendState = makeBaseState(parentWithChild, [existingChild]);
+  const appendMutation = insertFragment(
+    appendState,
+    {
+      parentInstanceId: parentWithChild.id,
+      fragment: {
+        children: [{ type: "id", value: "box-1" }],
+        instances: [
+          {
+            type: "instance",
+            id: "box-1",
+            component: elementComponent,
+            tag: "div",
+            children: [],
+          },
+        ],
+        props: [
+          {
+            id: "p-1",
+            instanceId: "box-1",
+            name: "title",
+            type: "string",
+            value: "hello",
+          },
+        ],
+        dataSources: [
+          {
+            id: "ds-1",
+            scopeInstanceId: "box-1",
+            type: "resource",
+            name: "resData",
+            resourceId: "res-1",
+          },
+        ],
+        resources: [
+          {
+            id: "res-1",
+            name: "api",
+            url: '"https://example.com"',
+            method: "get",
+            headers: [],
+          },
+        ],
+        assets: [makeAsset("asset-2", "pic.png")],
+        breakpoints: [
+          { id: "base", label: "Base" },
+          { id: "desktop", label: "Desktop", minWidth: 1280 },
+        ],
+        styleSources: [
+          { type: "local", id: "in-root" },
+          { type: "token", id: "tok-append", name: "RootToken" },
+          { type: "local", id: "box-local" },
+        ],
+        styleSourceSelections: [
+          { instanceId: ROOT_INSTANCE_ID, values: ["in-root", "tok-append"] },
+          { instanceId: "box-1", values: ["box-local"] },
+        ],
+        styles: [
+          incomingFadeBase,
+          {
+            styleSourceId: "box-local",
+            breakpointId: "base",
+            property: "color",
+            value: { type: "keyword", value: "green" },
+          },
+        ],
+      },
+      rootStyleConflictResolution: "theirs",
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  expect(appendMutation.payload.map((change) => change.namespace)).toEqual([
+    "assets",
+    "breakpoints",
+    "dataSources",
+    "resources",
+    "styleSources",
+    "styleSourceSelections",
+    "styles",
+    "instances",
+    "props",
+  ]);
+  for (const change of appendMutation.payload) {
+    if (change.namespace !== "styles") {
+      expect(change.patches.some((patch) => patch.op === "remove")).toBe(false);
+    }
+  }
+  expect(
+    appendMutation.payload
+      .find((c) => c.namespace === "styleSourceSelections")
+      ?.patches.map((patch) => [patch.op, patch.path])
+  ).toEqual([
+    ["replace", [ROOT_INSTANCE_ID]],
+    ["add", [appendMutation.result.rootInstanceIds[0]]],
+  ]);
+  const appendInstancePatches =
+    appendMutation.payload.find((c) => c.namespace === "instances")?.patches ??
+    [];
+  expect(appendInstancePatches).toEqual([
+    {
+      op: "add",
+      path: [appendMutation.result.rootInstanceIds[0]],
+      value: {
+        type: "instance",
+        id: appendMutation.result.rootInstanceIds[0],
+        component: elementComponent,
+        tag: "div",
+        children: [],
+      },
+    },
+    {
+      op: "add",
+      path: [parentWithChild.id, "children", 1],
+      value: { type: "id", value: appendMutation.result.rootInstanceIds[0] },
+    },
+  ]);
+
+  // 3) Slot path upserts instances (adds new Fragment + inserted child, replaces updated Slot,
+  //    skips unchanged body/box, and compacts out unchanged namespaces).
+  const slotState = makeBaseState(
+    {
+      type: "instance",
+      id: "body",
+      component: "Body",
+      children: [{ type: "id", value: "slot1" }],
+    },
+    [
+      {
+        type: "instance",
+        id: "slot1",
+        component: "Slot",
+        children: [{ type: "id", value: "existing-box" }],
+      },
+      {
+        type: "instance",
+        id: "existing-box",
+        component: "Box",
+        children: [],
+      },
+    ]
+  );
+  const slotMutation = insertFragment(
+    slotState,
+    {
+      parentInstanceId: "slot1",
+      fragment: {
+        ...createEmptyWebstudioFragment(),
+        children: [{ type: "id", value: "item" }],
+        instances: [
+          {
+            type: "instance",
+            id: "item",
+            component: elementComponent,
+            tag: "span",
+            children: [],
+          },
+        ],
+        props: [
+          {
+            id: "p-slot",
+            instanceId: "item",
+            name: "title",
+            type: "string",
+            value: "in-slot",
+          },
+        ],
+      },
+    },
+    { createId: createIdFactory(), projectId: "project-id" }
+  );
+  expect(slotMutation.payload.map((change) => change.namespace)).toEqual([
+    "instances",
+    "props",
+  ]);
+  expect(
+    slotMutation.payload
+      .find((c) => c.namespace === "instances")
+      ?.patches.map((patch) => [patch.op, patch.path])
+  ).toEqual([
+    ["replace", ["slot1"]],
+    ["add", [slotMutation.result.parentInstanceId]],
+    ["add", [slotMutation.result.rootInstanceIds[0]]],
+  ]);
+});
+
+test("generated ID conflicts preserve preflight deep-equal rejection, ROOT_INSTANCE_ID exclusion, stage precedence, and redaction", () => {
+  // 1) Preflight rejects even a deep-equal existing instance, takes precedence over later record conflicts, and redacts IDs
+  const parent = createParent();
+  const state = createState(parent);
+  state.instances.set("generated-0", {
+    type: "instance",
+    id: "generated-0",
+    component: elementComponent,
+    tag: "div",
+    children: [],
+  });
+  state.props.set("generated-1", {
+    id: "generated-1",
+    instanceId: parent.id,
+    name: "title",
+    type: "string",
+    value: "different-existing",
+  });
+  const fragment: WebstudioFragment = {
+    ...createEmptyWebstudioFragment(),
+    children: [{ type: "id", value: "box" }],
+    instances: [
+      {
+        type: "instance",
+        id: "box",
+        component: elementComponent,
+        tag: "div",
+        children: [],
+      },
+    ],
+    props: [
+      {
+        id: "p1",
+        instanceId: "box",
+        name: "title",
+        type: "string",
+        value: "incoming",
+      },
+    ],
+  };
+
+  try {
+    insertFragment(
+      state,
+      { parentInstanceId: parent.id, fragment },
+      { createId: createIdFactory(), projectId: "project-id" }
+    );
+    throw new Error("Expected preflight instance conflict");
+  } catch (error) {
+    expect(error).toMatchObject({
+      code: "CONFLICT",
+      message: "Generated record ID already exists in instances.",
+      issues: [
+        {
+          code: "generated_id_conflict",
+          path: [],
+          message:
+            "Generated record ID conflicts with an existing instances record.",
+          constraint: "unique_generated_id:instances",
+          detail: "stage:fragment-instance-insertion",
+        },
+      ],
+    });
+    expect(JSON.stringify(error)).not.toContain("generated-0");
+    expect(JSON.stringify(error)).not.toContain("generated-1");
+  }
+
+  // 2) ROOT_INSTANCE_ID in state.instances is excluded from preflight conflict
+  const rootParent = createParent();
+  const rootState = createState(rootParent);
+  rootState.instances.set(ROOT_INSTANCE_ID, {
+    type: "instance",
+    id: ROOT_INSTANCE_ID,
+    component: "Body",
+    children: [],
+  });
+  expect(() =>
+    insertFragment(
+      rootState,
+      { parentInstanceId: rootParent.id, fragment },
+      { createId: createIdFactory(), projectId: "project-id" }
+    )
+  ).not.toThrow();
+
+  // 3) Record-stage conflict in add mode rejects a changed colliding record and redacts its ID,
+  //    while a colliding deep-equal existing record is skipped without error.
+  const recordConflictState = createState(createParent());
+  recordConflictState.styleSources.set("secret-source-id", {
+    type: "token",
+    id: "secret-source-id",
+    name: "A",
+  });
+  try {
+    insertFragment(
+      recordConflictState,
+      {
+        fragment: {
+          ...createEmptyWebstudioFragment(),
+          styleSources: [{ type: "token", id: "incoming-tok", name: "B" }],
+        },
+      },
+      { createId: () => "secret-source-id", projectId: "project-id" }
+    );
+    throw new Error("Expected record-stage conflict");
+  } catch (error) {
+    expect(error).toMatchObject({
+      code: "CONFLICT",
+      message: "Generated record ID already exists in styleSources.",
+      issues: [
+        {
+          code: "generated_id_conflict",
+          path: [],
+          message:
+            "Generated record ID conflicts with an existing styleSources record.",
+          constraint: "unique_generated_id:styleSources",
+          detail: "stage:fragment-record-insertion",
+        },
+      ],
+    });
+    expect(JSON.stringify(error)).not.toContain("secret-source-id");
+  }
+
+  const deepEqualState = createState(createParent());
+  deepEqualState.styleSources.set("equal-source-id", {
+    type: "local",
+    id: "equal-source-id",
+  });
+  const deepEqualMutation = insertFragment(
+    deepEqualState,
+    {
+      fragment: {
+        ...createEmptyWebstudioFragment(),
+        styleSources: [{ type: "local", id: "in-root" }],
+        styleSourceSelections: [
+          { instanceId: ROOT_INSTANCE_ID, values: ["in-root"] },
+        ],
+      },
+    },
+    { createId: () => "equal-source-id", projectId: "project-id" }
+  );
+  expect(deepEqualMutation.payload.map((change) => change.namespace)).toEqual([
+    "styleSourceSelections",
+  ]);
+});

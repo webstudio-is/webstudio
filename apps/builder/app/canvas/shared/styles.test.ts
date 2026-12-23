@@ -65,6 +65,9 @@ const {
   userExplicitReducedMotionSheet,
   tagExplicitReducedMotionSheet,
   tagReducedMotionSheet,
+  tagStateSheet,
+  tagStateExplicitReducedMotionSheet,
+  stateSheet,
   stateReducedMotionSheet,
   stateExplicitReducedMotionSheet,
 } = __testing__;
@@ -7783,6 +7786,190 @@ test("skips tag stylesheet rebuilds and root keyframes scans on unrelated epheme
     $ephemeralStyles.set([]);
     unsubscribeEphemeral();
     unsubscribeStyles();
+    restoreStores();
+  }
+});
+
+test("distinguishes empty live reset from final unsubscribe when no user or state sheet targets exist", async () => {
+  const restoreStores = createStoreRestorer(
+    saveStore($ephemeralStyles),
+    saveStore($breakpoints),
+    saveStore($instances),
+    saveStore($styleSources),
+    saveStore($styleSourceSelections),
+    saveStore($styles),
+    saveStore($allSelectedInstanceSelectors),
+    saveStore($selectedBreakpointId),
+    saveStore($selectedStyleState)
+  );
+
+  mountStyles();
+  const unsubscribeStyles = subscribeStyles();
+  const unsubscribeState = subscribeStateStyles();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  vi.advanceTimersByTime(200);
+
+  const cardEl = document.createElement("div");
+  cardEl.setAttribute("data-ws-id", "empty-reset-card");
+  cardEl.setAttribute(selectorIdAttribute, "empty-reset-card");
+  document.body.appendChild(cardEl);
+
+  const stateRenderSpies = [
+    vi.spyOn(stateSheet, "render"),
+    vi.spyOn(tagStateSheet, "render"),
+    vi.spyOn(stateExplicitReducedMotionSheet, "render"),
+    vi.spyOn(tagStateExplicitReducedMotionSheet, "render"),
+  ];
+  const stageLocalColor = (color: string) => {
+    $styles.set(
+      createStylesMap([
+        createStyleDecl({
+          styleSourceId: "empty-reset-local",
+          breakpointId: "base",
+          property: "color",
+          value: { type: "keyword", value: color },
+        }),
+      ])
+    );
+    expect(getSheetCss("user-styles")).not.toContain(color);
+    for (const spy of stateRenderSpies) {
+      spy.mockClear();
+    }
+  };
+  const expectStateRenders = (times: number) => {
+    for (const spy of stateRenderSpies) {
+      expect(spy).toHaveBeenCalledTimes(times);
+    }
+  };
+
+  let unsubscribeEphemeral: (() => void) | undefined;
+
+  try {
+    const divTagId = getTagStyleId("div");
+    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+    $instances.set(
+      new Map([
+        [
+          "empty-reset-card",
+          {
+            type: "instance",
+            id: "empty-reset-card",
+            component: "Box",
+            tag: "div",
+            children: [],
+          },
+        ],
+      ])
+    );
+    $styleSources.set(
+      new Map([
+        [divTagId, { type: "tag", id: divTagId, tag: "div" }],
+        ["empty-reset-local", { type: "local", id: "empty-reset-local" }],
+      ])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          "empty-reset-card",
+          { instanceId: "empty-reset-card", values: ["empty-reset-local"] },
+        ],
+      ])
+    );
+    $styles.set(
+      createStylesMap([
+        createStyleDecl({
+          styleSourceId: "empty-reset-local",
+          breakpointId: "base",
+          property: "color",
+          value: { type: "keyword", value: "blue" },
+        }),
+        createStyleDecl({
+          styleSourceId: "empty-reset-local",
+          breakpointId: "base",
+          state: ":hover",
+          property: "backgroundColor",
+          value: { type: "keyword", value: "green" },
+        }),
+      ])
+    );
+    $allSelectedInstanceSelectors.set([["empty-reset-card"]]);
+    $selectedBreakpointId.set("base");
+    $selectedStyleState.set(":hover");
+    await flushAnimationFrames();
+
+    const tagBaseDecl = createStyleDecl({
+      styleSourceId: divTagId,
+      breakpointId: "base",
+      property: "letterSpacing",
+      value: { type: "unit", unit: "px", value: 2 },
+    });
+    const tagBaseProp = getEphemeralProperty(tagBaseDecl);
+    const activateTagBasePreview = () => {
+      $ephemeralStyles.set([tagBaseDecl]);
+      expect(document.body.getAttribute("inert")).toBe("true");
+      vi.advanceTimersByTime(500);
+      expect(document.body.getAttribute("inert")).toBe("true");
+      expect(document.documentElement.style.getPropertyValue(tagBaseProp)).toBe(
+        "2px"
+      );
+      expect(cardEl.style.getPropertyValue(tagBaseProp)).toBe("2px");
+    };
+    const expectTagBasePreviewCleared = () => {
+      vi.advanceTimersByTime(350);
+      expect(document.body.hasAttribute("inert")).toBe(false);
+      expect(document.documentElement.style.getPropertyValue(tagBaseProp)).toBe(
+        ""
+      );
+      expect(cardEl.style.getPropertyValue(tagBaseProp)).toBe("");
+    };
+
+    // 1. Empty live reset from a clean state (initial [] subscription with valid selection)
+    //    flushes userSheet and re-renders all four state sheets.
+    $ephemeralStyles.set([]);
+    stageLocalColor("crimson");
+    unsubscribeEphemeral = subscribeEphemeralStyle();
+    expect(getSheetCss("user-styles")).toContain("crimson");
+    expectStateRenders(1);
+
+    // 2. Final unsubscribe from a clean state is a no-op even with a valid selection.
+    stageLocalColor("orange");
+    unsubscribeEphemeral();
+    unsubscribeEphemeral = undefined;
+    expect(getSheetCss("user-styles")).not.toContain("orange");
+    expectStateRenders(0);
+
+    // 3. Live empty reset after a non-user/non-state target (tag base style) resets inert,
+    //    clears DOM custom properties, and still flushes userSheet and state sheets.
+    await flushAnimationFrames();
+    expect(getSheetCss("user-styles")).toContain("orange");
+    unsubscribeEphemeral = subscribeEphemeralStyle();
+    activateTagBasePreview();
+    stageLocalColor("purple");
+    $ephemeralStyles.set([]);
+    expectTagBasePreviewCleared();
+    expect(getSheetCss("user-styles")).toContain("purple");
+    expectStateRenders(1);
+
+    // 4. Final unsubscribe while only a non-user/non-state target is active resets inert and
+    //    clears DOM properties without gratuitously re-rendering userSheet or state sheets.
+    activateTagBasePreview();
+    stageLocalColor("teal");
+    unsubscribeEphemeral();
+    unsubscribeEphemeral = undefined;
+    expectTagBasePreviewCleared();
+    expect(getSheetCss("user-styles")).not.toContain("teal");
+    expectStateRenders(0);
+  } finally {
+    $ephemeralStyles.set([]);
+    unsubscribeEphemeral?.();
+    unsubscribeState();
+    unsubscribeStyles();
+    vi.advanceTimersByTime(2000);
+    vi.useRealTimers();
+    for (const spy of stateRenderSpies) {
+      spy.mockRestore();
+    }
+    cardEl.remove();
     restoreStores();
   }
 });

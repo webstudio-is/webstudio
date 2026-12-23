@@ -65,6 +65,7 @@ import {
 import { useReadonly } from "../../shared/readonly";
 import { StyleBlockEditor } from "./style-block-editor";
 import {
+  applyPendingKeyframeChanges,
   getOwnedEditableKeyframes,
   type ApplyKeyframesChanges,
 } from "./keyframes-css";
@@ -250,135 +251,39 @@ export const Section = () => {
   const applyKeyframeChanges = (
     batch: ReturnType<typeof createBatchUpdate>,
     keyframeChanges: ApplyKeyframesChanges
-  ): {
-    applied: Map<KeyframesProperty, KeyframesValue>;
-    hasBatchChanges: boolean;
-    shouldResync: boolean;
-  } => {
-    const applied = new Map(keyframeChanges.oldKeyframes);
-    let hasBatchChanges = false;
-    let shouldResync = false;
+  ) => {
     if (
       !allowGlobalKeyframes ||
       selectedBreakpoint === undefined ||
       styleSourceSelector === undefined
     ) {
-      return { applied, hasBatchChanges, shouldResync };
+      return {
+        applied: new Map(keyframeChanges.oldKeyframes),
+        hasBatchChanges: false,
+        shouldResync: false,
+      };
     }
-
-    const removedProperties: KeyframesProperty[] = [];
-    for (const [property] of keyframeChanges.oldKeyframes) {
-      if (
-        keyframeChanges.canDelete &&
-        keyframeChanges.initialParsedKeyframes.has(property) &&
-        !keyframeChanges.newKeyframes.has(property) &&
-        !keyframeChanges.mentionedProperties.has(property)
-      ) {
-        removedProperties.push(property);
-      }
-    }
-
-    const addedProperties: KeyframesProperty[] = [];
-    for (const [property] of keyframeChanges.newKeyframes) {
-      if (
-        !keyframeChanges.oldKeyframes.has(property) &&
-        isValidKeyframesName(getKeyframesName(property))
-      ) {
-        addedProperties.push(property);
-      }
-    }
-
-    const handledNewProperties = new Set<KeyframesProperty>();
-    if (removedProperties.length > 0) {
-      const breakpoints = $breakpoints.get();
-      const currentStyles = $styles.get();
-      const styleSources = $styleSources.get();
-      const styleSourceSelections = $styleSourceSelections.get();
-      const rootLocalStyleSourceIds = new Set(
-        getRootLocalStyleSourceIds({ styleSources, styleSourceSelections })
-      );
-      const renamePairs: Array<{
-        oldProperty: KeyframesProperty;
-        newProperty: KeyframesProperty;
-      }> = [];
-      const matchedRemoved = new Set<KeyframesProperty>();
-
-      if (addedProperties.length > 0) {
-        const allRootKeyframeNames = getRootKeyframeNames(
-          currentStyles,
+    const breakpoints = $breakpoints.get();
+    const styleSources = $styleSources.get();
+    const rootLocalStyleSourceIds = new Set(
+      getRootLocalStyleSourceIds({
+        styleSources,
+        styleSourceSelections: $styleSourceSelections.get(),
+      })
+    );
+    return applyPendingKeyframeChanges(batch, keyframeChanges, {
+      getAllRootKeyframeNames: () =>
+        getRootKeyframeNames(
+          $styles.get(),
           rootLocalStyleSourceIds,
           breakpoints,
           { includeHidden: true }
-        );
-
-        // Pair removed + added global keyframes into project-wide renames only when
-        // the target name does not already exist on any breakpoint and a unique
-        // removed/added pair shares the exact same stop body.
-        const remainingAdded = addedProperties.filter(
-          (property) =>
-            allRootKeyframeNames.has(getKeyframesName(property)) === false
-        );
-
-        const groupBySerializedValue = (
-          properties: KeyframesProperty[],
-          getValue: (property: KeyframesProperty) => KeyframesValue | undefined
-        ) => {
-          const grouped = new Map<string, KeyframesProperty[]>();
-          for (const property of properties) {
-            const value = getValue(property);
-            if (value === undefined) {
-              continue;
-            }
-            const serialized = toValue(value);
-            const list = grouped.get(serialized) ?? [];
-            list.push(property);
-            grouped.set(serialized, list);
-          }
-          return grouped;
-        };
-
-        const removedBySerializedValue = groupBySerializedValue(
-          removedProperties,
-          (property) =>
-            keyframeChanges.initialParsedKeyframes.get(property) ??
-            keyframeChanges.oldKeyframes.get(property)
-        );
-        const addedBySerializedValue = groupBySerializedValue(
-          remainingAdded,
-          (property) => keyframeChanges.newKeyframes.get(property)
-        );
-        for (const [serialized, oldList] of removedBySerializedValue) {
-          const newList = addedBySerializedValue.get(serialized);
-          if (oldList.length === 1 && newList?.length === 1) {
-            const [oldProperty] = oldList;
-            const [newProperty] = newList;
-            renamePairs.push({ oldProperty, newProperty });
-            matchedRemoved.add(oldProperty);
-          }
-        }
-      }
-
-      for (const { oldProperty, newProperty } of renamePairs) {
-        handledNewProperties.add(newProperty);
-        const oldName = getKeyframesName(oldProperty);
-        const newName = getKeyframesName(newProperty);
-        const renamed = renameGlobalKeyframeAcrossProject(oldName, newName);
-        if (renamed === false) {
-          shouldResync = true;
-          continue;
-        }
-        const newValue = keyframeChanges.newKeyframes.get(newProperty)!;
-        applied.delete(oldProperty);
-        applied.set(newProperty, newValue);
-      }
-
-      const deletionsToProcess = removedProperties.filter(
-        (property) => matchedRemoved.has(property) === false
-      );
-      if (deletionsToProcess.length > 0) {
+        ),
+      renameKeyframe: renameGlobalKeyframeAcrossProject,
+      resolveDeletions: (properties) => {
         const { referencedProperties, unreferencedProperties, references } =
           partitionKeyframeRemovalReferences({
-            properties: deletionsToProcess,
+            properties,
             styles: $styles.get(),
             styleSources,
             rootLocalStyleSourceIds,
@@ -386,11 +291,6 @@ export const Section = () => {
             styleSourceId: styleSourceSelector.styleSourceId,
             selectedBreakpointId: selectedBreakpoint.id,
           });
-        for (const property of unreferencedProperties) {
-          batch.deleteProperty(property, { stateless: true });
-          applied.delete(property);
-          hasBatchChanges = true;
-        }
         if (referencedProperties.length > 0) {
           setPendingRemoval({
             action: "delete",
@@ -398,30 +298,9 @@ export const Section = () => {
             references,
           });
         }
-      }
-    }
-
-    for (const [property, value] of keyframeChanges.newKeyframes) {
-      if (
-        handledNewProperties.has(property) ||
-        isValidKeyframesName(getKeyframesName(property)) === false
-      ) {
-        continue;
-      }
-      const previous = keyframeChanges.oldKeyframes.get(property);
-      const initialParsed =
-        keyframeChanges.initialParsedKeyframes.get(property);
-      const isSameValue =
-        initialParsed !== undefined &&
-        toValue(initialParsed) === toValue(value);
-      if (previous === undefined || !isSameValue) {
-        batch.setProperty(property, { stateless: true })(value);
-        applied.set(property, value);
-        hasBatchChanges = true;
-      }
-    }
-
-    return { applied, hasBatchChanges, shouldResync };
+        return unreferencedProperties;
+      },
+    });
   };
 
   const handleApplyDocument = ({

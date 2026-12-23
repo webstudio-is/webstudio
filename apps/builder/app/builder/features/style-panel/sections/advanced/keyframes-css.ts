@@ -19,6 +19,7 @@ import {
 } from "@webstudio-is/css-engine";
 import { isKeyframesDecl } from "@webstudio-is/project-build/runtime";
 import type { StyleDecl } from "@webstudio-is/sdk";
+import { mapGroupBy } from "~/shared/shim";
 
 export type KeyframesRuleRange = {
   property: KeyframesProperty;
@@ -524,4 +525,123 @@ export const parseKeyframesBlock = (
     ruleRanges,
     canDelete,
   };
+};
+
+export const applyPendingKeyframeChanges = (
+  batch: {
+    deleteProperty: (
+      property: KeyframesProperty,
+      options?: { stateless?: boolean }
+    ) => void;
+    setProperty: (
+      property: KeyframesProperty,
+      options?: { stateless?: boolean }
+    ) => (value: KeyframesValue) => void;
+  },
+  keyframeChanges: ApplyKeyframesChanges,
+  options: {
+    getAllRootKeyframeNames: () => ReadonlySet<string>;
+    renameKeyframe: (oldName: string, newName: string) => boolean;
+    resolveDeletions: (properties: KeyframesProperty[]) => KeyframesProperty[];
+  }
+): {
+  applied: Map<KeyframesProperty, KeyframesValue>;
+  hasBatchChanges: boolean;
+  shouldResync: boolean;
+} => {
+  const applied = new Map(keyframeChanges.oldKeyframes);
+  let hasBatchChanges = false;
+  let shouldResync = false;
+
+  const pendingDeletions = new Set<KeyframesProperty>();
+  for (const [property] of keyframeChanges.oldKeyframes) {
+    if (
+      keyframeChanges.canDelete &&
+      keyframeChanges.initialParsedKeyframes.has(property) &&
+      !keyframeChanges.newKeyframes.has(property) &&
+      !keyframeChanges.mentionedProperties.has(property)
+    ) {
+      pendingDeletions.add(property);
+    }
+  }
+
+  const pendingWrites = new Map<KeyframesProperty, KeyframesValue>();
+  for (const [property, value] of keyframeChanges.newKeyframes) {
+    if (isValidKeyframesName(getKeyframesName(property)) === false) {
+      continue;
+    }
+    const previous = keyframeChanges.oldKeyframes.get(property);
+    const initialParsed = keyframeChanges.initialParsedKeyframes.get(property);
+    const isSameValue =
+      initialParsed !== undefined && toValue(initialParsed) === toValue(value);
+    if (previous === undefined || !isSameValue) {
+      pendingWrites.set(property, value);
+    }
+  }
+
+  if (pendingDeletions.size > 0) {
+    const newProperties = Array.from(pendingWrites.keys()).filter(
+      (property) => keyframeChanges.oldKeyframes.has(property) === false
+    );
+    if (newProperties.length > 0) {
+      const allRootKeyframeNames = options.getAllRootKeyframeNames();
+      // Pair removed + added global keyframes into project-wide renames only when
+      // the target name does not already exist on any breakpoint and a unique
+      // removed/added pair shares the exact same stop body.
+      const renameTargets = newProperties.filter(
+        (property) =>
+          allRootKeyframeNames.has(getKeyframesName(property)) === false
+      );
+      if (renameTargets.length > 0) {
+        const removedBySerializedValue = mapGroupBy(
+          pendingDeletions,
+          (property) =>
+            toValue(keyframeChanges.initialParsedKeyframes.get(property)!)
+        );
+        const addedBySerializedValue = mapGroupBy(renameTargets, (property) =>
+          toValue(pendingWrites.get(property)!)
+        );
+        for (const [serialized, oldList] of removedBySerializedValue) {
+          const newList = addedBySerializedValue.get(serialized);
+          if (oldList.length !== 1 || newList?.length !== 1) {
+            continue;
+          }
+          const [oldProperty] = oldList;
+          const [newProperty] = newList;
+          const newValue = pendingWrites.get(newProperty)!;
+          pendingDeletions.delete(oldProperty);
+          pendingWrites.delete(newProperty);
+          if (
+            options.renameKeyframe(
+              getKeyframesName(oldProperty),
+              getKeyframesName(newProperty)
+            ) === false
+          ) {
+            shouldResync = true;
+            continue;
+          }
+          applied.delete(oldProperty);
+          applied.set(newProperty, newValue);
+        }
+      }
+    }
+
+    if (pendingDeletions.size > 0) {
+      for (const property of options.resolveDeletions(
+        Array.from(pendingDeletions)
+      )) {
+        batch.deleteProperty(property, { stateless: true });
+        applied.delete(property);
+        hasBatchChanges = true;
+      }
+    }
+  }
+
+  for (const [property, value] of pendingWrites) {
+    batch.setProperty(property, { stateless: true })(value);
+    applied.set(property, value);
+    hasBatchChanges = true;
+  }
+
+  return { applied, hasBatchChanges, shouldResync };
 };

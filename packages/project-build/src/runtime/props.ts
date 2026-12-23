@@ -972,137 +972,107 @@ const getAnimationActionEasingIssues = ({
   existing: AnimationAction | undefined;
   updateIndex: number;
 }): SemanticValidationIssue[] => {
-  const incrementCount = (counts: Map<string, number>, value: string) => {
-    counts.set(value, (counts.get(value) ?? 0) + 1);
+  const createChangedEasingCollector = () => {
+    const displacedOldCounts = new Map<string, number>();
+    const changedNext: Array<{ easing: string; path: string[] }> = [];
+    return {
+      record: ({
+        oldEasing,
+        nextEasing,
+        path,
+        transferOld = true,
+      }: {
+        oldEasing: string | undefined;
+        nextEasing: string | undefined;
+        path: string[];
+        transferOld?: boolean;
+      }) => {
+        const trimmedOld = oldEasing?.trim();
+        if (trimmedOld === nextEasing) {
+          return;
+        }
+        if (transferOld && trimmedOld !== undefined) {
+          displacedOldCounts.set(
+            trimmedOld,
+            (displacedOldCounts.get(trimmedOld) ?? 0) + 1
+          );
+        }
+        if (nextEasing !== undefined) {
+          changedNext.push({ easing: nextEasing, path });
+        }
+      },
+      getIssues: (): SemanticValidationIssue[] => {
+        const issues: SemanticValidationIssue[] = [];
+        for (const { easing, path } of changedNext) {
+          const count = displacedOldCounts.get(easing) ?? 0;
+          if (count > 0) {
+            displacedOldCounts.set(easing, count - 1);
+            continue;
+          }
+          if (isValidSingleEasingValue(easing) === false) {
+            issues.push({
+              code: "INVALID_EASING",
+              path: [
+                "updates",
+                String(updateIndex),
+                "value",
+                "animations",
+                ...path,
+              ],
+              message: `Invalid CSS easing value "${easing}"`,
+              constraint: "valid_css_easing",
+            });
+          }
+        }
+        return issues;
+      },
+    };
   };
-  const consumeCount = (counts: Map<string, number>, value: string) => {
-    const count = counts.get(value) ?? 0;
-    if (count === 0) {
-      return false;
-    }
-    counts.set(value, count - 1);
-    return true;
-  };
-  const existingTimingInvalidCounts = new Map<string, number>();
-  const existingNonFinalKeyframeInvalidCounts = new Map<string, number>();
-  for (const animation of existing?.animations ?? []) {
-    const timingEasing = animation.timing.easing?.trim();
-    if (
-      timingEasing !== undefined &&
-      isValidSingleEasingValue(timingEasing) === false
-    ) {
-      incrementCount(existingTimingInvalidCounts, timingEasing);
-    }
-    const lastIndex = animation.keyframes.length - 1;
-    animation.keyframes.forEach((keyframe, keyframeIndex) => {
-      const stopEasing = keyframe.easing?.trim();
-      if (
-        keyframeIndex < lastIndex &&
-        stopEasing !== undefined &&
-        isValidSingleEasingValue(stopEasing) === false
-      ) {
-        incrementCount(existingNonFinalKeyframeInvalidCounts, stopEasing);
-      }
+
+  const timingCollector = createChangedEasingCollector();
+  const stopCollector = createChangedEasingCollector();
+  const existingAnimations = existing?.animations ?? [];
+  const animationCount = Math.max(
+    existingAnimations.length,
+    next.animations.length
+  );
+
+  for (
+    let animationIndex = 0;
+    animationIndex < animationCount;
+    animationIndex += 1
+  ) {
+    const prevAnimation = existingAnimations[animationIndex];
+    const nextAnimation = next.animations[animationIndex];
+    timingCollector.record({
+      oldEasing: prevAnimation?.timing.easing,
+      nextEasing: nextAnimation?.timing.easing,
+      path: [String(animationIndex), "timing", "easing"],
     });
+    const prevKeyframes = prevAnimation?.keyframes ?? [];
+    const nextKeyframes = nextAnimation?.keyframes ?? [];
+    const prevLastIndex = prevKeyframes.length - 1;
+    const nextLastIndex = nextKeyframes.length - 1;
+    const stopCount = Math.max(prevLastIndex, nextLastIndex);
+    for (let keyframeIndex = 0; keyframeIndex < stopCount; keyframeIndex += 1) {
+      stopCollector.record({
+        oldEasing: prevKeyframes[keyframeIndex]?.easing,
+        nextEasing:
+          keyframeIndex < nextLastIndex
+            ? nextKeyframes[keyframeIndex]?.easing
+            : undefined,
+        path: [
+          String(animationIndex),
+          "keyframes",
+          String(keyframeIndex),
+          "easing",
+        ],
+        transferOld: keyframeIndex < prevLastIndex,
+      });
+    }
   }
 
-  const issues: SemanticValidationIssue[] = [];
-  const unmatchedTimingEasings: Array<{
-    animationIndex: number;
-    easing: string;
-  }> = [];
-  const unmatchedKeyframeEasings: Array<{
-    animationIndex: number;
-    keyframeIndex: number;
-    easing: string;
-  }> = [];
-
-  next.animations.forEach((animation, animationIndex) => {
-    const prevAnimation = existing?.animations[animationIndex];
-    const timingEasing = animation.timing.easing;
-    if (
-      timingEasing !== undefined &&
-      isValidSingleEasingValue(timingEasing) === false
-    ) {
-      if (prevAnimation?.timing.easing?.trim() === timingEasing) {
-        consumeCount(existingTimingInvalidCounts, timingEasing);
-      } else {
-        unmatchedTimingEasings.push({
-          animationIndex,
-          easing: timingEasing,
-        });
-      }
-    }
-    const lastIndex = animation.keyframes.length - 1;
-    const prevLastIndex = (prevAnimation?.keyframes.length ?? 0) - 1;
-    animation.keyframes.forEach((keyframe, keyframeIndex) => {
-      const stopEasing = keyframe.easing;
-      if (
-        keyframeIndex >= lastIndex ||
-        stopEasing === undefined ||
-        isValidSingleEasingValue(stopEasing)
-      ) {
-        return;
-      }
-      if (
-        prevAnimation?.keyframes[keyframeIndex]?.easing?.trim() === stopEasing
-      ) {
-        if (keyframeIndex < prevLastIndex) {
-          consumeCount(existingNonFinalKeyframeInvalidCounts, stopEasing);
-        }
-        return;
-      }
-      unmatchedKeyframeEasings.push({
-        animationIndex,
-        keyframeIndex,
-        easing: stopEasing,
-      });
-    });
-  });
-
-  const pushUnmatchedEasingIssues = (
-    entries: Array<{ animationIndex: number; easing: string; path: string[] }>,
-    existingInvalidCounts: Map<string, number>
-  ) => {
-    for (const { animationIndex, easing, path } of entries) {
-      if (consumeCount(existingInvalidCounts, easing)) {
-        continue;
-      }
-      issues.push({
-        code: "INVALID_EASING",
-        path: [
-          "updates",
-          String(updateIndex),
-          "value",
-          "animations",
-          String(animationIndex),
-          ...path,
-        ],
-        message: `Invalid CSS easing value "${easing}"`,
-        constraint: "valid_css_easing",
-      });
-    }
-  };
-
-  pushUnmatchedEasingIssues(
-    unmatchedTimingEasings.map((entry) => ({
-      ...entry,
-      path: ["timing", "easing"],
-    })),
-    existingTimingInvalidCounts
-  );
-  pushUnmatchedEasingIssues(
-    unmatchedKeyframeEasings.map(
-      ({ animationIndex, keyframeIndex, easing }) => ({
-        animationIndex,
-        easing,
-        path: ["keyframes", String(keyframeIndex), "easing"],
-      })
-    ),
-    existingNonFinalKeyframeInvalidCounts
-  );
-
-  return issues;
+  return [...timingCollector.getIssues(), ...stopCollector.getIssues()];
 };
 
 export const updateProps = (

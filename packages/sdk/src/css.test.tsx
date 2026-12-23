@@ -2255,3 +2255,202 @@ test("does not emit reduced-motion animation-name: none for initial/unset resets
 
   expect(cssWithInitialReset).not.toContain("animation-name: none");
 });
+
+test("combines tag, Global Root, descendant, regular instance, and asset transforms across main, automatic, and explicit reduced-motion sheets in both atomic modes", () => {
+  const data = renderData(
+    <ws.root ws:id={ROOT_INSTANCE_ID}>
+      <Body ws:id="body">
+        <ws.descendant ws:id="descendant" selector=" span" />
+        <Box ws:id="card" />
+      </Body>
+    </ws.root>
+  );
+  const tagId = getTagStyleId("a");
+  const imageAsset: Asset = {
+    id: "hero-img",
+    projectId: "project",
+    name: "hero.png",
+    type: "image",
+    size: 100,
+    format: "png",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    description: null,
+    meta: { width: 100, height: 100 },
+  };
+  const assetBgValue: StyleDecl["value"] = {
+    type: "image",
+    value: { type: "asset", value: "hero-img" },
+  };
+  const makeFade = (startOpacity: number): StyleDecl["value"] => ({
+    type: "keyframes",
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: { type: "unit", unit: "number", value: startOpacity },
+        },
+      },
+      {
+        offset: 1,
+        styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+      },
+    ],
+  });
+  const animDecl = (
+    styleSourceId: string,
+    breakpointId: string,
+    value: string,
+    state?: string
+  ): StyleDecl => ({
+    styleSourceId,
+    breakpointId,
+    ...(state === undefined ? {} : { state }),
+    property: "animationName",
+    value: { type: "unparsed", value },
+  });
+  const bgDecl = (styleSourceId: string): StyleDecl => ({
+    styleSourceId,
+    breakpointId: "base",
+    property: "backgroundImage",
+    value: assetBgValue,
+  });
+  const decls: StyleDecl[] = [
+    bgDecl(tagId),
+    animDecl(tagId, "base", "tag-spin"),
+    animDecl(tagId, "base", "tag-hover-spin", ":hover"),
+    animDecl(tagId, "reduced", "tag-gentle"),
+    bgDecl("root-local"),
+    animDecl("root-local", "base", "root-spin"),
+    animDecl("root-local", "reduced", "root-gentle"),
+    {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes root-fade",
+      value: makeFade(0),
+    },
+    {
+      styleSourceId: "root-local",
+      breakpointId: "reduced",
+      property: "@keyframes root-fade",
+      value: makeFade(0.8),
+    },
+    bgDecl("descendant-local"),
+    animDecl("descendant-local", "base", "desc-spin"),
+    animDecl("descendant-local", "base", "desc-hover-spin", ":hover"),
+    animDecl("descendant-local", "reduced", "desc-gentle"),
+    bgDecl("card-local"),
+    animDecl("card-local", "base", "card-spin"),
+    animDecl("card-local", "reduced", "card-gentle"),
+  ];
+
+  const { cssText, atomicCssText, classes, atomicClasses } = generateAllCss({
+    ...data,
+    assets: toMap([imageAsset]),
+    breakpoints: toMap<Breakpoint>([
+      { id: "base", label: "Base" },
+      {
+        id: "reduced",
+        label: "Reduced",
+        condition: "(prefers-reduced-motion: reduce)",
+      },
+    ]),
+    styleSources: new Map([
+      [tagId, { type: "tag", id: tagId, tag: "a" }],
+      ["root-local", { type: "local", id: "root-local" }],
+      ["descendant-local", { type: "local", id: "descendant-local" }],
+      ["card-local", { type: "local", id: "card-local" }],
+    ]),
+    styleSourceSelections: new Map([
+      [
+        ROOT_INSTANCE_ID,
+        { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+      ],
+      [
+        "descendant",
+        { instanceId: "descendant", values: ["descendant-local"] },
+      ],
+      ["card", { instanceId: "card", values: ["card-local"] }],
+    ]),
+    styles: new Map(decls.map((decl) => [getStyleDeclKey(decl), decl])),
+    componentMetas: new Map(),
+    assetBaseUrl: "/assets/",
+  });
+
+  // Global Root stays unkeyed and descendant classes attach to parent body, never descendant
+  expect(classes.has(ROOT_INSTANCE_ID)).toBe(false);
+  expect(atomicClasses.has(ROOT_INSTANCE_ID)).toBe(false);
+  expect(classes.has("descendant")).toBe(false);
+  expect(atomicClasses.has("descendant")).toBe(false);
+  expect(classes.get("body")?.length).toBeGreaterThan(0);
+  expect(atomicClasses.get("body")?.length).toBeGreaterThan(0);
+  expect(classes.get("card")?.length).toBeGreaterThan(0);
+  expect(atomicClasses.get("card")?.length).toBeGreaterThan(0);
+
+  for (const [outputCss, classMap] of [
+    [cssText, classes],
+    [atomicCssText, atomicClasses],
+  ] as const) {
+    // Asset image transformer applies to tag, :root, descendant, and card sheets
+    expect(outputCss.match(/url\("\/assets\/hero\.png"\)/g)).toHaveLength(4);
+
+    // Ordering: tag main < tag auto none < tag explicit < user main (:root/keyframes) < user auto none < user explicit
+    const tagMainIdx = outputCss.indexOf("animation-name: tag-spin");
+    const tagAutoNoneIdx = outputCss.indexOf(
+      "a:hover {\n    animation-name: none\n  }"
+    );
+    const tagExplicitIdx = outputCss.indexOf("animation-name: tag-gentle");
+    const rootMainIdx = outputCss.indexOf("animation-name: root-spin");
+    const descHoverNoneIdx = outputCss.indexOf(
+      " span:hover {\n    animation-name: none"
+    );
+    const rootExplicitIdx = outputCss.indexOf("animation-name: root-gentle");
+    const descExplicitIdx = outputCss.indexOf("animation-name: desc-gentle");
+    const cardExplicitIdx = outputCss.indexOf("animation-name: card-gentle");
+    const baseKeyframeIdx = outputCss.indexOf("opacity: 0\n");
+    const reducedKeyframeIdx = outputCss.indexOf("opacity: 0.8\n");
+
+    expect(tagMainIdx).toBeGreaterThan(-1);
+    expect(tagAutoNoneIdx).toBeGreaterThan(tagMainIdx);
+    expect(tagExplicitIdx).toBeGreaterThan(tagAutoNoneIdx);
+    expect(rootMainIdx).toBeGreaterThan(tagExplicitIdx);
+    expect(baseKeyframeIdx).toBeGreaterThan(tagExplicitIdx);
+    expect(descHoverNoneIdx).toBeGreaterThan(rootMainIdx);
+    expect(rootExplicitIdx).toBeGreaterThan(descHoverNoneIdx);
+    expect(descExplicitIdx).toBeGreaterThan(descHoverNoneIdx);
+    expect(cardExplicitIdx).toBeGreaterThan(descHoverNoneIdx);
+    expect(reducedKeyframeIdx).toBeGreaterThan(descHoverNoneIdx);
+
+    // :root remains unkeyed in both modes
+    expect(outputCss).toContain(
+      ':root {\n    background-image: url("/assets/hero.png");\n    animation-name: root-spin\n  }'
+    );
+    expect(outputCss).toContain(
+      ":root {\n    animation-name: root-gentle\n  }"
+    );
+
+    // Descendant automatic & explicit reduced-motion classes belong to parent body
+    const bodyClasses = classMap.get("body") ?? [];
+    expect(
+      bodyClasses.some((cls) =>
+        outputCss.includes(
+          `:where(.${cls}) span:hover {\n    animation-name: none\n  }`
+        )
+      )
+    ).toBe(true);
+    expect(
+      bodyClasses.some((cls) =>
+        outputCss.includes(
+          `:where(.${cls}) span {\n    animation-name: desc-gentle\n  }`
+        )
+      )
+    ).toBe(true);
+
+    // Card explicit reduced-motion class belongs to card
+    const cardClasses = classMap.get("card") ?? [];
+    expect(
+      cardClasses.some((cls) =>
+        outputCss.includes(`.${cls} {\n    animation-name: card-gentle\n  }`)
+      )
+    ).toBe(true);
+  }
+});

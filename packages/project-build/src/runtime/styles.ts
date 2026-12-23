@@ -1536,14 +1536,57 @@ export const collectGlobalKeyframeReferences = ({
   return { name, count, styleSourceIds, declarations };
 };
 
+type GlobalRootKeyframeDefinition = StyleDecl & {
+  property: KeyframesProperty;
+  value: KeyframesValue;
+};
+
 const isGlobalRootKeyframeDefinition = (
   styleDecl: StyleDecl,
   rootLocalStyleSourceIds: ReadonlySet<StyleSource["id"]>,
   breakpoints: ReadonlyMap<Breakpoint["id"], Breakpoint>
-) =>
+): styleDecl is GlobalRootKeyframeDefinition =>
   rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
   breakpoints.has(styleDecl.breakpointId) &&
   isKeyframesDecl(styleDecl);
+
+const getGlobalKeyframeState = (
+  state: Pick<
+    BuilderState,
+    "breakpoints" | "styles" | "styleSources" | "styleSourceSelections"
+  >,
+  breakpoint?: Breakpoint["id"]
+) => {
+  const styleState = getRequiredStyleState(state);
+  if (state.breakpoints === undefined) {
+    return throwBuilderRuntimeError(
+      "BAD_REQUEST",
+      "Breakpoints namespace is missing"
+    );
+  }
+  const breakpoints = state.breakpoints;
+  if (breakpoint !== undefined && breakpoints.has(breakpoint) === false) {
+    return throwBuilderRuntimeError("NOT_FOUND", "Breakpoint not found");
+  }
+  const rootLocalStyleSourceOrder = getRootLocalStyleSourceIds(styleState);
+  const rootLocalStyleSourceIds = new Set(rootLocalStyleSourceOrder);
+  const styleList = Array.from(styleState.styles.values());
+  const rootDefinitions = styleList.filter((styleDecl) =>
+    isGlobalRootKeyframeDefinition(
+      styleDecl,
+      rootLocalStyleSourceIds,
+      breakpoints
+    )
+  );
+  return {
+    ...styleState,
+    breakpoints,
+    rootLocalStyleSourceOrder,
+    rootLocalStyleSourceIds,
+    styleList,
+    rootDefinitions,
+  };
+};
 
 const hasHiddenStyleValue = (value: StyleValue): boolean => {
   let hidden = false;
@@ -1583,243 +1626,6 @@ const applyOuterHiddenToStyleValue = (value: StyleValue): StyleValue =>
         value: value.value.map((item) => ({ ...item, hidden: true })),
       }
     : { ...value, hidden: true };
-
-const createGlobalKeyframeRenamePayload = ({
-  oldName,
-  newName,
-  styles,
-  styleSources,
-  styleSourceSelections,
-  breakpoints,
-}: {
-  oldName: string;
-  newName: string;
-  styles: Iterable<StyleDecl>;
-  styleSources: ReadonlyMap<StyleSource["id"], StyleSource>;
-  styleSourceSelections: ReadonlyMap<
-    StyleSourceSelection["instanceId"],
-    StyleSourceSelection
-  >;
-  breakpoints: ReadonlyMap<Breakpoint["id"], Breakpoint>;
-}) => {
-  const styleList = Array.from(styles);
-  const rootLocalStyleSourceIds = new Set(
-    getRootLocalStyleSourceIds({ styleSources, styleSourceSelections })
-  );
-  const oldProperty = toKeyframesProperty(oldName);
-  const newProperty = toKeyframesProperty(newName);
-  const definitions = styleList.filter(
-    (styleDecl) =>
-      isGlobalRootKeyframeDefinition(
-        styleDecl,
-        rootLocalStyleSourceIds,
-        breakpoints
-      ) && styleDecl.property === oldProperty
-  );
-  if (definitions.length === 0) {
-    return throwBuilderRuntimeError(
-      "NOT_FOUND",
-      `No Global Root @keyframes named “${oldName}” were found.`
-    );
-  }
-  if (
-    oldName !== newName &&
-    styleList.some(
-      (styleDecl) =>
-        rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
-        breakpoints.has(styleDecl.breakpointId) &&
-        styleDecl.property === newProperty
-    )
-  ) {
-    return throwBuilderRuntimeError(
-      "CONFLICT",
-      "A global keyframe with this name already exists."
-    );
-  }
-
-  if (oldName === newName) {
-    return { payload: [], styleKeys: [], referenceCount: 0 };
-  }
-  const references = collectGlobalKeyframeReferences({
-    name: oldName,
-    styles: styleList,
-    styleSources,
-    breakpoints,
-  });
-  const stylePatches: BuilderPatchChange["patches"] = [];
-  const styleKeys = new Set<string>();
-  const existingStyleKeys = new Set(styleList.map(getStyleDeclKey));
-  const renameMap = new Map([[oldName, newName]]);
-  for (const declaration of definitions) {
-    const oldKey = getStyleDeclKey(declaration);
-    const renamed = updateStyleDecl(declaration, { property: newProperty });
-    stylePatches.push(
-      { op: "remove", path: [oldKey] },
-      { op: "add", path: [getStyleDeclKey(renamed)], value: renamed }
-    );
-    existingStyleKeys.delete(oldKey);
-    existingStyleKeys.add(getStyleDeclKey(renamed));
-    styleKeys.add(oldKey);
-    styleKeys.add(getStyleDeclKey(renamed));
-  }
-  for (const declaration of references.declarations) {
-    const value = renameAnimationNamesInStyleValue(
-      declaration.property,
-      declaration.value,
-      renameMap
-    );
-    if (value === declaration.value) {
-      continue;
-    }
-    const source = styleSources.get(declaration.styleSourceId);
-    if (isStyleSourceLocked(source)) {
-      return throwBuilderRuntimeError(
-        "CONFLICT",
-        "Cannot rename keyframes referenced by a locked style source."
-      );
-    }
-    const key = getStyleDeclKey(declaration);
-    if (
-      getAnimationRewritableProperty(declaration.property) === "animation" &&
-      hasHiddenStyleValue(value) === false
-    ) {
-      stylePatches.push({ op: "remove", path: [key] });
-      existingStyleKeys.delete(key);
-      styleKeys.add(key);
-      for (const renamed of createStyleDeclsFromInput({
-        styleSourceId: declaration.styleSourceId,
-        breakpoint: declaration.breakpointId,
-        state: declaration.state,
-        property: declaration.property,
-        value,
-        listed: declaration.listed,
-      })) {
-        const renamedKey = getStyleDeclKey(renamed);
-        stylePatches.push({
-          op: existingStyleKeys.has(renamedKey) ? "replace" : "add",
-          path: [renamedKey],
-          value: renamed,
-        });
-        existingStyleKeys.add(renamedKey);
-        styleKeys.add(renamedKey);
-      }
-      continue;
-    }
-    stylePatches.push({
-      op: "replace",
-      path: [key],
-      value: updateStyleDecl(declaration, { value }),
-    });
-    styleKeys.add(key);
-  }
-  return {
-    payload:
-      stylePatches.length === 0
-        ? []
-        : [{ namespace: "styles" as const, patches: stylePatches }],
-    styleKeys: Array.from(styleKeys),
-    referenceCount: references.count,
-  };
-};
-
-const createGlobalKeyframeDeletePayload = ({
-  names,
-  breakpoint,
-  styles,
-  styleSources,
-  styleSourceSelections,
-  breakpoints,
-  force,
-}: {
-  names: string[];
-  breakpoint?: Breakpoint["id"];
-  styles: Iterable<StyleDecl>;
-  styleSources: ReadonlyMap<StyleSource["id"], StyleSource>;
-  styleSourceSelections: ReadonlyMap<
-    StyleSourceSelection["instanceId"],
-    StyleSourceSelection
-  >;
-  breakpoints: ReadonlyMap<Breakpoint["id"], Breakpoint>;
-  force?: boolean;
-}) => {
-  if (breakpoint !== undefined && breakpoints.has(breakpoint) === false) {
-    return throwBuilderRuntimeError("NOT_FOUND", "Breakpoint not found");
-  }
-  const styleList = Array.from(styles);
-  const rootLocalStyleSourceIds = new Set(
-    getRootLocalStyleSourceIds({ styleSources, styleSourceSelections })
-  );
-  const uniqueNames = Array.from(new Set(names));
-  const rootDefinitions = styleList.filter((styleDecl) =>
-    isGlobalRootKeyframeDefinition(
-      styleDecl,
-      rootLocalStyleSourceIds,
-      breakpoints
-    )
-  );
-  const scopedDefinitions =
-    breakpoint === undefined
-      ? rootDefinitions
-      : rootDefinitions.filter(
-          (styleDecl) => styleDecl.breakpointId === breakpoint
-        );
-  const definedProperties = new Set(
-    scopedDefinitions.map(({ property }) => property)
-  );
-  const missingName = uniqueNames.find(
-    (name) => definedProperties.has(toKeyframesProperty(name)) === false
-  );
-  if (missingName !== undefined) {
-    return throwBuilderRuntimeError(
-      "NOT_FOUND",
-      breakpoint === undefined
-        ? `No Global Root @keyframes named “${missingName}” were found.`
-        : `No Global Root @keyframes named “${missingName}” were found on breakpoint “${breakpoint}”.`
-    );
-  }
-  const namesToDelete = new Set<string>(uniqueNames.map(toKeyframesProperty));
-  const styleKeys = scopedDefinitions.flatMap((styleDecl) =>
-    namesToDelete.has(styleDecl.property) ? [getStyleDeclKey(styleDecl)] : []
-  );
-  const deletedKeySet = new Set(styleKeys);
-  const references = uniqueNames.flatMap((name) => {
-    if (
-      breakpoint !== undefined &&
-      hasFallbackGlobalKeyframeDefinition({
-        property: toKeyframesProperty(name),
-        breakpoint,
-        excludedKeys: deletedKeySet,
-        styles: rootDefinitions,
-        rootLocalStyleSourceIds,
-        breakpoints,
-      })
-    ) {
-      return [];
-    }
-    const { count } = collectGlobalKeyframeReferences({
-      name,
-      styles: styleList,
-      styleSources,
-      breakpoints,
-    });
-    return count === 0 ? [] : [{ name, count }];
-  });
-  const referenceCount = references.reduce(
-    (count, reference) => count + reference.count,
-    0
-  );
-  if (referenceCount > 0 && force !== true) {
-    return throwBuilderRuntimeError(
-      "CONFLICT",
-      `Global keyframes are still referenced by ${referenceCount} animation styles. Set force to true to delete them.`
-    );
-  }
-  return {
-    payload: createStyleRemovePayload(styleKeys),
-    styleKeys,
-    references,
-  };
-};
 
 export const serializeCssVariables = ({
   styles,
@@ -4960,44 +4766,23 @@ export const listGlobalKeyframes = (
   >,
   input: z.infer<typeof keyframesListInput> = {}
 ) => {
-  const styleState = getRequiredStyleState(state);
-  if (state.breakpoints === undefined) {
-    return throwBuilderRuntimeError(
-      "BAD_REQUEST",
-      "Breakpoints namespace is missing"
-    );
-  }
-  const breakpoints = state.breakpoints;
-  if (
-    input.breakpoint !== undefined &&
-    breakpoints.has(input.breakpoint) === false
-  ) {
-    return throwBuilderRuntimeError("NOT_FOUND", "Breakpoint not found");
-  }
-  const rootLocalStyleSourceOrder = getRootLocalStyleSourceIds(styleState);
+  const {
+    styleSources,
+    styleSourceSelections,
+    breakpoints,
+    rootLocalStyleSourceOrder,
+    styleList,
+    rootDefinitions,
+  } = getGlobalKeyframeState(state, input.breakpoint);
   const rootLocalStyleSourceRank = new Map(
     rootLocalStyleSourceOrder.map((id, index) => [id, index] as const)
   );
-  const rootLocalStyleSourceIds = new Set(rootLocalStyleSourceOrder);
   const sortedBreakpoints = Array.from(breakpoints.values()).sort(compareMedia);
   const breakpointRank = new Map(
     sortedBreakpoints.map((breakpoint, index) => [breakpoint.id, index])
   );
-  const styleList = Array.from(styleState.styles.values());
-  const allRootDefinitions = styleList.filter(
-    (
-      styleDecl
-    ): styleDecl is StyleDecl & {
-      property: KeyframesProperty;
-      value: KeyframesValue;
-    } =>
-      isGlobalRootKeyframeDefinition(
-        styleDecl,
-        rootLocalStyleSourceIds,
-        breakpoints
-      ) &&
-      isKeyframesProperty(styleDecl.property) &&
-      styleDecl.value.type === "keyframes" &&
+  const allRootDefinitions = rootDefinitions.filter(
+    (styleDecl) =>
       (input.includeHidden !== false || styleDecl.value.hidden !== true) &&
       (input.name === undefined ||
         getKeyframesName(styleDecl.property) === input.name)
@@ -5014,9 +4799,7 @@ export const listGlobalKeyframes = (
       (rootLocalStyleSourceRank.get(right.styleSourceId) ?? -1)
     );
   };
-  let selectedDecls: Array<
-    StyleDecl & { property: KeyframesProperty; value: KeyframesValue }
-  >;
+  let selectedDecls: GlobalRootKeyframeDefinition[];
   if (input.breakpoint !== undefined) {
     const targetBreakpoint = input.breakpoint;
     const applicableBreakpointIds = new Set<Breakpoint["id"]>();
@@ -5028,10 +4811,7 @@ export const listGlobalKeyframes = (
         break;
       }
     }
-    const winners = new Map<
-      string,
-      StyleDecl & { property: KeyframesProperty; value: KeyframesValue }
-    >();
+    const winners = new Map<string, GlobalRootKeyframeDefinition>();
     for (const decl of allRootDefinitions) {
       if (applicableBreakpointIds.has(decl.breakpointId) === false) {
         continue;
@@ -5060,8 +4840,8 @@ export const listGlobalKeyframes = (
       ? collectInstanceIdsByStyleSourceId({
           instances: state.instances ?? new Map(),
           props: state.props ?? new Map(),
-          styleSources: styleState.styleSources,
-          styleSourceSelections: styleState.styleSourceSelections,
+          styleSources,
+          styleSourceSelections,
         })
       : undefined;
   const usageCache = new Map<
@@ -5076,7 +4856,7 @@ export const listGlobalKeyframes = (
     const { count, styleSourceIds, instanceIds } = collectGlobalKeyframeUsage({
       name,
       styles: styleList,
-      styleSources: styleState.styleSources,
+      styleSources,
       breakpoints,
       instanceIdsByStyleSourceId: instanceIdsByStyleSourceId ?? new Map(),
     });
@@ -5128,27 +4908,133 @@ export const renameGlobalKeyframes = (
   input: z.infer<typeof keyframesRenameInput>
 ) => {
   assertKeyframesName(input.newName);
-  const styleState = getRequiredStyleState(state);
-  if (state.breakpoints === undefined) {
+  const {
+    styleSources,
+    breakpoints,
+    rootLocalStyleSourceIds,
+    styleList,
+    rootDefinitions,
+  } = getGlobalKeyframeState(state);
+  const { oldName, newName } = input;
+  const oldProperty = toKeyframesProperty(oldName);
+  const newProperty = toKeyframesProperty(newName);
+  const definitions = rootDefinitions.filter(
+    (styleDecl) => styleDecl.property === oldProperty
+  );
+  if (definitions.length === 0) {
     return throwBuilderRuntimeError(
-      "BAD_REQUEST",
-      "Breakpoints namespace is missing"
+      "NOT_FOUND",
+      `No Global Root @keyframes named “${oldName}” were found.`
     );
   }
-  const result = createGlobalKeyframeRenamePayload({
-    ...styleState,
-    styles: styleState.styles.values(),
-    breakpoints: state.breakpoints,
-    oldName: input.oldName,
-    newName: input.newName,
+  if (
+    oldName !== newName &&
+    styleList.some(
+      (styleDecl) =>
+        rootLocalStyleSourceIds.has(styleDecl.styleSourceId) &&
+        breakpoints.has(styleDecl.breakpointId) &&
+        styleDecl.property === newProperty
+    )
+  ) {
+    return throwBuilderRuntimeError(
+      "CONFLICT",
+      "A global keyframe with this name already exists."
+    );
+  }
+  if (oldName === newName) {
+    return createRuntimeMutation({
+      payload: [],
+      result: {
+        oldName,
+        newName,
+        styleKeys: [],
+        referenceCount: 0,
+      },
+      invalidatesNamespaces: ["styles"],
+    });
+  }
+  const references = collectGlobalKeyframeReferences({
+    name: oldName,
+    styles: styleList,
+    styleSources,
+    breakpoints,
   });
+  const stylePatches: BuilderPatchChange["patches"] = [];
+  const styleKeys = new Set<string>();
+  const existingStyleKeys = new Set(styleList.map(getStyleDeclKey));
+  const renameMap = new Map([[oldName, newName]]);
+  for (const declaration of definitions) {
+    const oldKey = getStyleDeclKey(declaration);
+    const renamed = updateStyleDecl(declaration, { property: newProperty });
+    stylePatches.push(
+      { op: "remove", path: [oldKey] },
+      { op: "add", path: [getStyleDeclKey(renamed)], value: renamed }
+    );
+    existingStyleKeys.delete(oldKey);
+    existingStyleKeys.add(getStyleDeclKey(renamed));
+    styleKeys.add(oldKey);
+    styleKeys.add(getStyleDeclKey(renamed));
+  }
+  for (const declaration of references.declarations) {
+    const value = renameAnimationNamesInStyleValue(
+      declaration.property,
+      declaration.value,
+      renameMap
+    );
+    if (value === declaration.value) {
+      continue;
+    }
+    const source = styleSources.get(declaration.styleSourceId);
+    if (isStyleSourceLocked(source)) {
+      return throwBuilderRuntimeError(
+        "CONFLICT",
+        "Cannot rename keyframes referenced by a locked style source."
+      );
+    }
+    const key = getStyleDeclKey(declaration);
+    if (
+      getAnimationRewritableProperty(declaration.property) === "animation" &&
+      hasHiddenStyleValue(value) === false
+    ) {
+      stylePatches.push({ op: "remove", path: [key] });
+      existingStyleKeys.delete(key);
+      styleKeys.add(key);
+      for (const renamed of createStyleDeclsFromInput({
+        styleSourceId: declaration.styleSourceId,
+        breakpoint: declaration.breakpointId,
+        state: declaration.state,
+        property: declaration.property,
+        value,
+        listed: declaration.listed,
+      })) {
+        const renamedKey = getStyleDeclKey(renamed);
+        stylePatches.push({
+          op: existingStyleKeys.has(renamedKey) ? "replace" : "add",
+          path: [renamedKey],
+          value: renamed,
+        });
+        existingStyleKeys.add(renamedKey);
+        styleKeys.add(renamedKey);
+      }
+      continue;
+    }
+    stylePatches.push({
+      op: "replace",
+      path: [key],
+      value: updateStyleDecl(declaration, { value }),
+    });
+    styleKeys.add(key);
+  }
   return createRuntimeMutation({
-    payload: result.payload,
+    payload:
+      stylePatches.length === 0
+        ? []
+        : [{ namespace: "styles" as const, patches: stylePatches }],
     result: {
-      oldName: input.oldName,
-      newName: input.newName,
-      styleKeys: result.styleKeys,
-      referenceCount: result.referenceCount,
+      oldName,
+      newName,
+      styleKeys: Array.from(styleKeys),
+      referenceCount: references.count,
     },
     invalidatesNamespaces: ["styles"],
   });
@@ -5161,27 +5047,77 @@ export const deleteGlobalKeyframes = (
   >,
   input: z.infer<typeof keyframesDeleteInput>
 ) => {
-  const styleState = getRequiredStyleState(state);
-  if (state.breakpoints === undefined) {
+  const {
+    styleSources,
+    breakpoints,
+    rootLocalStyleSourceIds,
+    styleList,
+    rootDefinitions,
+  } = getGlobalKeyframeState(state, input.breakpoint);
+  const uniqueNames = Array.from(new Set(input.names));
+  const scopedDefinitions =
+    input.breakpoint === undefined
+      ? rootDefinitions
+      : rootDefinitions.filter(
+          (styleDecl) => styleDecl.breakpointId === input.breakpoint
+        );
+  const definedProperties = new Set(
+    scopedDefinitions.map(({ property }) => property)
+  );
+  const missingName = uniqueNames.find(
+    (name) => definedProperties.has(toKeyframesProperty(name)) === false
+  );
+  if (missingName !== undefined) {
     return throwBuilderRuntimeError(
-      "BAD_REQUEST",
-      "Breakpoints namespace is missing"
+      "NOT_FOUND",
+      input.breakpoint === undefined
+        ? `No Global Root @keyframes named “${missingName}” were found.`
+        : `No Global Root @keyframes named “${missingName}” were found on breakpoint “${input.breakpoint}”.`
     );
   }
-  const result = createGlobalKeyframeDeletePayload({
-    ...styleState,
-    styles: styleState.styles.values(),
-    breakpoints: state.breakpoints,
-    names: input.names,
-    breakpoint: input.breakpoint,
-    force: input.force,
+  const namesToDelete = new Set<string>(uniqueNames.map(toKeyframesProperty));
+  const styleKeys = scopedDefinitions.flatMap((styleDecl) =>
+    namesToDelete.has(styleDecl.property) ? [getStyleDeclKey(styleDecl)] : []
+  );
+  const deletedKeySet = new Set(styleKeys);
+  const references = uniqueNames.flatMap((name) => {
+    if (
+      input.breakpoint !== undefined &&
+      hasFallbackGlobalKeyframeDefinition({
+        property: toKeyframesProperty(name),
+        breakpoint: input.breakpoint,
+        excludedKeys: deletedKeySet,
+        styles: rootDefinitions,
+        rootLocalStyleSourceIds,
+        breakpoints,
+      })
+    ) {
+      return [];
+    }
+    const { count } = collectGlobalKeyframeReferences({
+      name,
+      styles: styleList,
+      styleSources,
+      breakpoints,
+    });
+    return count === 0 ? [] : [{ name, count }];
   });
+  const referenceCount = references.reduce(
+    (count, reference) => count + reference.count,
+    0
+  );
+  if (referenceCount > 0 && input.force !== true) {
+    return throwBuilderRuntimeError(
+      "CONFLICT",
+      `Global keyframes are still referenced by ${referenceCount} animation styles. Set force to true to delete them.`
+    );
+  }
   return createRuntimeMutation({
-    payload: result.payload,
+    payload: createStyleRemovePayload(styleKeys),
     result: {
-      names: Array.from(new Set(input.names)),
-      styleKeys: result.styleKeys,
-      references: result.references,
+      names: uniqueNames,
+      styleKeys,
+      references,
     },
     invalidatesNamespaces: ["styles"],
   });

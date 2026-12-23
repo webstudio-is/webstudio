@@ -1,26 +1,38 @@
 import { css } from "@webstudio-is/template";
 
-export const fadeInKeyframes = css`
-  @keyframes fade-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-`;
+const motionPair = (
+  [enterName, exitName]: readonly [string, string],
+  from: string,
+  to: string
+) =>
+  [
+    css`
+      @keyframes ${enterName} {
+        from {
+          ${from}
+        }
+        to {
+          ${to}
+        }
+      }
+    `,
+    css`
+      @keyframes ${exitName} {
+        from {
+          ${to}
+        }
+        to {
+          ${from}
+        }
+      }
+    `,
+  ] as const;
 
-export const fadeOutKeyframes = css`
-  @keyframes fade-out {
-    from {
-      opacity: 1;
-    }
-    to {
-      opacity: 0;
-    }
-  }
-`;
+export const [fadeInKeyframes, fadeOutKeyframes] = motionPair(
+  ["fade-in", "fade-out"],
+  "opacity: 0;",
+  "opacity: 1;"
+);
 
 export const getFadeMotionStyles = (durationVar: string) => [
   ...fadeInKeyframes,
@@ -37,75 +49,23 @@ export const getFadeMotionStyles = (durationVar: string) => [
   `,
 ];
 
-export const zoomInKeyframes = css`
-  @keyframes zoom-in {
-    from {
-      opacity: 0;
-      transform: scale(0.95);
-    }
-    to {
-      opacity: 1;
-      transform: scale(1);
-    }
-  }
-`;
+export const [zoomInKeyframes, zoomOutKeyframes] = motionPair(
+  ["zoom-in", "zoom-out"],
+  "opacity: 0; transform: scale(0.95);",
+  "opacity: 1; transform: scale(1);"
+);
 
-export const zoomOutKeyframes = css`
-  @keyframes zoom-out {
-    from {
-      opacity: 1;
-      transform: scale(1);
-    }
-    to {
-      opacity: 0;
-      transform: scale(0.95);
-    }
-  }
-`;
+export const [slideInLeftKeyframes, slideOutLeftKeyframes] = motionPair(
+  ["slide-in-left", "slide-out-left"],
+  "transform: translateX(-100%);",
+  "transform: translateX(0);"
+);
 
-export const slideInLeftKeyframes = css`
-  @keyframes slide-in-left {
-    from {
-      transform: translateX(-100%);
-    }
-    to {
-      transform: translateX(0);
-    }
-  }
-`;
-
-export const slideOutLeftKeyframes = css`
-  @keyframes slide-out-left {
-    from {
-      transform: translateX(0);
-    }
-    to {
-      transform: translateX(-100%);
-    }
-  }
-`;
-
-export const slideInRightKeyframes = css`
-  @keyframes slide-in-right {
-    from {
-      transform: translateX(100%);
-    }
-    to {
-      transform: translateX(0);
-    }
-  }
-`;
-
-export const slideOutRightKeyframes = css`
-  @keyframes slide-out-right {
-    from {
-      transform: translateX(0);
-    }
-    to {
-      transform: translateX(100%);
-    }
-  }
-`;
+export const [slideInRightKeyframes, slideOutRightKeyframes] = motionPair(
+  ["slide-in-right", "slide-out-right"],
+  "transform: translateX(100%);",
+  "transform: translateX(0);"
+);
 
 export const expandDownKeyframes = css`
   @keyframes expand-down {

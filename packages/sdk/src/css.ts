@@ -192,23 +192,6 @@ export const generateCss = ({
 }: CssConfig) => {
   const fontSheet = createRegularStyleSheet({ name: "ssr" });
   const presetSheet = createRegularStyleSheet({ name: "ssr" });
-  const tagStyleSheet = createRegularStyleSheet({ name: "ssr" });
-  const tagReducedMotionSheet = createRegularStyleSheet({ name: "ssr" });
-  const tagExplicitReducedMotionSheet = createRegularStyleSheet({
-    name: "ssr",
-  });
-  const userSheet = createRegularStyleSheet({ name: "ssr" });
-  const userReducedMotionSheet = createRegularStyleSheet({ name: "ssr" });
-  const userExplicitReducedMotionSheet = createRegularStyleSheet({
-    name: "ssr",
-  });
-
-  tagReducedMotionSheet.addMediaRule(REDUCED_MOTION_BREAKPOINT_ID, {
-    condition: REDUCED_MOTION_MEDIA_CONDITION,
-  });
-  userReducedMotionSheet.addMediaRule(REDUCED_MOTION_BREAKPOINT_ID, {
-    condition: REDUCED_MOTION_MEDIA_CONDITION,
-  });
 
   addFontRules({ sheet: fontSheet, assets, assetBaseUrl });
   presetSheet.addMediaRule("presets");
@@ -270,27 +253,96 @@ export const generateCss = ({
     styleSourceSelections: styleSourceSelections.values(),
   });
 
+  const imageValueTransformer = createImageValueTransformer(assets, {
+    assetBaseUrl,
+  });
+  const classes = new Map<Instance["id"], string[]>();
+
   // Add every breakpoint to the main sheets so non-animation properties follow
   // established compareMedia precedence (base < condition < width-based),
   // matching Style Panel and Canvas inflator. Only animation properties and
   // @keyframes on pure reduced-motion breakpoints are deferred to the late
   // explicit sheets after automatic `animation-name: none`.
-  for (const breakpoint of breakpoints.values()) {
-    tagStyleSheet.addMediaRule(breakpoint.id, breakpoint);
-    userSheet.addMediaRule(breakpoint.id, breakpoint);
-    if (reducedMotionIndex.pureReducedMotionBreakpointIds.has(breakpoint.id)) {
-      tagExplicitReducedMotionSheet.addMediaRule(breakpoint.id, breakpoint);
-      userExplicitReducedMotionSheet.addMediaRule(breakpoint.id, breakpoint);
-    }
-  }
+  const createSheetGroup = () => {
+    const main = createRegularStyleSheet({ name: "ssr" });
+    const reducedMotion = createRegularStyleSheet({ name: "ssr" });
+    const explicitReducedMotion = createRegularStyleSheet({ name: "ssr" });
+    const ruleTargets = {
+      main: new Map<NestingRule, Instance["id"]>(),
+      reducedMotion: new Map<NestingRule, Instance["id"]>(),
+      explicitReducedMotion: new Map<NestingRule, Instance["id"]>(),
+    };
 
-  const imageValueTransformer = createImageValueTransformer(assets, {
-    assetBaseUrl,
-  });
-  userSheet.setTransformer(imageValueTransformer);
-  userExplicitReducedMotionSheet.setTransformer(imageValueTransformer);
-  tagStyleSheet.setTransformer(imageValueTransformer);
-  tagExplicitReducedMotionSheet.setTransformer(imageValueTransformer);
+    reducedMotion.addMediaRule(REDUCED_MOTION_BREAKPOINT_ID, {
+      condition: REDUCED_MOTION_MEDIA_CONDITION,
+    });
+    for (const breakpoint of breakpoints.values()) {
+      main.addMediaRule(breakpoint.id, breakpoint);
+      if (
+        reducedMotionIndex.pureReducedMotionBreakpointIds.has(breakpoint.id)
+      ) {
+        explicitReducedMotion.addMediaRule(breakpoint.id, breakpoint);
+      }
+    }
+    main.setTransformer(imageValueTransformer);
+    explicitReducedMotion.setTransformer(imageValueTransformer);
+
+    const attach = (
+      selector: string,
+      values: string[],
+      target?: { instanceId?: Instance["id"]; descendantSuffix?: string }
+    ) => {
+      const descendantSuffix = target?.descendantSuffix;
+      const mainRule = main.addNestingRule(selector, descendantSuffix);
+      mainRule.applyMixins(values);
+      const explicitRule = explicitReducedMotion.addNestingRule(
+        selector,
+        descendantSuffix
+      );
+      explicitRule.applyMixins(values);
+      const reducedMotionRule = addReducedMotionNoneRule(
+        reducedMotion,
+        selector,
+        getInstanceReducedMotionStates({
+          index: reducedMotionIndex,
+          styleSourceIds: values,
+        }),
+        descendantSuffix
+      );
+      if (target?.instanceId !== undefined) {
+        ruleTargets.main.set(mainRule, target.instanceId);
+        ruleTargets.explicitReducedMotion.set(explicitRule, target.instanceId);
+        if (reducedMotionRule !== undefined) {
+          ruleTargets.reducedMotion.set(reducedMotionRule, target.instanceId);
+        }
+      }
+    };
+
+    const serialize = (useAtomic = false) =>
+      (
+        [
+          [main, ruleTargets.main],
+          [reducedMotion, ruleTargets.reducedMotion],
+          [explicitReducedMotion, ruleTargets.explicitReducedMotion],
+        ] as const
+      )
+        .map(([sheet, ruleToInstance]) =>
+          useAtomic
+            ? generateAtomic(sheet, {
+                getKey: (rule) => ruleToInstance.get(rule),
+                transformValue: imageValueTransformer,
+                classes,
+              }).cssText
+            : sheet.cssText
+        )
+        .filter(Boolean)
+        .join("\n");
+
+    return { main, explicitReducedMotion, attach, serialize };
+  };
+
+  const tagGroup = createSheetGroup();
+  const userGroup = createSheetGroup();
 
   const rootLocalStyleSourceOrder = (
     styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
@@ -326,13 +378,10 @@ export const generateCss = ({
     }
     const isExplicitReducedMotion =
       isPureReducedMotionBreakpoint && isAnimationProperty(styleDecl.property);
-    const sheet = isTagStyleSource
-      ? isExplicitReducedMotion
-        ? tagExplicitReducedMotionSheet
-        : tagStyleSheet
-      : isExplicitReducedMotion
-        ? userExplicitReducedMotionSheet
-        : userSheet;
+    const group = isTagStyleSource ? tagGroup : userGroup;
+    const sheet = isExplicitReducedMotion
+      ? group.explicitReducedMotion
+      : group.main;
     const rule = sheet.addMixinRule(styleDecl.styleSourceId);
     rule.setDeclaration({
       breakpoint: styleDecl.breakpointId,
@@ -342,12 +391,12 @@ export const generateCss = ({
     });
   }
   addKeyframesRules({
-    sheet: userSheet,
+    sheet: userGroup.main,
     styles: rootKeyframes,
     rootStyleSourceOrder: rootLocalStyleSourceOrder,
   });
   addKeyframesRules({
-    sheet: userExplicitReducedMotionSheet,
+    sheet: userGroup.explicitReducedMotion,
     styles: rootExplicitReducedMotionKeyframes,
     rootStyleSourceOrder: rootLocalStyleSourceOrder,
   });
@@ -356,23 +405,9 @@ export const generateCss = ({
     if (source.type !== "tag") {
       continue;
     }
-    const rule = tagStyleSheet.addNestingRule(source.tag);
-    rule.applyMixins([source.id]);
-    const explicitRule = tagExplicitReducedMotionSheet.addNestingRule(
-      source.tag
-    );
-    explicitRule.applyMixins([source.id]);
-    addReducedMotionNoneRule(
-      tagReducedMotionSheet,
-      source.tag,
-      getInstanceReducedMotionStates({
-        index: reducedMotionIndex,
-        styleSourceIds: [source.id],
-      })
-    );
+    tagGroup.attach(source.tag, [source.id]);
   }
 
-  const classes = new Map<Instance["id"], string[]>();
   const parentIdByInstanceId = new Map<Instance["id"], Instance["id"]>();
   for (const instance of instances.values()) {
     const presetClass = presetClasses.get(instance.component);
@@ -393,31 +428,13 @@ export const generateCss = ({
     }
   }
 
-  const instanceByRule = new Map<NestingRule, Instance["id"]>();
-  const reducedMotionInstanceByRule = new Map<NestingRule, Instance["id"]>();
-  const explicitReducedMotionInstanceByRule = new Map<
-    NestingRule,
-    Instance["id"]
-  >();
   for (const selection of styleSourceSelections.values()) {
     let { instanceId } = selection;
     const { values } = selection;
     // special case for :root styles
     if (instanceId === ROOT_INSTANCE_ID) {
-      const rule = userSheet.addNestingRule(`:root`);
-      rule.applyMixins(values);
-      const explicitRule =
-        userExplicitReducedMotionSheet.addNestingRule(`:root`);
-      explicitRule.applyMixins(values);
-      addReducedMotionNoneRule(
-        userReducedMotionSheet,
-        `:root`,
-        getInstanceReducedMotionStates({
-          index: reducedMotionIndex,
-          styleSourceIds: values,
-        })
-      );
-      // avoid storing in instanceByRule to prevent conversion into atomic styles
+      // omit target to keep :root unkeyed and prevent conversion into atomic styles
+      userGroup.attach(`:root`, values);
       continue;
     }
     let descendantSuffix = "";
@@ -446,28 +463,10 @@ export const generateCss = ({
       }
       classList.push(className);
     }
-    const rule = userSheet.addNestingRule(`.${className}`, descendantSuffix);
-    rule.applyMixins(values);
-    instanceByRule.set(rule, instanceId);
-    const explicitRule = userExplicitReducedMotionSheet.addNestingRule(
-      `.${className}`,
-      descendantSuffix
-    );
-    explicitRule.applyMixins(values);
-    explicitReducedMotionInstanceByRule.set(explicitRule, instanceId);
-
-    const reducedMotionRule = addReducedMotionNoneRule(
-      userReducedMotionSheet,
-      `.${className}`,
-      getInstanceReducedMotionStates({
-        index: reducedMotionIndex,
-        styleSourceIds: values,
-      }),
-      descendantSuffix
-    );
-    if (reducedMotionRule !== undefined) {
-      reducedMotionInstanceByRule.set(reducedMotionRule, instanceId);
-    }
+    userGroup.attach(`.${className}`, values, {
+      instanceId,
+      descendantSuffix,
+    });
   }
 
   const fontCss = fontSheet.cssText;
@@ -479,37 +478,11 @@ export const generateCss = ({
     "@media all ",
     "@layer presets "
   );
-  const tagStyleCss = tagStyleSheet.cssText;
-  const tagReducedMotionCss = tagReducedMotionSheet.cssText;
-  const tagExplicitReducedMotionCss = tagExplicitReducedMotionSheet.cssText;
-  const combinedTagStyleCss = [
-    tagStyleCss,
-    tagReducedMotionCss,
-    tagExplicitReducedMotionCss,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const combinedTagStyleCss = tagGroup.serialize();
   const tagStyleCssPrefix = combinedTagStyleCss
     ? `${combinedTagStyleCss}\n`
     : "";
-
-  const userSheets = [
-    [userSheet, instanceByRule],
-    [userReducedMotionSheet, reducedMotionInstanceByRule],
-    [userExplicitReducedMotionSheet, explicitReducedMotionInstanceByRule],
-  ] as const;
-  const combinedUserCss = userSheets
-    .map(([sheet, ruleToInstance]) =>
-      atomic
-        ? generateAtomic(sheet, {
-            getKey: (rule) => ruleToInstance.get(rule),
-            transformValue: imageValueTransformer,
-            classes,
-          }).cssText
-        : sheet.cssText
-    )
-    .filter(Boolean)
-    .join("\n");
+  const combinedUserCss = userGroup.serialize(atomic);
   return {
     cssText: `${fontCss}${presetCss}\n${tagStyleCssPrefix}${combinedUserCss}`,
     classes,

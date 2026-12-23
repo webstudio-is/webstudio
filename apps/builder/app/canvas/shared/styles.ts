@@ -1848,6 +1848,24 @@ const renderStateStyles = ({
   }
 };
 
+const renderCurrentStateStyles = (
+  instanceStyles: ReturnType<typeof $instanceStyles.get>,
+  selectedBreakpoint: Breakpoint | undefined,
+  transformValue: TransformValue
+) => {
+  renderStateStyles({
+    instanceStyles,
+    tagSheet: tagStateSheet,
+    tagExplicitReducedMotionSheet: tagStateExplicitReducedMotionSheet,
+    sheet: stateSheet,
+    explicitReducedMotionSheet: stateExplicitReducedMotionSheet,
+    selectedBreakpoint,
+    transformValue,
+    toStyleValue: (styleDecl, currentTransformValue) =>
+      toVarValue(styleDecl, currentTransformValue),
+  });
+};
+
 const renderStateReducedMotionStyles = ({
   instanceStyles,
   reducedMotionIndex,
@@ -1948,17 +1966,11 @@ const subscribeStateStyles = () => {
     [$instanceStyles, $selectedBreakpoint],
     (...args) => args
   ).subscribe(([instanceStyles, selectedBreakpoint]) => {
-    renderStateStyles({
+    renderCurrentStateStyles(
       instanceStyles,
-      tagSheet: tagStateSheet,
-      tagExplicitReducedMotionSheet: tagStateExplicitReducedMotionSheet,
-      sheet: stateSheet,
-      explicitReducedMotionSheet: stateExplicitReducedMotionSheet,
       selectedBreakpoint,
-      transformValue: $transformValue.get(),
-      toStyleValue: (styleDecl, transformValue) =>
-        toVarValue(styleDecl, transformValue),
-    });
+      $transformValue.get()
+    );
   });
   let hadInstanceStyles: boolean | undefined;
   const unsubscribeReducedMotion = computed(
@@ -2143,98 +2155,43 @@ const reconcileUserSheetMixins = (instanceId: string) => {
   rule.applyMixins(nextMixins);
 };
 
-const resetAppliedEphemeralStyles = ({
-  transformValue,
-  pureReducedMotionBreakpointIds,
-  renderUserSheet,
-  renderStateSheets,
-  alwaysRenderSheets = false,
-}: {
-  transformValue: TransformValue;
-  pureReducedMotionBreakpointIds: ReadonlySet<string>;
-  renderUserSheet: boolean;
-  renderStateSheets: boolean;
-  alwaysRenderSheets?: boolean;
-}) => {
-  canvasApi.resetInert();
-  isInertApplied = false;
+const applyEphemeralStyles = (ephemeralStyles?: readonly StyleDecl[]) => {
+  const isFinalUnsubscribe = ephemeralStyles === undefined;
+  const isReset = isFinalUnsubscribe || ephemeralStyles.length === 0;
+  if (
+    isFinalUnsubscribe &&
+    appliedEphemeralDeclarations.size === 0 &&
+    isInertApplied === false
+  ) {
+    return;
+  }
 
-  const affectedUserInstanceIds = new Set<string>();
-  let hadStateSheetTargets = false;
-  for (const entry of appliedEphemeralDeclarations.values()) {
-    clearEphemeralDeclaration(entry.styleDecl, entry.elements);
-    if (renderUserSheet && entry.userSheetApplied) {
-      cleanupUserSheetDeclaration(
-        entry.styleDecl,
-        transformValue,
-        pureReducedMotionBreakpointIds
-      );
-      affectedUserInstanceIds.add(entry.instanceId);
-    }
-    if (entry.stateSheetTarget !== undefined) {
-      hadStateSheetTargets = true;
-    }
-  }
-  appliedEphemeralDeclarations.clear();
-  if (renderUserSheet) {
-    for (const affectedInstanceId of affectedUserInstanceIds) {
-      reconcileUserSheetMixins(affectedInstanceId);
-    }
-    if (affectedUserInstanceIds.size > 0 || alwaysRenderSheets) {
-      userSheet.setTransformer(transformValue);
-      userSheet.render();
-    }
-  }
-  if (renderStateSheets && (hadStateSheetTargets || alwaysRenderSheets)) {
-    renderStateStyles({
-      instanceStyles: $instanceStyles.get(),
-      tagSheet: tagStateSheet,
-      tagExplicitReducedMotionSheet: tagStateExplicitReducedMotionSheet,
-      sheet: stateSheet,
-      explicitReducedMotionSheet: stateExplicitReducedMotionSheet,
-      selectedBreakpoint: $selectedBreakpoint.get(),
-      transformValue,
-      toStyleValue: (styleDecl, currentTransformValue) =>
-        toVarValue(styleDecl, currentTransformValue),
-    });
-  } else if (renderStateSheets === false && hadStateSheetTargets) {
-    clearStateSheets();
-  }
-};
-
-const applyEphemeralStyles = (ephemeralStyles: readonly StyleDecl[]) => {
   const instance = $selectedInstance.get();
   const instanceSelector = $selectedInstanceSelector.get();
-  const transformValue = $transformValue.get();
-  const pureReducedMotionBreakpointIds = $pureReducedMotionBreakpointIds.get();
+  const hasValidSelection =
+    instance !== undefined && instanceSelector !== undefined;
 
-  // reset ephemeral styles (even if selection cleared before reset)
-  if (ephemeralStyles.length === 0) {
+  if (isReset) {
+    // reset ephemeral styles (even if selection cleared before reset)
     if (
-      (instance === undefined || instanceSelector === undefined) &&
+      hasValidSelection === false &&
       appliedEphemeralDeclarations.size === 0 &&
       isInertApplied === false
     ) {
       return;
     }
-    resetAppliedEphemeralStyles({
-      transformValue,
-      pureReducedMotionBreakpointIds,
-      renderUserSheet: activeStylesSubscriptions > 0,
-      renderStateSheets: activeStateStylesSubscriptions > 0,
-      alwaysRenderSheets: true,
-    });
+    canvasApi.resetInert();
+    isInertApplied = false;
+  } else if (hasValidSelection === false) {
     return;
+  } else {
+    // add ephemeral styles
+    canvasApi.setInert();
+    isInertApplied = true;
   }
 
-  if (instance === undefined || instanceSelector === undefined) {
-    return;
-  }
-
-  // add ephemeral styles
-  canvasApi.setInert();
-  isInertApplied = true;
-  const selector = getInstanceSelector(instance.id);
+  const transformValue = $transformValue.get();
+  const pureReducedMotionBreakpointIds = $pureReducedMotionBreakpointIds.get();
   const canRenderUserSheet = activeStylesSubscriptions > 0;
   const canRenderStateSheets = activeStateStylesSubscriptions > 0;
   let userSheetUpdated = false;
@@ -2242,121 +2199,131 @@ const applyEphemeralStyles = (ephemeralStyles: readonly StyleDecl[]) => {
   const affectedUserInstanceIds = new Set<string>();
   let rebuildStateSheets = false;
   const nextEphemeralDeclarationKeys = new Set<string>();
-  const styleSources = $styleSources.get();
-  for (const styleDecl of ephemeralStyles) {
-    const tag = resolveTagFromStyleSourceId(
-      styleDecl.styleSourceId,
-      styleSources
-    );
-    const isTagStyle = tag !== undefined;
-    if (isNonKeyframesStyleDecl(styleDecl) === false) {
-      continue;
-    }
-    const property = getEphemeralProperty(styleDecl);
-    const serializedValue = toValue(styleDecl.value, transformValue);
-    // update custom property
-    document.documentElement.style.setProperty(property, serializedValue);
 
-    // We need to apply the custom property to the selected element as well.
-    // Otherwise, variables defined on it will not be visible on documentElement.
-    const elements = getAllElementsByInstanceSelector(instanceSelector);
-    const nextElementsSet = new Set(elements);
-    for (const element of elements) {
-      element.style.setProperty(property, serializedValue);
-    }
-
-    // Lazily add a rule to the user stylesheet (it might not be created yet if no styles have been added to the instance property).
-    const styleDeclKey = getStyleDeclKey(styleDecl);
-    nextEphemeralDeclarationKeys.add(styleDeclKey);
-    const existingEntry = appliedEphemeralDeclarations.get(styleDeclKey);
-    if (existingEntry !== undefined) {
-      for (const oldElement of existingEntry.elements) {
-        if (nextElementsSet.has(oldElement) === false) {
-          oldElement.style.removeProperty(property);
-        }
-      }
-      if (existingEntry.instanceId === instance.id) {
-        appliedEphemeralDeclarations.set(styleDeclKey, {
-          ...existingEntry,
-          styleDecl,
-          elements,
-        });
+  if (
+    ephemeralStyles !== undefined &&
+    ephemeralStyles.length > 0 &&
+    instance !== undefined &&
+    instanceSelector !== undefined
+  ) {
+    const selector = getInstanceSelector(instance.id);
+    const styleSources = $styleSources.get();
+    for (const styleDecl of ephemeralStyles) {
+      const tag = resolveTagFromStyleSourceId(
+        styleDecl.styleSourceId,
+        styleSources
+      );
+      const isTagStyle = tag !== undefined;
+      if (isNonKeyframesStyleDecl(styleDecl) === false) {
         continue;
       }
-      if (canRenderUserSheet && existingEntry.userSheetApplied) {
-        affectedUserInstanceIds.add(existingEntry.instanceId);
+      const property = getEphemeralProperty(styleDecl);
+      const serializedValue = toValue(styleDecl.value, transformValue);
+      // update custom property
+      document.documentElement.style.setProperty(property, serializedValue);
+
+      // We need to apply the custom property to the selected element as well.
+      // Otherwise, variables defined on it will not be visible on documentElement.
+      const elements = getAllElementsByInstanceSelector(instanceSelector);
+      const nextElementsSet = new Set(elements);
+      for (const element of elements) {
+        element.style.setProperty(property, serializedValue);
+      }
+
+      // Lazily add a rule to the user stylesheet (it might not be created yet if no styles have been added to the instance property).
+      const styleDeclKey = getStyleDeclKey(styleDecl);
+      nextEphemeralDeclarationKeys.add(styleDeclKey);
+      const existingEntry = appliedEphemeralDeclarations.get(styleDeclKey);
+      if (existingEntry !== undefined) {
+        for (const oldElement of existingEntry.elements) {
+          if (nextElementsSet.has(oldElement) === false) {
+            oldElement.style.removeProperty(property);
+          }
+        }
+        if (existingEntry.instanceId === instance.id) {
+          appliedEphemeralDeclarations.set(styleDeclKey, {
+            ...existingEntry,
+            styleDecl,
+            elements,
+          });
+          continue;
+        }
+        if (canRenderUserSheet && existingEntry.userSheetApplied) {
+          affectedUserInstanceIds.add(existingEntry.instanceId);
+          userSheetUpdated = true;
+        }
+        if (existingEntry.stateSheetTarget !== undefined) {
+          rebuildStateSheets = true;
+        }
+      }
+
+      // Use the actual style value as a fallback (non-ephemeral); see the "Lazy" comment above.
+      const computedStyleDecl = createComputedStyleDeclStore(
+        hyphenateProperty(styleDecl.property)
+      ).get();
+
+      const value = toVarValue(
+        styleDecl,
+        transformValue,
+        computedStyleDecl.cascadedValue
+      );
+
+      const isExplicitReducedMotion = isExplicitReducedMotionStyleDecl(
+        styleDecl,
+        pureReducedMotionBreakpointIds
+      );
+      let userSheetApplied = false;
+      if (canRenderUserSheet && !isTagStyle && !isExplicitReducedMotion) {
+        const rule = userSheet.addNestingRule(selector);
+        const mixinRule = userSheet.addMixinRule(styleDecl.styleSourceId);
+        mixinRule.setDeclaration({
+          ...toDeclarationParams(styleDecl),
+          value,
+        });
+        rule.addMixin(styleDecl.styleSourceId);
+        userSheetApplied = true;
         userSheetUpdated = true;
       }
-      if (existingEntry.stateSheetTarget !== undefined) {
-        rebuildStateSheets = true;
+
+      // When editing state styles (e.g., :hover), also render var() in state sheets
+      // so ephemeral updates are visible in the state preview
+      let stateSheetTarget: AppliedEphemeralDeclaration["stateSheetTarget"];
+      if (
+        canRenderStateSheets &&
+        styleDecl.state !== undefined &&
+        shouldRenderEphemeralTagState(
+          styleDecl,
+          isTagStyle,
+          computedStyleDecl.source
+        )
+      ) {
+        const previewSelector = tag
+          ? getTagStatePreviewSelector(selector, tag, styleDecl.state)
+          : getInstanceStatePreviewSelector(selector, styleDecl.state);
+        const targetStateSheet = tag
+          ? isExplicitReducedMotion
+            ? tagStateExplicitReducedMotionSheet
+            : tagStateSheet
+          : isExplicitReducedMotion
+            ? stateExplicitReducedMotionSheet
+            : stateSheet;
+        stateSheetTarget = {
+          sheet: targetStateSheet,
+          previewSelector,
+          value,
+        };
+        applyStateSheetTarget(stateSheetTarget, styleDecl, updatedStateSheets);
       }
-    }
-
-    // Use the actual style value as a fallback (non-ephemeral); see the "Lazy" comment above.
-    const computedStyleDecl = createComputedStyleDeclStore(
-      hyphenateProperty(styleDecl.property)
-    ).get();
-
-    const value = toVarValue(
-      styleDecl,
-      transformValue,
-      computedStyleDecl.cascadedValue
-    );
-
-    const isExplicitReducedMotion = isExplicitReducedMotionStyleDecl(
-      styleDecl,
-      pureReducedMotionBreakpointIds
-    );
-    let userSheetApplied = false;
-    if (canRenderUserSheet && !isTagStyle && !isExplicitReducedMotion) {
-      const rule = userSheet.addNestingRule(selector);
-      const mixinRule = userSheet.addMixinRule(styleDecl.styleSourceId);
-      mixinRule.setDeclaration({
-        ...toDeclarationParams(styleDecl),
-        value,
-      });
-      rule.addMixin(styleDecl.styleSourceId);
-      userSheetApplied = true;
-      userSheetUpdated = true;
-    }
-
-    // When editing state styles (e.g., :hover), also render var() in state sheets
-    // so ephemeral updates are visible in the state preview
-    let stateSheetTarget: AppliedEphemeralDeclaration["stateSheetTarget"];
-    if (
-      canRenderStateSheets &&
-      styleDecl.state !== undefined &&
-      shouldRenderEphemeralTagState(
+      appliedEphemeralDeclarations.set(styleDeclKey, {
         styleDecl,
-        isTagStyle,
-        computedStyleDecl.source
-      )
-    ) {
-      const previewSelector = tag
-        ? getTagStatePreviewSelector(selector, tag, styleDecl.state)
-        : getInstanceStatePreviewSelector(selector, styleDecl.state);
-      const targetStateSheet = tag
-        ? isExplicitReducedMotion
-          ? tagStateExplicitReducedMotionSheet
-          : tagStateSheet
-        : isExplicitReducedMotion
-          ? stateExplicitReducedMotionSheet
-          : stateSheet;
-      stateSheetTarget = {
-        sheet: targetStateSheet,
-        previewSelector,
-        value,
-      };
-      applyStateSheetTarget(stateSheetTarget, styleDecl, updatedStateSheets);
+        elements,
+        instanceId: instance.id,
+        userSheetApplied,
+        stateSheetTarget,
+      });
     }
-    appliedEphemeralDeclarations.set(styleDeclKey, {
-      styleDecl,
-      elements,
-      instanceId: instance.id,
-      userSheetApplied,
-      stateSheetTarget,
-    });
   }
+
   const staleEntries: Array<[string, AppliedEphemeralDeclaration]> = [];
   for (const [key, entry] of appliedEphemeralDeclarations) {
     if (nextEphemeralDeclarationKeys.has(key) === false) {
@@ -2367,18 +2334,22 @@ const applyEphemeralStyles = (ephemeralStyles: readonly StyleDecl[]) => {
     for (const [key] of staleEntries) {
       appliedEphemeralDeclarations.delete(key);
     }
-    const activeDocumentProperties = new Set<string>();
-    const activeElementProperties = new Map<HTMLElement, Set<string>>();
-    for (const entry of appliedEphemeralDeclarations.values()) {
-      const property = getEphemeralProperty(entry.styleDecl);
-      activeDocumentProperties.add(property);
-      for (const element of entry.elements) {
-        let properties = activeElementProperties.get(element);
-        if (properties === undefined) {
-          properties = new Set<string>();
-          activeElementProperties.set(element, properties);
+    let activeDocumentProperties: Set<string> | undefined;
+    let activeElementProperties: Map<HTMLElement, Set<string>> | undefined;
+    if (appliedEphemeralDeclarations.size > 0) {
+      activeDocumentProperties = new Set<string>();
+      activeElementProperties = new Map<HTMLElement, Set<string>>();
+      for (const entry of appliedEphemeralDeclarations.values()) {
+        const property = getEphemeralProperty(entry.styleDecl);
+        activeDocumentProperties.add(property);
+        for (const element of entry.elements) {
+          let properties = activeElementProperties.get(element);
+          if (properties === undefined) {
+            properties = new Set<string>();
+            activeElementProperties.set(element, properties);
+          }
+          properties.add(property);
         }
-        properties.add(property);
       }
     }
     for (const [, entry] of staleEntries) {
@@ -2407,20 +2378,26 @@ const applyEphemeralStyles = (ephemeralStyles: readonly StyleDecl[]) => {
       reconcileUserSheetMixins(affectedInstanceId);
     }
   }
-  if (rebuildStateSheets) {
+
+  const alwaysRenderSheets = isReset && isFinalUnsubscribe === false;
+  const flushUserSheet = () => {
+    if (canRenderUserSheet && (userSheetUpdated || alwaysRenderSheets)) {
+      userSheet.setTransformer(transformValue);
+      userSheet.render();
+    }
+  };
+
+  if (isReset) {
+    flushUserSheet();
+  }
+  if (rebuildStateSheets || (alwaysRenderSheets && canRenderStateSheets)) {
     if (canRenderStateSheets) {
       const instanceStyles = $instanceStyles.get();
-      renderStateStyles({
+      renderCurrentStateStyles(
         instanceStyles,
-        tagSheet: tagStateSheet,
-        tagExplicitReducedMotionSheet: tagStateExplicitReducedMotionSheet,
-        sheet: stateSheet,
-        explicitReducedMotionSheet: stateExplicitReducedMotionSheet,
-        selectedBreakpoint: $selectedBreakpoint.get(),
-        transformValue,
-        toStyleValue: (styleDecl, currentTransformValue) =>
-          toVarValue(styleDecl, currentTransformValue),
-      });
+        $selectedBreakpoint.get(),
+        transformValue
+      );
       updatedStateSheets.clear();
       if (instanceStyles !== undefined) {
         for (const entry of appliedEphemeralDeclarations.values()) {
@@ -2441,15 +2418,14 @@ const applyEphemeralStyles = (ephemeralStyles: readonly StyleDecl[]) => {
       clearStateSheets();
     }
   }
-  // avoid stylesheet rerendering on every ephemeral update
-  if (canRenderUserSheet && userSheetUpdated) {
-    userSheet.setTransformer(transformValue);
-    userSheet.render();
-  }
-  if (canRenderStateSheets) {
-    for (const targetSheet of updatedStateSheets) {
-      targetSheet.setTransformer(transformValue);
-      targetSheet.render();
+  if (isReset === false) {
+    // avoid stylesheet rerendering on every ephemeral update
+    flushUserSheet();
+    if (canRenderStateSheets) {
+      for (const targetSheet of updatedStateSheets) {
+        targetSheet.setTransformer(transformValue);
+        targetSheet.render();
+      }
     }
   }
 };
@@ -2479,18 +2455,7 @@ const subscribeEphemeralStyle = () => {
     unsubscribeSharedEphemeralStyles?.();
     unsubscribeSharedEphemeralStyles = undefined;
     $activeEphemeralStyleSubscriptions.set(0);
-    if (appliedEphemeralDeclarations.size === 0 && isInertApplied === false) {
-      return;
-    }
-    const transformValue = $transformValue.get();
-    const pureReducedMotionBreakpointIds =
-      $pureReducedMotionBreakpointIds.get();
-    resetAppliedEphemeralStyles({
-      transformValue,
-      pureReducedMotionBreakpointIds,
-      renderUserSheet: activeStylesSubscriptions > 0,
-      renderStateSheets: activeStateStylesSubscriptions > 0,
-    });
+    applyEphemeralStyles();
   };
 };
 

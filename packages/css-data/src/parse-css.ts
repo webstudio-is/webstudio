@@ -689,10 +689,10 @@ const parseShorthandWithPreservedVars = (
 const preserveOriginalVarLonghands = (
   property: string,
   value: string,
-  parsedCss: Map<CssProperty, StyleValue>
+  parsedCss: Map<CssProperty, StyleValue>,
+  { vars, wholeValueVarText }: FallbacklessVarsResult
 ) => {
   const originalExpanded = new Map(expandShorthands([[property, value]]));
-  const wholeValueVarText = getWholeValueFallbacklessVarText(value);
 
   for (const [prop, expandedValue] of originalExpanded) {
     if (!expandedValue.includes("var(")) {
@@ -706,7 +706,7 @@ const preserveOriginalVarLonghands = (
 
   // Recover var()->longhand mapping when shorthand expansion drops
   // the var() token (e.g. outline/border cases that default to currentcolor).
-  for (const varText of getVarTexts(value)) {
+  for (const varText of vars) {
     const varName = getVarNameFromVarText(varText);
     if (varName === undefined) {
       continue;
@@ -755,7 +755,7 @@ const preserveOriginalVarLonghands = (
     return serialized.includes('"type":"var"') || serialized.includes("var(");
   });
 
-  const firstVarText = getVarTexts(value)[0];
+  const firstVarText = vars[0];
 
   if (firstVarText !== undefined) {
     for (const [prop, styleValue] of parsedCss) {
@@ -814,11 +814,18 @@ const preserveOriginalBackgroundImageVars = (
   return parsedCss;
 };
 
-const getSingleFallbacklessVarText = (value: string): string | undefined => {
+type FallbacklessVarsResult = {
+  vars: string[];
+  wholeValueVarText?: string;
+};
+
+const collectFallbacklessVars = (
+  value: string
+): FallbacklessVarsResult | undefined => {
   try {
     const ast = csstree.parse(value, { context: "value" });
     const vars: string[] = [];
-    let hasFallback = false;
+    let valid = true;
 
     csstree.walk(ast, {
       visit: "Function",
@@ -829,46 +836,27 @@ const getSingleFallbacklessVarText = (value: string): string | undefined => {
         }
         const parsedVar = parseCssVar(fnNode);
         if (!parsedVar || parsedVar.fallback !== undefined) {
-          hasFallback = true;
+          valid = false;
           return walkSkip;
         }
         vars.push(csstree.generate(fnNode));
       },
     });
 
-    if (hasFallback || vars.length !== 1) {
+    if (!valid || vars.length === 0) {
       return;
     }
 
-    return vars[0];
+    const wholeValueVarText =
+      vars.length === 1 && csstree.generate(ast) === vars[0]
+        ? vars[0]
+        : undefined;
+    return {
+      vars: [...new Set(vars)],
+      wholeValueVarText,
+    };
   } catch {
     return;
-  }
-};
-
-const getVarTexts = (value: string): string[] => {
-  try {
-    const ast = csstree.parse(value, { context: "value" });
-    const vars: string[] = [];
-
-    csstree.walk(ast, {
-      visit: "Function",
-      enter(node) {
-        const fnNode = node as csstree.FunctionNode;
-        if (fnNode.name !== "var") {
-          return;
-        }
-        const parsedVar = parseCssVar(fnNode);
-        if (!parsedVar) {
-          return;
-        }
-        vars.push(csstree.generate(fnNode));
-      },
-    });
-
-    return [...new Set(vars)];
-  } catch {
-    return [];
   }
 };
 
@@ -903,60 +891,6 @@ const inferVarPlaceholder = (varName: string): string | undefined => {
     return "0.5";
   }
   return;
-};
-
-const getWholeValueFallbacklessVarText = (
-  value: string
-): string | undefined => {
-  const singleVarText = getSingleFallbacklessVarText(value);
-  if (singleVarText === undefined) {
-    return;
-  }
-
-  try {
-    const normalizedValue = csstree.generate(
-      csstree.parse(value, { context: "value" })
-    );
-    if (normalizedValue !== singleVarText) {
-      return;
-    }
-    return singleVarText;
-  } catch {
-    return;
-  }
-};
-
-const hasOnlyFallbacklessVars = (value: string): boolean => {
-  let hasVar = false;
-
-  try {
-    const ast = csstree.parse(value, { context: "value" });
-    let allFallbackless = true;
-
-    csstree.walk(ast, {
-      visit: "Function",
-      enter(node) {
-        const fnNode = node as csstree.FunctionNode;
-        if (fnNode.name !== "var") {
-          return;
-        }
-        const parsedVar = parseCssVar(fnNode);
-        if (!parsedVar) {
-          allFallbackless = false;
-          return walkSkip;
-        }
-        hasVar = true;
-        if (parsedVar.fallback !== undefined) {
-          allFallbackless = false;
-          return walkSkip;
-        }
-      },
-    });
-
-    return hasVar && allFallbackless;
-  } catch {
-    return false;
-  }
 };
 
 // css-tree keeps escaped selector identifiers as-is.
@@ -1098,11 +1032,13 @@ const substituteVarsInShorthand = (
       // No recognizable var() nodes — let caller fall through to default.
       return;
     }
-    if (hasOnlyFallbacklessVars(value)) {
+    const fallbacklessVars = collectFallbacklessVars(value);
+    if (fallbacklessVars !== undefined) {
       const parsed = preserveOriginalVarLonghands(
         property,
         value,
-        parseCssValue(property as CssProperty, value)
+        parseCssValue(property as CssProperty, value),
+        fallbacklessVars
       );
       if (parsed.size > 0) {
         return {
@@ -1809,9 +1745,9 @@ const normalizeMediaQueryList = (queryList: string): string | undefined => {
   }
 };
 
-export const parseMediaQuery = (
+const parseMediaQueryInternal = (
   mediaQuery: string,
-  options: { preserveNonPixelWidth?: boolean } = {}
+  options: { preserveNonPixelWidth?: boolean; strict?: boolean } = {}
 ): undefined | ParsedBreakpoint => {
   let ast: csstree.CssNode;
   try {
@@ -1855,8 +1791,14 @@ export const parseMediaQuery = (
           if (Number.isFinite(value) === false) {
             unsupported = true;
           } else if (featureName === "min-width") {
-            minWidth =
-              minWidth === undefined ? value : Math.max(minWidth, value);
+            if (options.strict && minWidth !== undefined) {
+              unsupported = true;
+            } else {
+              minWidth =
+                minWidth === undefined ? value : Math.max(minWidth, value);
+            }
+          } else if (options.strict && maxWidth !== undefined) {
+            unsupported = true;
           } else {
             maxWidth =
               maxWidth === undefined ? value : Math.min(maxWidth, value);
@@ -1891,14 +1833,26 @@ export const parseMediaQuery = (
     return;
   }
 
+  const hasWidth = minWidth !== undefined || maxWidth !== undefined;
+  if (options.strict) {
+    if (hasWidth) {
+      if (
+        otherFeatures.length > 0 ||
+        isValidWidthBreakpoint({ minWidth, maxWidth }) === false
+      ) {
+        return;
+      }
+    } else if (otherFeatures.length !== 1) {
+      return;
+    }
+  }
+
   const condition =
     otherFeatures.length > 1
       ? otherFeatures.map((feature) => `(${feature})`).join(" and ")
       : otherFeatures[0] === undefined
         ? undefined
         : unwrapMediaFeatureCondition(`(${otherFeatures[0]})`);
-
-  const hasWidth = minWidth !== undefined || maxWidth !== undefined;
 
   // If there's a custom condition and no width, return only condition
   if (condition !== undefined && !hasWidth) {
@@ -1915,6 +1869,11 @@ export const parseMediaQuery = (
     ...(condition !== undefined ? { condition } : {}),
   };
 };
+
+export const parseMediaQuery = (
+  mediaQuery: string,
+  options: { preserveNonPixelWidth?: boolean } = {}
+): undefined | ParsedBreakpoint => parseMediaQueryInternal(mediaQuery, options);
 
 export const parseMediaQueryToBreakpointOptions = (
   mediaQuery: string
@@ -2431,69 +2390,6 @@ const parseKeyframesAtruleWithErrors = (
   };
 };
 
-const isValidStrictMediaBreakpoint = (
-  mediaQuery: string,
-  { preserveNonPixelWidth = false }: { preserveNonPixelWidth?: boolean } = {}
-): boolean => {
-  const parsed = parseMediaQuery(mediaQuery, { preserveNonPixelWidth });
-  if (parsed === undefined) {
-    return false;
-  }
-  const hasWidth =
-    parsed.minWidth !== undefined || parsed.maxWidth !== undefined;
-  if (hasWidth && parsed.condition !== undefined) {
-    return false;
-  }
-  if (hasWidth && isValidWidthBreakpoint(parsed) === false) {
-    return false;
-  }
-  let minWidthCount = 0;
-  let maxWidthCount = 0;
-  let nonPixelWidthCount = 0;
-  let nonWidthCount = 0;
-  try {
-    const ast = csstree.parse(mediaQuery, {
-      context: "atrulePrelude",
-      atrule: "media",
-    });
-    csstree.walk(ast, (node) => {
-      if (node.type !== "Feature") {
-        return;
-      }
-      const name = node.name.toLowerCase();
-      if (name === "min-width" || name === "max-width") {
-        if (name === "min-width") {
-          minWidthCount += 1;
-        } else {
-          maxWidthCount += 1;
-        }
-        if (
-          node.value?.type === "Dimension" &&
-          node.value.unit.toLowerCase() !== "px"
-        ) {
-          nonPixelWidthCount += 1;
-        }
-      } else {
-        nonWidthCount += 1;
-      }
-    });
-  } catch {
-    return false;
-  }
-  if (minWidthCount > 1 || maxWidthCount > 1 || nonWidthCount > 1) {
-    return false;
-  }
-  if (
-    nonPixelWidthCount > 0 &&
-    (nonPixelWidthCount > 1 ||
-      minWidthCount + maxWidthCount > 1 ||
-      nonWidthCount > 0)
-  ) {
-    return false;
-  }
-  return true;
-};
-
 const normalizeMediaPrelude = (
   prelude: csstree.Atrule["prelude"],
   {
@@ -2602,7 +2498,10 @@ const normalizeMediaPrelude = (
   }
   if (
     strict &&
-    !isValidStrictMediaBreakpoint(generated, { preserveNonPixelWidth })
+    parseMediaQueryInternal(generated, {
+      preserveNonPixelWidth,
+      strict: true,
+    }) === undefined
   ) {
     return { valid: false };
   }
@@ -2671,7 +2570,10 @@ const getMediaBreakpointFromStack = (
   const combined = parts.join(" and ");
   if (
     strict &&
-    !isValidStrictMediaBreakpoint(combined, { preserveNonPixelWidth })
+    parseMediaQueryInternal(combined, {
+      preserveNonPixelWidth,
+      strict: true,
+    }) === undefined
   ) {
     return { valid: false };
   }

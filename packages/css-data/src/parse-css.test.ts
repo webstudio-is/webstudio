@@ -4500,3 +4500,96 @@ test("parseTemplateSelector preserves state for non-& pseudo-element selectors",
     },
   ]);
 });
+
+describe("fallbackless var collector in shorthand preservation", () => {
+  test("maps unresolved fallbackless vars via placeholder inference, preserves first-seen traversal order, and reports diagnostics", () => {
+    const outlineResult = parseCss(
+      ".card { outline: var(--outline-width) var(--outline-style) var(--outline-color); }",
+      new Map()
+    );
+    expect(outlineResult.styles).toEqual(
+      expect.arrayContaining([
+        prop("outline-width", { type: "var", value: "outline-width" }),
+        prop("outline-style", { type: "var", value: "outline-style" }),
+        prop("outline-color", { type: "var", value: "outline-color" }),
+      ])
+    );
+    expect(outlineResult.errors).toEqual([
+      '"outline" was not applied because --outline-width could not be resolved',
+      '"outline" was not applied because --outline-style could not be resolved',
+      '"outline" was not applied because --outline-color could not be resolved',
+    ]);
+
+    // Whole-value single fallbackless var assigns that var to all expanded longhands
+    const wholeVarResult = parseCss(
+      ".card { border: var(--card-border); }",
+      new Map()
+    );
+    expect(wholeVarResult.styles.length).toBeGreaterThan(0);
+    expect(
+      wholeVarResult.styles.every(
+        (decl) =>
+          decl.value.type === "var" && decl.value.value === "card-border"
+      )
+    ).toBe(true);
+    expect(wholeVarResult.errors).toEqual([
+      '"border" was not applied because --card-border could not be resolved',
+    ]);
+
+    // Unmappable multi-var shorthand preserves the FIRST var in traversal order
+    const traversalOrderResult = parseCss(
+      ".card { border: var(--first-token) var(--second-token) var(--first-token); }",
+      new Map()
+    );
+    expect(traversalOrderResult.styles.length).toBeGreaterThan(0);
+    expect(
+      traversalOrderResult.styles.every(
+        (decl) =>
+          decl.value.type === "var" && decl.value.value === "first-token"
+      )
+    ).toBe(true);
+  });
+
+  test("rejects shorthands containing unresolved fallbacks or malformed var() while keeping transition/animation exclusions", () => {
+    const mixedFallback = parseCss(
+      ".card { border: var(--w) var(--c, var(--missing)); }",
+      new Map()
+    );
+    expect(mixedFallback.styles).toEqual([]);
+    expect(mixedFallback.errors).toEqual([
+      '"border" was not applied because --w could not be resolved',
+      '"border" was not applied because --c could not be resolved',
+    ]);
+
+    const malformedVar = parseCss(
+      ".card { border: var(invalid) var(--ok); }",
+      new Map()
+    );
+    expect(malformedVar.styles).toEqual([]);
+    expect(malformedVar.errors).toEqual([
+      '"border" was not applied because --ok could not be resolved',
+    ]);
+
+    const transitionExcluded = parseCss(
+      ".card { transition: opacity var(--t, var(--missing)) ease; animation: spin var(--d, var(--missing)); }",
+      new Map()
+    );
+    expect(transitionExcluded.errors).toEqual([]);
+    expect(transitionExcluded.styles).toEqual([
+      expect.objectContaining({
+        property: "transition",
+        value: {
+          type: "unparsed",
+          value: "opacity var(--t, var(--missing)) ease",
+        },
+      }),
+      expect.objectContaining({
+        property: "animation",
+        value: {
+          type: "unparsed",
+          value: "spin var(--d, var(--missing))",
+        },
+      }),
+    ]);
+  });
+});
