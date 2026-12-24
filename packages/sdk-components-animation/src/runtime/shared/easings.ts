@@ -1,4 +1,4 @@
-import type { EasingOption } from "../../src/shared/animation-options";
+import type { EasingOption } from "../../shared/animation-options";
 
 /** Ease-In (Quadratic):  f(t) = t^2 */
 export const easeInQuad = (t: number): number => {

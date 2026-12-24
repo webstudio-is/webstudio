@@ -1,5 +1,5 @@
 import { Children, forwardRef, useContext, type ElementRef } from "react";
-import type { EasingOption } from "../src/shared/animation-options";
+import type { EasingOption } from "../shared/animation-options";
 import { AnimateProxy } from "./shared/animate-proxy";
 import { StaggerAnimationProgress } from "./shared/stagger-animation-progress";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";

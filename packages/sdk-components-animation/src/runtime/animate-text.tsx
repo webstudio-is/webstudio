@@ -2,7 +2,7 @@ import { Children, forwardRef, useContext, type ElementRef } from "react";
 import type {
   EasingOption,
   TextSplitOption,
-} from "../src/shared/animation-options";
+} from "../shared/animation-options";
 import { AnimateProxy } from "./shared/animate-proxy";
 import { TextAnimationProgress } from "./shared/text-animation-progress";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";

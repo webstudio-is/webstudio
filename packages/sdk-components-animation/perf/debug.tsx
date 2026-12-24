@@ -7,9 +7,9 @@
 import * as React from "react";
 import { useEffect, useRef, useState } from "react";
 import { atom } from "nanostores";
-import { TextAnimationProgress } from "../shared/text-animation-progress";
-import { AnimateChildren } from "../animate-children";
-import { AnimateProxy } from "../shared/animate-proxy";
+import { TextAnimationProgress } from "../src/runtime/shared/text-animation-progress";
+import { AnimateChildren } from "../src/runtime/animate-children";
+import { AnimateProxy } from "../src/runtime/shared/animate-proxy";
 
 const $count = atom(0);
 

@@ -6,7 +6,7 @@ const isBareImport = (id: string) =>
 export default defineConfig({
   build: {
     lib: {
-      entry: ["private-src/components.ts", "src/metas.ts", "src/templates.ts"],
+      entry: ["src/runtime/components.ts", "src/metas.ts", "src/templates.ts"],
       formats: ["es"],
     },
     rollupOptions: {

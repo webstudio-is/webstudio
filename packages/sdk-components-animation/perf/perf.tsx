@@ -5,9 +5,9 @@
 // bun --port 4002 '**/*.html'
 import * as React from "react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { rafInterval } from "../shared/raf-interval";
+import { rafInterval } from "../src/runtime/shared/raf-interval";
 import { atom } from "nanostores";
-import { TextAnimationProgress } from "../shared/text-animation-progress";
+import { TextAnimationProgress } from "../src/runtime/shared/text-animation-progress";
 
 const $count = atom(0);
 

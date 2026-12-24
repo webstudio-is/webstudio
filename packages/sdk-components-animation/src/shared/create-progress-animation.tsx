@@ -11,6 +11,6 @@ type ProgressAnimationProps<T extends Record<string, unknown> = {}> = {
 
 export const createProgressAnimation = <T extends Record<string, unknown>>() =>
   forwardRef<ElementRef<"div">, ProgressAnimationProps<T>>((props, ref) => {
-    // Implementation is located in private-src
+    // Implementation is located in src/runtime
     return <div ref={ref} {...props} />;
   });

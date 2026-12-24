@@ -101,7 +101,7 @@ export function calculateMaxScrollOffset(source, axis) {
   // Only one horizontal writing mode: horizontal-tb.  All other writing modes
   // flow vertically.
   const horizontalWritingMode = true;
-  // istarkov: We do not support horizontal writing mode
+  // Non-horizontal writing modes are not supported:
   // getComputedStyle(source).writingMode == "horizontal-tb";
   if (axis === "block") axis = horizontalWritingMode ? "y" : "x";
   else if (axis === "inline") axis = horizontalWritingMode ? "x" : "y";
