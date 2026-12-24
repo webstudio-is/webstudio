@@ -1917,19 +1917,20 @@ describe("Animation Group keyframe easing UI", () => {
       unit: "ms",
     });
 
-    // Resetting preset Range end / Range start deselects ToggleGroup without highlighting custom range
+    // Resetting preset Range end / Range start returns ToggleGroup to default cover 100% / cover 0% without highlighting custom range
     const getToggleGroups = () =>
       Array.from(container.querySelectorAll<HTMLElement>('[role="group"]'));
-    expect(
-      getToggleGroups()[0].querySelector('[aria-checked="true"]')
-    ).not.toBeNull();
+    const getCheckedToggleIndex = (group: HTMLElement) =>
+      Array.from(group.querySelectorAll<HTMLButtonElement>("button")).findIndex(
+        (button) => button.getAttribute("aria-checked") === "true"
+      );
+    // baseAnim has rangeStart: cover 0% (index 0) and rangeEnd: cover 100% (index 3)
+    expect(getCheckedToggleIndex(getToggleGroups()[0])).toBe(3);
     resetLabel(findLabel(container, "Range end"));
-    expect(
-      getToggleGroups()[0].querySelector('[aria-checked="true"]')
-    ).toBeNull();
-    expect(
-      getToggleGroups()[1].querySelector('[aria-checked="true"]')
-    ).not.toBeNull();
+    expect(Object.hasOwn(committed.at(-1)!.timing, "rangeEnd")).toBe(false);
+    expect(isSet(findLabel(container, "Range end"))).toBe(false);
+    expect(getCheckedToggleIndex(getToggleGroups()[0])).toBe(3);
+    expect(getCheckedToggleIndex(getToggleGroups()[1])).toBe(0);
     const comboboxTexts = Array.from(
       container.querySelectorAll<HTMLButtonElement>('button[role="combobox"]')
     ).map((button) => button.textContent?.trim());
@@ -1944,9 +1945,9 @@ describe("Animation Group keyframe easing UI", () => {
       expect(comboboxTexts).not.toContain(rangeName);
     }
     resetLabel(findLabel(container, "Range start"));
-    expect(
-      getToggleGroups()[1].querySelector('[aria-checked="true"]')
-    ).toBeNull();
+    expect(Object.hasOwn(committed.at(-1)!.timing, "rangeStart")).toBe(false);
+    expect(isSet(findLabel(container, "Range start"))).toBe(false);
+    expect(getCheckedToggleIndex(getToggleGroups()[1])).toBe(0);
 
     // Resetting Keyframes clears only keyframeName while keeping timing + inline stops
     resetLabel(findLabel(container, "Keyframes"));
@@ -1997,7 +1998,7 @@ describe("Animation Group keyframe easing UI", () => {
       false
     );
 
-    // Custom ranges open in custom mode, deselect on reset, and restore custom mode when re-applied while mounted (e.g. Undo)
+    // Custom ranges open in custom mode, return to default cover 100% / cover 0% on reset, and restore custom mode when re-applied while mounted (e.g. Undo)
     const customRangeAnim: ViewAnimation = {
       name: "Custom range",
       timing: {
@@ -2007,19 +2008,20 @@ describe("Animation Group keyframe easing UI", () => {
       keyframes: [{ offset: 0, styles: {} }],
     };
     const renderCustomRangePanel = (
-      animValue: ScrollAnimation | ViewAnimation
+      animValue: ScrollAnimation | ViewAnimation,
+      panelType: "view" | "scroll" = "view"
     ) => {
       act(() => {
         root.render(
           <TooltipProvider>
             <AnimationPanelContent
-              key="custom-range"
-              type="view"
+              key={`custom-range-${panelType}`}
+              type={panelType}
               value={animValue}
               onChange={(next, isEphemeral) => {
                 if (!isEphemeral && next !== undefined) {
                   committed.push(next);
-                  renderCustomRangePanel(next);
+                  renderCustomRangePanel(next, panelType);
                 }
               }}
             />
@@ -2033,53 +2035,85 @@ describe("Animation Group keyframe easing UI", () => {
       ).map((button) => button.textContent?.trim());
 
     renderCustomRangePanel(customRangeAnim);
-    expect(
-      getToggleGroups()[0].querySelector('[aria-checked="true"]')
-    ).not.toBeNull();
-    expect(
-      getToggleGroups()[1].querySelector('[aria-checked="true"]')
-    ).not.toBeNull();
+    // Custom mode checks the last button (index 4, "Set custom range")
+    expect(getCheckedToggleIndex(getToggleGroups()[0])).toBe(4);
+    expect(getCheckedToggleIndex(getToggleGroups()[1])).toBe(4);
     expect(getComboboxTexts()).toEqual(
       expect.arrayContaining(["exit-crossing", "entry-crossing"])
     );
 
     resetLabel(findLabel(container, "Range end"));
     resetLabel(findLabel(container, "Range start"));
-    expect(
-      getToggleGroups()[0].querySelector('[aria-checked="true"]')
-    ).toBeNull();
-    expect(
-      getToggleGroups()[1].querySelector('[aria-checked="true"]')
-    ).toBeNull();
+    expect(getCheckedToggleIndex(getToggleGroups()[0])).toBe(3);
+    expect(getCheckedToggleIndex(getToggleGroups()[1])).toBe(0);
     expect(getComboboxTexts()).not.toContain("exit-crossing");
     expect(getComboboxTexts()).not.toContain("entry-crossing");
 
     // Re-apply custom range via controlled prop while AnimationPanelContent stays mounted
     renderCustomRangePanel(customRangeAnim);
-    expect(
-      getToggleGroups()[0].querySelector('[aria-checked="true"]')
-    ).not.toBeNull();
-    expect(
-      getToggleGroups()[1].querySelector('[aria-checked="true"]')
-    ).not.toBeNull();
+    expect(getCheckedToggleIndex(getToggleGroups()[0])).toBe(4);
+    expect(getCheckedToggleIndex(getToggleGroups()[1])).toBe(4);
     expect(getComboboxTexts()).toEqual(
       expect.arrayContaining(["exit-crossing", "entry-crossing"])
     );
 
-    // Clicking "Set custom range" while unset still opens the custom range editor
+    // Clicking "Set custom range" while unset displays default cover 100% / cover 0%
     resetLabel(findLabel(container, "Range end"));
-    expect(
-      getToggleGroups()[0].querySelector('[aria-checked="true"]')
-    ).toBeNull();
+    resetLabel(findLabel(container, "Range start"));
     const endButtons = Array.from(
       getToggleGroups()[0].querySelectorAll<HTMLButtonElement>("button")
     );
+    const startButtons = Array.from(
+      getToggleGroups()[1].querySelectorAll<HTMLButtonElement>("button")
+    );
     act(() => {
       endButtons.at(-1)!.click();
+      startButtons.at(-1)!.click();
     });
-    expect(
-      getToggleGroups()[0].querySelector('[aria-checked="true"]')
-    ).not.toBeNull();
-    expect(getComboboxTexts()).toContain("entry");
+    expect(getCheckedToggleIndex(getToggleGroups()[0])).toBe(4);
+    expect(getCheckedToggleIndex(getToggleGroups()[1])).toBe(4);
+    const getRangeNameComboboxes = () =>
+      getComboboxTexts().filter((text) =>
+        [
+          "entry",
+          "exit",
+          "contain",
+          "cover",
+          "entry-crossing",
+          "exit-crossing",
+          "start",
+          "end",
+        ].includes(text ?? "")
+      );
+    expect(getRangeNameComboboxes()).toEqual(["cover", "cover"]);
+    const rangeInputValues = Array.from(
+      container.querySelectorAll<HTMLInputElement>("input")
+    )
+      .map((input) => input.value)
+      .filter((val) => val === "100" || val === "0");
+    expect(rangeInputValues).toEqual(["100", "0"]);
+
+    // Scroll mode: resetting Range end / Range start displays defaults end 0% and start 0%
+    const scrollRangeAnim: ScrollAnimation = {
+      name: "Scroll range",
+      timing: {
+        rangeStart: ["end", { type: "unit", value: 25, unit: "%" }],
+        rangeEnd: ["start", { type: "unit", value: 50, unit: "%" }],
+      },
+      keyframes: [{ offset: 0, styles: {} }],
+    };
+    renderCustomRangePanel(scrollRangeAnim, "scroll");
+    expect(getRangeNameComboboxes()).toEqual(["start", "end"]);
+    resetLabel(findLabel(container, "Range end"));
+    resetLabel(findLabel(container, "Range start"));
+    expect(isSet(findLabel(container, "Range end"))).toBe(false);
+    expect(isSet(findLabel(container, "Range start"))).toBe(false);
+    expect(getRangeNameComboboxes()).toEqual(["end", "start"]);
+    const scrollRangeValues = Array.from(
+      container.querySelectorAll<HTMLInputElement>("input")
+    )
+      .map((input) => input.value)
+      .filter((val) => val === "0" || val === "50" || val === "25");
+    expect(scrollRangeValues).toEqual(["0", "0"]);
   });
 });

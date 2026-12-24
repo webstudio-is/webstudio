@@ -520,17 +520,22 @@ type AnimationPanelContentProps = {
     ((value: undefined, isEphemeral: true) => void);
 };
 
-const defaultRangeStart = {
-  type: "unit",
-  value: 0,
-  unit: "%",
-};
+const defaultViewRangeStart: NonNullable<
+  ViewAnimation["timing"]["rangeStart"]
+> = ["cover", { type: "unit", value: 0, unit: "%" }];
 
-const defaultRangeEnd = {
-  type: "unit",
-  value: 100,
-  unit: "%",
-};
+const defaultViewRangeEnd: NonNullable<ViewAnimation["timing"]["rangeEnd"]> = [
+  "cover",
+  { type: "unit", value: 100, unit: "%" },
+];
+
+const defaultScrollRangeStart: NonNullable<
+  ScrollAnimation["timing"]["rangeStart"]
+> = ["start", { type: "unit", value: 0, unit: "%" }];
+
+const defaultScrollRangeEnd: NonNullable<
+  ScrollAnimation["timing"]["rangeEnd"]
+> = ["end", { type: "unit", value: 0, unit: "%" }];
 
 const PanelContainer = ({ children }: { children: ReactNode }) => {
   return (
@@ -622,20 +627,28 @@ export const AnimationPanelContent = ({
   value,
   type,
 }: AnimationPanelContentProps) => {
+  const isScrollAnimation = type === "scroll";
+  const effectiveRangeStart =
+    value.timing.rangeStart ??
+    (isScrollAnimation ? defaultScrollRangeStart : defaultViewRangeStart);
+  const effectiveRangeEnd =
+    value.timing.rangeEnd ??
+    (isScrollAnimation ? defaultScrollRangeEnd : defaultViewRangeEnd);
+
   const startRangeIndex = simplifiedStartRanges.findIndex(([, , range]) =>
-    isRangeEqual(range, value.timing.rangeStart)
+    isRangeEqual(range, effectiveRangeStart)
   );
 
   const [startRangeValue] = simplifiedStartRanges.find(([, , range]) =>
-    isRangeEqual(range, value.timing.rangeStart)
+    isRangeEqual(range, effectiveRangeStart)
   ) ?? [undefined, undefined, undefined];
 
   const endRangeIndex = simplifiedEndRanges.findIndex(([, , range]) =>
-    isRangeEqual(range, value.timing.rangeEnd)
+    isRangeEqual(range, effectiveRangeEnd)
   );
 
   const [endRangeValue] = simplifiedEndRanges.find(([, , range]) =>
-    isRangeEqual(range, value.timing.rangeEnd)
+    isRangeEqual(range, effectiveRangeEnd)
   ) ?? [undefined, undefined, undefined];
 
   const [isAdvancedRangeStart, setIsAdvancedRangeStart] = useState(false);
@@ -643,14 +656,10 @@ export const AnimationPanelContent = ({
   const [isAdvancedRangeEnd, setIsAdvancedRangeEnd] = useState(false);
 
   const showAdvancedRangeStart =
-    isAdvancedRangeStart ||
-    (value.timing.rangeStart !== undefined && startRangeValue === undefined);
+    isAdvancedRangeStart || startRangeValue === undefined;
 
   const showAdvancedRangeEnd =
-    isAdvancedRangeEnd ||
-    (value.timing.rangeEnd !== undefined && endRangeValue === undefined);
-
-  const isScrollAnimation = type === "scroll";
+    isAdvancedRangeEnd || endRangeValue === undefined;
 
   const timelineRangeDescriptions = isScrollAnimation
     ? scrollTimelineRangeName
@@ -844,7 +853,7 @@ export const AnimationPanelContent = ({
               <Select
                 disabled={!isRangeEndEnabled}
                 options={timelineRangeNames}
-                value={value.timing.rangeEnd?.[0] ?? timelineRangeNames[0]!}
+                value={effectiveRangeEnd[0]}
                 getDescription={(timelineRangeName: string) => (
                   <Box
                     css={{
@@ -868,10 +877,7 @@ export const AnimationPanelContent = ({
                       ...value,
                       timing: {
                         ...value.timing,
-                        rangeEnd: [
-                          timelineRangeName,
-                          value.timing.rangeEnd?.[1] ?? defaultRangeEnd,
-                        ],
+                        rangeEnd: [timelineRangeName, effectiveRangeEnd[1]],
                         rangeStart: value.timing.rangeStart,
                       },
                     },
@@ -884,10 +890,7 @@ export const AnimationPanelContent = ({
                       ...value,
                       timing: {
                         ...value.timing,
-                        rangeEnd: [
-                          timelineRangeName,
-                          value.timing.rangeEnd?.[1] ?? defaultRangeEnd,
-                        ],
+                        rangeEnd: [timelineRangeName, effectiveRangeEnd[1]],
                         rangeStart: value.timing.rangeStart,
                       },
                     },
@@ -898,31 +901,19 @@ export const AnimationPanelContent = ({
 
               <RangeValueInput
                 disabled={!isRangeEndEnabled}
-                value={
-                  value.timing.rangeEnd?.[1] ?? {
-                    type: "unit",
-                    value: 0,
-                    unit: "%",
-                  }
-                }
+                value={effectiveRangeEnd[1]}
                 onChange={(rangeEnd, isEphemeral) => {
                   if (rangeEnd === undefined && isEphemeral) {
                     handleChange(undefined, true);
                     return;
                   }
 
-                  const defaultTimelineRangeName = timelineRangeNames[0]!;
-
                   handleChange(
                     {
                       ...value,
                       timing: {
                         ...value.timing,
-                        rangeEnd: [
-                          value.timing.rangeEnd?.[0] ??
-                            defaultTimelineRangeName,
-                          rangeEnd,
-                        ],
+                        rangeEnd: [effectiveRangeEnd[0], rangeEnd],
                       },
                     },
                     isEphemeral
@@ -1010,7 +1001,7 @@ export const AnimationPanelContent = ({
               <Select
                 disabled={!isRangeStartEnabled}
                 options={timelineRangeNames}
-                value={value.timing.rangeStart?.[0] ?? timelineRangeNames[0]!}
+                value={effectiveRangeStart[0]}
                 getDescription={(timelineRangeName: string) => (
                   <Box
                     css={{
@@ -1035,10 +1026,7 @@ export const AnimationPanelContent = ({
                       ...value,
                       timing: {
                         ...value.timing,
-                        rangeStart: [
-                          timelineRangeName,
-                          value.timing.rangeStart?.[1] ?? defaultRangeStart,
-                        ],
+                        rangeStart: [timelineRangeName, effectiveRangeStart[1]],
                         rangeEnd: value.timing.rangeEnd,
                       },
                     },
@@ -1051,10 +1039,7 @@ export const AnimationPanelContent = ({
                       ...value,
                       timing: {
                         ...value.timing,
-                        rangeStart: [
-                          timelineRangeName,
-                          value.timing.rangeStart?.[1] ?? defaultRangeStart,
-                        ],
+                        rangeStart: [timelineRangeName, effectiveRangeStart[1]],
                         rangeEnd: value.timing.rangeEnd,
                       },
                     },
@@ -1064,31 +1049,19 @@ export const AnimationPanelContent = ({
               />
               <RangeValueInput
                 disabled={!isRangeStartEnabled}
-                value={
-                  value.timing.rangeStart?.[1] ?? {
-                    type: "unit",
-                    value: 0,
-                    unit: "%",
-                  }
-                }
+                value={effectiveRangeStart[1]}
                 onChange={(rangeStart, isEphemeral) => {
                   if (rangeStart === undefined && isEphemeral) {
                     handleChange(undefined, true);
                     return;
                   }
 
-                  const defaultTimelineRangeName = timelineRangeNames[0]!;
-
                   handleChange(
                     {
                       ...value,
                       timing: {
                         ...value.timing,
-                        rangeStart: [
-                          value.timing.rangeStart?.[0] ??
-                            defaultTimelineRangeName,
-                          rangeStart,
-                        ],
+                        rangeStart: [effectiveRangeStart[0], rangeStart],
                       },
                     },
                     isEphemeral
