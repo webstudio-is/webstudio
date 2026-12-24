@@ -1300,6 +1300,18 @@ test("applies WAAPI direction, endDelay (with CSS var), iterationStart, and timi
     await waitForFrames();
 
     // Before scroll reaches rangeStart (10%):
+    // Neither duration animation should have triggered yet (including under the polyfill at 10% rangeStart).
+    expect(
+      rendered.target
+        .getAnimations()
+        .find((item) => item.effect?.getTiming().duration === 400)
+    ).toBeUndefined();
+    expect(
+      reversedDurationTarget
+        .getAnimations()
+        .find((item) => item.effect?.getTiming().duration === 300)
+    ).toBeUndefined();
+
     // 1) alternate-reverse + iterationStart 0.5 between 0 (replace) and 0.2+0.8=1.0 (accumulate) => ~0.5
     const preTriggerOpacity = Number.parseFloat(
       getComputedStyle(rendered.target).opacity
@@ -1325,19 +1337,29 @@ test("applies WAAPI direction, endDelay (with CSS var), iterationStart, and timi
       "matrix(1, 0, 0, 1, 130, 0)"
     );
 
-    // Scroll past rangeStart (10%) to trigger the duration animation
+    // Scroll past rangeStart (10%) to trigger the duration animations
     rendered.scroller.scrollTop = 200;
-    const durationAnimation = await vi.waitFor(() => {
-      const found = rendered.target
-        .getAnimations()
-        .find(
-          (item) =>
-            item.id.includes("-=#=-") &&
-            item.effect?.getTiming().duration === 400
-        );
-      expect(found).toBeDefined();
-      return found!;
-    });
+    const [durationAnimation, reversedDurationAnimation] = await vi.waitFor(
+      () => {
+        const alternating = rendered.target
+          .getAnimations()
+          .find(
+            (item) =>
+              item.id.includes("-=#=-") &&
+              item.effect?.getTiming().duration === 400
+          );
+        const reversed = reversedDurationTarget
+          .getAnimations()
+          .find(
+            (item) =>
+              item.id.includes("-=#=-") &&
+              item.effect?.getTiming().duration === 300
+          );
+        expect(alternating).toBeDefined();
+        expect(reversed).toBeDefined();
+        return [alternating!, reversed!] as const;
+      }
+    );
 
     const durationEffect = durationAnimation.effect as KeyframeEffect;
     const timing = durationEffect.getTiming();
@@ -1350,8 +1372,79 @@ test("applies WAAPI direction, endDelay (with CSS var), iterationStart, and timi
     expect(
       durationEffect.getKeyframes().map((frame) => frame.composite)
     ).toEqual(["replace", "accumulate"]);
+    expect(reversedDurationAnimation.effect?.getTiming().direction).toBe(
+      "reverse"
+    );
   } finally {
     await rendered.cleanup();
+  }
+});
+
+test("preserves finished state when round-tripping currentTime at an equal-range fractional-iteration endpoint", async () => {
+  const { scroller, cleanup } = await renderScrollAnimation({
+    action: {
+      type: "scroll",
+      source: "nearest",
+      axis: "y",
+      animations: [
+        {
+          name: "Init timeline",
+          timing: { fill: "both" },
+          keyframes: [
+            {
+              offset: 0,
+              styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+            },
+            {
+              offset: 1,
+              styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  let animation: Animation | undefined;
+  try {
+    const target = document.createElement("div");
+    scroller.append(target);
+    const ScrollTimelineCtor = (
+      window as unknown as {
+        ScrollTimeline: new (options: {
+          source: Element;
+          axis: string;
+        }) => AnimationTimeline;
+      }
+    ).ScrollTimeline;
+    const timeline = new ScrollTimelineCtor({ source: scroller, axis: "y" });
+    animation = target.animate([{ opacity: 0 }, { opacity: 1 }], {
+      timeline,
+      rangeStart: "calc(0% + 10%)",
+      rangeEnd: "calc(0% + 10%)",
+      duration: 1,
+      iterations: 0.0001,
+      fill: "both",
+    } as KeyframeAnimationOptions);
+
+    // 25% of the 400px scroll range (past 10%), where 25 - (25 - 1e-4) rounds below 1e-4 without the fix
+    scroller.scrollTop = 100;
+    await vi.waitFor(() => {
+      expect(animation!.playState).toBe("finished");
+    });
+
+    const startTimeBefore = String(animation.startTime);
+    if ("__polyfill" in timeline) {
+      expect(startTimeBefore).toBe("10%");
+    }
+
+    // Public WAAPI round-trip through toCssNumberish -> fromCssNumberish at rangeDuration === 0.0001
+    animation.playbackRate = 1;
+    expect(animation.playState).toBe("finished");
+    expect(String(animation.startTime)).toBe(startTimeBefore);
+  } finally {
+    animation?.cancel();
+    await cleanup();
   }
 });
 

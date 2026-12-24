@@ -75,7 +75,11 @@ function toCssNumberish(details, value) {
 
   const rangeDuration = details.rangeDuration ?? 100;
   const limit = effectEnd(details);
-  const percent = limit ? (rangeDuration * value) / limit : 0;
+  const percent = !limit
+    ? 0
+    : value === limit
+      ? rangeDuration
+      : (rangeDuration * value) / limit;
   return CSS.percent(percent);
 }
 
@@ -104,7 +108,9 @@ function fromCssNumberish(details, value) {
       const rangeDuration = details.rangeDuration ?? 100;
       const duration = effectEnd(details);
 
-      return (value.value * duration) / rangeDuration;
+      return value.value === rangeDuration
+        ? duration
+        : (value.value * duration) / rangeDuration;
     }
 
     throw new DOMException(
@@ -866,14 +872,14 @@ function fractionalStartDelay(details) {
   return fractionalOffset(details.timeline, rangeStart);
 }
 
-// Computes the ends delay as a fraction of the active cover range.
-function fractionalEndDelay(details) {
-  if (!details.animationRange) return 0;
+// Computes the end offset as a fraction of the active cover range.
+function fractionalEndOffset(details) {
+  if (!details.animationRange) return 1;
   const rangeEnd =
     details.animationRange.end === "normal"
       ? getNormalEndRange(details.timeline)
       : details.animationRange.end;
-  return 1 - fractionalOffset(details.timeline, rangeEnd);
+  return fractionalOffset(details.timeline, rangeEnd);
 }
 
 // Map from an instance of ProxyAnimation to internal details about that animation.
@@ -944,11 +950,11 @@ function autoAlignStartTime(details) {
   // 6. Let end offset be the resolved timeline time corresponding to the end of the animation attachment range.
   //    In the case of view timelines, it requires a calculation based on the proportion of the cover range.
   try {
-    endOffset = CSS.percent((1 - fractionalEndDelay(details)) * 100);
+    endOffset = CSS.percent(fractionalEndOffset(details) * 100);
   } catch (e) {
     // TODO: Validate supported values for range end, to avoid exceptions when resolving the values.
 
-    // Range start is invalid, falling back to default value
+    // Range end is invalid, falling back to default value
     endOffset = CSS.percent(100);
     details.animationRange.end = "normal";
     console.warn("Exception when calculating end offset", e);
@@ -956,7 +962,8 @@ function autoAlignStartTime(details) {
 
   // Store the range duration, until we can find a spec aligned method to calculate iteration duration
   // TODO: Clarify how range duration should be resolved
-  details.rangeDuration = endOffset.value - startOffset.value || 0.0001;
+  const rangeDuration = endOffset.value - startOffset.value;
+  details.rangeDuration = rangeDuration > 0.0001 ? rangeDuration : 0.0001;
   // 7. Set start time to start offset if effective playback rate ≥ 0, and end offset otherwise.
   const playbackRate = effectivePlaybackRate(details);
 
@@ -1511,7 +1518,10 @@ export class ProxyAnimation {
     const details = proxyAnimations.get(this);
     if (!details.timeline) return details.animation.playState;
 
-    const currentTime = fromCssNumberish(details, this.currentTime);
+    const currentTime =
+      details.holdTime != null
+        ? details.holdTime
+        : calculateCurrentTime(details);
 
     // 1. All of the following conditions are true:
     //    * The current time of animation is unresolved, and
