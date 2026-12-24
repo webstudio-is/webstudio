@@ -6,6 +6,7 @@ import {
   buildMergedBreakpointIds,
   doesBreakpointApplyTo,
   findClosestBreakpoint,
+  getApplicableBreakpointIds,
   groupBreakpoints,
   hasReachedBreakpointLimit,
   isBaseBreakpoint,
@@ -236,5 +237,18 @@ describe("breakpoint grouping and matching", () => {
     expect(
       doesBreakpointApplyTo("desktop-reduced", "reduced", breakpoints)
     ).toBe(false);
+
+    expect(getApplicableBreakpointIds(breakpoints, "mobile-reduced")).toEqual([
+      "base",
+      "reduced-bool",
+      "reduced-neg",
+      "reduced",
+      "mobile-reduced",
+    ]);
+    expect(getApplicableBreakpointIds(breakpoints, "mobile")).toEqual([
+      "base",
+      "mobile",
+    ]);
+    expect(getApplicableBreakpointIds(breakpoints, "missing")).toEqual([]);
   });
 });

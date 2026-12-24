@@ -320,6 +320,16 @@ export const FloatingPanel = ({
         ref={setContentElement}
         onInteractOutside={(event) => {
           onInteractOutside?.(event);
+          const originalTarget = event.detail.originalEvent.target;
+          if (
+            originalTarget instanceof Element &&
+            originalTarget.closest(
+              '[data-radix-popper-content-wrapper] [role="listbox"], [role="listbox"]:has([data-radix-select-viewport])'
+            ) !== null
+          ) {
+            event.preventDefault();
+            return;
+          }
           // When a dialog is centered, we don't want to close it when clicking outside
           // This allows having inline and left positioned dialogs open at the same time as a centered dialog,
           // while not allowing having multiple non-center positioned dialogs open at the same time.

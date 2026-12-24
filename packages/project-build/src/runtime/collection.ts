@@ -36,6 +36,13 @@ export const conflictResolutionInput = z
     'Token conflicts: "ours" keeps, "theirs" replaces, and "merge" combines styles.'
   );
 
+export const rootStyleConflictResolutionInput = z
+  .enum(["ours", "theirs", "keepBoth"])
+  .optional()
+  .describe(
+    'How to resolve conflicting Global Root styles/@keyframes: "ours" keeps existing target definitions, "theirs" replaces them with incoming definitions, and "keepBoth" renames conflicting incoming @keyframes and rewrites incoming references.'
+  );
+
 export const insertCollectionInput = z.object({
   parentInstanceId: z.string(),
   data: collectionDataInput.describe(
@@ -45,9 +52,7 @@ export const insertCollectionInput = z.object({
     "One structured repeated-item fragment. Descendant expressions may reference collectionItem and collectionItemKey."
   ),
   conflictResolution: conflictResolutionInput.optional(),
-  rootStyleConflictResolution: z
-    .enum(["ours", "theirs", "keepBoth"])
-    .optional(),
+  rootStyleConflictResolution: rootStyleConflictResolutionInput,
   mode: instanceInsertModeInput.optional(),
   insertIndex: insertIndexInput.optional(),
 });

@@ -4,9 +4,9 @@ import * as csstree from "css-tree";
 import {
   analyzeCssKeyframes,
   camelCaseProperty,
+  equalNormalizedMedia,
   hasUnsupportedCssTemplateRules,
   isValidDeclaration,
-  normalizeMediaCondition,
   normalizeSupportedMediaPrelude,
   parseCss,
   parseCssValue,
@@ -21,7 +21,6 @@ import {
 } from "@webstudio-is/css-data";
 import {
   compareMedia,
-  equalMedia,
   getKeyframesName,
   hyphenateProperty,
   isKeyframesProperty,
@@ -38,6 +37,7 @@ import {
   createId,
   getHtmlTagFromInstance,
   getHtmlTagsFromProps,
+  getRootLocalStyleSourceIds,
   getStyleDeclKey,
   getTagFromStyleId,
   renameKeyframeNamesInAnimationAction,
@@ -66,7 +66,11 @@ import {
 } from "./output";
 import type { BuilderState } from "../state/builder-state";
 import { findSerializedPageByInput, getSerializedPages } from "./pages";
-import { doesBreakpointApplyTo, isBaseWidthBreakpoint } from "./breakpoints";
+import {
+  doesBreakpointApplyTo,
+  getApplicableBreakpointIds,
+  isBaseWidthBreakpoint,
+} from "./breakpoints";
 import { getInstanceDepths } from "./instances";
 import { addZodValidationIssue, throwBuilderRuntimeError } from "./errors";
 import { runtimeGeneratedIdInput } from "./generated-id-input";
@@ -82,11 +86,7 @@ import {
 } from "./style-utils";
 import { createPropValue } from "./props";
 import { getFragmentExclusiveRootLocalStyleSourceIds } from "./fragment-validation";
-import {
-  getRootLocalStyleSourceIds,
-  getStyleSourceStylesSignature,
-  isKeyframesDecl,
-} from "./style-copy";
+import { getStyleSourceStylesSignature, isKeyframesDecl } from "./style-copy";
 
 const createNanoId = () => createId("nano");
 const shorthandPropertySet: ReadonlySet<string> = new Set(shorthandProperties);
@@ -3104,7 +3104,7 @@ export const duplicateStyleSource = (
   });
 };
 
-const createAppendStyleSourceSelectionPatch = (
+export const createAppendStyleSourceSelectionPatch = (
   instanceId: Instance["id"],
   values: StyleSourceSelection["values"] | undefined,
   styleSourceId: StyleSource["id"]
@@ -4063,15 +4063,9 @@ const prepareDesignTokenStyleInputs = (
   input: Parameters<typeof createDesignTokenStyleInputs>[0],
   breakpoints: Breakpoints | undefined
 ) =>
-  createDesignTokenStyleInputs(input).map((declaration) => {
-    assertValidKeyframesUpdate({
-      property: declaration.property,
-      value: declaration.value,
-      state: declaration.state,
-      isRootTarget: false,
-    });
-    return withValidatedBreakpoint(declaration, breakpoints);
-  });
+  createDesignTokenStyleInputs(input).map((declaration) =>
+    withValidatedBreakpoint(declaration, breakpoints)
+  );
 
 const resolveCssMediaBreakpointId = (
   mediaQuery: string,
@@ -4085,14 +4079,7 @@ const resolveCssMediaBreakpointId = (
     );
   }
   const matched = Array.from(breakpoints?.values() ?? []).find((breakpoint) =>
-    equalMedia(
-      {
-        minWidth: breakpoint.minWidth,
-        maxWidth: breakpoint.maxWidth,
-        condition: normalizeMediaCondition(breakpoint.condition),
-      },
-      targetMedia
-    )
+    equalNormalizedMedia(breakpoint, targetMedia)
   );
   if (matched === undefined) {
     return throwBuilderRuntimeError(
@@ -4767,16 +4754,9 @@ export const listGlobalKeyframes = (
   };
   let selectedDecls: GlobalRootKeyframeDefinition[];
   if (input.breakpoint !== undefined) {
-    const targetBreakpoint = input.breakpoint;
-    const applicableBreakpointIds = new Set<Breakpoint["id"]>();
-    for (const breakpoint of sortedBreakpoints) {
-      if (doesBreakpointApplyTo(breakpoint.id, targetBreakpoint, breakpoints)) {
-        applicableBreakpointIds.add(breakpoint.id);
-      }
-      if (breakpoint.id === targetBreakpoint) {
-        break;
-      }
-    }
+    const applicableBreakpointIds = new Set(
+      getApplicableBreakpointIds(breakpoints, input.breakpoint)
+    );
     const winners = new Map<string, GlobalRootKeyframeDefinition>();
     for (const decl of allRootDefinitions) {
       if (applicableBreakpointIds.has(decl.breakpointId) === false) {

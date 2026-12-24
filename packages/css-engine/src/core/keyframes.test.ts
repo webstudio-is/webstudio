@@ -7,6 +7,7 @@ import {
 import {
   calcKeyframeOffsets,
   formatKeyframeOffset,
+  getKeyframeStopEntries,
   getKeyframesName,
   isKeyframesProperty,
   isStatelessKeyframesState,
@@ -73,11 +74,11 @@ describe("keyframes helpers", () => {
     expect(isValidKeyframesName("123anim")).toBe(false);
   });
 
-  test("computes and formats auto and explicit offsets", () => {
+  test("computes and formats auto, null, and explicit offsets", () => {
     expect(
       calcKeyframeOffsets([
         { offset: undefined },
-        { offset: undefined },
+        { offset: null },
         { offset: undefined },
       ]).map(formatKeyframeOffset)
     ).toEqual(["0%", "50%", "100%"]);
@@ -88,6 +89,26 @@ describe("keyframes helpers", () => {
         { offset: 1 },
       ]).map(formatKeyframeOffset)
     ).toEqual(["0%", "33.34%", "100%"]);
+  });
+
+  test("extracts hyphenated stop entries while skipping nested keyframes", () => {
+    expect(
+      getKeyframeStopEntries({
+        opacity: { type: "unit", unit: "number", value: 0 },
+        backgroundColor: { type: "keyword", value: "red" },
+        "@keyframes nested": { type: "unparsed", value: "bad" },
+        color: { type: "keyframes", value: [] },
+      } as Record<
+        string,
+        | KeyframesValue
+        | { type: "unit"; unit: "number"; value: number }
+        | { type: "keyword"; value: string }
+        | { type: "unparsed"; value: string }
+      >)
+    ).toEqual([
+      ["opacity", { type: "unit", unit: "number", value: 0 }],
+      ["background-color", { type: "keyword", value: "red" }],
+    ]);
   });
 
   test("validates schema and renders KeyframesRule", () => {

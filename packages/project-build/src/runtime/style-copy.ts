@@ -9,6 +9,7 @@ import {
 } from "@webstudio-is/css-engine";
 import {
   createId,
+  getRootLocalStyleSourceIds,
   getStyleDeclKey,
   ROOT_INSTANCE_ID,
   type Breakpoint,
@@ -46,19 +47,28 @@ export const isKeyframesDecl = (
   style.value.type === "keyframes" &&
   isStatelessKeyframesState(style.state);
 
-export const getRootLocalStyleSourceIds = ({
-  styleSources,
-  styleSourceSelections,
-}: {
-  styleSources: ReadonlyMap<StyleSource["id"], Pick<StyleSource, "type">>;
-  styleSourceSelections: ReadonlyMap<
-    StyleSourceSelection["instanceId"],
-    Pick<StyleSourceSelection, "values">
-  >;
-}): StyleSource["id"][] =>
-  (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []).filter(
-    (id) => styleSources.get(id)?.type === "local"
-  );
+export const getRootKeyframeNames = (
+  styles: ReadonlyMap<string, StyleDecl>,
+  rootLocalStyleSourceIds: ReadonlySet<StyleSource["id"]>,
+  breakpoints:
+    | ReadonlySet<Breakpoint["id"]>
+    | ReadonlyMap<Breakpoint["id"], Breakpoint>,
+  { includeHidden }: { includeHidden: boolean }
+): Set<string> => {
+  const names = new Set<string>();
+  for (const styleDecl of styles.values()) {
+    if (
+      !rootLocalStyleSourceIds.has(styleDecl.styleSourceId) ||
+      !breakpoints.has(styleDecl.breakpointId) ||
+      !isKeyframesDecl(styleDecl) ||
+      (!includeHidden && styleDecl.value.hidden === true)
+    ) {
+      continue;
+    }
+    names.add(getKeyframesName(styleDecl.property));
+  }
+  return names;
+};
 
 export const getFragmentRootLocalStyleSourceIds = ({
   styleSources,

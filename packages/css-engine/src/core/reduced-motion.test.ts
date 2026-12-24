@@ -7,6 +7,7 @@ import {
   isAnimationMotionProperty,
   isAnimationProperty,
   isReducedMotionMediaCondition,
+  orderReducedMotionBreakpoints,
   simulateMediaFeatureCondition,
   simulateReducedMotionMediaCondition,
 } from "./reduced-motion";
@@ -485,5 +486,35 @@ describe("reduced-motion helpers", () => {
     expect(
       hasActiveAnimationValue({ type: "unparsed", value: "none, fadeIn" })
     ).toBe(true);
+  });
+
+  test("orderReducedMotionBreakpoints places unconditional then conditional reduced-motion breakpoints after non-reduced breakpoints while preserving bucket order", () => {
+    const ordered = orderReducedMotionBreakpoints([
+      { id: "base" },
+      {
+        id: "mobile-reduced",
+        condition: "(max-width: 767px) and (prefers-reduced-motion: reduce)",
+      },
+      { id: "dark", condition: "(prefers-color-scheme: dark)" },
+      { id: "reduced", condition: "prefers-reduced-motion:reduce" },
+      {
+        id: "mixed",
+        condition: "(prefers-reduced-motion: reduce), (min-width: 768px)",
+      },
+      { id: "mobile", condition: undefined },
+      {
+        id: "desktop-reduced",
+        condition: "(min-width: 1280px) and (prefers-reduced-motion: reduce)",
+      },
+    ]);
+    expect(ordered.map((bp) => bp.id)).toEqual([
+      "base",
+      "dark",
+      "mixed",
+      "mobile",
+      "reduced",
+      "mobile-reduced",
+      "desktop-reduced",
+    ]);
   });
 });

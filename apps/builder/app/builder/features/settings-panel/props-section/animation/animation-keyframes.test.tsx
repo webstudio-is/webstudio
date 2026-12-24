@@ -7,11 +7,11 @@ import { TooltipProvider } from "@webstudio-is/design-system";
 import type {
   AnimationAction,
   AnimationKeyframe,
-  GlobalKeyframesMap,
   ScrollAnimation,
   ViewAnimation,
 } from "@webstudio-is/sdk";
 import { getStyleDeclKey, ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
+import { $selectedBreakpointId } from "~/shared/nano-states";
 import {
   $breakpoints,
   $styleSourceSelections,
@@ -1309,13 +1309,7 @@ describe("Animation Group keyframe easing UI", () => {
         },
       ],
     ]);
-    const globalKeyframes: GlobalKeyframesMap = {
-      heroReveal: [
-        ["base", [{ offset: 0, styles: {} }]],
-        ["reduced", [{ offset: 0, styles: {} }]],
-      ],
-      baseOnly: [["base", [{ offset: 0, styles: {} }]]],
-    };
+    const reducedMotionKeyframeNames = new Set(["heroReveal"]);
 
     const reduceOnlyEnabled: [string, boolean][] = [
       ["base", false],
@@ -1326,7 +1320,7 @@ describe("Animation Group keyframe easing UI", () => {
     const mobileState = createAnimationBreakpointState({
       breakpoints,
       selectedBreakpointId: "mobile",
-      globalKeyframes,
+      reducedMotionKeyframeNames,
     });
     expect(mobileState.isReducedMotionBreakpoint).toBe(false);
     expect(mobileState.isAnimationEnabled(reduceOnlyEnabled)).toBe(false);
@@ -1336,7 +1330,7 @@ describe("Animation Group keyframe easing UI", () => {
     const reducedState = createAnimationBreakpointState({
       breakpoints,
       selectedBreakpointId: "reduced",
-      globalKeyframes,
+      reducedMotionKeyframeNames,
     });
     expect(reducedState.baseBreakpointId).toBe("base");
     expect(reducedState.isReducedMotionBreakpoint).toBe(true);
@@ -1355,7 +1349,7 @@ describe("Animation Group keyframe easing UI", () => {
     const mobileReducedState = createAnimationBreakpointState({
       breakpoints,
       selectedBreakpointId: "mobile-reduced",
-      globalKeyframes,
+      reducedMotionKeyframeNames,
     });
     expect(mobileReducedState.isReducedMotionBreakpoint).toBe(true);
     expect(mobileReducedState.isAnimationEnabled(reduceOnlyEnabled)).toBe(true);
@@ -1385,16 +1379,10 @@ describe("Animation Group keyframe easing UI", () => {
         },
       ],
     ]);
-    const globalKeyframes: GlobalKeyframesMap = {
-      heroReveal: [
-        ["base", [{ offset: 0, styles: {} }]],
-        ["reduced", [{ offset: 0, styles: {} }]],
-      ],
-    };
     const breakpointState = createAnimationBreakpointState({
       breakpoints,
       selectedBreakpointId: "reduced",
-      globalKeyframes,
+      reducedMotionKeyframeNames: new Set(["heroReveal"]),
     });
 
     const onChange = vi.fn();
@@ -1522,5 +1510,157 @@ describe("Animation Group keyframe easing UI", () => {
       ["base", false],
       ["reduced", true],
     ]);
+  });
+
+  test("PropsSection keeps AnimationSection mounted when switching between Base and reduced-motion breakpoints and updates live from Global Root keyframes", async () => {
+    const { PropsSection } = await import("../props-section");
+    $breakpoints.set(
+      new Map([
+        ["base", { id: "base", label: "Base" }],
+        [
+          "reduced",
+          {
+            id: "reduced",
+            label: "Reduced",
+            condition: "prefers-reduced-motion:reduce",
+          },
+        ],
+      ])
+    );
+    $styleSources.set(
+      new Map([["root-local", { id: "root-local", type: "local" }]])
+    );
+    $styleSourceSelections.set(
+      new Map([
+        [
+          ROOT_INSTANCE_ID,
+          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+        ],
+      ])
+    );
+    $styles.set(new Map());
+    $selectedBreakpointId.set("base");
+
+    const action: AnimationAction = {
+      type: "view",
+      animations: [
+        {
+          name: "Hero reveal",
+          keyframeName: "heroReveal",
+          timing: { fill: "backwards" },
+          keyframes: [],
+        },
+      ],
+    };
+
+    const propsLogic = {
+      addedProps: [],
+      systemProps: [],
+      initialProps: [
+        {
+          propName: "action",
+          prop: {
+            id: "prop-rm-mount",
+            instanceId: "anim-1",
+            name: "action",
+            type: "animationAction" as const,
+            value: action,
+          },
+          meta: {
+            control: "animationAction" as const,
+            type: "animationAction" as const,
+            required: false,
+          },
+        },
+      ],
+      handleAdd: () => {},
+      handleChange: () => {},
+      handleChangeByPropName: () => {},
+      handleDelete: () => {},
+    };
+
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <PropsSection
+            propsLogic={propsLogic as never}
+            propValues={new Map()}
+            propValuesByInstanceSelector={new Map()}
+            component="@webstudio-is/sdk-components-animation:AnimateChildren"
+            instanceId="anim-1"
+            selectedInstanceKey="anim-1"
+          />
+        </TooltipProvider>
+      );
+    });
+
+    // Open the per-animation FloatingPanel on Base
+    await clickStop("Hero reveal");
+    expect(
+      Array.from(
+        document.querySelectorAll<HTMLElement>('[role="dialog"]')
+      ).some((dialog) => dialog.textContent?.includes("Hero reveal"))
+    ).toBe(true);
+
+    // Switch to reduced-motion breakpoint: open dialog must stay mounted
+    act(() => {
+      $selectedBreakpointId.set("reduced");
+    });
+    await flushAnimationFrame();
+    expect(
+      Array.from(
+        document.querySelectorAll<HTMLElement>('[role="dialog"]')
+      ).some((dialog) => dialog.textContent?.includes("Hero reveal"))
+    ).toBe(true);
+    // Without a reduced-motion @keyframes variant, eye toggle reports disabled
+    expect(
+      container.querySelector(
+        'button[aria-label="Enable animation at breakpoint"]'
+      )
+    ).not.toBeNull();
+
+    // Adding a Global Root reduced-motion @keyframes variant updates eye state live
+    const reducedKeyframeDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "reduced",
+      property: "@keyframes heroReveal" as const,
+      value: {
+        type: "keyframes" as const,
+        value: [
+          {
+            offset: 0,
+            styles: {
+              opacity: {
+                type: "unit" as const,
+                unit: "number" as const,
+                value: 0,
+              },
+            },
+          },
+        ],
+      },
+    };
+    act(() => {
+      $styles.set(
+        new Map([[getStyleDeclKey(reducedKeyframeDecl), reducedKeyframeDecl]])
+      );
+    });
+    await flushAnimationFrame();
+    expect(
+      container.querySelector(
+        'button[aria-label="Disable animation at breakpoint"]'
+      )
+    ).not.toBeNull();
+
+    // Switch back to Base: dialog still remains mounted
+    act(() => {
+      $selectedBreakpointId.set("base");
+    });
+    await flushAnimationFrame();
+    expect(
+      Array.from(
+        document.querySelectorAll<HTMLElement>('[role="dialog"]')
+      ).some((dialog) => dialog.textContent?.includes("Hero reveal"))
+    ).toBe(true);
   });
 });

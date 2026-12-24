@@ -1,5 +1,6 @@
 import { splitAnimationStyleValueLayers } from "@webstudio-is/css-data";
 import {
+  ANIMATION_LONGHAND_PROPERTIES,
   cssWideKeywords,
   isLayerValueItem,
   type CssProperty,
@@ -7,17 +8,9 @@ import {
   type StyleValue,
 } from "@webstudio-is/css-engine";
 
-const animationLayerProperties: ReadonlySet<string> = new Set<CssProperty>([
-  "animation-name",
-  "animation-duration",
-  "animation-timing-function",
-  "animation-delay",
-  "animation-iteration-count",
-  "animation-direction",
-  "animation-fill-mode",
-  "animation-play-state",
-  "animation-composition",
-]);
+const animationLayerProperties: ReadonlySet<string> = new Set(
+  ANIMATION_LONGHAND_PROPERTIES
+);
 
 const reinsertHiddenLayers = (
   originalLayers: readonly LayerValueItem[],

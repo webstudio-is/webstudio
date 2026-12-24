@@ -15,10 +15,7 @@ import {
   CollapsibleTrigger,
 } from "./components";
 import { getButtonStyle } from "./shared/styles";
-import {
-  collapseUpKeyframes,
-  expandDownKeyframes,
-} from "./shared/animation-keyframes";
+import { getDisclosureMotionStyles } from "./shared/animation-keyframes";
 
 export const meta: TemplateMeta = {
   category: "radix",
@@ -34,26 +31,7 @@ export const meta: TemplateMeta = {
       </CollapsibleTrigger>
       <CollapsibleContent
         forceMount={true}
-        ws:style={[
-          ...expandDownKeyframes,
-          ...collapseUpKeyframes,
-          ...css`
-            display: grid;
-            overflow: hidden;
-            animation-duration: var(--radix-collapsible-duration, 200ms);
-            &[data-state="closed"] {
-              grid-template-rows: 0fr;
-              visibility: hidden;
-              animation-name: collapse-up;
-              animation-fill-mode: forwards;
-            }
-            &[data-state="open"] {
-              grid-template-rows: 1fr;
-              visibility: visible;
-              animation-name: expand-down;
-            }
-          `,
-        ]}
+        ws:style={getDisclosureMotionStyles("--radix-collapsible-duration")}
       >
         <Box
           ws:style={css`

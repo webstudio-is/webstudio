@@ -1,5 +1,4 @@
 import { forwardRef, type ElementRef, type ComponentProps } from "react";
-import { computed } from "nanostores";
 import { useStore } from "@nanostores/react";
 import { toValue, type CssProperty } from "@webstudio-is/css-engine";
 import {
@@ -47,12 +46,11 @@ import {
   PropertySectionLabel,
 } from "../../property-label";
 import {
-  $instanceTags,
+  $selectedInstanceTag,
   useComputedStyleDecl,
   useComputedStyles,
 } from "../../shared/model";
 import { createBatchUpdate } from "../../shared/use-style-data";
-import { $selectedInstance } from "~/shared/nano-states";
 import { TextControl } from "../../controls";
 import {
   addDefaultsForTransormSection,
@@ -73,16 +71,6 @@ const label = "Transforms";
 
 const transformUnavailableTooltip =
   "Transforms don't work on display: inline. Change display to inline-block or block.";
-
-const $selectedInstanceTag = computed(
-  [$selectedInstance, $instanceTags],
-  (selectedInstance, instanceTags) => {
-    if (selectedInstance === undefined) {
-      return;
-    }
-    return instanceTags.get(selectedInstance.id);
-  }
-);
 
 const isTransformUnavailable = ({
   display,

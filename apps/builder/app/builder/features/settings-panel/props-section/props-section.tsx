@@ -1,13 +1,12 @@
 import { useMemo, useState } from "react";
 import { parseError } from "~/shared/error/error-parse";
-import { computed } from "nanostores";
+import { atom, computed } from "nanostores";
 import { useStore } from "@nanostores/react";
 import { matchSorter } from "match-sorter";
 import {
-  collectGlobalRootAnimationKeyframes,
   createId,
+  getRootLocalStyleSourceIds,
   type AnimationAction,
-  type Breakpoint,
   type Instance,
   type Prop,
   type Props,
@@ -84,6 +83,8 @@ import {
 import {
   createMdxAssetReferenceValues,
   findProp,
+  getApplicableBreakpointIds,
+  getRootKeyframeNames,
 } from "@webstudio-is/project-build/runtime";
 import { resolveAssetValueReferences } from "@webstudio-is/content-engine";
 import type { PropValue } from "../shared";
@@ -383,60 +384,58 @@ type ConnectedAnimationSectionProps = {
     ((value: AnimationAction, isEphemeral: boolean) => void);
 };
 
-const ReducedMotionAnimationSection = ({
-  breakpoints,
-  ...props
-}: ConnectedAnimationSectionProps & {
-  breakpoints: ReadonlyMap<string, Breakpoint>;
-}) => {
-  const styles = useStore($styles);
-  const styleSources = useStore($styleSources);
-  const styleSourceSelections = useStore($styleSourceSelections);
-  const breakpointState = useMemo(
-    () =>
-      createAnimationBreakpointState({
-        breakpoints,
-        selectedBreakpointId: props.selectedBreakpointId,
-        globalKeyframes: collectGlobalRootAnimationKeyframes({
-          styles: styles.values(),
-          styleSources,
-          styleSourceSelections,
-          breakpoints,
-        }),
-      }),
-    [
-      breakpoints,
-      props.selectedBreakpointId,
-      styleSourceSelections,
-      styleSources,
-      styles,
-    ]
-  );
-
-  return <AnimationSection {...props} {...breakpointState} />;
-};
+const $rootKeyframeStyleData = computed(
+  [$styles, $styleSources, $styleSourceSelections],
+  (styles, styleSources, styleSourceSelections) => ({
+    styles,
+    rootLocalStyleSourceIds: new Set(
+      getRootLocalStyleSourceIds({ styleSources, styleSourceSelections })
+    ),
+  })
+);
+const $emptyRootKeyframeStyleData = atom<
+  ReturnType<typeof $rootKeyframeStyleData.get> | undefined
+>(undefined);
 
 const ConnectedAnimationSection = (props: ConnectedAnimationSectionProps) => {
   const breakpoints = useStore($breakpoints);
   const isSelectedReducedMotion = isReducedMotionMediaCondition(
     breakpoints.get(props.selectedBreakpointId)?.condition
   );
-  const breakpointState = useMemo(
-    () =>
-      isSelectedReducedMotion
-        ? undefined
-        : createAnimationBreakpointState({
-            breakpoints,
-            selectedBreakpointId: props.selectedBreakpointId,
-          }),
-    [breakpoints, isSelectedReducedMotion, props.selectedBreakpointId]
+  const rootKeyframeStyleData = useStore(
+    isSelectedReducedMotion
+      ? $rootKeyframeStyleData
+      : $emptyRootKeyframeStyleData
   );
 
-  return isSelectedReducedMotion || breakpointState === undefined ? (
-    <ReducedMotionAnimationSection {...props} breakpoints={breakpoints} />
-  ) : (
-    <AnimationSection {...props} {...breakpointState} />
-  );
+  const breakpointState = useMemo(() => {
+    const reducedMotionKeyframeNames =
+      rootKeyframeStyleData === undefined
+        ? undefined
+        : getRootKeyframeNames(
+            rootKeyframeStyleData.styles,
+            rootKeyframeStyleData.rootLocalStyleSourceIds,
+            new Set(
+              getApplicableBreakpointIds(
+                breakpoints,
+                props.selectedBreakpointId
+              ).filter((breakpointId) =>
+                isReducedMotionMediaCondition(
+                  breakpoints.get(breakpointId)?.condition
+                )
+              )
+            ),
+            { includeHidden: false }
+          );
+
+    return createAnimationBreakpointState({
+      breakpoints,
+      selectedBreakpointId: props.selectedBreakpointId,
+      reducedMotionKeyframeNames,
+    });
+  }, [breakpoints, props.selectedBreakpointId, rootKeyframeStyleData]);
+
+  return <AnimationSection {...props} {...breakpointState} />;
 };
 
 // A UI componet with minimum logic that can be demoed in Storybook etc.

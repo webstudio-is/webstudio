@@ -1,6 +1,11 @@
 import { describe, expect, test } from "vitest";
 import type { IsEqual } from "type-fest";
-import { getTagFromProps, matchMediaBreakpoints, tagProperty } from "./runtime";
+import {
+  createAnimationBreakpointMatcher,
+  getTagFromProps,
+  matchMediaBreakpoints,
+  tagProperty,
+} from "./runtime";
 
 test("ignores empty tag overrides", () => {
   expect(getTagFromProps({ [tagProperty]: "" })).toBeUndefined();
@@ -61,5 +66,100 @@ describe("matchMediaBreakpoints", () => {
       { readonly width: 1024 } | undefined,
       typeof objResult
     >;
+  });
+});
+
+describe("createAnimationBreakpointMatcher", () => {
+  const baseStops = [{ offset: 0, prop: "translate" }];
+  const reducedStops = [{ offset: 0, prop: "opacity" }];
+  const globalKeyframes = {
+    hero: [
+      ["base", baseStops],
+      ["reduced", reducedStops],
+    ] as const,
+    baseOnly: [["base", baseStops]] as const,
+  };
+
+  test("resolves enabled state and keyframes consistently for normal and reduced-motion modes", () => {
+    const normal = createAnimationBreakpointMatcher({
+      matchingBreakpointIds: ["base", "mobile"],
+      reducedMotionBreakpointIds: new Set(["reduced"]),
+      prefersReducedMotion: false,
+    });
+    expect(normal.isEnabled(undefined)).toBeUndefined();
+    expect(
+      normal.isEnabled([
+        ["base", false],
+        ["reduced", true],
+      ])
+    ).toBe(false);
+    expect(
+      normal.resolveKeyframes(
+        { keyframeName: "hero", keyframes: [] },
+        globalKeyframes
+      )
+    ).toBe(baseStops);
+
+    const reduced = createAnimationBreakpointMatcher({
+      matchingBreakpointIds: ["base", "mobile", "reduced"],
+      reducedMotionBreakpointIds: new Set(["reduced"]),
+      prefersReducedMotion: true,
+    });
+    // Off by default under reduced motion
+    expect(reduced.isEnabled(undefined, false)).toBe(false);
+    expect(
+      reduced.resolveKeyframes({ keyframes: baseStops }, globalKeyframes)
+    ).toBeUndefined();
+    expect(
+      reduced.resolveKeyframes(
+        { keyframeName: "baseOnly", keyframes: [] },
+        globalKeyframes
+      )
+    ).toBeUndefined();
+
+    // Global Root reduced-motion variant opts in and replaces base stops
+    expect(reduced.isEnabled(undefined, true)).toBe(true);
+    expect(
+      reduced.resolveKeyframes(
+        { keyframeName: "hero", keyframes: [] },
+        globalKeyframes
+      )
+    ).toBe(reducedStops);
+
+    // Explicit false at reduce or base wins over Global Root reduced variant
+    expect(reduced.isEnabled([["reduced", false]], true)).toBe(false);
+    expect(
+      reduced.resolveKeyframes(
+        { keyframeName: "hero", enabled: [["reduced", false]], keyframes: [] },
+        globalKeyframes
+      )
+    ).toBeUndefined();
+    expect(reduced.isEnabled([["base", false]], true)).toBe(false);
+    expect(
+      reduced.resolveKeyframes(
+        { keyframeName: "hero", enabled: [["base", false]], keyframes: [] },
+        globalKeyframes
+      )
+    ).toBeUndefined();
+
+    // Reduce-only inline entry runs under reduced motion
+    expect(
+      reduced.isEnabled([
+        ["base", false],
+        ["reduced", true],
+      ])
+    ).toBe(true);
+    expect(
+      reduced.resolveKeyframes(
+        {
+          enabled: [
+            ["base", false],
+            ["reduced", true],
+          ],
+          keyframes: reducedStops,
+        },
+        globalKeyframes
+      )
+    ).toBe(reducedStops);
   });
 });

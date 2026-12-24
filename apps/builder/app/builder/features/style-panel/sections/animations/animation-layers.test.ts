@@ -1,7 +1,11 @@
 import { enableMapSet } from "immer";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { camelCaseProperty, propertiesData } from "@webstudio-is/css-data";
-import type { StyleValue } from "@webstudio-is/css-engine";
+import {
+  ANIMATION_LONGHAND_PROPERTIES as animationLongHandProperties,
+  type AnimationLonghandProperty,
+  type StyleValue,
+} from "@webstudio-is/css-engine";
 import { toast } from "@webstudio-is/design-system";
 import type { Project } from "@webstudio-is/project";
 import { createDefaultPages } from "@webstudio-is/project-build";
@@ -30,11 +34,9 @@ import { registerContainers, serverSyncStore } from "~/shared/sync/sync-stores";
 import { getComputedStyleDecl } from "~/shared/style-object-model";
 import { $styleObjectModel } from "../../shared/model";
 import {
-  animationLongHandProperties,
   editAnimationEntries,
   setAnimationLayerItem,
   type AnimationEntryAction,
-  type AnimationLonghandProperty,
 } from "./animation-layers";
 
 enableMapSet();

@@ -10,6 +10,7 @@ import {
 } from "@webstudio-is/css-engine";
 import {
   createId,
+  getRootLocalStyleSourceIds,
   getTagFromStyleId,
   getTagStyleId,
   getStyleDeclKey,
@@ -29,13 +30,10 @@ import { createCopyName } from "./copy-name";
 import { throwBuilderRuntimeError } from "./errors";
 import { createRuntimeMutation } from "./mutation";
 import { remapFragmentAssets } from "./fragment";
-import {
-  areKeyframeValuesEqual,
-  getRootLocalStyleSourceIds,
-  indexRootKeyframesByName,
-} from "./style-copy";
+import { areKeyframeValuesEqual, indexRootKeyframesByName } from "./style-copy";
 import {
   collectCssVariableReferences,
+  createAppendStyleSourceSelectionPatch,
   createStyleSourceSelectionAttachPayload,
   getLocalStyleSourceId,
 } from "./styles";
@@ -404,9 +402,10 @@ const pasteStyleSource = (
   }
 
   const selection = target.styleSourceSelections.get(ROOT_INSTANCE_ID);
-  const sourceId = selection?.values.findLast(
-    (id) => target.styleSources.get(id)?.type === "local"
-  );
+  const sourceId = getLocalStyleSourceId({
+    styleSources: target.styleSources,
+    styleSourceSelection: selection,
+  });
   const rootSourceId = sourceId ?? context.createId();
   const localSourceId =
     kind === "local"
@@ -623,39 +622,26 @@ const pasteStyleSource = (
     payload.push({ namespace: "styles", patches: stylePatches });
   }
   const selectionPatches: BuilderPatchChange["patches"] = [];
-  const appendStyleSourceSelection = (
-    instanceId: string,
-    existingSelection:
-      | ReturnType<typeof target.styleSourceSelections.get>
-      | undefined,
-    styleSourceId: string
-  ) => {
-    selectionPatches.push(
-      existingSelection === undefined
-        ? {
-            op: "add",
-            path: [instanceId],
-            value: { instanceId, values: [styleSourceId] },
-          }
-        : {
-            op: "add",
-            path: [instanceId, "values", existingSelection.values.length],
-            value: styleSourceId,
-          }
-    );
-  };
   if (needsRootSource) {
-    appendStyleSourceSelection(ROOT_INSTANCE_ID, selection, rootSourceId);
+    selectionPatches.push(
+      createAppendStyleSourceSelectionPatch(
+        ROOT_INSTANCE_ID,
+        selection?.values,
+        rootSourceId
+      )
+    );
   }
   if (
     kind === "local" &&
     localSourceId === undefined &&
     !(input.instanceId === ROOT_INSTANCE_ID && needsRootSource)
   ) {
-    appendStyleSourceSelection(
-      input.instanceId!,
-      target.styleSourceSelections.get(input.instanceId!),
-      newTokenId
+    selectionPatches.push(
+      createAppendStyleSourceSelectionPatch(
+        input.instanceId!,
+        target.styleSourceSelections.get(input.instanceId!)?.values,
+        newTokenId
+      )
     );
   }
   if (selectionPatches.length > 0) {

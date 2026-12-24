@@ -5,10 +5,14 @@ import {
   hasAnyAnimationValue,
   hyphenateProperty,
   isAnimationMotionProperty,
+  isAnimationProperty,
   isKeyframesProperty,
+  isReducedMotionMediaCondition,
   isStatelessKeyframesState,
   isValidKeyframesName,
   parseAnimationNameList,
+  type NestingRule,
+  type StyleSheetRegular,
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import { ROOT_INSTANCE_ID } from "./instances-utils";
@@ -19,6 +23,50 @@ import type { StyleSourceSelection } from "./schema/style-source-selections";
 
 export const REDUCED_MOTION_MEDIA_CONDITION =
   "(prefers-reduced-motion: reduce)" as const;
+
+export const REDUCED_MOTION_BREAKPOINT_ID = "__ws_reduced_motion__";
+
+const ANIMATION_NONE_VALUE = { type: "keyword", value: "none" } as const;
+
+export const addReducedMotionNoneRule = (
+  sheet: StyleSheetRegular,
+  selector: string,
+  states: readonly string[],
+  descendantSuffix?: string
+): NestingRule | undefined => {
+  if (states.length === 0) {
+    return undefined;
+  }
+  const rule = sheet.addNestingRule(selector, descendantSuffix);
+  for (const state of states) {
+    rule.setDeclaration({
+      breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
+      selector: state,
+      property: "animation-name",
+      value: ANIMATION_NONE_VALUE,
+    });
+  }
+  return rule;
+};
+
+export const getPureReducedMotionBreakpointIds = (
+  breakpoints: Iterable<Pick<Breakpoint, "id" | "condition">>
+): Set<Breakpoint["id"]> => {
+  const ids = new Set<Breakpoint["id"]>();
+  for (const breakpoint of breakpoints) {
+    if (isReducedMotionMediaCondition(breakpoint.condition)) {
+      ids.add(breakpoint.id);
+    }
+  }
+  return ids;
+};
+
+export const isExplicitReducedMotionStyleDecl = (
+  styleDecl: Pick<StyleDecl, "breakpointId" | "property">,
+  pureReducedMotionBreakpointIds: ReadonlySet<Breakpoint["id"]>
+): boolean =>
+  pureReducedMotionBreakpointIds.has(styleDecl.breakpointId) &&
+  isAnimationProperty(styleDecl.property);
 
 const isAnimationNameCoveredByKeyframes = (
   value: StyleValue,

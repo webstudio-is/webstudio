@@ -5,12 +5,11 @@ import {
   formatMediaRuleQuery,
   generateAtomic,
   getKeyframesName,
-  hyphenateProperty,
-  isAnimationProperty,
+  getKeyframeStopEntries,
   isKeyframesProperty,
-  isReducedMotionMediaCondition,
   isStatelessKeyframesState,
   isValidKeyframesName,
+  orderReducedMotionBreakpoints,
   toValue,
   type KeyframesProperty,
   type KeyframesValue,
@@ -27,10 +26,13 @@ import type {
 import type { Assets, FontAsset } from "./schema/assets";
 import type { Instance, Instances } from "./schema/instances";
 import type { Props } from "./schema/props";
-import type { Breakpoints } from "./schema/breakpoints";
+import type { Breakpoint, Breakpoints } from "./schema/breakpoints";
 import { getStyleDeclKey, type StyleDecl, type Styles } from "./schema/styles";
-import type { StyleSourceSelections } from "./schema/style-source-selections";
-import type { StyleSources } from "./schema/style-sources";
+import type {
+  StyleSourceSelection,
+  StyleSourceSelections,
+} from "./schema/style-source-selections";
+import type { StyleSource, StyleSources } from "./schema/style-sources";
 import type { WsComponentMeta } from "./schema/component-meta";
 import { createScope } from "./scope";
 import {
@@ -41,34 +43,27 @@ import {
 } from "./instances-utils";
 import { descendantComponent, rootComponent } from "./core-metas";
 import {
+  addReducedMotionNoneRule,
   buildReducedMotionIndex,
   getInstanceReducedMotionStates,
+  isExplicitReducedMotionStyleDecl,
+  REDUCED_MOTION_BREAKPOINT_ID,
   REDUCED_MOTION_MEDIA_CONDITION,
 } from "./reduced-motion";
 
-const REDUCED_MOTION_BREAKPOINT_ID = "__ws_reduced_motion__";
-const ANIMATION_NONE_VALUE = { type: "keyword", value: "none" } as const;
-
-const addReducedMotionNoneRule = (
-  sheet: StyleSheetRegular,
-  selector: string,
-  states: readonly string[],
-  descendantSuffix?: string
-): NestingRule | undefined => {
-  if (states.length === 0) {
-    return undefined;
-  }
-  const rule = sheet.addNestingRule(selector, descendantSuffix);
-  for (const state of states) {
-    rule.setDeclaration({
-      breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
-      selector: state,
-      property: "animation-name",
-      value: ANIMATION_NONE_VALUE,
-    });
-  }
-  return rule;
-};
+export const getRootLocalStyleSourceIds = ({
+  styleSources,
+  styleSourceSelections,
+}: {
+  styleSources: ReadonlyMap<StyleSource["id"], Pick<StyleSource, "type">>;
+  styleSourceSelections: ReadonlyMap<
+    StyleSourceSelection["instanceId"],
+    Pick<StyleSourceSelection, "values">
+  >;
+}): StyleSource["id"][] =>
+  (styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []).filter(
+    (id) => styleSources.get(id)?.type === "local"
+  );
 
 type RenderableKeyframesStyleDecl = StyleDecl & {
   property: KeyframesProperty;
@@ -158,11 +153,9 @@ export const convertKeyframesValueToAnimationKeyframes = (
   return value.value.map((keyframe, index) => {
     const styles: Record<string, StyleValue> = {};
     let easing: string | undefined;
-    for (const [property, styleVal] of Object.entries(keyframe.styles)) {
-      if (isKeyframesProperty(property) || styleVal.type === "keyframes") {
-        continue;
-      }
-      const hyphenated = hyphenateProperty(property);
+    for (const [hyphenated, styleVal] of getKeyframeStopEntries(
+      keyframe.styles
+    )) {
       if (hyphenated === "animation-timing-function") {
         if (index < lastIndex) {
           const serialized = toValue(styleVal).trim();
@@ -182,23 +175,6 @@ export const convertKeyframesValueToAnimationKeyframes = (
   });
 };
 
-const sortRuntimeBreakpoints = <
-  T extends { minWidth?: number; maxWidth?: number; condition?: string },
->(
-  breakpoints: Iterable<T>
-): T[] => {
-  const nonReducedMotion: T[] = [];
-  const reducedMotion: T[] = [];
-  for (const breakpoint of Array.from(breakpoints).sort(compareMedia)) {
-    if (isReducedMotionMediaCondition(breakpoint.condition)) {
-      reducedMotion.push(breakpoint);
-    } else {
-      nonReducedMotion.push(breakpoint);
-    }
-  }
-  return [...nonReducedMotion, ...reducedMotion];
-};
-
 export const collectGlobalRootAnimationKeyframes = ({
   styles,
   styleSources,
@@ -206,17 +182,20 @@ export const collectGlobalRootAnimationKeyframes = ({
   breakpoints,
 }: {
   styles: Iterable<StyleDecl>;
-  styleSources: ReadonlyMap<string, { type: string }>;
-  styleSourceSelections: ReadonlyMap<string, { values: readonly string[] }>;
+  styleSources: ReadonlyMap<StyleSource["id"], Pick<StyleSource, "type">>;
+  styleSourceSelections: ReadonlyMap<
+    StyleSourceSelection["instanceId"],
+    Pick<StyleSourceSelection, "values">
+  >;
   breakpoints: ReadonlyMap<
-    string,
-    { id: string; minWidth?: number; maxWidth?: number; condition?: string }
+    Breakpoint["id"],
+    Pick<Breakpoint, "id" | "minWidth" | "maxWidth" | "condition">
   >;
 }): GlobalKeyframesMap => {
-  const rootStyleSourceOrder =
-    styleSourceSelections
-      .get(ROOT_INSTANCE_ID)
-      ?.values.filter((id) => styleSources.get(id)?.type === "local") ?? [];
+  const rootStyleSourceOrder = getRootLocalStyleSourceIds({
+    styleSources,
+    styleSourceSelections,
+  });
   const orderedDecls = collectRootKeyframesInOrder({
     styles,
     rootStyleSourceOrder,
@@ -243,9 +222,9 @@ export const collectGlobalRootAnimationKeyframes = ({
       convertKeyframesValueToAnimationKeyframes(styleDecl.value)
     );
   }
-  const sortedBreakpointIds = sortRuntimeBreakpoints(breakpoints.values()).map(
-    (breakpoint) => breakpoint.id
-  );
+  const sortedBreakpointIds = orderReducedMotionBreakpoints(
+    Array.from(breakpoints.values()).sort(compareMedia)
+  ).map((breakpoint) => breakpoint.id);
   const result: Record<
     string,
     Array<readonly [breakpointId: string, keyframes: AnimationKeyframe[]]>
@@ -275,18 +254,20 @@ export const toRuntimeBreakpoints = (
     condition?: string;
   }>
 ) =>
-  sortRuntimeBreakpoints(breakpoints).map((breakpoint) => ({
-    id: breakpoint.id,
-    ...(breakpoint.minWidth !== undefined
-      ? { minWidth: breakpoint.minWidth }
-      : {}),
-    ...(breakpoint.maxWidth !== undefined
-      ? { maxWidth: breakpoint.maxWidth }
-      : {}),
-    ...(breakpoint.condition !== undefined
-      ? { condition: formatMediaRuleQuery(breakpoint.condition) }
-      : {}),
-  }));
+  orderReducedMotionBreakpoints(Array.from(breakpoints).sort(compareMedia)).map(
+    (breakpoint) => ({
+      id: breakpoint.id,
+      ...(breakpoint.minWidth !== undefined
+        ? { minWidth: breakpoint.minWidth }
+        : {}),
+      ...(breakpoint.maxWidth !== undefined
+        ? { maxWidth: breakpoint.maxWidth }
+        : {}),
+      ...(breakpoint.condition !== undefined
+        ? { condition: formatMediaRuleQuery(breakpoint.condition) }
+        : {}),
+    })
+  );
 
 export const addFontRules = ({
   sheet,
@@ -516,11 +497,10 @@ export const generateCss = ({
   const tagGroup = createSheetGroup();
   const userGroup = createSheetGroup();
 
-  const rootLocalStyleSourceOrder = (
-    styleSourceSelections.get(ROOT_INSTANCE_ID)?.values ?? []
-  ).filter(
-    (styleSourceId) => styleSources.get(styleSourceId)?.type === "local"
-  );
+  const rootLocalStyleSourceOrder = getRootLocalStyleSourceIds({
+    styleSources,
+    styleSourceSelections,
+  });
   const rootLocalStyleSourceIds = new Set(rootLocalStyleSourceOrder);
 
   const rootKeyframes: StyleDecl[] = [];
@@ -548,8 +528,10 @@ export const generateCss = ({
       }
       continue;
     }
-    const isExplicitReducedMotion =
-      isPureReducedMotionBreakpoint && isAnimationProperty(styleDecl.property);
+    const isExplicitReducedMotion = isExplicitReducedMotionStyleDecl(
+      styleDecl,
+      reducedMotionIndex.pureReducedMotionBreakpointIds
+    );
     const group = isTagStyleSource ? tagGroup : userGroup;
     const sheet = isExplicitReducedMotion
       ? group.explicitReducedMotion

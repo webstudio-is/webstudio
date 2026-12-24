@@ -1,6 +1,5 @@
 import { findClosestInsertable } from "~/shared/instance-utils/insert";
 import {
-  detectFragmentRootStyleConflicts,
   detectPageTokenConflicts,
   extractWebstudioFragment,
 } from "@webstudio-is/project-build/runtime";
@@ -41,8 +40,10 @@ import { Card } from "./card";
 import type { MarketplaceOverviewItem } from "~/shared/marketplace/types";
 import { selectPage } from "~/shared/nano-states";
 import { resolveTokenConflicts } from "~/shared/resolve-token-conflicts";
-import { promptStableRootStyleConflicts } from "~/shared/resolve-root-style-conflicts";
-import { insertFragmentWithConflictResolution } from "~/shared/copy-paste/fragment-utils";
+import {
+  insertFragmentWithConflictResolution,
+  resolveFragmentRootStyleConflictsSession,
+} from "~/shared/copy-paste/fragment-utils";
 
 const isBody = (instance: Instance) =>
   instance.component === "Body" ||
@@ -105,26 +106,17 @@ const insertPage = async ({
   ) {
     return;
   }
-  const rootStyleTargetData = getWebstudioData();
   const rootFragment = extractWebstudioFragment(sourceData, ROOT_INSTANCE_ID);
-  const stableRootStyleConflicts = await promptStableRootStyleConflicts({
-    initialData: rootStyleTargetData,
-    getLatestData: () =>
-      $project.get()?.id === initialProjectId && canCommitWebstudioData()
-        ? getWebstudioData()
-        : undefined,
-    detectConflicts: (targetData) => ({
-      conflicts: detectFragmentRootStyleConflicts({
-        fragment: rootFragment,
-        targetData,
-      }),
-      incomingBreakpoints: rootFragment.breakpoints,
-      incomingAssets: rootFragment.assets,
-    }),
-    allowKeepBoth: false,
-  });
+  const rootStyleSession = await resolveFragmentRootStyleConflictsSession(
+    rootFragment,
+    {
+      allowKeepBoth: false,
+      requireSelectedPage: false,
+      applyResolutionToFragment: false,
+    }
+  );
   if (
-    stableRootStyleConflicts.status === "abort" ||
+    rootStyleSession === undefined ||
     $project.get()?.id !== initialProjectId ||
     canCommitWebstudioData() === false
   ) {
@@ -138,7 +130,7 @@ const insertPage = async ({
       parentFolderId: ROOT_FOLDER_ID,
       projectId: initialProjectId,
       conflictResolution,
-      rootStyleConflictResolution: stableRootStyleConflicts.resolution,
+      rootStyleConflictResolution: rootStyleSession.resolution,
     },
   });
   const newPageId = result?.result.pageId;

@@ -1,4 +1,7 @@
-import { normalizeMediaCondition } from "@webstudio-is/css-data";
+import {
+  normalizeMediaCondition,
+  normalizeMediaOptions,
+} from "@webstudio-is/css-data";
 import {
   compareMedia,
   equalMedia,
@@ -87,6 +90,26 @@ export const doesBreakpointApplyTo = (
   return true;
 };
 
+export const getApplicableBreakpointIds = (
+  breakpoints: ReadonlyMap<Breakpoint["id"], Breakpoint>,
+  targetBreakpointId: Breakpoint["id"]
+): Breakpoint["id"][] => {
+  if (breakpoints.has(targetBreakpointId) === false) {
+    return [];
+  }
+  const sortedBreakpoints = Array.from(breakpoints.values()).sort(compareMedia);
+  const applicableBreakpointIds: Breakpoint["id"][] = [];
+  for (const breakpoint of sortedBreakpoints) {
+    if (doesBreakpointApplyTo(breakpoint.id, targetBreakpointId, breakpoints)) {
+      applicableBreakpointIds.push(breakpoint.id);
+    }
+    if (breakpoint.id === targetBreakpointId) {
+      break;
+    }
+  }
+  return applicableBreakpointIds;
+};
+
 /**
  * Group breakpoints into width-based and custom condition categories.
  * Width-based breakpoints are ordered: min-width (largest to smallest), base, max-width (largest to smallest).
@@ -166,14 +189,6 @@ export const findClosestBreakpoint = (
  * @param options.maxBreakpointCount - When provided, overflow fragment breakpoints are merged into the closest existing breakpoint.
  * @returns Map of fragment breakpoint IDs to existing breakpoint IDs
  */
-const normalizeBreakpointForMerge = (breakpoint: Breakpoint): Breakpoint =>
-  breakpoint.condition === undefined
-    ? breakpoint
-    : {
-        ...breakpoint,
-        condition: normalizeMediaCondition(breakpoint.condition),
-      };
-
 export const buildMergedBreakpointIds = (
   fragmentBreakpoints: Breakpoint[],
   existingBreakpoints: Breakpoints,
@@ -184,12 +199,10 @@ export const buildMergedBreakpointIds = (
 ): Map<Breakpoint["id"], Breakpoint["id"]> => {
   const mergedBreakpointIds = new Map<Breakpoint["id"], Breakpoint["id"]>();
   const acceptedBreakpoints = Array.from(existingBreakpoints.values());
-  const normalizedAccepted = acceptedBreakpoints.map(
-    normalizeBreakpointForMerge
-  );
+  const normalizedAccepted = acceptedBreakpoints.map(normalizeMediaOptions);
 
   for (const newBreakpoint of fragmentBreakpoints) {
-    const normalizedNew = normalizeBreakpointForMerge(newBreakpoint);
+    const normalizedNew = normalizeMediaOptions(newBreakpoint);
     for (let index = 0; index < acceptedBreakpoints.length; index += 1) {
       if (equalMedia(normalizedAccepted[index], normalizedNew)) {
         mergedBreakpointIds.set(

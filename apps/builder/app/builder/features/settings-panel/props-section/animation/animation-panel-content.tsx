@@ -336,15 +336,6 @@ export const AnimationSettingsPopover = ({
     <FloatingPanel
       title="Animation settings"
       placement="bottom-within"
-      onInteractOutside={(event) => {
-        const originalEvent = event.detail.originalEvent;
-        if (
-          originalEvent.target instanceof Element &&
-          originalEvent.target.closest('[role="listbox"]') !== null
-        ) {
-          event.preventDefault();
-        }
-      }}
       content={
         <PanelContent as={Grid} gap={2}>
           <Grid gap={1} align="center" columns={2}>

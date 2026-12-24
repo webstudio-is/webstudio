@@ -65,3 +65,73 @@ export const matchMediaBreakpoints =
 
     return lastValue;
   };
+
+export const createAnimationBreakpointMatcher = ({
+  matchingBreakpointIds,
+  reducedMotionBreakpointIds,
+  prefersReducedMotion,
+}: {
+  matchingBreakpointIds: readonly string[];
+  reducedMotionBreakpointIds: ReadonlySet<string>;
+  prefersReducedMotion: boolean;
+}) => {
+  const selectByBreakpoint = matchMediaBreakpoints(matchingBreakpointIds);
+  const selectByReducedMotion = matchMediaBreakpoints(
+    matchingBreakpointIds.filter((breakpointId) =>
+      reducedMotionBreakpointIds.has(breakpointId)
+    )
+  );
+
+  const isEnabled = (
+    enabled:
+      | ReadonlyArray<readonly [breakpointId: string, enabled: boolean]>
+      | undefined,
+    hasReducedMotionKeyframes = false
+  ): boolean | undefined => {
+    const resolved = selectByBreakpoint(enabled);
+    if (resolved === false) {
+      return false;
+    }
+    if (prefersReducedMotion) {
+      return (
+        selectByReducedMotion(enabled) === true || hasReducedMotionKeyframes
+      );
+    }
+    return resolved;
+  };
+
+  const resolveKeyframes = <Keyframe>(
+    animation: {
+      enabled?: ReadonlyArray<
+        readonly [breakpointId: string, enabled: boolean]
+      >;
+      keyframeName?: string;
+      keyframes: Keyframe[];
+    },
+    globalKeyframes?: Readonly<
+      Record<
+        string,
+        ReadonlyArray<readonly [breakpointId: string, keyframes: Keyframe[]]>
+      >
+    >
+  ): Keyframe[] | undefined => {
+    const reducedMotionKeyframes =
+      prefersReducedMotion && animation.keyframeName !== undefined
+        ? selectByReducedMotion(globalKeyframes?.[animation.keyframeName])
+        : undefined;
+    if (
+      isEnabled(animation.enabled, reducedMotionKeyframes !== undefined) ===
+      false
+    ) {
+      return undefined;
+    }
+    if (reducedMotionKeyframes !== undefined) {
+      return reducedMotionKeyframes;
+    }
+    return animation.keyframeName !== undefined
+      ? selectByBreakpoint(globalKeyframes?.[animation.keyframeName])
+      : animation.keyframes;
+  };
+
+  return { isEnabled, resolveKeyframes };
+};

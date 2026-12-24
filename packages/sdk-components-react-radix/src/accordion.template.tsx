@@ -30,10 +30,7 @@ import {
 } from "./shared/theme";
 import { ChevronDownIcon } from "@webstudio-is/icons/svg";
 import { iconEmbedStyle } from "./shared/styles";
-import {
-  collapseUpKeyframes,
-  expandDownKeyframes,
-} from "./shared/animation-keyframes";
+import { getDisclosureMotionStyles } from "./shared/animation-keyframes";
 
 const createAccordionItem = (triggerText: string, contentText: string) => {
   return (
@@ -94,25 +91,10 @@ const createAccordionItem = (triggerText: string, contentText: string) => {
         // overflow-hidden text-sm data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down
         // pb-4 pt-0
         ws:style={[
-          ...expandDownKeyframes,
-          ...collapseUpKeyframes,
+          ...getDisclosureMotionStyles("--radix-accordion-duration"),
           ...css`
-            display: grid;
-            overflow: hidden;
             font-size: ${fontSize.sm};
             line-height: ${fontSizeLineHeight.sm};
-            animation-duration: var(--radix-accordion-duration, 200ms);
-            &[data-state="closed"] {
-              grid-template-rows: 0fr;
-              visibility: hidden;
-              animation-name: collapse-up;
-              animation-fill-mode: forwards;
-            }
-            &[data-state="open"] {
-              grid-template-rows: 1fr;
-              visibility: visible;
-              animation-name: expand-down;
-            }
           `,
         ]}
       >

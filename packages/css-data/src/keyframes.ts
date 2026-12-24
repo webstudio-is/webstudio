@@ -12,7 +12,11 @@ import {
   type UnparsedValue,
 } from "@webstudio-is/css-engine";
 import { parseCssValue, parseCssValueAst } from "./parse-css-value";
-import { splitCommaSeparatedMeaningfulNodes } from "./css-node-utils";
+import {
+  getMeaningfulNodes,
+  splitCommaSeparatedMeaningfulNodes,
+  walkSkip,
+} from "./css-node-utils";
 import { easingKeywords } from "./easing-validation";
 
 export type AnimationRewritableProperty = "animation" | "animation-name";
@@ -119,9 +123,7 @@ const extractVarFallback = (
   if (node.type !== "Function" || node.name.toLowerCase() !== "var") {
     return undefined;
   }
-  const children = node.children
-    .toArray()
-    .filter((child) => child.type !== "WhiteSpace" && child.type !== "Comment");
+  const children = getMeaningfulNodes(node.children);
   const [nameNode, commaNode, ...fallbackNodes] = children;
   if (
     nameNode?.type !== "Identifier" ||
@@ -536,8 +538,6 @@ export const renameAnimationNamesInCssText = (
 
   return applyTextReplacements(input, textReplacements);
 };
-
-const walkSkip = (csstree.walk as unknown as { skip: symbol }).skip;
 
 const walkAnimationDeclarationsInCssStylesheet = (
   cssText: string,

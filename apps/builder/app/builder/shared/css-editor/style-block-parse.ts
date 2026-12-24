@@ -11,8 +11,10 @@ import { menuItemCss } from "@webstudio-is/design-system";
 import { keywordValues, propertyDescriptions } from "@webstudio-is/css-data";
 import {
   hyphenateProperty,
+  toValue,
   type CssProperty,
   type CssStyleMap,
+  type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
   getLikelyCssProperty,
@@ -30,6 +32,55 @@ export type ApplyChanges = {
   newStyles: CssStyleMap;
   mentionedProperties: ReadonlySet<CssProperty>;
   canDelete: boolean;
+};
+
+export const diffEditedStyleBlock = <Property extends string>({
+  oldStyles,
+  initialParsedStyles,
+  newStyles,
+  mentionedProperties,
+  canDelete,
+  includeMissingFromOldStyles = true,
+}: {
+  oldStyles: ReadonlyMap<Property, StyleValue>;
+  initialParsedStyles: ReadonlyMap<Property, StyleValue>;
+  newStyles: ReadonlyMap<Property, StyleValue>;
+  mentionedProperties: ReadonlySet<Property>;
+  canDelete: boolean;
+  includeMissingFromOldStyles?: boolean;
+}): {
+  deleted: Property[];
+  updated: Array<readonly [property: Property, value: StyleValue]>;
+  nextStyles: Map<Property, StyleValue>;
+} => {
+  const nextStyles = new Map(oldStyles);
+  const deleted: Property[] = [];
+  const updated: Array<readonly [property: Property, value: StyleValue]> = [];
+  for (const [property] of oldStyles) {
+    if (
+      canDelete &&
+      initialParsedStyles.has(property) &&
+      !newStyles.has(property) &&
+      !mentionedProperties.has(property)
+    ) {
+      nextStyles.delete(property);
+      deleted.push(property);
+    }
+  }
+  for (const [property, value] of newStyles) {
+    const previous = oldStyles.get(property);
+    const initialParsed = initialParsedStyles.get(property);
+    const isSameValue =
+      initialParsed !== undefined && toValue(initialParsed) === toValue(value);
+    if (
+      (includeMissingFromOldStyles && previous === undefined) ||
+      !isSameValue
+    ) {
+      nextStyles.set(property, value);
+      updated.push([property, value]);
+    }
+  }
+  return { deleted, updated, nextStyles };
 };
 
 export const cssBlockLanguage = cssLanguage.configure({ top: "Styles" });

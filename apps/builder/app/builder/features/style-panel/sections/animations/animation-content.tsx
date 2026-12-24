@@ -12,6 +12,10 @@ import {
   propertiesData,
   propertyDescriptions,
 } from "@webstudio-is/css-data";
+import {
+  ANIMATION_LONGHAND_PROPERTIES,
+  type AnimationLonghandProperty,
+} from "@webstudio-is/css-engine";
 import { PropertyLabel } from "../../property-label";
 import { CssValueInputContainer } from "../../shared/css-value-input";
 import {
@@ -25,7 +29,6 @@ import {
   resetEphemeralStyles,
 } from "../../shared/use-style-data";
 import {
-  animationLongHandProperties,
   clearAnimationEntryName,
   getAlignedPropertyLayers,
   getAnimationEntryCount,
@@ -36,7 +39,6 @@ import {
   selectAnimationEntryName,
   setAnimationLayerItem,
   withoutHiddenFlag,
-  type AnimationLonghandProperty,
 } from "./animation-layers";
 import { AnimationNameControl } from "../../shared/keyframes/animation-name";
 
@@ -63,7 +65,7 @@ const playbackPropertyRows: ReadonlyArray<{
 
 export const AnimationContent = ({ index }: { index: number }) => {
   const readonly = useReadonly();
-  const styles = useComputedStyles(animationLongHandProperties);
+  const styles = useComputedStyles(ANIMATION_LONGHAND_PROPERTIES);
   const styleByProperty = new Map(
     styles.map((styleDecl) => [styleDecl.property, styleDecl])
   );

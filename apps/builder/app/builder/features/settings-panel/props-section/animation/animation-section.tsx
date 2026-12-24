@@ -21,12 +21,11 @@ import {
   type AnimationActionScroll,
   type Breakpoint,
   createAnimationActionInput,
-  type GlobalKeyframesMap,
   type InsetUnitValue,
   insetUnitValue,
   RANGE_UNITS,
 } from "@webstudio-is/sdk";
-import { matchMediaBreakpoints } from "@webstudio-is/sdk/runtime";
+import { createAnimationBreakpointMatcher } from "@webstudio-is/sdk/runtime";
 import { parseCssValue } from "@webstudio-is/css-data";
 import {
   ArrowDownIcon,
@@ -34,13 +33,12 @@ import {
   EllipsesIcon,
 } from "@webstudio-is/icons";
 import {
-  compareMedia,
   isReducedMotionMediaCondition,
   toValue,
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import {
-  doesBreakpointApplyTo,
+  getApplicableBreakpointIds,
   isBaseWidthBreakpoint,
 } from "@webstudio-is/project-build/runtime";
 import {
@@ -374,62 +372,44 @@ const AnimationConfigButton = forwardRef<
 export const createAnimationBreakpointState = ({
   breakpoints,
   selectedBreakpointId,
-  globalKeyframes,
+  reducedMotionKeyframeNames,
 }: {
   breakpoints: ReadonlyMap<string, Breakpoint>;
   selectedBreakpointId: string | undefined;
-  globalKeyframes?: GlobalKeyframesMap;
+  reducedMotionKeyframeNames?: ReadonlySet<string>;
 }) => {
-  const sortedBreakpoints = Array.from(breakpoints.values()).sort(compareMedia);
-  const reducedMotionBreakpointIds = new Set(
-    sortedBreakpoints
-      .filter((breakpoint) =>
-        isReducedMotionMediaCondition(breakpoint.condition)
-      )
-      .map((breakpoint) => breakpoint.id)
-  );
-  const baseBreakpointId = sortedBreakpoints.find(isBaseWidthBreakpoint)?.id;
+  const reducedMotionBreakpointIds = new Set<string>();
+  let baseBreakpointId: string | undefined;
+  for (const breakpoint of breakpoints.values()) {
+    if (isBaseWidthBreakpoint(breakpoint)) {
+      baseBreakpointId ??= breakpoint.id;
+    } else if (isReducedMotionMediaCondition(breakpoint.condition)) {
+      reducedMotionBreakpointIds.add(breakpoint.id);
+    }
+  }
   const isReducedMotionBreakpoint =
     selectedBreakpointId !== undefined &&
     reducedMotionBreakpointIds.has(selectedBreakpointId);
-
   const applicableBreakpointIds =
     selectedBreakpointId === undefined
       ? []
-      : sortedBreakpoints
-          .filter((breakpoint) =>
-            doesBreakpointApplyTo(
-              breakpoint.id,
-              selectedBreakpointId,
-              breakpoints
-            )
-          )
-          .map((breakpoint) => breakpoint.id);
+      : getApplicableBreakpointIds(breakpoints, selectedBreakpointId);
 
-  const selectByBreakpoint = matchMediaBreakpoints(applicableBreakpointIds);
-  const selectByReducedMotion = matchMediaBreakpoints(
-    applicableBreakpointIds.filter((breakpointId) =>
-      reducedMotionBreakpointIds.has(breakpointId)
-    )
-  );
+  const { isEnabled } = createAnimationBreakpointMatcher({
+    matchingBreakpointIds: applicableBreakpointIds,
+    reducedMotionBreakpointIds,
+    prefersReducedMotion: isReducedMotionBreakpoint,
+  });
 
   const isAnimationEnabled = (
     enabled: [breakpointId: string, enabled: boolean][] | undefined,
     keyframeName?: string
-  ): boolean | undefined => {
-    const resolved = selectByBreakpoint(enabled);
-    if (resolved === false) {
-      return false;
-    }
-    if (isReducedMotionBreakpoint) {
-      return (
-        selectByReducedMotion(enabled) === true ||
-        (keyframeName !== undefined &&
-          selectByReducedMotion(globalKeyframes?.[keyframeName]) !== undefined)
-      );
-    }
-    return resolved;
-  };
+  ): boolean | undefined =>
+    isEnabled(
+      enabled,
+      keyframeName !== undefined &&
+        reducedMotionKeyframeNames?.has(keyframeName) === true
+    );
 
   return {
     baseBreakpointId,

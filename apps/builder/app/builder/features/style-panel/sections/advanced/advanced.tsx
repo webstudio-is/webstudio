@@ -22,9 +22,12 @@ import {
   type KeyframesValue,
 } from "@webstudio-is/css-engine";
 import { camelCaseProperty } from "@webstudio-is/css-data";
-import { ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
 import {
   getRootLocalStyleSourceIds,
+  ROOT_INSTANCE_ID,
+} from "@webstudio-is/sdk";
+import {
+  getRootKeyframeNames,
   isStyleSourceLocked,
 } from "@webstudio-is/project-build/runtime";
 import {
@@ -37,7 +40,7 @@ import {
   publishStyleUpdates,
   resetEphemeralStyles,
 } from "../../shared/use-style-data";
-import { getRootKeyframeNames, useComputedStyles } from "../../shared/model";
+import { useComputedStyles } from "../../shared/model";
 import { getDots } from "../../shared/style-section";
 import {
   $rootKeyframeDeclarations,
@@ -75,7 +78,10 @@ import {
   renameGlobalKeyframeAcrossProject,
   type PendingKeyframeRemoval,
 } from "../keyframes/global-keyframe-operations";
-import type { ApplyChanges } from "~/builder/shared/css-editor/style-block-parse";
+import {
+  diffEditedStyleBlock,
+  type ApplyChanges,
+} from "~/builder/shared/css-editor/style-block-parse";
 import { $settings, setSetting } from "~/builder/shared/client-settings";
 import type { ComputedStyleDecl } from "~/shared/style-object-model";
 
@@ -211,41 +217,19 @@ export const Section = () => {
 
   const applyStyleChanges = (
     batch: ReturnType<typeof createBatchUpdate>,
-    {
-      oldStyles,
-      initialParsedStyles,
-      newStyles,
-      mentionedProperties,
-      canDelete,
-    }: ApplyChanges
+    changes: ApplyChanges
   ): { applied: CssStyleMap; hasChanges: boolean } => {
-    const applied = new Map(oldStyles);
-    let hasChanges = false;
-    for (const [property] of oldStyles) {
-      if (
-        canDelete &&
-        initialParsedStyles.has(property) &&
-        !newStyles.has(property) &&
-        !mentionedProperties.has(property)
-      ) {
-        batch.deleteProperty(property);
-        applied.delete(property);
-        hasChanges = true;
-      }
+    const { deleted, updated, nextStyles } = diffEditedStyleBlock(changes);
+    for (const property of deleted) {
+      batch.deleteProperty(property);
     }
-    for (const [property, value] of newStyles) {
-      const previous = oldStyles.get(property);
-      const initialParsed = initialParsedStyles.get(property);
-      const isSameValue =
-        initialParsed !== undefined &&
-        toValue(initialParsed) === toValue(value);
-      if (previous === undefined || !isSameValue) {
-        batch.setProperty(property)(value);
-        applied.set(property, value);
-        hasChanges = true;
-      }
+    for (const [property, value] of updated) {
+      batch.setProperty(property)(value);
     }
-    return { applied, hasChanges };
+    return {
+      applied: nextStyles,
+      hasChanges: deleted.length > 0 || updated.length > 0,
+    };
   };
 
   const applyKeyframeChanges = (

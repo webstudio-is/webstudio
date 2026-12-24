@@ -1,18 +1,21 @@
 import { camelCase } from "change-case";
 import * as csstree from "css-tree";
 import {
+  equalMedia,
   isKeyframesProperty,
   isStandaloneMediaQueryList,
   isValidKeyframesName,
   parseMediaQueryCondition,
   serializeMediaFeature,
   type MediaConditionNode,
+  type MediaRuleOptions,
   type StyleValue,
   type CssProperty,
   type StyleProperty,
   type KeyframesValue,
   type KeyframeItem,
 } from "@webstudio-is/css-engine";
+import { getMeaningfulNodes, walkSkip } from "./css-node-utils";
 import {
   isValidDeclaration,
   parseCssValue as parseCssValueLonghand,
@@ -28,10 +31,6 @@ const supportedPrefixedPropertySet = new Set([
   ...Object.keys(properties).filter((property) => property.startsWith("-")),
   ...shorthandProperties.filter((property) => property.startsWith("-")),
 ]);
-
-// css-tree exposes `skip` as a Symbol on the walk function itself.
-// Returning it from an enter() callback prevents descent into child nodes.
-const walkSkip = (csstree.walk as unknown as { skip: symbol }).skip;
 
 export type ParsedStyleDecl = {
   breakpoint?: string;
@@ -111,9 +110,7 @@ export const extractKeyframesNameToken = (
   if (node.prelude === null || node.prelude.type !== "AtrulePrelude") {
     return undefined;
   }
-  const parts = node.prelude.children
-    .toArray()
-    .filter((child) => child.type !== "WhiteSpace" && child.type !== "Comment");
+  const parts = getMeaningfulNodes(node.prelude.children);
   if (parts.length !== 1) {
     return undefined;
   }
@@ -511,13 +508,7 @@ const directVarShorthandMaxTokens = new Map<string, number>([
 ]);
 
 const getMeaningfulValueNodes = (ast: csstree.CssNode): csstree.CssNode[] =>
-  ast.type === "Value"
-    ? ast.children
-        .toArray()
-        .filter(
-          (child) => child.type !== "WhiteSpace" && child.type !== "Comment"
-        )
-    : [];
+  ast.type === "Value" ? getMeaningfulNodes(ast.children) : [];
 
 const collectVarNodeTexts = (ast: csstree.CssNode): string[] => {
   const vars: string[] = [];
@@ -1986,6 +1977,22 @@ export const normalizeMediaCondition = (
   return trimmed.replace(/\s*:\s*/g, ":").replace(/\s+/g, " ");
 };
 
+export const normalizeMediaOptions = <T extends MediaRuleOptions>(
+  media: T
+): T =>
+  media.condition === undefined
+    ? media
+    : {
+        ...media,
+        condition: normalizeMediaCondition(media.condition),
+      };
+
+export const equalNormalizedMedia = (
+  optionA: MediaRuleOptions,
+  optionB: MediaRuleOptions
+): boolean =>
+  equalMedia(normalizeMediaOptions(optionA), normalizeMediaOptions(optionB));
+
 const classifyAllMediaBreakpoint = (
   breakpoint: string,
   parsed: NonNullable<ReturnType<typeof parseMediaQueryCondition>>
@@ -2430,9 +2437,6 @@ const normalizeMediaPrelude = (
           walkNode.modifier = null;
         } else if (modifier !== null) {
           walkNode.modifier = modifier;
-          if (strict) {
-            unsupported = true;
-          }
         }
         const mediaType = walkNode.mediaType?.toLowerCase() ?? null;
         if (
@@ -2442,24 +2446,7 @@ const normalizeMediaPrelude = (
           walkNode.mediaType = null;
         } else if (mediaType !== null) {
           walkNode.mediaType = mediaType;
-          if (mediaType === "print" || strict) {
-            unsupported = true;
-          }
-        }
-      }
-      if (
-        strict &&
-        (walkNode.type === "FeatureRange" ||
-          walkNode.type === "GeneralEnclosed")
-      ) {
-        unsupported = true;
-      }
-      if (strict && walkNode.type === "Condition") {
-        for (const child of walkNode.children) {
-          if (
-            child.type === "Identifier" &&
-            child.name.toLowerCase() !== "and"
-          ) {
+          if (mediaType === "print") {
             unsupported = true;
           }
         }
@@ -2467,19 +2454,6 @@ const normalizeMediaPrelude = (
       canonicalizeMediaQueryValueNode(walkNode);
       if (walkNode.type === "Feature") {
         currentFeatureName = walkNode.name;
-        if (
-          strict &&
-          (walkNode.name === "min-width" || walkNode.name === "max-width")
-        ) {
-          if (walkNode.value?.type !== "Dimension") {
-            unsupported = true;
-          } else if (
-            walkNode.value.unit.toLowerCase() !== "px" &&
-            preserveNonPixelWidth !== true
-          ) {
-            unsupported = true;
-          }
-        }
       }
       if (
         strict === false &&

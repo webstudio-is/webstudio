@@ -29,8 +29,8 @@ import { isMdxTemplateComponentName } from "@webstudio-is/content-engine/mdx";
 import { parseTemplateCss, type TemplateStyleDecl } from "./css";
 import {
   camelCaseProperty,
+  equalNormalizedMedia,
   isValidSingleEasingValue,
-  normalizeMediaCondition,
   parseCssValue,
   parseMediaQuery,
 } from "@webstudio-is/css-data";
@@ -639,11 +639,8 @@ export const renderTemplate = (
     ) {
       return;
     }
-    let breakpoint = breakpoints.find(
-      (item) =>
-        item.minWidth === parsedMediaQuery.minWidth &&
-        item.maxWidth === parsedMediaQuery.maxWidth &&
-        normalizeMediaCondition(item.condition) === parsedMediaQuery.condition
+    let breakpoint = breakpoints.find((item) =>
+      equalNormalizedMedia(item, parsedMediaQuery)
     );
     if (breakpoint === undefined) {
       const id = getIdForList(breakpoints);

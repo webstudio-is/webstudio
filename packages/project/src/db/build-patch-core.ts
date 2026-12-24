@@ -67,6 +67,21 @@ import type {
 import { applyBuilderNamespacePatches } from "@webstudio-is/project-build/state";
 import type { Database } from "@webstudio-is/postgrest/index.server";
 
+export const buildPatchNamespaceColumns = {
+  pages: ["pages", "instances", "props"],
+  projectSettings: ["projectSettings"],
+  breakpoints: ["breakpoints"],
+  instances: ["pages", "instances", "props"],
+  props: ["props", "instances"],
+  assets: ["props", "instances"],
+  styleSourceSelections: ["styleSourceSelections", "styleSources", "styles"],
+  styleSources: ["styleSources", "styleSourceSelections", "styles"],
+  styles: ["styles", "styleSources", "styleSourceSelections"],
+  dataSources: ["dataSources"],
+  resources: ["resources"],
+  marketplaceProduct: ["marketplaceProduct"],
+} as const;
+
 type TouchedKeys = {
   keys: Set<string>;
   wholeMap: boolean;

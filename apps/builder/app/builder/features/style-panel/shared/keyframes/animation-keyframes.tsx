@@ -6,8 +6,7 @@ import {
 import {
   COMPOSITE_OPERATIONS,
   calcKeyframeOffsets,
-  hyphenateProperty,
-  isKeyframesProperty,
+  getKeyframeStopEntries,
   type StyleValue,
   type VarValue,
   toValue,
@@ -132,17 +131,6 @@ const OffsetInput = ({
   );
 };
 
-const normalizeKeyframeStyles = (
-  styles: Record<string, StyleValue>
-): Array<[string, StyleValue]> =>
-  Object.entries(styles)
-    .filter(
-      ([property, styleValue]) =>
-        isKeyframesProperty(property) === false &&
-        styleValue.type !== "keyframes"
-    )
-    .map(([property, styleValue]) => [hyphenateProperty(property), styleValue]);
-
 type KeyframeEasingStorage = "keyframe" | "style";
 
 const isHandledCssEasingEntry = (
@@ -211,7 +199,7 @@ const Keyframe = ({
   const offsetId = useId();
   const easingId = useId();
   const compositeId = useId();
-  const normalizedEntries = normalizeKeyframeStyles(value.styles);
+  const normalizedEntries = getKeyframeStopEntries(value.styles);
   const isCssEasing = showEasing === true && easingStorage === "style";
   const handledCssEasingEntry = isCssEasing
     ? normalizedEntries

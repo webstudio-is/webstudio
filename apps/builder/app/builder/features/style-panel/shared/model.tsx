@@ -19,14 +19,14 @@ import {
 } from "@webstudio-is/css-engine";
 import {
   doesBreakpointApplyTo,
-  getRootLocalStyleSourceIds,
+  getRootKeyframeNames,
   isBaseWidthBreakpoint,
   isKeyframesDecl,
 } from "@webstudio-is/project-build/runtime";
 import {
   getHtmlTagFromInstance,
+  getRootLocalStyleSourceIds,
   ROOT_INSTANCE_ID,
-  type StyleDecl,
   type Styles,
   type StyleSourceSelections,
   type Breakpoint,
@@ -39,6 +39,7 @@ import {
   $propsIndex,
   $selectedBreakpoint,
   $selectedBreakpointId,
+  $selectedInstance,
   $selectedInstanceStates,
   $selectedInstanceStatesByInstanceId,
   $selectedInstanceStyleSources,
@@ -130,6 +131,16 @@ export const $instanceTags = computed(
       }
     }
     return instanceTags;
+  }
+);
+
+export const $selectedInstanceTag = computed(
+  [$selectedInstance, $instanceTags],
+  (selectedInstance, instanceTags) => {
+    if (selectedInstance === undefined) {
+      return;
+    }
+    return instanceTags.get(selectedInstance.id);
   }
 );
 
@@ -589,27 +600,6 @@ export const jumpToGlobalRootKeyframes = (keyframeName?: string) => {
   $keyframesFocusRequest.set({
     name: matchingDefinition === undefined ? undefined : keyframeName,
   });
-};
-
-export const getRootKeyframeNames = (
-  styles: ReadonlyMap<string, StyleDecl>,
-  rootLocalStyleSourceIds: ReadonlySet<string>,
-  breakpoints: ReadonlyMap<string, Breakpoint>,
-  { includeHidden }: { includeHidden: boolean }
-): Set<string> => {
-  const names = new Set<string>();
-  for (const styleDecl of styles.values()) {
-    if (
-      !rootLocalStyleSourceIds.has(styleDecl.styleSourceId) ||
-      !breakpoints.has(styleDecl.breakpointId) ||
-      !isKeyframesDecl(styleDecl) ||
-      (!includeHidden && styleDecl.value.hidden === true)
-    ) {
-      continue;
-    }
-    names.add(getKeyframesName(styleDecl.property));
-  }
-  return names;
 };
 
 export const $availableKeyframeNames = computed(

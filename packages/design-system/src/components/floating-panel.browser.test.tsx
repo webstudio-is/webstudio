@@ -2,8 +2,11 @@ import { useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { afterEach, expect, test, vi } from "vitest";
+import { userEvent } from "@vitest/browser/context";
 import "../colors/colors.css";
+import * as SelectPrimitive from "@radix-ui/react-select";
 import { FloatingPanel } from "./floating-panel";
+import { Select, SelectContent, SelectItem, SelectViewport } from "./select";
 
 let root: Root | undefined;
 
@@ -371,4 +374,213 @@ test("preserves explicit height prop without clamping to automatic maxHeight", a
 
   const panel = document.querySelector<HTMLElement>("[data-floating-panel]")!;
   expect(Math.round(panel.getBoundingClientRect().height)).toBe(220);
+});
+
+test("keeps panel open when selecting from a portalled Select listbox but closes on inline outside listbox", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+
+  const onOpenChange = vi.fn();
+
+  const ControlledPanel = () => {
+    const [open, setOpen] = useState(true);
+    const [value, setValue] = useState("a");
+    return (
+      <>
+        <div role="listbox" aria-label="External inline listbox">
+          <div role="option" aria-selected="false" data-testid="inline-option">
+            External option
+          </div>
+        </div>
+        <div
+          data-floating-panel-container
+          style={{
+            position: "fixed",
+            top: 40,
+            right: 0,
+            width: 240,
+            height: 400,
+          }}
+        >
+          <FloatingPanel
+            open={open}
+            onOpenChange={(nextOpen) => {
+              onOpenChange(nextOpen);
+              setOpen(nextOpen);
+            }}
+            title="Select host"
+            content={
+              <Select
+                options={["a", "b"]}
+                value={value}
+                onChange={setValue}
+                aria-label="Test select"
+              />
+            }
+          >
+            <button type="button">Open</button>
+          </FloatingPanel>
+        </div>
+      </>
+    );
+  };
+
+  await act(async () => {
+    root?.render(<ControlledPanel />);
+  });
+  await flushEffects();
+
+  // Open the portalled Select inside FloatingPanel and interact with its listbox option
+  const trigger = document.querySelector<HTMLButtonElement>(
+    'button[aria-label="Test select"]'
+  )!;
+  await act(async () => {
+    trigger.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        pointerType: "mouse",
+      })
+    );
+    trigger.click();
+  });
+  await flushEffects();
+
+  const popperListbox = document.querySelector<HTMLElement>(
+    '[data-radix-popper-content-wrapper] [role="listbox"]'
+  );
+  expect(popperListbox).not.toBeNull();
+
+  await act(async () => {
+    popperListbox!.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        pointerType: "mouse",
+      })
+    );
+  });
+  await flushEffects();
+
+  expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  expect(document.querySelector("[data-floating-panel]")).not.toBeNull();
+
+  // Close the Select popup with Escape, then click an inline outside listbox -> closes FloatingPanel
+  await act(async () => {
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+    );
+  });
+  await flushEffects();
+
+  const inlineOption = document.querySelector<HTMLElement>(
+    '[data-testid="inline-option"]'
+  )!;
+  await act(async () => {
+    inlineOption.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        pointerType: "mouse",
+      })
+    );
+  });
+  await flushEffects();
+
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+test("keeps panel open when selecting from an item-aligned SelectContent listbox (UnitSelect pattern)", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+
+  const onOpenChange = vi.fn();
+  const onValueChange = vi.fn();
+
+  const ItemAlignedSelectHost = () => {
+    const [open, setOpen] = useState(true);
+    const [unit, setUnit] = useState("ms");
+    const [selectOpen, setSelectOpen] = useState(false);
+
+    return (
+      <div
+        data-floating-panel-container
+        style={{
+          position: "fixed",
+          top: 40,
+          right: 0,
+          width: 240,
+          height: 400,
+        }}
+      >
+        <FloatingPanel
+          open={open}
+          onOpenChange={(nextOpen) => {
+            onOpenChange(nextOpen);
+            setOpen(nextOpen);
+          }}
+          title="Unit host"
+          content={
+            <SelectPrimitive.Root
+              value={unit}
+              open={selectOpen}
+              onOpenChange={setSelectOpen}
+              onValueChange={(nextUnit) => {
+                onValueChange(nextUnit);
+                setUnit(nextUnit);
+              }}
+            >
+              <SelectPrimitive.Trigger aria-label="Unit selector">
+                <SelectPrimitive.Value>{unit}</SelectPrimitive.Value>
+              </SelectPrimitive.Trigger>
+              <SelectPrimitive.Portal>
+                <SelectContent>
+                  <SelectViewport>
+                    <SelectItem value="ms">ms</SelectItem>
+                    <SelectItem value="s">s</SelectItem>
+                  </SelectViewport>
+                </SelectContent>
+              </SelectPrimitive.Portal>
+            </SelectPrimitive.Root>
+          }
+        >
+          <button type="button">Open</button>
+        </FloatingPanel>
+      </div>
+    );
+  };
+
+  await act(async () => {
+    root?.render(<ItemAlignedSelectHost />);
+  });
+  await flushEffects();
+
+  const trigger = document.querySelector<HTMLButtonElement>(
+    'button[aria-label="Unit selector"]'
+  )!;
+  await act(async () => userEvent.click(trigger));
+  await flushEffects();
+
+  const listbox = document.querySelector<HTMLElement>('[role="listbox"]');
+  expect(listbox).not.toBeNull();
+  // Verify item-aligned SelectContent does NOT render a popper wrapper
+  expect(listbox!.closest("[data-radix-popper-content-wrapper]")).toBeNull();
+  expect(listbox!.querySelector("[data-radix-select-viewport]")).not.toBeNull();
+
+  const secondsOption = Array.from(
+    listbox!.querySelectorAll<HTMLElement>('[role="option"]')
+  ).find((option) => option.textContent === "s");
+  expect(secondsOption).toBeDefined();
+
+  await act(async () => userEvent.click(secondsOption!));
+  await flushEffects();
+
+  expect(onValueChange).toHaveBeenCalledWith("s");
+  expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  expect(document.querySelector("[data-floating-panel]")).not.toBeNull();
 });

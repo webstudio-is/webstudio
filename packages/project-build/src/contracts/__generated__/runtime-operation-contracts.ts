@@ -51679,6 +51679,8 @@ export const runtimeOperationContractData = [
                     "One structured repeated-item fragment. Descendant expressions may reference collectionItem and collectionItemKey.",
                 },
                 rootStyleConflictResolution: {
+                  description:
+                    'How to resolve conflicting Global Root styles/@keyframes: "ours" keeps existing target definitions, "theirs" replaces them with incoming definitions, and "keepBoth" renames conflicting incoming @keyframes and rewrites incoming references.',
                   type: "string",
                   enum: ["ours", "theirs", "keepBoth"],
                 },
@@ -58947,6 +58949,8 @@ export const runtimeOperationContractData = [
             'Token conflicts: "ours" keeps, "theirs" replaces, and "merge" combines styles.',
         },
         rootStyleConflictResolution: {
+          description:
+            'How to resolve conflicting Global Root styles/@keyframes: "ours" keeps existing target definitions, "theirs" replaces them with incoming definitions, and "keepBoth" renames conflicting incoming @keyframes and rewrites incoming references.',
           type: "string",
           enum: ["ours", "theirs", "keepBoth"],
         },

@@ -53,6 +53,7 @@ import {
   createCollectionFragment,
   conflictResolutionInput,
   insertCollectionInput,
+  rootStyleConflictResolutionInput,
   type InsertCollectionResult,
 } from "./collection";
 import type { BuilderRuntimeContext } from "./context";
@@ -96,13 +97,6 @@ import { z } from "zod";
 import { getBlockTemplateNameConfirmation } from "./block";
 import { hasMdxComponentAdapter } from "./mdx-component-adapters";
 import { wrapEditableChildrenAroundInsertIndexMutable } from "./tree";
-
-const rootStyleConflictResolutionInput = z
-  .enum(["ours", "theirs", "keepBoth"])
-  .optional()
-  .describe(
-    'How to resolve conflicting Global Root styles/@keyframes: "ours" keeps existing target definitions, "theirs" replaces them with incoming definitions, and "keepBoth" renames conflicting incoming @keyframes and rewrites incoming references.'
-  );
 
 export const insertComponentInput = z.object({
   parentInstanceId: z.string(),
@@ -1258,6 +1252,21 @@ const prepareComponentInsertFragment = (
   return { mutationState, templates, fragment };
 };
 
+const detectRootKeyframeConflicts = ({
+  fragment,
+  targetData,
+}: {
+  fragment: WebstudioFragment;
+  targetData: Parameters<
+    typeof detectFragmentRootStyleConflicts
+  >[0]["targetData"];
+}): RootStyleConflict[] =>
+  hasFragmentRootStyles(fragment)
+    ? detectFragmentRootStyleConflicts({ fragment, targetData }).filter(
+        ({ incomingStyle }) => isKeyframesDecl(incomingStyle)
+      )
+    : [];
+
 export const detectComponentInsertRootKeyframeConflicts = (
   state: ComponentInsertState,
   input: Pick<
@@ -1275,18 +1284,11 @@ export const detectComponentInsertRootKeyframeConflicts = (
     input,
     context
   );
-  if (hasFragmentRootStyles(fragment) === false) {
-    return {
-      conflicts: [],
-      incomingBreakpoints: fragment.breakpoints,
-      incomingAssets: fragment.assets,
-    };
-  }
   return {
-    conflicts: detectFragmentRootStyleConflicts({
+    conflicts: detectRootKeyframeConflicts({
       fragment,
       targetData: mutationState,
-    }).filter(({ incomingStyle }) => isKeyframesDecl(incomingStyle)),
+    }),
     incomingBreakpoints: fragment.breakpoints,
     incomingAssets: fragment.assets,
   };
@@ -1304,10 +1306,10 @@ export const insertComponent = (
   );
   let resolvedFragment = fragment;
   if (hasFragmentRootStyles(fragment)) {
-    const keyframeConflicts = detectFragmentRootStyleConflicts({
+    const keyframeConflicts = detectRootKeyframeConflicts({
       fragment,
       targetData: mutationState,
-    }).filter(({ incomingStyle }) => isKeyframesDecl(incomingStyle));
+    });
     if (
       keyframeConflicts.length > 0 &&
       input.rootStyleConflictResolution === undefined

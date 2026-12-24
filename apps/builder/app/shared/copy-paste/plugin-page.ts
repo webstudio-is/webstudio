@@ -729,10 +729,7 @@ export const handlePastePage = async (
     if (firstPageLikeItem !== undefined && rootStyleSession === undefined) {
       return pasteHandled;
     }
-    let rootStyleConflictResolution =
-      rootStyleSession?.resolution === "keepBoth"
-        ? "ours"
-        : rootStyleSession?.resolution;
+    let rootStyleConflictResolution = rootStyleSession?.resolution;
     const hasAssets = sourcePageItems.some(
       (entry) =>
         entry.rootFragment.assets.length > 0 ||
@@ -897,10 +894,7 @@ export const handlePastePage = async (
         if (revalidated === undefined) {
           return pasteHandled;
         }
-        rootStyleConflictResolution =
-          revalidated.resolution === "keepBoth"
-            ? "ours"
-            : revalidated.resolution;
+        rootStyleConflictResolution = revalidated.resolution;
       }
       const result = executeRuntimeMutation({
         id: "pageTransfer.insert",

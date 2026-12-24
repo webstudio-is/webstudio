@@ -4,12 +4,13 @@ import { linter } from "@codemirror/lint";
 import { Decoration, EditorView, keymap, placeholder } from "@codemirror/view";
 import { StateField } from "@codemirror/state";
 import { Box, theme } from "@webstudio-is/design-system";
-import { toValue, type StyleValue } from "@webstudio-is/css-engine";
+import type { StyleValue } from "@webstudio-is/css-engine";
 import { EditorContent, linterTooltipTheme } from "~/shared/code-editor-base";
 import { declarationLineBreak } from "./declaration-line-break";
 import {
   blockCompletionSource,
   cssBlockLanguage,
+  diffEditedStyleBlock,
   parseBlock,
 } from "./style-block-parse";
 import { formatStyleBlock, sameStyles } from "./style-block-format";
@@ -73,34 +74,20 @@ export const LocalStyleBlockEditor = ({
 
   const mergeStyles = (source: string) => {
     const parsed = parseBlock(source, cssVars);
-    const parsedStyleMap: LocalStyleMap = new Map(parsed.styleMap);
-    const mentionedProperties = new Set<string>(parsed.mentionedProperties);
-    const result: LocalStyleMap = new Map(savedStylesRef.current);
-    for (const [property] of savedStylesRef.current) {
-      if (
-        parsed.canDelete &&
-        parsedSavedRef.current.has(property) &&
-        !parsedStyleMap.has(property) &&
-        !mentionedProperties.has(property)
-      ) {
-        result.delete(property);
-      }
-    }
     const edited = preserveLayerMetadata(
       savedStylesRef.current,
       parsedSavedRef.current,
       parsed.styleMap
     );
-    for (const [property, value] of edited) {
-      const roundTripped = parsedSavedRef.current.get(property);
-      if (
-        roundTripped === undefined ||
-        toValue(roundTripped) !== toValue(value)
-      ) {
-        result.set(property, value);
-      }
-    }
-    return { styles: result, parsed };
+    const { nextStyles } = diffEditedStyleBlock<string>({
+      oldStyles: savedStylesRef.current,
+      initialParsedStyles: parsedSavedRef.current,
+      newStyles: edited,
+      mentionedProperties: new Set<string>(parsed.mentionedProperties),
+      canDelete: parsed.canDelete,
+      includeMissingFromOldStyles: false,
+    });
+    return { styles: nextStyles, parsed };
   };
 
   const applyChanges = () => {

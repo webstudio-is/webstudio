@@ -1,5 +1,6 @@
 import { cssWideKeywords } from "../css";
 import type {
+  CssProperty,
   KeyframeItem,
   KeyframesProperty,
   KeyframesValue,
@@ -9,6 +10,21 @@ import { decodeCssEscape, isCssWhitespace, readCssString } from "./css-lex";
 import { hyphenateProperty } from "./to-property";
 
 export const KEYFRAMES_PROPERTY_PREFIX = "@keyframes ";
+
+export const ANIMATION_LONGHAND_PROPERTIES = [
+  "animation-name",
+  "animation-duration",
+  "animation-timing-function",
+  "animation-delay",
+  "animation-iteration-count",
+  "animation-direction",
+  "animation-fill-mode",
+  "animation-play-state",
+  "animation-composition",
+] as const satisfies CssProperty[];
+
+export type AnimationLonghandProperty =
+  (typeof ANIMATION_LONGHAND_PROPERTIES)[number];
 
 export const ANIMATION_DIRECTIONS = [
   "normal",
@@ -57,7 +73,7 @@ export const isValidKeyframeOffset = (offset: number): boolean =>
   Number.isFinite(offset) && offset >= 0 && offset <= 1;
 
 export const calcKeyframeOffsets = (
-  keyframes: ReadonlyArray<{ offset?: number | undefined }>
+  keyframes: ReadonlyArray<{ offset?: number | undefined | null }>
 ): number[] => {
   if (keyframes.length === 0) {
     return [];
@@ -69,7 +85,7 @@ export const calcKeyframeOffsets = (
 
   for (let index = 0; index < keyframes.length; index += 1) {
     const offset = keyframes[index].offset;
-    if (offset === undefined) {
+    if (offset == null) {
       validIndices.push(index);
       validOffsets.push(undefined);
     } else if (isValidKeyframeOffset(offset)) {
@@ -134,6 +150,18 @@ export type ResolvedKeyframeStop = {
   declarations: Array<readonly [property: string, value: StyleValue]>;
 };
 
+export const getKeyframeStopEntries = (
+  styles: Record<string, StyleValue>
+): Array<readonly [property: string, value: StyleValue]> =>
+  Object.entries(styles)
+    .filter(
+      ([property, styleVal]) =>
+        isKeyframesProperty(property) === false && styleVal.type !== "keyframes"
+    )
+    .map(
+      ([property, styleVal]) => [hyphenateProperty(property), styleVal] as const
+    );
+
 export const resolveKeyframeStops = (
   keyframes: ReadonlyArray<KeyframeItem>
 ): ResolvedKeyframeStop[] => {
@@ -145,20 +173,10 @@ export const resolveKeyframeStops = (
     if (isValidKeyframeOffset(offset) === false) {
       continue;
     }
-    const declarations = Object.entries(keyframe.styles)
-      .filter(
-        ([property, styleVal]) =>
-          isKeyframesProperty(property) === false &&
-          styleVal.type !== "keyframes"
-      )
-      .map(
-        ([property, styleVal]) =>
-          [hyphenateProperty(property), styleVal] as const
-      );
     stops.push({
       offset,
       offsetLabel: formatKeyframeOffset(offset),
-      declarations,
+      declarations: getKeyframeStopEntries(keyframe.styles),
     });
   }
   return stops;

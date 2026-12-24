@@ -15,9 +15,14 @@ import {
   createImageValueTransformer,
   addFontRules,
   addKeyframesRules,
+  addReducedMotionNoneRule,
+  getRootLocalStyleSourceIds,
   getTagStyleId,
   buildReducedMotionIndex,
   getInstanceReducedMotionStates,
+  getPureReducedMotionBreakpointIds,
+  isExplicitReducedMotionStyleDecl,
+  REDUCED_MOTION_BREAKPOINT_ID,
   REDUCED_MOTION_MEDIA_CONDITION,
   type ReducedMotionIndex,
 } from "@webstudio-is/sdk";
@@ -42,7 +47,6 @@ import {
   isAnimationMotionProperty,
   isAnimationProperty,
   isKeyframesProperty,
-  isReducedMotionMediaCondition,
   simulateMediaFeatureCondition,
   simulateReducedMotionMediaCondition,
   toValue,
@@ -74,7 +78,6 @@ import {
 } from "~/shared/nano-states";
 import {
   findAllNavigableTextInstanceSelectors,
-  getRootLocalStyleSourceIds,
   type InstanceSelector,
 } from "@webstudio-is/project-build/runtime";
 import { getAllElementsByInstanceSelector } from "~/shared/dom-utils";
@@ -83,29 +86,6 @@ import {
   createComputedStyleDeclStore,
 } from "~/builder/features/style-panel/shared/model";
 import { cssVar, declareCssVar } from "@webstudio-is/design-system";
-
-const REDUCED_MOTION_BREAKPOINT_ID = "__ws_reduced_motion__";
-const ANIMATION_NONE_VALUE = { type: "keyword", value: "none" } as const;
-
-const addReducedMotionNoneRule = (
-  sheet: StyleSheetRegular,
-  selector: string,
-  states: readonly string[],
-  descendantSuffix?: string
-) => {
-  if (states.length === 0) {
-    return;
-  }
-  const rule = sheet.addNestingRule(selector, descendantSuffix);
-  for (const state of states) {
-    rule.setDeclaration({
-      breakpoint: REDUCED_MOTION_BREAKPOINT_ID,
-      selector: state,
-      property: "animation-name",
-      value: ANIMATION_NONE_VALUE,
-    });
-  }
-};
 
 const userSheet = createRegularStyleSheet({ name: "user-styles" });
 const userReducedMotionSheet = createRegularStyleSheet({
@@ -173,18 +153,6 @@ const $activeEphemeralStyles = computed(
   (activeSubscriptions, ephemeralStyles) =>
     activeSubscriptions > 0 ? ephemeralStyles : EMPTY_EPHEMERAL_STYLES
 );
-
-const getPureReducedMotionBreakpointIds = (
-  breakpoints: Iterable<Breakpoint>
-): Set<string> => {
-  const ids = new Set<string>();
-  for (const breakpoint of breakpoints) {
-    if (isReducedMotionMediaCondition(breakpoint.condition)) {
-      ids.add(breakpoint.id);
-    }
-  }
-  return ids;
-};
 
 const $pureReducedMotionBreakpointIds = computed($breakpoints, (breakpoints) =>
   getPureReducedMotionBreakpointIds(breakpoints.values())
@@ -484,17 +452,6 @@ const collectRootKeyframes = ({
 
   return { mergedKeyframes, effectiveRootOrder, hasEphemeralKeyframes };
 };
-
-// Only animation properties on pure reduced-motion breakpoints are deferred to
-// the late explicit sheets (after automatic `animation-name: none`). Non-animation
-// properties stay in the main sheets so they retain established compareMedia
-// precedence (base < condition < width-based), matching Style Panel and inflator.
-const isExplicitReducedMotionStyleDecl = (
-  styleDecl: Pick<StyleDecl, "breakpointId" | "property">,
-  pureReducedMotionBreakpointIds: ReadonlySet<string>
-): boolean =>
-  pureReducedMotionBreakpointIds.has(styleDecl.breakpointId) &&
-  isAnimationProperty(styleDecl.property);
 
 const getEphemeralNonTagStyleSourceIds = (
   ephemeralStyles: readonly StyleDecl[],

@@ -395,9 +395,7 @@ export const AnimationsSelect = ({
                           null ||
                           originalEvent.target.closest(
                             "[data-floating-panel]"
-                          ) !== null ||
-                          originalEvent.target.closest('[role="listbox"]') !==
-                            null))
+                          ) !== null))
                     ) {
                       event.preventDefault();
                     }

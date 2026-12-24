@@ -4,6 +4,7 @@ import {
   getStyleDeclKey,
   type Asset,
   type StyleDecl,
+  type WebstudioData,
   type WebstudioFragment,
 } from "@webstudio-is/sdk";
 import {
@@ -17,6 +18,7 @@ import {
   type FragmentContentModelWarning,
   type FragmentRootStyleConflictResolution,
   type RootStyleConflict,
+  type RootStyleConflictResolution,
 } from "@webstudio-is/project-build/runtime";
 import {
   getFragmentInsertTarget,
@@ -134,19 +136,33 @@ const isExpectedIncomingRootStyles = ({
   );
 };
 
-export type RootStyleConflictResolutionSession = {
+export type RootStyleConflictResolutionSession<
+  Resolution extends FragmentRootStyleConflictResolution =
+    FragmentRootStyleConflictResolution,
+> = {
   fragment: WebstudioFragment;
   initialProjectId: string | undefined;
   initialPageId: string | undefined;
   allowKeepBoth: boolean;
   requireSelectedPage: boolean;
   applyResolutionToFragment: boolean;
-  resolution: FragmentRootStyleConflictResolution | undefined;
+  resolution: Resolution | undefined;
   approvedExistingStyles: ReadonlyMap<string, StyleDecl["value"]>;
   keepBothBaseNameBySuffixedName: ReadonlyMap<string, string>;
 };
 
-export const resolveFragmentRootStyleConflictsSession = async (
+export function resolveFragmentRootStyleConflictsSession(
+  fragment: WebstudioFragment,
+  options: {
+    keyframeBaseNames?: ReadonlyMap<string, string>;
+    allowKeepBoth: false;
+    requireSelectedPage?: boolean;
+    applyResolutionToFragment?: boolean;
+  }
+): Promise<
+  RootStyleConflictResolutionSession<RootStyleConflictResolution> | undefined
+>;
+export function resolveFragmentRootStyleConflictsSession(
   fragment: WebstudioFragment,
   options?: {
     keyframeBaseNames?: ReadonlyMap<string, string>;
@@ -154,7 +170,16 @@ export const resolveFragmentRootStyleConflictsSession = async (
     requireSelectedPage?: boolean;
     applyResolutionToFragment?: boolean;
   }
-): Promise<RootStyleConflictResolutionSession | undefined> => {
+): Promise<RootStyleConflictResolutionSession | undefined>;
+export async function resolveFragmentRootStyleConflictsSession(
+  fragment: WebstudioFragment,
+  options?: {
+    keyframeBaseNames?: ReadonlyMap<string, string>;
+    allowKeepBoth?: boolean;
+    requireSelectedPage?: boolean;
+    applyResolutionToFragment?: boolean;
+  }
+): Promise<RootStyleConflictResolutionSession | undefined> {
   const initialProjectId = $project.get()?.id;
   const initialPageId = $selectedPage.get()?.id;
   const allowKeepBoth = options?.allowKeepBoth ?? true;
@@ -177,7 +202,7 @@ export const resolveFragmentRootStyleConflictsSession = async (
   if (canCommitWebstudioData() === false) {
     return undefined;
   }
-  const stable = await promptStableRootStyleConflicts({
+  const promptParams = {
     initialData: getWebstudioData(),
     getLatestData: () =>
       canCommitWebstudioData() &&
@@ -186,13 +211,21 @@ export const resolveFragmentRootStyleConflictsSession = async (
         $selectedPage.get()?.id === initialPageId)
         ? getWebstudioData()
         : undefined,
-    detectConflicts: (targetData) => ({
+    detectConflicts: (targetData: WebstudioData) => ({
       conflicts: detectFragmentRootStyleConflicts({ fragment, targetData }),
       incomingBreakpoints: fragment.breakpoints,
       incomingAssets: fragment.assets,
     }),
-    allowKeepBoth,
-  });
+  };
+  const stable = allowKeepBoth
+    ? await promptStableRootStyleConflicts({
+        ...promptParams,
+        allowKeepBoth: true,
+      })
+    : await promptStableRootStyleConflicts({
+        ...promptParams,
+        allowKeepBoth: false,
+      });
   if (stable.status === "abort") {
     return undefined;
   }
@@ -228,9 +261,23 @@ export const resolveFragmentRootStyleConflictsSession = async (
         : new Map(),
     keepBothBaseNameBySuffixedName,
   };
-};
+}
 
-export const revalidateFragmentRootStyleConflictsBeforeInsert = async ({
+export function revalidateFragmentRootStyleConflictsBeforeInsert<
+  Resolution extends FragmentRootStyleConflictResolution =
+    FragmentRootStyleConflictResolution,
+>(params: {
+  fragment: WebstudioFragment;
+  session: RootStyleConflictResolutionSession<Resolution>;
+  importedAssets?: ReadonlyMap<Asset["id"], Asset>;
+}): Promise<
+  | {
+      fragment: WebstudioFragment;
+      resolution: Resolution | undefined;
+    }
+  | undefined
+>;
+export async function revalidateFragmentRootStyleConflictsBeforeInsert({
   fragment,
   session,
   importedAssets,
@@ -244,7 +291,7 @@ export const revalidateFragmentRootStyleConflictsBeforeInsert = async ({
       resolution: FragmentRootStyleConflictResolution | undefined;
     }
   | undefined
-> => {
+> {
   if (hasFragmentRootStyles(fragment) === false) {
     return { fragment, resolution: undefined };
   }
@@ -347,7 +394,7 @@ export const revalidateFragmentRootStyleConflictsBeforeInsert = async ({
     fragment: nextSession.fragment,
     resolution: nextSession.resolution,
   };
-};
+}
 
 export const insertFragmentWithConflictResolution = async (
   fragment: WebstudioFragment,

@@ -4,11 +4,13 @@ import {
   analyzeCssKeyframes,
   camelCaseProperty,
   combineAllMediaBreakpoints,
+  equalNormalizedMedia,
   hasUnsupportedCssTemplateRules,
   hasCssSyntaxError,
   isBareCssStylesheet,
   isExtractableCssRuleMediaPrelude,
   normalizeMediaCondition,
+  normalizeMediaOptions,
   parseAllMediaPrelude,
   parseClassBasedSelector,
   parseCss,
@@ -4592,4 +4594,37 @@ describe("fallbackless var collector in shorthand preservation", () => {
       }),
     ]);
   });
+});
+
+test("normalizes and compares media options across equivalent condition formatting", () => {
+  expect(
+    normalizeMediaOptions({
+      minWidth: 768,
+      condition: "  PREFERS-REDUCED-MOTION :  reduce  ",
+    })
+  ).toEqual({
+    minWidth: 768,
+    condition: "prefers-reduced-motion:reduce",
+  });
+
+  expect(
+    equalNormalizedMedia(
+      { maxWidth: 991, condition: "(prefers-reduced-motion:reduce)" },
+      { maxWidth: 991, condition: "prefers-reduced-motion: reduce" }
+    )
+  ).toBe(true);
+
+  expect(
+    equalNormalizedMedia(
+      { maxWidth: 991, condition: "prefers-reduced-motion: reduce" },
+      { maxWidth: 991, condition: "prefers-reduced-motion: no-preference" }
+    )
+  ).toBe(false);
+
+  expect(
+    equalNormalizedMedia(
+      { minWidth: 768 },
+      { minWidth: 768, condition: undefined }
+    )
+  ).toBe(true);
 });

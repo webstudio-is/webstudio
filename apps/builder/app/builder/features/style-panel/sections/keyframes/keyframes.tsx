@@ -34,9 +34,13 @@ import {
   type CssProperty,
   type KeyframesProperty,
 } from "@webstudio-is/css-engine";
-import { getStyleDeclKey, ROOT_INSTANCE_ID } from "@webstudio-is/sdk";
 import {
   getRootLocalStyleSourceIds,
+  getStyleDeclKey,
+  ROOT_INSTANCE_ID,
+} from "@webstudio-is/sdk";
+import {
+  getRootKeyframeNames,
   getUniqueNameWithSuffix,
 } from "@webstudio-is/project-build/runtime";
 import {
@@ -68,7 +72,6 @@ import {
   $globalKeyframes,
   $keyframesFocusRequest,
   defaultKeyframesValue,
-  getRootKeyframeNames,
   type GlobalKeyframe,
 } from "../../shared/model";
 import { useReadonly } from "../../shared/readonly";

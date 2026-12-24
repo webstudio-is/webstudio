@@ -8,7 +8,7 @@ import {
 import {
   isLayerValueItem,
   toValue,
-  type CssProperty,
+  type AnimationLonghandProperty,
   type LayerValueItem,
   type StyleValue,
 } from "@webstudio-is/css-engine";
@@ -31,21 +31,6 @@ import {
   type StyleUpdate,
   type StyleUpdateOptions,
 } from "../../shared/use-style-data";
-
-export const animationLongHandProperties = [
-  "animation-name",
-  "animation-duration",
-  "animation-timing-function",
-  "animation-delay",
-  "animation-iteration-count",
-  "animation-direction",
-  "animation-fill-mode",
-  "animation-play-state",
-  "animation-composition",
-] as const satisfies CssProperty[];
-
-export type AnimationLonghandProperty =
-  (typeof animationLongHandProperties)[number];
 
 const getAnimationInitialLayer = (
   property: AnimationLonghandProperty

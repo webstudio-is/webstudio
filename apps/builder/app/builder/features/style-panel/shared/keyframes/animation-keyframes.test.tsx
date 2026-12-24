@@ -1228,6 +1228,69 @@ describe("Keyframes shared component", () => {
     expect(applied.at(-1)?.has("opacity")).toBe(true);
   });
 
+  test("LocalStyleBlockEditor does not write untouched expanded longhands for an existing unexpanded shorthand on unrelated edits", () => {
+    const applied: Array<Map<string, unknown>> = [];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const initial = new Map<
+      string,
+      | { type: "unparsed"; value: string }
+      | { type: "unit"; unit: "number"; value: number }
+    >([["border", { type: "unparsed", value: "1px solid red" }]]);
+    act(() => {
+      root!.render(
+        <LocalStyleBlockEditor
+          styles={initial}
+          cssVars={new Map()}
+          availableVariables={[]}
+          onApply={(next) => {
+            applied.push(new Map(next));
+          }}
+        />
+      );
+    });
+    const editor = container.querySelector<HTMLElement>(".cm-content")!;
+    const view = (
+      editor as HTMLElement & {
+        cmView?: {
+          view?: {
+            dispatch: (spec: unknown) => void;
+            state: { doc: { length: number; toString: () => string } };
+          };
+        };
+      }
+    ).cmView?.view;
+    expect(view).toBeDefined();
+    act(() => {
+      editor.focus();
+      view!.dispatch({
+        changes: {
+          from: 0,
+          to: view!.state.doc.length,
+          insert: "border: 1px solid red;\nopacity: 0.5",
+        },
+      });
+      editor.blur();
+    });
+
+    const latest = applied.at(-1);
+    expect(latest).toBeDefined();
+    expect(Array.from(latest!.keys())).toEqual(["border", "opacity"]);
+    expect(latest!.get("border")).toEqual({
+      type: "unparsed",
+      value: "1px solid red",
+    });
+    expect(latest!.get("opacity")).toEqual({
+      type: "unit",
+      unit: "number",
+      value: 0.5,
+    });
+    expect(latest!.has("border-top-width")).toBe(false);
+    expect(latest!.has("border-top-style")).toBe(false);
+    expect(latest!.has("border-top-color")).toBe(false);
+  });
+
   test("exposes accessible names from visible labels/tooltips and syncs AnimationTransforms scale link on external updates and resets", async () => {
     const onChange = vi.fn();
     const container = document.createElement("div");

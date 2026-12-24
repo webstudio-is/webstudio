@@ -10,7 +10,11 @@ import {
   parseCssValueAst,
   parseCssVar,
 } from "./parse-css-value";
-import { splitCommaSeparatedMeaningfulNodes } from "./css-node-utils";
+import {
+  getMeaningfulNodes,
+  splitCommaSeparatedMeaningfulNodes,
+  walkSkip,
+} from "./css-node-utils";
 
 export const easingKeywords: ReadonlySet<string> = new Set(
   keywordValues["animation-timing-function"].filter(
@@ -54,12 +58,6 @@ const stepPositionKeywords = new Set([
 ]);
 const validMathBinaryOperators = new Set([" + ", " - ", "*", "/"]);
 const linearStopTokens = new Set(["Number", "Percentage", "Function"]);
-const walkSkip = (csstree.walk as unknown as { skip: symbol }).skip;
-
-const getMeaningfulNodes = (nodes: Iterable<csstree.CssNode>) =>
-  Array.from(nodes).filter(
-    (child) => child.type !== "WhiteSpace" && child.type !== "Comment"
-  );
 
 const isVarFn = (
   node: csstree.CssNode | undefined

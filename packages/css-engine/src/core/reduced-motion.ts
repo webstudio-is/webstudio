@@ -231,6 +231,29 @@ export const isReducedMotionMediaCondition = (
   return kind === "reduce-unconditional" || kind === "reduce-conditional";
 };
 
+export const orderReducedMotionBreakpoints = <T extends { condition?: string }>(
+  breakpoints: Iterable<T>
+): T[] => {
+  const nonReducedMotion: T[] = [];
+  const unconditionalReducedMotion: T[] = [];
+  const conditionalReducedMotion: T[] = [];
+  for (const breakpoint of breakpoints) {
+    const { kind } = evaluateReducedMotionMediaCondition(breakpoint.condition);
+    if (kind === "reduce-unconditional") {
+      unconditionalReducedMotion.push(breakpoint);
+    } else if (kind === "reduce-conditional") {
+      conditionalReducedMotion.push(breakpoint);
+    } else {
+      nonReducedMotion.push(breakpoint);
+    }
+  }
+  return [
+    ...nonReducedMotion,
+    ...unconditionalReducedMotion,
+    ...conditionalReducedMotion,
+  ];
+};
+
 export const getSimulatedReducedMotionMode = (
   condition: string | undefined
 ): ReducedMotionMode | undefined => {

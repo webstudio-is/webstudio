@@ -19,7 +19,11 @@ import {
   PlusIcon,
 } from "@webstudio-is/icons";
 import { propertyDescriptions } from "@webstudio-is/css-data";
-import { toValue, type LayerValueItem } from "@webstudio-is/css-engine";
+import {
+  ANIMATION_LONGHAND_PROPERTIES,
+  toValue,
+  type LayerValueItem,
+} from "@webstudio-is/css-engine";
 import {
   CollapsibleSectionRoot,
   useOpenState,
@@ -30,7 +34,6 @@ import { useComputedStyles } from "../../shared/model";
 import { useReadonly } from "../../shared/readonly";
 import { getDots } from "../../shared/style-section";
 import {
-  animationLongHandProperties,
   editAnimationEntries,
   getAnimationEntryNameLayers,
   getAnimationItemName,
@@ -40,7 +43,7 @@ import {
 } from "./animation-layers";
 import { AnimationContent } from "./animation-content";
 
-export { animationLongHandProperties as properties };
+export const properties = ANIMATION_LONGHAND_PROPERTIES;
 
 const label = "Animations";
 
@@ -86,7 +89,7 @@ export const Section = () => {
   const [openIndex, setOpenIndex] = useState<number>();
   const readonly = useReadonly();
   const selectedInstance = useStore($selectedInstance);
-  const styles = useComputedStyles(animationLongHandProperties);
+  const styles = useComputedStyles(ANIMATION_LONGHAND_PROPERTIES);
 
   useEffect(() => {
     setOpenIndex(undefined);
@@ -184,7 +187,7 @@ export const Section = () => {
           <PropertySectionLabel
             label={label}
             description={propertyDescriptions.animation}
-            properties={animationLongHandProperties}
+            properties={ANIMATION_LONGHAND_PROPERTIES}
             onReset={() => {
               setOpenIndex(undefined);
               resetAnimationsSection(styles);
@@ -214,15 +217,6 @@ export const Section = () => {
                     setOpenIndex((current) =>
                       open ? index : current === index ? undefined : current
                     );
-                  }}
-                  onInteractOutside={(event) => {
-                    const target = event.detail.originalEvent.target;
-                    if (
-                      target instanceof Element &&
-                      target.closest('[role="listbox"]') !== null
-                    ) {
-                      event.preventDefault();
-                    }
                   }}
                   content={<AnimationContent index={index} />}
                 >
