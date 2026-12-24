@@ -11944,3 +11944,272 @@ test("round-trips Global Root @keyframes per-stop animation-timing-function and 
     ],
   });
 });
+
+test("supports reduced-motion breakpoint, Global Root @keyframes replacement, and reduce-only Animation Group enabled tuples through public MCP tools", async () => {
+  let state: BuilderState = {
+    pages: {
+      homePageId: "home",
+      rootFolderId: "root",
+      pages: new Map([
+        [
+          "home",
+          {
+            id: "home",
+            name: "Home",
+            path: "",
+            title: "Home",
+            meta: {},
+            rootInstanceId: "anim-group",
+          },
+        ],
+      ]),
+      folders: new Map([
+        ["root", { id: "root", name: "Root", slug: "", children: ["home"] }],
+      ]),
+    },
+    instances: new Map([
+      [
+        "anim-group",
+        {
+          type: "instance",
+          id: "anim-group",
+          component: "@webstudio-is/sdk-components-animation:AnimateChildren",
+          children: [],
+        },
+      ],
+    ]),
+    props: new Map(),
+    dataSources: new Map(),
+    resources: new Map(),
+    assets: new Map(),
+    breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+    styleSources: new Map(),
+    styleSourceSelections: new Map(),
+    styles: new Map(),
+  };
+
+  let nextId = 1;
+  let version = 1;
+  const contractsByCommand = new Map(
+    [
+      "list-breakpoints",
+      "create-breakpoint",
+      "list-keyframes",
+      "update-styles",
+      "update-props",
+      "inspect-instance",
+    ].map((command) => [
+      command,
+      runtimeOperationContracts.find((entry) => entry.command === command)!,
+    ])
+  );
+  const adapter = createProjectSessionMcpCore({
+    operations: Array.from(contractsByCommand.values(), (contract) =>
+      publicOperation({
+        ...contract,
+        description: contract.command,
+        method: contract.kind === "read" ? "query" : "mutation",
+      })
+    ),
+    createProjectSession: createSessionFactory(),
+    executeOperation: async ({ command, input, dryRun }) => {
+      const contract = contractsByCommand.get(command)!;
+      const executed = await executeBuilderRuntimeOperation({
+        id: contract.id,
+        state,
+        input,
+        context: { createId: () => `gen-${nextId++}`, projectId: "project-1" },
+      });
+      if (contract.kind === "mutation") {
+        const mutation = executed as {
+          payload: Parameters<
+            typeof applyBuilderPatchTransactions
+          >[1][number]["payload"];
+          result: unknown;
+        };
+        const transaction = {
+          id: `tx-${version}`,
+          payload: mutation.payload,
+        };
+        if (dryRun === false) {
+          state = applyBuilderPatchTransactions(state, [transaction])
+            .state as BuilderState;
+          version += 1;
+        }
+        return createEnvelope({
+          operationId: contract.id,
+          version,
+          transaction,
+          result: mutation.result,
+        });
+      }
+      return createEnvelope({
+        operationId: contract.id,
+        version,
+        result: executed,
+      });
+    },
+  });
+
+  const listed = await adapter.callTool({
+    name: "list-breakpoints",
+    input: {},
+  });
+  const baseBreakpointId = (
+    listed.structuredContent.data as {
+      breakpoints: Array<{
+        id: string;
+        minWidth?: number;
+        maxWidth?: number;
+        condition?: string;
+      }>;
+    }
+  ).breakpoints.find(
+    (bp) =>
+      bp.minWidth === undefined &&
+      bp.maxWidth === undefined &&
+      bp.condition === undefined
+  )!.id;
+
+  const created = await adapter.callTool({
+    name: "create-breakpoint",
+    input: {
+      label: "Reduced motion",
+      condition: "prefers-reduced-motion:reduce",
+    },
+  });
+  expect(created.isError).toBeUndefined();
+  const reducedBreakpointId = (
+    created.structuredContent.data as { breakpointId: string }
+  ).breakpointId;
+
+  const createdCompound = await adapter.callTool({
+    name: "create-breakpoint",
+    input: {
+      label: "Mobile reduced",
+      condition: "(max-width: 767px) and (prefers-reduced-motion: reduce)",
+    },
+  });
+  expect(createdCompound.isError).toBeUndefined();
+  const compoundReducedBreakpointId = (
+    createdCompound.structuredContent.data as { breakpointId: string }
+  ).breakpointId;
+
+  const stylesResult = await adapter.callTool({
+    name: "update-styles",
+    input: {
+      updates: [
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          css: "@keyframes heroReveal { 0% { opacity: 0; translate: 0 40px; } 100% { opacity: 1; translate: 0 0; } }",
+        },
+        {
+          instanceId: ROOT_INSTANCE_ID,
+          breakpoint: reducedBreakpointId,
+          css: "@keyframes heroReveal { 0% { opacity: 0; } 100% { opacity: 1; } }",
+        },
+      ],
+    },
+  });
+  expect(stylesResult.isError).toBeUndefined();
+
+  const propsResult = await adapter.callTool({
+    name: "update-props",
+    input: {
+      updates: [
+        {
+          instanceId: "anim-group",
+          name: "action",
+          type: "animationAction",
+          value: {
+            type: "view",
+            animations: [
+              {
+                name: "Hero reveal",
+                keyframeName: "heroReveal",
+                timing: { fill: "backwards" },
+                keyframes: [],
+              },
+              {
+                name: "Fade fallback",
+                enabled: [
+                  [baseBreakpointId, false],
+                  [reducedBreakpointId, true],
+                ],
+                timing: { fill: "backwards" },
+                keyframes: [{ offset: 0, styles: { opacity: "0" } }],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+  expect(propsResult.isError).toBeUndefined();
+
+  const inspected = await adapter.callTool({
+    name: "inspect-instance",
+    input: { instanceId: "anim-group", include: ["props"] },
+  });
+  expect(inspected.structuredContent.data).toMatchObject({
+    props: [
+      {
+        name: "action",
+        type: "animationAction",
+        value: {
+          animations: [
+            { name: "Hero reveal", keyframeName: "heroReveal" },
+            {
+              name: "Fade fallback",
+              enabled: [
+                [baseBreakpointId, false],
+                [reducedBreakpointId, true],
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  // list-keyframes on both pure reduce and compound mobile-reduced breakpoints returns the fade replacement
+  const expectedFadeKeyframe = {
+    name: "heroReveal",
+    breakpoint: reducedBreakpointId,
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            opacity: { type: "unit", value: 0, unit: "number" },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            opacity: { type: "unit", value: 1, unit: "number" },
+          },
+        },
+      ],
+    },
+  };
+
+  const listedPureReduce = await adapter.callTool({
+    name: "list-keyframes",
+    input: { breakpoint: reducedBreakpointId, verbose: true },
+  });
+  expect(listedPureReduce.isError).toBeUndefined();
+  expect(listedPureReduce.structuredContent.data).toMatchObject({
+    keyframes: [expectedFadeKeyframe],
+  });
+
+  const listedCompoundReduce = await adapter.callTool({
+    name: "list-keyframes",
+    input: { breakpoint: compoundReducedBreakpointId, verbose: true },
+  });
+  expect(listedCompoundReduce.isError).toBeUndefined();
+  expect(listedCompoundReduce.structuredContent.data).toMatchObject({
+    keyframes: [expectedFadeKeyframe],
+  });
+});

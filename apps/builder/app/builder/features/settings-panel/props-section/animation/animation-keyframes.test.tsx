@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { userEvent } from "@vitest/browser/context";
 import { TooltipProvider } from "@webstudio-is/design-system";
 import type {
+  AnimationAction,
   AnimationKeyframe,
+  GlobalKeyframesMap,
   ScrollAnimation,
   ViewAnimation,
 } from "@webstudio-is/sdk";
@@ -1281,5 +1283,244 @@ describe("Animation Group keyframe easing UI", () => {
       )
     ).map((button) => button.textContent?.trim());
     expect(configTriggers).toEqual(["scroll", "nearest"]);
+  });
+
+  test("createAnimationBreakpointState isolates reduced-motion entries from width breakpoints, inherits nested reduce conditions, and respects explicit opt-out and Global Root variants", async () => {
+    const { createAnimationBreakpointState } =
+      await import("./animation-section");
+
+    const breakpoints = new Map([
+      ["base", { id: "base", label: "Base" }],
+      ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+      [
+        "reduced",
+        {
+          id: "reduced",
+          label: "Reduced",
+          condition: "prefers-reduced-motion:reduce",
+        },
+      ],
+      [
+        "mobile-reduced",
+        {
+          id: "mobile-reduced",
+          label: "Mobile Reduced",
+          condition: "(max-width: 767px) and (prefers-reduced-motion: reduce)",
+        },
+      ],
+    ]);
+    const globalKeyframes: GlobalKeyframesMap = {
+      heroReveal: [
+        ["base", [{ offset: 0, styles: {} }]],
+        ["reduced", [{ offset: 0, styles: {} }]],
+      ],
+      baseOnly: [["base", [{ offset: 0, styles: {} }]]],
+    };
+
+    const reduceOnlyEnabled: [string, boolean][] = [
+      ["base", false],
+      ["reduced", true],
+    ];
+
+    // On mobile (non-reduced): reduce-only animation stays disabled
+    const mobileState = createAnimationBreakpointState({
+      breakpoints,
+      selectedBreakpointId: "mobile",
+      globalKeyframes,
+    });
+    expect(mobileState.isReducedMotionBreakpoint).toBe(false);
+    expect(mobileState.isAnimationEnabled(reduceOnlyEnabled)).toBe(false);
+    expect(mobileState.isAnimationEnabled(undefined)).toBeUndefined();
+
+    // On reduced breakpoint: default off for inline and baseOnly, enabled for heroReveal and explicit opt-in, explicit false wins
+    const reducedState = createAnimationBreakpointState({
+      breakpoints,
+      selectedBreakpointId: "reduced",
+      globalKeyframes,
+    });
+    expect(reducedState.baseBreakpointId).toBe("base");
+    expect(reducedState.isReducedMotionBreakpoint).toBe(true);
+    expect(reducedState.isAnimationEnabled(undefined)).toBe(false);
+    expect(reducedState.isAnimationEnabled(undefined, "baseOnly")).toBe(false);
+    expect(reducedState.isAnimationEnabled(undefined, "heroReveal")).toBe(true);
+    expect(
+      reducedState.isAnimationEnabled([["reduced", false]], "heroReveal")
+    ).toBe(false);
+    expect(
+      reducedState.isAnimationEnabled([["base", false]], "heroReveal")
+    ).toBe(false);
+    expect(reducedState.isAnimationEnabled(reduceOnlyEnabled)).toBe(true);
+
+    // On nested/compound mobile-reduced: inherits reduced-unconditional enabled & keyframes, allows local false override
+    const mobileReducedState = createAnimationBreakpointState({
+      breakpoints,
+      selectedBreakpointId: "mobile-reduced",
+      globalKeyframes,
+    });
+    expect(mobileReducedState.isReducedMotionBreakpoint).toBe(true);
+    expect(mobileReducedState.isAnimationEnabled(reduceOnlyEnabled)).toBe(true);
+    expect(
+      mobileReducedState.isAnimationEnabled([
+        ...reduceOnlyEnabled,
+        ["mobile-reduced", false],
+      ])
+    ).toBe(false);
+    expect(mobileReducedState.isAnimationEnabled(undefined, "heroReveal")).toBe(
+      true
+    );
+  });
+
+  test("AnimationSection adds reduce-only entries when reduced-motion breakpoint is selected and preserves explicit reduced-motion eye toggles", async () => {
+    const { AnimationSection, createAnimationBreakpointState } =
+      await import("./animation-section");
+
+    const breakpoints = new Map([
+      ["base", { id: "base", label: "Base" }],
+      [
+        "reduced",
+        {
+          id: "reduced",
+          label: "Reduced",
+          condition: "prefers-reduced-motion:reduce",
+        },
+      ],
+    ]);
+    const globalKeyframes: GlobalKeyframesMap = {
+      heroReveal: [
+        ["base", [{ offset: 0, styles: {} }]],
+        ["reduced", [{ offset: 0, styles: {} }]],
+      ],
+    };
+    const breakpointState = createAnimationBreakpointState({
+      breakpoints,
+      selectedBreakpointId: "reduced",
+      globalKeyframes,
+    });
+
+    const onChange = vi.fn();
+    const initialAction: AnimationAction = {
+      type: "view",
+      animations: [
+        {
+          name: "Slide in",
+          timing: { fill: "backwards" },
+          keyframes: [
+            {
+              offset: 0,
+              styles: { translate: { type: "unparsed", value: "0 40px" } },
+            },
+          ],
+        },
+        {
+          name: "Hero reveal",
+          keyframeName: "heroReveal",
+          timing: { fill: "backwards" },
+          keyframes: [],
+        },
+      ],
+    };
+
+    const renderSection = (action: AnimationAction) =>
+      act(() => {
+        root?.render(
+          <TooltipProvider>
+            <AnimationSection
+              animationAction={{
+                propName: "action",
+                prop: {
+                  id: "prop-rm-ui",
+                  instanceId: "anim-1",
+                  name: "action",
+                  type: "animationAction",
+                  value: action,
+                },
+                meta: {
+                  control: "animationAction",
+                  type: "animationAction",
+                  required: false,
+                },
+              }}
+              isAnimationEnabled={breakpointState.isAnimationEnabled}
+              selectedBreakpointId="reduced"
+              baseBreakpointId={breakpointState.baseBreakpointId}
+              isReducedMotionBreakpoint={
+                breakpointState.isReducedMotionBreakpoint
+              }
+              reducedMotionBreakpointIds={
+                breakpointState.reducedMotionBreakpointIds
+              }
+              onChange={onChange}
+            />
+          </TooltipProvider>
+        );
+      });
+
+    renderSection(initialAction);
+
+    // Unconfigured inline animation starts disabled on reduced; toggling enables it and keeps ["reduced", true]
+    const enableButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Enable animation at breakpoint"]'
+    );
+    expect(enableButton).not.toBeNull();
+    act(() => {
+      enableButton!.click();
+    });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][0].animations[0].enabled).toEqual([
+      ["reduced", true],
+    ]);
+
+    // Global Root animation with reduced variant starts enabled; toggling disables it with ["reduced", false]
+    const disableButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Disable animation at breakpoint"]'
+    );
+    expect(disableButton).not.toBeNull();
+    act(() => {
+      disableButton!.click();
+    });
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange.mock.calls[1][0].animations[1].enabled).toEqual([
+      ["reduced", false],
+    ]);
+
+    // Re-enabling Global Root animation removes ["reduced", false] back to undefined rather than persisting ["reduced", true]
+    renderSection(onChange.mock.calls[1][0]);
+    const reEnableButtons = container.querySelectorAll<HTMLButtonElement>(
+      'button[aria-label="Enable animation at breakpoint"]'
+    );
+    expect(reEnableButtons).toHaveLength(2);
+    act(() => {
+      reEnableButtons[1].click();
+    });
+    expect(onChange).toHaveBeenCalledTimes(3);
+    expect(onChange.mock.calls[2][0].animations[1].enabled).toBeUndefined();
+
+    // Adding Fade in while reduced breakpoint is selected creates enabled: [["base", false], ["reduced", true]]
+    const addButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Add animation"]'
+    );
+    expect(addButton).not.toBeNull();
+    act(() => {
+      addButton!.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, button: 0 })
+      );
+      addButton!.click();
+    });
+    await flushAnimationFrame();
+
+    const fadeInItem = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]')
+    ).find((item) => item.textContent?.trim() === "Fade in");
+    expect(fadeInItem).toBeDefined();
+    act(() => {
+      fadeInItem!.click();
+    });
+    expect(onChange).toHaveBeenCalledTimes(4);
+    const addedAnimation = onChange.mock.calls[3][0].animations.at(-1);
+    expect(addedAnimation?.name).toBe("Fade in");
+    expect(addedAnimation?.enabled).toEqual([
+      ["base", false],
+      ["reduced", true],
+    ]);
   });
 });

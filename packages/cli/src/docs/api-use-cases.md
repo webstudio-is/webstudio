@@ -719,6 +719,16 @@ Commands:
 - MCP tool: delete-keyframes {"names":["bounce"],"breakpoint":"mobile"}
 - MCP tool: delete-keyframes {"names":["bounce"]}
 - MCP tool: delete-keyframes {"names":["bounce"],"force":true}
+- MCP tool: create-breakpoint {"label":"Reduced motion","condition":"prefers-reduced-motion:reduce"}
+- MCP tool: update-styles {"updates":[{"instanceId":":root","breakpoint":"<reducedBreakpointId>","css":"@keyframes bounce { 0% { opacity: 0; } 100% { opacity: 1; } }"}]}
+- MCP tool: update-props {"updates":[{"instanceId":"<animationGroupId>","name":"action","type":"animationAction","value":{"type":"view","animations":[{"name":"Fade in","enabled":[["<baseBreakpointId>",false],["<reducedBreakpointId>",true]],"timing":{"fill":"backwards"},"keyframes":[{"offset":0,"styles":{"opacity":"0"}}]}]}}]}
+
+Notes:
+
+- Reduced motion: Animation Group entries are off by default under `prefers-reduced-motion: reduce` for duration, scroll, and view timelines. Do not assume automatic fade or motion-property stripping.
+- Check and reuse existing Global Root `@keyframes` with `list-keyframes` first.
+- For a reusable reduced-motion alternative, define a `@keyframes` variant for the existing animation name on a `prefers-reduced-motion:reduce` breakpoint with standard CSS in `update-styles`; it replaces that keyframe definition across all widths for both CSS and Animation Group.
+- For a one-off Animation Group alternative, use structured JSON in `update-props` (`type: "animationAction"`) with `enabled` set to `false` at Base and `true` at the reduced-motion breakpoint. An explicit `false` at the reduced-motion breakpoint always wins.
 
 ## Delete local styles
 

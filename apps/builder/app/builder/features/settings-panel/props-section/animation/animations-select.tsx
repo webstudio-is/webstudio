@@ -68,9 +68,13 @@ type AnimationsSelectProps = {
   onChange: ((value: unknown, isEphemeral: boolean) => void) &
     ((value: undefined, isEphemeral: true) => void);
   isAnimationEnabled: (
-    enabled: [breakpointId: string, enabled: boolean][] | undefined
+    enabled: [breakpointId: string, enabled: boolean][] | undefined,
+    keyframeName?: string
   ) => boolean | undefined;
   selectedBreakpointId: string;
+  baseBreakpointId?: string;
+  isReducedMotionBreakpoint?: boolean;
+  reducedMotionBreakpointIds?: ReadonlySet<string>;
 };
 
 const floatingPanelOffset = { alignmentAxis: -100 };
@@ -197,6 +201,9 @@ export const AnimationsSelect = ({
   onChange,
   isAnimationEnabled,
   selectedBreakpointId,
+  baseBreakpointId,
+  isReducedMotionBreakpoint = false,
+  reducedMotionBreakpointIds,
 }: AnimationsSelectProps) => {
   const [newAnimationHint, setNewAnimationHint] = useState<string | undefined>(
     undefined
@@ -256,10 +263,23 @@ export const AnimationsSelect = ({
                       <DropdownMenuItem
                         key={index}
                         onSelect={() => {
+                          const nextAnimation: typeof animation =
+                            isReducedMotionBreakpoint &&
+                            baseBreakpointId !== undefined &&
+                            baseBreakpointId !== selectedBreakpointId
+                              ? {
+                                  ...animation,
+                                  enabled: [
+                                    [baseBreakpointId, false],
+                                    [selectedBreakpointId, true],
+                                  ],
+                                }
+                              : animation;
                           handleChange(
                             {
                               ...value,
-                              animations: value.animations.concat(animation),
+                              animations:
+                                value.animations.concat(nextAnimation),
                             },
                             false
                           );
@@ -310,7 +330,9 @@ export const AnimationsSelect = ({
         <InteractiveListArrowFocus dragItemId={dragItemId}>
           <Grid ref={sortableRefCallback}>
             {value.animations.map((animation, index) => {
-              const isEnabled = isAnimationEnabled(animation.enabled) ?? true;
+              const isEnabled =
+                isAnimationEnabled(animation.enabled, animation.keyframeName) ??
+                true;
               const toggleEnabledLabel = isEnabled
                 ? "Disable animation at breakpoint"
                 : "Enable animation at breakpoint";
@@ -403,18 +425,42 @@ export const AnimationsSelect = ({
                             pressed={!isEnabled}
                             onPressedChange={() => {
                               const enabledMap = new Map(animation.enabled);
-                              enabledMap.set(selectedBreakpointId, !isEnabled);
+                              const nextEnabled = !isEnabled;
+                              if (nextEnabled) {
+                                const withoutCurrentMap = new Map(enabledMap);
+                                withoutCurrentMap.delete(selectedBreakpointId);
+                                const withoutCurrent = [...withoutCurrentMap];
+                                const implicitEnabled =
+                                  isAnimationEnabled(
+                                    withoutCurrent.length === 0
+                                      ? undefined
+                                      : withoutCurrent,
+                                    animation.keyframeName
+                                  ) ?? true;
+                                if (implicitEnabled === true) {
+                                  enabledMap.delete(selectedBreakpointId);
+                                } else {
+                                  enabledMap.set(selectedBreakpointId, true);
+                                }
+                              } else {
+                                enabledMap.set(selectedBreakpointId, false);
+                              }
 
                               const enabled = [...enabledMap];
+                              const shouldPruneEnabled = enabled.every(
+                                ([breakpointId, isBpEnabled]) =>
+                                  isBpEnabled &&
+                                  reducedMotionBreakpointIds?.has(
+                                    breakpointId
+                                  ) !== true
+                              );
 
                               const newAnimations = [...value.animations];
                               const newAnimation = {
                                 ...animation,
-                                enabled: enabled.every(
-                                  ([_, enabled]) => enabled
-                                )
+                                enabled: shouldPruneEnabled
                                   ? undefined
-                                  : [...enabledMap],
+                                  : enabled,
                               };
 
                               newAnimations[index] = newAnimation;

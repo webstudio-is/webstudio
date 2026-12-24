@@ -19,18 +19,30 @@ import {
 import {
   type AnimationAction,
   type AnimationActionScroll,
+  type Breakpoint,
   createAnimationActionInput,
+  type GlobalKeyframesMap,
   type InsetUnitValue,
   insetUnitValue,
   RANGE_UNITS,
 } from "@webstudio-is/sdk";
+import { matchMediaBreakpoints } from "@webstudio-is/sdk/runtime";
 import { parseCssValue } from "@webstudio-is/css-data";
 import {
   ArrowDownIcon,
   ArrowRightIcon,
   EllipsesIcon,
 } from "@webstudio-is/icons";
-import { toValue, type StyleValue } from "@webstudio-is/css-engine";
+import {
+  compareMedia,
+  isReducedMotionMediaCondition,
+  toValue,
+  type StyleValue,
+} from "@webstudio-is/css-engine";
+import {
+  doesBreakpointApplyTo,
+  isBaseWidthBreakpoint,
+} from "@webstudio-is/project-build/runtime";
 import {
   CssValueInput,
   type IntermediateStyleValue,
@@ -359,19 +371,94 @@ const AnimationConfigButton = forwardRef<
   );
 });
 
+export const createAnimationBreakpointState = ({
+  breakpoints,
+  selectedBreakpointId,
+  globalKeyframes,
+}: {
+  breakpoints: ReadonlyMap<string, Breakpoint>;
+  selectedBreakpointId: string | undefined;
+  globalKeyframes?: GlobalKeyframesMap;
+}) => {
+  const sortedBreakpoints = Array.from(breakpoints.values()).sort(compareMedia);
+  const reducedMotionBreakpointIds = new Set(
+    sortedBreakpoints
+      .filter((breakpoint) =>
+        isReducedMotionMediaCondition(breakpoint.condition)
+      )
+      .map((breakpoint) => breakpoint.id)
+  );
+  const baseBreakpointId = sortedBreakpoints.find(isBaseWidthBreakpoint)?.id;
+  const isReducedMotionBreakpoint =
+    selectedBreakpointId !== undefined &&
+    reducedMotionBreakpointIds.has(selectedBreakpointId);
+
+  const applicableBreakpointIds =
+    selectedBreakpointId === undefined
+      ? []
+      : sortedBreakpoints
+          .filter((breakpoint) =>
+            doesBreakpointApplyTo(
+              breakpoint.id,
+              selectedBreakpointId,
+              breakpoints
+            )
+          )
+          .map((breakpoint) => breakpoint.id);
+
+  const selectByBreakpoint = matchMediaBreakpoints(applicableBreakpointIds);
+  const selectByReducedMotion = matchMediaBreakpoints(
+    applicableBreakpointIds.filter((breakpointId) =>
+      reducedMotionBreakpointIds.has(breakpointId)
+    )
+  );
+
+  const isAnimationEnabled = (
+    enabled: [breakpointId: string, enabled: boolean][] | undefined,
+    keyframeName?: string
+  ): boolean | undefined => {
+    const resolved = selectByBreakpoint(enabled);
+    if (resolved === false) {
+      return false;
+    }
+    if (isReducedMotionBreakpoint) {
+      return (
+        selectByReducedMotion(enabled) === true ||
+        (keyframeName !== undefined &&
+          selectByReducedMotion(globalKeyframes?.[keyframeName]) !== undefined)
+      );
+    }
+    return resolved;
+  };
+
+  return {
+    baseBreakpointId,
+    isReducedMotionBreakpoint,
+    reducedMotionBreakpointIds,
+    isAnimationEnabled,
+  };
+};
+
 export const AnimationSection = ({
   animationAction: animationActionProp,
   onChange,
   isAnimationEnabled,
   selectedBreakpointId,
+  baseBreakpointId,
+  isReducedMotionBreakpoint = false,
+  reducedMotionBreakpointIds,
 }: {
   animationAction: PropAndMeta;
   onChange: ((value: undefined, isEphemeral: true) => void) &
     ((value: AnimationAction, isEphemeral: boolean) => void);
   isAnimationEnabled: (
-    enabled: [breakpointId: string, enabled: boolean][] | undefined
+    enabled: [breakpointId: string, enabled: boolean][] | undefined,
+    keyframeName?: string
   ) => boolean | undefined;
   selectedBreakpointId: string;
+  baseBreakpointId?: string;
+  isReducedMotionBreakpoint?: boolean;
+  reducedMotionBreakpointIds?: ReadonlySet<string>;
 }) => {
   const { prop } = animationActionProp;
 
@@ -443,6 +530,9 @@ export const AnimationSection = ({
           onChange={handleChange}
           isAnimationEnabled={isAnimationEnabled}
           selectedBreakpointId={selectedBreakpointId}
+          baseBreakpointId={baseBreakpointId}
+          isReducedMotionBreakpoint={isReducedMotionBreakpoint}
+          reducedMotionBreakpointIds={reducedMotionBreakpointIds}
         />
       </Grid>
     </Grid>

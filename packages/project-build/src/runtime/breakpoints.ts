@@ -1,5 +1,10 @@
 import { normalizeMediaCondition } from "@webstudio-is/css-data";
-import { compareMedia, equalMedia } from "@webstudio-is/css-engine";
+import {
+  compareMedia,
+  equalMedia,
+  evaluateReducedMotionMediaCondition,
+  isReducedMotionMediaCondition,
+} from "@webstudio-is/css-engine";
 import type { Breakpoint, Breakpoints } from "@webstudio-is/sdk";
 
 export const maxBreakpoints = 8;
@@ -49,10 +54,19 @@ export const doesBreakpointApplyTo = (
     return false;
   }
   if (defBp.condition !== undefined) {
-    return (
-      targetBp.condition !== undefined &&
+    if (targetBp.condition === undefined) {
+      return false;
+    }
+    if (
       normalizeMediaCondition(defBp.condition) ===
-        normalizeMediaCondition(targetBp.condition)
+      normalizeMediaCondition(targetBp.condition)
+    ) {
+      return true;
+    }
+    return (
+      evaluateReducedMotionMediaCondition(defBp.condition).kind ===
+        "reduce-unconditional" &&
+      isReducedMotionMediaCondition(targetBp.condition)
     );
   }
   if (targetBp.condition !== undefined) {

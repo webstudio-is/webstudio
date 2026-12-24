@@ -145,6 +145,17 @@ Animation Group timing supports direction, end delay, iteration start, and compo
 
 You can stack multiple animations on the same element by adding additional animations to your Animation Group. This enables complex, multi-step effects.
 
+## Reduced motion
+
+Animation Group entries are off by default when `prefers-reduced-motion: reduce` is active across duration, scroll, and view timelines. Webstudio does not automatically convert motion into a fade or strip movement properties.
+
+To provide a reduced-motion alternative, add a `(prefers-reduced-motion: reduce)` [breakpoint](../foundations/breakpoints.md#example-reduced-motion) and use either approach:
+
+- **Reusable alternative (Global Root `@keyframes`)** – Check existing Global Root `@keyframes` first, then define a reduced-motion `@keyframes` variant for the same animation name on **Global Root**. It replaces that keyframe definition across all widths for both CSS animations and Animation Group entries referencing it. See [CSS keyframes](../foundations/css-keyframes.md#reduced-motion).
+- **One-off alternative** – Select the reduced-motion breakpoint and add or enable an Animation Group entry for that breakpoint only (disabled on **Base**, enabled on the reduced-motion breakpoint).
+
+Explicitly disabling an Animation Group entry on the reduced-motion breakpoint always wins, even when a reduced-motion Global Root `@keyframes` variant exists.
+
 ## Helper animation components
 
 Animation Group is the controller for all animation helper components. Put regular instances directly inside an Animation Group when you want the group to animate those instances. Put these helper components directly inside an Animation Group when you need specialized behavior:
@@ -228,3 +239,4 @@ Beyond accessing Style Panel capabilities, this pattern offers another major adv
 - [Text Animation](text-animation.md) – Split text for character/word animations
 - [Video Animation](video-animation.md) – Control video playback with scroll
 - [Animations](../foundations/animations.md) – Animation concepts and workflows
+- [CSS keyframes](../foundations/css-keyframes.md) – Reusable Global Root `@keyframes` and reduced-motion variants

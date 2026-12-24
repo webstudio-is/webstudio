@@ -4,6 +4,7 @@ import {
   breakpointLimitWarning,
   breakpointPasteLimitWarning,
   buildMergedBreakpointIds,
+  doesBreakpointApplyTo,
   findClosestBreakpoint,
   groupBreakpoints,
   hasReachedBreakpointLimit,
@@ -177,5 +178,63 @@ describe("breakpoint grouping and matching", () => {
     );
     expect(merged.get("incoming-rm")).toBe("rm");
     expect(merged.get("incoming-ratio")).toBe("ratio");
+  });
+
+  test("doesBreakpointApplyTo inherits unconditional reduced-motion breakpoints into compound reduced-motion breakpoints without leaking into non-reduced or sibling compound breakpoints", () => {
+    const breakpoints: Breakpoints = new Map([
+      ["base", breakpoint("base")],
+      ["mobile", breakpoint("mobile", { maxWidth: 767 })],
+      [
+        "dark",
+        breakpoint("dark", { condition: "(prefers-color-scheme: dark)" }),
+      ],
+      [
+        "reduced",
+        breakpoint("reduced", { condition: "prefers-reduced-motion:reduce" }),
+      ],
+      [
+        "reduced-bool",
+        breakpoint("reduced-bool", { condition: "(prefers-reduced-motion)" }),
+      ],
+      [
+        "reduced-neg",
+        breakpoint("reduced-neg", {
+          condition: "not (prefers-reduced-motion: no-preference)",
+        }),
+      ],
+      [
+        "mobile-reduced",
+        breakpoint("mobile-reduced", {
+          condition: "(max-width: 767px) and (prefers-reduced-motion: reduce)",
+        }),
+      ],
+      [
+        "desktop-reduced",
+        breakpoint("desktop-reduced", {
+          condition: "(min-width: 1280px) and (prefers-reduced-motion: reduce)",
+        }),
+      ],
+    ]);
+
+    // Pure unconditional reduced-motion applies to compound reduced-motion breakpoints
+    expect(
+      doesBreakpointApplyTo("reduced", "mobile-reduced", breakpoints)
+    ).toBe(true);
+    expect(
+      doesBreakpointApplyTo("reduced-bool", "mobile-reduced", breakpoints)
+    ).toBe(true);
+    expect(
+      doesBreakpointApplyTo("reduced-neg", "desktop-reduced", breakpoints)
+    ).toBe(true);
+    // Does not leak into width or unrelated condition breakpoints
+    expect(doesBreakpointApplyTo("reduced", "mobile", breakpoints)).toBe(false);
+    expect(doesBreakpointApplyTo("reduced", "dark", breakpoints)).toBe(false);
+    // Sibling compound reduced-motion breakpoints do not apply to each other
+    expect(
+      doesBreakpointApplyTo("mobile-reduced", "desktop-reduced", breakpoints)
+    ).toBe(false);
+    expect(
+      doesBreakpointApplyTo("desktop-reduced", "reduced", breakpoints)
+    ).toBe(false);
   });
 });

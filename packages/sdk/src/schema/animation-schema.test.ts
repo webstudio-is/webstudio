@@ -498,11 +498,19 @@ test("collectGlobalRootAnimationKeyframes orders breakpoints by compareMedia, om
   ]);
 });
 
-test("toRuntimeBreakpoints normalizes bare feature conditions while preserving parenthesized, logical, media-list, and negated queries", () => {
+test("toRuntimeBreakpoints normalizes bare feature conditions and orders pure reduced-motion breakpoints after width breakpoints without adding extra fields", () => {
   const result = toRuntimeBreakpoints([
     { id: "mobile", maxWidth: 767 },
     { id: "bare-hover", condition: "hover:hover" },
     { id: "bare-rm", condition: "prefers-reduced-motion:reduce" },
+    {
+      id: "compound-rm",
+      condition: "(min-width: 768px) and (prefers-reduced-motion: reduce)",
+    },
+    {
+      id: "mixed-rm",
+      condition: "(prefers-reduced-motion: reduce), (min-width: 768px)",
+    },
     { id: "paren", condition: "(pointer: coarse)" },
     {
       id: "logical",
@@ -514,16 +522,136 @@ test("toRuntimeBreakpoints normalizes bare feature conditions while preserving p
   ]);
 
   expect(result[0]).toEqual({ id: "base" });
-  expect(result.at(-1)).toEqual({ id: "mobile", maxWidth: 767 });
-  const byId = new Map(result.map((bp) => [bp.id, bp.condition]));
-  expect(byId.get("bare-hover")).toBe("all and (hover:hover)");
-  expect(byId.get("bare-rm")).toBe("all and (prefers-reduced-motion:reduce)");
-  expect(byId.get("paren")).toBe("(pointer: coarse)");
-  expect(byId.get("logical")).toBe(
+  const ids = result.map((bp) => bp.id);
+  expect(ids.indexOf("mobile")).toBeLessThan(ids.indexOf("bare-rm"));
+  expect(ids.indexOf("bare-rm")).toBeLessThan(ids.indexOf("compound-rm"));
+  expect(ids.indexOf("mixed-rm")).toBeLessThan(ids.indexOf("mobile"));
+  const byId = new Map(result.map((bp) => [bp.id, bp]));
+  expect(byId.get("bare-hover")).toEqual({
+    id: "bare-hover",
+    condition: "all and (hover:hover)",
+  });
+  expect(byId.get("bare-rm")).toEqual({
+    id: "bare-rm",
+    condition: "all and (prefers-reduced-motion:reduce)",
+  });
+  expect(byId.get("compound-rm")).toEqual({
+    id: "compound-rm",
+    condition: "(min-width: 768px) and (prefers-reduced-motion: reduce)",
+  });
+  expect(byId.get("paren")?.condition).toBe("(pointer: coarse)");
+  expect(byId.get("logical")?.condition).toBe(
     "(prefers-color-scheme:dark) and (hover:hover)"
   );
-  expect(byId.get("list")).toBe("(hover: hover), (pointer: fine)");
-  expect(byId.get("negated")).toBe("not (hover: none)");
+  expect(byId.get("list")?.condition).toBe("(hover: hover), (pointer: fine)");
+  expect(byId.get("negated")?.condition).toBe("not (hover: none)");
+});
+
+test("collectGlobalRootAnimationKeyframes orders pure reduced-motion variants after width breakpoints and omits hidden ones", () => {
+  const breakpoints = new Map([
+    ["base", { id: "base", label: "Base" }],
+    ["mobile", { id: "mobile", label: "Mobile", maxWidth: 767 }],
+    [
+      "reduced",
+      {
+        id: "reduced",
+        label: "Reduced",
+        condition: "prefers-reduced-motion:reduce",
+      },
+    ],
+    [
+      "desktop-reduced",
+      {
+        id: "desktop-reduced",
+        label: "Desktop Reduced",
+        condition: "(min-width: 1280px) and (prefers-reduced-motion: reduce)",
+      },
+    ],
+    [
+      "hidden-reduced",
+      {
+        id: "hidden-reduced",
+        label: "Hidden Reduced",
+        condition: "(max-width: 480px) and (prefers-reduced-motion: reduce)",
+      },
+    ],
+  ]);
+  const styleSources = new Map([
+    ["root-local", { id: "root-local", type: "local" as const }],
+  ]);
+  const styleSourceSelections = new Map([
+    [
+      ROOT_INSTANCE_ID,
+      { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+    ],
+  ]);
+
+  const stop = (opacity: number) => ({
+    type: "keyframes" as const,
+    value: [
+      {
+        offset: 0,
+        styles: {
+          opacity: {
+            type: "unit" as const,
+            unit: "number" as const,
+            value: opacity,
+          },
+        },
+      },
+      {
+        offset: 1,
+        styles: {
+          opacity: { type: "unit" as const, unit: "number" as const, value: 1 },
+        },
+      },
+    ],
+  });
+
+  const result = collectGlobalRootAnimationKeyframes({
+    breakpoints,
+    styleSources,
+    styleSourceSelections,
+    styles: [
+      {
+        styleSourceId: "root-local",
+        breakpointId: "reduced",
+        property: "@keyframes hero",
+        value: stop(0.5),
+      },
+      {
+        styleSourceId: "root-local",
+        breakpointId: "desktop-reduced",
+        property: "@keyframes hero",
+        value: stop(0.75),
+      },
+      {
+        styleSourceId: "root-local",
+        breakpointId: "hidden-reduced",
+        property: "@keyframes hero",
+        value: { ...stop(0.9), hidden: true },
+      },
+      {
+        styleSourceId: "root-local",
+        breakpointId: "mobile",
+        property: "@keyframes hero",
+        value: stop(0.25),
+      },
+      {
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes hero",
+        value: stop(0),
+      },
+    ],
+  });
+
+  expect(result.hero.map(([bpId]) => bpId)).toEqual([
+    "base",
+    "mobile",
+    "reduced",
+    "desktop-reduced",
+  ]);
 });
 
 test("validates optional WAAPI timing direction, endDelay, iterationStart, composite and per-keyframe composite while preserving omitted defaults", () => {

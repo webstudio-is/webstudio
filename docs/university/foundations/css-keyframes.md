@@ -70,8 +70,10 @@ You can configure playback settings before choosing a keyframe name. In the **Na
 
 Webstudio suppresses CSS animations automatically under `prefers-reduced-motion: reduce` (`animation-name: none`) unless either:
 
-- the element or style source defines an explicit animation override on an unconditional `(prefers-reduced-motion: reduce)` [breakpoint](breakpoints.md), or
+- the element or style source defines an explicit animation override on an unconditional `(prefers-reduced-motion: reduce)` [breakpoint](breakpoints.md#example-reduced-motion), or
 - **Global Root** defines an unconditional `(prefers-reduced-motion: reduce)` `@keyframes` variant for every keyframe referenced by the element's `animation-name`.
+
+A reduced-motion `@keyframes` variant on **Global Root** replaces that keyframe name across all widths for both CSS `animation-name` and [Animation Group](../core-components/animation-group.md#reduced-motion) entries referencing it, unless an Animation Group entry is explicitly disabled on the reduced-motion breakpoint.
 
 ## Paste CSS and resolve conflicts
 

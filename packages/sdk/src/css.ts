@@ -8,6 +8,7 @@ import {
   hyphenateProperty,
   isAnimationProperty,
   isKeyframesProperty,
+  isReducedMotionMediaCondition,
   isStatelessKeyframesState,
   isValidKeyframesName,
   toValue,
@@ -181,6 +182,23 @@ export const convertKeyframesValueToAnimationKeyframes = (
   });
 };
 
+const sortRuntimeBreakpoints = <
+  T extends { minWidth?: number; maxWidth?: number; condition?: string },
+>(
+  breakpoints: Iterable<T>
+): T[] => {
+  const nonReducedMotion: T[] = [];
+  const reducedMotion: T[] = [];
+  for (const breakpoint of Array.from(breakpoints).sort(compareMedia)) {
+    if (isReducedMotionMediaCondition(breakpoint.condition)) {
+      reducedMotion.push(breakpoint);
+    } else {
+      nonReducedMotion.push(breakpoint);
+    }
+  }
+  return [...nonReducedMotion, ...reducedMotion];
+};
+
 export const collectGlobalRootAnimationKeyframes = ({
   styles,
   styleSources,
@@ -225,9 +243,9 @@ export const collectGlobalRootAnimationKeyframes = ({
       convertKeyframesValueToAnimationKeyframes(styleDecl.value)
     );
   }
-  const sortedBreakpointIds = Array.from(breakpoints.values())
-    .sort(compareMedia)
-    .map((breakpoint) => breakpoint.id);
+  const sortedBreakpointIds = sortRuntimeBreakpoints(breakpoints.values()).map(
+    (breakpoint) => breakpoint.id
+  );
   const result: Record<
     string,
     Array<readonly [breakpointId: string, keyframes: AnimationKeyframe[]]>
@@ -257,20 +275,18 @@ export const toRuntimeBreakpoints = (
     condition?: string;
   }>
 ) =>
-  Array.from(breakpoints)
-    .sort(compareMedia)
-    .map((breakpoint) => ({
-      id: breakpoint.id,
-      ...(breakpoint.minWidth !== undefined
-        ? { minWidth: breakpoint.minWidth }
-        : {}),
-      ...(breakpoint.maxWidth !== undefined
-        ? { maxWidth: breakpoint.maxWidth }
-        : {}),
-      ...(breakpoint.condition !== undefined
-        ? { condition: formatMediaRuleQuery(breakpoint.condition) }
-        : {}),
-    }));
+  sortRuntimeBreakpoints(breakpoints).map((breakpoint) => ({
+    id: breakpoint.id,
+    ...(breakpoint.minWidth !== undefined
+      ? { minWidth: breakpoint.minWidth }
+      : {}),
+    ...(breakpoint.maxWidth !== undefined
+      ? { maxWidth: breakpoint.maxWidth }
+      : {}),
+    ...(breakpoint.condition !== undefined
+      ? { condition: formatMediaRuleQuery(breakpoint.condition) }
+      : {}),
+  }));
 
 export const addFontRules = ({
   sheet,
