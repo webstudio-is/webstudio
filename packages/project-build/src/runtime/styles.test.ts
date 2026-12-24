@@ -186,6 +186,56 @@ describe("selected style declaration payloads", () => {
     });
   });
 
+  test("omits styleSources patch when the selected style source is already unchanged", () => {
+    const { payload } = createSelectedStyleDeclarationUpdatePayload({
+      updates: [
+        {
+          instanceId: "box",
+          styleSource: localStyleSource,
+          styleSourceId: localStyleSource.id,
+          breakpoint: "base",
+          property: "animation-name",
+          value: {
+            type: "layers",
+            value: [{ type: "unparsed", value: "fadeIn" }],
+          },
+        },
+      ],
+      styleSources: new Map([[localStyleSource.id, localStyleSource]]),
+      styleSourceSelections: [
+        { instanceId: "box", values: [localStyleSource.id] },
+      ],
+      styles: [],
+    });
+
+    expect(payload.some((change) => change.namespace === "styleSources")).toBe(
+      false
+    );
+    expect(
+      payload.some((change) => change.namespace === "styleSourceSelections")
+    ).toBe(false);
+    expect(payload).toEqual([
+      {
+        namespace: "styles",
+        patches: [
+          {
+            op: "add",
+            path: ["local-style-source:base:animationName:"],
+            value: {
+              styleSourceId: localStyleSource.id,
+              breakpointId: "base",
+              property: "animationName",
+              value: {
+                type: "layers",
+                value: [{ type: "unparsed", value: "fadeIn" }],
+              },
+            },
+          },
+        ],
+      },
+    ]);
+  });
+
   test("creates selected style source, selection, and declaration patches", () => {
     expect(
       createSelectedStyleDeclarationUpdatePayload({

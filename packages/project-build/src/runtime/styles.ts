@@ -3823,13 +3823,20 @@ export const createSelectedStyleDeclarationUpdatePayload = ({
   );
   for (const update of updates) {
     if (nextStyleSourceIds.has(update.styleSource.id) === false) {
-      const styleSourceExists =
-        styleSources.get(update.styleSource.id) !== undefined;
-      styleSourcePatches.push({
-        op: styleSourceExists ? ("replace" as const) : ("add" as const),
-        path: [update.styleSource.id],
-        value: update.styleSource,
-      });
+      const existingStyleSource = styleSources.get(update.styleSource.id);
+      if (existingStyleSource === undefined) {
+        styleSourcePatches.push({
+          op: "add" as const,
+          path: [update.styleSource.id],
+          value: update.styleSource,
+        });
+      } else if (deepEqual(existingStyleSource, update.styleSource) === false) {
+        styleSourcePatches.push({
+          op: "replace" as const,
+          path: [update.styleSource.id],
+          value: update.styleSource,
+        });
+      }
       nextStyleSourceIds.add(update.styleSource.id);
     }
 

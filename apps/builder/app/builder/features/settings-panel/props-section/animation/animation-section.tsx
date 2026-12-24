@@ -243,7 +243,14 @@ const AnimationConfig = ({
       </Grid>
 
       <Grid gap={1} align="center" columns={2}>
-        <FieldLabel description="Axis determines whether an animation progresses based on an element’s visibility along the horizontal or vertical direction.">
+        <FieldLabel
+          description="Axis determines whether an animation progresses based on an element’s visibility along the horizontal or vertical direction."
+          resettable={value.axis !== undefined}
+          onReset={() => {
+            const { axis: _removed, ...rest } = value;
+            onChange(rest, false);
+          }}
+        >
           Axis
         </FieldLabel>
         <ToggleGroup
@@ -275,8 +282,15 @@ const AnimationConfig = ({
 
       {value.type === "scroll" && (
         <Grid gap={1} align="center" columns={2}>
-          <FieldLabel description="The scroll source is the element whose scrolling behavior drives the animation's progress.">
-            Scroll Source
+          <FieldLabel
+            description="The scroll source is the element whose scrolling behavior drives the animation's progress."
+            resettable={value.source !== undefined}
+            onReset={() => {
+              const { source: _removed, ...rest } = value;
+              onChange(rest, false);
+            }}
+          >
+            Scroll source
           </FieldLabel>
           <Select
             options={animationSources}
@@ -293,7 +307,14 @@ const AnimationConfig = ({
 
       {value.type === "view" && (
         <Grid gap={1} align="center" columns={2}>
-          <FieldLabel description="The subject is the element whose visibility determines the animation’s progress.">
+          <FieldLabel
+            description="The subject is the element whose visibility determines the animation’s progress."
+            resettable={value.subject !== undefined}
+            onReset={() => {
+              const { subject: _removed, ...rest } = value;
+              onChange(rest, false);
+            }}
+          >
             Subject
           </FieldLabel>
           <SubjectSelect value={value} onChange={onChange} />
@@ -302,12 +323,26 @@ const AnimationConfig = ({
 
       {value.type === "view" && (
         <Grid gap={1} align={"center"} css={{ gridTemplateColumns: "1fr 1fr" }}>
-          <FieldLabel description={insetDescription}>
+          <FieldLabel
+            description={insetDescription}
+            resettable={value.insetStart !== undefined}
+            onReset={() => {
+              const { insetStart: _removed, ...rest } = value;
+              onChange(rest, false);
+            }}
+          >
             {value.axis === "inline" || value.axis === "x"
               ? "Left inset"
               : "Top inset"}
           </FieldLabel>
-          <FieldLabel description={insetDescription}>
+          <FieldLabel
+            description={insetDescription}
+            resettable={value.insetEnd !== undefined}
+            onReset={() => {
+              const { insetEnd: _removed, ...rest } = value;
+              onChange(rest, false);
+            }}
+          >
             {value.axis === "inline" || value.axis === "x"
               ? "Right inset"
               : "Bottom inset"}
@@ -460,32 +495,58 @@ export const AnimationSection = ({
     toast.error("Invalid animation schema.");
   };
 
+  const resetIsPinned = () => {
+    const { isPinned: _removed, ...rest } = value;
+    handleChange(rest, false);
+  };
+
+  const resetDebug = () => {
+    const { debug: _removed, ...rest } = value;
+    handleChange(rest, false);
+  };
+
   return (
     <Grid css={{ paddingBottom: theme.panel.paddingBlock }}>
       <Grid gap={2} css={{ padding: theme.panel.paddingInline }}>
         <Grid gap={2} align="center" css={{ gridTemplateColumns: "1fr auto" }}>
-          <FieldLabel description="Even if its off, you can preview the animation by selecting the item in the navigator.">
+          <FieldLabel
+            description="Even if its off, you can preview the animation by selecting the item in the navigator."
+            resettable={value.isPinned !== undefined}
+            onReset={resetIsPinned}
+          >
             Run on canvas
           </FieldLabel>
           <Tooltip content={value.isPinned ? "Off" : "On"}>
             <Switch
               checked={value.isPinned ?? false}
               onCheckedChange={(isPinned) => {
-                handleChange({ ...value, isPinned }, false);
+                if (isPinned) {
+                  handleChange({ ...value, isPinned }, false);
+                } else {
+                  resetIsPinned();
+                }
               }}
             />
           </Tooltip>
         </Grid>
 
         <Grid gap={2} align="center" css={{ gridTemplateColumns: "1fr auto" }}>
-          <FieldLabel description="Debug mode shows animation progress on canvas in design mode only.">
+          <FieldLabel
+            description="Debug mode shows animation progress on canvas in design mode only."
+            resettable={value.debug !== undefined}
+            onReset={resetDebug}
+          >
             Debug
           </FieldLabel>
           <Switch
             css={{ justifySelf: "end" }}
             checked={value.debug ?? false}
             onCheckedChange={(debug) => {
-              handleChange({ ...value, debug }, false);
+              if (debug) {
+                handleChange({ ...value, debug }, false);
+              } else {
+                resetDebug();
+              }
             }}
           />
         </Grid>

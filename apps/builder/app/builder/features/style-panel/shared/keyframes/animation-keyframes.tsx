@@ -14,6 +14,7 @@ import {
 import {
   Grid,
   Label,
+  ResettableLabel,
   Select,
   Tooltip,
   theme,
@@ -230,6 +231,59 @@ const Keyframe = ({
         ? undefined
         : toValue(handledCssEasingEntry[1]).trim()
       : value.easing;
+  const handleOffsetChange = (offset: number | undefined) => {
+    if (offset === undefined) {
+      const { offset: _removed, ...rest } = value;
+      onChange(rest, false);
+      return;
+    }
+    onChange({ ...value, offset }, false);
+  };
+  const handleEasingChange = (
+    easing: string | undefined,
+    isEphemeral: boolean
+  ) => {
+    if (easing === undefined && isEphemeral) {
+      onResetPreview();
+      return;
+    }
+    if (easingStorage === "style") {
+      if (easing === undefined && handledCssEasingEntry === undefined) {
+        return;
+      }
+      const nextStyles = withoutStyleEasing(value.styles);
+      if (easing !== undefined) {
+        nextStyles["animation-timing-function"] = parseCssValue(
+          "animation-timing-function",
+          easing
+        );
+      }
+      onChange({ ...value, styles: nextStyles }, isEphemeral);
+      return;
+    }
+    if (easing === undefined) {
+      const { easing: _removed, ...rest } = value;
+      onChange(rest, false);
+      return;
+    }
+    onChange({ ...value, easing }, isEphemeral);
+  };
+  const handleCompositeChange = (
+    composite: KeyframeCompositeOperation | undefined,
+    isEphemeral: boolean
+  ) => {
+    if (composite === undefined && isEphemeral) {
+      onResetPreview();
+      return;
+    }
+    const { composite: _removed, ...rest } = value;
+    onChange(
+      composite === undefined || composite === "auto"
+        ? rest
+        : { ...rest, composite },
+      isEphemeral
+    );
+  };
 
   return (
     <FloatingPanel
@@ -244,19 +298,39 @@ const Keyframe = ({
               paddingInline: theme.panel.paddingInline,
             }}
           >
-            <Label htmlFor={offsetId}>Offset</Label>
+            <ResettableLabel
+              htmlFor={offsetId}
+              color={value.offset !== undefined ? "local" : "default"}
+              resetDisabled={disabled}
+              onReset={
+                disabled || value.offset === undefined
+                  ? undefined
+                  : () => handleOffsetChange(undefined)
+              }
+            >
+              Offset
+            </ResettableLabel>
             <OffsetInput
               id={offsetId}
               value={value.offset}
               placeholder={offsetPlaceholder}
               disabled={disabled}
-              onChange={(offset) => {
-                onChange({ ...value, offset }, false);
-              }}
+              onChange={handleOffsetChange}
             />
             {showEasing && (
               <>
-                <Label htmlFor={easingId}>Easing</Label>
+                <ResettableLabel
+                  htmlFor={easingId}
+                  color={easingValue !== undefined ? "local" : "default"}
+                  resetDisabled={disabled}
+                  onReset={
+                    disabled || easingValue === undefined
+                      ? undefined
+                      : () => handleEasingChange(undefined, false)
+                  }
+                >
+                  Easing
+                </ResettableLabel>
                 <EasingInput
                   id={easingId}
                   aria-label="Easing"
@@ -266,41 +340,24 @@ const Keyframe = ({
                   }
                   disabled={disabled}
                   getAvailableUnitVariables={getAvailableUnitVariables}
-                  onChange={(easing, isEphemeral) => {
-                    if (easing === undefined && isEphemeral) {
-                      onResetPreview();
-                      return;
-                    }
-                    if (easingStorage === "style") {
-                      if (
-                        easing === undefined &&
-                        handledCssEasingEntry === undefined
-                      ) {
-                        return;
-                      }
-                      const nextStyles = withoutStyleEasing(value.styles);
-                      if (easing !== undefined) {
-                        nextStyles["animation-timing-function"] = parseCssValue(
-                          "animation-timing-function",
-                          easing
-                        );
-                      }
-                      onChange({ ...value, styles: nextStyles }, isEphemeral);
-                      return;
-                    }
-                    if (easing === undefined) {
-                      const { easing: _removed, ...rest } = value;
-                      onChange(rest, false);
-                      return;
-                    }
-                    onChange({ ...value, easing }, isEphemeral);
-                  }}
+                  onChange={handleEasingChange}
                 />
               </>
             )}
             {showComposite && (
               <>
-                <Label htmlFor={compositeId}>Composite</Label>
+                <ResettableLabel
+                  htmlFor={compositeId}
+                  color={value.composite !== undefined ? "local" : "default"}
+                  resetDisabled={disabled}
+                  onReset={
+                    disabled || value.composite === undefined
+                      ? undefined
+                      : () => handleCompositeChange(undefined, false)
+                  }
+                >
+                  Composite
+                </ResettableLabel>
                 <Select
                   id={compositeId}
                   aria-label="Composite"
@@ -308,22 +365,10 @@ const Keyframe = ({
                   options={keyframeCompositeOptions}
                   value={value.composite ?? "auto"}
                   onItemHighlight={(composite) => {
-                    if (composite === undefined) {
-                      onResetPreview();
-                      return;
-                    }
-                    const { composite: _removed, ...rest } = value;
-                    onChange(
-                      composite === "auto" ? rest : { ...rest, composite },
-                      true
-                    );
+                    handleCompositeChange(composite, true);
                   }}
                   onChange={(composite) => {
-                    const { composite: _removed, ...rest } = value;
-                    onChange(
-                      composite === "auto" ? rest : { ...rest, composite },
-                      false
-                    );
+                    handleCompositeChange(composite, false);
                   }}
                 />
               </>

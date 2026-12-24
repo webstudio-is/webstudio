@@ -352,10 +352,12 @@ describe("Animation Group keyframe easing UI", () => {
 
   test("AnimationSection persists unrelated edits through instances.updateProps on legacy saved actions with invalid untouched or final-stop easing", async () => {
     const { AnimationSection } = await import("./animation-section");
-    const { applyBuilderPatchTransactions } =
-      await import("@webstudio-is/project-build/state");
-    const { executeBuilderRuntimeOperation } =
-      await import("@webstudio-is/project-build/runtime");
+    const { applyBuilderPatchTransactions } = await import(
+      "@webstudio-is/project-build/state"
+    );
+    const { executeBuilderRuntimeOperation } = await import(
+      "@webstudio-is/project-build/runtime"
+    );
     const legacyAction = {
       type: "view" as const,
       isPinned: false,
@@ -1143,7 +1145,7 @@ describe("Animation Group keyframe easing UI", () => {
     });
   });
 
-  test("displays literal CSS and WAAPI values without capitalization across Fill Mode, Range, Type, and Scroll Source", async () => {
+  test("displays sentence-case labels and literal CSS and WAAPI values across Fill mode, Range, Type, and Scroll source", async () => {
     const { AnimationSection } = await import("./animation-section");
     container.style.width = "240px";
 
@@ -1175,6 +1177,13 @@ describe("Animation Group keyframe easing UI", () => {
         </TooltipProvider>
       );
     });
+
+    expect(container.textContent).toContain("Fill mode");
+    expect(container.textContent).toContain("Range end");
+    expect(container.textContent).toContain("Range start");
+    expect(container.textContent).not.toContain("Fill Mode");
+    expect(container.textContent).not.toContain("Range End");
+    expect(container.textContent).not.toContain("Range Start");
 
     const selectTriggers = Array.from(
       container.querySelectorAll<HTMLButtonElement>('button[role="combobox"]')
@@ -1277,6 +1286,8 @@ describe("Animation Group keyframe easing UI", () => {
       document.querySelectorAll<HTMLElement>('[role="dialog"]')
     ).find((dialog) => dialog.textContent?.includes("Advanced animation"));
     expect(configDialog).toBeDefined();
+    expect(configDialog!.textContent).toContain("Scroll source");
+    expect(configDialog!.textContent).not.toContain("Scroll Source");
     const configTriggers = Array.from(
       configDialog!.querySelectorAll<HTMLButtonElement>(
         'button[role="combobox"]'
@@ -1286,8 +1297,9 @@ describe("Animation Group keyframe easing UI", () => {
   });
 
   test("createAnimationBreakpointState isolates reduced-motion entries from width breakpoints, inherits nested reduce conditions, and respects explicit opt-out and Global Root variants", async () => {
-    const { createAnimationBreakpointState } =
-      await import("./animation-section");
+    const { createAnimationBreakpointState } = await import(
+      "./animation-section"
+    );
 
     const breakpoints = new Map([
       ["base", { id: "base", label: "Base" }],
@@ -1365,8 +1377,9 @@ describe("Animation Group keyframe easing UI", () => {
   });
 
   test("AnimationSection adds reduce-only entries when reduced-motion breakpoint is selected and preserves explicit reduced-motion eye toggles", async () => {
-    const { AnimationSection, createAnimationBreakpointState } =
-      await import("./animation-section");
+    const { AnimationSection, createAnimationBreakpointState } = await import(
+      "./animation-section"
+    );
 
     const breakpoints = new Map([
       ["base", { id: "base", label: "Base" }],
@@ -1662,5 +1675,415 @@ describe("Animation Group keyframe easing UI", () => {
         document.querySelectorAll<HTMLElement>('[role="dialog"]')
       ).some((dialog) => dialog.textContent?.includes("Hero reveal"))
     ).toBe(true);
+  });
+
+  test("marks explicitly set Animation Group optional fields and resets only the targeted field", async () => {
+    const { AnimationSection } = await import("./animation-section");
+
+    const findLabel = (rootEl: HTMLElement, text: string) => {
+      const trigger = Array.from(
+        rootEl.querySelectorAll<HTMLElement>("button, label")
+      ).find((el) => el.textContent?.trim() === text);
+      expect(trigger, `Expected label "${text}"`).toBeDefined();
+      return trigger!;
+    };
+    const isSet = (el: HTMLElement) =>
+      Array.from(el.classList).some((name) => name.includes("color-local"));
+    const resetLabel = (el: HTMLElement) => {
+      act(() => {
+        el.dispatchEvent(
+          new MouseEvent("click", { bubbles: true, altKey: true })
+        );
+      });
+    };
+    const makeActionProp = (value: AnimationAction) => ({
+      propName: "action",
+      prop: {
+        id: "prop-reset",
+        instanceId: "anim-1",
+        name: "action",
+        type: "animationAction" as const,
+        value,
+      },
+      meta: {
+        control: "animationAction" as const,
+        type: "animationAction" as const,
+        required: false,
+      },
+    });
+
+    // 1. Component-level settings (scroll + view, switches, legacy explicit false)
+    const actionChanges: AnimationAction[] = [];
+    const ControlledSection = ({ initial }: { initial: AnimationAction }) => {
+      const [action, setAction] = useState<AnimationAction>(initial);
+      return (
+        <TooltipProvider>
+          <AnimationSection
+            animationAction={makeActionProp(action)}
+            isAnimationEnabled={() => true}
+            selectedBreakpointId="base"
+            onChange={(next, isEphemeral) => {
+              if (!isEphemeral && next !== undefined) {
+                actionChanges.push(next);
+                setAction(next);
+              }
+            }}
+          />
+        </TooltipProvider>
+      );
+    };
+
+    const scrollAction: AnimationAction = {
+      type: "scroll",
+      axis: "x",
+      source: "root",
+      isPinned: true,
+      debug: true,
+      animations: [
+        {
+          name: "Scroll fade",
+          timing: { fill: "both" },
+          keyframes: [{ offset: 0, styles: {} }],
+        },
+      ],
+    };
+    act(() => {
+      root.render(<ControlledSection key="scroll" initial={scrollAction} />);
+    });
+    expect(isSet(findLabel(container, "Run on canvas"))).toBe(true);
+    expect(isSet(findLabel(container, "Debug"))).toBe(true);
+
+    // Toggling Run on canvas / Debug off removes the field so the label returns to default
+    const switches = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[role="switch"]')
+    );
+    act(() => {
+      switches[0].click();
+    });
+    expect(Object.hasOwn(actionChanges.at(-1)!, "isPinned")).toBe(false);
+    expect(isSet(findLabel(container, "Run on canvas"))).toBe(false);
+    expect(isSet(findLabel(container, "Debug"))).toBe(true);
+
+    act(() => {
+      switches[1].click();
+    });
+    expect(Object.hasOwn(actionChanges.at(-1)!, "debug")).toBe(false);
+    expect(isSet(findLabel(container, "Debug"))).toBe(false);
+
+    // Open Advanced animation popover: Type is required (not set), Axis & Scroll source are set
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Advanced transform options"]'
+        )!
+        .click();
+    });
+    await flushAnimationFrame();
+    const getConfigDialog = () =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>('[role="dialog"]')
+      ).find((dialog) => dialog.textContent?.includes("Advanced animation"))!;
+
+    expect(isSet(findLabel(getConfigDialog(), "Type"))).toBe(false);
+    expect(isSet(findLabel(getConfigDialog(), "Axis"))).toBe(true);
+    expect(isSet(findLabel(getConfigDialog(), "Scroll source"))).toBe(true);
+
+    resetLabel(findLabel(getConfigDialog(), "Scroll source"));
+    expect(actionChanges.at(-1)).toEqual({
+      type: "scroll",
+      axis: "x",
+      animations: scrollAction.animations,
+    });
+    expect(Object.hasOwn(actionChanges.at(-1)!, "source")).toBe(false);
+
+    // View mode: insetStart set, Subject/insetEnd omitted; legacy explicit false remains resettable
+    act(() => {
+      root.render(
+        <ControlledSection
+          key="view"
+          initial={{
+            type: "view",
+            axis: "x",
+            insetStart: { type: "unit", value: 10, unit: "px" },
+            isPinned: false,
+            debug: false,
+            animations: [],
+          }}
+        />
+      );
+    });
+    await flushAnimationFrame();
+    expect(isSet(findLabel(container, "Run on canvas"))).toBe(true);
+    expect(isSet(findLabel(container, "Debug"))).toBe(true);
+    resetLabel(findLabel(container, "Run on canvas"));
+    expect(Object.hasOwn(actionChanges.at(-1)!, "isPinned")).toBe(false);
+    expect(isSet(findLabel(container, "Run on canvas"))).toBe(false);
+    expect(isSet(findLabel(container, "Debug"))).toBe(true);
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Advanced transform options"]'
+        )!
+        .click();
+    });
+    await flushAnimationFrame();
+    expect(isSet(findLabel(getConfigDialog(), "Subject"))).toBe(false);
+    expect(isSet(findLabel(getConfigDialog(), "Left inset"))).toBe(true);
+    expect(isSet(findLabel(getConfigDialog(), "Right inset"))).toBe(false);
+    resetLabel(findLabel(getConfigDialog(), "Left inset"));
+    expect(Object.hasOwn(actionChanges.at(-1)!, "insetStart")).toBe(false);
+    expect(actionChanges.at(-1)!.axis).toBe("x");
+
+    // 2. Per-animation AnimationPanelContent + AnimationSettingsPopover (Name required, range reset)
+    const committed: (ScrollAnimation | ViewAnimation)[] = [];
+    const ControlledPanel = ({
+      initial,
+      withPopover = false,
+    }: {
+      initial: ScrollAnimation | ViewAnimation;
+      withPopover?: boolean;
+    }) => {
+      const [anim, setAnim] = useState<ScrollAnimation | ViewAnimation>(
+        initial
+      );
+      const handleAnimChange = (
+        next: ScrollAnimation | ViewAnimation | undefined,
+        isEphemeral: boolean
+      ) => {
+        if (!isEphemeral && next !== undefined) {
+          committed.push(next);
+          setAnim(next);
+        }
+      };
+      return (
+        <TooltipProvider>
+          {withPopover && (
+            <AnimationSettingsPopover
+              type="view"
+              value={anim}
+              onChange={handleAnimChange}
+            />
+          )}
+          <AnimationPanelContent
+            type="view"
+            value={anim}
+            onChange={handleAnimChange}
+          />
+        </TooltipProvider>
+      );
+    };
+
+    const baseAnim: ViewAnimation = {
+      name: "Fade",
+      keyframeName: "fadeIn",
+      timing: {
+        fill: "forwards",
+        easing: "ease-out",
+        rangeStart: ["cover", { type: "unit", value: 0, unit: "%" }],
+        rangeEnd: ["cover", { type: "unit", value: 100, unit: "%" }],
+        duration: { type: "unit", value: 400, unit: "ms" },
+        direction: "reverse",
+        composite: "add",
+      },
+      keyframes: [
+        { offset: 0, easing: "ease-in", composite: "add", styles: {} },
+        { offset: 1, styles: {} },
+      ],
+    };
+    act(() => {
+      root.render(
+        <ControlledPanel key="base" initial={baseAnim} withPopover />
+      );
+    });
+
+    expect(isSet(findLabel(container, "Name"))).toBe(false);
+    expect(isSet(findLabel(container, "Fill mode"))).toBe(true);
+    expect(isSet(findLabel(container, "Easing"))).toBe(true);
+    expect(isSet(findLabel(container, "Range end"))).toBe(true);
+    expect(isSet(findLabel(container, "Range start"))).toBe(true);
+    expect(isSet(findLabel(container, "Duration"))).toBe(true);
+    expect(isSet(findLabel(container, "Delay"))).toBe(false);
+    expect(isSet(findLabel(container, "Iterations"))).toBe(false);
+    expect(isSet(findLabel(container, "Keyframes"))).toBe(true);
+
+    // Alt+click on required Name does not mutate or delete name
+    resetLabel(findLabel(container, "Name"));
+    expect(committed).toHaveLength(0);
+
+    // Resetting Fill mode removes only timing.fill
+    resetLabel(findLabel(container, "Fill mode"));
+    expect(Object.hasOwn(committed.at(-1)!.timing, "fill")).toBe(false);
+    expect(committed.at(-1)!.timing.easing).toBe("ease-out");
+    expect(committed.at(-1)!.timing.duration).toEqual({
+      type: "unit",
+      value: 400,
+      unit: "ms",
+    });
+
+    // Resetting preset Range end / Range start deselects ToggleGroup without highlighting custom range
+    const getToggleGroups = () =>
+      Array.from(container.querySelectorAll<HTMLElement>('[role="group"]'));
+    expect(
+      getToggleGroups()[0].querySelector('[aria-checked="true"]')
+    ).not.toBeNull();
+    resetLabel(findLabel(container, "Range end"));
+    expect(
+      getToggleGroups()[0].querySelector('[aria-checked="true"]')
+    ).toBeNull();
+    expect(
+      getToggleGroups()[1].querySelector('[aria-checked="true"]')
+    ).not.toBeNull();
+    const comboboxTexts = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[role="combobox"]')
+    ).map((button) => button.textContent?.trim());
+    for (const rangeName of [
+      "entry",
+      "exit",
+      "contain",
+      "cover",
+      "entry-crossing",
+      "exit-crossing",
+    ]) {
+      expect(comboboxTexts).not.toContain(rangeName);
+    }
+    resetLabel(findLabel(container, "Range start"));
+    expect(
+      getToggleGroups()[1].querySelector('[aria-checked="true"]')
+    ).toBeNull();
+
+    // Resetting Keyframes clears only keyframeName while keeping timing + inline stops
+    resetLabel(findLabel(container, "Keyframes"));
+    expect(Object.hasOwn(committed.at(-1)!, "keyframeName")).toBe(false);
+    expect(committed.at(-1)!.timing.easing).toBe("ease-out");
+
+    // Popover: Direction & Composite set, End delay & Iteration start omitted
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Animation settings"]'
+        )!
+        .click();
+    });
+    await flushAnimationFrame();
+    const settingsDialog = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="dialog"]')
+    ).find((dialog) => dialog.textContent?.includes("Animation settings"))!;
+    expect(isSet(findLabel(settingsDialog, "Direction"))).toBe(true);
+    expect(isSet(findLabel(settingsDialog, "End delay"))).toBe(false);
+    expect(isSet(findLabel(settingsDialog, "Iteration start"))).toBe(false);
+    expect(isSet(findLabel(settingsDialog, "Composite"))).toBe(true);
+    resetLabel(findLabel(settingsDialog, "Direction"));
+    expect(Object.hasOwn(committed.at(-1)!.timing, "direction")).toBe(false);
+    expect(committed.at(-1)!.timing.composite).toBe("add");
+
+    // 3. Per-stop Keyframe controls (Offset, Easing, Composite) + custom range preserved
+    await clickStop("0%");
+    const stopDialog = getOpenKeyframeDialog()!;
+    expect(isSet(findLabel(stopDialog, "Offset"))).toBe(true);
+    expect(isSet(findLabel(stopDialog, "Easing"))).toBe(true);
+    expect(isSet(findLabel(stopDialog, "Composite"))).toBe(true);
+
+    resetLabel(findLabel(stopDialog, "Easing"));
+    expect(committed.at(-1)!.keyframes[0]).toEqual({
+      offset: 0,
+      composite: "add",
+      styles: {},
+    });
+    expect(Object.hasOwn(committed.at(-1)!.keyframes[0], "easing")).toBe(false);
+
+    resetLabel(findLabel(stopDialog, "Composite"));
+    expect(committed.at(-1)!.keyframes[0]).toEqual({
+      offset: 0,
+      styles: {},
+    });
+    expect(Object.hasOwn(committed.at(-1)!.keyframes[0], "composite")).toBe(
+      false
+    );
+
+    // Custom ranges open in custom mode, deselect on reset, and restore custom mode when re-applied while mounted (e.g. Undo)
+    const customRangeAnim: ViewAnimation = {
+      name: "Custom range",
+      timing: {
+        rangeStart: ["entry-crossing", { type: "unit", value: 0, unit: "%" }],
+        rangeEnd: ["exit-crossing", { type: "unit", value: 100, unit: "%" }],
+      },
+      keyframes: [{ offset: 0, styles: {} }],
+    };
+    const renderCustomRangePanel = (
+      animValue: ScrollAnimation | ViewAnimation
+    ) => {
+      act(() => {
+        root.render(
+          <TooltipProvider>
+            <AnimationPanelContent
+              key="custom-range"
+              type="view"
+              value={animValue}
+              onChange={(next, isEphemeral) => {
+                if (!isEphemeral && next !== undefined) {
+                  committed.push(next);
+                  renderCustomRangePanel(next);
+                }
+              }}
+            />
+          </TooltipProvider>
+        );
+      });
+    };
+    const getComboboxTexts = () =>
+      Array.from(
+        container.querySelectorAll<HTMLButtonElement>('button[role="combobox"]')
+      ).map((button) => button.textContent?.trim());
+
+    renderCustomRangePanel(customRangeAnim);
+    expect(
+      getToggleGroups()[0].querySelector('[aria-checked="true"]')
+    ).not.toBeNull();
+    expect(
+      getToggleGroups()[1].querySelector('[aria-checked="true"]')
+    ).not.toBeNull();
+    expect(getComboboxTexts()).toEqual(
+      expect.arrayContaining(["exit-crossing", "entry-crossing"])
+    );
+
+    resetLabel(findLabel(container, "Range end"));
+    resetLabel(findLabel(container, "Range start"));
+    expect(
+      getToggleGroups()[0].querySelector('[aria-checked="true"]')
+    ).toBeNull();
+    expect(
+      getToggleGroups()[1].querySelector('[aria-checked="true"]')
+    ).toBeNull();
+    expect(getComboboxTexts()).not.toContain("exit-crossing");
+    expect(getComboboxTexts()).not.toContain("entry-crossing");
+
+    // Re-apply custom range via controlled prop while AnimationPanelContent stays mounted
+    renderCustomRangePanel(customRangeAnim);
+    expect(
+      getToggleGroups()[0].querySelector('[aria-checked="true"]')
+    ).not.toBeNull();
+    expect(
+      getToggleGroups()[1].querySelector('[aria-checked="true"]')
+    ).not.toBeNull();
+    expect(getComboboxTexts()).toEqual(
+      expect.arrayContaining(["exit-crossing", "entry-crossing"])
+    );
+
+    // Clicking "Set custom range" while unset still opens the custom range editor
+    resetLabel(findLabel(container, "Range end"));
+    expect(
+      getToggleGroups()[0].querySelector('[aria-checked="true"]')
+    ).toBeNull();
+    const endButtons = Array.from(
+      getToggleGroups()[0].querySelectorAll<HTMLButtonElement>("button")
+    );
+    act(() => {
+      endButtons.at(-1)!.click();
+    });
+    expect(
+      getToggleGroups()[0].querySelector('[aria-checked="true"]')
+    ).not.toBeNull();
+    expect(getComboboxTexts()).toContain("entry");
   });
 });

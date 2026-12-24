@@ -117,23 +117,23 @@ Each animation can be customized using the following properties:
 
 #### **Timing**
 
-- **Range Start** and **Range End** – Define when the animation starts and stops, typically based on element position or scroll progress. See [Scroll-driven Animations](https://scroll-driven-animations.style/tools/view-timeline/ranges) for an interactive tool that explains the various options.
-  - **Entry** – Animates during the subject element entry (starts entering → fully visible)
-  - **Exit** – Animates during the subject element exit (starts exiting → fully hidden)
-  - **Contain** – Animates only while the subject element is fully in view (fully visible after entering → starts exiting)
-  - **Cover** – Animates entire time the subject element is visible (starts entering → ends after exiting)
-  - **Entry Crossing** – Animates as the subject element enters (leading edge → trailing edge enters view)
-  - **Exit Crossing** – Animates as the subject element exits (leading edge → trailing edge leaves view)
-- **Duration** – Setting a duration will play the animation when it enters the scrollport (taking into account Range Start and Inset), then animate for the duration and end. On the published site, the animation will play just once, but in the builder, it will play multiple times to aid in building. Because the duration dictates when the animation will end, the Range End field will be disabled.
-- **Fill Mode** – Controls how an element appears before and after the animation:
-  - **None** – Only displays its animation styles _during_ the animation.
-  - **Forwards** – The animation transitions from the **canvas styles → animation styles**. Preferred for "_out_" animations.
-  - **Backwards** – The animation transitions from the **animation styles → canvas styles**. Preferred for "_in_" animations. For example, the opacity is "1" by default on the canvas so to fade it in, you'd set "0" in the animation. It then transitions from the animation style (0) to the canvas style (1).
-  - **Both** – Combines "Forwards" and "Backwards," transitioning smoothly before and after animation.
+- **Range start** and **Range end** – Define when the animation starts and stops, typically based on element position or scroll progress. See [Scroll-driven Animations](https://scroll-driven-animations.style/tools/view-timeline/ranges) for an interactive tool that explains the various options.
+  - `entry` – Animates during the subject element entry (starts entering → fully visible)
+  - `exit` – Animates during the subject element exit (starts exiting → fully hidden)
+  - `contain` – Animates only while the subject element is fully in view (fully visible after entering → starts exiting)
+  - `cover` – Animates entire time the subject element is visible (starts entering → ends after exiting)
+  - `entry-crossing` – Animates as the subject element enters (leading edge → trailing edge enters view)
+  - `exit-crossing` – Animates as the subject element exits (leading edge → trailing edge leaves view)
+- **Duration** – Setting a duration will play the animation when it enters the scrollport (taking into account Range start and Inset), then animate for the duration and end. On the published site, the animation will play just once, but in the builder, it will play multiple times to aid in building. Because the duration dictates when the animation will end, the Range end field will be disabled.
+- **Fill mode** – Controls how an element appears before and after the animation:
+  - `none` – Only displays its animation styles _during_ the animation.
+  - `forwards` – The animation transitions from the **canvas styles → animation styles**. Preferred for "_out_" animations.
+  - `backwards` – The animation transitions from the **animation styles → canvas styles**. Preferred for "_in_" animations. For example, the opacity is "1" by default on the canvas so to fade it in, you'd set "0" in the animation. It then transitions from the animation style (0) to the canvas style (1).
+  - `both` – Combines `forwards` and `backwards`, transitioning smoothly before and after animation.
 - **Easing** – Defines the speed curve of the animation:
-  - **Linear** – Moves at a constant speed.
-  - **Ease-In** – Starts slow, then accelerates.
-  - **Ease-Out** – Starts fast, then decelerates.
+  - `linear` – Moves at a constant speed.
+  - `ease-in` – Starts slow, then accelerates.
+  - `ease-out` – Starts fast, then decelerates.
 
 #### **Keyframes**
 

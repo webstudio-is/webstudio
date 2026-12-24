@@ -1658,4 +1658,64 @@ describe("Keyframes shared component", () => {
       )
     ).toBeNull();
   });
+
+  test("marks explicit CSS keyframe Offset/Easing labels and resets only the targeted field", async () => {
+    const committed: AnimationKeyframe[][] = [];
+    const container = renderInTooltip(
+      <Keyframes
+        showEasing
+        easingStorage="style"
+        value={[
+          {
+            offset: 0,
+            styles: {
+              "animation-timing-function": {
+                type: "keyword",
+                value: "ease-in",
+              },
+              opacity: { type: "unit", value: 0, unit: "number" },
+            },
+          },
+          { offset: 1, styles: {} },
+        ]}
+        getCssVars={() => new Map()}
+        getAvailableVariables={() => []}
+        getAvailableUnitVariables={() => []}
+        onChange={(next, isEphemeral) => {
+          if (!isEphemeral && next !== undefined) {
+            committed.push(next);
+          }
+        }}
+      />
+    );
+
+    await openKeyframeDialog(container, 0);
+    const findLabel = (text: string) =>
+      Array.from(
+        document.body.querySelectorAll<HTMLElement>("label, button")
+      ).find((el) => el.textContent?.trim() === text)!;
+
+    const easingLabel = findLabel("Easing");
+    const offsetLabel = findLabel("Offset");
+    expect(
+      Array.from(easingLabel.classList).some((name) =>
+        name.includes("color-local")
+      )
+    ).toBe(true);
+    expect(
+      Array.from(offsetLabel.classList).some((name) =>
+        name.includes("color-local")
+      )
+    ).toBe(true);
+
+    act(() => {
+      easingLabel.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, altKey: true })
+      );
+    });
+    expect(committed.at(-1)?.[0]).toEqual({
+      offset: 0,
+      styles: { opacity: { type: "unit", value: 0, unit: "number" } },
+    });
+  });
 });

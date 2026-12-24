@@ -11,7 +11,6 @@ import {
   Grid,
   IconButton,
   InputField,
-  Label,
   PanelContent,
   ScrollArea,
   Select,
@@ -283,24 +282,11 @@ const createAnimationChangeHandler = (
   };
 };
 
-export const AnimationSettingsPopover = ({
-  type,
-  value,
-  onChange,
-}: AnimationPanelContentProps) => {
-  const directionId = useId();
-  const endDelayId = useId();
-  const iterationStartId = useId();
-  const compositeId = useId();
-  const isEndDelayEnabled =
-    value.timing.duration !== undefined &&
-    (value.timing.duration.type !== "unit" ||
-      Number.isFinite(value.timing.duration.value));
-  const handleChange = createAnimationChangeHandler(type, onChange);
-
-  const updateTimingField = <
-    Key extends "direction" | "endDelay" | "iterationStart" | "composite",
-  >(
+const createTimingFieldUpdater = (
+  value: ScrollAnimation | ViewAnimation,
+  handleChange: (rawValue: unknown, isEphemeral: boolean) => void
+) => {
+  return <Key extends keyof (ScrollAnimation | ViewAnimation)["timing"]>(
     key: Key,
     nextValue: (ScrollAnimation | ViewAnimation)["timing"][Key] | undefined,
     isEphemeral: boolean
@@ -320,6 +306,23 @@ export const AnimationSettingsPopover = ({
       isEphemeral
     );
   };
+};
+
+export const AnimationSettingsPopover = ({
+  type,
+  value,
+  onChange,
+}: AnimationPanelContentProps) => {
+  const directionId = useId();
+  const endDelayId = useId();
+  const iterationStartId = useId();
+  const compositeId = useId();
+  const isEndDelayEnabled =
+    value.timing.duration !== undefined &&
+    (value.timing.duration.type !== "unit" ||
+      Number.isFinite(value.timing.duration.value));
+  const handleChange = createAnimationChangeHandler(type, onChange);
+  const updateTimingField = createTimingFieldUpdater(value, handleChange);
 
   const resetSettings = () => {
     const {
@@ -339,7 +342,13 @@ export const AnimationSettingsPopover = ({
       content={
         <PanelContent as={Grid} gap={2}>
           <Grid gap={1} align="center" columns={2}>
-            <Label htmlFor={directionId}>Direction</Label>
+            <FieldLabel
+              htmlFor={directionId}
+              resettable={value.timing.direction !== undefined}
+              onReset={() => updateTimingField("direction", undefined, false)}
+            >
+              Direction
+            </FieldLabel>
             <Select
               id={directionId}
               aria-label="Direction"
@@ -367,7 +376,12 @@ export const AnimationSettingsPopover = ({
           </Grid>
 
           <Grid gap={1} align="center" columns={2}>
-            <FieldLabel htmlFor={endDelayId} description="Requires a duration.">
+            <FieldLabel
+              htmlFor={endDelayId}
+              description="Requires a duration."
+              resettable={value.timing.endDelay !== undefined}
+              onReset={() => updateTimingField("endDelay", undefined, false)}
+            >
               End delay
             </FieldLabel>
             <DurationInput
@@ -383,7 +397,15 @@ export const AnimationSettingsPopover = ({
           </Grid>
 
           <Grid gap={1} align="center" columns={2}>
-            <Label htmlFor={iterationStartId}>Iteration start</Label>
+            <FieldLabel
+              htmlFor={iterationStartId}
+              resettable={value.timing.iterationStart !== undefined}
+              onReset={() =>
+                updateTimingField("iterationStart", undefined, false)
+              }
+            >
+              Iteration start
+            </FieldLabel>
             <IterationStartInput
               id={iterationStartId}
               value={value.timing.iterationStart}
@@ -398,7 +420,13 @@ export const AnimationSettingsPopover = ({
           </Grid>
 
           <Grid gap={1} align="center" columns={2}>
-            <Label htmlFor={compositeId}>Composite</Label>
+            <FieldLabel
+              htmlFor={compositeId}
+              resettable={value.timing.composite !== undefined}
+              onReset={() => updateTimingField("composite", undefined, false)}
+            >
+              Composite
+            </FieldLabel>
             <Select
               id={compositeId}
               aria-label="Composite"
@@ -448,8 +476,8 @@ const IterationsInput = ({
     value === undefined
       ? { type: "unit", value: 1, unit: "number" }
       : value === "infinite"
-        ? { type: "keyword", value: "infinite" }
-        : { type: "unit", value, unit: "number" };
+      ? { type: "keyword", value: "infinite" }
+      : { type: "unit", value, unit: "number" };
 
   return (
     <ValidatedCssValueInput
@@ -610,13 +638,17 @@ export const AnimationPanelContent = ({
     isRangeEqual(range, value.timing.rangeEnd)
   ) ?? [undefined, undefined, undefined];
 
-  const [isAdvancedRangeStart, setIsAdvancedRangeStart] = useState(
-    () => startRangeValue === undefined
-  );
+  const [isAdvancedRangeStart, setIsAdvancedRangeStart] = useState(false);
 
-  const [isAdvancedRangeEnd, setIsAdvancedRangeEnd] = useState(
-    () => endRangeValue === undefined
-  );
+  const [isAdvancedRangeEnd, setIsAdvancedRangeEnd] = useState(false);
+
+  const showAdvancedRangeStart =
+    isAdvancedRangeStart ||
+    (value.timing.rangeStart !== undefined && startRangeValue === undefined);
+
+  const showAdvancedRangeEnd =
+    isAdvancedRangeEnd ||
+    (value.timing.rangeEnd !== undefined && endRangeValue === undefined);
 
   const isScrollAnimation = type === "scroll";
 
@@ -631,6 +663,11 @@ export const AnimationPanelContent = ({
   const isIterationsEnabled = value.timing.duration !== undefined;
 
   const handleChange = createAnimationChangeHandler(type, onChange);
+  const updateTimingField = createTimingFieldUpdater(value, handleChange);
+  const clearKeyframeName = () => {
+    const { keyframeName: _removed, ...rest } = value;
+    handleChange(rest, false);
+  };
 
   // Flex is used to allow the Keyframes to overflow without setting
   // gridTemplateRows: auto auto 1fr
@@ -674,10 +711,18 @@ export const AnimationPanelContent = ({
           flexShrink: 0,
         }}
       >
-        <FieldLabel description="Controls how styles apply before and after the animation">
-          Fill Mode
+        <FieldLabel
+          description="Controls how styles apply before and after the animation"
+          resettable={value.timing.fill !== undefined}
+          onReset={() => updateTimingField("fill", undefined, false)}
+        >
+          Fill mode
         </FieldLabel>
-        <FieldLabel description="Controls how fast the animation moves at different times">
+        <FieldLabel
+          description="Controls how fast the animation moves at different times"
+          resettable={value.timing.easing !== undefined}
+          onReset={() => updateTimingField("easing", undefined, false)}
+        >
           Easing
         </FieldLabel>
 
@@ -690,16 +735,7 @@ export const AnimationPanelContent = ({
               return;
             }
 
-            handleChange(
-              {
-                ...value,
-                timing: {
-                  ...value.timing,
-                  fill: fillModeName,
-                },
-              },
-              true
-            );
+            updateTimingField("fill", fillModeName, true);
           }}
           getDescription={(fillModeName: string) => (
             <Box
@@ -715,49 +751,14 @@ export const AnimationPanelContent = ({
             </Box>
           )}
           onChange={(fillModeName) => {
-            handleChange(
-              {
-                ...value,
-                timing: {
-                  ...value.timing,
-                  fill: fillModeName,
-                },
-              },
-              false
-            );
+            updateTimingField("fill", fillModeName, false);
           }}
         />
         <EasingInput
           value={value.timing.easing}
           defaultValue="linear"
           onChange={(easing, isEphemeral) => {
-            if (easing === undefined && isEphemeral) {
-              handleChange(undefined, true);
-              return;
-            }
-
-            if (easing === undefined) {
-              const { easing: _removed, ...restTiming } = value.timing;
-              handleChange(
-                {
-                  ...value,
-                  timing: restTiming,
-                },
-                isEphemeral
-              );
-              return;
-            }
-
-            handleChange(
-              {
-                ...value,
-                timing: {
-                  ...value.timing,
-                  easing,
-                },
-              },
-              isEphemeral
-            );
+            updateTimingField("easing", easing, isEphemeral);
           }}
         />
       </Grid>
@@ -770,14 +771,19 @@ export const AnimationPanelContent = ({
           gap={2}
           align={"center"}
         >
-          <FieldLabel description="When the animation ends, based on how much of the subject is visible">
-            Range End
+          <FieldLabel
+            description="When the animation ends, based on how much of the subject is visible"
+            resettable={value.timing.rangeEnd !== undefined}
+            onReset={() => {
+              setIsAdvancedRangeEnd(false);
+              updateTimingField("rangeEnd", undefined, false);
+            }}
+          >
+            Range end
           </FieldLabel>
           {!isScrollAnimation && (
             <ToggleGroup
-              value={
-                isAdvancedRangeEnd ? "advanced" : (endRangeValue ?? "advanced")
-              }
+              value={showAdvancedRangeEnd ? "advanced" : endRangeValue ?? ""}
               type="single"
             >
               {simplifiedEndRanges.map(
@@ -790,7 +796,7 @@ export const AnimationPanelContent = ({
                     <ToggleGroupButton
                       disabled={
                         !isRangeEndEnabled ||
-                        (!isAdvancedRangeStart && index < startRangeIndex)
+                        (!showAdvancedRangeStart && index < startRangeIndex)
                       }
                       value={toggleValue}
                       onClick={() => {
@@ -827,7 +833,7 @@ export const AnimationPanelContent = ({
               </Tooltip>
             </ToggleGroup>
           )}
-          {(isScrollAnimation || isAdvancedRangeEnd) && (
+          {(isScrollAnimation || showAdvancedRangeEnd) && (
             <Grid
               css={{
                 gridColumn: "2 / -1",
@@ -926,16 +932,21 @@ export const AnimationPanelContent = ({
             </Grid>
           )}
 
-          <FieldLabel description="When the animation begins, based on how much of the subject is visible">
-            Range Start
+          <FieldLabel
+            description="When the animation begins, based on how much of the subject is visible"
+            resettable={value.timing.rangeStart !== undefined}
+            onReset={() => {
+              setIsAdvancedRangeStart(false);
+              updateTimingField("rangeStart", undefined, false);
+            }}
+          >
+            Range start
           </FieldLabel>
 
           {!isScrollAnimation && (
             <ToggleGroup
               value={
-                isAdvancedRangeStart
-                  ? "advanced"
-                  : (startRangeValue ?? "advanced")
+                showAdvancedRangeStart ? "advanced" : startRangeValue ?? ""
               }
               type="single"
             >
@@ -988,7 +999,7 @@ export const AnimationPanelContent = ({
             </ToggleGroup>
           )}
 
-          {(isScrollAnimation || isAdvancedRangeStart) && (
+          {(isScrollAnimation || showAdvancedRangeStart) && (
             <Grid
               css={{
                 gridColumn: "2 / -1",
@@ -1089,80 +1100,50 @@ export const AnimationPanelContent = ({
         </Grid>
         <Grid gap="2" columns="3">
           <Box>
-            <FieldLabel description="Sets a fixed duration instead of using range end.">
+            <FieldLabel
+              description="Sets a fixed duration instead of using range end."
+              resettable={value.timing.duration !== undefined}
+              onReset={() => updateTimingField("duration", undefined, false)}
+            >
               Duration
             </FieldLabel>
             <DurationInput
               value={value.timing.duration}
               onChange={(duration, isEphemeral) => {
-                if (duration === undefined && isEphemeral) {
-                  handleChange(undefined, true);
-                  return;
-                }
-
-                handleChange(
-                  {
-                    ...value,
-                    timing: {
-                      ...value.timing,
-                      duration,
-                    },
-                  },
-                  isEphemeral
-                );
+                updateTimingField("duration", duration, isEphemeral);
               }}
             />
           </Box>
 
           <Box>
-            <FieldLabel description="Sets a fixed delay before the animation starts instead of using range start.">
+            <FieldLabel
+              description="Sets a fixed delay before the animation starts instead of using range start."
+              resettable={value.timing.delay !== undefined}
+              onReset={() => updateTimingField("delay", undefined, false)}
+            >
               Delay
             </FieldLabel>
             <DurationInput
               value={value.timing.delay}
               onChange={(delay, isEphemeral) => {
-                if (delay === undefined && isEphemeral) {
-                  handleChange(undefined, true);
-                  return;
-                }
-
-                handleChange(
-                  {
-                    ...value,
-                    timing: {
-                      ...value.timing,
-                      delay,
-                    },
-                  },
-                  isEphemeral
-                );
+                updateTimingField("delay", delay, isEphemeral);
               }}
             />
           </Box>
 
           <Box>
-            <FieldLabel description="Number of times the animation should repeat. Use 'infinite' for continuous loop. Requires duration to be set.">
+            <FieldLabel
+              description="Number of times the animation should repeat. Use 'infinite' for continuous loop. Requires duration to be set."
+              resettable={value.timing.iterations !== undefined}
+              onReset={() => updateTimingField("iterations", undefined, false)}
+            >
               Iterations
             </FieldLabel>
             <IterationsInput
               disabled={!isIterationsEnabled}
               value={value.timing.iterations}
               onChange={(iterations, isEphemeral) => {
-                if (iterations === undefined && isEphemeral) {
-                  handleChange(undefined, true);
-                  return;
-                }
-
-                handleChange(
-                  {
-                    ...value,
-                    timing: {
-                      ...value.timing,
-                      iterations,
-                    },
-                  },
-                  isEphemeral
-                );
+                updateTimingField("iterations", iterations, isEphemeral);
               }}
             />
           </Box>
@@ -1177,7 +1158,11 @@ export const AnimationPanelContent = ({
           gridTemplateColumns: "1fr 1fr",
         }}
       >
-        <FieldLabel description={propertyDescriptions.animationName}>
+        <FieldLabel
+          description={propertyDescriptions.animationName}
+          resettable={value.keyframeName !== undefined}
+          onReset={clearKeyframeName}
+        >
           Keyframes
         </FieldLabel>
         <AnimationNameControl
@@ -1185,10 +1170,7 @@ export const AnimationPanelContent = ({
           onSelectName={(keyframeName) => {
             handleChange({ ...value, keyframeName }, false);
           }}
-          onClearName={() => {
-            const { keyframeName: _removed, ...rest } = value;
-            handleChange(rest, false);
-          }}
+          onClearName={clearKeyframeName}
         />
       </Grid>
 

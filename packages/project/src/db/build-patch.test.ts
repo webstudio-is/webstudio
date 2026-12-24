@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { Asset, Prop, Instance } from "@webstudio-is/sdk";
+import type { Asset, Prop, Instance, StyleDecl } from "@webstudio-is/sdk";
 import { migrateCodeTextContentMutable } from "@webstudio-is/project-migrations";
 import type { Database } from "@webstudio-is/postgrest/index.server";
 import {
@@ -16,6 +16,7 @@ import {
   parsePages,
   parseData,
 } from "@webstudio-is/project-build/persistence";
+import { updateSelectedStyleDeclarations } from "@webstudio-is/project-build/runtime";
 import {
   patchBuild,
   patchLoadedBuild,
@@ -2573,6 +2574,138 @@ describe("patchBuild", () => {
       ],
     });
     expect(wholeMapStyles).toEqual({
+      status: "error",
+      errors: "Global keyframes can only be defined on Global Root",
+    });
+  });
+
+  test("allows animation-name-only update on an existing style source with pre-existing invalid non-root @keyframes while still rejecting newly-added non-root @keyframes", async () => {
+    const legacyNonRootKeyframe: StyleDecl = {
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "@keyframes legacySpin",
+      value: {
+        type: "keyframes",
+        value: [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+          },
+        ],
+      },
+    };
+    const rootFade: StyleDecl = {
+      styleSourceId: "root-local",
+      breakpointId: "base",
+      property: "@keyframes fade",
+      value: legacyNonRootKeyframe.value,
+    };
+    const existingAnimationName: StyleDecl = {
+      styleSourceId: "box-local",
+      breakpointId: "base",
+      property: "animationName",
+      value: {
+        type: "layers",
+        value: [{ type: "unparsed", value: "fade" }],
+      },
+    };
+    const styleSourcesMap = new Map([
+      ["root-local", { id: "root-local", type: "local" as const }],
+      ["box-local", { id: "box-local", type: "local" as const }],
+    ]);
+    const styleSourceSelectionsMap = new Map([
+      [":root", { instanceId: ":root", values: ["root-local"] }],
+      ["box-1", { instanceId: "box-1", values: ["box-local"] }],
+    ]);
+    const stylesMap = new Map<string, StyleDecl>([
+      ["root-local:base:@keyframes fade:", rootFade],
+      ["box-local:base:@keyframes legacySpin:", legacyNonRootKeyframe],
+      ["box-local:base:animationName:", existingAnimationName],
+    ]);
+    const buildWithLegacyNonRootKeyframe = {
+      ...buildRow,
+      styleSources: JSON.stringify(Array.from(styleSourcesMap.values())),
+      styleSourceSelections: JSON.stringify(
+        Array.from(styleSourceSelectionsMap.values())
+      ),
+      styles: JSON.stringify(Array.from(stylesMap.values())),
+    };
+    const loadAssets = async () => ({
+      assets: [],
+      changedAssetIds: new Set<string>(),
+    });
+
+    const mutation = updateSelectedStyleDeclarations(
+      {
+        breakpoints: new Map([["base", { id: "base", label: "Base" }]]),
+        instances: new Map([
+          [
+            "box-1",
+            {
+              type: "instance",
+              id: "box-1",
+              component: "Box",
+              children: [],
+            },
+          ],
+        ]),
+        styleSources: styleSourcesMap,
+        styleSourceSelections: styleSourceSelectionsMap,
+        styles: stylesMap,
+      },
+      {
+        updates: [
+          {
+            instanceId: "box-1",
+            styleSourceId: "box-local",
+            breakpoint: "base",
+            property: "animationName",
+            value: {
+              type: "layers",
+              value: [{ type: "unparsed", value: "slideUp" }],
+            },
+          },
+        ],
+      }
+    );
+
+    const animationNameUpdate = await createBuildPatchUpdate({
+      loadAssets,
+      build: buildWithLegacyNonRootKeyframe,
+      clientVersion: 3,
+      transactions: [transaction({ payload: mutation.payload })],
+    });
+    expect(animationNameUpdate.status).toBe("ok");
+
+    const newNonRootKeyframe = await createBuildPatchUpdate({
+      loadAssets,
+      build: buildWithLegacyNonRootKeyframe,
+      clientVersion: 3,
+      transactions: [
+        transaction({
+          payload: [
+            {
+              namespace: "styles",
+              patches: [
+                {
+                  op: "add",
+                  path: ["box-local:base:@keyframes newSpin:"],
+                  value: {
+                    ...legacyNonRootKeyframe,
+                    property: "@keyframes newSpin",
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    });
+    expect(newNonRootKeyframe).toEqual({
       status: "error",
       errors: "Global keyframes can only be defined on Global Root",
     });
