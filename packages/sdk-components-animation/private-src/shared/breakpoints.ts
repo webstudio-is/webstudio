@@ -2,6 +2,32 @@ import { useEffect, useMemo, useState } from "react";
 import { shallowEqual } from "shallow-equal";
 import type { RuntimeBreakpoint } from "@webstudio-is/sdk/runtime";
 
+export const isReducedMotionBreakpoint = (
+  breakpoint: RuntimeBreakpoint
+): boolean => breakpoint.reducedMotion !== undefined;
+
+export const orderRuntimeBreakpoints = (
+  breakpoints: readonly RuntimeBreakpoint[]
+): RuntimeBreakpoint[] => {
+  const nonReducedMotion: RuntimeBreakpoint[] = [];
+  const unconditionalReducedMotion: RuntimeBreakpoint[] = [];
+  const conditionalReducedMotion: RuntimeBreakpoint[] = [];
+  for (const breakpoint of breakpoints) {
+    if (breakpoint.reducedMotion === "unconditional") {
+      unconditionalReducedMotion.push(breakpoint);
+    } else if (breakpoint.reducedMotion === "conditional") {
+      conditionalReducedMotion.push(breakpoint);
+    } else {
+      nonReducedMotion.push(breakpoint);
+    }
+  }
+  return [
+    ...nonReducedMotion,
+    ...unconditionalReducedMotion,
+    ...conditionalReducedMotion,
+  ];
+};
+
 export const getBreakpointMediaQuery = (
   breakpoint: RuntimeBreakpoint
 ): string | undefined => {

@@ -2,6 +2,7 @@ import { kebabCase } from "change-case";
 import {
   compareMedia,
   createRegularStyleSheet,
+  evaluateReducedMotionMediaCondition,
   formatMediaRuleQuery,
   generateAtomic,
   getKeyframesName,
@@ -251,18 +252,30 @@ export const toRuntimeBreakpoints = (
   breakpoints: Iterable<RuntimeBreakpoint>
 ): RuntimeBreakpoint[] =>
   orderReducedMotionBreakpoints(Array.from(breakpoints).sort(compareMedia)).map(
-    (breakpoint) => ({
-      id: breakpoint.id,
-      ...(breakpoint.minWidth !== undefined
-        ? { minWidth: breakpoint.minWidth }
-        : {}),
-      ...(breakpoint.maxWidth !== undefined
-        ? { maxWidth: breakpoint.maxWidth }
-        : {}),
-      ...(breakpoint.condition !== undefined
-        ? { condition: formatMediaRuleQuery(breakpoint.condition) }
-        : {}),
-    })
+    (breakpoint) => {
+      const { kind } = evaluateReducedMotionMediaCondition(
+        breakpoint.condition
+      );
+      const reducedMotion =
+        kind === "reduce-unconditional"
+          ? "unconditional"
+          : kind === "reduce-conditional"
+            ? "conditional"
+            : undefined;
+      return {
+        id: breakpoint.id,
+        ...(breakpoint.minWidth !== undefined
+          ? { minWidth: breakpoint.minWidth }
+          : {}),
+        ...(breakpoint.maxWidth !== undefined
+          ? { maxWidth: breakpoint.maxWidth }
+          : {}),
+        ...(breakpoint.condition !== undefined
+          ? { condition: formatMediaRuleQuery(breakpoint.condition) }
+          : {}),
+        ...(reducedMotion !== undefined ? { reducedMotion } : {}),
+      };
+    }
   );
 
 export const addFontRules = ({

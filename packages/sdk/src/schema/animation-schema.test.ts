@@ -498,11 +498,19 @@ test("collectGlobalRootAnimationKeyframes orders breakpoints by compareMedia, om
   ]);
 });
 
-test("toRuntimeBreakpoints normalizes bare feature conditions and orders pure reduced-motion breakpoints after width breakpoints without adding extra fields", () => {
+test("toRuntimeBreakpoints normalizes bare feature conditions, orders reduced-motion breakpoints after width breakpoints, and sets reducedMotion only for reduce breakpoints", () => {
   const result = toRuntimeBreakpoints([
     { id: "mobile", maxWidth: 767 },
     { id: "bare-hover", condition: "hover:hover" },
     { id: "bare-rm", condition: "prefers-reduced-motion:reduce" },
+    {
+      id: "negated-no-pref-rm",
+      condition: "not (prefers-reduced-motion: no-preference)",
+    },
+    {
+      id: "no-pref",
+      condition: "(prefers-reduced-motion: no-preference)",
+    },
     {
       id: "compound-rm",
       condition: "(min-width: 768px) and (prefers-reduced-motion: reduce)",
@@ -525,20 +533,52 @@ test("toRuntimeBreakpoints normalizes bare feature conditions and orders pure re
   const ids = result.map((bp) => bp.id);
   expect(ids.indexOf("mobile")).toBeLessThan(ids.indexOf("bare-rm"));
   expect(ids.indexOf("bare-rm")).toBeLessThan(ids.indexOf("compound-rm"));
+  expect(ids.indexOf("negated-no-pref-rm")).toBeLessThan(
+    ids.indexOf("compound-rm")
+  );
+  expect(ids.indexOf("no-pref")).toBeLessThan(ids.indexOf("bare-rm"));
   expect(ids.indexOf("mixed-rm")).toBeLessThan(ids.indexOf("mobile"));
   const byId = new Map(result.map((bp) => [bp.id, bp]));
   expect(byId.get("bare-hover")).toEqual({
     id: "bare-hover",
     condition: "all and (hover:hover)",
   });
+  expect(byId.get("no-pref")).toEqual({
+    id: "no-pref",
+    condition: "(prefers-reduced-motion: no-preference)",
+  });
+  expect(byId.get("mixed-rm")).toEqual({
+    id: "mixed-rm",
+    condition: "(prefers-reduced-motion: reduce), (min-width: 768px)",
+  });
   expect(byId.get("bare-rm")).toEqual({
     id: "bare-rm",
     condition: "all and (prefers-reduced-motion:reduce)",
+    reducedMotion: "unconditional",
+  });
+  expect(byId.get("negated-no-pref-rm")).toEqual({
+    id: "negated-no-pref-rm",
+    condition: "not (prefers-reduced-motion: no-preference)",
+    reducedMotion: "unconditional",
   });
   expect(byId.get("compound-rm")).toEqual({
     id: "compound-rm",
     condition: "(min-width: 768px) and (prefers-reduced-motion: reduce)",
+    reducedMotion: "conditional",
   });
+  for (const nonReducedId of [
+    "base",
+    "mobile",
+    "bare-hover",
+    "no-pref",
+    "mixed-rm",
+    "paren",
+    "logical",
+    "list",
+    "negated",
+  ]) {
+    expect("reducedMotion" in (byId.get(nonReducedId) ?? {})).toBe(false);
+  }
   expect(byId.get("paren")?.condition).toBe("(pointer: coarse)");
   expect(byId.get("logical")?.condition).toBe(
     "(prefers-color-scheme:dark) and (hover:hover)"

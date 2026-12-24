@@ -1571,18 +1571,21 @@ test("suppresses unconfigured animations under prefers-reduced-motion: reduce wh
 
   const breakpoints: RuntimeBreakpoint[] = [
     { id: "base" },
-    // Intentionally out of order and without any reducedMotion flag to verify condition-derived ordering
+    // Intentionally out of order to verify runtime ordering by reducedMotion classification
     {
       id: "wide-reduced",
       condition: "(min-width: 1px) and (prefers-reduced-motion: reduce)",
+      reducedMotion: "conditional",
     },
     {
       id: "unmatched-reduced",
       condition: "(min-width: 99999px) and (prefers-reduced-motion: reduce)",
+      reducedMotion: "conditional",
     },
     {
       id: "reduced",
       condition: "(prefers-reduced-motion: reduce)",
+      reducedMotion: "unconditional",
     },
     { id: "wide", minWidth: 1 },
   ];

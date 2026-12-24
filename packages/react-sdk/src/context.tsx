@@ -1,4 +1,10 @@
-import { createContext, useContext, useMemo } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
 import type { ImageLoader, VideoLoader } from "@webstudio-is/image";
 import type { GlobalKeyframesMap } from "@webstudio-is/sdk";
 import {
@@ -78,4 +84,29 @@ export const renderText = (value: unknown) => {
     : Array.isArray(value)
       ? value.join(",")
       : "";
+};
+
+const emptySubscribe = () => () => {};
+
+export const useIsServer = () => {
+  // https://tkdodo.eu/blog/avoiding-hydration-mismatches-with-use-sync-external-store
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => false,
+    () => true
+  );
+};
+
+export const ClientOnly = ({
+  fallback,
+  children,
+}: {
+  fallback?: ReactNode;
+  children: ReactNode;
+}) => {
+  const isServer = useIsServer();
+  if (isServer) {
+    return fallback;
+  }
+  return children;
 };

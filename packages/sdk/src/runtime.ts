@@ -38,11 +38,14 @@ export const getIndexWithinAncestorFromProps = (
 export const animationCanPlayOnCanvasProperty =
   "data-ws-animation-can-play-on-canvas";
 
+export type RuntimeBreakpointReducedMotion = "unconditional" | "conditional";
+
 export type RuntimeBreakpoint = {
   id: string;
   minWidth?: number;
   maxWidth?: number;
   condition?: string;
+  reducedMotion?: RuntimeBreakpointReducedMotion;
 };
 
 export const RANGE_UNITS = [

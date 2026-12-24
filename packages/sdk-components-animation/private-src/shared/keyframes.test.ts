@@ -572,10 +572,11 @@ describe("Global Root breakpoint keyframe resolution and pre-hydration CSS", () 
   test("buildStylesBeforeAnimateCss emits reduced-motion pre-hydration for explicit Global Root, compound, and inline alternatives while keeping unconfigured and base-disabled entries suppressed", () => {
     const rmBreakpoints: RuntimeBreakpoint[] = [
       { id: "base" },
-      // Intentionally placed before width breakpoint and without any extra reducedMotion flag
+      // Intentionally placed before width breakpoint to verify runtime ordering
       {
         id: "reduced",
         condition: "(prefers-reduced-motion: reduce)",
+        reducedMotion: "unconditional",
       },
       { id: "mobile", maxWidth: 767 },
     ];
@@ -716,14 +717,17 @@ describe("Global Root breakpoint keyframe resolution and pre-hydration CSS", () 
       {
         id: "mobile-reduced",
         condition: "(max-width: 767px) and (prefers-reduced-motion: reduce)",
+        reducedMotion: "conditional",
       },
       {
         id: "reduced",
         condition: "(prefers-reduced-motion: reduce)",
+        reducedMotion: "unconditional",
       },
       {
         id: "desktop-reduced",
         condition: "(min-width: 1280px) and (prefers-reduced-motion: reduce)",
+        reducedMotion: "conditional",
       },
     ];
     const compoundCss = buildStylesBeforeAnimateCss({
@@ -1114,10 +1118,12 @@ describe("Global Root breakpoint keyframe resolution and pre-hydration CSS", () 
           id: "dark-reduced",
           condition:
             "(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)",
+          reducedMotion: "conditional",
         },
         {
           id: "mobile-reduced",
           condition: "(max-width: 767px) and (prefers-reduced-motion: reduce)",
+          reducedMotion: "conditional",
         },
       ],
       action: {
@@ -1169,7 +1175,11 @@ describe("Global Root breakpoint keyframe resolution and pre-hydration CSS", () 
     const noBaseInlineCss = buildStylesBeforeAnimateCss({
       id: "no-base-rm",
       breakpoints: [
-        { id: "reduced", condition: "(prefers-reduced-motion: reduce)" },
+        {
+          id: "reduced",
+          condition: "(prefers-reduced-motion: reduce)",
+          reducedMotion: "unconditional",
+        },
       ],
       action: {
         type: "view",
@@ -1202,9 +1212,13 @@ describe("Global Root breakpoint keyframe resolution and pre-hydration CSS", () 
     const cond2Query = "(pointer: coarse) and (prefers-reduced-motion: reduce)";
     const inheritedReducedDisableBreakpoints: RuntimeBreakpoint[] = [
       { id: "base" },
-      { id: "reduced", condition: "(prefers-reduced-motion: reduce)" },
-      { id: "cond1", condition: cond1Query },
-      { id: "cond2", condition: cond2Query },
+      {
+        id: "reduced",
+        condition: "(prefers-reduced-motion: reduce)",
+        reducedMotion: "unconditional",
+      },
+      { id: "cond1", condition: cond1Query, reducedMotion: "conditional" },
+      { id: "cond2", condition: cond2Query, reducedMotion: "conditional" },
     ];
     const inheritedReducedDisableGlobalKeyframes: GlobalKeyframesMap = {
       hero: [
@@ -1293,10 +1307,14 @@ describe("Global Root breakpoint keyframe resolution and pre-hydration CSS", () 
     const breakpoints: RuntimeBreakpoint[] = [
       { id: "base" },
       { id: "tablet", maxWidth: 991 },
-      { id: "reduced", condition: "(prefers-reduced-motion: reduce)" },
-      { id: "dark-rm", condition: darkRm },
-      { id: "mobile-rm", condition: mobileRm },
-      { id: "coarse-rm", condition: coarseRm },
+      {
+        id: "reduced",
+        condition: "(prefers-reduced-motion: reduce)",
+        reducedMotion: "unconditional",
+      },
+      { id: "dark-rm", condition: darkRm, reducedMotion: "conditional" },
+      { id: "mobile-rm", condition: mobileRm, reducedMotion: "conditional" },
+      { id: "coarse-rm", condition: coarseRm, reducedMotion: "conditional" },
     ];
     const reducedIds = new Set([
       "reduced",

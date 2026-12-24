@@ -14,10 +14,7 @@ import {
 import { ErrorBoundary } from "react-error-boundary";
 import {
   calcKeyframeOffsets,
-  evaluateReducedMotionMediaCondition,
   formatKeyframeOffset,
-  isReducedMotionMediaCondition,
-  orderReducedMotionBreakpoints,
   toValue,
 } from "@webstudio-is/css-engine/runtime";
 import type {
@@ -64,6 +61,8 @@ import {
 } from "./shared/proxy-helpers";
 import {
   getBreakpointMediaQuery,
+  isReducedMotionBreakpoint,
+  orderRuntimeBreakpoints,
   useMatchingBreakpoints,
 } from "./shared/breakpoints";
 import { useMemo } from "react";
@@ -483,7 +482,7 @@ const Animate = ({
   onError: (err: unknown) => void;
 }) => {
   const orderedBreakpoints = useMemo(
-    () => orderReducedMotionBreakpoints(breakpoints),
+    () => orderRuntimeBreakpoints(breakpoints),
     [breakpoints]
   );
 
@@ -491,9 +490,7 @@ const Animate = ({
     () =>
       new Set(
         orderedBreakpoints
-          .filter((breakpoint) =>
-            isReducedMotionMediaCondition(breakpoint.condition)
-          )
+          .filter(isReducedMotionBreakpoint)
           .map((breakpoint) => breakpoint.id)
       ),
     [orderedBreakpoints]
@@ -1144,13 +1141,12 @@ export const buildStylesBeforeAnimateCss = ({
     `;
   }
 
-  const orderedBreakpoints = orderReducedMotionBreakpoints(breakpoints);
+  const orderedBreakpoints = orderRuntimeBreakpoints(breakpoints);
   const nonReducedBreakpoints = orderedBreakpoints.filter(
-    (breakpoint) =>
-      isReducedMotionMediaCondition(breakpoint.condition) === false
+    (breakpoint) => isReducedMotionBreakpoint(breakpoint) === false
   );
-  const reducedBreakpoints = orderedBreakpoints.filter((breakpoint) =>
-    isReducedMotionMediaCondition(breakpoint.condition)
+  const reducedBreakpoints = orderedBreakpoints.filter(
+    isReducedMotionBreakpoint
   );
   const baseBreakpoint = nonReducedBreakpoints.find(
     (breakpoint) => getBreakpointMediaQuery(breakpoint) === undefined
@@ -1389,9 +1385,7 @@ export const buildStylesBeforeAnimateCss = ({
     for (const bp of reducedBreakpoints) {
       const mediaQuery = getBreakpointMediaQuery(bp);
       const bpEnabled = enabledByBreakpointId.get(bp.id);
-      const isUnconditional =
-        evaluateReducedMotionMediaCondition(bp.condition).kind ===
-        "reduce-unconditional";
+      const isUnconditional = bp.reducedMotion === "unconditional";
       const explicitVariant = variantsByBreakpointId.get(bp.id);
       const explicitRule =
         explicitVariant !== undefined
