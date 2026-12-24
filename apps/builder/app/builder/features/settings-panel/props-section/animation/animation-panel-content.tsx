@@ -476,8 +476,8 @@ const IterationsInput = ({
     value === undefined
       ? { type: "unit", value: 1, unit: "number" }
       : value === "infinite"
-      ? { type: "keyword", value: "infinite" }
-      : { type: "unit", value, unit: "number" };
+        ? { type: "keyword", value: "infinite" }
+        : { type: "unit", value, unit: "number" };
 
   return (
     <ValidatedCssValueInput
@@ -783,7 +783,7 @@ export const AnimationPanelContent = ({
           </FieldLabel>
           {!isScrollAnimation && (
             <ToggleGroup
-              value={showAdvancedRangeEnd ? "advanced" : endRangeValue ?? ""}
+              value={showAdvancedRangeEnd ? "advanced" : (endRangeValue ?? "")}
               type="single"
             >
               {simplifiedEndRanges.map(
@@ -946,7 +946,7 @@ export const AnimationPanelContent = ({
           {!isScrollAnimation && (
             <ToggleGroup
               value={
-                showAdvancedRangeStart ? "advanced" : startRangeValue ?? ""
+                showAdvancedRangeStart ? "advanced" : (startRangeValue ?? "")
               }
               type="single"
             >

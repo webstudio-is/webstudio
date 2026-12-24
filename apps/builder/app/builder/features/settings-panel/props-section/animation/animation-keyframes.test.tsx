@@ -352,12 +352,10 @@ describe("Animation Group keyframe easing UI", () => {
 
   test("AnimationSection persists unrelated edits through instances.updateProps on legacy saved actions with invalid untouched or final-stop easing", async () => {
     const { AnimationSection } = await import("./animation-section");
-    const { applyBuilderPatchTransactions } = await import(
-      "@webstudio-is/project-build/state"
-    );
-    const { executeBuilderRuntimeOperation } = await import(
-      "@webstudio-is/project-build/runtime"
-    );
+    const { applyBuilderPatchTransactions } =
+      await import("@webstudio-is/project-build/state");
+    const { executeBuilderRuntimeOperation } =
+      await import("@webstudio-is/project-build/runtime");
     const legacyAction = {
       type: "view" as const,
       isPinned: false,
@@ -1297,9 +1295,8 @@ describe("Animation Group keyframe easing UI", () => {
   });
 
   test("createAnimationBreakpointState isolates reduced-motion entries from width breakpoints, inherits nested reduce conditions, and respects explicit opt-out and Global Root variants", async () => {
-    const { createAnimationBreakpointState } = await import(
-      "./animation-section"
-    );
+    const { createAnimationBreakpointState } =
+      await import("./animation-section");
 
     const breakpoints = new Map([
       ["base", { id: "base", label: "Base" }],
@@ -1377,9 +1374,8 @@ describe("Animation Group keyframe easing UI", () => {
   });
 
   test("AnimationSection adds reduce-only entries when reduced-motion breakpoint is selected and preserves explicit reduced-motion eye toggles", async () => {
-    const { AnimationSection, createAnimationBreakpointState } = await import(
-      "./animation-section"
-    );
+    const { AnimationSection, createAnimationBreakpointState } =
+      await import("./animation-section");
 
     const breakpoints = new Map([
       ["base", { id: "base", label: "Base" }],
