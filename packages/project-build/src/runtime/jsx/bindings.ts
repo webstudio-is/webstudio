@@ -21,7 +21,7 @@ const css = (strings: TemplateStringsArray, ...values: string[]) => {
   const source = String.raw({ raw: strings }, ...values);
   if (hasUnsupportedCssTemplateRules(source)) {
     throw new TemplateValidationError(
-      "css templates do not support selectors or at-rules such as @keyframes. Use declarations and @media rules only. Use Webstudio Animation components for editable animations."
+      'css templates do not support selectors or at-rules such as @keyframes. Use declarations and @media rules only. For keyframe animations, search components with {"brief":"animation"}, then inspect @webstudio-is/sdk-components-animation:AnimateChildren with components.get.'
     );
   }
   return parseTemplateCss(source);

@@ -124,7 +124,8 @@ Each animation can be customized using the following properties:
   - **Cover** – Animates entire time the subject element is visible (starts entering → ends after exiting)
   - **Entry Crossing** – Animates as the subject element enters (leading edge → trailing edge enters view)
   - **Exit Crossing** – Animates as the subject element exits (leading edge → trailing edge leaves view)
-- **Duration** – Setting a duration will play the animation when it enters the scrollport (taking into account Range Start and Inset), then animate for the duration and end. On the published site, the animation will play just once, but in the builder, it will play multiple times to aid in building. Because the duration dictates when the animation will end, the Range End field will be disabled.
+- **Duration** – Setting a duration will play the animation when it enters the scrollport (taking into account Range Start and Inset). By default, it plays once; set **Iterations** to a number or `infinite` to repeat it. In the builder, the animation can play multiple times to aid in building. Because the duration dictates when the animation will end, the Range End field will be disabled.
+- **Iterations** – Set how many times the animation plays. For an animation that repeats while its subject is in view, use a view-based Animation Group and set Iterations to `infinite`.
 - **Fill Mode** – Controls how an element appears before and after the animation:
   - **None** – Only displays its animation styles _during_ the animation.
   - **Forwards** – The animation transitions from the **canvas styles → animation styles**. Preferred for "_out_" animations.
