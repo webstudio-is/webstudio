@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Video Example</title>
+  </head>
+  <body>
+    <!-- src="https://youtube-anim-4b8hb.wstd.work/cdn-cgi/media/width=640/https://workers-preview-static-assets.webstudio.is/youtube-anim-4b8hb.wstd.work/public/assets/bulbul-seek.mp4" -->
+    autoplay
+    <video
+      src="https://youtube-anim-4b8hb.wstd.work/assets/viking-seek.mp4?ws-delay=1000"
+      preload="auto"
+      muted
+      autoplay
+      playsinline
+      crossorigin="anonymous"
+      style="width: 100%; max-width: 600px"
+      oncanplay="console.log('canplay')"
+      oncanplaythrough="console.log('canplaythrough')"
+      onloadeddata="console.log('loadeddata')"
+      onloadedmetadata="console.log('loadedmetadata')"
+    >
+      Your browser does not support the video tag.
+    </video>
+    <button>Replay</button>
+    <script>
+      const video = document.querySelector("video");
+
+      video.play().catch(() => {
+        /**/
+      });
+      video.pause();
+
+      console.log(video.paused);
+
+      const button = document.querySelector("button");
+      button.addEventListener("click", () => {
+        video.currentTime = 4;
+        video.play();
+      });
+    </script>
+  </body>
+</html>
