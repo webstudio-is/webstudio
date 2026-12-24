@@ -1283,4 +1283,153 @@ describe("Global Root breakpoint keyframe resolution and pre-hydration CSS", () 
       )
     ).toEqual(inheritedReducedDisableGlobalKeyframes.hero[1][1]);
   });
+
+  test("buildStylesBeforeAnimateCss replays matching compound reduced-motion variants on later re-enable without clobbering them", () => {
+    const darkRm =
+      "(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)";
+    const mobileRm = "(max-width: 767px) and (prefers-reduced-motion: reduce)";
+    const coarseRm = "(pointer: coarse) and (prefers-reduced-motion: reduce)";
+    const breakpoints: RuntimeBreakpoint[] = [
+      { id: "base" },
+      { id: "tablet", maxWidth: 991 },
+      { id: "reduced", condition: "(prefers-reduced-motion: reduce)" },
+      { id: "dark-rm", condition: darkRm },
+      { id: "mobile-rm", condition: mobileRm },
+      { id: "coarse-rm", condition: coarseRm },
+    ];
+    const reducedIds = new Set([
+      "reduced",
+      "dark-rm",
+      "mobile-rm",
+      "coarse-rm",
+    ]);
+    const stop = (opacity: number): AnimationKeyframe[] => [
+      {
+        offset: 0,
+        styles: { opacity: { type: "unit", unit: "number", value: opacity } },
+      },
+    ];
+    const resolveWaapi = (
+      matching: string[],
+      enabled: [string, boolean][],
+      globalKeyframes: GlobalKeyframesMap
+    ) =>
+      createAnimationBreakpointMatcher({
+        matchingBreakpointIds: matching,
+        reducedMotionBreakpointIds: reducedIds,
+        prefersReducedMotion: true,
+      }).resolveKeyframes(
+        { keyframeName: "hero", enabled, keyframes: [] },
+        globalKeyframes
+      );
+    const renderCss = (
+      id: string,
+      enabled: [string, boolean][],
+      globalKeyframes: GlobalKeyframesMap
+    ) =>
+      buildStylesBeforeAnimateCss({
+        id,
+        breakpoints,
+        action: {
+          type: "view",
+          animations: [
+            {
+              keyframeName: "hero",
+              enabled,
+              timing: { fill: "backwards" },
+              keyframes: [],
+            },
+          ],
+        },
+        globalKeyframes,
+      });
+
+    // 1 & 2: Re-enabling on mobile-rm/coarse-rm replays fallback (reduced 0.5 or base 0.1) followed by nested dark-rm (0.6)
+    for (const { id, bpId, query, hero, fallbackOpacity } of [
+      {
+        id: "rm-over-reduced",
+        bpId: "mobile-rm",
+        query: mobileRm,
+        hero: [
+          ["base", stop(0.1)],
+          ["reduced", stop(0.5)],
+          ["dark-rm", stop(0.6)],
+        ] as [string, AnimationKeyframe[]][],
+        fallbackOpacity: "0.5",
+      },
+      {
+        id: "rm-no-uncond",
+        bpId: "coarse-rm",
+        query: coarseRm,
+        hero: [
+          ["base", stop(0.1)],
+          ["dark-rm", stop(0.6)],
+        ] as [string, AnimationKeyframe[]][],
+        fallbackOpacity: "0.1",
+      },
+    ]) {
+      const enabled: [string, boolean][] = [[bpId, true]];
+      const globalKeyframes: GlobalKeyframesMap = { hero };
+      const css = renderCss(id, enabled, globalKeyframes);
+      const replayIdx = css.indexOf(`@media ${query}`);
+      expect(replayIdx).toBeGreaterThan(-1);
+      const replay = css.slice(replayIdx);
+      expect(replay).toContain(`opacity:${fallbackOpacity};`);
+      expect(replay).toMatch(
+        new RegExp(
+          `@media ${query.replace(/[()]/g, "\\$&")}\\s*\\{\\s*@media ${darkRm.replace(/[()]/g, "\\$&")}\\s*\\{\\s*@keyframes ws-scroll-animation-${id}-0\\s*\\{\\s*from\\s*\\{\\s*opacity:0\\.6;`
+        )
+      );
+      expect(replay.indexOf("opacity:0.6;")).toBeGreaterThan(
+        replay.indexOf(`opacity:${fallbackOpacity};`)
+      );
+      expect(
+        resolveWaapi(
+          ["base", "reduced", "dark-rm", bpId],
+          enabled,
+          globalKeyframes
+        )
+      ).toEqual(hero.at(-1)![1]);
+    }
+
+    // 3: Gated (tablet: false) or disabled (dark-rm: false) compound dark-rm (0.6) is replayed when coarse-rm: true re-enables
+    const darkOnly: GlobalKeyframesMap = { hero: [["dark-rm", stop(0.6)]] };
+    for (const [id, enabled] of [
+      [
+        "rm-gated-reenable",
+        [
+          ["tablet", false],
+          ["coarse-rm", true],
+        ],
+      ],
+      [
+        "rm-disabled-reenable",
+        [
+          ["dark-rm", false],
+          ["coarse-rm", true],
+        ],
+      ],
+    ] as [string, [string, boolean][]][]) {
+      const css = renderCss(id, enabled, darkOnly);
+      expect(css).toMatch(
+        new RegExp(
+          `@media ${coarseRm.replace(/[()]/g, "\\$&")}\\s*\\{\\s*@media ${darkRm.replace(/[()]/g, "\\$&")}\\s*\\{\\s*@keyframes ws-scroll-animation-${id}-0\\s*\\{\\s*from\\s*\\{\\s*opacity:0\\.6;`
+        )
+      );
+      expect(
+        resolveWaapi(
+          ["base", "tablet", "reduced", "dark-rm"],
+          enabled,
+          darkOnly
+        )
+      ).toBeUndefined();
+      expect(
+        resolveWaapi(
+          ["base", "tablet", "reduced", "dark-rm", "coarse-rm"],
+          enabled,
+          darkOnly
+        )
+      ).toEqual(darkOnly.hero[0][1]);
+    }
+  });
 });

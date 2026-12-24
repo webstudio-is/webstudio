@@ -1387,7 +1387,11 @@ export const buildStylesBeforeAnimateCss = ({
     let emittedReducedRule = false;
     let hasUnconditionalReducedEnable = false;
     let isUnconditionalReducedDisabled = false;
-    let unconditionalReducedRule: string | undefined;
+    let hasUnconditionalReducedVariant = false;
+    const priorReducedVariants: Array<{
+      mediaQuery: string | undefined;
+      rule: string;
+    }> = [];
     const priorConditionalReducedOverrides: Array<{
       mediaQuery: string | undefined;
       enabled: boolean;
@@ -1404,8 +1408,14 @@ export const buildStylesBeforeAnimateCss = ({
         explicitVariant !== undefined
           ? formatStopsRule(explicitVariant)
           : undefined;
-      if (isUnconditional && explicitRule !== undefined) {
-        unconditionalReducedRule = explicitRule;
+      if (explicitRule !== undefined) {
+        if (isUnconditional) {
+          hasUnconditionalReducedVariant = true;
+        }
+        priorReducedVariants.push({
+          mediaQuery: isUnconditional ? undefined : mediaQuery,
+          rule: explicitRule,
+        });
       }
 
       if (bpEnabled === false) {
@@ -1429,14 +1439,11 @@ export const buildStylesBeforeAnimateCss = ({
       const isExplicitlyEnabled =
         bpEnabled === true ||
         (bpEnabled === undefined && hasUnconditionalReducedEnable);
-      const ruleToEmit =
-        explicitRule ??
-        (bpEnabled === true ? unconditionalReducedRule : undefined);
 
-      if (ruleToEmit !== undefined) {
+      if (explicitRule !== undefined) {
         const emitted = emitGatedRule({
           target: reducedRules,
-          rule: ruleToEmit,
+          rule: explicitRule,
           outerMediaQuery: mediaQuery,
           initialEnabled: isExplicitlyEnabled
             ? true
@@ -1458,7 +1465,13 @@ export const buildStylesBeforeAnimateCss = ({
         }
       } else if (
         bpEnabled === true &&
-        replayVariants(reducedRules, priorNonReducedVariants, mediaQuery)
+        replayVariants(
+          reducedRules,
+          hasUnconditionalReducedVariant
+            ? priorReducedVariants
+            : [...priorNonReducedVariants, ...priorReducedVariants],
+          mediaQuery
+        )
       ) {
         emittedReducedRule = true;
       }

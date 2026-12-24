@@ -4,7 +4,11 @@ import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { expect, test, vi } from "vitest";
-import type { AnimationAction, GlobalKeyframesMap } from "@webstudio-is/sdk";
+import type {
+  AnimationAction,
+  AnimationKeyframe,
+  GlobalKeyframesMap,
+} from "@webstudio-is/sdk";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import {
   AnimateChildren,
@@ -1929,5 +1933,106 @@ test("suppresses unconfigured animations under prefers-reduced-motion: reduce wh
   } finally {
     await rendered.cleanup();
     window.matchMedia = originalMatchMedia;
+  }
+});
+
+test("pre-hydration CSS in the real browser CSS engine respects disabled width/media cascades and re-enabled prior variants", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const styleEl = document.createElement("style");
+  document.head.append(styleEl);
+
+  try {
+    const breakpoints: RuntimeBreakpoint[] = [
+      { id: "base" },
+      { id: "cond-match", condition: "(min-height: 1px)" },
+      { id: "width-match", minWidth: 1 },
+      { id: "width-match-2", minWidth: 2 },
+    ];
+    const stop = (opacity: number): AnimationKeyframe[] => [
+      {
+        offset: 0,
+        styles: { opacity: { type: "unit", unit: "number", value: opacity } },
+      },
+      {
+        offset: 1,
+        styles: { opacity: { type: "unit", unit: "number", value: 1 } },
+      },
+    ];
+
+    // Case 1: unrelated matching condition disables animation, later matching width defines a variant -> stays disabled (opacity 1)
+    const disabledId = "browser-prehydration-disabled";
+    const disabledHost = document.createElement("div");
+    disabledHost.setAttribute("data-ws-animate-id", disabledId);
+    const disabledChild = document.createElement("div");
+    disabledHost.append(disabledChild);
+    container.append(disabledHost);
+
+    // Case 2: disabled at base, prior matching condition defines variant 0.35, later matching width re-enables without variant -> applies 0.35
+    const reenabledId = "browser-prehydration-reenabled";
+    const reenabledHost = document.createElement("div");
+    reenabledHost.setAttribute("data-ws-animate-id", reenabledId);
+    const reenabledChild = document.createElement("div");
+    reenabledHost.append(reenabledChild);
+    container.append(reenabledHost);
+
+    styleEl.textContent = [
+      buildStylesBeforeAnimateCss({
+        id: disabledId,
+        breakpoints,
+        action: {
+          type: "view",
+          animations: [
+            {
+              keyframeName: "hero",
+              enabled: [["cond-match", false]],
+              timing: { fill: "backwards" },
+              keyframes: [],
+            },
+          ],
+        },
+        globalKeyframes: {
+          hero: [
+            ["base", stop(0.1)],
+            ["width-match", stop(0.4)],
+          ],
+        },
+      }),
+      buildStylesBeforeAnimateCss({
+        id: reenabledId,
+        breakpoints,
+        action: {
+          type: "view",
+          animations: [
+            {
+              keyframeName: "hero",
+              enabled: [
+                ["base", false],
+                ["width-match-2", true],
+              ],
+              timing: { fill: "backwards" },
+              keyframes: [],
+            },
+          ],
+        },
+        globalKeyframes: {
+          hero: [
+            ["base", stop(0.1)],
+            ["cond-match", stop(0.35)],
+          ],
+        },
+      }),
+    ].join("\n");
+
+    await waitForFrames(2);
+    expect(
+      Number.parseFloat(getComputedStyle(disabledChild).opacity)
+    ).toBeCloseTo(1, 2);
+    expect(
+      Number.parseFloat(getComputedStyle(reenabledChild).opacity)
+    ).toBeCloseTo(0.35, 2);
+  } finally {
+    styleEl.remove();
+    container.remove();
   }
 });
