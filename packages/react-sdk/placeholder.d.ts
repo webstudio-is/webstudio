@@ -11,6 +11,7 @@ declare module "__CLIENT__" {
     ResourceRequest,
     System,
   } from "@webstudio-is/sdk";
+  import type { RuntimeBreakpoint } from "@webstudio-is/sdk/runtime";
 
   export const projectId: string;
 
@@ -22,12 +23,7 @@ declare module "__CLIENT__" {
 
   export const favIconAsset: string | undefined;
 
-  export const breakpoints: {
-    id: string;
-    minWidth?: number;
-    maxWidth?: number;
-    condition?: string;
-  }[];
+  export const breakpoints: RuntimeBreakpoint[];
 
   export const keyframes: GlobalKeyframesMap;
 

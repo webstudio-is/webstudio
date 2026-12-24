@@ -6,7 +6,7 @@ import { createCallerFactory } from "@webstudio-is/trpc-interface/index.server";
 import { logoutRouter } from "~/services/logout-router.server";
 import { createContext } from "~/shared/context.server";
 import { redirect } from "~/services/no-store-redirect";
-import { ClientOnly } from "~/shared/client-only";
+import { ClientOnly } from "@webstudio-is/react-sdk/runtime";
 import { useLoaderData, type MetaFunction } from "@remix-run/react";
 import { lazy } from "react";
 import { allowedDestinations } from "~/services/destinations.server";

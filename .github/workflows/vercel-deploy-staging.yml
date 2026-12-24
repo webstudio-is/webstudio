@@ -48,10 +48,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'safe-to-deploy' }}
 
-      - uses: ./.github/actions/submodules-checkout
-        with:
-          submodules-ssh-key: ${{ secrets.PRIVATE_GITHUB_DEPLOY_TOKEN }}
-
       - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v5
@@ -133,10 +129,6 @@ jobs:
     with:
       builder-host: ${{ needs.deployment-host.outputs.development-builder-host }}
       environment: development
-    secrets:
-      # We are not passing the secret here (as it does not exist in the current environment).
-      # Instead, this serves as a signal to the calling workflow that it has permission to extract it from the environment.
-      PRIVATE_GITHUB_DEPLOY_TOKEN: ${{ secrets.PRIVATE_GITHUB_DEPLOY_TOKEN }}
 
   delete-github-deployments:
     needs: fixtures-test

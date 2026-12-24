@@ -76,7 +76,6 @@ export type {
   AnimationKeyframesByBreakpoint,
   GlobalKeyframesMap,
   KeyframeStyles,
-  RangeUnit,
   RangeUnitValue,
   ScrollNamedRange,
   ScrollRangeValue,
@@ -108,7 +107,8 @@ export {
   animationKeyframe,
   insetUnitValue,
   durationUnitValue,
-  RANGE_UNITS,
 } from "./schema/animation-schema";
+
+export { RANGE_UNITS, type RangeUnit } from "./runtime";
 
 export * from "./managed-form-error-slot";

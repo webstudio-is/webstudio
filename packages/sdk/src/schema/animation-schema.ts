@@ -9,6 +9,7 @@ import {
   type StyleValue,
 } from "@webstudio-is/css-engine";
 import { z } from "zod";
+import { RANGE_UNITS } from "../runtime";
 
 // Helper for creating union of string literals from array
 const literalUnion = <T extends readonly string[]>(arr: T) =>
@@ -19,52 +20,6 @@ const literalUnion = <T extends readonly string[]>(arr: T) =>
       ...z.ZodLiteral<T[number]>[],
     ]
   );
-
-// Range Units
-export const RANGE_UNITS = [
-  "%",
-  "px",
-  "cm",
-  "mm",
-  "q",
-  "in",
-  "pt",
-  "pc",
-  "em",
-  "rem",
-  "ex",
-  "rex",
-  "cap",
-  "rcap",
-  "ch",
-  "rch",
-  "lh",
-  "rlh",
-  "vw",
-  "svw",
-  "lvw",
-  "dvw",
-  "vh",
-  "svh",
-  "lvh",
-  "dvh",
-  "vi",
-  "svi",
-  "lvi",
-  "dvi",
-  "vb",
-  "svb",
-  "lvb",
-  "dvb",
-  "vmin",
-  "svmin",
-  "lvmin",
-  "dvmin",
-  "vmax",
-  "svmax",
-  "lvmax",
-  "dvmax",
-] as const;
 
 export const rangeUnit = literalUnion(RANGE_UNITS);
 
@@ -415,13 +370,7 @@ export const createAnimationActionInput = ({
     );
 };
 
-// Helper function to check if a value is a valid range unit
-export const isRangeUnit = (
-  value: unknown
-): value is z.infer<typeof rangeUnit> => rangeUnit.safeParse(value).success;
-
 // Type exports
-export type RangeUnit = z.infer<typeof rangeUnit>;
 export type RangeUnitValue = z.infer<typeof rangeUnitValue>;
 export type DurationUnitValue = z.infer<typeof durationUnitValue>;
 export type IterationsUnitValue = z.infer<typeof iterationsUnitValue>;

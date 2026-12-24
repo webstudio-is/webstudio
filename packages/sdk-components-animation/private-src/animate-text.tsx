@@ -1,5 +1,8 @@
 import { Children, forwardRef, useContext, type ElementRef } from "react";
-import type { easings } from "./shared/easings";
+import type {
+  EasingOption,
+  TextSplitOption,
+} from "../src/shared/animation-options";
 import { AnimateProxy } from "./shared/animate-proxy";
 import { TextAnimationProgress } from "./shared/text-animation-progress";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
@@ -9,15 +12,15 @@ const split = {
   space: /( )/,
   'symbol "#"': /#/,
   'symbol "~"': /~/,
-};
+} satisfies Record<TextSplitOption, string | RegExp>;
 
 type AnimateChildrenProps = {
   slidingWindow?: number;
   /** @deprecated Saved by older projects; new projects use slidingWindow. */
   charWindow?: number;
-  easing?: keyof typeof easings;
+  easing?: EasingOption;
   children: React.ReactNode;
-  splitBy?: keyof typeof split;
+  splitBy?: TextSplitOption;
 };
 
 export const AnimateText = forwardRef<ElementRef<"div">, AnimateChildrenProps>(

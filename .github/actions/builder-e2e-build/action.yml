@@ -2,11 +2,6 @@ name: Build Builder E2E prerequisites
 
 description: Build the Builder and package its E2E schema and dependencies.
 
-inputs:
-  submodules-ssh-key:
-    description: SSH key for private E2E dependencies.
-    required: false
-
 outputs:
   shards:
     description: Filename-derived E2E shard matrix.
@@ -15,10 +10,6 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/submodules-checkout
-      with:
-        submodules-ssh-key: ${{ inputs.submodules-ssh-key }}
-
     - uses: ./.github/actions/ci-setup
 
     - name: Discover shards

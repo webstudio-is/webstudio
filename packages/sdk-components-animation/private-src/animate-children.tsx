@@ -33,9 +33,9 @@ import type {
 import {
   animationCanPlayOnCanvasProperty,
   createAnimationBreakpointMatcher,
+  type RuntimeBreakpoint,
 } from "@webstudio-is/sdk/runtime";
-import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
-import { ClientOnly } from "./shared/client-only";
+import { ClientOnly, ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { PolyfillLoader } from "./shared/scroll-polyfill";
 import { DebugDelayLoader } from "./shared/debug-delay-loader";
 import {
@@ -65,7 +65,6 @@ import {
 import {
   getBreakpointMediaQuery,
   useMatchingBreakpoints,
-  type RuntimeBreakpoint,
 } from "./shared/breakpoints";
 import { useMemo } from "react";
 import { extractCssProperties } from "./shared/extract-css-properties";
@@ -119,9 +118,6 @@ const createChildrenSelector = (
   return result.join(", ");
 };
 
-const cartesian = <A, B>(a: A[], b: B[]) =>
-  a.flatMap((x) => b.map((y) => [x, y] as const));
-
 const getCustomPropertyValue = (
   element: HTMLElement,
   computedStyle: CSSStyleDeclaration,
@@ -144,6 +140,54 @@ const getCustomPropertyValue = (
     return "";
   }
   return undefined;
+};
+
+const resolveRangeOrInsetValue = (
+  value: RangeUnitValue,
+  label: "range" | "inset",
+  element: HTMLElement,
+  computedStyle: CSSStyleDeclaration,
+  index: number,
+  total: number
+): string | undefined => {
+  const elementFontSize = parseFloat(computedStyle.fontSize);
+
+  const newValue: RangeUnitValue =
+    value.type === "var"
+      ? { type: "unparsed", value: toValue(value) }
+      : { ...value };
+
+  if (newValue.type === "unparsed") {
+    const resolved = evaluateCssExpression(newValue.value, (varName) => {
+      // sibling-index() and sibling-count()
+      if (varName === "--index" || varName === "sibling-index()") {
+        return `${index}`;
+      }
+
+      if (varName === "--total" || varName === "sibling-count()") {
+        return `${total}`;
+      }
+
+      return getCustomPropertyValue(element, computedStyle, varName);
+    });
+    if (resolved === undefined) {
+      console.warn(`Invalid ${label} value "${newValue.value}"`);
+      return undefined;
+    }
+    newValue.value = resolved.trim();
+  }
+
+  const convertedValue = toValue(
+    convertToSupportedRangeUnit(newValue, { elementFontSize })
+  );
+
+  // Use margin as it supports negative values
+  if (!CSS.supports("margin-top", convertedValue)) {
+    console.warn(`Invalid ${label} value "${convertedValue}"`);
+    return undefined;
+  }
+
+  return convertedValue;
 };
 
 /**
@@ -171,41 +215,15 @@ const getScrollRangeValue = (
     }
   };
 
-  const elementFontSize = parseFloat(computedStyle.fontSize);
-
-  let newValue: RangeUnitValue = { ...value };
-
-  if (newValue.type === "var") {
-    newValue = { type: "unparsed", value: toValue(newValue) };
-  }
-
-  if (newValue.type === "unparsed") {
-    const resolved = evaluateCssExpression(newValue.value, (varName) => {
-      // sibling-index() and sibling-count()
-      if (varName === "--index" || varName === "sibling-index()") {
-        return `${index}`;
-      }
-
-      if (varName === "--total" || varName === "sibling-count()") {
-        return `${total}`;
-      }
-
-      return getCustomPropertyValue(element, computedStyle, varName);
-    });
-    if (resolved === undefined) {
-      console.warn(`Invalid range value "${newValue.value}"`);
-      return getRangeFallback();
-    }
-    newValue.value = resolved.trim();
-  }
-
-  const convertedValue = toValue(
-    convertToSupportedRangeUnit(newValue, { elementFontSize })
+  const convertedValue = resolveRangeOrInsetValue(
+    value,
+    "range",
+    element,
+    computedStyle,
+    index,
+    total
   );
-
-  // Use margin as it supports negative values
-  if (!CSS.supports("margin-top", convertedValue)) {
-    console.warn(`Invalid range value "${convertedValue}"`);
+  if (convertedValue === undefined) {
     return getRangeFallback();
   }
 
@@ -241,8 +259,6 @@ const getInsetValue = (
   index: number,
   total: number
 ) => {
-  const elementFontSize = parseFloat(computedStyle.fontSize);
-
   let newValue: RangeUnitValue;
 
   if (insetValue.type === "keyword") {
@@ -268,41 +284,19 @@ const getInsetValue = (
       value: insetType === "start" ? values[0] : (values[1] ?? values[0]),
     };
   } else {
-    newValue = { ...insetValue };
+    newValue = insetValue;
   }
 
-  if (newValue.type === "var") {
-    newValue = { type: "unparsed", value: toValue(newValue) };
-  }
-
-  if (newValue.type === "unparsed") {
-    const resolved = evaluateCssExpression(newValue.value, (varName) => {
-      if (varName === "--index" || varName === "sibling-index()") {
-        return `${index}`;
-      }
-      if (varName === "--total" || varName === "sibling-count()") {
-        return `${total}`;
-      }
-      return getCustomPropertyValue(element, computedStyle, varName);
-    });
-    if (resolved === undefined) {
-      console.warn(`Invalid inset value "${newValue.value}"`);
-      return "0%";
-    }
-    newValue.value = resolved.trim();
-  }
-
-  const convertedValue = toValue(
-    convertToSupportedRangeUnit(newValue, { elementFontSize })
+  return (
+    resolveRangeOrInsetValue(
+      newValue,
+      "inset",
+      element,
+      computedStyle,
+      index,
+      total
+    ) ?? "0%"
   );
-
-  // Use margin as it supports negative values
-  if (!CSS.supports("margin-top", convertedValue)) {
-    console.warn(`Invalid inset value "${convertedValue}"`);
-    return "0%";
-  }
-
-  return convertedValue;
 };
 
 const getTimeline = (
@@ -526,12 +520,7 @@ const Animate = ({
       return;
     }
 
-    const elementsAnimations =
-      action.type === "scroll" // check type to avoid ts errors
-        ? cartesian(Array.from(elements), action.animations)
-        : cartesian(Array.from(elements), action.animations);
-
-    const total = elementsAnimations.length;
+    const total = elements.length * action.animations.length;
 
     const abortController = new AbortController();
     const disposables: (() => void)[] = [];

@@ -3,7 +3,8 @@ import { calcKeyframeOffsets as calcOffsets } from "@webstudio-is/css-engine/run
 import type { AnimationKeyframe, GlobalKeyframesMap } from "@webstudio-is/sdk";
 import { createAnimationBreakpointMatcher } from "@webstudio-is/sdk/runtime";
 import { findKeyframeStylesWithZeroOffset } from "./keyframes";
-import { getBreakpointMediaQuery, type RuntimeBreakpoint } from "./breakpoints";
+import type { RuntimeBreakpoint } from "@webstudio-is/sdk/runtime";
+import { getBreakpointMediaQuery } from "./breakpoints";
 import { buildStylesBeforeAnimateCss } from "../animate-children";
 describe("calcOffsets", () => {
   test("returns empty array for empty input", () => {

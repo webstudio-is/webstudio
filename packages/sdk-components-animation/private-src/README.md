@@ -1,30 +1,19 @@
-# sdk-components-animation
+# sdk-components-animation (`private-src`)
 
-Private part of sdk-components-animation
-
-## Installation
-
-```bash
-# When working on PR etc, this command will try to switch submodules on the same branch as the parent repository and then fetch/pull the latest changes
-./submodules.sh
-```
+Runtime implementation for `@webstudio-is/sdk-components-animation`.
 
 ## Development
 
+This directory is part of the main Webstudio monorepo workspace (no separate repository or setup script is required). Edit files directly here and run package commands from the workspace root:
+
 ```bash
-# see above
-./submodules.sh
+pnpm --filter @webstudio-is/sdk-components-animation typecheck
+pnpm --filter @webstudio-is/sdk-components-animation test
+pnpm --filter @webstudio-is/sdk-components-animation build
 ```
 
-In most cases just work inside the submodule folder like with any other repository.
+For local performance testing, see [`perf/README.md`](./perf/README.md).
 
-### Logic for Repository Checkout in GitHub Actions
+## Licensing
 
-1. **Submodule Branch Checkout**:
-
-   - If the submodule has a branch with the **same name** as the parent repository's current branch, that branch is used for checkout.
-   - If the submodule does **not** have a matching branch, the `main` branch (or a default branch) is used instead.
-
-2. **Pull Request Merge Restrictions**:
-   - If the submodule has a branch with the **same name** as the parent repository's branch, you **cannot merge the parent repository's pull request** until the corresponding submodule branch is merged first.
-   - This ensures that changes in the submodule are properly reviewed and integrated before the parent repository is updated.
+This package is licensed under the repository root license (`AGPL-3.0-or-later`). The bundled scroll-timeline polyfill under `polyfill/` and `shared/scroll-from-scroll-timeline.ts` remains under the Apache License 2.0 (see [`LICENSE-scroll-timeline`](./LICENSE-scroll-timeline)).

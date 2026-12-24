@@ -4,6 +4,7 @@ import type { GlobalKeyframesMap } from "@webstudio-is/sdk";
 import {
   createJsonStringifyProxy,
   isPlainObject,
+  type RuntimeBreakpoint,
 } from "@webstudio-is/sdk/runtime";
 
 export type Params = {
@@ -41,12 +42,7 @@ export const defaultReactSdkContext: Params & {
   // resources need to be any to support accessing unknown fields without extra checks
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   resources: Record<string, any>;
-  breakpoints: {
-    id: string;
-    minWidth?: number;
-    maxWidth?: number;
-    condition?: string;
-  }[];
+  breakpoints: RuntimeBreakpoint[];
   keyframes?: GlobalKeyframesMap;
   onError: (error: unknown) => void;
 } = {

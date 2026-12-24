@@ -33,6 +33,7 @@ import type {
   StyleSourceSelections,
 } from "./schema/style-source-selections";
 import type { StyleSource, StyleSources } from "./schema/style-sources";
+import type { RuntimeBreakpoint } from "./runtime";
 import type { WsComponentMeta } from "./schema/component-meta";
 import { createScope } from "./scope";
 import {
@@ -247,13 +248,8 @@ export const collectGlobalRootAnimationKeyframes = ({
 };
 
 export const toRuntimeBreakpoints = (
-  breakpoints: Iterable<{
-    id: string;
-    minWidth?: number;
-    maxWidth?: number;
-    condition?: string;
-  }>
-) =>
+  breakpoints: Iterable<RuntimeBreakpoint>
+): RuntimeBreakpoint[] =>
   orderReducedMotionBreakpoints(Array.from(breakpoints).sort(compareMedia)).map(
     (breakpoint) => ({
       id: breakpoint.id,

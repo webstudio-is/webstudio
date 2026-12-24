@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { rafInterval } from "./shared/raf-interval";
 
 const moduleId = `animation-ws-debug`;
 let uniqueId_ = 0;
@@ -112,7 +113,7 @@ export const DebugAnimation = ({
       infobox.style.setProperty("position-anchor", anchorName);
       container.appendChild(infobox);
 
-      const update = () => {
+      const stopLoop = rafInterval(() => {
         const { x, y } = getTranslateValues(element);
 
         const newContent = getContentRef.current(element);
@@ -121,13 +122,10 @@ export const DebugAnimation = ({
         }
 
         infobox.style.setProperty("transform", `translate(${x}px, ${y}px)`);
-        frameId = requestAnimationFrame(update);
-      };
-
-      let frameId = requestAnimationFrame(update);
+      });
 
       return () => {
-        cancelAnimationFrame(frameId);
+        stopLoop();
         infobox.remove();
         element.style.setProperty("anchor-name", originalAnchorName ?? "");
       };

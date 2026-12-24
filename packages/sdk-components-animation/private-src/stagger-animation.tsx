@@ -1,5 +1,5 @@
 import { Children, forwardRef, useContext, type ElementRef } from "react";
-import type { easings } from "./shared/easings";
+import type { EasingOption } from "../src/shared/animation-options";
 import { AnimateProxy } from "./shared/animate-proxy";
 import { StaggerAnimationProgress } from "./shared/stagger-animation-progress";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
@@ -8,7 +8,7 @@ type StaggerAnimationProps = {
   slidingWindow?: number;
   /** @deprecated Read by older runtime configurations; use slidingWindow. */
   charWindow?: number;
-  easing?: keyof typeof easings;
+  easing?: EasingOption;
   children: React.ReactNode;
 };
 

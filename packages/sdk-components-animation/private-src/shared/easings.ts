@@ -1,3 +1,5 @@
+import type { EasingOption } from "../../src/shared/animation-options";
+
 /** Ease-In (Quadratic):  f(t) = t^2 */
 export const easeInQuad = (t: number): number => {
   return t * t;
@@ -58,4 +60,4 @@ export const easings = {
   ease: easeInOutQuad,
   easeInOutCubic,
   easeInOutQuart,
-};
+} satisfies Record<EasingOption, (t: number) => number>;

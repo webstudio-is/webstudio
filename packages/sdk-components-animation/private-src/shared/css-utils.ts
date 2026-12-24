@@ -1,51 +1,7 @@
 import { isValidKeyframesName } from "@webstudio-is/css-engine/runtime";
-import type { RangeUnit, RangeUnitValue } from "@webstudio-is/sdk";
+import type { RangeUnitValue } from "@webstudio-is/sdk";
+import { isRangeUnit, type RangeUnit } from "@webstudio-is/sdk/runtime";
 import { isPolyfillRequired } from "./scroll-polyfill";
-
-const RANGE_UNITS = [
-  "%",
-  "px",
-  "cm",
-  "mm",
-  "q",
-  "in",
-  "pt",
-  "pc",
-  "em",
-  "rem",
-  "ex",
-  "rex",
-  "cap",
-  "rcap",
-  "ch",
-  "rch",
-  "lh",
-  "rlh",
-  "vw",
-  "svw",
-  "lvw",
-  "dvw",
-  "vh",
-  "svh",
-  "lvh",
-  "dvh",
-  "vi",
-  "svi",
-  "lvi",
-  "dvi",
-  "vb",
-  "svb",
-  "lvb",
-  "dvb",
-  "vmin",
-  "svmin",
-  "lvmin",
-  "dvmin",
-  "vmax",
-  "svmax",
-  "lvmax",
-  "dvmax",
-] as const;
 
 export const escapeCssSpecifier = (name: string) => {
   return name.replace(/[^a-zA-Z0-9-_]/g, "_");
@@ -157,10 +113,6 @@ const convertToPx = (
       unit satisfies never;
       throw new Error(`Unsupported unit: ${unit}`);
   }
-};
-
-const isRangeUnit = (value: unknown): value is RangeUnit => {
-  return RANGE_UNITS.includes(value as RangeUnit);
 };
 
 export const convertToSupportedRangeUnit = (

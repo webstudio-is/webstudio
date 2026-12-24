@@ -1,12 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { shallowEqual } from "shallow-equal";
-
-export type RuntimeBreakpoint = {
-  id: string;
-  minWidth?: number;
-  maxWidth?: number;
-  condition?: string;
-};
+import type { RuntimeBreakpoint } from "@webstudio-is/sdk/runtime";
 
 export const getBreakpointMediaQuery = (
   breakpoint: RuntimeBreakpoint

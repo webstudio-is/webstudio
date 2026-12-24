@@ -14,7 +14,7 @@ import {
   AnimateChildren,
   buildStylesBeforeAnimateCss,
 } from "./animate-children";
-import type { RuntimeBreakpoint } from "./shared/breakpoints";
+import type { RuntimeBreakpoint } from "@webstudio-is/sdk/runtime";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }

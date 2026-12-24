@@ -38,6 +38,64 @@ export const getIndexWithinAncestorFromProps = (
 export const animationCanPlayOnCanvasProperty =
   "data-ws-animation-can-play-on-canvas";
 
+export type RuntimeBreakpoint = {
+  id: string;
+  minWidth?: number;
+  maxWidth?: number;
+  condition?: string;
+};
+
+export const RANGE_UNITS = [
+  "%",
+  "px",
+  "cm",
+  "mm",
+  "q",
+  "in",
+  "pt",
+  "pc",
+  "em",
+  "rem",
+  "ex",
+  "rex",
+  "cap",
+  "rcap",
+  "ch",
+  "rch",
+  "lh",
+  "rlh",
+  "vw",
+  "svw",
+  "lvw",
+  "dvw",
+  "vh",
+  "svh",
+  "lvh",
+  "dvh",
+  "vi",
+  "svi",
+  "lvi",
+  "dvi",
+  "vb",
+  "svb",
+  "lvb",
+  "dvb",
+  "vmin",
+  "svmin",
+  "lvmin",
+  "dvmin",
+  "vmax",
+  "svmax",
+  "lvmax",
+  "dvmax",
+] as const;
+
+export type RangeUnit = (typeof RANGE_UNITS)[number];
+
+export const isRangeUnit = (value: unknown): value is RangeUnit =>
+  typeof value === "string" &&
+  (RANGE_UNITS as readonly string[]).includes(value);
+
 /**
  * Given an array of [breakpointId, value] tuples and an ordered list of breakpoint IDs,
  * returns the value associated with the last matching breakpoint found.
