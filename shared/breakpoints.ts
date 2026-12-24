@@ -1,48 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { shallowEqual } from "shallow-equal";
-import {
-  evaluateReducedMotionMediaCondition,
-  isReducedMotionMediaCondition,
-} from "@webstudio-is/css-engine/runtime";
 
 export type RuntimeBreakpoint = {
   id: string;
   minWidth?: number;
   maxWidth?: number;
   condition?: string;
-};
-
-export const isReducedMotionBreakpoint = (
-  breakpoint: RuntimeBreakpoint
-): boolean => isReducedMotionMediaCondition(breakpoint.condition);
-
-export const isUnconditionalReducedMotionBreakpoint = (
-  breakpoint: RuntimeBreakpoint
-): boolean =>
-  evaluateReducedMotionMediaCondition(breakpoint.condition).kind ===
-  "reduce-unconditional";
-
-export const orderBreakpointsForCascade = (
-  breakpoints: readonly RuntimeBreakpoint[]
-): RuntimeBreakpoint[] => {
-  const nonReducedMotion: RuntimeBreakpoint[] = [];
-  const unconditionalReducedMotion: RuntimeBreakpoint[] = [];
-  const conditionalReducedMotion: RuntimeBreakpoint[] = [];
-  for (const breakpoint of breakpoints) {
-    const { kind } = evaluateReducedMotionMediaCondition(breakpoint.condition);
-    if (kind === "reduce-unconditional") {
-      unconditionalReducedMotion.push(breakpoint);
-    } else if (kind === "reduce-conditional") {
-      conditionalReducedMotion.push(breakpoint);
-    } else {
-      nonReducedMotion.push(breakpoint);
-    }
-  }
-  return [
-    ...nonReducedMotion,
-    ...unconditionalReducedMotion,
-    ...conditionalReducedMotion,
-  ];
 };
 
 export const getBreakpointMediaQuery = (

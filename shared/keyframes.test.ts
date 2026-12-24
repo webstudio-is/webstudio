@@ -1,5 +1,8 @@
 import { describe, test, expect } from "vitest";
-import { calcOffsets, findKeyframeStylesWithZeroOffset } from "./keyframes";
+import { calcKeyframeOffsets as calcOffsets } from "@webstudio-is/css-engine/runtime";
+import type { AnimationKeyframe, GlobalKeyframesMap } from "@webstudio-is/sdk";
+import { createAnimationBreakpointMatcher } from "@webstudio-is/sdk/runtime";
+import { findKeyframeStylesWithZeroOffset } from "./keyframes";
 import { getBreakpointMediaQuery, type RuntimeBreakpoint } from "./breakpoints";
 import { buildStylesBeforeAnimateCss } from "../animate-children";
 describe("calcOffsets", () => {
@@ -940,5 +943,344 @@ describe("Global Root breakpoint keyframe resolution and pre-hydration CSS", () 
       "@media (prefers-reduced-motion: no-preference)"
     );
     expect(suppressedCss).not.toContain("opacity:0.5;");
+  });
+
+  test("buildStylesBeforeAnimateCss gates disabled non-reduced breakpoints, avoids leaking sibling condition variants, inherits compound reduced variants, and supports inline reduced entries without a base breakpoint", () => {
+    // 1. Disabled tablet (base: false, mobile: true) must NOT emit tablet variant directly;
+    //    disabled tablet (tablet: false) must NOT let mobile variant bypass emptyRule.
+    const widthCascadeCss = buildStylesBeforeAnimateCss({
+      id: "gated-width",
+      breakpoints: [
+        { id: "base" },
+        { id: "tablet", maxWidth: 991 },
+        { id: "mobile", maxWidth: 767 },
+      ],
+      action: {
+        type: "view",
+        animations: [
+          {
+            keyframeName: "reveal",
+            enabled: [
+              ["base", false],
+              ["mobile", true],
+            ],
+            timing: { fill: "backwards" },
+            keyframes: [],
+          },
+          {
+            keyframeName: "mobileVariant",
+            enabled: [["tablet", false]],
+            timing: { fill: "backwards" },
+            keyframes: [],
+          },
+        ],
+      },
+      globalKeyframes: {
+        reveal: [
+          [
+            "base",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.1 },
+                },
+              },
+            ],
+          ],
+          [
+            "tablet",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.2 },
+                },
+              },
+            ],
+          ],
+        ],
+        mobileVariant: [
+          [
+            "base",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.3 },
+                },
+              },
+            ],
+          ],
+          [
+            "mobile",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.4 },
+                },
+              },
+            ],
+          ],
+        ],
+      },
+    });
+    // Entry 0: tablet's 0.2 rule must appear only nested inside @media (max-width: 767px), never standalone under @media (max-width: 991px)
+    const entry0Section = widthCascadeCss.slice(
+      0,
+      widthCascadeCss.indexOf("ws-scroll-animation-gated-width-1")
+    );
+    expect(entry0Section.match(/@media \(max-width: 991px\)/g)).toHaveLength(1);
+    expect(entry0Section).toMatch(
+      /@media \(max-width: 767px\)\s*\{\s*@media \(max-width: 991px\)\s*\{\s*@keyframes ws-scroll-animation-gated-width-0\s*\{\s*from\s*\{\s*opacity:0\.2;/
+    );
+    // Entry 1: mobile's 0.4 rule must be overridden by nested @media (max-width: 991px) emptyRule
+    const mobileStartIdx = widthCascadeCss.indexOf("opacity:0.4;");
+    const mobileDisableIdx = widthCascadeCss.indexOf(
+      "@media (max-width: 991px)",
+      mobileStartIdx
+    );
+    expect(mobileStartIdx).toBeGreaterThan(-1);
+    expect(mobileDisableIdx).toBeGreaterThan(mobileStartIdx);
+
+    // 2. Sibling condition variant (dark) must NOT leak into light-mode mobile when base: false, mobile: true
+    const siblingConditionCss = buildStylesBeforeAnimateCss({
+      id: "sibling-cond",
+      breakpoints: [
+        { id: "base" },
+        { id: "dark", condition: "(prefers-color-scheme: dark)" },
+        { id: "mobile", maxWidth: 767 },
+      ],
+      action: {
+        type: "view",
+        animations: [
+          {
+            keyframeName: "themed",
+            enabled: [
+              ["base", false],
+              ["mobile", true],
+            ],
+            timing: { fill: "backwards" },
+            keyframes: [],
+          },
+        ],
+      },
+      globalKeyframes: {
+        themed: [
+          [
+            "base",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.1 },
+                },
+              },
+            ],
+          ],
+          [
+            "dark",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.9 },
+                },
+              },
+            ],
+          ],
+        ],
+      },
+    });
+    // Base (0.1) is emitted for mobile; dark (0.9) is ONLY emitted nested inside dark + mobile
+    expect(siblingConditionCss).toMatch(
+      /@media \(max-width: 767px\)\s*\{\s*@keyframes ws-scroll-animation-sibling-cond-0\s*\{\s*from\s*\{\s*opacity:0\.1;/
+    );
+    expect(siblingConditionCss).not.toMatch(
+      /@media \(max-width: 767px\)\s*\{\s*@keyframes ws-scroll-animation-sibling-cond-0\s*\{\s*from\s*\{\s*opacity:0\.9;/
+    );
+    expect(siblingConditionCss).toMatch(
+      /@media \(max-width: 767px\)\s*\{\s*@media \(prefers-color-scheme: dark\)\s*\{\s*@keyframes ws-scroll-animation-sibling-cond-0\s*\{\s*from\s*\{\s*opacity:0\.9;/
+    );
+
+    // 3. Compound reduced-motion enable (dark-reduced: true) + later matching compound variant (mobile-reduced)
+    const compoundEnableCss = buildStylesBeforeAnimateCss({
+      id: "compound-enable",
+      breakpoints: [
+        { id: "base" },
+        {
+          id: "dark-reduced",
+          condition:
+            "(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)",
+        },
+        {
+          id: "mobile-reduced",
+          condition: "(max-width: 767px) and (prefers-reduced-motion: reduce)",
+        },
+      ],
+      action: {
+        type: "view",
+        animations: [
+          {
+            keyframeName: "hero",
+            enabled: [
+              ["base", false],
+              ["dark-reduced", true],
+            ],
+            timing: { fill: "backwards" },
+            keyframes: [],
+          },
+        ],
+      },
+      globalKeyframes: {
+        hero: [
+          [
+            "base",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.1 },
+                },
+              },
+            ],
+          ],
+          [
+            "mobile-reduced",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.6 },
+                },
+              },
+            ],
+          ],
+        ],
+      },
+    });
+    expect(compoundEnableCss).toMatch(
+      /@media \(max-width: 767px\) and \(prefers-reduced-motion: reduce\)\s*\{\s*@media \(prefers-color-scheme: dark\) and \(prefers-reduced-motion: reduce\)\s*\{\s*@keyframes ws-scroll-animation-compound-enable-0\s*\{\s*from\s*\{\s*opacity:0\.6;/
+    );
+
+    // 4. Inline animation with enabled: [["reduced", true]] works even when breakpoints has no base entry
+    const noBaseInlineCss = buildStylesBeforeAnimateCss({
+      id: "no-base-rm",
+      breakpoints: [
+        { id: "reduced", condition: "(prefers-reduced-motion: reduce)" },
+      ],
+      action: {
+        type: "view",
+        animations: [
+          {
+            enabled: [["reduced", true]],
+            timing: { fill: "backwards" },
+            keyframes: [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.25 },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(noBaseInlineCss).not.toContain(
+      "@media (prefers-reduced-motion: no-preference)"
+    );
+    expect(noBaseInlineCss).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*@keyframes ws-scroll-animation-no-base-rm-0\s*\{\s*from\s*\{\s*opacity:0\.25;/
+    );
+
+    // 5. Inherited unconditional reduced-motion enable must still respect a prior conditional reduced-motion disable
+    const cond1Query =
+      "(max-width: 767px) and (prefers-reduced-motion: reduce)";
+    const cond2Query = "(pointer: coarse) and (prefers-reduced-motion: reduce)";
+    const inheritedReducedDisableBreakpoints: RuntimeBreakpoint[] = [
+      { id: "base" },
+      { id: "reduced", condition: "(prefers-reduced-motion: reduce)" },
+      { id: "cond1", condition: cond1Query },
+      { id: "cond2", condition: cond2Query },
+    ];
+    const inheritedReducedDisableGlobalKeyframes: GlobalKeyframesMap = {
+      hero: [
+        [
+          "base",
+          [
+            {
+              offset: 0,
+              styles: {
+                opacity: { type: "unit", unit: "number", value: 0.1 },
+              },
+            },
+          ],
+        ],
+        [
+          "cond2",
+          [
+            {
+              offset: 0,
+              styles: {
+                opacity: { type: "unit", unit: "number", value: 0.65 },
+              },
+            },
+          ],
+        ],
+      ],
+    };
+    const inheritedReducedDisableAnimation = {
+      keyframeName: "hero",
+      enabled: [
+        ["reduced", true],
+        ["cond1", false],
+      ] as [string, boolean][],
+      timing: { fill: "backwards" as const },
+      keyframes: [] as AnimationKeyframe[],
+    };
+    const inheritedReducedDisableCss = buildStylesBeforeAnimateCss({
+      id: "inherited-rm-disable",
+      breakpoints: inheritedReducedDisableBreakpoints,
+      action: {
+        type: "view",
+        animations: [inheritedReducedDisableAnimation],
+      },
+      globalKeyframes: inheritedReducedDisableGlobalKeyframes,
+    });
+    const cond2OpacityIdx = inheritedReducedDisableCss.indexOf("opacity:0.65;");
+    expect(cond2OpacityIdx).toBeGreaterThan(-1);
+    const cond2GatedDisableMatch = inheritedReducedDisableCss
+      .slice(cond2OpacityIdx)
+      .match(
+        /@media \(pointer: coarse\) and \(prefers-reduced-motion: reduce\)\s*\{\s*@media \(max-width: 767px\) and \(prefers-reduced-motion: reduce\)\s*\{\s*@keyframes ws-scroll-animation-inherited-rm-disable-0\s*\{\s*from\s*\{\s*\}\s*\}\s*\}\s*\}/
+      );
+    expect(cond2GatedDisableMatch).not.toBeNull();
+
+    // Runtime matcher agrees: disabled when both cond1 & cond2 match, enabled with cond2 stops when only cond2 matches
+    const reducedIds = new Set(["reduced", "cond1", "cond2"]);
+    const bothMatched = createAnimationBreakpointMatcher({
+      matchingBreakpointIds: ["base", "reduced", "cond1", "cond2"],
+      reducedMotionBreakpointIds: reducedIds,
+      prefersReducedMotion: true,
+    });
+    expect(
+      bothMatched.resolveKeyframes(
+        inheritedReducedDisableAnimation,
+        inheritedReducedDisableGlobalKeyframes
+      )
+    ).toBeUndefined();
+    const onlyCond2Matched = createAnimationBreakpointMatcher({
+      matchingBreakpointIds: ["base", "reduced", "cond2"],
+      reducedMotionBreakpointIds: reducedIds,
+      prefersReducedMotion: true,
+    });
+    expect(
+      onlyCond2Matched.resolveKeyframes(
+        inheritedReducedDisableAnimation,
+        inheritedReducedDisableGlobalKeyframes
+      )
+    ).toEqual(inheritedReducedDisableGlobalKeyframes.hero[1][1]);
   });
 });

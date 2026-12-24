@@ -12,7 +12,14 @@ import {
   type ElementRef,
 } from "react";
 import { ErrorBoundary } from "react-error-boundary";
-import { toValue } from "@webstudio-is/css-engine/runtime";
+import {
+  calcKeyframeOffsets,
+  evaluateReducedMotionMediaCondition,
+  formatKeyframeOffset,
+  isReducedMotionMediaCondition,
+  orderReducedMotionBreakpoints,
+  toValue,
+} from "@webstudio-is/css-engine/runtime";
 import type {
   AnimationAction,
   AnimationKeyframe,
@@ -25,7 +32,7 @@ import type {
 } from "@webstudio-is/sdk";
 import {
   animationCanPlayOnCanvasProperty,
-  matchMediaBreakpoints,
+  createAnimationBreakpointMatcher,
 } from "@webstudio-is/sdk/runtime";
 import { ReactSdkContext } from "@webstudio-is/react-sdk/runtime";
 import { ClientOnly } from "./shared/client-only";
@@ -38,7 +45,6 @@ import {
   splitOutsideBrackets,
 } from "./shared/css-utils";
 import {
-  calcOffsets,
   findKeyframeStylesAtOffset,
   findKeyframeStylesWithZeroOffset,
   getInitialAnimationProgress,
@@ -58,9 +64,6 @@ import {
 } from "./shared/proxy-helpers";
 import {
   getBreakpointMediaQuery,
-  isReducedMotionBreakpoint,
-  isUnconditionalReducedMotionBreakpoint,
-  orderBreakpointsForCascade,
   useMatchingBreakpoints,
   type RuntimeBreakpoint,
 } from "./shared/breakpoints";
@@ -486,7 +489,7 @@ const Animate = ({
   onError: (err: unknown) => void;
 }) => {
   const orderedBreakpoints = useMemo(
-    () => orderBreakpointsForCascade(breakpoints),
+    () => orderReducedMotionBreakpoints(breakpoints),
     [breakpoints]
   );
 
@@ -494,7 +497,9 @@ const Animate = ({
     () =>
       new Set(
         orderedBreakpoints
-          .filter(isReducedMotionBreakpoint)
+          .filter((breakpoint) =>
+            isReducedMotionMediaCondition(breakpoint.condition)
+          )
           .map((breakpoint) => breakpoint.id)
       ),
     [orderedBreakpoints]
@@ -503,19 +508,14 @@ const Animate = ({
   const { matchingBreakpoints, prefersReducedMotion } =
     useMatchingBreakpoints(orderedBreakpoints);
 
-  const selectByBreakpoint = useMemo(
-    () => matchMediaBreakpoints(matchingBreakpoints),
-    [matchingBreakpoints]
-  );
-
-  const selectByReducedMotion = useMemo(
+  const { resolveKeyframes } = useMemo(
     () =>
-      matchMediaBreakpoints(
-        matchingBreakpoints.filter((breakpointId) =>
-          reducedMotionBreakpointIds.has(breakpointId)
-        )
-      ),
-    [matchingBreakpoints, reducedMotionBreakpointIds]
+      createAnimationBreakpointMatcher({
+        matchingBreakpointIds: matchingBreakpoints,
+        reducedMotionBreakpointIds,
+        prefersReducedMotion,
+      }),
+    [matchingBreakpoints, prefersReducedMotion, reducedMotionBreakpointIds]
   );
 
   useLayoutEffect(() => {
@@ -561,31 +561,7 @@ const Animate = ({
       }
 
       for (const animation of action.animations) {
-        if (selectByBreakpoint(animation.enabled) === false) {
-          continue;
-        }
-
-        let activeKeyframes: AnimationKeyframe[] | undefined;
-        if (prefersReducedMotion) {
-          const reducedMotionEnabled = selectByReducedMotion(animation.enabled);
-          const reducedMotionKeyframes =
-            animation.keyframeName !== undefined
-              ? selectByReducedMotion(globalKeyframes?.[animation.keyframeName])
-              : undefined;
-          if (reducedMotionKeyframes !== undefined) {
-            activeKeyframes = reducedMotionKeyframes;
-          } else if (reducedMotionEnabled === true) {
-            activeKeyframes =
-              animation.keyframeName !== undefined
-                ? selectByBreakpoint(globalKeyframes?.[animation.keyframeName])
-                : animation.keyframes;
-          }
-        } else {
-          activeKeyframes =
-            animation.keyframeName !== undefined
-              ? selectByBreakpoint(globalKeyframes?.[animation.keyframeName])
-              : animation.keyframes;
-        }
+        const activeKeyframes = resolveKeyframes(animation, globalKeyframes);
 
         if (activeKeyframes === undefined || activeKeyframes.length === 0) {
           continue;
@@ -815,7 +791,7 @@ const Animate = ({
               iterationStart
             );
             if (initialProgress === 0 || initialProgress === 1) {
-              const offsets = calcOffsets(keyframes);
+              const offsets = calcKeyframeOffsets(keyframes);
               const startKeyframes = keyframes.filter(
                 (_, frameIndex) => offsets[frameIndex] === initialProgress
               );
@@ -994,16 +970,7 @@ const Animate = ({
     return () => {
       disposables.forEach((dispose) => dispose());
     };
-  }, [
-    action,
-    globalKeyframes,
-    id,
-    isCanvas,
-    onError,
-    prefersReducedMotion,
-    selectByBreakpoint,
-    selectByReducedMotion,
-  ]);
+  }, [action, globalKeyframes, id, isCanvas, onError, resolveKeyframes]);
 
   return undefined;
 };
@@ -1041,7 +1008,7 @@ const formatPhaseKeyframeRule = (
   name: string,
   stopList: AnimationKeyframe[]
 ) => {
-  const offsets = calcOffsets(stopList);
+  const offsets = calcKeyframeOffsets(stopList);
   const stops = stopList
     .map((stop, stopIndex) => {
       const offset = offsets[stopIndex];
@@ -1060,7 +1027,7 @@ const formatPhaseKeyframeRule = (
           ? `\nanimation-timing-function: ${safeStopEasing};`
           : "";
       return `
-      ${Number((offset * 100).toPrecision(12))}% {
+      ${formatKeyframeOffset(offset)} {
         ${declarations}${easingDecl}
       }`;
     })
@@ -1081,7 +1048,7 @@ const usesAdditiveCompositeAtStart = (
   initialProgress: number
 ): boolean => {
   if (initialProgress === 0 || initialProgress === 1) {
-    const offsets = calcOffsets(stopList);
+    const offsets = calcKeyframeOffsets(stopList);
     let hasStartStop = false;
     for (let i = 0; i < offsets.length; i++) {
       if (offsets[i] !== initialProgress) {
@@ -1188,12 +1155,13 @@ export const buildStylesBeforeAnimateCss = ({
     `;
   }
 
-  const orderedBreakpoints = orderBreakpointsForCascade(breakpoints);
+  const orderedBreakpoints = orderReducedMotionBreakpoints(breakpoints);
   const nonReducedBreakpoints = orderedBreakpoints.filter(
-    (breakpoint) => isReducedMotionBreakpoint(breakpoint) === false
+    (breakpoint) =>
+      isReducedMotionMediaCondition(breakpoint.condition) === false
   );
-  const reducedBreakpoints = orderedBreakpoints.filter(
-    isReducedMotionBreakpoint
+  const reducedBreakpoints = orderedBreakpoints.filter((breakpoint) =>
+    isReducedMotionMediaCondition(breakpoint.condition)
   );
   const baseBreakpoint = nonReducedBreakpoints.find(
     (breakpoint) => getBreakpointMediaQuery(breakpoint) === undefined
@@ -1234,7 +1202,16 @@ export const buildStylesBeforeAnimateCss = ({
       });
     };
 
+    const formatStopsRule = (stopList: AnimationKeyframe[]) =>
+      formatInitialKeyframeRuleForStops(
+        keyframeId,
+        stopList,
+        initialProgress,
+        timingComposite
+      );
+
     let variantsByBreakpointId: Map<string, AnimationKeyframe[]>;
+    let inlineWithoutBaseRule: string | undefined;
     if (animation.keyframeName === undefined) {
       if (
         animation.keyframes.length === 0 ||
@@ -1249,25 +1226,23 @@ export const buildStylesBeforeAnimateCss = ({
       ) {
         return;
       }
-      if (baseBreakpoint === undefined) {
+      if (breakpoints.length === 0) {
         perAnimationRules.push({
           keyframeId,
-          nonReducedRules: [
-            formatInitialKeyframeRuleForStops(
-              keyframeId,
-              animation.keyframes,
-              initialProgress,
-              timingComposite
-            ),
-          ],
+          nonReducedRules: [formatStopsRule(animation.keyframes)],
           reducedRules: [],
         });
         addEntry();
         return;
       }
-      variantsByBreakpointId = new Map([
-        [baseBreakpoint.id, animation.keyframes],
-      ]);
+      if (baseBreakpoint !== undefined) {
+        variantsByBreakpointId = new Map([
+          [baseBreakpoint.id, animation.keyframes],
+        ]);
+      } else {
+        variantsByBreakpointId = new Map();
+        inlineWithoutBaseRule = formatStopsRule(animation.keyframes);
+      }
     } else {
       if (isAdditiveComposite(timingComposite)) {
         return;
@@ -1277,89 +1252,57 @@ export const buildStylesBeforeAnimateCss = ({
       );
     }
 
-    const nonReducedRules: string[] = [];
+    const nonReducedRules: string[] =
+      inlineWithoutBaseRule !== undefined ? [inlineWithoutBaseRule] : [];
     const reducedRules: string[] = [];
     const emptyRule = formatKeyframeRule(keyframeId, undefined);
     const isBaseDisabled =
       baseBreakpoint !== undefined &&
       enabledByBreakpointId.get(baseBreakpoint.id) === false;
-    const nonReducedEnabledOverrides = nonReducedBreakpoints.filter(
-      (bp) =>
-        getBreakpointMediaQuery(bp) !== undefined &&
-        enabledByBreakpointId.has(bp.id)
-    );
-    const hasNonReducedReEnable = nonReducedEnabledOverrides.some(
-      (bp) => enabledByBreakpointId.get(bp.id) === true
-    );
-    const hasNonReducedWidthDisable = nonReducedEnabledOverrides.some(
-      (bp) => enabledByBreakpointId.get(bp.id) === false
-    );
 
-    let lastNonReducedStopList: AnimationKeyframe[] | undefined;
-    if (isBaseDisabled === false || hasNonReducedReEnable) {
-      for (const bp of nonReducedBreakpoints) {
-        const mediaQuery = getBreakpointMediaQuery(bp);
-        const bpEnabled = enabledByBreakpointId.get(bp.id);
-        const variant = variantsByBreakpointId.get(bp.id);
-        if (variant !== undefined) {
-          lastNonReducedStopList = variant;
-        }
-        if (bpEnabled === false) {
-          if (nonReducedRules.length > 0) {
-            nonReducedRules.push(wrapInMediaQuery(emptyRule, mediaQuery));
-          }
-          continue;
-        }
-        const stopList =
-          variant ?? (bpEnabled === true ? lastNonReducedStopList : undefined);
-        if (stopList === undefined) {
-          continue;
-        }
-        nonReducedRules.push(
-          wrapInMediaQuery(
-            formatInitialKeyframeRuleForStops(
-              keyframeId,
-              stopList,
-              initialProgress,
-              timingComposite
-            ),
-            mediaQuery
-          )
-        );
-      }
-    }
-
-    const emitReducedRule = (
-      rule: string,
-      rmMediaQuery: string | undefined,
-      isExplicitlyEnabled: boolean
-    ): boolean => {
+    const emitGatedRule = ({
+      target,
+      rule,
+      outerMediaQuery,
+      initialEnabled,
+      priorOverrides,
+    }: {
+      target: string[];
+      rule: string;
+      outerMediaQuery: string | undefined;
+      initialEnabled: boolean;
+      priorOverrides: readonly {
+        mediaQuery: string | undefined;
+        enabled: boolean;
+      }[];
+    }): boolean => {
+      const wrap = (inner: string) => wrapInMediaQuery(inner, outerMediaQuery);
       if (
-        isExplicitlyEnabled ||
-        (isBaseDisabled === false && hasNonReducedWidthDisable === false)
+        initialEnabled &&
+        priorOverrides.some((override) => override.enabled === false) === false
       ) {
-        reducedRules.push(wrapInMediaQuery(rule, rmMediaQuery));
+        target.push(wrap(rule));
         return true;
       }
-      if (isBaseDisabled && hasNonReducedReEnable === false) {
+      if (
+        initialEnabled === false &&
+        priorOverrides.some((override) => override.enabled) === false
+      ) {
         return false;
       }
       let emitted = false;
-      if (isBaseDisabled === false) {
-        reducedRules.push(wrapInMediaQuery(rule, rmMediaQuery));
+      if (initialEnabled) {
+        target.push(wrap(rule));
         emitted = true;
       }
-      for (const nonReducedBp of nonReducedEnabledOverrides) {
-        const isEnabledOnBp =
-          enabledByBreakpointId.get(nonReducedBp.id) === true;
-        if (isEnabledOnBp || emitted) {
-          reducedRules.push(
-            wrapInMediaQuery(
+      for (const override of priorOverrides) {
+        if (override.enabled || emitted) {
+          target.push(
+            wrap(
               wrapInMediaQuery(
-                isEnabledOnBp ? rule : emptyRule,
-                getBreakpointMediaQuery(nonReducedBp)
-              ),
-              rmMediaQuery
+                override.enabled ? rule : emptyRule,
+                override.mediaQuery
+              )
             )
           );
           emitted = true;
@@ -1368,22 +1311,109 @@ export const buildStylesBeforeAnimateCss = ({
       return emitted;
     };
 
+    const replayVariants = (
+      target: string[],
+      variants: readonly { mediaQuery: string | undefined; rule: string }[],
+      outerMediaQuery: string | undefined
+    ): boolean => {
+      for (const variant of variants) {
+        target.push(
+          wrapInMediaQuery(
+            wrapInMediaQuery(variant.rule, variant.mediaQuery),
+            outerMediaQuery
+          )
+        );
+      }
+      return variants.length > 0;
+    };
+
+    const priorNonReducedOverrides: Array<{
+      mediaQuery: string | undefined;
+      enabled: boolean;
+    }> = [];
+    const priorNonReducedVariants: Array<{
+      mediaQuery: string | undefined;
+      rule: string;
+    }> =
+      inlineWithoutBaseRule !== undefined
+        ? [{ mediaQuery: undefined, rule: inlineWithoutBaseRule }]
+        : [];
+
+    for (const bp of nonReducedBreakpoints) {
+      const mediaQuery = getBreakpointMediaQuery(bp);
+      const bpEnabled = enabledByBreakpointId.get(bp.id);
+      const variant = variantsByBreakpointId.get(bp.id);
+      const variantRule =
+        variant !== undefined ? formatStopsRule(variant) : undefined;
+
+      if (bpEnabled === false) {
+        if (nonReducedRules.length > 0) {
+          nonReducedRules.push(wrapInMediaQuery(emptyRule, mediaQuery));
+        }
+        if (mediaQuery !== undefined) {
+          priorNonReducedOverrides.push({ mediaQuery, enabled: false });
+        }
+        if (variantRule !== undefined) {
+          priorNonReducedVariants.push({ mediaQuery, rule: variantRule });
+        }
+        continue;
+      }
+
+      if (bpEnabled === true) {
+        if (variantRule !== undefined) {
+          nonReducedRules.push(wrapInMediaQuery(variantRule, mediaQuery));
+          priorNonReducedVariants.push({ mediaQuery, rule: variantRule });
+        } else {
+          replayVariants(nonReducedRules, priorNonReducedVariants, mediaQuery);
+        }
+        if (mediaQuery !== undefined) {
+          priorNonReducedOverrides.push({ mediaQuery, enabled: true });
+        }
+        continue;
+      }
+
+      if (variantRule !== undefined) {
+        emitGatedRule({
+          target: nonReducedRules,
+          rule: variantRule,
+          outerMediaQuery: mediaQuery,
+          initialEnabled: isBaseDisabled === false,
+          priorOverrides: priorNonReducedOverrides,
+        });
+        priorNonReducedVariants.push({ mediaQuery, rule: variantRule });
+      }
+    }
+
     let emittedReducedRule = false;
     let hasUnconditionalReducedEnable = false;
-    let unconditionalReducedVariant: AnimationKeyframe[] | undefined;
+    let isUnconditionalReducedDisabled = false;
+    let unconditionalReducedRule: string | undefined;
+    const priorConditionalReducedOverrides: Array<{
+      mediaQuery: string | undefined;
+      enabled: boolean;
+    }> = [];
 
     for (const bp of reducedBreakpoints) {
       const mediaQuery = getBreakpointMediaQuery(bp);
       const bpEnabled = enabledByBreakpointId.get(bp.id);
-      const isUnconditional = isUnconditionalReducedMotionBreakpoint(bp);
+      const isUnconditional =
+        evaluateReducedMotionMediaCondition(bp.condition).kind ===
+        "reduce-unconditional";
       const explicitVariant = variantsByBreakpointId.get(bp.id);
-      if (isUnconditional && explicitVariant !== undefined) {
-        unconditionalReducedVariant = explicitVariant;
+      const explicitRule =
+        explicitVariant !== undefined
+          ? formatStopsRule(explicitVariant)
+          : undefined;
+      if (isUnconditional && explicitRule !== undefined) {
+        unconditionalReducedRule = explicitRule;
       }
 
       if (bpEnabled === false) {
         if (isUnconditional) {
           hasUnconditionalReducedEnable = false;
+          isUnconditionalReducedDisabled = true;
+        } else if (mediaQuery !== undefined) {
+          priorConditionalReducedOverrides.push({ mediaQuery, enabled: false });
         }
         if (emittedReducedRule) {
           reducedRules.push(wrapInMediaQuery(emptyRule, mediaQuery));
@@ -1393,51 +1423,52 @@ export const buildStylesBeforeAnimateCss = ({
 
       if (isUnconditional && bpEnabled === true) {
         hasUnconditionalReducedEnable = true;
+        isUnconditionalReducedDisabled = false;
       }
 
       const isExplicitlyEnabled =
         bpEnabled === true ||
         (bpEnabled === undefined && hasUnconditionalReducedEnable);
-      const stopList =
-        explicitVariant ??
-        (bpEnabled === true ? unconditionalReducedVariant : undefined);
+      const ruleToEmit =
+        explicitRule ??
+        (bpEnabled === true ? unconditionalReducedRule : undefined);
 
-      if (stopList !== undefined) {
-        const rmRule = formatInitialKeyframeRuleForStops(
-          keyframeId,
-          stopList,
-          initialProgress,
-          timingComposite
-        );
-        if (emitReducedRule(rmRule, mediaQuery, isExplicitlyEnabled)) {
+      if (ruleToEmit !== undefined) {
+        const emitted = emitGatedRule({
+          target: reducedRules,
+          rule: ruleToEmit,
+          outerMediaQuery: mediaQuery,
+          initialEnabled: isExplicitlyEnabled
+            ? true
+            : isUnconditionalReducedDisabled
+              ? false
+              : isBaseDisabled === false,
+          priorOverrides:
+            bpEnabled === true
+              ? []
+              : hasUnconditionalReducedEnable || isUnconditionalReducedDisabled
+                ? priorConditionalReducedOverrides
+                : [
+                    ...priorNonReducedOverrides,
+                    ...priorConditionalReducedOverrides,
+                  ],
+        });
+        if (emitted) {
           emittedReducedRule = true;
         }
-        continue;
+      } else if (
+        bpEnabled === true &&
+        replayVariants(reducedRules, priorNonReducedVariants, mediaQuery)
+      ) {
+        emittedReducedRule = true;
       }
 
-      if (bpEnabled === true) {
-        for (const nonReducedBp of nonReducedBreakpoints) {
-          const fallbackStopList = variantsByBreakpointId.get(nonReducedBp.id);
-          if (fallbackStopList === undefined) {
-            continue;
-          }
-          const nonReducedMediaQuery = getBreakpointMediaQuery(nonReducedBp);
-          reducedRules.push(
-            wrapInMediaQuery(
-              wrapInMediaQuery(
-                formatInitialKeyframeRuleForStops(
-                  keyframeId,
-                  fallbackStopList,
-                  initialProgress,
-                  timingComposite
-                ),
-                nonReducedMediaQuery
-              ),
-              mediaQuery
-            )
-          );
-          emittedReducedRule = true;
-        }
+      if (
+        isUnconditional === false &&
+        bpEnabled === true &&
+        mediaQuery !== undefined
+      ) {
+        priorConditionalReducedOverrides.push({ mediaQuery, enabled: true });
       }
     }
 
