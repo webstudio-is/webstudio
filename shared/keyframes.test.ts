@@ -564,4 +564,381 @@ describe("Global Root breakpoint keyframe resolution and pre-hydration CSS", () 
       reEnabledCss.indexOf("opacity:0;")
     );
   });
+
+  test("buildStylesBeforeAnimateCss emits reduced-motion pre-hydration for explicit Global Root, compound, and inline alternatives while keeping unconfigured and base-disabled entries suppressed", () => {
+    const rmBreakpoints: RuntimeBreakpoint[] = [
+      { id: "base" },
+      // Intentionally placed before width breakpoint and without any extra reducedMotion flag
+      {
+        id: "reduced",
+        condition: "(prefers-reduced-motion: reduce)",
+      },
+      { id: "mobile", maxWidth: 767 },
+    ];
+
+    const globalCss = buildStylesBeforeAnimateCss({
+      id: "rm-global",
+      breakpoints: rmBreakpoints,
+      action: {
+        type: "view",
+        animations: [
+          {
+            keyframeName: "heroReveal",
+            timing: { fill: "backwards" },
+            keyframes: [],
+          },
+          {
+            // Explicit opt-out on reduce must suppress reduced-motion override
+            keyframeName: "heroReveal",
+            enabled: [["reduced", false]],
+            timing: { fill: "backwards" },
+            keyframes: [],
+          },
+          {
+            // Unconfigured inline animation stays suppressed under reduce
+            timing: { fill: "backwards" },
+            keyframes: [
+              {
+                offset: 0,
+                styles: {
+                  translate: { type: "unparsed", value: "0 80px" },
+                },
+              },
+            ],
+          },
+          {
+            // Reduce-only inline alternative runs only under reduce
+            enabled: [
+              ["base", false],
+              ["reduced", true],
+            ],
+            timing: { fill: "backwards" },
+            keyframes: [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.25 },
+                },
+              },
+            ],
+          },
+          {
+            // Base-disabled entry must not be resurrected by a shared Global Root reduce variant
+            keyframeName: "heroReveal",
+            enabled: [["base", false]],
+            timing: { fill: "backwards" },
+            keyframes: [],
+          },
+        ],
+      },
+      globalKeyframes: {
+        heroReveal: [
+          [
+            "base",
+            [
+              {
+                offset: 0,
+                styles: {
+                  translate: { type: "unparsed", value: "0 40px" },
+                },
+              },
+            ],
+          ],
+          [
+            "mobile",
+            [
+              {
+                offset: 0,
+                styles: {
+                  translate: { type: "unparsed", value: "0 20px" },
+                },
+              },
+            ],
+          ],
+          [
+            "reduced",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0 },
+                },
+              },
+            ],
+          ],
+        ],
+      },
+    });
+
+    // Selector is unconditional because explicit reduced-motion entries exist
+    expect(globalCss).not.toContain(
+      "@media (prefers-reduced-motion: no-preference)"
+    );
+    // Entry 0: reduced variant emitted AFTER mobile width rule and AFTER reduce reset barrier
+    const mobileIdx = globalCss.indexOf("@media (max-width: 767px)");
+    const reducedFadeIdx = globalCss.indexOf("opacity:0;");
+    expect(mobileIdx).toBeGreaterThan(-1);
+    expect(reducedFadeIdx).toBeGreaterThan(mobileIdx);
+    // Entry 1 (explicit reduced: false) gets reset barrier under reduce and no opacity:0 override
+    expect(globalCss).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*@keyframes ws-scroll-animation-rm-global-1\s*\{\s*from\s*\{\s*\}\s*\}\s*\}/
+    );
+    expect(globalCss).not.toMatch(
+      /@keyframes ws-scroll-animation-rm-global-1\s*\{\s*from\s*\{\s*opacity:0;/
+    );
+    // Entry 2 (unconfigured inline) gets a reduce reset barrier so translate: 0 80px is off under reduce
+    expect(globalCss).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*@keyframes ws-scroll-animation-rm-global-2\s*\{\s*from\s*\{\s*\}\s*\}\s*\}/
+    );
+    // Entry 3 (reduce-only inline) emits only inside @media (prefers-reduced-motion: reduce)
+    expect(globalCss).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*@keyframes ws-scroll-animation-rm-global-3\s*\{\s*from\s*\{\s*opacity:0\.25;/
+    );
+    expect(
+      globalCss.indexOf("ws-scroll-animation-rm-global-3")
+    ).toBeGreaterThan(
+      globalCss.indexOf("@media (prefers-reduced-motion: reduce)")
+    );
+    // Entry 4 (base: false, no reduced: true) emits no rules at all
+    expect(globalCss).not.toContain("ws-scroll-animation-rm-global-4");
+
+    // Nested & compound reduced-motion cases:
+    // 1. Compound-only variant runs under compound query and hits reduce reset barrier elsewhere
+    // 2. base: false + reduced: true preserves nested mobile-reduced variant
+    // 3. reduced: false + desktop-reduced: true inherits pure reduced variant instead of base
+    // 4. Sibling compound breakpoints without pure reduced do not leak across each other
+    const compoundBreakpoints: RuntimeBreakpoint[] = [
+      { id: "base" },
+      {
+        id: "mobile-reduced",
+        condition: "(max-width: 767px) and (prefers-reduced-motion: reduce)",
+      },
+      {
+        id: "reduced",
+        condition: "(prefers-reduced-motion: reduce)",
+      },
+      {
+        id: "desktop-reduced",
+        condition: "(min-width: 1280px) and (prefers-reduced-motion: reduce)",
+      },
+    ];
+    const compoundCss = buildStylesBeforeAnimateCss({
+      id: "rm-compound",
+      breakpoints: compoundBreakpoints,
+      action: {
+        type: "view",
+        animations: [
+          // 0: compound-only variant on desktop-reduced
+          {
+            keyframeName: "desktopOnlyRm",
+            timing: { fill: "backwards" },
+            keyframes: [],
+          },
+          // 1: base: false + reduced: true must still emit mobile-reduced variant
+          {
+            keyframeName: "nestedRm",
+            enabled: [
+              ["base", false],
+              ["reduced", true],
+            ],
+            timing: { fill: "backwards" },
+            keyframes: [],
+          },
+          // 2: reduced: false + desktop-reduced: true must inherit pure reduced variant (not base)
+          {
+            keyframeName: "inheritedPureRm",
+            enabled: [
+              ["reduced", false],
+              ["desktop-reduced", true],
+            ],
+            timing: { fill: "backwards" },
+            keyframes: [],
+          },
+          // 3: sibling compound breakpoints without pure reduced fall back to base on desktop-reduced
+          {
+            keyframeName: "siblingCompoundRm",
+            enabled: [
+              ["base", false],
+              ["mobile-reduced", true],
+              ["desktop-reduced", true],
+            ],
+            timing: { fill: "backwards" },
+            keyframes: [],
+          },
+        ],
+      },
+      globalKeyframes: {
+        desktopOnlyRm: [
+          [
+            "base",
+            [
+              {
+                offset: 0,
+                styles: { translate: { type: "unparsed", value: "0 40px" } },
+              },
+            ],
+          ],
+          [
+            "desktop-reduced",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.4 },
+                },
+              },
+            ],
+          ],
+        ],
+        nestedRm: [
+          [
+            "base",
+            [
+              {
+                offset: 0,
+                styles: { translate: { type: "unparsed", value: "0 40px" } },
+              },
+            ],
+          ],
+          [
+            "reduced",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.2 },
+                },
+              },
+            ],
+          ],
+          [
+            "mobile-reduced",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.6 },
+                },
+              },
+            ],
+          ],
+        ],
+        inheritedPureRm: [
+          [
+            "base",
+            [
+              {
+                offset: 0,
+                styles: { translate: { type: "unparsed", value: "0 90px" } },
+              },
+            ],
+          ],
+          [
+            "reduced",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.3 },
+                },
+              },
+            ],
+          ],
+        ],
+        siblingCompoundRm: [
+          [
+            "base",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.1 },
+                },
+              },
+            ],
+          ],
+          [
+            "mobile-reduced",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.7 },
+                },
+              },
+            ],
+          ],
+        ],
+      },
+    });
+
+    // Entry 0: reset barrier precedes compound desktop-reduced rule
+    const entry0BarrierIdx = compoundCss.indexOf(
+      "ws-scroll-animation-rm-compound-0 {\n      from {\n        \n      }"
+    );
+    const entry0CompoundIdx = compoundCss.indexOf("opacity:0.4;");
+    expect(entry0BarrierIdx).toBeGreaterThan(-1);
+    expect(entry0CompoundIdx).toBeGreaterThan(entry0BarrierIdx);
+    // Entry 1: pure reduced (0.2) emitted before mobile-reduced (0.6)
+    const entry1PureIdx = compoundCss.indexOf("opacity:0.2;");
+    const entry1MobileIdx = compoundCss.indexOf("opacity:0.6;");
+    expect(entry1PureIdx).toBeGreaterThan(-1);
+    expect(entry1MobileIdx).toBeGreaterThan(entry1PureIdx);
+    // Entry 2: desktop-reduced inherits pure reduced opacity:0.3 instead of base translate:0 90px
+    expect(compoundCss).toMatch(
+      /@media \(min-width: 1280px\) and \(prefers-reduced-motion: reduce\)\s*\{\s*@keyframes ws-scroll-animation-rm-compound-2\s*\{\s*from\s*\{\s*opacity:0\.3;/
+    );
+    expect(compoundCss).not.toMatch(
+      /@media \(min-width: 1280px\) and \(prefers-reduced-motion: reduce\)\s*\{\s*@keyframes ws-scroll-animation-rm-compound-2\s*\{\s*from\s*\{\s*translate:0 90px;/
+    );
+    // Entry 3: desktop-reduced falls back to base opacity:0.1 (does not inherit mobile-reduced 0.7)
+    expect(compoundCss).toMatch(
+      /@media \(min-width: 1280px\) and \(prefers-reduced-motion: reduce\)\s*\{\s*@keyframes ws-scroll-animation-rm-compound-3\s*\{\s*from\s*\{\s*opacity:0\.1;/
+    );
+
+    // Without any reduced-motion alternatives, stays gated behind no-preference
+    const suppressedCss = buildStylesBeforeAnimateCss({
+      id: "rm-suppressed",
+      breakpoints: rmBreakpoints,
+      action: {
+        type: "view",
+        animations: [
+          {
+            keyframeName: "heroReveal",
+            enabled: [["reduced", false]],
+            timing: { fill: "backwards" },
+            keyframes: [],
+          },
+        ],
+      },
+      globalKeyframes: {
+        heroReveal: [
+          [
+            "base",
+            [
+              {
+                offset: 0,
+                styles: { opacity: { type: "unit", unit: "number", value: 0 } },
+              },
+            ],
+          ],
+          [
+            "reduced",
+            [
+              {
+                offset: 0,
+                styles: {
+                  opacity: { type: "unit", unit: "number", value: 0.5 },
+                },
+              },
+            ],
+          ],
+        ],
+      },
+    });
+    expect(suppressedCss).toContain(
+      "@media (prefers-reduced-motion: no-preference)"
+    );
+    expect(suppressedCss).not.toContain("opacity:0.5;");
+  });
 });

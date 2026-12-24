@@ -1480,3 +1480,454 @@ test("buildStylesBeforeAnimateCss renders exact reversed and fractional phase-of
     container.remove();
   }
 });
+
+test("suppresses unconfigured animations under prefers-reduced-motion: reduce while running explicit Global Root and reduce-only inline alternatives and reacting to live matchMedia changes", async () => {
+  const originalMatchMedia = window.matchMedia.bind(window);
+  let reducedMotion = true;
+  const listenersByQuery = new Map<
+    string,
+    Set<(event: MediaQueryListEvent) => void>
+  >();
+  const evaluateQuery = (query: string): boolean => {
+    const normalized = query.replace(/\s+/g, " ").trim();
+    if (normalized === "(prefers-reduced-motion: no-preference)") {
+      return !reducedMotion;
+    }
+    if (
+      normalized === "(prefers-reduced-motion: reduce)" ||
+      normalized === "all and (prefers-reduced-motion:reduce)" ||
+      normalized === "(min-width: 1px) and (prefers-reduced-motion: reduce)"
+    ) {
+      return reducedMotion;
+    }
+    if (
+      normalized === "(min-width: 99999px) and (prefers-reduced-motion: reduce)"
+    ) {
+      return false;
+    }
+    if (normalized === "(min-width: 1px)") {
+      return true;
+    }
+    if (normalized === "(min-width: 99999px)") {
+      return false;
+    }
+    return originalMatchMedia(query).matches;
+  };
+  const setReducedMotion = (next: boolean) => {
+    reducedMotion = next;
+    for (const [query, listeners] of listenersByQuery) {
+      const matches = evaluateQuery(query);
+      for (const listener of listeners) {
+        listener({ media: query, matches } as MediaQueryListEvent);
+      }
+    }
+  };
+
+  window.matchMedia = ((query: string): MediaQueryList => {
+    let listeners = listenersByQuery.get(query);
+    if (listeners === undefined) {
+      listeners = new Set();
+      listenersByQuery.set(query, listeners);
+    }
+    return {
+      get matches() {
+        return evaluateQuery(query);
+      },
+      media: query,
+      onchange: null,
+      addEventListener: (
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | AddEventListenerOptions
+      ) => {
+        if (type !== "change" || typeof listener !== "function") {
+          return;
+        }
+        const fn = listener as (event: MediaQueryListEvent) => void;
+        listeners!.add(fn);
+        if (typeof options === "object" && options?.signal) {
+          options.signal.addEventListener("abort", () => {
+            listeners!.delete(fn);
+          });
+        }
+      },
+      removeEventListener: (
+        type: string,
+        listener: EventListenerOrEventListenerObject
+      ) => {
+        if (type === "change" && typeof listener === "function") {
+          listeners!.delete(listener as (event: MediaQueryListEvent) => void);
+        }
+      },
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => true,
+    } as MediaQueryList;
+  }) as typeof window.matchMedia;
+
+  const breakpoints: RuntimeBreakpoint[] = [
+    { id: "base" },
+    // Intentionally out of order and without any reducedMotion flag to verify condition-derived ordering
+    {
+      id: "wide-reduced",
+      condition: "(min-width: 1px) and (prefers-reduced-motion: reduce)",
+    },
+    {
+      id: "unmatched-reduced",
+      condition: "(min-width: 99999px) and (prefers-reduced-motion: reduce)",
+    },
+    {
+      id: "reduced",
+      condition: "(prefers-reduced-motion: reduce)",
+    },
+    { id: "wide", minWidth: 1 },
+  ];
+  const keyframes: GlobalKeyframesMap = {
+    heroReveal: [
+      [
+        "base",
+        [
+          {
+            offset: 0,
+            styles: { translate: { type: "unparsed", value: "0 40px" } },
+          },
+          {
+            offset: 1,
+            styles: { translate: { type: "unparsed", value: "0 0" } },
+          },
+        ],
+      ],
+      [
+        "wide",
+        [
+          {
+            offset: 0,
+            styles: { translate: { type: "unparsed", value: "0 80px" } },
+          },
+          {
+            offset: 1,
+            styles: { translate: { type: "unparsed", value: "0 0" } },
+          },
+        ],
+      ],
+      [
+        "reduced",
+        [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", value: 0.2, unit: "number" } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+          },
+        ],
+      ],
+    ],
+    compoundMatched: [
+      [
+        "base",
+        [
+          {
+            offset: 0,
+            styles: { translate: { type: "unparsed", value: "0 50px" } },
+          },
+          {
+            offset: 1,
+            styles: { translate: { type: "unparsed", value: "0 0" } },
+          },
+        ],
+      ],
+      [
+        "wide-reduced",
+        [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", value: 0.45, unit: "number" } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+          },
+        ],
+      ],
+    ],
+    compoundUnmatched: [
+      [
+        "base",
+        [
+          {
+            offset: 0,
+            styles: { translate: { type: "unparsed", value: "0 50px" } },
+          },
+          {
+            offset: 1,
+            styles: { translate: { type: "unparsed", value: "0 0" } },
+          },
+        ],
+      ],
+      [
+        "unmatched-reduced",
+        [
+          {
+            offset: 0,
+            styles: { opacity: { type: "unit", value: 0.7, unit: "number" } },
+          },
+          {
+            offset: 1,
+            styles: { opacity: { type: "unit", value: 1, unit: "number" } },
+          },
+        ],
+      ],
+    ],
+  };
+
+  const onError = vi.fn();
+  const rendered = await renderAnimation({
+    breakpoints,
+    keyframes,
+    onError,
+    children: [
+      createElement(
+        AnimateChildren,
+        {
+          key: "rm-test",
+          action: {
+            type: "scroll",
+            source: "nearest",
+            axis: "y",
+            animations: [
+              // 0: unconfigured inline scrubbed slide+fade -> OFF under reduce (no automatic opacity stripping)
+              {
+                name: "scrubbed-slide-fade",
+                timing: {
+                  fill: "both",
+                  rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+                  rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+                },
+                keyframes: [
+                  {
+                    offset: 0,
+                    styles: {
+                      translate: { type: "unparsed", value: "0 60px" },
+                      opacity: { type: "unit", value: 0, unit: "number" },
+                    },
+                  },
+                  {
+                    offset: 1,
+                    styles: {
+                      translate: { type: "unparsed", value: "0 0" },
+                      opacity: { type: "unit", value: 1, unit: "number" },
+                    },
+                  },
+                ],
+              },
+              // 1: unconfigured inline duration slide+fade -> OFF under reduce
+              {
+                name: "duration-slide-fade",
+                timing: {
+                  fill: "both",
+                  duration: { type: "unit", value: 300, unit: "ms" },
+                  rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+                },
+                keyframes: [
+                  {
+                    offset: 0,
+                    styles: {
+                      translate: { type: "unparsed", value: "0 60px" },
+                      opacity: { type: "unit", value: 0, unit: "number" },
+                    },
+                  },
+                  {
+                    offset: 1,
+                    styles: {
+                      translate: { type: "unparsed", value: "0 0" },
+                      opacity: { type: "unit", value: 1, unit: "number" },
+                    },
+                  },
+                ],
+              },
+              // 2: Global Root keyframeName with reduce variant -> runs reduce variant under reduce (beats wide)
+              {
+                name: "global-hero",
+                keyframeName: "heroReveal",
+                timing: {
+                  fill: "both",
+                  rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+                  rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+                },
+                keyframes: [],
+              },
+              // 3: Explicit enabled: false on reduce wins over Global Root reduce variant
+              {
+                name: "global-disabled-on-reduce",
+                keyframeName: "heroReveal",
+                enabled: [["reduced", false]],
+                timing: {
+                  fill: "both",
+                  rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+                  rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+                },
+                keyframes: [],
+              },
+              // 4: Reduce-only inline alternative runs ONLY under reduce
+              {
+                name: "reduce-only-fade",
+                enabled: [
+                  ["base", false],
+                  ["reduced", true],
+                ],
+                timing: {
+                  fill: "both",
+                  rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+                  rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+                },
+                keyframes: [
+                  {
+                    offset: 0,
+                    styles: {
+                      opacity: { type: "unit", value: 0.35, unit: "number" },
+                    },
+                  },
+                  {
+                    offset: 1,
+                    styles: {
+                      opacity: { type: "unit", value: 1, unit: "number" },
+                    },
+                  },
+                ],
+              },
+              // 5: Base-disabled Global Root entry stays OFF under reduce (not resurrected)
+              {
+                name: "global-base-disabled",
+                keyframeName: "heroReveal",
+                enabled: [["base", false]],
+                timing: {
+                  fill: "both",
+                  rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+                  rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+                },
+                keyframes: [],
+              },
+              // 6: Matched compound reduced-motion breakpoint runs compound variant
+              {
+                name: "compound-matched",
+                keyframeName: "compoundMatched",
+                timing: {
+                  fill: "both",
+                  rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+                  rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+                },
+                keyframes: [],
+              },
+              // 7: Unmatched compound reduced-motion breakpoint stays OFF under reduce
+              {
+                name: "compound-unmatched",
+                keyframeName: "compoundUnmatched",
+                timing: {
+                  fill: "both",
+                  rangeStart: ["start", { type: "unit", value: 0, unit: "%" }],
+                  rangeEnd: ["end", { type: "unit", value: 0, unit: "%" }],
+                },
+                keyframes: [],
+              },
+            ],
+          },
+        },
+        createElement("div", {
+          "data-testid": "target",
+          style: { width: "100px", height: "400px" },
+        })
+      ),
+    ],
+  });
+
+  try {
+    await waitForFrames(4);
+    expect(onError).not.toHaveBeenCalled();
+
+    const reducedAnimations = rendered.target.getAnimations();
+    expect(reducedAnimations.map((item) => item.id).sort()).toEqual([
+      expect.stringContaining("compound-matched"),
+      expect.stringContaining("global-hero"),
+      expect.stringContaining("reduce-only-fade"),
+    ]);
+
+    const compoundMatched = reducedAnimations.find((item) =>
+      item.id.includes("compound-matched")
+    )!;
+    expect(
+      (compoundMatched.effect as KeyframeEffect).getKeyframes()[0].opacity
+    ).toBe("0.45");
+
+    const heroReduced = reducedAnimations.find((item) =>
+      item.id.includes("global-hero")
+    )!;
+    const heroReducedFrames = (
+      heroReduced.effect as KeyframeEffect
+    ).getKeyframes();
+    expect(heroReducedFrames[0].opacity).toBe("0.2");
+    expect(heroReducedFrames[0].translate).toBeUndefined();
+
+    const reduceOnly = reducedAnimations.find((item) =>
+      item.id.includes("reduce-only-fade")
+    )!;
+    expect(
+      (reduceOnly.effect as KeyframeEffect).getKeyframes()[0].opacity
+    ).toBe("0.35");
+
+    // Live switch reduce -> no-preference: unconfigured + wide variants activate; reduce-only cancels
+    setReducedMotion(false);
+    await waitForFrames(4);
+
+    const normalAnimations = rendered.target.getAnimations();
+    const normalIds = normalAnimations.map((item) => item.id);
+    expect(normalIds.some((item) => item.includes("scrubbed-slide-fade"))).toBe(
+      true
+    );
+    expect(normalIds.some((item) => item.includes("duration-slide-fade"))).toBe(
+      true
+    );
+    expect(normalIds.some((item) => item.includes("global-hero"))).toBe(true);
+    expect(
+      normalIds.some((item) => item.includes("global-disabled-on-reduce"))
+    ).toBe(true);
+    expect(normalIds.some((item) => item.includes("compound-matched"))).toBe(
+      true
+    );
+    expect(normalIds.some((item) => item.includes("compound-unmatched"))).toBe(
+      true
+    );
+    expect(normalIds.some((item) => item.includes("reduce-only-fade"))).toBe(
+      false
+    );
+    expect(
+      normalIds.some((item) => item.includes("global-base-disabled"))
+    ).toBe(false);
+
+    const heroNormal = normalAnimations.find((item) =>
+      item.id.includes("global-hero")
+    )!;
+    expect(
+      (heroNormal.effect as KeyframeEffect).getKeyframes()[0].translate
+    ).toBe("0px 80px");
+
+    // Live switch no-preference -> reduce: running unconfigured animations cancel and reduce alternatives resume
+    setReducedMotion(true);
+    await waitForFrames(4);
+
+    expect(
+      rendered.target
+        .getAnimations()
+        .map((item) => item.id)
+        .sort()
+    ).toEqual([
+      expect.stringContaining("compound-matched"),
+      expect.stringContaining("global-hero"),
+      expect.stringContaining("reduce-only-fade"),
+    ]);
+  } finally {
+    await rendered.cleanup();
+    window.matchMedia = originalMatchMedia;
+  }
+});
