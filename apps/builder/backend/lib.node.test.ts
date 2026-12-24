@@ -1,12 +1,20 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, test } from "vitest";
 
 const execFileAsync = promisify(execFile);
 const backendLibrary = join(import.meta.dirname, "lib.sh");
+const repositoryRoot = resolve(import.meta.dirname, "../../..");
 const temporaryDirectories: string[] = [];
 
 const createRepositoryFixture = async () => {
@@ -100,6 +108,21 @@ test("schema snapshot lives in the repository at its source fingerprint", async 
   );
 });
 
+test("repository contains the E2E schema snapshot for the current schema fingerprint", async () => {
+  const fingerprint = await readSchemaFingerprint(repositoryRoot);
+  const snapshotPath = join(
+    repositoryRoot,
+    "apps/builder/e2e/schema",
+    `schema-${fingerprint}.sql`
+  );
+  const snapshotStats = await stat(snapshotPath).catch(() => undefined);
+
+  expect(
+    snapshotStats?.isFile() ?? false,
+    `Missing E2E schema snapshot at ${snapshotPath}; run "pnpm e2e:builder:refresh-schema-cache" to generate it.`
+  ).toBe(true);
+});
+
 test.each([
   "packages/prisma-client/prisma/migrations/initial/schema.prisma",
   "packages/prisma-client/prisma/schema.prisma",
@@ -168,4 +191,35 @@ test("migration bootstrap requires the Builder schema", async () => {
       { cwd: root }
     )
   ).rejects.toThrow("Migrations completed without creating the Builder schema");
+});
+
+test("schema snapshot writer drops trailing blank lines at EOF while preserving internal blank lines", async () => {
+  const root = await createRepositoryFixture();
+  const snapshotPath = join(root, "apps/builder/e2e/schema/schema-test.sql");
+  const rawDump = "SELECT '%s';\n\n\\unrestrict token\n\n";
+
+  await execFileAsync(
+    "bash",
+    [
+      "-c",
+      [
+        'source "$1"',
+        'ROOT_DIR="$2"',
+        'SCHEMA_SNAPSHOT="$3"',
+        'RAW_DUMP="$4"',
+        'builder_compose() { printf "%s" "$RAW_DUMP"; }',
+        "builder_backend_write_schema_snapshot",
+      ].join("; "),
+      "bash",
+      backendLibrary,
+      root,
+      snapshotPath,
+      rawDump,
+    ],
+    { cwd: root }
+  );
+
+  expect(await readFile(snapshotPath, "utf8")).toBe(
+    "SELECT '%s';\n\n\\unrestrict token\n"
+  );
 });

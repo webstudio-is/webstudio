@@ -82,6 +82,7 @@ import {
   createPublishedMdxMaterializationCache,
   getProjectCustomCodeValidation,
   getUnsafeDynamicPublishedMdxDiagnostic,
+  isValidStyleManagerThemeName,
   materializePublishedMdx,
   PrePublishAuditError,
   getZodValidationIssues,
@@ -1738,6 +1739,11 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
         styleSourceIds.add(source.id);
       }
     }
+    for (const theme of siteData.build.styleManager?.themes ?? []) {
+      for (const tokenId of theme.tokenIds) {
+        styleSourceIds.add(tokenId);
+      }
+    }
     const pageStyles = Array.from(publishedStyles.values()).filter(
       ({ styleSourceId }) => styleSourceIds.has(styleSourceId)
     );
@@ -1796,6 +1802,7 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
     styles: publishableStyles,
     styleSources: publishedStyleSources,
     styleSourceSelections: publishedStyleSourceSelections,
+    styleManager: siteData.build.styleManager,
     // pass only used metas to not generate unused preset styles
     componentMetas: usedMetas,
     assetBaseUrl,
@@ -2023,6 +2030,18 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
     const favIconAsset = assets.get(projectMeta?.faviconAssetId ?? "")?.name;
 
     const pagePath = getPagePath(page.id, pages);
+    const activeThemeEntry =
+      siteData.build.styleManager?.activeThemeId === undefined
+        ? undefined
+        : siteData.build.styleManager.themes.find(
+            (theme) => theme.id === siteData.build.styleManager?.activeThemeId
+          );
+    const activeThemeName = activeThemeEntry?.name.trim();
+    const activeTheme: string | undefined =
+      activeThemeName !== undefined &&
+      isValidStyleManagerThemeName(activeThemeName)
+        ? activeThemeName
+        : undefined;
 
     const breakpoints = siteData.build.breakpoints
       .map(([_, value]) => ({
@@ -2048,7 +2067,10 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
 
       ${
         pagePath === "/"
-          ? `export const projectVersion = ${siteData.build.version};`
+          ? `export const projectVersion = ${siteData.build.version};
+      export const activeTheme: string | undefined = ${
+        activeTheme === undefined ? "undefined" : JSON.stringify(activeTheme)
+      };`
           : ""
       }
 

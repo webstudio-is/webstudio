@@ -3208,6 +3208,13 @@ describe("builder runtime registry", () => {
       ["designTokens.extract", { instanceIds: {}, name: "Token" }],
       ["styleSources.rename", {}],
       ["styleSources.delete", {}],
+      ["styleManager.createGroup", {}],
+      ["styleManager.updateGroup", {}],
+      ["styleManager.deleteGroup", {}],
+      ["styleManager.createTheme", {}],
+      ["styleManager.updateTheme", {}],
+      ["styleManager.deleteTheme", {}],
+      ["styleManager.setActiveTheme", {}],
       ["styleSources.setLock", {}],
       ["styleSources.reorder", {}],
       ["styleSources.clearStyles", {}],
@@ -3535,6 +3542,8 @@ describe("builder runtime registry", () => {
       ],
       ["assets.delete", { assetIdsOrPrefixes: ["asset"] }],
       ["assets.replace", { fromAssetId: "asset", toAssetId: "next" }],
+      ["styleManager.createGroup", { name: "Brand" }],
+      ["styleManager.createTheme", { name: "dark" }],
       [
         "contentBlocks.migrateTemplateReferences",
         {

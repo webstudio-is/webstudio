@@ -360,6 +360,7 @@ export const analyzeProject = (
     | "instances"
     | "props"
     | "styles"
+    | "styleManager"
     | "styleSources"
     | "styleSourceSelections"
     | "resources"
@@ -531,6 +532,12 @@ export const analyzeProject = (
   }
 
   if (scopes.has("styles")) {
+    const themeTokenIds = new Set<string>();
+    for (const theme of state.styleManager?.themes ?? []) {
+      for (const tokenId of theme.tokenIds) {
+        themeTokenIds.add(tokenId);
+      }
+    }
     const designTokens = listDesignTokens(state, {
       withUsage: true,
     }).tokens;
@@ -541,7 +548,10 @@ export const analyzeProject = (
       ) {
         continue;
       }
-      if (input.query === undefined && token.usageCount !== 0) {
+      if (
+        input.query === undefined &&
+        (token.usageCount !== 0 || themeTokenIds.has(token.id))
+      ) {
         continue;
       }
       matches.push({

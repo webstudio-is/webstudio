@@ -4,18 +4,20 @@
  */
 
 import { atom } from "nanostores";
-import type {
-  AssetFolders,
-  Assets,
-  Breakpoints,
-  DataSources,
-  Instances,
-  Pages,
-  Props,
-  Resource,
-  Styles,
-  StyleSources,
-  StyleSourceSelections,
+import {
+  createEmptyStyleManagerData,
+  type AssetFolders,
+  type Assets,
+  type Breakpoints,
+  type DataSources,
+  type Instances,
+  type Pages,
+  type Props,
+  type Resource,
+  type StyleManagerData,
+  type Styles,
+  type StyleSources,
+  type StyleSourceSelections,
 } from "@webstudio-is/sdk";
 import type { Project } from "@webstudio-is/project";
 import type {
@@ -61,6 +63,10 @@ export const $styleSourceSelections = atom<StyleSourceSelections>(new Map());
  */
 export const $styles = atom<Styles>(new Map());
 
+export const $styleManager = atom<StyleManagerData>(
+  createEmptyStyleManagerData()
+);
+
 export const $marketplaceProduct = atom<undefined | MarketplaceProduct>();
 
 export const $projectSettings = atom<undefined | ProjectSettings>();
@@ -79,6 +85,7 @@ export const readBuilderStateStores = () => ({
   styleSources: $styleSources.get(),
   styleSourceSelections: $styleSourceSelections.get(),
   styles: $styles.get(),
+  styleManager: $styleManager.get(),
   marketplaceProduct: $marketplaceProduct.get(),
   projectSettings: $projectSettings.get(),
 });
@@ -100,6 +107,7 @@ const getInitialDataStoreValues = () => ({
   styleSources: new Map(),
   styleSourceSelections: new Map(),
   styles: new Map(),
+  styleManager: createEmptyStyleManagerData(),
   marketplaceProduct: undefined,
   projectSettings: undefined,
   publisherHost: "wstd.work",
@@ -123,6 +131,7 @@ export const resetDataStores = () => {
   $styleSources.set(initial.styleSources);
   $styleSourceSelections.set(initial.styleSourceSelections);
   $styles.set(initial.styles);
+  $styleManager.set(initial.styleManager);
   $marketplaceProduct.set(initial.marketplaceProduct);
   $projectSettings.set(initial.projectSettings);
   $publisherHost.set(initial.publisherHost);

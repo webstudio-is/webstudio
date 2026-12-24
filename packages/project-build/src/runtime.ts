@@ -53,6 +53,7 @@ export * from "./runtime/redirect-source";
 export * from "./runtime/registry";
 export * from "./runtime/slot";
 export * from "./runtime/style-copy";
+export * from "./runtime/style-manager";
 export * from "./runtime/style-utils";
 export * from "./runtime/styles";
 export * from "./runtime/token-transfer";

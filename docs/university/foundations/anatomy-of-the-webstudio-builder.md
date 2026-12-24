@@ -201,7 +201,7 @@ available from the [Dashboard](dashboard.md#interface-theme) profile menu and
 applies to both interfaces.
 
 The interface theme does not change the site on the canvas. To design and
-preview a site color scheme, use a
+preview site themes, use [Style manager](style-manager.md) or a
 [color-scheme breakpoint](breakpoints.md#example-dark-mode).
 
 ## Hide UI
@@ -235,4 +235,5 @@ Publishing builds and deploys the current Project. Keep the Publish dialog open 
 - [Commands & search](commands-and-search.md) – Navigate and perform actions quickly
 - [Design tokens](design-tokens.md) – Create reusable style packages
 - [CSS variables](css-variables.md) – Define and reuse style values
+- [Style manager](style-manager.md) – Organize tokens, groups, CSS variables, themes, and DTCG import/export
 - [Modes](modes.md) – Switch between Design, Content, and Preview modes
