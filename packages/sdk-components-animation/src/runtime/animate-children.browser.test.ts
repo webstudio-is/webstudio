@@ -603,9 +603,11 @@ const opacityKeyframes: AnimationAction["animations"][number]["keyframes"] = [
 
 const renderViewAnimation = ({
   action,
+  afterHeight = 300,
   cssText,
 }: {
   action: AnimationAction;
+  afterHeight?: number;
   cssText?: string;
 }) =>
   renderAnimation({
@@ -620,7 +622,7 @@ const renderViewAnimation = ({
           style: { height: "100px" },
         })
       ),
-      createElement("div", { key: "after", style: { height: "300px" } }),
+      createElement("div", { key: "after", style: { height: afterHeight } }),
     ],
   });
 
@@ -2267,7 +2269,11 @@ test.each([
 ] as const)(
   "uses the scroller limit for the view scroll endpoint with a %spx spacer and %s%% range",
   async (after, rangeEnd, expected) => {
-    const { scroller, animation, cleanup } = await renderViewAnimation({
+    const { scroller, target, animation, cleanup } = await renderViewAnimation({
+      // Chromium can retain the original scroll limit if the spacer is
+      // resized after ViewTimeline has sampled its first layout.
+      afterHeight: after,
+      cssText: '[data-testid="target"] { opacity: 0.375; }',
       action: {
         type: "view",
         axis: "y",
@@ -2285,12 +2291,18 @@ test.each([
     });
     try {
       // A 100px subject at y=200 covers the scrollport over scrollTop 100–300.
-      (scroller.lastElementChild as HTMLElement).style.height = after + "px";
       await waitForFrames();
       expect(scroller.scrollHeight - scroller.clientHeight).toBe(200 + after);
-      scroller.scrollTop = 100 + 2 * rangeEnd;
+      const endpoint = 100 + 2 * rangeEnd;
+      scroller.scrollTop = endpoint - 1;
       await waitForFrames();
+      expect(animation.effect?.getComputedTiming().progress).toBe(0);
+      expect(Number(getComputedStyle(target).opacity)).toBe(0);
+      scroller.scrollTop = endpoint;
+      await waitForFrames();
+      expect(scroller.scrollTop).toBe(endpoint);
       expect(animation.effect?.getComputedTiming().progress).toBe(expected);
+      expect(Number(getComputedStyle(target).opacity)).toBe(expected ?? 0.375);
     } finally {
       await cleanup();
     }
