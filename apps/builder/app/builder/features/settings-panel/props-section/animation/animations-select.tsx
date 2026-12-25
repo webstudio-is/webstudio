@@ -5,10 +5,10 @@ import {
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuCheckboxItem,
   DropdownMenuSeparator,
   rawTheme,
   InteractiveListItem,
-  SmallToggleButton,
   SmallIconButton,
   Box,
   Label,
@@ -19,7 +19,6 @@ import {
   DialogClose,
   DialogTitle,
   DialogTitleActions,
-  Tooltip,
   SectionTitleButton,
   SectionTitle,
   SectionTitleLabel,
@@ -31,12 +30,7 @@ import {
   copyTextToClipboard,
   toast,
 } from "@webstudio-is/design-system";
-import {
-  EyeClosedIcon,
-  EyeOpenIcon,
-  MinusIcon,
-  PlusIcon,
-} from "@webstudio-is/icons";
+import { EllipsesIcon, PlusIcon } from "@webstudio-is/icons";
 import {
   createId,
   scrollAnimation,
@@ -63,19 +57,23 @@ const newAnimationsPerType: {
   view: newViewAnimations,
 };
 
-type AnimationsSelectProps = {
-  action?: ReactNode;
-  value: AnimationAction;
-  onChange: ((value: unknown, isEphemeral: boolean) => void) &
-    ((value: undefined, isEphemeral: true) => void);
+export type AnimationBreakpointProps = {
+  breakpointOptions: readonly { id: string; label: string }[];
   isAnimationEnabled: (
     enabled: [breakpointId: string, enabled: boolean][] | undefined,
-    keyframeName?: string
+    keyframeName?: string,
+    breakpointId?: string
   ) => boolean | undefined;
   selectedBreakpointId: string;
   baseBreakpointId?: string;
   isReducedMotionBreakpoint?: boolean;
-  reducedMotionBreakpointIds?: ReadonlySet<string>;
+};
+
+type AnimationsSelectProps = AnimationBreakpointProps & {
+  action?: ReactNode;
+  value: AnimationAction;
+  onChange: ((value: unknown, isEphemeral: boolean) => void) &
+    ((value: undefined, isEphemeral: true) => void);
 };
 
 const floatingPanelOffset = { alignmentAxis: -100 };
@@ -199,11 +197,14 @@ export const AnimationsSelect = ({
   selectedBreakpointId,
   baseBreakpointId,
   isReducedMotionBreakpoint = false,
-  reducedMotionBreakpointIds,
+  breakpointOptions,
 }: AnimationsSelectProps) => {
   const [newAnimationHint, setNewAnimationHint] = useState<string | undefined>(
     undefined
   );
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const deletedRowId = useRef<string | undefined>(undefined);
+  const [menuRowId, setMenuRowId] = useState<string>();
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
 
   const newAnimations = newAnimationsPerType[value.type];
@@ -268,6 +269,7 @@ export const AnimationsSelect = ({
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <SectionTitleButton
+                      ref={addButtonRef}
                       aria-label="Add animation"
                       prefix={<PlusIcon />}
                       tabIndex={0}
@@ -344,10 +346,6 @@ export const AnimationsSelect = ({
               const isEnabled =
                 isAnimationEnabled(animation.enabled, animation.keyframeName) ??
                 true;
-              const toggleEnabledLabel = isEnabled
-                ? "Disable animation at breakpoint"
-                : "Enable animation at breakpoint";
-
               const handleAnimationChange = (
                 nextAnimation: ScrollAnimation | ViewAnimation | undefined,
                 isEphemeral: boolean
@@ -365,6 +363,32 @@ export const AnimationsSelect = ({
                   animations: newAnimations,
                 };
                 onChange(newValue, isEphemeral);
+              };
+
+              const setBreakpointEnabled = (
+                breakpointId: string,
+                checked: boolean
+              ) => {
+                const enabled = new Map(animation.enabled);
+                enabled.delete(breakpointId);
+                // Keep explicit opt-outs. Only store opt-ins when inheritance is off.
+                if (
+                  !checked ||
+                  isAnimationEnabled(
+                    [...enabled],
+                    animation.keyframeName,
+                    breakpointId
+                  ) === false
+                ) {
+                  enabled.set(breakpointId, checked);
+                }
+                handleAnimationChange(
+                  {
+                    ...animation,
+                    enabled: enabled.size ? [...enabled] : undefined,
+                  },
+                  false
+                );
               };
 
               return (
@@ -419,75 +443,78 @@ export const AnimationsSelect = ({
                         {animation.name ?? "Unnamed"}
                       </Label>
                     }
-                    hidden={!isEnabled}
+                    // Disabled rows still need keyboard access to the menu.
+                    aria-disabled={!isEnabled}
+                    css={isEnabled ? undefined : { opacity: 0.2 }}
+                    onClick={(event) => {
+                      if (!isEnabled) {
+                        event.preventDefault();
+                      }
+                    }}
                     draggable
-                    active={dragItemId === id}
+                    active={dragItemId === id || menuRowId === id}
                     state={undefined}
                     index={index}
                     id={id}
                     buttons={
                       <>
-                        <Tooltip content={toggleEnabledLabel}>
-                          <SmallToggleButton
-                            aria-label={toggleEnabledLabel}
-                            pressed={!isEnabled}
-                            onPressedChange={() => {
-                              const enabledMap = new Map(animation.enabled);
-                              const nextEnabled = !isEnabled;
-                              if (nextEnabled) {
-                                const withoutCurrentMap = new Map(enabledMap);
-                                withoutCurrentMap.delete(selectedBreakpointId);
-                                const withoutCurrent = [...withoutCurrentMap];
-                                const implicitEnabled =
-                                  isAnimationEnabled(
-                                    withoutCurrent.length === 0
-                                      ? undefined
-                                      : withoutCurrent,
-                                    animation.keyframeName
-                                  ) ?? true;
-                                if (implicitEnabled === true) {
-                                  enabledMap.delete(selectedBreakpointId);
-                                } else {
-                                  enabledMap.set(selectedBreakpointId, true);
-                                }
-                              } else {
-                                enabledMap.set(selectedBreakpointId, false);
-                              }
-
-                              const enabled = [...enabledMap];
-                              const shouldPruneEnabled = enabled.every(
-                                ([breakpointId, isBpEnabled]) =>
-                                  isBpEnabled &&
-                                  reducedMotionBreakpointIds?.has(
-                                    breakpointId
-                                  ) !== true
-                              );
-
-                              handleAnimationChange(
-                                {
-                                  ...animation,
-                                  enabled: shouldPruneEnabled
-                                    ? undefined
-                                    : enabled,
-                                },
-                                false
-                              );
-                            }}
-                            variant="normal"
-                            tabIndex={-1}
-                            icon={
-                              isEnabled ? <EyeOpenIcon /> : <EyeClosedIcon />
+                        <DropdownMenu
+                          onOpenChange={(open) => {
+                            if (open) {
+                              setMenuRowId(id);
                             }
-                          />
-                        </Tooltip>
-
-                        <SmallIconButton
-                          aria-label="Delete animation"
-                          variant="destructive"
-                          tabIndex={-1}
-                          icon={<MinusIcon />}
-                          onClick={() => spliceAnimations(index, 1)}
-                        />
+                          }}
+                        >
+                          <DropdownMenuTrigger asChild>
+                            <SmallIconButton
+                              aria-label="Animation actions"
+                              icon={<EllipsesIcon />}
+                              tabIndex={-1}
+                            />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent
+                            align="end"
+                            // Keep the trigger visible until the menu restores focus.
+                            onCloseAutoFocus={(event) => {
+                              setMenuRowId(undefined);
+                              if (deletedRowId.current === id) {
+                                event.preventDefault();
+                                deletedRowId.current = undefined;
+                                addButtonRef.current?.focus();
+                              }
+                            }}
+                          >
+                            <DropdownMenuItem
+                              destructive
+                              onSelect={() => {
+                                deletedRowId.current = id;
+                                spliceAnimations(index, 1);
+                              }}
+                            >
+                              Delete animation
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            {breakpointOptions.map(
+                              ({ id: breakpointId, label }) => (
+                                <DropdownMenuCheckboxItem
+                                  key={breakpointId}
+                                  checked={
+                                    isAnimationEnabled(
+                                      animation.enabled,
+                                      animation.keyframeName,
+                                      breakpointId
+                                    ) ?? true
+                                  }
+                                  onCheckedChange={(checked) =>
+                                    setBreakpointEnabled(breakpointId, checked)
+                                  }
+                                >
+                                  {label}
+                                </DropdownMenuCheckboxItem>
+                              )
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </>
                     }
                   />
