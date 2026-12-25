@@ -25,6 +25,7 @@ import type {
   KeywordValue,
   StyleValue,
   Unit,
+  UnparsedValue,
   VarValue,
 } from "@webstudio-is/css-engine";
 import {
@@ -343,7 +344,7 @@ type CssValueInputProps = Pick<
    * Selected item in the dropdown
    */
   getOptions?: () => Array<
-    KeywordValue | VarValue | (KeywordValue & { description?: string })
+    VarValue | UnparsedValue | (KeywordValue & { description?: string })
   >;
   onChange: (value: CssValueInputValue | undefined) => void;
   onChangeComplete: (event: ChangeCompleteEvent) => void;
@@ -359,6 +360,7 @@ type CssValueInputProps = Pick<
   icon?: ReactNode;
   showSuffix?: boolean;
   unitOptions?: UnitOption[];
+  defaultUnit?: Unit;
   id?: string;
   placeholder?: string;
   minWidth?: string;
@@ -468,6 +470,9 @@ export const CssValueInput = ({
   variant,
   text,
   unitOptions,
+  defaultUnit = unitOptions?.[0]?.type === "unit"
+    ? unitOptions[0].id
+    : undefined,
   placeholder,
   minWidth = "2ch",
   ...props
@@ -484,9 +489,6 @@ export const CssValueInput = ({
   const [highlightedValue, setHighlighedValue] = useState<
     StyleValue | undefined
   >();
-
-  const defaultUnit =
-    unitOptions?.[0]?.type === "unit" ? unitOptions[0].id : undefined;
 
   const onChange = (input: string | undefined) => {
     if (disabled) {

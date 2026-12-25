@@ -3,7 +3,10 @@ import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { userEvent } from "@vitest/browser/context";
-import { TooltipProvider } from "@webstudio-is/design-system";
+import {
+  TooltipProvider,
+  nestedSelectButtonUnitless,
+} from "@webstudio-is/design-system";
 import type {
   AnimationAction,
   AnimationKeyframe,
@@ -101,6 +104,78 @@ const commitInput = (input: HTMLInputElement, value: string) => {
 };
 
 describe("Animation Group keyframe easing UI", () => {
+  test("inset units use the curated range menu and keep the saved unit", async () => {
+    const { AnimationSection } = await import("./animation-section");
+    const onChange = vi.fn();
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <AnimationSection
+            animationAction={{
+              propName: "action",
+              meta: {
+                control: "animationAction",
+                type: "animationAction",
+                required: false,
+              },
+              prop: {
+                id: "action",
+                name: "action",
+                instanceId: "group",
+                type: "animationAction",
+                value: {
+                  type: "view",
+                  animations: [],
+                  insetStart: { type: "unit", value: 0, unit: "cm" },
+                },
+              },
+            }}
+            selectedBreakpointId="base"
+            isAnimationEnabled={() => true}
+            onChange={onChange}
+          />
+        </TooltipProvider>
+      );
+    });
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Advanced transform options"]'
+        )!
+        .click()
+    );
+    await flushAnimationFrame();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const [, end] = dialog.querySelectorAll<HTMLInputElement>(
+      'input[name="margin-left"]'
+    );
+    commitInput(end, "15");
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        insetEnd: { type: "unit", value: 15, unit: "%" },
+      }),
+      false
+    );
+    const trigger = Array.from(dialog.querySelectorAll("button")).find(
+      (button) => button.textContent === "cm"
+    )!;
+    act(() => {
+      trigger.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    });
+    await flushAnimationFrame();
+    const units = Array.from(
+      document.querySelectorAll('[role="option"]'),
+      (option) => option.textContent
+    );
+    expect(units).toContain("cm");
+    expect(units).toContain("%");
+    expect(units).toContain("rem");
+    expect(units).not.toContain("mm");
+    expect(units).not.toContain(nestedSelectButtonUnitless);
+  });
+
   test("shows WAAPI's linear default for effect-level easing when omitted", () => {
     act(() => {
       root.render(

@@ -2,6 +2,7 @@ import isEqual from "fast-deep-equal";
 import { forwardRef, useState, type ComponentProps } from "react";
 import {
   PanelContent,
+  nestedSelectButtonUnitless,
   Grid,
   theme,
   Select,
@@ -23,9 +24,11 @@ import {
   createAnimationActionInput,
   type InsetUnitValue,
   insetUnitValue,
-  RANGE_UNITS,
 } from "@webstudio-is/sdk";
-import { createAnimationBreakpointMatcher } from "@webstudio-is/sdk/runtime";
+import {
+  createAnimationBreakpointMatcher,
+  isRangeUnit,
+} from "@webstudio-is/sdk/runtime";
 import {
   parseAuthoredMediaCondition,
   parseCssValue,
@@ -51,6 +54,7 @@ import {
   CssValueInput,
   type IntermediateStyleValue,
 } from "~/builder/features/style-panel/shared/css-value-input";
+import { buildOptions } from "~/builder/features/style-panel/shared/css-value-input/unit-select-options";
 import { FieldLabel } from "../../property-label";
 import type { PropAndMeta } from "../use-props-logic";
 import { AnimationsSelect } from "./animations-select";
@@ -132,12 +136,6 @@ const animationSourceDescriptions: Record<
   closest: "Selects the nearest ancestor element that is scrollable.",
 };
 
-const unitOptions = RANGE_UNITS.map((unit) => ({
-  id: unit,
-  label: unit,
-  type: "unit" as const,
-}));
-
 const InsetValueInput = ({
   value,
   onChange,
@@ -172,7 +170,12 @@ const InsetValueInput = ({
       value={value}
       /* marginLeft to allow negative values  */
       property="margin-left"
-      unitOptions={unitOptions}
+      defaultUnit="%"
+      unitOptions={buildOptions(
+        "margin-left",
+        value,
+        nestedSelectButtonUnitless
+      ).filter((option) => isRangeUnit(option.id))}
       intermediateValue={intermediateValue}
       onChange={(styleValue) => {
         setIntermediateValue(styleValue);

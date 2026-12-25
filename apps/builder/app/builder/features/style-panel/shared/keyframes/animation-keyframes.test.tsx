@@ -282,6 +282,29 @@ describe("Keyframes shared component", () => {
     expect(inputs[1].disabled).toBe(true);
   });
 
+  test.each(["cubic-bezier(", "linear("])(
+    "selects the %s easing suggestion",
+    (prefix) => {
+      const onChange = vi.fn();
+      const container = renderInTooltip(
+        <EasingInput value="ease" onChange={onChange} />
+      );
+      const input = container.querySelector("input")!;
+      act(() => {
+        input.focus();
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+        );
+      });
+      const option = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="option"]')
+      ).find((item) => item.textContent?.startsWith(prefix));
+      expect(option).toBeDefined();
+      act(() => option!.click());
+      expect(onChange).toHaveBeenCalledWith(option!.textContent, false);
+    }
+  );
+
   test("EasingInput preserves keyword dropdown chevron", () => {
     const container = renderInTooltip(
       <EasingInput

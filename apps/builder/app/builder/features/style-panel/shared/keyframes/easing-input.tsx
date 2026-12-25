@@ -131,6 +131,14 @@ const toEasingStyleValue = (
   return { type: "unparsed", value };
 };
 
+export const easingPresets = [
+  { type: "unparsed", value: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+  {
+    type: "unparsed",
+    value: "linear(0, 0.55, 1.08, 1.15, 1.03, 0.97, 0.99, 1)",
+  },
+] as const;
+
 export const EasingInput = ({
   id,
   "aria-label": ariaLabel,
@@ -160,6 +168,7 @@ export const EasingInput = ({
         type: "keyword" as const,
         value: keyword,
       })),
+      ...easingPresets,
       ...getAvailableUnitVariables(),
     ]}
     onValidate={(_, rawValue) =>

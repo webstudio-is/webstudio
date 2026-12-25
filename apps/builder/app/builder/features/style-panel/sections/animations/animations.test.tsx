@@ -340,6 +340,34 @@ describe("Animations and Global Keyframes style panel sections", () => {
     expect(advancedStyles).not.toContain("@keyframes leakedLocal");
   });
 
+  test("selects a spring easing suggestion for a CSS animation layer", async () => {
+    setupProject();
+    selectInstance(["childId", "parentId", "bodyId"]);
+    const container = renderSection(<AnimationsSection />);
+    act(() => getSectionAddButton(container).click());
+    const row = getListItemButton(container, "0")!;
+    act(() => row.click());
+    const input = await vi.waitFor(() => {
+      const field = document.querySelector<HTMLInputElement>(
+        'input[name="animation-timing-function"]'
+      );
+      expect(field).not.toBeNull();
+      return field!;
+    });
+    act(() => {
+      input.focus();
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
+      );
+    });
+    const option = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]')
+    ).find((item) => item.textContent?.startsWith("linear("));
+    expect(option).toBeDefined();
+    act(() => option!.click());
+    expect(input.value).toBe(option!.textContent);
+  });
+
   test("Animations UI makes animation-name optional and last, keeps playback settings editable, puts Global Root guidance in dropdown description, and creates no keyframes", async () => {
     setupProject();
     selectInstance(["childId", "parentId", "bodyId"]);

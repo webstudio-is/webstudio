@@ -41,6 +41,7 @@ import {
   withoutHiddenFlag,
 } from "./animation-layers";
 import { AnimationNameControl } from "../../shared/keyframes/animation-name";
+import { easingPresets } from "../../shared/keyframes/easing-input";
 
 const playbackPropertyRows: ReadonlyArray<{
   label: string;
@@ -145,6 +146,9 @@ export const AnimationContent = ({ index }: { index: number }) => {
                       type: "keyword" as const,
                       value: keyword,
                     })),
+                    ...(property === "animation-timing-function"
+                      ? easingPresets
+                      : []),
                     ...(unitVariables
                       ? $availableUnitVariables.get()
                       : $availableVariables.get()),

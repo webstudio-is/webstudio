@@ -120,7 +120,7 @@ Each animation can be customized using the following properties:
 - **Range start** and **Range end** – Define when the animation starts and stops, typically based on element position or scroll progress. See [Scroll-driven Animations](https://scroll-driven-animations.style/tools/view-timeline/ranges) for an interactive tool that explains the various options.
   - `entry` – Animates during the subject element entry (starts entering → fully visible)
   - `exit` – Animates during the subject element exit (starts exiting → fully hidden)
-  - `contain` – Animates only while the subject element is fully in view (fully visible after entering → starts exiting)
+  - `contain` – Runs while the subject is fully visible or, if it’s taller than the viewport, while it covers the viewport.
   - `cover` – Animates entire time the subject element is visible (starts entering → ends after exiting)
   - `entry-crossing` – Animates as the subject element enters (leading edge → trailing edge enters view)
   - `exit-crossing` – Animates as the subject element exits (leading edge → trailing edge leaves view)
@@ -232,6 +232,42 @@ It works for both simple and complex animations, but maintainability can suffer 
 In this pattern, the Animation Group animates custom properties ([CSS variables](../foundations/css-variables.md)), such as `--child-rotate: 50deg`. These properties are both defined and applied in the Style Panel, unlocking features like UI controls and [Tokens](../foundations/design-tokens.md) for reusability.
 
 Beyond accessing Style Panel capabilities, this pattern offers another major advantage: only a single Animation Group is needed for the entire composition. The Animation Group controls the _values_ of the CSS variables, not _where_ they’re applied. In contrast, the direct style pattern manages both values and their application (the group’s direct children).
+
+## Examples
+
+### Move a row sideways as you scroll down
+
+1. On a vertically scrolling page, make a section `300dvh` tall. Add a Box at the top. Set `position: sticky`, `top: 0`, `height: 100dvh` and `overflow: clip` on the Box.
+2. Inside the sticky Box, add an Animation Group. Put a row directly inside the group and set its width to `200%`.
+3. Set **Type** to `view`, keep the Y axis and choose the tall section as **Subject**. Set **Top inset** and **Bottom inset** to `0px`.
+4. Add **New animation** and leave **Duration** empty. Set **Range start** to `contain 0%` and **Range end** to `contain 100%`. The animation runs while the section covers the viewport.
+5. Set `translate: 0 0` at 0%. Add a keyframe at 100% and set `translate: -50% 0`. The row moves left by half its own width while the Box stays pinned.
+
+For a vertical pan, replace the row with a tall image and end with `translate: 0 calc(-100% + 100dvh)`. The percentage uses the image’s own height. If the image starts at the top of the Box, is taller than the Box and the visible area is exactly `100dvh` high, their bottom edges line up at the end.
+
+### Match a fade to parallax
+
+A translated image can still be below the viewport when its subject starts entering. If the fade starts too soon, use **Set custom range** to move its **Range start** from `entry 0%` to `entry 25%`. Or set opacity to `0` at both 0% and 25%, then to `1` at 100%. Change the group’s insets if you want to adjust the viewing area for all its animations.
+
+### Reveal an image with a wipe
+
+Animate `clip-path` from `inset(0 100% 0 0)` to `inset(0)`. Set both keyframes, or set `clip-path: inset(0)` in the Style Panel and define only the 0% keyframe. With the default `none`, the clipping shape changes abruptly.
+
+### Combine effects
+
+Stack a fade and a slide in one group to animate the same children over different ranges. To slide a card and fade only its caption, wrap the card in one group and the caption in another inside the card.
+
+### Choose what starts the animation
+
+- Leave **Duration** empty in a view animation to follow scrolling in both directions.
+- Set **Duration** to `400ms` to start a timed reveal at **Range start**. The reveal continues even if you stop scrolling.
+- For a hover or focus effect, apply a [CSS keyframe animation](../foundations/css-keyframes.md) to the element’s `:hover` or `:focus` state.
+
+### Use CSS variables
+
+Set `--distance: 80px` on a card and override it with `24px` at a smaller breakpoint. Animate from `translate: 0 var(--distance)` to `translate: 0 0` to reuse the same keyframes at both sizes.
+
+To animate a descendant, set `--reveal: 1` on the card and `opacity: var(--reveal)` on its caption. Make the card a direct child of the Animation Group and animate `--reveal` from `0` to `1`. The caption inherits the changing value. For a smooth fade, use a browser that supports `CSS.registerProperty()`.
 
 ## Related
 
