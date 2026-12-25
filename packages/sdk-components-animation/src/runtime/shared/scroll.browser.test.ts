@@ -2,7 +2,8 @@
 
 import { afterEach, expect, test } from "vitest";
 import { page } from "@vitest/browser/context";
-import { getSubjectElement } from "./scroll";
+import { getSourceElement, getSubjectElement } from "./scroll";
+import { getAnonymousSourceElement } from "./scroll-from-scroll-timeline";
 
 // Prettier formatting works inside html`` template literals
 const html = String.raw;
@@ -184,4 +185,57 @@ test("@property should see the next subject", async () => {
   );
 
   expect(subjectElement).toHaveClass("view-timeline-main");
+});
+
+test("nearest stops at the root while polyfilled timelines can fall back to the viewport", () => {
+  const scroller = document.createElement("div");
+  scroller.style.overflowY = "auto";
+  const target = document.createElement("div");
+  target.style.position = "fixed";
+  scroller.append(target);
+  const nearest = () =>
+    getAnonymousSourceElement("nearest", target, "viewport");
+  expect(nearest()).toBeUndefined();
+  document.body.append(scroller);
+  expect(getSourceElement("nearest", target)).toBeUndefined();
+  expect(nearest()).toBe(document.scrollingElement);
+  expect(getSourceElement("closest", target)).toBe(scroller);
+  expect(
+    getSourceElement("nearest", document.scrollingElement!)
+  ).toBeUndefined();
+
+  scroller.style.transform = "translateX(0)";
+  expect(nearest()).toBe(scroller);
+  expect(getSourceElement("nearest", target)).toBe(scroller);
+  target.style.position = "absolute";
+  scroller.style.transform = "none";
+  scroller.style.position = "relative";
+  expect(nearest()).toBe(scroller);
+  expect(getSourceElement("nearest", target)).toBe(scroller);
+});
+
+test("closest and nearest respect body overflow propagation to the viewport", () => {
+  const { body, documentElement: root } = document;
+  const target = document.createElement("div");
+  const originalRoot = root.style.cssText;
+  const originalBody = body.style.cssText;
+  body.append(target);
+  try {
+    body.style.overflowX = "hidden";
+    root.style.overflow = "visible";
+    for (const mode of ["closest", "nearest"] as const) {
+      expect(getSourceElement(mode, target)).toBe(document.scrollingElement);
+    }
+    root.style.overflow = "auto";
+    for (const mode of ["closest", "nearest"] as const) {
+      expect(getSourceElement(mode, target)).toBe(body);
+    }
+    body.style.overflow = "visible";
+    root.style.overflow = "visible";
+    expect(getSourceElement("closest", target)).toBeUndefined();
+    expect(getSourceElement("nearest", target)).toBe(document.scrollingElement);
+  } finally {
+    root.style.cssText = originalRoot;
+    body.style.cssText = originalBody;
+  }
 });

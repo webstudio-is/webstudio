@@ -222,6 +222,50 @@ describe("Keyframes shared component", () => {
     );
   });
 
+  test("edits and resets individual axes and mirrors linked scale edits", async () => {
+    const committed: AnimationKeyframe[] = [];
+    const container = renderKeyframes({
+      onChange: (next, isEphemeral) => {
+        if (next !== undefined && !isEphemeral) {
+          committed.push(next[0]);
+        }
+      },
+    });
+    await openKeyframeDialog(container);
+    const edit = (name: string, value: string) => {
+      const field = document.body.querySelector<HTMLInputElement>(
+        `input[aria-label="${name}"]`
+      )!;
+      commitInputValue(field, value);
+      return committed.at(-1)?.styles;
+    };
+    const px = (value: number) => ({ type: "unit", unit: "px", value });
+    const percent = (value: number) => ({ type: "unit", unit: "%", value });
+    expect(edit("Translate Y", "30px")?.translate).toEqual({
+      type: "tuple",
+      value: [px(10), px(30)],
+    });
+    expect(edit("Translate X", "")?.translate).toEqual({
+      type: "tuple",
+      value: [px(0), px(20)],
+    });
+    expect(edit("Scale X", "90%")?.scale).toEqual({
+      type: "tuple",
+      value: [percent(90), percent(80)],
+    });
+    act(() => {
+      document.body
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Link scale axes"]'
+        )!
+        .click();
+    });
+    expect(edit("Scale Y", "75%")?.scale).toEqual({
+      type: "tuple",
+      value: [percent(75), percent(75)],
+    });
+  });
+
   test("disables easing input when keyframes are read-only", async () => {
     const container = renderKeyframes({
       disabled: true,

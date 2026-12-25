@@ -189,6 +189,23 @@ describe("parseMediaQueryCondition", () => {
     }
   });
 
+  test("checks nested delimiters without treating function arguments as separate features", () => {
+    const input =
+      'width: max(10px, /* comment */ 20px) and (content: "[a:  b]")';
+    expect(formatMediaRuleQuery(input)).toBe(
+      '(width:max(10px, 20px)) and (content:"[a:  b]")'
+    );
+    for (const invalid of [
+      "(a: f(]x[))",
+      "(a: f([x))",
+      "(a: f(x;))",
+      "width: 1:2",
+      "(width: 10px, 20px)",
+    ]) {
+      expect(parseMediaQueryCondition(invalid), invalid).toBeUndefined();
+    }
+  });
+
   test("serializes media features consistently", () => {
     expect(serializeMediaFeature("prefers-reduced-motion", null)).toBe(
       "(prefers-reduced-motion)"

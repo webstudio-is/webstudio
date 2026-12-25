@@ -6,7 +6,6 @@ import {
   isKeyframesProperty,
   isLayerValueItem,
   toValue,
-  type KeywordValue,
   type LayerValueItem,
   type StyleValue,
   type UnparsedValue,
@@ -67,11 +66,6 @@ export const getAnimationRewritableProperty = (
   }
   return undefined;
 };
-
-const splitCommaSeparatedSegments = (
-  valueNode: csstree.Value
-): csstree.CssNode[][] =>
-  splitCommaSeparatedMeaningfulNodes(valueNode.children);
 
 const MAX_VAR_FALLBACK_DEPTH = 16;
 
@@ -188,7 +182,7 @@ export const parseAnimationNameValue = (input: string): string | undefined => {
   if (ast === undefined) {
     return undefined;
   }
-  const segments = splitCommaSeparatedSegments(ast);
+  const segments = splitCommaSeparatedMeaningfulNodes(ast.children);
   if (segments.length !== 1) {
     return undefined;
   }
@@ -372,60 +366,47 @@ const findAnimationNameNodes = (
     return [];
   }
   const matches: KeyframeNameMatch[] = [];
-  for (const segment of splitCommaSeparatedSegments(ast)) {
+  for (const segment of splitCommaSeparatedMeaningfulNodes(ast.children)) {
+    let direct: KeyframeNameNode | undefined;
+    let slots: ShorthandSlotState | undefined;
     if (property === "animation-name") {
-      const direct = findAnimationNameNodeInSegment(segment);
-      if (direct !== undefined) {
-        const match = toKeyframeNameMatch(direct, baseOffset);
-        if (match !== undefined) {
-          matches.push(match);
-        }
+      if (segment.length !== 1) {
         continue;
       }
-      if (segment.length === 1 && depth < MAX_VAR_FALLBACK_DEPTH) {
-        const fallback = extractVarFallback(segment[0], input);
-        if (fallback !== undefined) {
-          matches.push(
-            ...findAnimationNameNodes(
-              "animation-name",
-              fallback.text,
-              baseOffset + fallback.start,
-              depth + 1
-            )
-          );
-        }
+      direct = findAnimationNameNodeInSegment(segment);
+    } else {
+      const result = findShorthandNameNodeInSegment(segment, shorthandSlots);
+      if (result.kind === "none") {
+        continue;
       }
-      continue;
+      if (result.kind === "match") {
+        direct = result.match;
+      } else {
+        slots = result.slots;
+      }
     }
-
-    const shorthandResult = findShorthandNameNodeInSegment(
-      segment,
-      shorthandSlots
-    );
-    if (shorthandResult.kind === "match") {
-      const match = toKeyframeNameMatch(shorthandResult.match, baseOffset);
+    if (direct !== undefined) {
+      const match = toKeyframeNameMatch(direct, baseOffset);
       if (match !== undefined) {
         matches.push(match);
       }
       continue;
     }
-    if (
-      shorthandResult.kind === "unresolved" &&
-      depth < MAX_VAR_FALLBACK_DEPTH
-    ) {
-      for (const node of segment) {
-        const fallback = extractVarFallback(node, input);
-        if (fallback !== undefined) {
-          matches.push(
-            ...findAnimationNameNodes(
-              "animation",
-              fallback.text,
-              baseOffset + fallback.start,
-              depth + 1,
-              shorthandResult.slots
-            )
-          );
-        }
+    if (depth >= MAX_VAR_FALLBACK_DEPTH) {
+      continue;
+    }
+    for (const node of segment) {
+      const fallback = extractVarFallback(node, input);
+      if (fallback !== undefined) {
+        matches.push(
+          ...findAnimationNameNodes(
+            property,
+            fallback.text,
+            baseOffset + fallback.start,
+            depth + 1,
+            slots
+          )
+        );
       }
     }
   }
@@ -443,6 +424,15 @@ export const collectAnimationNamesInCssText = (
   return names;
 };
 
+const getAnimationText = (item: StyleValue | undefined) => {
+  if (item?.type === "tuple") {
+    return { item, text: toValue({ ...item, hidden: false }) };
+  }
+  if (item?.type === "keyword" || item?.type === "unparsed") {
+    return { item, text: item.value };
+  }
+};
+
 export const collectAnimationNamesInStyleValue = (
   property: string,
   value: StyleValue
@@ -452,45 +442,22 @@ export const collectAnimationNamesInStyleValue = (
   if (targetProperty === undefined) {
     return names;
   }
-  if (value.type === "keyword" || value.type === "unparsed") {
-    for (const name of collectAnimationNamesInCssText(
-      targetProperty,
-      value.value
-    )) {
-      names.add(name);
-    }
-    return names;
-  }
-  if (value.type === "layers") {
-    for (const layer of value.value) {
-      for (const name of collectAnimationNamesInStyleValue(
-        targetProperty,
-        layer
-      )) {
-        names.add(name);
+  const visit = (item: StyleValue) => {
+    if (item.type === "layers") {
+      item.value.forEach(visit);
+    } else if (item.type === "var" && item.fallback !== undefined) {
+      visit(item.fallback);
+    } else {
+      const entry = getAnimationText(item);
+      if (entry === undefined) {
+        return;
+      }
+      for (const match of findAnimationNameNodes(targetProperty, entry.text)) {
+        names.add(match.name);
       }
     }
-    return names;
-  }
-  if (value.type === "var") {
-    if (value.fallback !== undefined) {
-      for (const name of collectAnimationNamesInStyleValue(
-        targetProperty,
-        value.fallback
-      )) {
-        names.add(name);
-      }
-    }
-    return names;
-  }
-  if (value.type === "tuple") {
-    for (const name of collectAnimationNamesInCssText(
-      targetProperty,
-      toValue({ ...value, hidden: false })
-    )) {
-      names.add(name);
-    }
-  }
+  };
+  visit(value);
   return names;
 };
 
@@ -585,17 +552,11 @@ export const collectAnimationNamesInCssStylesheet = (
   cssText: string
 ): Set<string> => {
   const names = new Set<string>();
-  walkAnimationDeclarationsInCssStylesheet(
-    cssText,
-    (targetProperty, rawValue) => {
-      for (const name of collectAnimationNamesInCssText(
-        targetProperty,
-        rawValue
-      )) {
-        names.add(name);
-      }
+  walkAnimationDeclarationsInCssStylesheet(cssText, (property, text) => {
+    for (const match of findAnimationNameNodes(property, text)) {
+      names.add(match.name);
     }
-  );
+  });
   return names;
 };
 
@@ -623,71 +584,33 @@ export const renameAnimationNamesInCssStylesheet = (
   return applyTextReplacements(cssText, replacements);
 };
 
-const renameAnimationNamesInTextValue = (
-  targetProperty: AnimationRewritableProperty,
-  value: KeywordValue | UnparsedValue,
-  renameMap: ReadonlyMap<string, string>
-): KeywordValue | UnparsedValue => {
-  const renamed = renameAnimationNamesInCssText(
-    targetProperty,
-    value.value,
-    renameMap
-  );
-  if (renamed === value.value) {
-    return value;
-  }
-  return {
-    ...value,
-    type: "unparsed",
-    value: renamed,
-  };
-};
-
 const renameAnimationNamesInLayerItem = (
   targetProperty: AnimationRewritableProperty,
   value: LayerValueItem,
   renameMap: ReadonlyMap<string, string>
 ): LayerValueItem => {
-  if (value.type === "keyword" || value.type === "unparsed") {
-    return renameAnimationNamesInTextValue(targetProperty, value, renameMap);
+  const entry = getAnimationText(value.type === "var" ? value.fallback : value);
+  if (entry === undefined) {
+    return value;
   }
-  if (value.type === "var") {
-    if (
-      value.fallback === undefined ||
-      (value.fallback.type !== "keyword" && value.fallback.type !== "unparsed")
-    ) {
-      return value;
-    }
-    const nextFallback = renameAnimationNamesInTextValue(
-      targetProperty,
-      value.fallback,
-      renameMap
-    );
-    if (nextFallback === value.fallback) {
-      return value;
-    }
-    return {
-      ...value,
-      fallback: nextFallback,
-    };
+  const { item, text } = entry;
+  const renamed = renameAnimationNamesInCssText(
+    targetProperty,
+    text,
+    renameMap
+  );
+  if (renamed === text) {
+    return value;
   }
-  if (value.type === "tuple") {
-    const serialized = toValue({ ...value, hidden: false });
-    const renamed = renameAnimationNamesInCssText(
-      targetProperty,
-      serialized,
-      renameMap
-    );
-    if (renamed === serialized) {
-      return value;
-    }
-    return {
-      type: "unparsed",
-      value: renamed,
-      ...(value.hidden === undefined ? {} : { hidden: value.hidden }),
-    };
-  }
-  return value;
+  const next: UnparsedValue =
+    item.type === "tuple"
+      ? {
+          type: "unparsed",
+          value: renamed,
+          ...(item.hidden === undefined ? {} : { hidden: item.hidden }),
+        }
+      : { ...item, type: "unparsed", value: renamed };
+  return value.type === "var" ? { ...value, fallback: next } : next;
 };
 
 export const renameAnimationNamesInStyleValue = (
@@ -767,7 +690,7 @@ export const splitAnimationStyleValueLayers = (
     if (ast === undefined) {
       return value.value.trim() === "" ? [] : [value];
     }
-    const segments = splitCommaSeparatedSegments(ast);
+    const segments = splitCommaSeparatedMeaningfulNodes(ast.children);
     const items: LayerValueItem[] = [];
     for (const segment of segments) {
       if (segment.length === 0) {

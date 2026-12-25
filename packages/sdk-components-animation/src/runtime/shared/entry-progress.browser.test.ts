@@ -182,3 +182,61 @@ test("stagger restores only properties it animated as effects end", async () => 
     container.remove();
   }
 });
+
+test.each(["text", "stagger"] as const)(
+  "%s observes its own targets and unsubscribes on unmount",
+  async (kind) => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const $progress = atom<Progress>([0]);
+    const onRender = vi.fn();
+    const render = (opacity: string) => {
+      const props = {
+        $progress,
+        slidingWindow: 1,
+        easing: "linear" as const,
+        getStylesAt: () => ({ opacity }),
+        onRender,
+        children: createElement("div", null, "A"),
+      };
+      root.render(
+        kind === "text"
+          ? createElement(TextAnimationProgress, { ...props, splitBy: "" })
+          : createElement(StaggerAnimationProgress, props)
+      );
+    };
+    try {
+      await act(async () => render("0.3"));
+      const selector =
+        kind === "text"
+          ? "[data-ws-text-animate]"
+          : "[data-ws-staggering-animation-id] > div";
+      const first = container.querySelector<HTMLElement>(selector)!;
+      expect(first.style.opacity).toBe("0.3");
+      await act(async () => render("0.7"));
+      $progress.set([0.5]);
+      expect(first.style.opacity).toBe("0.7");
+      // Rebuild text spans on subtree changes, but only direct children for stagger.
+      await act(async () => {
+        first.append("B");
+      });
+      expect(first.isConnected).toBe(kind === "stagger");
+      if (kind === "stagger") {
+        await act(async () => {
+          first.parentElement!.append(document.createElement("div"));
+        });
+        expect(first.isConnected).toBe(false);
+      }
+      expect(
+        container.querySelector<HTMLElement>(selector)?.style.opacity
+      ).toBe("0.7");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+    onRender.mockClear();
+    $progress.set([1]);
+    expect(onRender).not.toHaveBeenCalled();
+  }
+);

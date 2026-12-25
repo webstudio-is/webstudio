@@ -914,6 +914,38 @@ describe("computeStylesDiff", () => {
     expect(result.deletedStyles.size).toBe(0);
   });
 
+  test("moves only animation declarations between sheets during an asset refresh", () => {
+    const animation = createStyleDecl({
+      breakpointId: "toggle",
+      property: "animationDuration",
+      value: { type: "unit", value: 1, unit: "s" },
+    });
+    const color = { ...style1, breakpointId: "toggle" };
+    const styles = new Map([
+      ["animation", animation],
+      ["color", color],
+    ]);
+    const newTransform = () => undefined;
+    const reduced = computeStylesDiff({
+      styles,
+      transformValue: newTransform,
+      prevStylesSet: new Set(styles.values()),
+      prevTransformValue: mockTransform,
+      pureReducedMotionBreakpointIds: new Set(["toggle"]),
+    });
+    expect(reduced.deletedStyles).toEqual(new Set([animation]));
+    expect(reduced.addedStyles).toEqual(new Set([color]));
+    const normal = computeStylesDiff({
+      styles,
+      transformValue: newTransform,
+      prevStylesSet: reduced.nextPrevStylesSet,
+      prevTransformValue: newTransform,
+      pureReducedMotionBreakpointIds: new Set(),
+    });
+    expect(normal.addedStyles).toEqual(new Set([animation]));
+    expect(normal.deletedStyles.size).toBe(0);
+  });
+
   test("no changes when styles are identical", () => {
     const prevStyles = new Set([style1, style2]);
     const styles = new Map([

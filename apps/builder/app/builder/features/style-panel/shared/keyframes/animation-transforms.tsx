@@ -165,65 +165,70 @@ export const AnimationTransforms = ({
       setIsScaleLinked(false);
     }
   }, [supportedScale]);
-  const defaultTranslateAxis: StyleValue = {
+  const rotateZ = supportedRotate?.value[0] ?? {
     type: "unit",
     value: 0,
-    unit: "px",
+    unit: "deg",
   };
-  let translateX: StyleValue = defaultTranslateAxis;
-  let translateY: StyleValue = defaultTranslateAxis;
-  if (supportedTranslate !== undefined) {
-    [translateX, translateY = translateY] = supportedTranslate.value;
-  }
-  const defaultScaleAxis: StyleValue = { type: "unit", value: 100, unit: "%" };
-  let scaleX: StyleValue = defaultScaleAxis;
-  let scaleY: StyleValue = defaultScaleAxis;
-  if (supportedScale !== undefined) {
-    [scaleX, scaleY = scaleX] = supportedScale.value;
-  }
-  let rotateZ: StyleValue = { type: "unit", value: 0, unit: "deg" };
-  if (supportedRotate !== undefined) {
-    rotateZ = supportedRotate.value[0];
-  }
-  const handleTranslateDelete =
-    (axis: "x" | "y") => (options?: KeyframeStyleUpdateOptions) => {
-      if (options?.isEphemeral === true) {
-        onDelete("translate", options);
-        return;
-      }
-      if (supportedTranslate === undefined) {
-        return;
-      }
-      const nextX = axis === "x" ? defaultTranslateAxis : translateX;
-      const nextY = axis === "y" ? defaultTranslateAxis : translateY;
-      if (isZeroTranslateAxis(nextX) && isZeroTranslateAxis(nextY)) {
-        onDelete("translate", options);
-        return;
-      }
-      onUpdate("translate", { type: "tuple", value: [nextX, nextY] }, options);
-    };
 
-  const handleScaleDelete =
-    (axis: "x" | "y") => (options?: KeyframeStyleUpdateOptions) => {
-      if (options?.isEphemeral === true) {
-        onDelete("scale", options);
-        return;
-      }
-      if (supportedScale === undefined) {
-        return;
-      }
-      if (isScaleLinked) {
-        onDelete("scale", options);
-        return;
-      }
-      const nextX = axis === "x" ? defaultScaleAxis : scaleX;
-      const nextY = axis === "y" ? defaultScaleAxis : scaleY;
-      if (isIdentityScaleAxis(nextX) && isIdentityScaleAxis(nextY)) {
-        onDelete("scale", options);
-        return;
-      }
-      onUpdate("scale", { type: "tuple", value: [nextX, nextY] }, options);
+  const renderAxis = (property: "translate" | "scale", axis: "X" | "Y") => {
+    const scale = property === "scale";
+    const tuple = scale ? supportedScale : supportedTranslate;
+    const linked = scale && isScaleLinked;
+    const initial: TupleValue["value"][number] = scale
+      ? { type: "unit", value: 100, unit: "%" }
+      : { type: "unit", value: 0, unit: "px" };
+    // A single scale applies to both axes. A single translation only moves X.
+    const [x = initial, y = scale ? x : initial] = tuple?.value ?? [];
+    const other = axis === "X" ? y : x;
+    const update = (
+      item: TupleValue["value"][number],
+      options?: KeyframeStyleUpdateOptions
+    ) => {
+      onUpdate(
+        property,
+        {
+          type: "tuple",
+          value: linked ? [item, item] : axis === "X" ? [item, y] : [x, item],
+        },
+        options
+      );
     };
+    return (
+      <CssValueInputContainer
+        aria-label={`${scale ? "Scale" : "Translate"} ${axis}`}
+        property={property}
+        styleSource={tuple !== undefined ? "local" : "default"}
+        icon={axis === "X" ? <XAxisIcon /> : <YAxisIcon />}
+        disabled={disabled}
+        getOptions={getAvailableUnitVariables}
+        value={axis === "X" ? x : y}
+        onUpdate={(value, options) => {
+          const item = getSingleTupleItem(value);
+          if (item !== undefined) {
+            update(item, options);
+          }
+        }}
+        onDelete={(options) => {
+          if (options?.isEphemeral) {
+            onDelete(property, options);
+            return;
+          }
+          if (tuple === undefined) {
+            return;
+          }
+          if (
+            linked ||
+            (scale ? isIdentityScaleAxis(other) : isZeroTranslateAxis(other))
+          ) {
+            onDelete(property, options);
+            return;
+          }
+          update(initial, options);
+        }}
+      />
+    );
+  };
 
   return (
     <PanelContent as={Grid} gap={2}>
@@ -240,46 +245,8 @@ export const AnimationTransforms = ({
           Translate
         </ResettableLabel>
         <Grid columns={2} css={{ gap: CONTROLS_GAP }}>
-          <CssValueInputContainer
-            aria-label="Translate X"
-            property="translate"
-            styleSource={supportedTranslate !== undefined ? "local" : "default"}
-            icon={<XAxisIcon />}
-            disabled={disabled}
-            getOptions={getAvailableUnitVariables}
-            value={translateX}
-            onUpdate={(value, options) => {
-              const item = getSingleTupleItem(value);
-              if (item !== undefined) {
-                onUpdate(
-                  "translate",
-                  { type: "tuple", value: [item, translateY] },
-                  options
-                );
-              }
-            }}
-            onDelete={handleTranslateDelete("x")}
-          />
-          <CssValueInputContainer
-            aria-label="Translate Y"
-            property="translate"
-            styleSource={supportedTranslate !== undefined ? "local" : "default"}
-            icon={<YAxisIcon />}
-            disabled={disabled}
-            getOptions={getAvailableUnitVariables}
-            value={translateY}
-            onUpdate={(value, options) => {
-              const item = getSingleTupleItem(value);
-              if (item !== undefined) {
-                onUpdate(
-                  "translate",
-                  { type: "tuple", value: [translateX, item] },
-                  options
-                );
-              }
-            }}
-            onDelete={handleTranslateDelete("y")}
-          />
+          {renderAxis("translate", "X")}
+          {renderAxis("translate", "Y")}
         </Grid>
       </Grid>
 
@@ -300,26 +267,7 @@ export const AnimationTransforms = ({
           align="center"
           css={{ gridTemplateColumns: "1fr 16px 1fr" }}
         >
-          <CssValueInputContainer
-            aria-label="Scale X"
-            property="scale"
-            styleSource={supportedScale !== undefined ? "local" : "default"}
-            icon={<XAxisIcon />}
-            disabled={disabled}
-            getOptions={getAvailableUnitVariables}
-            value={scaleX}
-            onUpdate={(value, options) => {
-              const item = getSingleTupleItem(value);
-              if (item !== undefined) {
-                const newValue: StyleValue = {
-                  type: "tuple",
-                  value: isScaleLinked ? [item, item] : [item, scaleY],
-                };
-                onUpdate("scale", newValue, options);
-              }
-            }}
-            onDelete={handleScaleDelete("x")}
-          />
+          {renderAxis("scale", "X")}
           <EnhancedTooltip
             content={isScaleLinked ? "Unlink scale axes" : "Link scale axes"}
           >
@@ -339,32 +287,13 @@ export const AnimationTransforms = ({
                 if (isPressed && supportedScale !== undefined) {
                   onUpdate("scale", {
                     type: "tuple",
-                    value: [scaleX, scaleX],
+                    value: [supportedScale.value[0], supportedScale.value[0]],
                   });
                 }
               }}
             />
           </EnhancedTooltip>
-          <CssValueInputContainer
-            aria-label="Scale Y"
-            property="scale"
-            styleSource={supportedScale !== undefined ? "local" : "default"}
-            icon={<YAxisIcon />}
-            disabled={disabled}
-            getOptions={getAvailableUnitVariables}
-            value={scaleY}
-            onUpdate={(value, options) => {
-              const item = getSingleTupleItem(value);
-              if (item !== undefined) {
-                const newValue: StyleValue = {
-                  type: "tuple",
-                  value: isScaleLinked ? [item, item] : [scaleX, item],
-                };
-                onUpdate("scale", newValue, options);
-              }
-            }}
-            onDelete={handleScaleDelete("y")}
-          />
+          {renderAxis("scale", "Y")}
         </Grid>
       </Grid>
 

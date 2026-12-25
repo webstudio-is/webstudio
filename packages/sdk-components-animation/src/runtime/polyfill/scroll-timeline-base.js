@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { getAnonymousSourceElement } from "../shared/scroll-from-scroll-timeline";
 import { installCSSOM } from "./proxy-cssom.js";
 import { simplifyCalculation } from "./simplify-calculation";
 import { normalizeAxis, splitIntoComponentValues } from "./utils.js";
@@ -144,7 +145,7 @@ function validateSource(timeline) {
     return;
   }
 
-  const source = getScrollParent(node);
+  const source = getAnonymousSourceElement("nearest", node, "viewport");
   updateSource(timeline, source);
 }
 
@@ -154,7 +155,8 @@ function validateAnonymousSource(timeline) {
 
   const source = getAnonymousSourceElement(
     details.anonymousSource,
-    details.anonymousTarget
+    details.anonymousTarget,
+    "viewport"
   );
   updateSource(timeline, source);
 }
@@ -538,112 +540,6 @@ export class ScrollTimeline {
   get __polyfill() {
     return true;
   }
-}
-
-// Methods for calculation of the containing block.
-// See https://developer.mozilla.org/en-US/docs/Web/CSS/Containing_block.
-
-function findClosestAncestor(element, matcher) {
-  let candidate = element.parentElement;
-  while (candidate != null) {
-    if (matcher(candidate)) return candidate;
-    candidate = candidate.parentElement;
-  }
-}
-
-export function getAnonymousSourceElement(sourceType, node) {
-  switch (sourceType) {
-    case "root":
-      return document.scrollingElement;
-    case "nearest":
-      return getScrollParent(node);
-    case "self":
-      return node;
-    default:
-      throw new TypeError("Invalid ScrollTimeline Source Type.");
-  }
-}
-
-function isBlockContainer(element) {
-  const style = getComputedStyle(element);
-  switch (style.display) {
-    case "block":
-    case "inline-block":
-    case "list-item":
-    case "table":
-    case "table-caption":
-    case "flow-root":
-    case "flex":
-    case "grid":
-      return true;
-  }
-
-  return false;
-}
-
-function isFixedElementContainer(element) {
-  const style = getComputedStyle(element);
-  if (style.transform != "none" || style.perspective != "none") return true;
-
-  if (style.willChange == "transform" || style.willChange == "perspective")
-    return true;
-
-  if (style.filter != "none" || style.willChange == "filter") return true;
-
-  if (style.backdropFilter != "none") return true;
-
-  return false;
-}
-
-function isAbsoluteElementContainer(element) {
-  const style = getComputedStyle(element);
-  if (style.position != "static") return true;
-
-  return isFixedElementContainer(element);
-}
-
-function getContainingBlock(element) {
-  switch (getComputedStyle(element).position) {
-    case "static":
-    case "relative":
-    case "sticky":
-      return findClosestAncestor(element, isBlockContainer);
-
-    case "absolute":
-      return findClosestAncestor(element, isAbsoluteElementContainer);
-
-    case "fixed":
-      return findClosestAncestor(element, isFixedElementContainer);
-  }
-}
-
-export function getScrollParent(node) {
-  if (!node || !node.isConnected) return;
-
-  while ((node = getContainingBlock(node))) {
-    const style = getComputedStyle(node);
-
-    const scrollStyles = ["auto", "scroll", "hidden"];
-
-    if (
-      scrollStyles.includes(style.overflowX) ||
-      scrollStyles.includes(style.overflowY)
-    ) {
-      // The UA must apply the overflow from the root element to the viewport;
-      // however, if the overflow is visible in both axis, then the overflow
-      // of the first visible child body is applied instead.
-      if (
-        node === document.body &&
-        document.scrollingElement !== null &&
-        getComputedStyle(document.scrollingElement).overflow === "visible"
-      ) {
-        return document.scrollingElement;
-      }
-
-      return node;
-    }
-  }
-  return document.scrollingElement;
 }
 
 // ---- View timelines -----

@@ -620,6 +620,79 @@ describe("animation keyframes helpers", () => {
     ).toBe("1s alternate var(--a, reverse-2)");
   });
 
+  test("preserves hidden layers and fallback slots across collection and rename", () => {
+    const layers: StyleValue = {
+      type: "layers",
+      hidden: true,
+      value: [
+        {
+          type: "tuple",
+          hidden: true,
+          value: [
+            { type: "unit", value: 1, unit: "s" },
+            { type: "keyword", value: "fade" },
+          ],
+        },
+        {
+          type: "var",
+          value: "motion",
+          fallback: {
+            type: "unparsed",
+            hidden: true,
+            value: "1s ease var(--a, var(--b, ease-in)), 2s fade",
+          },
+        },
+        {
+          type: "var",
+          value: "other",
+          fallback: { type: "unit", value: 1, unit: "s" },
+        },
+      ],
+    };
+    expect([...collectAnimationNamesInStyleValue("animation", layers)]).toEqual(
+      ["fade", "ease-in"]
+    );
+    expect(
+      renameAnimationNamesInStyleValue(
+        "animation",
+        layers,
+        new Map([["absent", "unused"]])
+      )
+    ).toBe(layers);
+    expect(
+      renameAnimationNamesInStyleValue(
+        "animation",
+        layers,
+        new Map([
+          ["fade", "rise"],
+          ["ease-in", "pop"],
+        ])
+      )
+    ).toEqual({
+      ...layers,
+      value: [
+        { type: "unparsed", hidden: true, value: "1s rise" },
+        {
+          type: "var",
+          value: "motion",
+          fallback: {
+            type: "unparsed",
+            hidden: true,
+            value: "1s ease var(--a, var(--b, pop)), 2s rise",
+          },
+        },
+        layers.value[2],
+      ],
+    });
+    // A longhand needs one token, even when one token is a fallback.
+    expect([
+      ...collectAnimationNamesInCssText(
+        "animation-name",
+        "fade var(--a, pop), var(--b, rise)"
+      ),
+    ]).toEqual(["rise"]);
+  });
+
   test("skips @keyframes definitions in animation property rewrites", () => {
     const keyframesValue = {
       type: "keyframes" as const,

@@ -83,13 +83,12 @@ const startsIdent = (input: string, index: number): boolean => {
 
 const tokenize = (input: string): Token[] | undefined => {
   const tokens: Token[] = [];
-  const pushWhitespace = (text: string) => {
-    const last = tokens[tokens.length - 1];
-    if (last?.type === "whitespace") {
-      last.text += text;
-      return;
+  // Comments and adjacent whitespace form a single separator. Quoted
+  // strings and escaped identifiers keep their original spelling.
+  const pushWhitespace = () => {
+    if (tokens.at(-1)?.type !== "whitespace") {
+      tokens.push({ type: "whitespace", text: " " });
     }
-    tokens.push({ type: "whitespace", text });
   };
   let index = 0;
   while (index < input.length) {
@@ -101,17 +100,16 @@ const tokenize = (input: string): Token[] | undefined => {
       if (end === -1) {
         return undefined;
       }
-      pushWhitespace(" ");
+      pushWhitespace();
       index = end + 2;
       continue;
     }
 
     if (isCssWhitespace(char)) {
-      const start = index;
       while (index < input.length && isCssWhitespace(input[index])) {
         index += 1;
       }
-      pushWhitespace(input.slice(start, index));
+      pushWhitespace();
       continue;
     }
 
@@ -231,59 +229,17 @@ const findMatchingParen = (
   return -1;
 };
 
-const serializeTokenSlice = (tokens: readonly Token[]): string => {
-  let result = "";
-  let pendingSpace = false;
-  for (const token of tokens) {
-    if (token.type === "whitespace") {
-      if (result !== "") {
-        pendingSpace = true;
-      }
-      continue;
-    }
-    if (pendingSpace) {
-      result += " ";
-      pendingSpace = false;
-    }
-    result += token.text;
-  }
-  return result.trim();
-};
-
-const hasBalancedDelimiters = (tokens: readonly Token[]): boolean => {
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  for (const token of tokens) {
-    if (token.type === "lparen") {
-      parenDepth += 1;
-    } else if (token.type === "rparen") {
-      parenDepth -= 1;
-      if (parenDepth < 0) {
-        return false;
-      }
-    } else if (token.type === "other") {
-      for (const char of token.text) {
-        if (char === "[") {
-          bracketDepth += 1;
-        } else if (char === "]") {
-          bracketDepth -= 1;
-          if (bracketDepth < 0) {
-            return false;
-          }
-        } else if (char === "{" || char === "}" || char === ";") {
-          return false;
-        }
-      }
-    }
-  }
-  return parenDepth === 0 && bracketDepth === 0;
-};
+const serializeTokenSlice = (tokens: readonly Token[]): string =>
+  tokens
+    .map((token) => token.text)
+    .join("")
+    .trim();
 
 const parseMediaFeatureOrRaw = (
   innerTokens: readonly Token[]
 ): MediaConditionNode | undefined => {
   const trimmed = trimWhitespaceTokens(innerTokens);
-  if (trimmed.length === 0 || !hasBalancedDelimiters(trimmed)) {
+  if (trimmed.length === 0) {
     return undefined;
   }
 
@@ -296,35 +252,51 @@ const parseMediaFeatureOrRaw = (
     };
   }
 
-  // Locate top-level colons and commas inside the feature parentheses
+  // Validate delimiters at every depth, but classify only top-level tokens.
   let depth = 0;
-  const colonIndices: number[] = [];
-  let hasTopLevelComma = false;
+  let bracketDepth = 0;
+  let colonIndex: number | undefined;
   let hasRangeOperator = false;
-  for (let index = 0; index < trimmed.length; index += 1) {
-    const token = trimmed[index];
+  for (const [index, token] of trimmed.entries()) {
     if (token.type === "lparen") {
       depth += 1;
     } else if (token.type === "rparen") {
       depth -= 1;
-    } else if (depth === 0) {
-      if (token.type === "colon") {
-        colonIndices.push(index);
-      } else if (token.type === "comma") {
-        hasTopLevelComma = true;
-      } else if (token.type === "other" && /[<>=]/.test(token.text)) {
-        hasRangeOperator = true;
+      if (depth < 0) {
+        return;
       }
+    } else if (token.type === "other") {
+      for (const char of token.text) {
+        if (char === "[") {
+          bracketDepth += 1;
+        } else if (char === "]") {
+          bracketDepth -= 1;
+          if (bracketDepth < 0) {
+            return;
+          }
+        } else if (char === "{" || char === "}" || char === ";") {
+          return;
+        } else if (
+          depth === 0 &&
+          (char === "<" || char === ">" || char === "=")
+        ) {
+          hasRangeOperator = true;
+        }
+      }
+    } else if (depth === 0 && token.type === "comma") {
+      return;
+    } else if (depth === 0 && token.type === "colon") {
+      if (colonIndex !== undefined) {
+        return;
+      }
+      colonIndex = index;
     }
   }
-
-  if (hasTopLevelComma) {
-    return undefined;
+  if (depth !== 0 || bracketDepth !== 0) {
+    return;
   }
 
-  // Plain feature: (<ident> : <value>)
-  if (colonIndices.length === 1) {
-    const colonIndex = colonIndices[0];
+  if (colonIndex !== undefined) {
     const nameTokens = trimWhitespaceTokens(trimmed.slice(0, colonIndex));
     const valueTokens = trimWhitespaceTokens(trimmed.slice(colonIndex + 1));
     if (
@@ -341,10 +313,6 @@ const parseMediaFeatureOrRaw = (
         };
       }
     }
-    return undefined;
-  }
-
-  if (colonIndices.length > 1) {
     return undefined;
   }
 
@@ -557,32 +525,25 @@ const splitTopLevelTokens = (
   ) => boolean
 ): Token[][] | undefined => {
   const segments: Token[][] = [];
-  let current: Token[] = [];
+  let start = 0;
   let depth = 0;
-
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
+  for (const [index, token] of tokens.entries()) {
     if (token.type === "lparen") {
       depth += 1;
-      current.push(token);
     } else if (token.type === "rparen") {
       depth -= 1;
       if (depth < 0) {
-        return undefined;
+        return;
       }
-      current.push(token);
     } else if (depth === 0 && isSeparator(token, index, tokens)) {
-      segments.push(current);
-      current = [];
-    } else {
-      current.push(token);
+      segments.push(tokens.slice(start, index));
+      start = index + 1;
     }
   }
-
   if (depth !== 0) {
-    return undefined;
+    return;
   }
-  segments.push(current);
+  segments.push(tokens.slice(start));
   return segments;
 };
 
@@ -610,7 +571,7 @@ const tryParseMediaQueryListTokens = (
 
 const tryParseBareAndFeaturesTokens = (
   tokens: readonly Token[]
-): MediaQueryNode[] | undefined => {
+): MediaConditionNode | undefined => {
   const segments = splitTopLevelTokens(
     tokens,
     (token, index, allTokens) =>
@@ -652,17 +613,7 @@ const tryParseBareAndFeaturesTokens = (
     operands.push(feature);
   }
 
-  return [
-    {
-      modifier: null,
-      mediaType: null,
-      condition: {
-        type: "logical",
-        operator: "and",
-        operands,
-      },
-    },
-  ];
+  return { type: "logical", operator: "and", operands };
 };
 
 export const serializeMediaFeature = (
@@ -685,54 +636,30 @@ export const parseMediaQueryCondition = (
     return undefined;
   }
   const direct = tryParseMediaQueryListTokens(tokens);
+  let feature: MediaConditionNode | undefined;
   if (direct !== undefined) {
-    if (direct.length === 1) {
-      const [onlyQuery] = direct;
-      if (
-        onlyQuery.modifier === null &&
-        onlyQuery.condition === null &&
-        onlyQuery.mediaType !== null &&
-        STANDARD_MEDIA_TYPES.has(onlyQuery.mediaType.toLowerCase()) === false
-      ) {
-        return {
-          queries: [
-            {
-              modifier: null,
-              mediaType: null,
-              condition: {
-                type: "feature",
-                name: onlyQuery.mediaType,
-                value: null,
-              },
-            },
-          ],
-          wrappedAsFeature: true,
-        };
-      }
+    // A single unknown media type is a legacy bare boolean feature.
+    const [query] = direct;
+    if (
+      direct.length !== 1 ||
+      query.modifier !== null ||
+      query.condition !== null ||
+      query.mediaType === null ||
+      STANDARD_MEDIA_TYPES.has(query.mediaType.toLowerCase())
+    ) {
+      return { queries: direct, wrappedAsFeature: false };
     }
-    return { queries: direct, wrappedAsFeature: false };
+    feature = { type: "feature", name: query.mediaType, value: null };
+  } else {
+    feature =
+      tryParseBareAndFeaturesTokens(tokens) ?? parseMediaFeatureOrRaw(tokens);
   }
-  const bareAnd = tryParseBareAndFeaturesTokens(tokens);
-  if (bareAnd !== undefined) {
+  if (feature !== undefined) {
     return {
-      queries: bareAnd,
+      queries: [{ modifier: null, mediaType: null, condition: feature }],
       wrappedAsFeature: true,
     };
   }
-  const wrappedFeature = parseMediaFeatureOrRaw(tokens);
-  if (wrappedFeature !== undefined) {
-    return {
-      queries: [
-        {
-          modifier: null,
-          mediaType: null,
-          condition: wrappedFeature,
-        },
-      ],
-      wrappedAsFeature: true,
-    };
-  }
-  return undefined;
 };
 
 export const isStandaloneMediaQueryList = (condition: string): boolean => {

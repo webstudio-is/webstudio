@@ -467,6 +467,13 @@ const resolveEasing = (
   }
 };
 
+type AnimationProps = {
+  id: string;
+  action: AnimationAction;
+  breakpoints: readonly RuntimeBreakpoint[];
+  globalKeyframes?: GlobalKeyframesMap;
+};
+
 const Animate = ({
   id,
   action,
@@ -474,11 +481,7 @@ const Animate = ({
   globalKeyframes,
   isCanvas,
   onError,
-}: {
-  id: string;
-  action: AnimationAction;
-  breakpoints: readonly RuntimeBreakpoint[];
-  globalKeyframes?: GlobalKeyframesMap;
+}: AnimationProps & {
   isCanvas: boolean;
   onError: (err: unknown) => void;
 }) => {
@@ -1101,12 +1104,7 @@ export const buildStylesBeforeAnimateCss = ({
   action,
   breakpoints,
   globalKeyframes,
-}: {
-  id: string;
-  action: AnimationAction;
-  breakpoints: readonly RuntimeBreakpoint[];
-  globalKeyframes?: GlobalKeyframesMap;
-}): string => {
+}: AnimationProps): string => {
   const selector = createChildrenSelector(id, true);
   const animationsWithInitialStyles = action.animations.filter(
     (animation) =>
@@ -1555,33 +1553,17 @@ export const buildStylesBeforeAnimateCss = ({
  * making them incompatible with standard imports.
  * Similarly, for SSR, we need to set styles if the polyfill hasn't loaded yet.
  */
-const StylesBeforeAnimate = ({
-  id,
-  action,
-  breakpoints,
-  globalKeyframes,
-}: {
-  id: string;
-  action: AnimationAction;
-  breakpoints: readonly RuntimeBreakpoint[];
-  globalKeyframes?: GlobalKeyframesMap;
-  reason: string;
-}) => {
-  const selector = createChildrenSelector(id, true);
-  const noscripStyleContent = `${selector} { animation: none; }`;
-  const styleContent = buildStylesBeforeAnimateCss({
-    id,
-    action,
-    breakpoints,
-    globalKeyframes,
-  });
+const StylesBeforeAnimate = (props: AnimationProps) => {
+  const selector = createChildrenSelector(props.id, true);
+  const noscriptStyleContent = `${selector} { animation: none; }`;
+  const styleContent = buildStylesBeforeAnimateCss(props);
 
   return (
     <>
       <style dangerouslySetInnerHTML={{ __html: styleContent }} />
       <noscript>
         <style
-          dangerouslySetInnerHTML={{ __html: noscripStyleContent }}
+          dangerouslySetInnerHTML={{ __html: noscriptStyleContent }}
         ></style>
       </noscript>
     </>
@@ -1855,31 +1837,20 @@ export const AnimateChildren = forwardRef<
       ? "Add the instances you want to animate."
       : children;
 
+    const animation = action &&
+      canAnimate && {
+        id,
+        action,
+        breakpoints,
+        globalKeyframes,
+      };
+    const fallback = animation && <StylesBeforeAnimate {...animation} />;
+
     return (
       <>
-        {action && canAnimate && (
-          <ClientOnly
-            fallback={
-              <StylesBeforeAnimate
-                id={id}
-                action={action}
-                breakpoints={breakpoints}
-                globalKeyframes={globalKeyframes}
-                reason="Client Only"
-              />
-            }
-          >
-            <Suspense
-              fallback={
-                <StylesBeforeAnimate
-                  id={id}
-                  action={action}
-                  breakpoints={breakpoints}
-                  globalKeyframes={globalKeyframes}
-                  reason="Suspense"
-                />
-              }
-            >
+        {animation && (
+          <ClientOnly fallback={fallback}>
+            <Suspense fallback={fallback}>
               <ErrorBoundary
                 fallback={null}
                 onError={(error) => {
@@ -1892,10 +1863,7 @@ export const AnimateChildren = forwardRef<
               </ErrorBoundary>
               <Animate
                 key={`${updateKey}`}
-                id={id}
-                action={action}
-                breakpoints={breakpoints}
-                globalKeyframes={globalKeyframes}
+                {...animation}
                 isCanvas={isCanvas}
                 onError={onError}
               />

@@ -2315,6 +2315,25 @@ describe("Animation Group keyframe easing UI", () => {
     expect(getComboboxTexts()).not.toContain("exit-crossing");
     expect(getComboboxTexts()).not.toContain("entry-crossing");
 
+    // Moving the start past the end advances both in one update.
+    const preset = (group: number, index: number) =>
+      getToggleGroups()[group].querySelectorAll<HTMLButtonElement>("button")[
+        index
+      ];
+    act(() => preset(0, 0).click());
+    const beforeMove = committed.length;
+    act(() => preset(1, 2).click());
+    expect(committed).toHaveLength(beforeMove + 1);
+    expect(committed.at(-1)?.timing).toEqual({
+      rangeStart: ["contain", { type: "unit", value: 50, unit: "%" }],
+      rangeEnd: ["contain", { type: "unit", value: 100, unit: "%" }],
+    });
+    expect(preset(0, 1).disabled).toBe(true);
+    act(() => preset(1, 4).click());
+    expect(preset(0, 1).disabled).toBe(false);
+    expect(getCheckedToggleIndex(getToggleGroups()[0])).toBe(2);
+    resetLabel(findLabel(container, "Range start"));
+
     // Re-apply custom range via controlled prop while AnimationPanelContent stays mounted
     renderCustomRangePanel(customRangeAnim);
     expect(getCheckedToggleIndex(getToggleGroups()[0])).toBe(4);

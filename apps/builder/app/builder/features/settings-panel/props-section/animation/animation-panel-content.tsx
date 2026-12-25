@@ -327,6 +327,24 @@ export const AnimationSettingsPopover = ({
   const handleChange = createAnimationChangeHandler(type, onChange);
   const updateTimingField = createTimingFieldUpdater(value, handleChange);
 
+  const getTimingSelectProps = <Key extends "direction" | "composite">(
+    key: Key,
+    defaultValue: NonNullable<(typeof value.timing)[Key]>
+  ) => {
+    type Option = NonNullable<(typeof value.timing)[Key]>;
+    const update = (option: Option | undefined, isEphemeral: boolean) =>
+      updateTimingField(
+        key,
+        option === defaultValue ? undefined : option,
+        isEphemeral
+      );
+    return {
+      value: value.timing[key] ?? defaultValue,
+      onItemHighlight: (option?: Option) => update(option, true),
+      onChange: (option: Option) => update(option, false),
+    };
+  };
+
   const resetSettings = () => {
     const {
       direction: _direction,
@@ -356,25 +374,7 @@ export const AnimationSettingsPopover = ({
               id={directionId}
               aria-label="Direction"
               options={ANIMATION_DIRECTIONS}
-              value={value.timing.direction ?? "normal"}
-              onItemHighlight={(direction) => {
-                if (direction === undefined) {
-                  handleChange(undefined, true);
-                  return;
-                }
-                updateTimingField(
-                  "direction",
-                  direction === "normal" ? undefined : direction,
-                  true
-                );
-              }}
-              onChange={(direction) => {
-                updateTimingField(
-                  "direction",
-                  direction === "normal" ? undefined : direction,
-                  false
-                );
-              }}
+              {...getTimingSelectProps("direction", "normal")}
             />
           </Grid>
 
@@ -434,25 +434,7 @@ export const AnimationSettingsPopover = ({
               id={compositeId}
               aria-label="Composite"
               options={COMPOSITE_OPERATIONS}
-              value={value.timing.composite ?? "replace"}
-              onItemHighlight={(composite) => {
-                if (composite === undefined) {
-                  handleChange(undefined, true);
-                  return;
-                }
-                updateTimingField(
-                  "composite",
-                  composite === "replace" ? undefined : composite,
-                  true
-                );
-              }}
-              onChange={(composite) => {
-                updateTimingField(
-                  "composite",
-                  composite === "replace" ? undefined : composite,
-                  false
-                );
-              }}
+              {...getTimingSelectProps("composite", "replace")}
             />
           </Grid>
         </PanelContent>
@@ -667,9 +649,6 @@ export const AnimationPanelContent = ({
 
   const timelineRangeNames = Object.keys(timelineRangeDescriptions);
 
-  const isRangeEndEnabled = value.timing.duration === undefined;
-  const isRangeStartEnabled = value.timing.delay === undefined;
-
   const handleChange = createAnimationChangeHandler(type, onChange);
   const updateTimingField = createTimingFieldUpdater(value, handleChange);
   // This panel unmounts on close. Only the active global reference is saved.
@@ -677,6 +656,153 @@ export const AnimationPanelContent = ({
   const clearKeyframeName = () => {
     const { keyframeName: _removed, ...rest } = value;
     handleChange({ ...rest, keyframes: localStops.current }, false);
+  };
+
+  const renderRange = (field: "rangeStart" | "rangeEnd") => {
+    const start = field === "rangeStart";
+    const effective = start ? effectiveRangeStart : effectiveRangeEnd;
+    const advanced = start ? showAdvancedRangeStart : showAdvancedRangeEnd;
+    const setAdvanced = start ? setIsAdvancedRangeStart : setIsAdvancedRangeEnd;
+    const ranges = start ? simplifiedStartRanges : simplifiedEndRanges;
+    const preset = start ? startRangeValue : endRangeValue;
+    const disabled = value.timing[start ? "delay" : "duration"] !== undefined;
+    const updateRange = (
+      range: readonly [string, RangeUnitValue],
+      isEphemeral: boolean,
+      presetIndex?: number
+    ) => {
+      const end =
+        presetIndex !== undefined && endRangeIndex < presetIndex
+          ? simplifiedEndRanges[presetIndex][2]
+          : value.timing.rangeEnd;
+      handleChange(
+        {
+          ...value,
+          timing: {
+            ...value.timing,
+            rangeStart: start ? range : value.timing.rangeStart,
+            rangeEnd: start ? end : range,
+          },
+        },
+        isEphemeral
+      );
+    };
+    return (
+      <>
+        <FieldLabel
+          description={
+            start
+              ? "When the animation begins, based on how much of the subject is visible"
+              : "When the animation ends, based on how much of the subject is visible"
+          }
+          resettable={value.timing[field] !== undefined}
+          onReset={() => {
+            setAdvanced(false);
+            updateTimingField(field, undefined, false);
+          }}
+        >
+          {start ? "Range start" : "Range end"}
+        </FieldLabel>
+        {!isScrollAnimation && (
+          <ToggleGroup
+            value={advanced ? "advanced" : (preset ?? "")}
+            type="single"
+          >
+            {ranges.map(([toggleValue, icon, range, description], index) => (
+              <Tooltip
+                key={toggleValue}
+                content={`The animation ${start ? "starts" : "ends"} ${description}`}
+                variant="wrapped"
+              >
+                <ToggleGroupButton
+                  disabled={
+                    disabled ||
+                    (!start &&
+                      !showAdvancedRangeStart &&
+                      index < startRangeIndex)
+                  }
+                  value={toggleValue}
+                  onClick={() => {
+                    setAdvanced(false);
+                    updateRange(range, false, index);
+                  }}
+                >
+                  {icon}
+                </ToggleGroupButton>
+              </Tooltip>
+            ))}
+
+            <Tooltip content="Set custom range">
+              <ToggleGroupButton
+                disabled={disabled}
+                onClick={() => {
+                  setAdvanced(true);
+                }}
+                value="advanced"
+              >
+                <EllipsesIcon />
+              </ToggleGroupButton>
+            </Tooltip>
+          </ToggleGroup>
+        )}
+        {(isScrollAnimation || advanced) && (
+          <Grid
+            css={{
+              gridColumn: "2 / -1",
+              gridTemplateColumns: "1.5fr 1fr",
+            }}
+            gap={2}
+          >
+            <Select
+              disabled={disabled}
+              options={timelineRangeNames}
+              value={effective[0]}
+              getDescription={(timelineRangeName: string) => (
+                <Box
+                  css={{
+                    width: theme.spacing[28],
+                  }}
+                >
+                  {
+                    timelineRangeDescriptions[
+                      timelineRangeName as keyof typeof timelineRangeDescriptions
+                    ]
+                  }
+                </Box>
+              )}
+              onItemHighlight={(name) => {
+                if (name === undefined) {
+                  handleChange(undefined, true);
+                  return;
+                }
+                updateRange([name, effective[1]], true);
+              }}
+              onChange={(name) => updateRange([name, effective[1]], false)}
+            />
+            <RangeValueInput
+              disabled={disabled}
+              value={effective[1]}
+              onChange={(offset, isEphemeral) => {
+                if (offset === undefined && isEphemeral) {
+                  handleChange(undefined, true);
+                  return;
+                }
+                handleChange(
+                  {
+                    ...value,
+                    timing: {
+                      ...value.timing,
+                      [field]: [effective[0], offset],
+                    },
+                  },
+                  isEphemeral
+                );
+              }}
+            />
+          </Grid>
+        )}
+      </>
+    );
   };
 
   // Flex is used to allow the Keyframes to overflow without setting
@@ -740,11 +866,6 @@ export const AnimationPanelContent = ({
           options={fillModeNames}
           value={value.timing.fill ?? fillModeNames[0]}
           onItemHighlight={(fillModeName) => {
-            if (fillModeName === undefined) {
-              handleChange(undefined, true);
-              return;
-            }
-
             updateTimingField("fill", fillModeName, true);
           }}
           getDescription={(fillModeName: string) => (
@@ -781,296 +902,8 @@ export const AnimationPanelContent = ({
           gap={2}
           align={"center"}
         >
-          <FieldLabel
-            description="When the animation ends, based on how much of the subject is visible"
-            resettable={value.timing.rangeEnd !== undefined}
-            onReset={() => {
-              setIsAdvancedRangeEnd(false);
-              updateTimingField("rangeEnd", undefined, false);
-            }}
-          >
-            Range end
-          </FieldLabel>
-          {!isScrollAnimation && (
-            <ToggleGroup
-              value={showAdvancedRangeEnd ? "advanced" : (endRangeValue ?? "")}
-              type="single"
-            >
-              {simplifiedEndRanges.map(
-                ([toggleValue, icon, range, description], index) => (
-                  <Tooltip
-                    key={toggleValue}
-                    content={`The animation ends ${description}`}
-                    variant="wrapped"
-                  >
-                    <ToggleGroupButton
-                      disabled={
-                        !isRangeEndEnabled ||
-                        (!showAdvancedRangeStart && index < startRangeIndex)
-                      }
-                      value={toggleValue}
-                      onClick={() => {
-                        setIsAdvancedRangeEnd(false);
-                        handleChange(
-                          {
-                            ...value,
-                            timing: {
-                              ...value.timing,
-                              rangeStart: value.timing.rangeStart,
-                              rangeEnd: range,
-                            },
-                          },
-                          false
-                        );
-                      }}
-                    >
-                      {icon}
-                    </ToggleGroupButton>
-                  </Tooltip>
-                )
-              )}
-
-              <Tooltip content="Set custom range">
-                <ToggleGroupButton
-                  disabled={!isRangeEndEnabled}
-                  onClick={() => {
-                    setIsAdvancedRangeEnd(true);
-                  }}
-                  value="advanced"
-                >
-                  <EllipsesIcon />
-                </ToggleGroupButton>
-              </Tooltip>
-            </ToggleGroup>
-          )}
-          {(isScrollAnimation || showAdvancedRangeEnd) && (
-            <Grid
-              css={{
-                gridColumn: "2 / -1",
-                gridTemplateColumns: "1.5fr 1fr",
-              }}
-              gap={2}
-            >
-              <Select
-                disabled={!isRangeEndEnabled}
-                options={timelineRangeNames}
-                value={effectiveRangeEnd[0]}
-                getDescription={(timelineRangeName: string) => (
-                  <Box
-                    css={{
-                      width: theme.spacing[28],
-                    }}
-                  >
-                    {
-                      timelineRangeDescriptions[
-                        timelineRangeName as keyof typeof timelineRangeDescriptions
-                      ]
-                    }
-                  </Box>
-                )}
-                onItemHighlight={(timelineRangeName) => {
-                  if (timelineRangeName === undefined) {
-                    handleChange(undefined, true);
-                    return;
-                  }
-                  handleChange(
-                    {
-                      ...value,
-                      timing: {
-                        ...value.timing,
-                        rangeEnd: [timelineRangeName, effectiveRangeEnd[1]],
-                        rangeStart: value.timing.rangeStart,
-                      },
-                    },
-                    true
-                  );
-                }}
-                onChange={(timelineRangeName) => {
-                  handleChange(
-                    {
-                      ...value,
-                      timing: {
-                        ...value.timing,
-                        rangeEnd: [timelineRangeName, effectiveRangeEnd[1]],
-                        rangeStart: value.timing.rangeStart,
-                      },
-                    },
-                    false
-                  );
-                }}
-              />
-
-              <RangeValueInput
-                disabled={!isRangeEndEnabled}
-                value={effectiveRangeEnd[1]}
-                onChange={(rangeEnd, isEphemeral) => {
-                  if (rangeEnd === undefined && isEphemeral) {
-                    handleChange(undefined, true);
-                    return;
-                  }
-
-                  handleChange(
-                    {
-                      ...value,
-                      timing: {
-                        ...value.timing,
-                        rangeEnd: [effectiveRangeEnd[0], rangeEnd],
-                      },
-                    },
-                    isEphemeral
-                  );
-                }}
-              />
-            </Grid>
-          )}
-
-          <FieldLabel
-            description="When the animation begins, based on how much of the subject is visible"
-            resettable={value.timing.rangeStart !== undefined}
-            onReset={() => {
-              setIsAdvancedRangeStart(false);
-              updateTimingField("rangeStart", undefined, false);
-            }}
-          >
-            Range start
-          </FieldLabel>
-
-          {!isScrollAnimation && (
-            <ToggleGroup
-              value={
-                showAdvancedRangeStart ? "advanced" : (startRangeValue ?? "")
-              }
-              type="single"
-            >
-              {simplifiedStartRanges.map(
-                ([toggleValue, icon, range, description], index) => (
-                  <Tooltip
-                    key={toggleValue}
-                    content={`The animation starts ${description}`}
-                    variant="wrapped"
-                  >
-                    <ToggleGroupButton
-                      key={toggleValue}
-                      disabled={!isRangeStartEnabled}
-                      value={toggleValue}
-                      onClick={() => {
-                        setIsAdvancedRangeStart(false);
-                        handleChange(
-                          {
-                            ...value,
-                            timing: {
-                              ...value.timing,
-                              rangeStart: range,
-                              rangeEnd:
-                                endRangeIndex < index
-                                  ? simplifiedEndRanges[index][2]
-                                  : value.timing.rangeEnd,
-                            },
-                          },
-                          false
-                        );
-                      }}
-                    >
-                      {icon}
-                    </ToggleGroupButton>
-                  </Tooltip>
-                )
-              )}
-
-              <Tooltip content="Set custom range">
-                <ToggleGroupButton
-                  disabled={!isRangeStartEnabled}
-                  onClick={() => {
-                    setIsAdvancedRangeStart(true);
-                  }}
-                  value="advanced"
-                >
-                  <EllipsesIcon />
-                </ToggleGroupButton>
-              </Tooltip>
-            </ToggleGroup>
-          )}
-
-          {(isScrollAnimation || showAdvancedRangeStart) && (
-            <Grid
-              css={{
-                gridColumn: "2 / -1",
-                gridTemplateColumns: "1.5fr 1fr",
-              }}
-              gap={2}
-            >
-              <Select
-                disabled={!isRangeStartEnabled}
-                options={timelineRangeNames}
-                value={effectiveRangeStart[0]}
-                getDescription={(timelineRangeName: string) => (
-                  <Box
-                    css={{
-                      width: theme.spacing[28],
-                    }}
-                  >
-                    {
-                      timelineRangeDescriptions[
-                        timelineRangeName as keyof typeof timelineRangeDescriptions
-                      ]
-                    }
-                  </Box>
-                )}
-                onItemHighlight={(timelineRangeName) => {
-                  if (timelineRangeName === undefined) {
-                    handleChange(undefined, true);
-                    return;
-                  }
-
-                  handleChange(
-                    {
-                      ...value,
-                      timing: {
-                        ...value.timing,
-                        rangeStart: [timelineRangeName, effectiveRangeStart[1]],
-                        rangeEnd: value.timing.rangeEnd,
-                      },
-                    },
-                    true
-                  );
-                }}
-                onChange={(timelineRangeName) => {
-                  handleChange(
-                    {
-                      ...value,
-                      timing: {
-                        ...value.timing,
-                        rangeStart: [timelineRangeName, effectiveRangeStart[1]],
-                        rangeEnd: value.timing.rangeEnd,
-                      },
-                    },
-                    false
-                  );
-                }}
-              />
-              <RangeValueInput
-                disabled={!isRangeStartEnabled}
-                value={effectiveRangeStart[1]}
-                onChange={(rangeStart, isEphemeral) => {
-                  if (rangeStart === undefined && isEphemeral) {
-                    handleChange(undefined, true);
-                    return;
-                  }
-
-                  handleChange(
-                    {
-                      ...value,
-                      timing: {
-                        ...value.timing,
-                        rangeStart: [effectiveRangeStart[0], rangeStart],
-                      },
-                    },
-                    isEphemeral
-                  );
-                }}
-              />
-            </Grid>
-          )}
+          {renderRange("rangeEnd")}
+          {renderRange("rangeStart")}
         </Grid>
         <Grid gap="2" columns="3">
           <Box>

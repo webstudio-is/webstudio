@@ -13,20 +13,13 @@ export function findClosestAncestor(
   element: Element,
   matcher: (element: Element) => boolean
 ): Element | undefined {
-  let candidate = element.parentElement;
-  while (candidate != null) {
-    if (matcher(candidate)) {
-      return candidate;
-    }
-    candidate = candidate.parentElement;
-  }
+  return findClosestAncestorOrSelf(element.parentElement, matcher);
 }
 
 export function findClosestAncestorOrSelf(
-  element: Element,
+  candidate: Element | null,
   matcher: (element: Element) => boolean
 ): Element | undefined {
-  let candidate: Element | null = element;
   while (candidate != null) {
     if (matcher(candidate)) {
       return candidate;
@@ -97,16 +90,28 @@ function getContainingBlock(element: Element) {
   }
 }
 
-function getScrollParent(node: Element | undefined) {
-  if (!node || !node.isConnected) {
+export function getScrollParent(
+  node: Element | undefined,
+  traversal: "nearest" | "closest",
+  fallback?: "viewport"
+) {
+  const nearest = traversal === "nearest";
+  if (!node || (nearest && !node.isConnected)) {
     return;
   }
 
-  while ((node = getContainingBlock(node))) {
-    if (document.scrollingElement === node) {
-      return node;
+  const parentOf = nearest
+    ? getContainingBlock
+    : (element: Element) => element.parentElement;
+  for (let parent = parentOf(node); parent; parent = parentOf(parent)) {
+    if (
+      nearest &&
+      fallback === undefined &&
+      document.scrollingElement === parent
+    ) {
+      return parent;
     }
-    const style = getComputedStyle(node);
+    const style = getComputedStyle(parent);
     const scrollStyles = ["auto", "scroll", "hidden"];
 
     if (
@@ -117,28 +122,33 @@ function getScrollParent(node: Element | undefined) {
       // however, if the overflow is visible in both axis, then the overflow
       // of the first visible child body is applied instead.
       if (
-        node === document.body &&
+        parent === document.body &&
         document.scrollingElement !== null &&
         getComputedStyle(document.scrollingElement).overflow === "visible"
       ) {
         return document.scrollingElement;
       }
 
-      return node;
+      return parent;
     }
   }
-  return;
+  // Polyfilled timelines can fall back to the viewport. The observer walks
+  // ancestors repeatedly and needs to stop when it reaches the root.
+  if (fallback === "viewport") {
+    return document.scrollingElement;
+  }
 }
 
 export function getAnonymousSourceElement(
   sourceType: "root" | "nearest" | "self",
-  node: Element
+  node: Element,
+  fallback?: "viewport"
 ) {
   switch (sourceType) {
     case "root":
       return document.scrollingElement;
     case "nearest":
-      return getScrollParent(node);
+      return getScrollParent(node, "nearest", fallback);
     case "self":
       return node;
     default:

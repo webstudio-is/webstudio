@@ -825,21 +825,41 @@ const computeStylesDiff = ({
   styles,
   transformValue,
   prevStylesSet,
+  pureReducedMotionBreakpointIds = new Set(),
   prevTransformValue,
 }: {
   styles: Map<string, StyleDecl>;
   transformValue: TransformValue;
   prevStylesSet: Set<StyleDecl>;
+  pureReducedMotionBreakpointIds?: ReadonlySet<string>;
   prevTransformValue: TransformValue | undefined;
 }) => {
-  // invalidate styles cache when assets are changed
-  let effectivePrevStyles = prevStylesSet;
-  if (prevTransformValue !== transformValue) {
-    effectivePrevStyles = new Set();
+  // Track only declarations on the ordinary sheet. Moving an animation to or
+  // from the reduced-motion sheet then looks like a deletion or addition.
+  const stylesSet = new Set<StyleDecl>();
+  for (const style of styles.values()) {
+    if (
+      !isExplicitReducedMotionStyleDecl(style, pureReducedMotionBreakpointIds)
+    ) {
+      stylesSet.add(style);
+    }
   }
-  const stylesSet = new Set(styles.values());
-  const addedStyles = setDifference(stylesSet, effectivePrevStyles);
-  const deletedStyles = setDifference(effectivePrevStyles, stylesSet);
+  const refresh = prevTransformValue !== transformValue;
+  const addedStyles = refresh
+    ? stylesSet
+    : setDifference(stylesSet, prevStylesSet);
+  const deletedStyles = new Set<StyleDecl>();
+  for (const style of prevStylesSet) {
+    // Asset changes rebuild values, but declarations that switched sheets
+    // must still be removed from the ordinary sheet.
+    if (
+      !stylesSet.has(style) &&
+      (!refresh ||
+        isExplicitReducedMotionStyleDecl(style, pureReducedMotionBreakpointIds))
+    ) {
+      deletedStyles.add(style);
+    }
+  }
   return { addedStyles, deletedStyles, nextPrevStylesSet: stylesSet };
 };
 
@@ -1267,7 +1287,6 @@ export const subscribeStyles = () => {
   // add/delete declarations in mixins
   let prevStylesSet = new Set<StyleDecl>();
   let prevTransformValue: undefined | TransformValue;
-  let prevPureReducedMotionBreakpointIds = new Set<string>();
   // track value transformer to properly serialize var() fallback as unparsed
   // before it was managed css engine but here toValue is invoked by styles renderer directly
   const unsubscribeStyles = computed(
@@ -1275,85 +1294,32 @@ export const subscribeStyles = () => {
     (styles, transformValue, pureReducedMotionBreakpointIds) =>
       [styles, transformValue, pureReducedMotionBreakpointIds] as const
   ).subscribe(([styles, transformValue, pureReducedMotionBreakpointIds]) => {
-    const pureRmChanged =
-      pureReducedMotionBreakpointIds.size !==
-        prevPureReducedMotionBreakpointIds.size ||
-      Array.from(pureReducedMotionBreakpointIds).some(
-        (id) => prevPureReducedMotionBreakpointIds.has(id) === false
-      );
-    let effectivePrevStylesSet = prevStylesSet;
-    if (pureRmChanged) {
-      effectivePrevStylesSet = new Set<StyleDecl>();
-      for (const styleDecl of prevStylesSet) {
-        if (
-          isExplicitReducedMotionStyleDecl(
-            styleDecl,
-            prevPureReducedMotionBreakpointIds
-          )
-        ) {
-          continue;
-        }
-        if (
-          isExplicitReducedMotionStyleDecl(
-            styleDecl,
-            pureReducedMotionBreakpointIds
-          )
-        ) {
-          if (
-            $styleSources.get().get(styleDecl.styleSourceId)?.type !== "tag" &&
-            isKeyframesStyleDecl(styleDecl) === false
-          ) {
-            const rule = userSheet.addMixinRule(styleDecl.styleSourceId);
-            rule.deleteDeclaration(toDeclarationParams(styleDecl));
-          }
-          continue;
-        }
-        effectivePrevStylesSet.add(styleDecl);
-      }
-      prevPureReducedMotionBreakpointIds = pureReducedMotionBreakpointIds;
-    }
     const { addedStyles, deletedStyles, nextPrevStylesSet } = computeStylesDiff(
       {
         styles,
         transformValue,
-        prevStylesSet: effectivePrevStylesSet,
+        prevStylesSet,
+        pureReducedMotionBreakpointIds,
         prevTransformValue,
       }
     );
     prevTransformValue = transformValue;
     prevStylesSet = nextPrevStylesSet;
+    const getUserRule = (styleDecl: StyleDecl) => {
+      if (
+        $styleSources.get().get(styleDecl.styleSourceId)?.type === "tag" ||
+        isKeyframesStyleDecl(styleDecl)
+      ) {
+        return;
+      }
+      return userSheet.addMixinRule(styleDecl.styleSourceId);
+    };
     // delete before adding declarations by the same key
     for (const styleDecl of deletedStyles) {
-      if ($styleSources.get().get(styleDecl.styleSourceId)?.type === "tag") {
-        continue;
-      }
-      if (
-        isKeyframesStyleDecl(styleDecl) ||
-        isExplicitReducedMotionStyleDecl(
-          styleDecl,
-          pureReducedMotionBreakpointIds
-        )
-      ) {
-        continue;
-      }
-      const rule = userSheet.addMixinRule(styleDecl.styleSourceId);
-      rule.deleteDeclaration(toDeclarationParams(styleDecl));
+      getUserRule(styleDecl)?.deleteDeclaration(toDeclarationParams(styleDecl));
     }
     for (const styleDecl of addedStyles) {
-      if ($styleSources.get().get(styleDecl.styleSourceId)?.type === "tag") {
-        continue;
-      }
-      if (
-        isKeyframesStyleDecl(styleDecl) ||
-        isExplicitReducedMotionStyleDecl(
-          styleDecl,
-          pureReducedMotionBreakpointIds
-        )
-      ) {
-        continue;
-      }
-      const rule = userSheet.addMixinRule(styleDecl.styleSourceId);
-      rule.setDeclaration({
+      getUserRule(styleDecl)?.setDeclaration({
         ...toDeclarationParams(styleDecl),
         value: toVarValue(styleDecl, transformValue),
       });
