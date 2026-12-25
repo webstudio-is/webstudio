@@ -12,7 +12,9 @@ import {
   IconButton,
   InputField,
   PanelContent,
+  ResettableLabel,
   ScrollArea,
+  SectionTitleLabel,
   Select,
   theme,
   toast,
@@ -678,6 +680,9 @@ export const AnimationPanelContent = ({
     handleChange(rest, false);
   };
 
+  const hasCustomKeyframes =
+    value.keyframeName === undefined && value.keyframes.length > 0;
+
   // Flex is used to allow the Keyframes to overflow without setting
   // gridTemplateRows: auto auto 1fr
   return (
@@ -1123,48 +1128,52 @@ export const AnimationPanelContent = ({
         </Grid>
       </Grid>
 
-      <Grid
-        gap="2"
-        align="center"
-        css={{
-          paddingInline: theme.panel.paddingInline,
-          gridTemplateColumns: "1fr 1fr",
-        }}
-      >
-        <FieldLabel
-          description={propertyDescriptions.animationName}
-          resettable={value.keyframeName !== undefined}
-          onReset={clearKeyframeName}
-        >
-          Keyframes
-        </FieldLabel>
-        <AnimationNameControl
-          keyframeName={value.keyframeName ?? "none"}
-          onSelectName={(keyframeName) => {
-            handleChange({ ...value, keyframeName }, false);
-          }}
-          onClearName={clearKeyframeName}
-        />
-      </Grid>
-
-      {value.keyframeName === undefined && (
-        <Keyframes
-          value={value.keyframes}
-          showEasing
-          showComposite
-          getCssVars={() => $cssVarsMap.get()}
-          getAvailableVariables={() => $availableVariables.get()}
-          getAvailableUnitVariables={() => $availableUnitVariables.get()}
-          onChange={(keyframes, isEphemeral) => {
-            if (keyframes === undefined && isEphemeral) {
-              handleChange(undefined, true);
-              return;
+      <Keyframes
+        value={value.keyframeName !== undefined ? [] : value.keyframes}
+        showEasing
+        showComposite
+        title={
+          <ResettableLabel
+            asChild
+            color={value.keyframeName !== undefined ? "local" : "default"}
+            description={propertyDescriptions.animationName}
+            onReset={
+              value.keyframeName !== undefined ? clearKeyframeName : undefined
             }
+          >
+            <SectionTitleLabel>Keyframes</SectionTitleLabel>
+          </ResettableLabel>
+        }
+        header={
+          <Box
+            css={{
+              paddingInline: theme.panel.paddingInline,
+              paddingBottom: theme.spacing[3],
+            }}
+          >
+            <AnimationNameControl
+              keyframeName={value.keyframeName ?? "none"}
+              disabled={hasCustomKeyframes}
+              onSelectName={(keyframeName) => {
+                handleChange({ ...value, keyframeName }, false);
+              }}
+              onClearName={clearKeyframeName}
+            />
+          </Box>
+        }
+        getCssVars={() => $cssVarsMap.get()}
+        getAvailableVariables={() => $availableVariables.get()}
+        getAvailableUnitVariables={() => $availableUnitVariables.get()}
+        onChange={(keyframes, isEphemeral) => {
+          if (keyframes === undefined && isEphemeral) {
+            handleChange(undefined, true);
+            return;
+          }
 
-            handleChange({ ...value, keyframes }, isEphemeral);
-          }}
-        />
-      )}
+          const { keyframeName: _removed, ...rest } = value;
+          handleChange({ ...rest, keyframes }, isEphemeral);
+        }}
+      />
     </PanelContainer>
   );
 };

@@ -634,9 +634,31 @@ describe("Animation Group keyframe easing UI", () => {
     const nameInput = container.querySelector<HTMLInputElement>(
       'input[name="animation-name"]'
     );
+    // Single Keyframes heading (no duplicate Keyframes row above the Keyframes section)
+    const keyframesLabels = Array.from(
+      container.querySelectorAll<HTMLElement>("button, label")
+    ).filter((el) => el.textContent?.trim() === "Keyframes");
+    expect(keyframesLabels).toHaveLength(1);
+
+    // Custom inline keyframes are active initially: name is "none" and disabled until deleted
     expect(nameInput?.value).toBe("none");
+    expect(nameInput?.disabled).toBe(true);
     expect(findListItemByLabel("0%")).toBeDefined();
 
+    // Delete both custom keyframe stops so the Global Root keyframe selector becomes enabled
+    for (let i = 0; i < 2; i += 1) {
+      const removeButton = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Remove keyframe"]'
+      );
+      expect(removeButton).not.toBeNull();
+      act(() => {
+        removeButton!.click();
+      });
+    }
+    expect(nameInput?.disabled).toBe(false);
+    expect(findListItemByLabel("0%")).toBeUndefined();
+
+    // Select a Global Root keyframe while no custom keyframes exist
     await act(async () => {
       await userEvent.click(nameInput!);
       await userEvent.keyboard("{ArrowDown}");
@@ -651,19 +673,82 @@ describe("Animation Group keyframe easing UI", () => {
     await flushAnimationFrame();
 
     expect(committed.at(-1)?.keyframeName).toBe("fade-up");
-    expect(findListItemByLabel("0%")).toBeUndefined();
+    expect(nameInput?.value).toBe("fade-up");
+    expect(nameInput?.disabled).toBe(false);
 
+    // Clicking "+" adds a custom inline keyframe, resets global keyframeName to "none", and disables the input
+    const addStopButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Add keyframe stop"]'
+    );
+    expect(addStopButton).not.toBeNull();
     act(() => {
-      nameInput!.focus();
-      setInputValue(nameInput!, "none");
-    });
-    act(() => {
-      nameInput!.blur();
+      addStopButton!.click();
     });
     await flushAnimationFrame();
 
     expect(committed.at(-1)?.keyframeName).toBeUndefined();
-    expect(findListItemByLabel("0%")).toBeDefined();
+    expect(committed.at(-1)?.keyframes).toHaveLength(1);
+    expect(nameInput?.value).toBe("none");
+    expect(nameInput?.disabled).toBe(true);
+    expect(findListItemByLabel("auto (100%)")).toBeDefined();
+
+    // Deleting the custom stop re-enables the Global Root keyframe selector
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Remove keyframe"]'
+        )!
+        .click();
+    });
+    expect(nameInput?.disabled).toBe(false);
+    expect(findListItemByLabel("auto (100%)")).toBeUndefined();
+
+    // Validation error on "none" clears when "+" disables the input, and stays cleared after deleting the stop
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "missing");
+    });
+    act(() => {
+      nameInput!.blur();
+    });
+    expect(nameInput?.getAttribute("data-color")).toBe("error");
+    act(() => {
+      addStopButton!.click();
+    });
+    expect(nameInput?.disabled).toBe(true);
+    expect(nameInput?.value).toBe("none");
+    expect(nameInput?.getAttribute("data-color")).toBeNull();
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Remove keyframe"]'
+        )!
+        .click();
+    });
+    expect(nameInput?.disabled).toBe(false);
+    expect(nameInput?.value).toBe("none");
+    expect(nameInput?.getAttribute("data-color")).toBeNull();
+
+    // Disabling without a prior blur clears the uncommitted draft so it does not return after deleting the stop
+    act(() => {
+      nameInput!.focus();
+      setInputValue(nameInput!, "draft-name");
+    });
+    act(() => {
+      addStopButton!.click();
+    });
+    expect(nameInput?.disabled).toBe(true);
+    expect(nameInput?.value).toBe("none");
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Remove keyframe"]'
+        )!
+        .click();
+    });
+    expect(nameInput?.disabled).toBe(false);
+    expect(nameInput?.value).toBe("none");
+    expect(nameInput?.getAttribute("data-color")).toBeNull();
   });
 
   test("renders per-keyframe Composite directly after Easing, keeps it on final stop, omits auto default, and hides it when showComposite is false", async () => {

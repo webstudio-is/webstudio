@@ -1,4 +1,4 @@
-import { Fragment, useId, useRef, useState } from "react";
+import { Fragment, useId, useRef, useState, type ReactNode } from "react";
 import {
   isValidSingleEasingValue,
   parseCssValue,
@@ -444,6 +444,8 @@ const Keyframe = ({
 export const Keyframes = ({
   value: keyframes,
   disabled,
+  title,
+  header,
   getCssVars,
   getAvailableVariables,
   getAvailableUnitVariables,
@@ -454,6 +456,8 @@ export const Keyframes = ({
 }: {
   value: AnimationKeyframe[];
   disabled?: boolean;
+  title?: ReactNode;
+  header?: ReactNode;
   getCssVars: () => Map<string, string>;
   getAvailableVariables: () => ReadonlyArray<{ value: string }>;
   getAvailableUnitVariables: () => VarValue[];
@@ -485,6 +489,7 @@ export const Keyframes = ({
     <div>
       <SectionTitle
         collapsible={false}
+        data-state="open"
         suffix={
           <SectionTitleButton
             aria-label="Add keyframe stop"
@@ -501,8 +506,9 @@ export const Keyframes = ({
           />
         }
       >
-        <SectionTitleLabel>Keyframes</SectionTitleLabel>
+        {title ?? <SectionTitleLabel>Keyframes</SectionTitleLabel>}
       </SectionTitle>
+      {header}
       <InteractiveListArrowFocus>
         {keyframes.map((value, index) => {
           const stableKey = keyRefs.current[index];

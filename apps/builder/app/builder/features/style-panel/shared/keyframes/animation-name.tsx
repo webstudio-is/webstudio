@@ -98,9 +98,17 @@ export const AnimationNameControl = ({
       : () => commitSelection(inputValue)
   );
 
-  const [synced, setSynced] = useState({ targetKey, value: keyframeName });
-  if (synced.targetKey !== targetKey || synced.value !== keyframeName) {
-    setSynced({ targetKey, value: keyframeName });
+  const [synced, setSynced] = useState({
+    targetKey,
+    value: keyframeName,
+    disabled,
+  });
+  if (
+    synced.targetKey !== targetKey ||
+    synced.value !== keyframeName ||
+    synced.disabled !== disabled
+  ) {
+    setSynced({ targetKey, value: keyframeName, disabled });
     setInputValue(keyframeName);
     setError(undefined);
     setIsEmptyMenuOpen(false);
@@ -124,7 +132,7 @@ export const AnimationNameControl = ({
     closeMenu,
   } = useCombobox<string>({
     getItems: () => globalKeyframeNames,
-    value: inputValue,
+    value: disabled ? keyframeName : inputValue,
     selectedItem: undefined,
     itemToString: (item) => item ?? "",
     onItemSelect: (selected) => {
@@ -236,6 +244,9 @@ export const AnimationNameControl = ({
 
   const inputProps = getInputProps({
     onBlur: (event) => {
+      if (disabled) {
+        return;
+      }
       const nextFocused = event.relatedTarget;
       if (
         movingFocusToMenuRef.current ||
