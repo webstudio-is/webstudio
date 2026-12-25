@@ -158,6 +158,25 @@ describe("Global Root breakpoint keyframe resolution and pre-hydration CSS", () 
     { id: "desktop", minWidth: 1280 },
   ];
 
+  test("skips missing global names inherited from Object in initial CSS", () => {
+    expect(
+      buildStylesBeforeAnimateCss({
+        id: "missing",
+        breakpoints,
+        globalKeyframes: {},
+        action: {
+          type: "view",
+          animations: ["__proto__", "constructor", "toString"].map(
+            (keyframeName) => ({
+              keyframeName,
+              timing: { fill: "both" },
+              keyframes: [],
+            })
+          ),
+        },
+      })
+    ).toBe("");
+  });
   test("formats width, compound width, and custom media-condition queries", () => {
     expect(getBreakpointMediaQuery({ id: "base" })).toBeUndefined();
     expect(getBreakpointMediaQuery({ id: "mobile", maxWidth: 767 })).toBe(

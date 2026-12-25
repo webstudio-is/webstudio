@@ -141,7 +141,7 @@ Each animation can be customized using the following properties:
 - Each keyframe can modify multiple CSS properties.
 - Offset values determine when changes occur in the keyframe timeline. Use `0` for the start of the timeline and `1` for the end.
 
-Animation Group timing supports direction, end delay, iteration start, and composite. Each keyframe also can set composite and easing. The existing Global Root keyframe selector remains in the Keyframes row.
+Animation Group timing supports direction, end delay, iteration start, and composite. Each keyframe also can set composite and easing. Choose a Global Root keyframe in the Keyframes row to use it instead of the inline keyframes. While the editor stays open, switching the name to `none` or adding a keyframe restores your inline keyframes. Closing the animation editor while a Global Root keyframe is selected discards the inline keyframes.
 
 You can stack multiple animations on the same element by adding additional animations to your Animation Group. This enables complex, multi-step effects.
 

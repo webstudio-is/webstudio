@@ -1,6 +1,7 @@
 import {
   forwardRef,
   useId,
+  useRef,
   useState,
   type ComponentProps,
   type ReactNode,
@@ -641,17 +642,13 @@ export const AnimationPanelContent = ({
     isRangeEqual(range, effectiveRangeStart)
   );
 
-  const [startRangeValue] = simplifiedStartRanges.find(([, , range]) =>
-    isRangeEqual(range, effectiveRangeStart)
-  ) ?? [undefined, undefined, undefined];
+  const startRangeValue = simplifiedStartRanges[startRangeIndex]?.[0];
 
   const endRangeIndex = simplifiedEndRanges.findIndex(([, , range]) =>
     isRangeEqual(range, effectiveRangeEnd)
   );
 
-  const [endRangeValue] = simplifiedEndRanges.find(([, , range]) =>
-    isRangeEqual(range, effectiveRangeEnd)
-  ) ?? [undefined, undefined, undefined];
+  const endRangeValue = simplifiedEndRanges[endRangeIndex]?.[0];
 
   const [isAdvancedRangeStart, setIsAdvancedRangeStart] = useState(false);
 
@@ -675,13 +672,12 @@ export const AnimationPanelContent = ({
 
   const handleChange = createAnimationChangeHandler(type, onChange);
   const updateTimingField = createTimingFieldUpdater(value, handleChange);
+  // This panel unmounts on close. Only the active global reference is saved.
+  const localStops = useRef(value.keyframes);
   const clearKeyframeName = () => {
     const { keyframeName: _removed, ...rest } = value;
-    handleChange(rest, false);
+    handleChange({ ...rest, keyframes: localStops.current }, false);
   };
-
-  const hasCustomKeyframes =
-    value.keyframeName === undefined && value.keyframes.length > 0;
 
   // Flex is used to allow the Keyframes to overflow without setting
   // gridTemplateRows: auto auto 1fr
@@ -1135,7 +1131,11 @@ export const AnimationPanelContent = ({
         title={
           <ResettableLabel
             asChild
-            color={value.keyframeName !== undefined ? "local" : "default"}
+            color={
+              value.keyframeName !== undefined || value.keyframes.length > 0
+                ? "local"
+                : "default"
+            }
             description={propertyDescriptions.animationName}
             onReset={
               value.keyframeName !== undefined ? clearKeyframeName : undefined
@@ -1153,9 +1153,12 @@ export const AnimationPanelContent = ({
           >
             <AnimationNameControl
               keyframeName={value.keyframeName ?? "none"}
-              disabled={hasCustomKeyframes}
+              draftKey={value.keyframes.length}
               onSelectName={(keyframeName) => {
-                handleChange({ ...value, keyframeName }, false);
+                if (value.keyframeName === undefined) {
+                  localStops.current = value.keyframes;
+                }
+                handleChange({ ...value, keyframeName, keyframes: [] }, false);
               }}
               onClearName={clearKeyframeName}
             />
@@ -1165,13 +1168,22 @@ export const AnimationPanelContent = ({
         getAvailableVariables={() => $availableVariables.get()}
         getAvailableUnitVariables={() => $availableUnitVariables.get()}
         onChange={(keyframes, isEphemeral) => {
-          if (keyframes === undefined && isEphemeral) {
+          if (keyframes === undefined) {
             handleChange(undefined, true);
             return;
           }
 
           const { keyframeName: _removed, ...rest } = value;
-          handleChange({ ...rest, keyframes }, isEphemeral);
+          handleChange(
+            {
+              ...rest,
+              keyframes:
+                value.keyframeName === undefined
+                  ? keyframes
+                  : [...localStops.current, ...keyframes],
+            },
+            isEphemeral
+          );
         }}
       />
     </PanelContainer>

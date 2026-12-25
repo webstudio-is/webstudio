@@ -2466,6 +2466,54 @@ describe("runtime style operations", () => {
     });
   });
 
+  test("renaming a shorthand preserves explicit longhands at the same breakpoint", () => {
+    const styles = createStyleDeclMap([
+      createStyleDecl("root", "desktop", "@keyframes fade", {
+        type: "keyframes",
+        value: [{ offset: 0, styles: {} }],
+      }),
+      createStyleDecl(
+        "child",
+        "desktop",
+        "animation" as StyleProperty,
+        "fade 300ms ease"
+      ),
+      createStyleDecl("child", "desktop", "animationDuration", {
+        type: "unit",
+        value: 2,
+        unit: "s",
+      }),
+      createStyleDecl("child", "desktop", "animationName", "other"),
+    ]);
+    const mutation = renameGlobalKeyframes(
+      {
+        styles,
+        styleSources: sources([local("root"), local("child")]),
+        styleSourceSelections: new Map([
+          [
+            ROOT_INSTANCE_ID,
+            { instanceId: ROOT_INSTANCE_ID, values: ["root"] },
+          ],
+        ]),
+        breakpoints: runtimeBreakpoints,
+      },
+      { oldName: "fade", newName: "pop" }
+    );
+    const next = applyBuilderPatchTransactions({ styles }, [
+      { id: "rename", payload: mutation.payload },
+    ]).state.styles;
+    for (const key of [
+      "child:desktop:animationDuration:",
+      "child:desktop:animationName:",
+    ]) {
+      expect(next?.get(key)).toEqual(styles.get(key));
+    }
+    expect(next?.get("child:desktop:animation:")?.value).toEqual({
+      type: "unparsed",
+      value: "pop 300ms ease",
+    });
+  });
+
   test("preserves hidden animation shorthand values and hidden flags on rename", () => {
     const rootSource = local("root-local");
     const unparsedSource = local("unparsed-local");

@@ -4864,6 +4864,7 @@ export const renameGlobalKeyframes = (
 ) => {
   assertKeyframesName(input.newName);
   const {
+    styles,
     styleSources,
     breakpoints,
     rootLocalStyleSourceIds,
@@ -4919,7 +4920,6 @@ export const renameGlobalKeyframes = (
   const propPatches: BuilderPatchChange["patches"] = [];
   const styleKeys = new Set<string>();
   const propIds: string[] = [];
-  const existingStyleKeys = new Set(styleList.map(getStyleDeclKey));
   const renameMap = new Map([[oldName, newName]]);
   for (const declaration of definitions) {
     const oldKey = getStyleDeclKey(declaration);
@@ -4928,8 +4928,6 @@ export const renameGlobalKeyframes = (
       { op: "remove", path: [oldKey] },
       { op: "add", path: [getStyleDeclKey(renamed)], value: renamed }
     );
-    existingStyleKeys.delete(oldKey);
-    existingStyleKeys.add(getStyleDeclKey(renamed));
     styleKeys.add(oldKey);
     styleKeys.add(getStyleDeclKey(renamed));
   }
@@ -4954,27 +4952,29 @@ export const renameGlobalKeyframes = (
       getAnimationRewritableProperty(declaration.property) === "animation" &&
       hasHiddenStyleValue(value) === false
     ) {
-      stylePatches.push({ op: "remove", path: [key] });
-      existingStyleKeys.delete(key);
-      styleKeys.add(key);
-      for (const renamed of createStyleDeclsFromInput({
+      const expanded = createStyleDeclsFromInput({
         styleSourceId: declaration.styleSourceId,
         breakpoint: declaration.breakpointId,
         state: declaration.state,
         property: declaration.property,
         value,
         listed: declaration.listed,
-      })) {
-        const renamedKey = getStyleDeclKey(renamed);
-        stylePatches.push({
-          op: existingStyleKeys.has(renamedKey) ? "replace" : "add",
-          path: [renamedKey],
-          value: renamed,
-        });
-        existingStyleKeys.add(renamedKey);
-        styleKeys.add(renamedKey);
+      });
+      // Expanding a shorthand must not overwrite independently authored longhands.
+      if (expanded.every((decl) => !styles.has(getStyleDeclKey(decl)))) {
+        stylePatches.push({ op: "remove", path: [key] });
+        styleKeys.add(key);
+        for (const renamed of expanded) {
+          const renamedKey = getStyleDeclKey(renamed);
+          stylePatches.push({
+            op: "add",
+            path: [renamedKey],
+            value: renamed,
+          });
+          styleKeys.add(renamedKey);
+        }
+        continue;
       }
-      continue;
     }
     stylePatches.push({
       op: "replace",

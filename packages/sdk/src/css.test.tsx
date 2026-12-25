@@ -5,7 +5,13 @@ import {
   css,
   renderData,
 } from "@webstudio-is/template";
-import { generateCss, type CssConfig } from "./css";
+import { toValue } from "@webstudio-is/css-engine";
+import {
+  collectGlobalRootAnimationKeyframes,
+  createImageValueTransformer,
+  generateCss,
+  type CssConfig,
+} from "./css";
 import type { Breakpoint } from "./schema/breakpoints";
 import type { Asset } from "./schema/assets";
 import { rootComponent } from "./core-metas";
@@ -2256,6 +2262,22 @@ test("does not emit reduced-motion animation-name: none for initial/unset resets
   expect(cssWithInitialReset).not.toContain("animation-name: none");
 });
 
+const imageAsset: Asset = {
+  id: "hero-img",
+  projectId: "project",
+  name: "hero.png",
+  type: "image",
+  size: 100,
+  format: "png",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  description: null,
+  meta: { width: 100, height: 100 },
+};
+const assetBgValue: StyleDecl["value"] = {
+  type: "image",
+  value: { type: "asset", value: "hero-img" },
+};
+
 test("combines tag, Global Root, descendant, regular instance, and asset transforms across main, automatic, and explicit reduced-motion sheets in both atomic modes", () => {
   const data = renderData(
     <ws.root ws:id={ROOT_INSTANCE_ID}>
@@ -2266,21 +2288,6 @@ test("combines tag, Global Root, descendant, regular instance, and asset transfo
     </ws.root>
   );
   const tagId = getTagStyleId("a");
-  const imageAsset: Asset = {
-    id: "hero-img",
-    projectId: "project",
-    name: "hero.png",
-    type: "image",
-    size: 100,
-    format: "png",
-    createdAt: "2026-01-01T00:00:00.000Z",
-    description: null,
-    meta: { width: 100, height: 100 },
-  };
-  const assetBgValue: StyleDecl["value"] = {
-    type: "image",
-    value: { type: "asset", value: "hero-img" },
-  };
   const makeFade = (startOpacity: number): StyleDecl["value"] => ({
     type: "keyframes",
     value: [
@@ -2453,4 +2460,58 @@ test("combines tag, Global Root, descendant, regular instance, and asset transfo
       )
     ).toBe(true);
   }
+});
+
+test("Animation Group resolves direct and layered assets like CSS without mutating Global Root", () => {
+  const transformValue = createImageValueTransformer(toMap([imageAsset]), {
+    assetBaseUrl: "/assets/",
+  });
+  const declaration: StyleDecl = {
+    styleSourceId: "root-local",
+    breakpointId: "base",
+    property: "@keyframes hero",
+    value: {
+      type: "keyframes",
+      value: [
+        {
+          offset: 0,
+          styles: {
+            backgroundImage: assetBgValue,
+            translate: {
+              type: "tuple",
+              value: [{ type: "unit", value: 1, unit: "px" }],
+            },
+          },
+        },
+        {
+          offset: 1,
+          styles: {
+            backgroundImage: {
+              type: "layers",
+              value: [assetBgValue, { type: "keyword", value: "none" }],
+            },
+          },
+        },
+      ],
+    },
+  };
+  const result = collectGlobalRootAnimationKeyframes({
+    styles: [declaration],
+    transformValue,
+    styleSources: new Map([["root-local", { type: "local" }]]),
+    styleSourceSelections: new Map([
+      [ROOT_INSTANCE_ID, { values: ["root-local"] }],
+    ]),
+    breakpoints: new Map([["base", { id: "base" }]]),
+  });
+  const values = result.hero[0][1].map((stop) =>
+    toValue(stop.styles["background-image"])
+  );
+  expect(values).toEqual([
+    'url("/assets/hero.png")',
+    'url("/assets/hero.png"), none',
+  ]);
+  expect(toValue(declaration.value, transformValue)).toContain(values[1]);
+  expect(assetBgValue.value.type).toBe("asset");
+  expect(result.hero[0][1][0].styles.translate.type).toBe("tuple");
 });

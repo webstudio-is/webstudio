@@ -47,6 +47,7 @@ import {
   findTreeInstanceIdsExcludingBlockTemplates,
   SYSTEM_VARIABLE_ID,
   collectGlobalRootAnimationKeyframes,
+  createImageValueTransformer,
   generateCss,
   toRuntimeBreakpoints,
   ROOT_INSTANCE_ID,
@@ -1790,11 +1791,19 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
     );
   }
   const globalKeyframes = collectGlobalRootAnimationKeyframes({
+    transformValue: createImageValueTransformer(assets, { assetBaseUrl }),
     styles: publishableStyles.values(),
     styleSources: publishedStyleSources,
     styleSourceSelections: publishedStyleSourceSelections,
     breakpoints: publishedBreakpoints,
   });
+  // Computed keys keep "__proto__" an ordinary property in generated JavaScript.
+  const keyframeEntries = Object.entries(globalKeyframes)
+    .map(
+      ([name, variants]) =>
+        `[${JSON.stringify(name)}]:${JSON.stringify(variants)}`
+    )
+    .join(",");
   const cssConfig = {
     instances: publishedInstances,
     props: publishedProps,
@@ -2065,7 +2074,7 @@ export const createManagedFormResourceFetch = ({ request, context, projectDomain
 
       export const breakpoints = ${JSON.stringify(breakpoints)};
 
-      export const keyframes = ${JSON.stringify(globalKeyframes)};
+      export const keyframes = {${keyframeEntries}};
 
       export const favIconAsset: string | undefined =
         ${JSON.stringify(favIconAsset)};

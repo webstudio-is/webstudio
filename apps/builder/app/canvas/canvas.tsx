@@ -75,6 +75,7 @@ import { createInstanceElement } from "./elements";
 import { subscribeScrollbarSize } from "./scrollbar-width";
 import {
   collectGlobalRootAnimationKeyframes,
+  createImageValueTransformer,
   toRuntimeBreakpoints,
 } from "@webstudio-is/sdk";
 import { builderApi } from "~/shared/builder-api";
@@ -141,12 +142,13 @@ const useElementsTree = (components: Components, instances: Instances) => {
   const keyframes = useMemo(
     () =>
       collectGlobalRootAnimationKeyframes({
+        transformValue: createImageValueTransformer(assets, { assetBaseUrl }),
         styles: styles.values(),
         styleSources,
         styleSourceSelections,
         breakpoints: breakpointsMap,
       }),
-    [breakpointsMap, styleSourceSelections, styleSources, styles]
+    [assets, breakpointsMap, styleSourceSelections, styleSources, styles]
   );
   const assetUrlsByPath = useMemo(
     () =>

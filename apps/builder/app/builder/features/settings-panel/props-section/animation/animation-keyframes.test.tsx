@@ -42,6 +42,14 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+const isSet = (el: HTMLElement) =>
+  Array.from(el.classList).some((name) => name.includes("color-local"));
+const resetLabel = (el: HTMLElement) => {
+  act(() => {
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true }));
+  });
+};
+
 const getOpenKeyframeDialog = () => {
   const dialogs = Array.from(
     document.querySelectorAll<HTMLElement>('[role="dialog"]')
@@ -557,59 +565,260 @@ describe("Animation Group keyframe easing UI", () => {
     ).toBeNull();
   });
 
-  test("selects a Global Root keyframeName via AnimationNameControl and clears back to inline stops", async () => {
-    $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
-    $styleSources.set(
-      new Map([["root-local", { id: "root-local", type: "local" }]])
-    );
-    $styleSourceSelections.set(
-      new Map([
-        [
-          ROOT_INSTANCE_ID,
-          { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
-        ],
-      ])
-    );
-    const fadeDecl = {
-      styleSourceId: "root-local",
-      breakpointId: "base",
-      property: "@keyframes fade-up" as const,
-      value: {
-        type: "keyframes" as const,
-        value: [
-          {
-            offset: 0,
-            styles: {
-              opacity: {
-                type: "unit" as const,
-                unit: "number" as const,
-                value: 0,
-              },
-            },
-          },
-          {
-            offset: 1,
-            styles: {
-              opacity: {
-                type: "unit" as const,
-                unit: "number" as const,
-                value: 1,
-              },
-            },
-          },
-        ],
-      },
-    };
-    $styles.set(new Map([[getStyleDeclKey(fadeDecl), fadeDecl]]));
+  test.each([
+    "none",
+    "add",
+    "reopen",
+    "delete",
+    "shift",
+    "reset",
+    "external removal",
+  ])(
+    "switches from local stops to a Global Root reference and back via %s",
+    async (mode) => {
+      const { AnimationSection } = await import("./animation-section");
+      $breakpoints.set(new Map([["base", { id: "base", label: "Base" }]]));
+      $styleSources.set(
+        new Map([["root-local", { id: "root-local", type: "local" }]])
+      );
+      $styleSourceSelections.set(
+        new Map([
+          [
+            ROOT_INSTANCE_ID,
+            { instanceId: ROOT_INSTANCE_ID, values: ["root-local"] },
+          ],
+        ])
+      );
+      const fadeDecl = {
+        styleSourceId: "root-local",
+        breakpointId: "base",
+        property: "@keyframes fade-up" as const,
+        value: {
+          type: "keyframes" as const,
+          value: [
+            { offset: 0, styles: {} },
+            { offset: 1, styles: {} },
+          ],
+        },
+      };
+      $styles.set(new Map([[getStyleDeclKey(fadeDecl), fadeDecl]]));
 
-    const committed: ViewAnimation[] = [];
+      const localStops: AnimationKeyframe[] = [
+        {
+          offset: 0,
+          easing: "ease-in",
+          composite: "add",
+          styles: { opacity: { type: "unit", unit: "number", value: 0.25 } },
+        },
+        { offset: 1, styles: {} },
+      ];
+      const committed: AnimationAction[] = [];
+      let replaceAction: (action: AnimationAction) => void;
+      const Harness = () => {
+        const [action, setAction] = useState<AnimationAction>({
+          type: "view",
+          animations: [
+            ...(mode === "shift"
+              ? [{ name: "Before", timing: {}, keyframes: [] }]
+              : []),
+            { name: "Fade", timing: { fill: "both" }, keyframes: localStops },
+            {
+              name: "Next",
+              timing: {},
+              keyframeName: "fade-up",
+              keyframes: [],
+            },
+          ],
+        });
+        replaceAction = setAction;
+        return (
+          <TooltipProvider>
+            <AnimationSection
+              animationAction={{
+                propName: "action",
+                prop: {
+                  id: "animation-prop",
+                  instanceId: "group",
+                  name: "action",
+                  type: "animationAction",
+                  value: action,
+                },
+                meta: {
+                  control: "animationAction",
+                  type: "animationAction",
+                  required: false,
+                },
+              }}
+              isAnimationEnabled={() => true}
+              selectedBreakpointId="base"
+              onChange={(next, isEphemeral) => {
+                if (next !== undefined && !isEphemeral) {
+                  setAction(next);
+                  committed.push(next);
+                }
+              }}
+            />
+          </TooltipProvider>
+        );
+      };
+
+      act(() => {
+        root.render(<Harness />);
+      });
+      await clickStop("Fade");
+      const nameInput = () =>
+        document.querySelector<HTMLInputElement>(
+          'input[name="animation-name"]'
+        )!;
+      const animation = () =>
+        committed.at(-1)?.animations.find((item) => item.name === "Fade") ??
+        committed.at(-1)?.animations[0];
+      const addStop = () => {
+        act(() => {
+          document
+            .querySelector<HTMLButtonElement>(
+              'button[aria-label="Add keyframe stop"]'
+            )!
+            .click();
+        });
+      };
+      const heading = () => {
+        const labels = Array.from(
+          document.querySelectorAll<HTMLElement>("button, label")
+        ).filter((el) => el.textContent?.trim() === "Keyframes");
+        expect(labels).toHaveLength(1);
+        return labels[0];
+      };
+      expect(isSet(heading())).toBe(true);
+      expect(nameInput().value).toBe("none");
+      expect(nameInput().disabled).toBe(false);
+      expect(findListItemByLabel("0%")).toBeDefined();
+      // Keep edits made after opening the panel, not just its initial stops.
+      if (mode === "add") {
+        addStop();
+        expect(animation()?.keyframes).toHaveLength(3);
+      }
+      await act(async () => {
+        await userEvent.click(nameInput());
+        await userEvent.keyboard("{ArrowDown}");
+      });
+      const option = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="option"]')
+      ).find((el) => el.textContent?.trim() === "fade-up");
+      expect(option).toBeDefined();
+      await act(async () => {
+        await userEvent.click(option!);
+      });
+      await flushAnimationFrame();
+      expect(animation()).toMatchObject({
+        keyframeName: "fade-up",
+        keyframes: [],
+      });
+      expect(nameInput().value).toBe("fade-up");
+      expect(findListItemByLabel("0%")).toBeUndefined();
+      expect(findListItemByLabel("100%")).toBeUndefined();
+
+      expect(isSet(heading())).toBe(true);
+      if (mode === "external removal") {
+        const current = committed.at(-1)!;
+        act(() => {
+          if (current.type === "view") {
+            replaceAction({
+              ...current,
+              animations: current.animations.slice(1),
+            });
+          }
+        });
+        await flushAnimationFrame();
+        expect(nameInput()).toBeNull();
+        return;
+      }
+      if (mode === "delete" || mode === "shift") {
+        const row = findListItemByLabel(mode === "delete" ? "Fade" : "Before")!;
+        act(() => {
+          row.dispatchEvent(
+            new PointerEvent("pointerdown", {
+              bubbles: true,
+              button: 2,
+              pointerType: "mouse",
+            })
+          );
+          row.dispatchEvent(
+            new MouseEvent("contextmenu", {
+              bubbles: true,
+              button: 2,
+              clientX: 20,
+              clientY: 20,
+            })
+          );
+        });
+        await flushAnimationFrame();
+        const remove = Array.from(
+          document.querySelectorAll<HTMLElement>('[role="menuitem"]')
+        ).find((el) => el.textContent?.trim() === "Delete animation")!;
+        act(() => {
+          remove.click();
+        });
+        await flushAnimationFrame();
+        if (mode === "shift") {
+          expect(nameInput().value).toBe("fade-up");
+          commitInput(nameInput(), "none");
+          expect(animation()?.keyframes).toEqual(localStops);
+          return;
+        }
+        expect(animation()?.name).toBe("Next");
+        expect(nameInput()).toBeNull();
+        await clickStop("Next");
+        commitInput(nameInput(), "none");
+        expect(animation()?.keyframeName).toBeUndefined();
+        expect(animation()?.keyframes).toEqual([]);
+        return;
+      }
+      if (mode === "reopen") {
+        act(() => {
+          document
+            .querySelector<HTMLButtonElement>(
+              '[data-floating-panel] button[aria-label="Close"]'
+            )!
+            .click();
+        });
+        await flushAnimationFrame();
+        expect(nameInput()).toBeNull();
+        await clickStop("Fade");
+        expect(nameInput().value).toBe("fade-up");
+      }
+      if (mode === "add") {
+        addStop();
+      } else if (mode === "reset") {
+        resetLabel(heading());
+      } else {
+        commitInput(nameInput(), "none");
+      }
+      await flushAnimationFrame();
+      expect(nameInput().value).toBe("none");
+      expect(nameInput().disabled).toBe(false);
+      expect(animation()?.keyframeName).toBeUndefined();
+      expect(isSet(heading())).toBe(mode !== "reopen");
+      if (mode === "reopen") {
+        expect(animation()?.keyframes).toEqual([]);
+        expect(findListItemByLabel("0%")).toBeUndefined();
+      } else {
+        expect(animation()?.keyframes).toEqual(
+          mode === "add"
+            ? [...localStops, { styles: {} }, { styles: {} }]
+            : localStops
+        );
+        expect(findListItemByLabel("0%")).toBeDefined();
+        expect(findListItemByLabel("100%")).toBeDefined();
+      }
+    }
+  );
+
+  test("adding a local stop clears invalid or uncommitted name drafts without disabling the selector", () => {
     const Harness = () => {
       const [animation, setAnimation] = useState<ViewAnimation>({
-        timing: { fill: "both" },
-        keyframes: [
-          { offset: 0, styles: {} },
-          { offset: 1, styles: {} },
-        ],
+        timing: {},
+        keyframes: [],
       });
       return (
         <TooltipProvider>
@@ -617,138 +826,59 @@ describe("Animation Group keyframe easing UI", () => {
             type="view"
             value={animation}
             onChange={(next, isEphemeral) => {
-              if (next !== undefined && !isEphemeral) {
+              if (next && !isEphemeral) {
                 setAnimation(next as ViewAnimation);
-                committed.push(next as ViewAnimation);
               }
             }}
           />
         </TooltipProvider>
       );
     };
-
     act(() => {
       root.render(<Harness />);
     });
-
     const nameInput = container.querySelector<HTMLInputElement>(
       'input[name="animation-name"]'
     );
-    // Single Keyframes heading (no duplicate Keyframes row above the Keyframes section)
-    const keyframesLabels = Array.from(
-      container.querySelectorAll<HTMLElement>("button, label")
-    ).filter((el) => el.textContent?.trim() === "Keyframes");
-    expect(keyframesLabels).toHaveLength(1);
-
-    // Custom inline keyframes are active initially: name is "none" and disabled until deleted
-    expect(nameInput?.value).toBe("none");
-    expect(nameInput?.disabled).toBe(true);
-    expect(findListItemByLabel("0%")).toBeDefined();
-
-    // Delete both custom keyframe stops so the Global Root keyframe selector becomes enabled
-    for (let i = 0; i < 2; i += 1) {
-      const removeButton = container.querySelector<HTMLButtonElement>(
-        'button[aria-label="Remove keyframe"]'
-      );
-      expect(removeButton).not.toBeNull();
-      act(() => {
-        removeButton!.click();
-      });
-    }
-    expect(nameInput?.disabled).toBe(false);
-    expect(findListItemByLabel("0%")).toBeUndefined();
-
-    // Select a Global Root keyframe while no custom keyframes exist
-    await act(async () => {
-      await userEvent.click(nameInput!);
-      await userEvent.keyboard("{ArrowDown}");
-    });
-    const option = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="option"]')
-    ).find((el) => el.textContent?.trim() === "fade-up");
-    expect(option).toBeDefined();
-    await act(async () => {
-      await userEvent.click(option!);
-    });
-    await flushAnimationFrame();
-
-    expect(committed.at(-1)?.keyframeName).toBe("fade-up");
-    expect(nameInput?.value).toBe("fade-up");
-    expect(nameInput?.disabled).toBe(false);
-
-    // Clicking "+" adds a custom inline keyframe, resets global keyframeName to "none", and disables the input
     const addStopButton = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Add keyframe stop"]'
     );
-    expect(addStopButton).not.toBeNull();
-    act(() => {
-      addStopButton!.click();
-    });
-    await flushAnimationFrame();
-
-    expect(committed.at(-1)?.keyframeName).toBeUndefined();
-    expect(committed.at(-1)?.keyframes).toHaveLength(1);
-    expect(nameInput?.value).toBe("none");
-    expect(nameInput?.disabled).toBe(true);
-    expect(findListItemByLabel("auto (100%)")).toBeDefined();
-
-    // Deleting the custom stop re-enables the Global Root keyframe selector
-    act(() => {
-      container
-        .querySelector<HTMLButtonElement>(
-          'button[aria-label="Remove keyframe"]'
-        )!
-        .click();
-    });
-    expect(nameInput?.disabled).toBe(false);
-    expect(findListItemByLabel("auto (100%)")).toBeUndefined();
-
-    // Validation error on "none" clears when "+" disables the input, and stays cleared after deleting the stop
-    act(() => {
-      nameInput!.focus();
-      setInputValue(nameInput!, "missing");
-    });
-    act(() => {
-      nameInput!.blur();
-    });
-    expect(nameInput?.getAttribute("data-color")).toBe("error");
-    act(() => {
-      addStopButton!.click();
-    });
-    expect(nameInput?.disabled).toBe(true);
-    expect(nameInput?.value).toBe("none");
-    expect(nameInput?.getAttribute("data-color")).toBeNull();
-    act(() => {
-      container
-        .querySelector<HTMLButtonElement>(
-          'button[aria-label="Remove keyframe"]'
-        )!
-        .click();
-    });
-    expect(nameInput?.disabled).toBe(false);
-    expect(nameInput?.value).toBe("none");
-    expect(nameInput?.getAttribute("data-color")).toBeNull();
-
-    // Disabling without a prior blur clears the uncommitted draft so it does not return after deleting the stop
-    act(() => {
-      nameInput!.focus();
-      setInputValue(nameInput!, "draft-name");
-    });
-    act(() => {
-      addStopButton!.click();
-    });
-    expect(nameInput?.disabled).toBe(true);
-    expect(nameInput?.value).toBe("none");
-    act(() => {
-      container
-        .querySelector<HTMLButtonElement>(
-          'button[aria-label="Remove keyframe"]'
-        )!
-        .click();
-    });
-    expect(nameInput?.disabled).toBe(false);
-    expect(nameInput?.value).toBe("none");
-    expect(nameInput?.getAttribute("data-color")).toBeNull();
+    const heading = Array.from(
+      container.querySelectorAll<HTMLElement>("button,label")
+    ).find((el) => el.textContent?.trim() === "Keyframes")!;
+    expect(isSet(heading)).toBe(false);
+    for (const blur of [true, false]) {
+      act(() => {
+        nameInput!.focus();
+        setInputValue(nameInput!, "missing");
+      });
+      if (blur) {
+        act(() => {
+          nameInput!.blur();
+        });
+        expect(nameInput?.getAttribute("data-color")).toBe("error");
+      }
+      act(() => {
+        addStopButton!.click();
+      });
+      expect(findListItemByLabel("auto (100%)")).toBeDefined();
+      expect(isSet(heading)).toBe(true);
+      expect(nameInput?.disabled).toBe(false);
+      expect(nameInput?.value).toBe("none");
+      expect(nameInput?.getAttribute("data-color")).toBeNull();
+      act(() => {
+        container
+          .querySelector<HTMLButtonElement>(
+            'button[aria-label="Remove keyframe"]'
+          )!
+          .click();
+      });
+      expect(findListItemByLabel("auto (100%)")).toBeUndefined();
+      expect(isSet(heading)).toBe(false);
+      expect(nameInput?.disabled).toBe(false);
+      expect(nameInput?.value).toBe("none");
+      expect(nameInput?.getAttribute("data-color")).toBeNull();
+    }
   });
 
   test("renders per-keyframe Composite directly after Easing, keeps it on final stop, omits auto default, and hides it when showComposite is false", async () => {
@@ -1767,15 +1897,6 @@ describe("Animation Group keyframe easing UI", () => {
       ).find((el) => el.textContent?.trim() === text);
       expect(trigger, `Expected label "${text}"`).toBeDefined();
       return trigger!;
-    };
-    const isSet = (el: HTMLElement) =>
-      Array.from(el.classList).some((name) => name.includes("color-local"));
-    const resetLabel = (el: HTMLElement) => {
-      act(() => {
-        el.dispatchEvent(
-          new MouseEvent("click", { bubbles: true, altKey: true })
-        );
-      });
     };
     const makeActionProp = (value: AnimationAction) => ({
       propName: "action",

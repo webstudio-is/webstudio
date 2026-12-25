@@ -80,6 +80,27 @@ describe("createAnimationBreakpointMatcher", () => {
     baseOnly: [["base", baseStops]] as const,
   };
 
+  test.each(["constructor", "toString", "__proto__"])(
+    "resolves only own keyframe entries for %s",
+    (keyframeName) => {
+      for (const prefersReducedMotion of [true, false]) {
+        const matcher = createAnimationBreakpointMatcher({
+          matchingBreakpointIds: prefersReducedMotion
+            ? ["base", "reduced"]
+            : ["base"],
+          reducedMotionBreakpointIds: new Set(["reduced"]),
+          prefersReducedMotion,
+        });
+        const animation = { keyframes: [], keyframeName };
+        expect(matcher.resolveKeyframes(animation, {})).toBeUndefined();
+        expect(
+          matcher.resolveKeyframes(animation, {
+            [keyframeName]: globalKeyframes.hero,
+          })
+        ).toBe(prefersReducedMotion ? reducedStops : baseStops);
+      }
+    }
+  );
   test("resolves enabled state and keyframes consistently for normal and reduced-motion modes", () => {
     const normal = createAnimationBreakpointMatcher({
       matchingBreakpointIds: ["base", "mobile"],

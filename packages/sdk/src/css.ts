@@ -6,7 +6,7 @@ import {
   formatMediaRuleQuery,
   generateAtomic,
   getKeyframesName,
-  getKeyframeStopEntries,
+  resolveKeyframeStops,
   isKeyframesProperty,
   isStatelessKeyframesState,
   isValidKeyframesName,
@@ -149,17 +149,18 @@ export const addKeyframesRules = ({
 };
 
 export const convertKeyframesValueToAnimationKeyframes = (
-  value: KeyframesValue
+  value: KeyframesValue,
+  transformValue?: TransformValue
 ): AnimationKeyframe[] => {
-  const lastIndex = value.value.length - 1;
-  return value.value.map((keyframe, index) => {
+  const stops = resolveKeyframeStops(value.value).sort(
+    (a, b) => a.offset - b.offset
+  );
+  return stops.map(({ offset, declarations }, index) => {
     const styles: Record<string, StyleValue> = {};
     let easing: string | undefined;
-    for (const [hyphenated, styleVal] of getKeyframeStopEntries(
-      keyframe.styles
-    )) {
+    for (const [hyphenated, styleVal] of declarations) {
       if (hyphenated === "animation-timing-function") {
-        if (index < lastIndex) {
+        if (index < stops.length - 1) {
           const serialized = toValue(styleVal).trim();
           if (serialized.length > 0) {
             easing = serialized;
@@ -168,9 +169,21 @@ export const convertKeyframesValueToAnimationKeyframes = (
         continue;
       }
       styles[hyphenated] = styleVal;
+      if (transformValue) {
+        // Keep typed values unless an asset (possibly nested) needs resolving.
+        let transformed = false;
+        const css = toValue(styleVal, (item) => {
+          const next = transformValue(item);
+          transformed ||= next !== undefined;
+          return next;
+        });
+        if (transformed) {
+          styles[hyphenated] = { type: "unparsed", value: css };
+        }
+      }
     }
     return {
-      ...(keyframe.offset !== undefined ? { offset: keyframe.offset } : {}),
+      offset,
       ...(easing !== undefined ? { easing } : {}),
       styles,
     };
@@ -179,11 +192,13 @@ export const convertKeyframesValueToAnimationKeyframes = (
 
 export const collectGlobalRootAnimationKeyframes = ({
   styles,
+  transformValue,
   styleSources,
   styleSourceSelections,
   breakpoints,
 }: {
   styles: Iterable<StyleDecl>;
+  transformValue?: TransformValue;
   styleSources: ReadonlyMap<StyleSource["id"], Pick<StyleSource, "type">>;
   styleSourceSelections: ReadonlyMap<
     StyleSourceSelection["instanceId"],
@@ -221,7 +236,7 @@ export const collectGlobalRootAnimationKeyframes = ({
     }
     byBreakpoint.set(
       styleDecl.breakpointId,
-      convertKeyframesValueToAnimationKeyframes(styleDecl.value)
+      convertKeyframesValueToAnimationKeyframes(styleDecl.value, transformValue)
     );
   }
   const sortedBreakpointIds = orderReducedMotionBreakpoints(
@@ -230,7 +245,7 @@ export const collectGlobalRootAnimationKeyframes = ({
   const result: Record<
     string,
     Array<readonly [breakpointId: string, keyframes: AnimationKeyframe[]]>
-  > = {};
+  > = Object.create(null);
   for (const [name, byBreakpoint] of byNameAndBreakpoint) {
     const entries: Array<
       readonly [breakpointId: string, keyframes: AnimationKeyframe[]]

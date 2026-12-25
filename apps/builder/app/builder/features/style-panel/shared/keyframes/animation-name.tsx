@@ -27,11 +27,13 @@ import { useCommitOnUnmount } from "../use-commit-on-unmount";
 
 export const AnimationNameControl = ({
   keyframeName,
+  draftKey,
   disabled,
   onSelectName,
   onClearName,
 }: {
   keyframeName: string;
+  draftKey?: number;
   disabled?: boolean;
   onSelectName: (name: string) => boolean | void;
   onClearName: () => boolean | void;
@@ -101,14 +103,16 @@ export const AnimationNameControl = ({
   const [synced, setSynced] = useState({
     targetKey,
     value: keyframeName,
+    draftKey,
     disabled,
   });
   if (
     synced.targetKey !== targetKey ||
+    synced.draftKey !== draftKey ||
     synced.value !== keyframeName ||
     synced.disabled !== disabled
   ) {
-    setSynced({ targetKey, value: keyframeName, disabled });
+    setSynced({ targetKey, value: keyframeName, draftKey, disabled });
     setInputValue(keyframeName);
     setError(undefined);
     setIsEmptyMenuOpen(false);

@@ -1229,12 +1229,14 @@ export const buildStylesBeforeAnimateCss = ({
         inlineWithoutBaseRule = formatStopsRule(animation.keyframes);
       }
     } else {
-      if (isAdditiveComposite(timingComposite)) {
+      if (
+        isAdditiveComposite(timingComposite) ||
+        globalKeyframes === undefined ||
+        !Object.hasOwn(globalKeyframes, animation.keyframeName)
+      ) {
         return;
       }
-      variantsByBreakpointId = new Map(
-        globalKeyframes?.[animation.keyframeName] ?? []
-      );
+      variantsByBreakpointId = new Map(globalKeyframes[animation.keyframeName]);
     }
 
     const nonReducedRules: string[] =

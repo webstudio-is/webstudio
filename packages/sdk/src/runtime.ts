@@ -176,10 +176,15 @@ export const createAnimationBreakpointMatcher = ({
       >
     >
   ): Keyframe[] | undefined => {
-    const reducedMotionKeyframes =
-      prefersReducedMotion && animation.keyframeName !== undefined
-        ? selectByReducedMotion(globalKeyframes?.[animation.keyframeName])
+    const variants =
+      animation.keyframeName !== undefined &&
+      globalKeyframes !== undefined &&
+      Object.hasOwn(globalKeyframes, animation.keyframeName)
+        ? globalKeyframes[animation.keyframeName]
         : undefined;
+    const reducedMotionKeyframes = prefersReducedMotion
+      ? selectByReducedMotion(variants)
+      : undefined;
     if (
       isEnabled(animation.enabled, reducedMotionKeyframes !== undefined) ===
       false
@@ -190,7 +195,7 @@ export const createAnimationBreakpointMatcher = ({
       return reducedMotionKeyframes;
     }
     return animation.keyframeName !== undefined
-      ? selectByBreakpoint(globalKeyframes?.[animation.keyframeName])
+      ? selectByBreakpoint(variants)
       : animation.keyframes;
   };
 

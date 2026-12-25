@@ -319,6 +319,21 @@ test("supports Global Root keyframeName references with backward-compatible empt
   });
 });
 
+test("resolves implicit offsets before ordering Global Root stops and discarding final easing", () => {
+  const stop = (value: string, offset?: number) => ({
+    offset,
+    styles: { animationTimingFunction: { type: "keyword" as const, value } },
+  });
+  const converted = convertKeyframesValueToAnimationKeyframes({
+    type: "keyframes",
+    value: [stop("ease-out", 1), stop("linear"), stop("ease-in", 0)],
+  });
+  expect(converted).toEqual([
+    { offset: 0, easing: "ease-in", styles: {} },
+    { offset: 0.5, easing: "linear", styles: {} },
+    { offset: 1, styles: {} },
+  ]);
+});
 test("converts Global Root KeyframesValue to WAAPI AnimationKeyframe[] mapping per-stop animation-timing-function to easing", () => {
   const converted = convertKeyframesValueToAnimationKeyframes({
     type: "keyframes",
