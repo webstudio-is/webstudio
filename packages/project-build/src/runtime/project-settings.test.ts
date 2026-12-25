@@ -913,3 +913,79 @@ describe("breakpoint runtime", () => {
     });
   });
 });
+
+test("rejects malformed condition changes and preserves unchanged legacy conditions", () => {
+  const state = createState();
+  const condition = "(min-width: 700px";
+  expect(() =>
+    createBreakpoint(
+      state,
+      { label: "Invalid", condition },
+      { createId: () => "custom" }
+    )
+  ).toThrow(expect.objectContaining({ code: "BAD_REQUEST" }));
+  expect(() =>
+    updateBreakpoint(state, {
+      breakpointId: "desktop",
+      values: { minWidth: null, condition },
+    })
+  ).toThrow(expect.objectContaining({ code: "BAD_REQUEST" }));
+  state.breakpoints?.set("custom", {
+    id: "custom",
+    label: "Custom",
+    condition,
+  });
+  expect(
+    updateBreakpoint(state, {
+      breakpointId: "custom",
+      values: { label: "Renamed", condition },
+    }).result.breakpointId
+  ).toBe("custom");
+});
+
+test("deleting a breakpoint removes only its animation overrides", () => {
+  const state = createState();
+  state.props = new Map();
+  state.props.set("action", {
+    type: "animationAction",
+    id: "action",
+    name: "action",
+    instanceId: "group",
+    value: {
+      type: "view",
+      animations: [
+        {
+          timing: {},
+          keyframes: [],
+          enabled: [
+            ["desktop", false],
+            ["base", true],
+          ],
+        },
+        { timing: {}, keyframes: [], enabled: [["desktop", true]] },
+      ],
+    },
+  });
+  const before = structuredClone(state.props);
+  const mutation = deleteBreakpoint(state, { breakpointId: "desktop" });
+  expect(mutation.invalidatesNamespaces).toContain("props");
+  expect(
+    mutation.payload.find((change) => change.namespace === "props")?.patches
+  ).toEqual([
+    {
+      op: "replace",
+      path: ["action"],
+      value: {
+        ...state.props.get("action"),
+        value: {
+          type: "view",
+          animations: [
+            { timing: {}, keyframes: [], enabled: [["base", true]] },
+            { timing: {}, keyframes: [] },
+          ],
+        },
+      },
+    },
+  ]);
+  expect(state.props).toEqual(before);
+});

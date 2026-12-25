@@ -252,3 +252,8 @@ describe("breakpoint grouping and matching", () => {
     expect(getApplicableBreakpointIds(breakpoints, "missing")).toEqual([]);
   });
 });
+
+test("groups a bounded range only once", () => {
+  const range = breakpoint("range", { minWidth: 768, maxWidth: 991 });
+  expect(groupBreakpoints([range]).widthBased).toEqual([range]);
+});

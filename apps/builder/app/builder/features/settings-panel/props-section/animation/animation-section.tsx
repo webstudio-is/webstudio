@@ -26,13 +26,15 @@ import {
   RANGE_UNITS,
 } from "@webstudio-is/sdk";
 import { createAnimationBreakpointMatcher } from "@webstudio-is/sdk/runtime";
-import { parseCssValue } from "@webstudio-is/css-data";
+import { parseCssValue, parseMediaQuery } from "@webstudio-is/css-data";
 import {
   ArrowDownIcon,
   ArrowRightIcon,
   EllipsesIcon,
 } from "@webstudio-is/icons";
 import {
+  compareMedia,
+  matchMedia,
   isReducedMotionMediaCondition,
   toValue,
   type StyleValue,
@@ -429,6 +431,30 @@ export const createAnimationBreakpointState = ({
     selectedBreakpointId === undefined
       ? []
       : getApplicableBreakpointIds(breakpoints, selectedBreakpointId);
+
+  if (isReducedMotionBreakpoint) {
+    const condition = breakpoints.get(selectedBreakpointId)?.condition;
+    const range = condition && parseMediaQuery(condition);
+    if (
+      range &&
+      (range.minWidth !== undefined || range.maxWidth !== undefined)
+    ) {
+      // Only inherit widths that cover the entire selected condition.
+      const widths = Array.from(breakpoints.values())
+        .filter(
+          (bp) =>
+            bp.id !== baseBreakpointId &&
+            matchMedia(bp, range.minWidth ?? 0) &&
+            matchMedia(bp, range.maxWidth ?? Number.MAX_SAFE_INTEGER)
+        )
+        .sort(compareMedia);
+      applicableBreakpointIds.splice(
+        baseBreakpointId === undefined ? 0 : 1,
+        0,
+        ...widths.map((bp) => bp.id)
+      );
+    }
+  }
 
   const { isEnabled } = createAnimationBreakpointMatcher({
     matchingBreakpointIds: applicableBreakpointIds,

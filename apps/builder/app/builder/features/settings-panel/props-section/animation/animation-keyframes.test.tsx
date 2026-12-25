@@ -1576,6 +1576,21 @@ describe("Animation Group keyframe easing UI", () => {
       reducedMotionKeyframeNames,
     });
     expect(mobileReducedState.isReducedMotionBreakpoint).toBe(true);
+    expect(
+      mobileReducedState.isAnimationEnabled([["mobile", false]], "heroReveal")
+    ).toBe(false);
+    expect(
+      mobileReducedState.isAnimationEnabled(
+        [
+          ["mobile", false],
+          ["reduced", true],
+        ],
+        "heroReveal"
+      )
+    ).toBe(true);
+    expect(
+      reducedState.isAnimationEnabled([["mobile", false]], "heroReveal")
+    ).toBe(true);
     expect(mobileReducedState.isAnimationEnabled(reduceOnlyEnabled)).toBe(true);
     expect(
       mobileReducedState.isAnimationEnabled([

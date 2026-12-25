@@ -131,7 +131,10 @@ export const groupBreakpoints = <
   );
 
   const sorted = [...widthBased].sort(compareMedia);
-  const maxs = sorted.filter((breakpoint) => breakpoint.maxWidth !== undefined);
+  const maxs = sorted.filter(
+    (breakpoint) =>
+      breakpoint.maxWidth !== undefined && breakpoint.minWidth === undefined
+  );
   const mins = sorted
     .filter((breakpoint) => breakpoint.minWidth !== undefined)
     .reverse();

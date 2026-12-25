@@ -1002,8 +1002,8 @@ export const builderRuntimeOperations = [
     "breakpoints.delete",
     api("delete-breakpoint", "deleteBreakpoint"),
     mutationContract({
-      readNamespaces: ["breakpoints", "styles"],
-      writeNamespaces: ["breakpoints", "styles"],
+      readNamespaces: ["breakpoints", "styles", "props"],
+      writeNamespaces: ["breakpoints", "styles", "props"],
       retryOnConflict: true,
     }),
     projectSettings.breakpointDeleteInput,

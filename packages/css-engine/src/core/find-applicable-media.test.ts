@@ -41,3 +41,9 @@ describe("Find applicable media", () => {
     });
   });
 });
+
+test("resizing never selects a custom condition", () => {
+  const reduce = { condition: "prefers-reduced-motion:reduce" };
+  expect(findApplicableMedia([...media, reduce], 1024)).toEqual({});
+  expect(findApplicableMedia([reduce], 1024)).toBeUndefined();
+});

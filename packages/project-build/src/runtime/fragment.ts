@@ -64,6 +64,7 @@ import {
   addExpressionValidationIssues,
   getExpressionErrorMessages,
 } from "./expression-validation";
+import { mapAnimationBreakpoints } from "./animation-breakpoints";
 import { buildMergedBreakpointIds, maxBreakpoints } from "./breakpoints";
 import { getFragmentKeyframesValidationIssues } from "./fragment-validation";
 import {
@@ -515,6 +516,12 @@ export const extractWebstudioFragment = (
   const fragmentFontFamilies = new Set<string>();
 
   const fragmentBreakpoints: Breakpoints = new Map();
+  const collectBreakpoint = (id: string) => {
+    const breakpoint = breakpoints.get(id);
+    if (breakpoint) {
+      fragmentBreakpoints.set(id, breakpoint);
+    }
+  };
 
   // collect variables scoped to fragment instances
   // and variables outside of scope to unset
@@ -579,6 +586,13 @@ export const extractWebstudioFragment = (
       continue;
     }
 
+    if (prop.type === "animationAction") {
+      for (const animation of prop.value.animations) {
+        for (const [id] of animation.enabled ?? []) {
+          collectBreakpoint(id);
+        }
+      }
+    }
     fragmentProps.push(prop);
 
     // collect assets
@@ -668,12 +682,7 @@ export const extractWebstudioFragment = (
   // Collect breakpoints, assets, and fonts after adding the required root
   // keyframes so media-specific and asset-valued stops stay portable too.
   for (const styleDecl of fragmentStyles) {
-    if (fragmentBreakpoints.has(styleDecl.breakpointId) === false) {
-      const breakpoint = breakpoints.get(styleDecl.breakpointId);
-      if (breakpoint) {
-        fragmentBreakpoints.set(styleDecl.breakpointId, breakpoint);
-      }
-    }
+    collectBreakpoint(styleDecl.breakpointId);
     traverseStyleValue(styleDecl.value, (value) => {
       if (value.type === "image" && value.value.type === "asset") {
         fragmentAssetIds.add(value.value.value);
@@ -943,6 +952,7 @@ export const insertWebstudioFragmentCopy = ({
     });
   }
 
+  const mapBreakpointId = (id: string) => mergedBreakpointIds.get(id) ?? id;
   let portalContentIds = new Set<Instance["id"]>();
 
   // insert portal contents
@@ -976,7 +986,7 @@ export const insertWebstudioFragmentCopy = ({
 
       for (const prop of fragment.props) {
         if (instanceIds.has(prop.instanceId)) {
-          props.set(prop.id, prop);
+          props.set(prop.id, mapAnimationBreakpoints(prop, mapBreakpointId));
           if (prop.type === "resource") {
             usedResourceIds.add(prop.value);
           }
@@ -1138,7 +1148,7 @@ export const insertWebstudioFragmentCopy = ({
     if (prop.type === "resource") {
       prop.value = getNewResourceId(prop.value);
     }
-    props.set(prop.id, prop);
+    props.set(prop.id, mapAnimationBreakpoints(prop, mapBreakpointId));
   }
 
   if (contentMode === false) {

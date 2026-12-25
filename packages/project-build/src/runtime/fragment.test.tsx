@@ -3437,3 +3437,56 @@ describe("keyframes", () => {
     ).toBe("fade-in-1");
   });
 });
+
+test("copies animation-only breakpoints and maps enabled IDs onto equivalent target conditions", () => {
+  const source = renderData(<Box ws:id="group" />);
+  const reduce = {
+    label: "Reduce",
+    condition: "prefers-reduced-motion:reduce",
+  };
+  source.breakpoints.set("reduce", { id: "reduce", ...reduce });
+  source.breakpoints.set("other", { id: "other", ...reduce });
+  source.props.set("action", {
+    type: "animationAction",
+    id: "action",
+    name: "action",
+    instanceId: "group",
+    value: {
+      type: "view",
+      animations: [
+        {
+          timing: {},
+          keyframes: [],
+          enabled: [
+            ["other", false],
+            ["reduce", true],
+          ],
+        },
+      ],
+    },
+  });
+  const fragment = extractWebstudioFragment(source, "group");
+  expect(fragment.breakpoints).toContainEqual({ id: "reduce", ...reduce });
+  expect(fragment.breakpoints).toContainEqual({ id: "other", ...reduce });
+  const original = structuredClone(fragment.props);
+  const target = renderData(<Body ws:id="body" />);
+  target.breakpoints.set("motion", { id: "motion", ...reduce });
+  insertWebstudioFragmentCopy({
+    data: target,
+    fragment,
+    availableVariables: [],
+    projectId: "target",
+  });
+  expect([...target.props.values()]).toContainEqual(
+    expect.objectContaining({
+      type: "animationAction",
+      value: {
+        type: "view",
+        animations: [
+          { timing: {}, keyframes: [], enabled: [["motion", true]] },
+        ],
+      },
+    })
+  );
+  expect(fragment.props).toEqual(original);
+});
